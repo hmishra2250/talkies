@@ -14,10 +14,18 @@ dependencies = [
   "faster-whisper>=1.1.1,<2",
   # PyAV 19 removed the metadata_errors argument faster-whisper passes to av.open().
   "av<19",
+  "psutil>=5.9",
+  "nvidia-ml-py>=12",
 ]
 
 [project.scripts]
 talkies = "talkies.cli:main"
+
+[project.optional-dependencies]
+engines = [
+    "sherpa-onnx>=1.12",
+    "sherpa-onnx-core>=1.12",
+]
 
 [dependency-groups]
 dev = [
@@ -27,7 +35,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/talkies"]
-include = ["src/talkies/web/*"]
+include = ["src/talkies/web/*", "src/talkies/benchmark-matrix.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

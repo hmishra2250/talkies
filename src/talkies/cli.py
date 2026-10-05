@@ -161,7 +161,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    if len(arguments) >= 2 and arguments[0] == "benchmark":
+        from .bench_cli import COMMANDS
+        from .bench_cli import main as benchmark_main
+
+        if arguments[1] in COMMANDS:
+            return benchmark_main(arguments[1:])
+    args = build_parser().parse_args(arguments)
     if args.command == "daemon":
         logging.basicConfig(
             level=logging.INFO,

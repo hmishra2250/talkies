@@ -1,0 +1,150 @@
+# Default benchmark matrix for `talkies benchmark run`.
+# Each [[run]] is one configuration, run in its own process over the whole set.
+# Tags select subsets: `--tag gpu`, `--tag cpu`, `--tag battery`, `--tag quick`.
+# sherpa-onnx entries need the optional engines extra (talkies-local[engines]).
+
+# ---- faster-whisper on CUDA ------------------------------------------------
+[[run]]
+model = "tiny.en"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu"]
+
+[[run]]
+model = "base.en"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu"]
+
+[[run]]
+model = "small.en"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu", "battery", "quick", "current-default"]
+
+[[run]]
+model = "small.en"
+device = "cuda"
+compute_type = "int8_float16"
+beam_size = 5
+tags = ["gpu", "beam"]
+
+[[run]]
+model = "medium.en"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu"]
+
+[[run]]
+model = "distil-small.en"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu"]
+
+[[run]]
+model = "distil-medium.en"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu"]
+
+[[run]]
+model = "distil-large-v3.5"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu", "quick"]
+
+[[run]]
+model = "distil-large-v3.5"
+device = "cuda"
+compute_type = "float16"
+tags = ["gpu"]
+
+[[run]]
+model = "large-v3-turbo"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu", "battery", "quick"]
+
+[[run]]
+model = "large-v3-turbo"
+device = "cuda"
+compute_type = "float16"
+tags = ["gpu"]
+
+[[run]]
+model = "large-v3"
+device = "cuda"
+compute_type = "int8_float16"
+tags = ["gpu"]
+
+# ---- faster-whisper on CPU -------------------------------------------------
+[[run]]
+model = "tiny.en"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "battery"]
+
+[[run]]
+model = "base.en"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "battery", "quick"]
+
+[[run]]
+model = "small.en"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "battery", "quick"]
+
+[[run]]
+model = "distil-small.en"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "battery"]
+
+[[run]]
+model = "medium.en"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu"]
+
+[[run]]
+model = "distil-medium.en"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu"]
+
+[[run]]
+model = "large-v3-turbo"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu"]
+
+# ---- sherpa-onnx (CPU) -----------------------------------------------------
+[[run]]
+model = "parakeet-tdt-0.6b-v2"
+engine = "sherpa-onnx"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "sherpa", "battery", "quick"]
+
+[[run]]
+model = "parakeet-tdt-110m"
+engine = "sherpa-onnx"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "sherpa", "battery"]
+
+[[run]]
+model = "moonshine-tiny"
+engine = "sherpa-onnx"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "sherpa", "battery"]
+
+[[run]]
+model = "moonshine-base"
+engine = "sherpa-onnx"
+device = "cpu"
+compute_type = "int8"
+tags = ["cpu", "sherpa", "battery"]
