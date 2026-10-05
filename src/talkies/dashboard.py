@@ -78,6 +78,7 @@ class _DashboardContext:
     def __init__(self, target: Any, store: Any) -> None:
         self.target = target
         self.store = store
+        self._benchmark_cache: tuple[float, dict[int, dict[str, object]]] | None = None
 
     @classmethod
     def from_target(cls, target: Any) -> _DashboardContext:
@@ -85,16 +86,26 @@ class _DashboardContext:
         return cls(target=target, store=store)
 
     def history(
-        self, *, limit: int, query: str = "", status: str = "", before_id: int | None = None
+        self,
+        *,
+        limit: int,
+        query: str = "",
+        status: str = "",
+        before_id: int | None = None,
+        benchmark_only: bool = False,
     ) -> dict[str, object]:
         if not hasattr(self.store, "search"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store search is unavailable")
-        rows = self.store.search(
-            limit=limit + 1, query=query, status=status, before_id=before_id
-        )
+        clips = self.benchmark_clips()
+        search: dict[str, Any] = {
+            "limit": limit + 1, "query": query, "status": status, "before_id": before_id
+        }
+        if benchmark_only:
+            search["ids"] = sorted(clips)
+        rows = self.store.search(**search)
         has_more = len(rows) > limit
         rows = rows[:limit]
-        items = [_normalise_transcript(row) for row in rows]
+        items = [self._with_benchmark(_normalise_transcript(row), clips) for row in rows]
         return {
             "items": items,
             "count": len(items),
@@ -108,7 +119,50 @@ class _DashboardContext:
         row = self.store.get(transcript_id)
         if row is None:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
-        return _normalise_transcript(row)
+        return self._with_benchmark(_normalise_transcript(row), self.benchmark_clips())
+
+    def benchmark_clips(self) -> dict[int, dict[str, object]]:
+        """Transcript id -> benchmark clip info for the newest set, cached by mtime."""
+
+        from .benchset import latest_set, load_manifest
+
+        directory = latest_set()
+        manifest = directory / "manifest.json" if directory else None
+        if manifest is None or not manifest.is_file():
+            return {}
+        mtime = manifest.stat().st_mtime
+        if self._benchmark_cache and self._benchmark_cache[0] == mtime:
+            return self._benchmark_cache[1]
+        data = load_manifest(directory)
+        clips = {
+            int(clip["source"]["transcript_id"]): {
+                "set_id": data["set_id"],
+                "clip_id": clip["clip_id"],
+                "reference_source": clip["reference"]["source"],
+                "draft": clip["reference"]["text"],
+            }
+            for clip in data["clips"]
+        }
+        self._benchmark_cache = (mtime, clips)
+        return clips
+
+    def refresh_benchmark(self) -> dict[str, object]:
+        from .benchset import latest_set, refresh_from_history
+
+        directory = latest_set()
+        if directory is None:
+            raise DashboardError(HTTPStatus.NOT_FOUND, "No benchmark set")
+        changed = refresh_from_history(directory, self.store)
+        return {"updated": changed}
+
+    @staticmethod
+    def _with_benchmark(
+        item: dict[str, object], clips: dict[int, dict[str, object]]
+    ) -> dict[str, object]:
+        clip = clips.get(int(item["id"]))
+        if clip:
+            item["benchmark"] = clip
+        return item
 
     def update_text(self, transcript_id: int, text: str) -> dict[str, object]:
         if not text.strip():
@@ -329,6 +383,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/hotkey/capture":
                 self._send_json({"ok": True, "capture": self.server.context.capture_hotkey()})
                 return
+            if parsed.path == "/api/benchmark/refresh":
+                self._send_json({"ok": True, **self.server.context.refresh_benchmark()})
+                return
             if parsed.path == "/api/replacements":
                 payload = self._read_json()
                 phrase = str(payload.get("phrase", ""))
@@ -406,6 +463,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 query=_first(query, "query") or "",
                 status=_first(query, "status") or "",
                 before_id=before_id or None,
+                benchmark_only=_first(query, "benchmark") == "1",
             )
             self._send_json({"ok": True, **body})
             return

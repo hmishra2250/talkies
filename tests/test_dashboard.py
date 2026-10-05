@@ -340,3 +340,40 @@ def test_dashboard_retry_routes_to_service_and_returns_item(tmp_path: Path) -> N
         ]
     finally:
         handle.shutdown()
+
+
+def test_dashboard_marks_and_filters_benchmark_clips(tmp_path: Path, monkeypatch) -> None:
+    from talkies import benchset
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    outside = store.save(mode="dictation", text="not in the set", audio_path=None,
+                         note_path=None, metadata={})
+    inside = store.save(mode="dictation", text="small model text", audio_path=None,
+                        note_path=None, metadata={})
+    directory = tmp_path / "sets" / "abc"
+    directory.mkdir(parents=True)
+    benchset.write_manifest(directory, {
+        "set_id": "abc", "created_at": "2026-10-06T00:00:00+05:30",
+        "clips": [{"clip_id": "c01", "duration_seconds": 3,
+                   "source": {"transcript_id": inside},
+                   "reference": {"text": "Large model draft", "source": "model:large-v3"}}],
+    })
+    monkeypatch.setattr(benchset, "sets_dir", lambda: tmp_path / "sets")
+    handle = start_dashboard(FakeService(store), port=0)
+    try:
+        everything = _read_json(f"{handle.url}api/history")["items"]
+        marked = {item["id"]: item.get("benchmark") for item in everything}
+        assert marked[outside] is None
+        assert marked[inside]["draft"] == "Large model draft"
+
+        only = _read_json(f"{handle.url}api/history?benchmark=1")["items"]
+        assert [item["id"] for item in only] == [inside]
+
+        _send_json(f"{handle.url}api/transcripts/{inside}", "PATCH", {"text": "Verified text"})
+        refreshed = _send_json(f"{handle.url}api/benchmark/refresh", "POST", {})
+        assert refreshed["updated"] == 1
+        item = _read_json(f"{handle.url}api/transcripts/{inside}")["item"]
+        assert item["benchmark"]["reference_source"] == "human"
+        assert item["benchmark"]["draft"] == "Verified text"
+    finally:
+        handle.shutdown()

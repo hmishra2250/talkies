@@ -99,9 +99,13 @@ class TranscriptStore:
         query: str | None = "",
         status: str | None = "",
         before_id: int | None = None,
+        ids: list[int] | None = None,
     ) -> list[dict[str, object]]:
         clauses: list[str] = []
         parameters: list[object] = []
+        if ids is not None:
+            clauses.append(f"id IN ({','.join('?' * len(ids)) or 'NULL'})")
+            parameters.extend(ids)
         if query:
             clauses.append("(text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')")
             term = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

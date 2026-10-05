@@ -262,7 +262,9 @@ async function refreshHistory({ reset = false, append = false } = {}) {
   if (state.query) {
     params.set("query", state.query);
   }
-  if (state.status) {
+  if (state.status === "benchmark") {
+    params.set("benchmark", "1");
+  } else if (state.status) {
     params.set("status", state.status);
   }
   if (append && state.nextBeforeId) {
@@ -324,6 +326,16 @@ function renderTranscriptCard(item) {
   const meta = document.createElement("p");
   meta.className = "transcript-meta";
   meta.textContent = `${formatDate(item.created_at)} - ${item.mode} - ${item.status} - ${wordLabel(item)}`;
+  if (item.benchmark) {
+    const badge = document.createElement("span");
+    const verified = item.benchmark.reference_source === "human";
+    badge.className = `benchmark-badge${verified ? " verified" : ""}`;
+    badge.textContent = verified ? "Benchmark: verified" : "Benchmark: needs review";
+    badge.title = verified
+      ? "Your correction is the reference for this benchmark clip."
+      : "Edit starts from the large-v3 draft. Correct it and save to verify.";
+    meta.append(" ", badge);
+  }
   const actions = document.createElement("div");
   actions.className = "transcript-actions";
   const editing = state.editingIds.has(item.id);
@@ -431,7 +443,9 @@ async function handleHistoryClick(event) {
       await saveCorrection(item, text);
     } else {
       state.editingIds.add(item.id);
-      state.drafts.set(item.id, item.text || "");
+      const reviewDraft =
+        item.benchmark && item.benchmark.reference_source !== "human" && item.benchmark.draft;
+      state.drafts.set(item.id, reviewDraft || item.text || "");
       renderHistory();
     }
   } else if (button.dataset.action === "discard") {
@@ -518,8 +532,13 @@ async function saveCorrection(item, text) {
     });
     state.editingIds.delete(item.id);
     state.drafts.delete(item.id);
-    state.messages.set(response.item.id, "Saved");
-    updateSelected(response.item);
+    let saved = response.item;
+    if (item.benchmark) {
+      await sendJson("/api/benchmark/refresh", "POST", {});
+      saved = (await getJson(`/api/transcripts/${item.id}`)).item;
+    }
+    state.messages.set(saved.id, item.benchmark ? "Saved and verified" : "Saved");
+    updateSelected(saved);
     await refreshStats();
   } catch (error) {
     state.messages.set(item.id, error.message);
