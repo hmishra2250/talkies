@@ -1,0 +1,2666 @@
+{
+  "code": {
+    "branch": "feat/adaptive-models",
+    "commit": "338b5a52c2c0e7147ab050eac43eaa12b8f0fcc3",
+    "dirty": false
+  },
+  "finished_at": "2026-10-05T21:02:33+00:00",
+  "kind": "talkies-benchmark-summary",
+  "libraries": {
+    "av": "18.1.0",
+    "ctranslate2": "4.8.1",
+    "faster-whisper": "1.2.1",
+    "numpy": "2.5.2",
+    "python": "3.13.12",
+    "sherpa-onnx": "1.13.8",
+    "talkies-local": "0.1.0"
+  },
+  "machine": {
+    "cpu_model": "Intel(R) Core(TM) i7-14700HX",
+    "distro": "Ubuntu 24.04.4 LTS",
+    "gpus": [
+      {
+        "cuda_driver": "13.2",
+        "driver": "595.84",
+        "index": 0,
+        "memory_total_mb": 8188,
+        "name": "NVIDIA GeForce RTX 4070 Laptop GPU"
+      }
+    ],
+    "kernel": "7.0.0-34-generic",
+    "logical_cpus": 28,
+    "machine": "x86_64",
+    "memory_total_mb": 15686,
+    "system": "Linux"
+  },
+  "options": {
+    "initial_prompt": "",
+    "language": "en",
+    "repeat_short_clips": 2,
+    "vad_filter": true
+  },
+  "results": [
+    {
+      "error": null,
+      "first_inference_seconds": 0.37,
+      "key": "faster-whisper:tiny.en@cuda/int8_float16/beam1",
+      "load_seconds": 1.115,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "tiny.en",
+        "repository": "Systran/faster-whisper-tiny.en",
+        "revision": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "1a5afae06a4db91c975c9a9d78be5cc110ee4ea022ad57d55492e4550e936b2a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 418.37,
+          "peak_gpu_mb": 306.0,
+          "peak_rss_mb": 866.9,
+          "seconds": 16.873
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 29.04,
+          "peak_gpu_mb": 192.0,
+          "peak_rss_mb": 330.2,
+          "seconds": 1.292
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 13.62,
+          "peak_gpu_mb": 210.0,
+          "peak_rss_mb": 640.7,
+          "seconds": 0.37
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "tiny.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.4839,
+          "jargon_words": 155,
+          "wer": 0.2047,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.4,
+            "jargon_words": 15,
+            "wer": 0.169,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.5426,
+            "jargon_words": 94,
+            "wer": 0.2416,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.3415,
+            "jargon_words": 41,
+            "wer": 0.1682,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.8,
+            "jargon_words": 5,
+            "wer": 0.2246,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.4839,
+            "jargon_words": 155,
+            "wer": 0.2047,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 13.376,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 10.94,
+        "real_time_factor": 0.0066,
+        "short_clip_latency_p50": 0.177,
+        "short_clip_latency_p95": 0.246,
+        "speed_x_real_time": 151.6
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.379,
+      "key": "faster-whisper:base.en@cuda/int8_float16/beam1",
+      "load_seconds": 1.335,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "base.en",
+        "repository": "Systran/faster-whisper-base.en",
+        "revision": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 574.66,
+          "peak_gpu_mb": 338.0,
+          "peak_rss_mb": 918.2,
+          "seconds": 19.954
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 37.81,
+          "peak_gpu_mb": 224.0,
+          "peak_rss_mb": 316.6,
+          "seconds": 1.578
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 8.13,
+          "peak_gpu_mb": 306.0,
+          "peak_rss_mb": 708.9,
+          "seconds": 0.38
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "base.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.3548,
+          "jargon_words": 155,
+          "wer": 0.162,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.2667,
+            "jargon_words": 15,
+            "wer": 0.1324,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4468,
+            "jargon_words": 94,
+            "wer": 0.1999,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.122,
+            "jargon_words": 41,
+            "wer": 0.1197,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.8,
+            "jargon_words": 5,
+            "wer": 0.2101,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.3548,
+            "jargon_words": 155,
+            "wer": 0.162,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 16.374,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 15.03,
+        "real_time_factor": 0.0081,
+        "short_clip_latency_p50": 0.173,
+        "short_clip_latency_p95": 0.243,
+        "speed_x_real_time": 123.8
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.434,
+      "key": "faster-whisper:small.en@cuda/int8_float16/beam1",
+      "load_seconds": 1.981,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "small.en",
+        "repository": "Systran/faster-whisper-small.en",
+        "revision": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 770.7,
+          "peak_gpu_mb": 594.0,
+          "peak_rss_mb": 931.1,
+          "seconds": 37.658
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 38.47,
+          "peak_gpu_mb": 416.0,
+          "peak_rss_mb": 673.3,
+          "seconds": 2.151
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 14.58,
+          "peak_gpu_mb": 562.0,
+          "peak_rss_mb": 796.0,
+          "seconds": 0.434
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "small.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.2774,
+          "jargon_words": 155,
+          "wer": 0.117,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0667,
+            "jargon_words": 15,
+            "wer": 0.0749,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4043,
+            "jargon_words": 94,
+            "wer": 0.1548,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0976,
+            "jargon_words": 41,
+            "wer": 0.0878,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0652,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.2774,
+            "jargon_words": 155,
+            "wer": 0.117,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 30.989,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 20.16,
+        "real_time_factor": 0.0153,
+        "short_clip_latency_p50": 0.309,
+        "short_clip_latency_p95": 0.455,
+        "speed_x_real_time": 65.4
+      },
+      "tags": [
+        "gpu",
+        "battery",
+        "quick",
+        "current-default"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.453,
+      "key": "faster-whisper:small.en@cuda/int8_float16/beam5",
+      "load_seconds": 1.233,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "small.en",
+        "repository": "Systran/faster-whisper-small.en",
+        "revision": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 959.74,
+          "peak_gpu_mb": 594.0,
+          "peak_rss_mb": 953.2,
+          "seconds": 51.053
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 21.21,
+          "peak_gpu_mb": 160.0,
+          "peak_rss_mb": 639.4,
+          "seconds": 1.318
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 10.77,
+          "peak_gpu_mb": 530.0,
+          "peak_rss_mb": 797.2,
+          "seconds": 0.458
+        }
+      },
+      "spec": {
+        "beam_size": 5,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "small.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.2774,
+          "jargon_words": 155,
+          "wer": 0.1089,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0667,
+            "jargon_words": 15,
+            "wer": 0.0732,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.3936,
+            "jargon_words": 94,
+            "wer": 0.1443,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0976,
+            "jargon_words": 41,
+            "wer": 0.078,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.2,
+            "jargon_words": 5,
+            "wer": 0.087,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.2774,
+            "jargon_words": 155,
+            "wer": 0.1089,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 42.578,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 25.1,
+        "real_time_factor": 0.021,
+        "short_clip_latency_p50": 0.345,
+        "short_clip_latency_p95": 0.556,
+        "speed_x_real_time": 47.6
+      },
+      "tags": [
+        "gpu",
+        "beam"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.481,
+      "key": "faster-whisper:medium.en@cuda/int8_float16/beam1",
+      "load_seconds": 3.934,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "medium.en",
+        "repository": "Systran/faster-whisper-medium.en",
+        "revision": "a29b04bd15381511a9af671baec01072039215e3",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "11b220779aea4c6f3ce9d2549c8a95ea869ed84066864b999531ef53e594fe5b"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1788.16,
+          "peak_gpu_mb": 1266.0,
+          "peak_rss_mb": 1427.9,
+          "seconds": 78.388
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 52.8,
+          "peak_gpu_mb": 864.0,
+          "peak_rss_mb": 1644.5,
+          "seconds": 4.126
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 13.57,
+          "peak_gpu_mb": 1234.0,
+          "peak_rss_mb": 1408.8,
+          "seconds": 0.48
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "medium.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.2968,
+          "jargon_words": 155,
+          "wer": 0.1064,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.1333,
+            "jargon_words": 15,
+            "wer": 0.1132,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4362,
+            "jargon_words": 94,
+            "wer": 0.1462,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0732,
+            "jargon_words": 41,
+            "wer": 0.0589,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0362,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.2968,
+            "jargon_words": 155,
+            "wer": 0.1064,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 61.955,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 46.77,
+        "real_time_factor": 0.0306,
+        "short_clip_latency_p50": 0.563,
+        "short_clip_latency_p95": 0.863,
+        "speed_x_real_time": 32.7
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.356,
+      "key": "faster-whisper:distil-small.en@cuda/int8_float16/beam1",
+      "load_seconds": 1.824,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "distil-small.en",
+        "repository": "Systran/faster-distil-whisper-small.en",
+        "revision": "ef77d90526ccd62cde3808ee70626a01e5cf83e4",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 527.09,
+          "peak_gpu_mb": 498.0,
+          "peak_rss_mb": 901.8,
+          "seconds": 27.029
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 24.99,
+          "peak_gpu_mb": 320.0,
+          "peak_rss_mb": 537.0,
+          "seconds": 2.033
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 10.41,
+          "peak_gpu_mb": 434.0,
+          "peak_rss_mb": 701.7,
+          "seconds": 0.357
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "distil-small.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.3484,
+          "jargon_words": 155,
+          "wer": 0.1638,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.2667,
+            "jargon_words": 15,
+            "wer": 0.1289,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4468,
+            "jargon_words": 94,
+            "wer": 0.2172,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.1951,
+            "jargon_words": 41,
+            "wer": 0.1172,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0507,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.3484,
+            "jargon_words": 155,
+            "wer": 0.1638,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 22.609,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 13.79,
+        "real_time_factor": 0.0111,
+        "short_clip_latency_p50": 0.211,
+        "short_clip_latency_p95": 0.301,
+        "speed_x_real_time": 89.7
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.465,
+      "key": "faster-whisper:distil-medium.en@cuda/int8_float16/beam1",
+      "load_seconds": 2.186,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "distil-medium.en",
+        "repository": "Systran/faster-distil-whisper-medium.en",
+        "revision": "80ddfce281f77766d8943d63109199fc8145dfa5",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "d4cb75d823dcd2647191064da76f026774c06c036908f38456165368d0e2d66a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 826.07,
+          "peak_gpu_mb": 850.0,
+          "peak_rss_mb": 1010.0,
+          "seconds": 36.857
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 27.23,
+          "peak_gpu_mb": 608.0,
+          "peak_rss_mb": 929.7,
+          "seconds": 2.398
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 14.71,
+          "peak_gpu_mb": 722.0,
+          "peak_rss_mb": 975.5,
+          "seconds": 0.471
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "distil-medium.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.4903,
+          "jargon_words": 155,
+          "wer": 0.1701,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.5333,
+            "jargon_words": 15,
+            "wer": 0.1098,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.5426,
+            "jargon_words": 94,
+            "wer": 0.2066,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.3902,
+            "jargon_words": 41,
+            "wer": 0.1498,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.2,
+            "jargon_words": 5,
+            "wer": 0.1087,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.4903,
+            "jargon_words": 155,
+            "wer": 0.1701,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 28.104,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 21.61,
+        "real_time_factor": 0.0139,
+        "short_clip_latency_p50": 0.283,
+        "short_clip_latency_p95": 0.392,
+        "speed_x_real_time": 72.2
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.611,
+      "key": "faster-whisper:distil-large-v3.5@cuda/int8_float16/beam1",
+      "load_seconds": 3.912,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "distil-large-v3.5",
+        "repository": "distil-whisper/distil-large-v3.5-ct2",
+        "revision": "9793ccc07920e0f830e1dba0343efcdf0ef8c903",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "c58b88b8585ffcd2135fddaaf421ce72cb223b32edea70d156aed1dea319a119"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1156.13,
+          "peak_gpu_mb": 1298.0,
+          "peak_rss_mb": 1345.8,
+          "seconds": 47.378
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 52.08,
+          "peak_gpu_mb": 1088.0,
+          "peak_rss_mb": 1621.7,
+          "seconds": 4.131
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 18.1,
+          "peak_gpu_mb": 1202.0,
+          "peak_rss_mb": 1292.3,
+          "seconds": 0.61
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "distil-large-v3.5"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.2,
+          "jargon_words": 155,
+          "wer": 0.0761,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 15,
+            "wer": 0.0662,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.3085,
+            "jargon_words": 94,
+            "wer": 0.1064,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0488,
+            "jargon_words": 41,
+            "wer": 0.0436,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0435,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.2,
+            "jargon_words": 155,
+            "wer": 0.0761,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 34.832,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 30.24,
+        "real_time_factor": 0.0172,
+        "short_clip_latency_p50": 0.392,
+        "short_clip_latency_p95": 0.532,
+        "speed_x_real_time": 58.2
+      },
+      "tags": [
+        "gpu",
+        "quick"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.681,
+      "key": "faster-whisper:distil-large-v3.5@cuda/float16/beam1",
+      "load_seconds": 2.842,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "distil-large-v3.5",
+        "repository": "distil-whisper/distil-large-v3.5-ct2",
+        "revision": "9793ccc07920e0f830e1dba0343efcdf0ef8c903",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "c58b88b8585ffcd2135fddaaf421ce72cb223b32edea70d156aed1dea319a119"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1415.16,
+          "peak_gpu_mb": 2194.0,
+          "peak_rss_mb": 838.8,
+          "seconds": 53.518
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 41.65,
+          "peak_gpu_mb": 2048.0,
+          "peak_rss_mb": 1603.9,
+          "seconds": 2.955
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 16.8,
+          "peak_gpu_mb": 2130.0,
+          "peak_rss_mb": 623.7,
+          "seconds": 0.686
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "distil-large-v3.5"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.1355,
+          "jargon_words": 155,
+          "wer": 0.0739,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 15,
+            "wer": 0.0784,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.1915,
+            "jargon_words": 94,
+            "wer": 0.0983,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0732,
+            "jargon_words": 41,
+            "wer": 0.0454,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0217,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.1355,
+            "jargon_words": 155,
+            "wer": 0.0739,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 40.37,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 37.01,
+        "real_time_factor": 0.0199,
+        "short_clip_latency_p50": 0.454,
+        "short_clip_latency_p95": 0.552,
+        "speed_x_real_time": 50.2
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.707,
+      "key": "faster-whisper:large-v3-turbo@cuda/int8_float16/beam1",
+      "load_seconds": 4.742,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "large-v3-turbo",
+        "repository": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1368.96,
+          "peak_gpu_mb": 1362.0,
+          "peak_rss_mb": 1405.9,
+          "seconds": 57.973
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 60.16,
+          "peak_gpu_mb": 1184.0,
+          "peak_rss_mb": 1732.9,
+          "seconds": 4.892
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 21.92,
+          "peak_gpu_mb": 1298.0,
+          "peak_rss_mb": 1355.0,
+          "seconds": 0.708
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "large-v3-turbo"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.1613,
+          "jargon_words": 155,
+          "wer": 0.0818,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0667,
+            "jargon_words": 15,
+            "wer": 0.0627,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.2447,
+            "jargon_words": 94,
+            "wer": 0.1198,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0244,
+            "jargon_words": 41,
+            "wer": 0.0454,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0145,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.1613,
+            "jargon_words": 155,
+            "wer": 0.0818,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 44.05,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 35.81,
+        "real_time_factor": 0.0217,
+        "short_clip_latency_p50": 0.436,
+        "short_clip_latency_p95": 0.55,
+        "speed_x_real_time": 46.0
+      },
+      "tags": [
+        "gpu",
+        "battery",
+        "quick"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.667,
+      "key": "faster-whisper:large-v3-turbo@cuda/float16/beam1",
+      "load_seconds": 2.506,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "large-v3-turbo",
+        "repository": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1754.28,
+          "peak_gpu_mb": 2418.0,
+          "peak_rss_mb": 839.2,
+          "seconds": 71.328
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 39.25,
+          "peak_gpu_mb": 2208.0,
+          "peak_rss_mb": 1577.6,
+          "seconds": 2.8
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 19.72,
+          "peak_gpu_mb": 2290.0,
+          "peak_rss_mb": 623.2,
+          "seconds": 0.667
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "large-v3-turbo"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.1226,
+          "jargon_words": 155,
+          "wer": 0.0813,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 15,
+            "wer": 0.0505,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.1915,
+            "jargon_words": 94,
+            "wer": 0.116,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0244,
+            "jargon_words": 41,
+            "wer": 0.0522,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.029,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.1226,
+            "jargon_words": 155,
+            "wer": 0.0813,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 53.354,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 45.88,
+        "real_time_factor": 0.0263,
+        "short_clip_latency_p50": 0.53,
+        "short_clip_latency_p95": 0.679,
+        "speed_x_real_time": 38.0
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.926,
+      "key": "faster-whisper:large-v3@cuda/int8_float16/beam1",
+      "load_seconds": 7.484,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "large-v3",
+        "repository": "Systran/faster-whisper-large-v3",
+        "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 3417.01,
+          "peak_gpu_mb": 2450.0,
+          "peak_rss_mb": 2188.9,
+          "seconds": 146.94
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 90.11,
+          "peak_gpu_mb": 1952.0,
+          "peak_rss_mb": 3116.2,
+          "seconds": 7.723
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 23.11,
+          "peak_gpu_mb": 2290.0,
+          "peak_rss_mb": 2170.2,
+          "seconds": 0.925
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8_float16",
+        "device": "cuda",
+        "engine": "faster-whisper",
+        "model": "large-v3"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.0839,
+          "jargon_words": 155,
+          "wer": 0.056,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0667,
+            "jargon_words": 15,
+            "wer": 0.0296,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.0957,
+            "jargon_words": 94,
+            "wer": 0.0719,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0732,
+            "jargon_words": 41,
+            "wer": 0.0479,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0217,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.0839,
+            "jargon_words": 155,
+            "wer": 0.056,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 106.648,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 89.37,
+        "real_time_factor": 0.0526,
+        "short_clip_latency_p50": 0.99,
+        "short_clip_latency_p95": 1.555,
+        "speed_x_real_time": 19.0
+      },
+      "tags": [
+        "gpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.362,
+      "key": "faster-whisper:tiny.en@cpu/int8/beam1",
+      "load_seconds": 1.354,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "tiny.en",
+        "repository": "Systran/faster-whisper-tiny.en",
+        "revision": "0d3d19a32d3338f10357c0889762bd8d64bbdeba",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "1a5afae06a4db91c975c9a9d78be5cc110ee4ea022ad57d55492e4550e936b2a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 131.79,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 509.0,
+          "seconds": 34.516
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 14.8,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 221.6,
+          "seconds": 1.694
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 1.5,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 288.1,
+          "seconds": 0.361
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "tiny.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.4903,
+          "jargon_words": 155,
+          "wer": 0.2053,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.4,
+            "jargon_words": 15,
+            "wer": 0.1794,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.5319,
+            "jargon_words": 94,
+            "wer": 0.2411,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.3902,
+            "jargon_words": 41,
+            "wer": 0.1657,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.8,
+            "jargon_words": 5,
+            "wer": 0.2391,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.4903,
+            "jargon_words": 155,
+            "wer": 0.2053,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 27.613,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 3.45,
+        "real_time_factor": 0.0136,
+        "short_clip_latency_p50": 0.33,
+        "short_clip_latency_p95": 0.483,
+        "speed_x_real_time": 73.4
+      },
+      "tags": [
+        "cpu",
+        "battery"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.495,
+      "key": "faster-whisper:base.en@cpu/int8/beam1",
+      "load_seconds": 0.685,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "base.en",
+        "repository": "Systran/faster-whisper-base.en",
+        "revision": "3d3d5dee26484f91867d81cb899cfcf72b96be6c",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "2a166925539a16005f14ff328359f9b9adb9dc4fb631bb3b227526862e93e2ef"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 227.86,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 549.1,
+          "seconds": 65.767
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 31.29,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 236.2,
+          "seconds": 0.892
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 19.78,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 370.8,
+          "seconds": 0.495
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "base.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.4258,
+          "jargon_words": 155,
+          "wer": 0.169,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.2667,
+            "jargon_words": 15,
+            "wer": 0.1341,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.5426,
+            "jargon_words": 94,
+            "wer": 0.2095,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.1707,
+            "jargon_words": 41,
+            "wer": 0.1228,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.8,
+            "jargon_words": 5,
+            "wer": 0.2464,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.4258,
+            "jargon_words": 155,
+            "wer": 0.169,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 53.944,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 5.96,
+        "real_time_factor": 0.0266,
+        "short_clip_latency_p50": 0.579,
+        "short_clip_latency_p95": 0.701,
+        "speed_x_real_time": 37.6
+      },
+      "tags": [
+        "cpu",
+        "battery",
+        "quick"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 1.124,
+      "key": "faster-whisper:small.en@cpu/int8/beam1",
+      "load_seconds": 1.583,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "small.en",
+        "repository": "Systran/faster-whisper-small.en",
+        "revision": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "62b2a45b05ee59acb4a5341b33ee35e041395d378d418a18acfe4c9e768ee37a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 490.72,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 824.8,
+          "seconds": 148.153
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 24.12,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 532.5,
+          "seconds": 1.717
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 25.05,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 725.4,
+          "seconds": 1.124
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "small.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.2065,
+          "jargon_words": 155,
+          "wer": 0.1118,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.1333,
+            "jargon_words": 15,
+            "wer": 0.0836,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.2979,
+            "jargon_words": 94,
+            "wer": 0.1515,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0488,
+            "jargon_words": 41,
+            "wer": 0.0749,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0652,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.2065,
+            "jargon_words": 155,
+            "wer": 0.1118,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 120.845,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 12.84,
+        "real_time_factor": 0.0596,
+        "short_clip_latency_p50": 1.358,
+        "short_clip_latency_p95": 1.576,
+        "speed_x_real_time": 16.8
+      },
+      "tags": [
+        "cpu",
+        "battery",
+        "quick"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 1.0,
+      "key": "faster-whisper:distil-small.en@cpu/int8/beam1",
+      "load_seconds": 1.276,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "distil-small.en",
+        "repository": "Systran/faster-distil-whisper-small.en",
+        "revision": "ef77d90526ccd62cde3808ee70626a01e5cf83e4",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "1187de3982cdcf962a2fb8f797e429fb4651b875b18fe9ce50b58b52fc9072b7"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 379.41,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 664.0,
+          "seconds": 122.735
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 8.25,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 402.8,
+          "seconds": 1.602
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 4.33,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 564.4,
+          "seconds": 1.0
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "distil-small.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.3677,
+          "jargon_words": 155,
+          "wer": 0.1658,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.3333,
+            "jargon_words": 15,
+            "wer": 0.122,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4574,
+            "jargon_words": 94,
+            "wer": 0.2081,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.2195,
+            "jargon_words": 41,
+            "wer": 0.1369,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0507,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.3677,
+            "jargon_words": 155,
+            "wer": 0.1658,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 99.078,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 9.92,
+        "real_time_factor": 0.0489,
+        "short_clip_latency_p50": 1.153,
+        "short_clip_latency_p95": 1.382,
+        "speed_x_real_time": 20.5
+      },
+      "tags": [
+        "cpu",
+        "battery"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 3.119,
+      "key": "faster-whisper:medium.en@cpu/int8/beam1",
+      "load_seconds": 3.136,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "medium.en",
+        "repository": "Systran/faster-whisper-medium.en",
+        "revision": "a29b04bd15381511a9af671baec01072039215e3",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "11b220779aea4c6f3ce9d2549c8a95ea869ed84066864b999531ef53e594fe5b"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1248.19,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 2116.2,
+          "seconds": 398.32
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 25.71,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 1637.6,
+          "seconds": 3.339
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 32.98,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 1987.7,
+          "seconds": 3.119
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "medium.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.2968,
+          "jargon_words": 155,
+          "wer": 0.1075,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.1333,
+            "jargon_words": 15,
+            "wer": 0.1115,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4255,
+            "jargon_words": 94,
+            "wer": 0.1467,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0732,
+            "jargon_words": 41,
+            "wer": 0.0577,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.2,
+            "jargon_words": 5,
+            "wer": 0.087,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.2968,
+            "jargon_words": 155,
+            "wer": 0.1075,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 323.147,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 32.65,
+        "real_time_factor": 0.1594,
+        "short_clip_latency_p50": 3.461,
+        "short_clip_latency_p95": 4.108,
+        "speed_x_real_time": 6.3
+      },
+      "tags": [
+        "cpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 2.756,
+      "key": "faster-whisper:distil-medium.en@cpu/int8/beam1",
+      "load_seconds": 2.699,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "distil-medium.en",
+        "repository": "Systran/faster-distil-whisper-medium.en",
+        "revision": "80ddfce281f77766d8943d63109199fc8145dfa5",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "d4cb75d823dcd2647191064da76f026774c06c036908f38456165368d0e2d66a"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 895.21,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 1136.7,
+          "seconds": 285.66
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 17.11,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 891.0,
+          "seconds": 2.995
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 11.03,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 1129.4,
+          "seconds": 2.755
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "distil-medium.en"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.4645,
+          "jargon_words": 155,
+          "wer": 0.1794,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.5333,
+            "jargon_words": 15,
+            "wer": 0.108,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.5213,
+            "jargon_words": 94,
+            "wer": 0.2138,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.3415,
+            "jargon_words": 41,
+            "wer": 0.1651,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.2,
+            "jargon_words": 5,
+            "wer": 0.1232,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.4645,
+            "jargon_words": 155,
+            "wer": 0.1794,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 229.774,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 23.41,
+        "real_time_factor": 0.1133,
+        "short_clip_latency_p50": 2.732,
+        "short_clip_latency_p95": 2.974,
+        "speed_x_real_time": 8.8
+      },
+      "tags": [
+        "cpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 5.134,
+      "key": "faster-whisper:large-v3-turbo@cpu/int8/beam1",
+      "load_seconds": 3.083,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "engine": "faster-whisper",
+        "engine_version": "1.2.1",
+        "model": "large-v3-turbo",
+        "repository": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+        "revision": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+        "runtime_version": "4.8.1",
+        "weights_sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 1544.87,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 2138.7,
+          "seconds": 504.596
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 37.73,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 1727.3,
+          "seconds": 3.236
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 16.53,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 2048.4,
+          "seconds": 5.134
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "faster-whisper",
+        "model": "large-v3-turbo"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.1806,
+          "jargon_words": 155,
+          "wer": 0.0872,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 15,
+            "wer": 0.0523,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.2766,
+            "jargon_words": 94,
+            "wer": 0.1294,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.0488,
+            "jargon_words": 41,
+            "wer": 0.0516,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.0,
+            "jargon_words": 5,
+            "wer": 0.0145,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.1806,
+            "jargon_words": 155,
+            "wer": 0.0872,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 400.1,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 40.41,
+        "real_time_factor": 0.1973,
+        "short_clip_latency_p50": 4.921,
+        "short_clip_latency_p95": 5.26,
+        "speed_x_real_time": 5.1
+      },
+      "tags": [
+        "cpu"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.556,
+      "key": "sherpa-onnx:parakeet-tdt-0.6b-v2@cpu/int8/beam1",
+      "load_seconds": 3.522,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "chunk_seconds": 30,
+        "engine": "sherpa-onnx",
+        "engine_version": "1.13.8",
+        "license": "CC-BY-4.0",
+        "model": "parakeet-tdt-0.6b-v2",
+        "repository": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+        "revision": "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad",
+        "runtime_version": "1.13.8",
+        "threads": 8,
+        "weights_sha256": "a32b12d17bbbc309d0686fbbcc2987b5e9b8333a7da83fa6b089f0a2acd651ab"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 352.54,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 1383.8,
+          "seconds": 112.97
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 26.81,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 800.4,
+          "seconds": 3.837
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 23.7,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 882.2,
+          "seconds": 0.556
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "sherpa-onnx",
+        "model": "parakeet-tdt-0.6b-v2"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.3742,
+          "jargon_words": 155,
+          "wer": 0.1118,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.4,
+            "jargon_words": 15,
+            "wer": 0.1063,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4255,
+            "jargon_words": 94,
+            "wer": 0.1443,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.1951,
+            "jargon_words": 41,
+            "wer": 0.0675,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.8,
+            "jargon_words": 5,
+            "wer": 0.1667,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.3742,
+            "jargon_words": 155,
+            "wer": 0.1118,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 97.614,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 9.22,
+        "real_time_factor": 0.0481,
+        "short_clip_latency_p50": 0.767,
+        "short_clip_latency_p95": 1.161,
+        "speed_x_real_time": 20.8
+      },
+      "tags": [
+        "cpu",
+        "sherpa",
+        "battery",
+        "quick"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.283,
+      "key": "sherpa-onnx:parakeet-tdt-110m@cpu/int8/beam1",
+      "load_seconds": 1.012,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "chunk_seconds": 30,
+        "engine": "sherpa-onnx",
+        "engine_version": "1.13.8",
+        "license": "CC-BY-4.0",
+        "model": "parakeet-tdt-110m",
+        "repository": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
+        "revision": "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
+        "runtime_version": "1.13.8",
+        "threads": 8,
+        "weights_sha256": "0f35509ddeb9b39002fb077d979a9fe74f06eb0bc4dd5c34f512f82e5111d657"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 177.11,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 805.7,
+          "seconds": 48.318
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 31.96,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 228.2,
+          "seconds": 1.127
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 32.2,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 278.0,
+          "seconds": 0.286
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "sherpa-onnx",
+        "model": "parakeet-tdt-110m"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.6968,
+          "jargon_words": 155,
+          "wer": 0.1667,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.8667,
+            "jargon_words": 15,
+            "wer": 0.1603,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.6383,
+            "jargon_words": 94,
+            "wer": 0.209,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.7317,
+            "jargon_words": 41,
+            "wer": 0.1117,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 1.0,
+            "jargon_words": 5,
+            "wer": 0.2029,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.6968,
+            "jargon_words": 155,
+            "wer": 0.1667,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 41.538,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 4.63,
+        "real_time_factor": 0.0205,
+        "short_clip_latency_p50": 0.368,
+        "short_clip_latency_p95": 0.549,
+        "speed_x_real_time": 48.8
+      },
+      "tags": [
+        "cpu",
+        "sherpa",
+        "battery"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.285,
+      "key": "sherpa-onnx:moonshine-tiny@cpu/int8/beam1",
+      "load_seconds": 0.76,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "chunk_seconds": 30,
+        "engine": "sherpa-onnx",
+        "engine_version": "1.13.8",
+        "license": "MIT",
+        "model": "moonshine-tiny",
+        "repository": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2",
+        "revision": "d5fe6ec4334fef36255b2a4010412cad4c007e33103fec62fb5d17cad88086f2",
+        "runtime_version": "1.13.8",
+        "threads": 8,
+        "weights_sha256": "8774dfba578de027ec6595c2c654a0836434489bc963a0db124a7f181f571acb"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 200.89,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 724.8,
+          "seconds": 60.504
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 38.25,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 199.6,
+          "seconds": 0.977
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 22.62,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 265.6,
+          "seconds": 0.285
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "sherpa-onnx",
+        "model": "moonshine-tiny"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.6581,
+          "jargon_words": 155,
+          "wer": 0.2379,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.3333,
+            "jargon_words": 15,
+            "wer": 0.1916,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.8298,
+            "jargon_words": 94,
+            "wer": 0.2905,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.4146,
+            "jargon_words": 41,
+            "wer": 0.1934,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.4,
+            "jargon_words": 5,
+            "wer": 0.1594,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.6581,
+            "jargon_words": 155,
+            "wer": 0.2379,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 52.958,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 5.25,
+        "real_time_factor": 0.0261,
+        "short_clip_latency_p50": 0.406,
+        "short_clip_latency_p95": 0.661,
+        "speed_x_real_time": 38.3
+      },
+      "tags": [
+        "cpu",
+        "sherpa",
+        "battery"
+      ]
+    },
+    {
+      "error": null,
+      "first_inference_seconds": 0.345,
+      "key": "sherpa-onnx:moonshine-base@cpu/int8/beam1",
+      "load_seconds": 1.229,
+      "power": {
+        "battery_pct": 91.0,
+        "gpu_runtime_status": "active",
+        "on_ac": true,
+        "profile": "power-saver"
+      },
+      "provenance": {
+        "chunk_seconds": 30,
+        "engine": "sherpa-onnx",
+        "engine_version": "1.13.8",
+        "license": "MIT",
+        "model": "moonshine-base",
+        "repository": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-base-en-int8.tar.bz2",
+        "revision": "21870cecaa2e44e4e2bf63e02d1072bed183ccd10284871353bd9d24dad14e5e",
+        "runtime_version": "1.13.8",
+        "threads": 8,
+        "weights_sha256": "7e38770f776f2e5583a53b052936005df2ba5c833d7e09c2a5fd796b94bf73e2"
+      },
+      "resources": {
+        "inference": {
+          "battery_joules": null,
+          "gpu_joules": 310.62,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 946.1,
+          "seconds": 91.852
+        },
+        "load": {
+          "battery_joules": null,
+          "gpu_joules": 39.6,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 377.2,
+          "seconds": 1.44
+        },
+        "warm": {
+          "battery_joules": null,
+          "gpu_joules": 6.65,
+          "peak_gpu_mb": 0.0,
+          "peak_rss_mb": 442.4,
+          "seconds": 0.35
+        }
+      },
+      "spec": {
+        "beam_size": 1,
+        "compute_type": "int8",
+        "device": "cpu",
+        "engine": "sherpa-onnx",
+        "model": "moonshine-base"
+      },
+      "status": "ok",
+      "summary": {
+        "accuracy": {
+          "clips": 38,
+          "jargon_miss_rate": 0.3871,
+          "jargon_words": 155,
+          "wer": 0.152,
+          "words": 4427
+        },
+        "audio_seconds": 2027.86,
+        "battery_joules_per_audio_minute": null,
+        "by_bucket": {
+          "10_to_30s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.2667,
+            "jargon_words": 15,
+            "wer": 0.1429,
+            "words": 574
+          },
+          "2_to_10m": {
+            "clips": 6,
+            "jargon_miss_rate": 0.4787,
+            "jargon_words": 94,
+            "wer": 0.1807,
+            "words": 2086
+          },
+          "30_to_120s": {
+            "clips": 12,
+            "jargon_miss_rate": 0.2195,
+            "jargon_words": 41,
+            "wer": 0.1203,
+            "words": 1629
+          },
+          "under_10s": {
+            "clips": 8,
+            "jargon_miss_rate": 0.4,
+            "jargon_words": 5,
+            "wer": 0.1304,
+            "words": 138
+          }
+        },
+        "by_reference_source": {
+          "model:large-v3": {
+            "clips": 38,
+            "jargon_miss_rate": 0.3871,
+            "jargon_words": 155,
+            "wer": 0.152,
+            "words": 4427
+          }
+        },
+        "compute_seconds": 79.509,
+        "empty_outputs": 0,
+        "gpu_joules_per_audio_minute": 8.12,
+        "real_time_factor": 0.0392,
+        "short_clip_latency_p50": 0.711,
+        "short_clip_latency_p95": 0.99,
+        "speed_x_real_time": 25.5
+      },
+      "tags": [
+        "cpu",
+        "sherpa",
+        "battery"
+      ]
+    }
+  ],
+  "schema_version": 2,
+  "set": {
+    "audio_seconds": 2027.86,
+    "buckets": null,
+    "clips": 38,
+    "manifest_sha256": "0e13fcb2d698269bfd623e6901efa9771e3a3de5e0eaffdfe127cecfc742014b",
+    "references": {
+      "model:large-v3": 38
+    },
+    "set_id": "c2f38d5bdd19"
+  },
+  "started_at": "2026-10-05T20:18:49+00:00"
+}

@@ -78,6 +78,7 @@ def test_run_benchmark_records_provenance_and_writes_each_row(tmp_path: Path, mo
     safe = summary(report)
     assert "clips" not in json.dumps(safe["results"])
     assert "hostname" not in safe["machine"]
+    assert "source" not in safe["code"]
     assert "tiny.en" in markdown(report)
 
 

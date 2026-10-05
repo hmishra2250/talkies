@@ -52,7 +52,7 @@ def summary(report: dict[str, Any]) -> dict[str, Any]:
         "finished_at": report.get("finished_at"),
         "set": report["set"],
         "options": report["options"],
-        "code": report["code"],
+        "code": {key: value for key, value in report["code"].items() if key != "source"},
         "libraries": report["libraries"],
         "machine": {
             key: value
