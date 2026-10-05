@@ -377,3 +377,21 @@ def test_dashboard_marks_and_filters_benchmark_clips(tmp_path: Path, monkeypatch
         assert item["benchmark"]["draft"] == "Verified text"
     finally:
         handle.shutdown()
+
+
+def test_dashboard_retry_passes_model_override(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    transcript_id = store.save(mode="dictation", text="rough", audio_path=tmp_path / "a.wav",
+                               note_path=None, metadata={}, status="saved")
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0)
+    try:
+        _send_json(f"{handle.url}api/transcripts/{transcript_id}/retry", "POST",
+                   {"model": "gpu-best"})
+        assert service.requests[-1] == {
+            "command": "retry_transcript", "transcript_id": transcript_id, "model": "gpu-best"
+        }
+        reports = _read_json(f"{handle.url}api/benchmarks")
+        assert reports["ok"] is True and "reports" in reports
+    finally:
+        handle.shutdown()

@@ -146,6 +146,24 @@ class _DashboardContext:
         self._benchmark_cache = (mtime, clips)
         return clips
 
+    def benchmarks(self, limit: int = 3) -> dict[str, object]:
+        """Text-free summaries of the newest benchmark result files."""
+
+        import json
+
+        from .benchreport import summary
+        from .benchrun import results_dir
+
+        directory = results_dir()
+        files = sorted(directory.glob("*.json"), reverse=True)[:limit] if directory.is_dir() else []
+        reports = []
+        for path in files:
+            try:
+                reports.append(summary(json.loads(path.read_text(encoding="utf-8"))))
+            except (OSError, ValueError, KeyError):
+                continue
+        return {"reports": reports}
+
     def refresh_benchmark(self) -> dict[str, object]:
         from .benchset import latest_set, refresh_from_history
 
@@ -220,6 +238,7 @@ class _DashboardContext:
         replacements = getattr(config, "replacements", {}) or {}
         return {
             "model": getattr(transcription, "model", None),
+            "profile": getattr(transcription, "profile", None),
             "paste": getattr(behavior, "paste", None),
             "keep_dictation_audio": getattr(behavior, "keep_dictation_audio", None),
             "hold_key": getattr(behavior, "hold_key", None),
@@ -281,12 +300,13 @@ class _DashboardContext:
             )
         return response
 
-    def retry(self, transcript_id: int) -> dict[str, object]:
+    def retry(self, transcript_id: int, model: str | None = None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Retry requires the Talkies service")
-        response = self.target.handle(
-            {"command": "retry_transcript", "transcript_id": transcript_id}
-        )
+        request: dict[str, object] = {"command": "retry_transcript", "transcript_id": transcript_id}
+        if model:
+            request["model"] = model
+        response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -397,7 +417,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path.endswith("/retry"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
-                self._send_json({"ok": True, "item": self.server.context.retry(transcript_id)})
+                model = self._read_json().get("model")
+                item = self.server.context.retry(transcript_id, str(model) if model else None)
+                self._send_json({"ok": True, "item": item})
                 return
             if parsed.path.endswith("/paste"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
@@ -469,6 +491,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/stats":
             self._send_json({"ok": True, "stats": context.stats()})
+            return
+        if path == "/api/benchmarks":
+            self._send_json({"ok": True, **context.benchmarks()})
             return
         if path == "/api/settings":
             self._send_json({"ok": True, "settings": context.settings()})

@@ -13,6 +13,7 @@
         <div>
           <h1>Talkies</h1>
           <p id="serviceState">Connecting</p>
+          <p id="modelPlan" class="model-plan" hidden></p>
         </div>
         <button id="refreshButton" class="secondary-button" type="button" title="Refresh" aria-label="Refresh">
           Refresh
@@ -76,6 +77,10 @@
                 <dd id="modelSetting">-</dd>
               </div>
               <div>
+                <dt>Profile</dt>
+                <dd id="profileSetting">-</dd>
+              </div>
+              <div>
                 <dt>Paste</dt>
                 <dd id="pasteSetting">-</dd>
               </div>
@@ -111,6 +116,10 @@
               </div>
               <p id="hotkeyState" role="status" aria-live="polite"></p>
             </div>
+          </details>
+          <details>
+            <summary>Benchmarks</summary>
+            <div id="benchmarks" class="benchmarks"></div>
           </details>
           <details>
             <summary>Breakdown</summary>

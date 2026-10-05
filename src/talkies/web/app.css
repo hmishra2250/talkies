@@ -648,3 +648,32 @@ dd {
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
+
+.model-plan {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.model-plan.held-back {
+  color: var(--accent-strong);
+}
+
+.benchmark-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+
+.benchmark-table th,
+.benchmark-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.benchmark-table td:not(:first-child),
+.benchmark-table th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

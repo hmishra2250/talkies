@@ -15,6 +15,9 @@ const state = {
 const nodes = {
   refreshButton: document.querySelector("#refreshButton"),
   serviceState: document.querySelector("#serviceState"),
+  modelPlan: document.querySelector("#modelPlan"),
+  profileSetting: document.querySelector("#profileSetting"),
+  benchmarks: document.querySelector("#benchmarks"),
   wordsToday: document.querySelector("#wordsToday"),
   wordsWeek: document.querySelector("#wordsWeek"),
   wpm: document.querySelector("#wpm"),
@@ -79,6 +82,7 @@ async function refresh() {
     refreshSettings(),
     refreshHotkey(),
     refreshHistory(),
+    refreshBenchmarks(),
   ]);
 }
 
@@ -91,9 +95,80 @@ async function refreshHealth() {
       bits.push(service.model);
     }
     nodes.serviceState.textContent = bits.join(" - ");
+    renderModelPlan(service.model_plan);
   } catch (error) {
     nodes.serviceState.textContent = error.message;
   }
+}
+
+function renderModelPlan(plan) {
+  if (!plan) {
+    nodes.modelPlan.hidden = true;
+    return;
+  }
+  let text = `Using ${plan.chosen_model} on ${plan.chosen_backend}`;
+  if (plan.held_back && plan.constraints.length) {
+    const reason = plan.constraints[0];
+    text += `. Held back: ${reason.detail}. ${plan.wanted_model} when you ${reason.clears_when}.`;
+  }
+  nodes.modelPlan.textContent = text;
+  nodes.modelPlan.classList.toggle("held-back", Boolean(plan.held_back));
+  nodes.modelPlan.hidden = false;
+}
+
+async function refreshBenchmarks() {
+  try {
+    const response = await getJson("/api/benchmarks");
+    renderBenchmarks(response.reports || []);
+  } catch (error) {
+    nodes.benchmarks.textContent = error.message;
+  }
+}
+
+function renderBenchmarks(reports) {
+  nodes.benchmarks.replaceChildren();
+  if (!reports.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-copy";
+    empty.textContent = "No benchmark results yet. Run `talkies benchmark run`.";
+    nodes.benchmarks.append(empty);
+    return;
+  }
+  const report = reports[0];
+  const caption = document.createElement("p");
+  caption.className = "empty-copy";
+  const references = Object.entries(report.set.references || {})
+    .map(([source, count]) => `${count} ${source}`)
+    .join(", ");
+  caption.textContent = `${formatDate(report.started_at)} · set ${report.set.set_id} · ` +
+    `${report.set.clips} clips (${references}) · ${String(report.code.commit || "").slice(0, 8)}`;
+  const table = document.createElement("table");
+  table.className = "benchmark-table";
+  table.innerHTML =
+    "<thead><tr><th>Model</th><th>WER</th><th>Speed</th><th>VRAM</th></tr></thead>";
+  const body = document.createElement("tbody");
+  for (const row of report.results) {
+    const tr = document.createElement("tr");
+    const summary = row.summary || {};
+    const sources = summary.by_reference_source || {};
+    const wer = (sources.human || summary.accuracy || {}).wer;
+    const inference = (row.resources || {}).inference || {};
+    const cells = [
+      `${row.spec.model} ${row.spec.device}`,
+      row.status !== "ok" ? "failed" : wer == null ? "–" : `${(wer * 100).toFixed(1)}%`,
+      summary.speed_x_real_time ? `${summary.speed_x_real_time}x` : "–",
+      inference.peak_gpu_mb ? `${Math.round(inference.peak_gpu_mb)} MB` : "–",
+    ];
+    for (const value of cells) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    tr.title = row.key;
+    body.append(tr);
+  }
+  table.append(body);
+  nodes.benchmarks.append(caption, table);
 }
 
 async function refreshStats() {
@@ -110,6 +185,7 @@ async function refreshSettings() {
   const response = await getJson("/api/settings");
   const settings = response.settings || {};
   nodes.modelSetting.textContent = settings.model || "-";
+  nodes.profileSetting.textContent = settings.profile || "fixed";
   nodes.pasteSetting.textContent = valueLabel(settings.paste);
   nodes.audioSetting.textContent = settings.keep_dictation_audio ? "Kept" : "Temporary";
   renderDictionary(settings.replacements || []);
@@ -326,6 +402,16 @@ function renderTranscriptCard(item) {
   const meta = document.createElement("p");
   meta.className = "transcript-meta";
   meta.textContent = `${formatDate(item.created_at)} - ${item.mode} - ${item.status} - ${wordLabel(item)}`;
+  const plan = (item.metadata || {}).model_plan;
+  if (plan && plan.held_back && item.audio_path) {
+    const badge = document.createElement("span");
+    badge.className = "benchmark-badge";
+    const reason = (plan.constraints || [])[0];
+    badge.textContent = "Improvable";
+    badge.title = `Made with ${plan.used}${reason ? ` (${reason.detail})` : ""}. ` +
+      `${plan.wanted} is available for re-transcription.`;
+    meta.append(" ", badge);
+  }
   if (item.benchmark) {
     const badge = document.createElement("span");
     const verified = item.benchmark.reference_source === "human";
@@ -349,6 +435,8 @@ function renderTranscriptCard(item) {
   }
   if (item.status === "failed" && item.audio_path) {
     actions.prepend(actionButton("retry", "Retry transcription"));
+  } else if (plan && plan.held_back && item.audio_path) {
+    actions.prepend(actionButton("upgrade", `Re-transcribe with ${plan.wanted}`));
   }
   header.append(meta, actions);
 
@@ -431,6 +519,8 @@ async function handleHistoryClick(event) {
   }
   if (button.dataset.action === "retry") {
     await retrySelected(item);
+  } else if (button.dataset.action === "upgrade") {
+    await retrySelected(item, item.metadata.model_plan.wanted);
   } else if (button.dataset.action === "copy") {
     await pasteSelected(item);
   } else if (button.dataset.action === "status") {
@@ -562,11 +652,13 @@ async function setSelectedStatus(item, status) {
   }
 }
 
-async function retrySelected(item) {
+async function retrySelected(item, model = null) {
   state.messages.set(item.id, "Transcribing. Long recordings can take a minute.");
   renderHistory();
   try {
-    const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
+    const response = await sendJson(
+      `/api/transcripts/${item.id}/retry`, "POST", model ? { model } : {},
+    );
     const words = response.item.words || 0;
     state.messages.set(
       response.item.id,
