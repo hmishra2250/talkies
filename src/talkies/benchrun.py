@@ -571,6 +571,45 @@ def run_benchmark(
     return path
 
 
+def rescore(result_path: Path, set_dir: Path) -> dict[str, Any]:
+    """Re-score saved hypotheses against the set's current references.
+
+    Transcripts are stored in the result, so correcting references later does not require
+    running the models again. Timing, memory and energy figures are left untouched.
+    """
+
+    report = json.loads(result_path.read_text(encoding="utf-8"))
+    manifest = load_manifest(set_dir)
+    if manifest["set_id"] != report["set"]["set_id"]:
+        raise ValueError("The result was produced on a different benchmark set")
+    clips = {clip.clip_id: clip for clip in load_clips(set_dir)}
+    for row in report["results"]:
+        for clip_row in row.get("clips", []):
+            clip = clips.get(clip_row["clip_id"])
+            if clip is None:
+                continue
+            clip_row["reference_source"] = clip.reference_source
+            if clip.reference:
+                clip_row["score"] = score_clip(clip.reference, clip_row["hypothesis"])
+            else:
+                clip_row.pop("score", None)
+        if row.get("clips"):
+            energy = {
+                key: value
+                for key, value in (row.get("summary") or {}).items()
+                if key.endswith("_per_audio_minute")
+            }
+            row["summary"] = {**summarise(row["clips"]), **energy}
+    used = {clip_row["clip_id"] for row in report["results"] for clip_row in row.get("clips", [])}
+    report["set"]["references"] = _count(
+        clip.reference_source for clip in clips.values() if clip.clip_id in used
+    )
+    report["set"]["manifest_sha256"] = manifest_digest(set_dir)
+    report["rescored_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    result_path.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return report
+
+
 def _one_line(row: dict[str, Any]) -> str:
     if row["status"] != "ok":
         return f"failed: {row.get('error')}"

@@ -10,12 +10,12 @@ from pathlib import Path
 
 from . import benchset
 from .benchreport import markdown, summary
-from .benchrun import MatrixEntry, load_clips, load_matrix, run_benchmark, run_spec
+from .benchrun import MatrixEntry, load_clips, load_matrix, rescore, run_benchmark, run_spec
 from .engines import FASTER_WHISPER, SHERPA_ONNX, DecodeOptions, ModelSpec
 from .engines.sherpa_engine import SHERPA_MODELS
 from .store import TranscriptStore
 
-COMMANDS = {"set", "download", "run", "report"}
+COMMANDS = {"set", "download", "run", "report", "rescore"}
 DEFAULT_MATRIX = "benchmark-matrix.toml"
 
 
@@ -54,6 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--repeat", type=int, default=2, help="runs per clip under 30 s")
     run.add_argument("--output-dir", type=Path)
 
+    again = commands.add_parser("rescore", help="re-score results against current references")
+    again.add_argument("result", type=Path)
+    again.add_argument("--set", dest="set_id")
+
     report = commands.add_parser("report", help="render a result file")
     report.add_argument("result", type=Path)
     report.add_argument("--format", choices=["markdown", "summary"], default="markdown")
@@ -69,6 +73,10 @@ def main(argv: list[str]) -> int:
             return _download(args.models)
         if args.command == "run":
             return _run(args)
+        if args.command == "rescore":
+            report = rescore(args.result, _set_dir(args.set_id))
+            print(f"Re-scored against references: {report['set']['references']}")
+            return 0
         return _report(args)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"talkies: benchmark failed: {exc}", file=sys.stderr)

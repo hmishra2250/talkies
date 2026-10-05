@@ -79,3 +79,31 @@ def test_run_benchmark_records_provenance_and_writes_each_row(tmp_path: Path, mo
     assert "clips" not in json.dumps(safe["results"])
     assert "hostname" not in safe["machine"]
     assert "tiny.en" in markdown(report)
+
+
+def test_rescore_uses_current_references_without_rerunning(tmp_path: Path) -> None:
+    from test_benchset import BUCKETS, _store
+
+    from talkies import benchset
+
+    directory = benchset.build_set(_store(tmp_path), buckets=BUCKETS, root=tmp_path / "sets")
+    manifest = benchset.load_manifest(directory)
+    clip = manifest["clips"][0]
+    result = tmp_path / "result.json"
+    result.write_text(json.dumps({
+        "set": {"set_id": manifest["set_id"], "references": {"none": 1}},
+        "results": [{"key": "k", "status": "ok", "summary": {"gpu_joules_per_audio_minute": 5},
+                     "clips": [{"clip_id": clip["clip_id"], "bucket": clip["bucket"],
+                                "seconds": 2.0, "reference_source": "none",
+                                "hypothesis": "move zpm 375 to review",
+                                "elapsed_seconds": 0.1, "timings": [0.1]}]}],
+    }))
+    benchset.set_reference(clip, text="Move ZPM-357 to review", source="human", revision="h")
+    benchset.write_manifest(directory, manifest)
+
+    report = benchrun.rescore(result, directory)
+    row = report["results"][0]
+    assert row["clips"][0]["score"]["jargon_missed"] == 1
+    assert row["summary"]["by_reference_source"]["human"]["wer"] == 0.2
+    assert row["summary"]["gpu_joules_per_audio_minute"] == 5
+    assert report["set"]["references"] == {"human": 1}
