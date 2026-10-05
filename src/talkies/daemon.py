@@ -29,6 +29,8 @@ from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import XInputHotkeyListener
 from .injector import InjectionError, TextInjector, window_app_name
 from .overlay import publish, start_overlay, stop_overlay
+from .policy import ModelPolicy
+from .selection import ModelPlan
 from .store import TranscriptStore, write_note
 from .text import normalize_text
 from .transcriber import Transcriber
@@ -76,6 +78,7 @@ class ActiveRecording:
     path: Path
     target_window_id: str | None = None
     app_name: str | None = None
+    plan: ModelPlan | None = None
 
 
 class TalkiesService:
@@ -84,6 +87,7 @@ class TalkiesService:
         self.config = config or load_config()
         self.recorder = AudioRecorder(self.config.audio)
         self.transcriber = Transcriber(self.config.transcription)
+        self.policy = ModelPolicy(self.config)
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
@@ -102,26 +106,31 @@ class TalkiesService:
         self.dashboard_url: str | None = None
         self.hotkeys: XInputHotkeyListener | None = None
 
-    def warm_model(self) -> None:
+    def warm_model(self, spec: Any = None) -> None:
         try:
-            self.transcriber.load()
+            if spec is None:
+                self.transcriber.load()
+            else:
+                self.transcriber.load(spec, cpu_fallback=False)
             self._last_model_activity = time.monotonic()
-            LOG.info("Loaded %s on %s", self.config.transcription.model, self.transcriber.backend)
+            LOG.info("Loaded %s on %s", spec.model if spec else self.config.transcription.model,
+                     self.transcriber.backend)
         except Exception as exc:
             LOG.exception("Model warm-up failed")
-            notify("Talkies model error", str(exc), urgency="critical")
+            if spec is None:
+                notify("Talkies model error", str(exc), urgency="critical")
 
-    def warm_model_in_background(self) -> None:
-        if self.transcriber.loaded:
+    def warm_model_in_background(self, spec: Any = None) -> None:
+        if self.transcriber.loaded and (spec is None or self.transcriber.spec == spec):
             self._last_model_activity = time.monotonic()
             return
         if self._warming_thread and self._warming_thread.is_alive():
             return
-        self._warming_thread = threading.Thread(target=self.warm_model, daemon=True)
+        self._warming_thread = threading.Thread(target=self.warm_model, args=(spec,), daemon=True)
         self._warming_thread.start()
 
     def should_recycle_model(self, now: float | None = None) -> bool:
-        timeout = self.config.transcription.model_idle_timeout_seconds
+        timeout = self.policy.idle_timeout()
         if timeout <= 0 or self.active or not self.transcriber.loaded:
             return False
         # stop() clears self.active before transcribing, so an in-flight request is
@@ -149,6 +158,8 @@ class TalkiesService:
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
+            "profile": self.config.transcription.profile,
+            "model_plan": self.policy.status(),
         }
 
     def start(self, mode: str) -> dict[str, Any]:
@@ -169,7 +180,15 @@ class TalkiesService:
             app_name=window_app_name(target_window_id),
         )
         self._last_model_activity = time.monotonic()
-        self.warm_model_in_background()
+        if self.policy.enabled:
+            try:
+                self.active.plan = self.policy.plan(mode)
+            except Exception:
+                LOG.exception("Model selection failed; using the configured model")
+        if self.active.plan:
+            self.warm_model_in_background(self.active.plan.chosen.spec)
+        else:
+            self.warm_model_in_background()
         labels = {
             "dictation": ("Listening…", "Release the hold key, or use the toggle shortcut again"),
             "note": ("Recording voice note…", "Run “talkies note” again to save"),
@@ -196,17 +215,30 @@ class TalkiesService:
                 )
             raise
         self.active = None
-        notify("Transcribing locally…", self.config.transcription.model, urgency="low")
-        publish({"status": "transcribing", "detail": self.config.transcription.model})
+        plan = self.policy.revalidate(active.plan, active.mode) if active.plan else None
+        model_label = plan.chosen.spec.model if plan else self.config.transcription.model
+        notify("Transcribing locally…", model_label, urgency="low")
+        publish({"status": "transcribing", "detail": model_label})
         try:
-            raw_text, metadata = self.transcriber.transcribe(path)
+            if plan:
+                specs = self.policy.fallback_chain(plan, active.mode)
+                try:
+                    raw_text, metadata = self.transcriber.transcribe(path, specs=specs)
+                finally:
+                    self.policy.record_failures(self.transcriber.failures)
+                metadata["model_plan"] = self.policy.metadata(plan, self.transcriber.spec)
+            else:
+                raw_text, metadata = self.transcriber.transcribe(path)
         except Exception as exc:
+            failure: dict[str, Any] = {"error": str(exc)}
+            if plan:
+                failure["model_plan"] = self.policy.metadata(plan)
             self.store.save(
                 mode=active.mode,
                 text="",
                 audio_path=path,
                 note_path=None,
-                metadata={"error": str(exc)},
+                metadata=failure,
                 status="failed",
                 duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
                 app_name=active.app_name,
@@ -294,16 +326,28 @@ class TalkiesService:
             ),
         }
 
-    def retry_transcript(self, transcript_id: int) -> dict[str, Any]:
+    def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
             raise RuntimeError("Transcript not found")
         path = Path(str(item["audio_path"])) if item.get("audio_path") else None
         if path is None or not path.is_file():
             raise RuntimeError("The audio for this transcript is no longer available")
-        publish({"status": "transcribing", "detail": self.config.transcription.model})
+        tier = self.policy.tier(model) if model else None
+        publish({"status": "transcribing", "detail": tier.spec.model if tier else
+                 self.config.transcription.model})
         try:
-            raw_text, metadata = self.transcriber.transcribe(path)
+            if tier:
+                try:
+                    raw_text, metadata = self.transcriber.transcribe(path, specs=[tier.spec])
+                finally:
+                    self.policy.record_failures(self.transcriber.failures)
+                metadata["model_plan"] = {
+                    "profile": "manual", "chosen": tier.name, "wanted": tier.name,
+                    "used": tier.name, "held_back": False, "constraints": [],
+                }
+            else:
+                raw_text, metadata = self.transcriber.transcribe(path)
         except Exception:
             publish({"status": "ready", "message": "Transcription failed", "detail": "Audio saved"})
             raise
@@ -448,7 +492,10 @@ class TalkiesService:
                     int(request["transcript_id"]) if request.get("transcript_id") else None
                 )
             if command == "retry_transcript":
-                return self.retry_transcript(int(request["transcript_id"]))
+                model = request.get("model")
+                return self.retry_transcript(
+                    int(request["transcript_id"]), str(model) if model else None
+                )
             if command == "paste_transcript":
                 return self.copy_transcript(int(request["transcript_id"]))
             if command == "set_replacement":

@@ -320,3 +320,109 @@ def test_retry_reports_missing_audio(tmp_path: Path, monkeypatch) -> None:
     response = instance.handle({"command": "retry_transcript", "transcript_id": transcript_id})
     assert response["ok"] is False
     assert "no longer available" in response["error"]
+
+
+def _auto_service(tmp_path: Path, monkeypatch, snapshot):
+    from talkies.policy import ModelPolicy
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transcription.profile = "auto"
+    instance.policy = ModelPolicy(instance.config, snapshot=lambda: snapshot, clock=lambda: 50.0)
+    instance.transcriber = SpecTranscriber()
+    return instance
+
+
+class SpecTranscriber(FakeTranscriber):
+    def __init__(self, failing: set[str] | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.failures: list = []
+        self.spec = None
+        self.failing = failing or set()
+
+    def load(self, spec=None, *, cpu_fallback=True) -> None:
+        self.spec = spec
+
+    def transcribe(self, path: Path, specs=None):
+        from talkies.transcriber import AttemptFailed
+
+        self.failures = []
+        self.calls.append([spec.key for spec in specs or []])
+        for spec in specs or []:
+            if spec.model in self.failing:
+                self.failures.append(AttemptFailed(spec, RuntimeError("CUDA out of memory")))
+                continue
+            self.spec = spec
+            return f"text by {spec.model}", {"model": spec.model}
+        raise RuntimeError("all failed")
+
+
+def _snapshot(**changes):
+    from dataclasses import replace
+
+    from talkies.resources import GpuState, ResourceSnapshot
+
+    base = ResourceSnapshot(
+        taken_at=0.0, on_ac=True, battery_pct=90.0, battery_power_w=None,
+        power_profile="balanced", ram_available_mb=8000, ram_total_mb=16000, swap_used_mb=0,
+        memory_pressure=0.0, cpu_pressure=0.0, cpu_throttle_count=0, cpu_governor=None,
+        cpu_turbo_disabled=None, cpu_temperature_c=None,
+        gpu=GpuState(present=True, runtime_status="active", probed=True, free_mb=7000),
+    )
+    return replace(base, **changes)
+
+
+def test_auto_profile_on_low_battery_uses_cpu_and_records_why(tmp_path: Path, monkeypatch) -> None:
+    instance = _auto_service(tmp_path, monkeypatch, _snapshot(on_ac=False, battery_pct=18.0))
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    assert finished["text"] == "text by small.en"
+    assert instance.transcriber.calls[0][0].endswith("small.en@cpu/int8/beam1")
+    plan = finished["metadata"]["model_plan"]
+    assert plan["chosen"] == "cpu-standard" and plan["wanted"] == "gpu-standard"
+    assert plan["held_back"] is True
+    assert plan["constraints"][0]["kind"] == "battery"
+    assert plan["resources"]["battery_pct"] == 18.0
+    status = instance.status()
+    assert status["profile"] == "auto"
+    assert status["model_plan"]["wanted_model"] == "small.en"
+
+
+def test_auto_profile_falls_back_and_blocks_tier_after_out_of_memory(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _auto_service(tmp_path, monkeypatch, _snapshot())
+    instance.transcriber = SpecTranscriber(failing={"large-v3-turbo"})
+    instance.handle({"command": "start", "mode": "meeting"})
+    finished = instance.handle({"command": "stop"})
+    assert instance.transcriber.calls[0][0].startswith("faster-whisper:large-v3-turbo@cuda")
+    assert finished["text"] == "text by small.en"
+    assert finished["metadata"]["model_plan"]["used"] == "gpu-standard"
+    assert finished["metadata"]["model_plan"]["held_back"] is True
+    assert instance.policy.state.blocked_until["gpu-best"] == 50.0 + 600.0
+
+
+def test_retry_with_better_model_uses_that_tier(tmp_path: Path, monkeypatch) -> None:
+    instance = _auto_service(tmp_path, monkeypatch, _snapshot())
+    _write_wav(tmp_path / "clip.wav")
+    transcript_id = instance.store.save(
+        mode="dictation", text="rough", audio_path=tmp_path / "clip.wav", note_path=None,
+        metadata={}, status="saved",
+    )
+    result = instance.handle(
+        {"command": "retry_transcript", "transcript_id": transcript_id, "model": "gpu-best"}
+    )
+    assert result["ok"] is True
+    assert instance.transcriber.calls == [
+        ["faster-whisper:large-v3-turbo@cuda/int8_float16/beam1"]
+    ]
+    assert result["item"]["text"] == "text by large-v3-turbo"
+
+
+def test_idle_timeout_is_shorter_on_battery_only_for_automatic_profiles(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.policy.read_power", lambda _paths: (False, 50.0, None))
+    assert instance.policy.idle_timeout() == 60
+    instance.config.transcription.profile = "auto"
+    assert instance.policy.idle_timeout() == 30

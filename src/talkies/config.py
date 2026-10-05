@@ -51,6 +51,12 @@ class TranscriptionConfig:
     initial_prompt: str = ""
     offline: bool = True
     model_idle_timeout_seconds: int = 60
+    # "fixed" runs `model` exactly as configured. "auto", "battery_saver" and "max_quality"
+    # choose a tier from the model ladder using power, CPU, GPU and memory readings.
+    profile: str = "fixed"
+    pin_model: str = ""
+    # Shorter idle timeout on battery so a GPU model releases the GPU and it can sleep.
+    battery_idle_timeout_seconds: int = 30
 
 
 @dataclass(slots=True)
@@ -73,6 +79,22 @@ class Config:
     transcription: TranscriptionConfig = field(default_factory=TranscriptionConfig)
     behavior: BehaviorConfig = field(default_factory=BehaviorConfig)
     replacements: dict[str, str] = field(default_factory=dict)
+    ladder: list[dict[str, Any]] = field(default_factory=lambda: list(DEFAULT_LADDER))
+
+
+# Cheapest first. Provisional needs: replaced by measured peaks (plus margin) from the
+# benchmark campaign. Tiers with dictation = false are only used for notes and meetings.
+DEFAULT_LADDER: tuple[dict[str, Any], ...] = (
+    {"name": "cpu-small", "model": "base.en", "device": "cpu", "compute_type": "int8",
+     "need_ram_mb": 500},
+    {"name": "cpu-standard", "model": "small.en", "device": "cpu", "compute_type": "int8",
+     "need_ram_mb": 1200},
+    {"name": "gpu-standard", "model": "small.en", "device": "cuda",
+     "compute_type": "int8_float16", "need_vram_mb": 700, "need_ram_mb": 900},
+    {"name": "gpu-best", "model": "large-v3-turbo", "device": "cuda",
+     "compute_type": "int8_float16", "need_vram_mb": 1700, "need_ram_mb": 1200,
+     "dictation": False},
+)
 
 
 DEFAULT_CONFIG = """# Talkies stays offline after its speech model has been downloaded.
@@ -95,6 +117,9 @@ offline = true
 # Release all model, CUDA, and VAD memory after this many idle seconds.
 # Set to 0 to keep the model warm indefinitely.
 model_idle_timeout_seconds = 60
+# "fixed" always uses the model above. "auto" picks from the model ladder using power,
+# CPU, GPU and memory; "battery_saver" stays on CPU; "max_quality" ignores battery.
+profile = "fixed"
 
 [behavior]
 paste = true
@@ -129,6 +154,7 @@ def load_config(path: Path | None = None) -> Config:
     transcription = _section(raw, "transcription")
     behavior = _section(raw, "behavior")
     replacements = _section(raw, "replacements")
+    ladder = raw.get("ladder")
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -138,6 +164,11 @@ def load_config(path: Path | None = None) -> Config:
             **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
         ),
         replacements={str(k): str(v) for k, v in replacements.items()},
+        ladder=(
+            [dict(item) for item in ladder if isinstance(item, dict)]
+            if isinstance(ladder, list) and ladder
+            else list(DEFAULT_LADDER)
+        ),
     )
 
 
