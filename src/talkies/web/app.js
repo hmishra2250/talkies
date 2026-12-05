@@ -821,7 +821,7 @@ function askPanel(title) {
   return `<div class="panel"><h2>${title}<span class="seg" data-region="ask-with">${seg}</span></h2>
     <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}">${label}</button>`).join("")}</div>
     ${writeUpRow(S.live?.active ? null : S.meetings?.[0]?.id ?? null, { live: Boolean(S.live?.active) })}
-    <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy">${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "for any assistant"}</span></div>
+    <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy">${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
     <p class="cap" style="margin:10px 0 0">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
 }
 

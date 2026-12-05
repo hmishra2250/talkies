@@ -1,4 +1,5 @@
 import plistlib
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -89,3 +90,31 @@ def test_install_app_without_an_old_agent_only_opens_the_app(tmp_path, monkeypat
         launch=False,
     )
     assert commands == []
+
+
+def test_gnome_gets_the_talk_key_and_the_paste_meeting_shortcut(monkeypatch, tmp_path) -> None:
+    from talkies import install
+
+    calls: list[list[str]] = []
+    state = {"custom-keybindings": "@as []"}
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        if command[:2] == ["gsettings", "get"]:
+            return subprocess.CompletedProcess(command, 0, state["custom-keybindings"] + "\n", "")
+        if command[:2] == ["gsettings", "set"] and command[3] == "custom-keybindings":
+            state["custom-keybindings"] = command[4]
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(install, "IS_MACOS", False)
+    monkeypatch.setattr(install, "_run", run)
+    monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
+    install.install("<Control>space")
+    assert eval(state["custom-keybindings"]) == [  # noqa: S307 - the gsettings list we wrote
+        install.KEYBINDING_PATH,
+        install.CONTEXT_KEYBINDING_PATH,
+    ]
+    bindings = {c[-1] for c in calls if c[-2] == "binding"}
+    assert bindings == {"<Control>space", "<Control><Super>m"}
+    commands = [c[-1] for c in calls if c[-2] == "command"]
+    assert commands[0].endswith(" toggle") and commands[1].endswith(" context")

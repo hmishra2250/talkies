@@ -15,6 +15,11 @@ from .platform import IS_MACOS
 
 LAUNCH_AGENT_LABEL = "dev.talkies.daemon"
 KEYBINDING_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies/"
+# Paste the meeting so far into the focused app (an assistant's chat box): ⌃⌘M on a Mac.
+CONTEXT_KEYBINDING_PATH = (
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies-context/"
+)
+CONTEXT_BINDING = "<Control><Super>m"
 
 
 def _run(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -186,7 +191,13 @@ def install_service() -> Path:
     return service_path
 
 
-def install_hotkey(binding: str, command: str) -> None:
+def install_hotkey(
+    binding: str,
+    command: str,
+    *,
+    path: str = KEYBINDING_PATH,
+    name: str = "Talkies dictation",
+) -> None:
     schema = "org.gnome.settings-daemon.plugins.media-keys"
     result = _run(["gsettings", "get", schema, "custom-keybindings"])
     raw = result.stdout.strip()
@@ -196,12 +207,12 @@ def install_hotkey(binding: str, command: str) -> None:
     else:
         value = ast.literal_eval(raw)
         paths = [str(item) for item in value]
-    if KEYBINDING_PATH not in paths:
-        paths.append(KEYBINDING_PATH)
+    if path not in paths:
+        paths.append(path)
     _run(["gsettings", "set", schema, "custom-keybindings", repr(paths)])
     custom_schema = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding"
-    target = f"{custom_schema}:{KEYBINDING_PATH}"
-    _run(["gsettings", "set", target, "name", "Talkies dictation"])
+    target = f"{custom_schema}:{path}"
+    _run(["gsettings", "set", target, "name", name])
     _run(["gsettings", "set", target, "command", command])
     _run(["gsettings", "set", target, "binding", binding])
 
@@ -218,8 +229,15 @@ def install(binding: str) -> tuple[Path, str | None]:
         return service_path, None
     command_path = Path(sys.executable).parent / "talkies"
     if not command_path.exists():
-        command = f"{shlex.quote(sys.executable)} -m talkies toggle"
+        talkies = f"{shlex.quote(sys.executable)} -m talkies"
     else:
-        command = f"{shlex.quote(str(command_path))} toggle"
+        talkies = shlex.quote(str(command_path))
+    command = f"{talkies} toggle"
     install_hotkey(binding, command)
+    install_hotkey(
+        CONTEXT_BINDING,
+        f"{talkies} context",
+        path=CONTEXT_KEYBINDING_PATH,
+        name="Talkies: paste the meeting so far",
+    )
     return service_path, command
