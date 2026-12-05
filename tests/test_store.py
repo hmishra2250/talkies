@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from talkies.store import TranscriptStore, write_note
@@ -21,8 +21,9 @@ def test_store_round_trip(tmp_path: Path) -> None:
 def test_search_cursor_reaches_older_transcripts(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     ids = [
-        store.save(mode="dictation", text=f"entry {index}", audio_path=None, note_path=None,
-                   metadata={})
+        store.save(
+            mode="dictation", text=f"entry {index}", audio_path=None, note_path=None, metadata={}
+        )
         for index in range(4)
     ]
     first = store.search(limit=2)
@@ -61,12 +62,18 @@ def test_expired_dictation_audio_is_pruned_but_note_audio_remains(tmp_path: Path
     dictation_audio.write_bytes(b"audio")
     note_audio.write_bytes(b"audio")
     first = store.save(
-        mode="dictation", text="old dictation", audio_path=dictation_audio,
-        note_path=None, metadata={},
+        mode="dictation",
+        text="old dictation",
+        audio_path=dictation_audio,
+        note_path=None,
+        metadata={},
     )
     second = store.save(
-        mode="note", text="old note", audio_path=note_audio,
-        note_path=None, metadata={},
+        mode="note",
+        text="old note",
+        audio_path=note_audio,
+        note_path=None,
+        metadata={},
     )
     with sqlite3.connect(store.database) as connection:
         connection.execute("UPDATE transcripts SET created_at = '2020-01-01T00:00:00+00:00'")
@@ -82,8 +89,12 @@ def test_corrected_audio_can_be_exported_for_benchmark(tmp_path: Path) -> None:
     audio = tmp_path / "dictation.wav"
     audio.write_bytes(b"audio")
     transcript_id = store.save(
-        mode="dictation", text="heard words", audio_path=audio,
-        note_path=None, metadata={}, raw_text="heard words",
+        mode="dictation",
+        text="heard words",
+        audio_path=audio,
+        note_path=None,
+        metadata={},
+        raw_text="heard words",
     )
     assert store.corrected_pairs() == []
     assert store.update_text(transcript_id, "correct words")
@@ -186,9 +197,7 @@ def test_recover_orphaned_audio_skips_known_and_empty_recordings(tmp_path: Path)
     recordings.mkdir()
     known = recordings / "2026-09-30_20-48-09-292315-dictation.wav"
     known.write_bytes(b"RIFF" + b"0" * 100)
-    store.save(
-        mode="dictation", text="done", audio_path=known, note_path=None, metadata={}
-    )
+    store.save(mode="dictation", text="done", audio_path=known, note_path=None, metadata={})
     (recordings / "2026-09-30_20-50-00-000000-dictation.wav").write_bytes(b"RIFF")
     lost = recordings / "2026-08-28_18-07-02-789426-note.wav"
     lost.write_bytes(b"RIFF" + b"0" * 100)
@@ -203,3 +212,64 @@ def test_recover_orphaned_audio_skips_known_and_empty_recordings(tmp_path: Path)
     assert item["created_at"].startswith("2026-08-28T18:07:02")
     assert store.recover_orphaned_audio(recordings) == []
     assert store.recover_orphaned_audio(tmp_path / "missing") == []
+
+
+def test_insights_cover_range_series_apps_and_hours(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    tz = timezone(timedelta(hours=5, minutes=30))
+    now = datetime(2026, 12, 6, 18, 0, tzinfo=tz)  # a Sunday
+
+    def save(days_ago: int, text: str, **extra: object) -> int:
+        fields = {"status": "pasted", "duration_seconds": 3.0, "app_name": "Mail", **extra}
+        return store.save(
+            mode=str(fields.pop("mode", "dictation")),
+            text=text,
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            created_at=now - timedelta(days=days_ago, hours=1),
+            **fields,
+        )
+
+    save(0, "one two three four five six")
+    edited = save(1, "seven eight nine", app_name="Slack")
+    store.update_text(edited, "seven eight nine ten")
+    save(2, "a voice note here", mode="note", status="saved")
+    save(3, "never transcribed", status="failed")
+    save(10, "last week words here", app_name="Slack")
+
+    week = store.insights(days=7, now=now)
+    assert week["words"] == 6 + 4 + 4
+    assert week["dictations"] == 2
+    assert week["notes"] == 1
+    assert week["fixed"] == 1
+    assert week["since"] == "2026-11-30"
+    assert week["wpm"] == round(10 * 60 / 6)  # dictations only; the voice note is left out
+    assert week["previous_wpm"] == round(4 * 60 / 3)
+    assert week["saved_minutes"] == round(14 / 40 - 14 / week["wpm"], 1)
+    assert [app["name"] for app in week["apps"]] == ["Mail", "Slack", "Voice notes"]
+    assert len(week["daily"]) == 30
+    assert week["daily"][-1] == {"date": "2026-12-06", "words": 6}
+    assert week["daily"][-11]["words"] == 4
+    assert len(week["weekly"]) == 12
+    assert week["weekly"][-1]["fixed_pct"] == 50.0
+    assert week["weekly"][-2]["words"] == 4
+    assert week["hours"][6][17 // 2] == 6  # Sunday, 17:00
+
+    everything = store.insights(days=0, now=now)
+    assert everything["words"] == 18
+    assert everything["since"] == "2026-11-26"
+    assert everything["previous_wpm"] is None
+
+
+def test_term_counts_match_whole_words_case_insensitively(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    for text, status in (
+        ("Talkies and talkies", "pasted"),
+        ("Talkiesque", "pasted"),
+        ("Talkies", "failed"),
+    ):
+        store.save(
+            mode="dictation", text=text, audio_path=None, note_path=None, metadata={}, status=status
+        )
+    assert store.term_counts(["Talkies", "kubectl", " "]) == {"Talkies": 2, "kubectl": 0, " ": 0}

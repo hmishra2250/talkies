@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 WEB_ROOT = resources.files("talkies") / "web"
 MAX_BODY_BYTES = 64_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
+VALID_MODES = {"dictation", "note", "meeting"}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
@@ -103,12 +104,21 @@ class _DashboardContext:
         return cls(target=target, store=store)
 
     def history(
-        self, *, limit: int, query: str = "", status: str = "", before_id: int | None = None
+        self,
+        *,
+        limit: int,
+        query: str = "",
+        status: str = "",
+        before_id: int | None = None,
+        mode: str = "",
     ) -> dict[str, object]:
         if not hasattr(self.store, "search"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store search is unavailable")
+        if mode and mode not in VALID_MODES:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unsupported mode: {mode}")
+        filters: dict[str, object] = {"mode": mode} if mode else {}
         rows = self.store.search(
-            limit=limit + 1, query=query, status=status, before_id=before_id
+            limit=limit + 1, query=query, status=status, before_id=before_id, **filters
         )
         has_more = len(rows) > limit
         rows = rows[:limit]
@@ -162,6 +172,11 @@ class _DashboardContext:
             )
         return stats
 
+    def insights(self, days: int) -> dict[str, object]:
+        if not hasattr(self.store, "insights"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store insights are unavailable")
+        return dict(self.store.insights(days=days))
+
     def service_status(self) -> dict[str, object]:
         if hasattr(self.target, "status"):
             try:
@@ -182,13 +197,18 @@ class _DashboardContext:
         transcription = getattr(config, "transcription", None)
         behavior = getattr(config, "behavior", None)
         replacements = getattr(config, "replacements", {}) or {}
+        used = (
+            self.store.term_counts(sorted(set(replacements.values())))
+            if hasattr(self.store, "term_counts")
+            else {}
+        )
         return {
             "model": getattr(transcription, "model", None),
             "paste": getattr(behavior, "paste", None),
             "keep_dictation_audio": getattr(behavior, "keep_dictation_audio", None),
             "hold_key": getattr(behavior, "hold_key", None),
             "replacements": [
-                {"phrase": phrase, "replacement": replacement}
+                {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
                 for phrase, replacement in sorted(replacements.items())
             ],
         }
@@ -199,9 +219,7 @@ class _DashboardContext:
                 "binding": None,
                 "available": False,
                 "recommendation": "Capture your Copilot key",
-                "recommendation_reason": (
-                    "Start the Talkies daemon to detect a physical key."
-                ),
+                "recommendation_reason": ("Start the Talkies daemon to detect a physical key."),
             }
         return dict(self.target.hotkey_info())
 
@@ -424,11 +442,16 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 query=_first(query, "query") or "",
                 status=_first(query, "status") or "",
                 before_id=before_id or None,
+                mode=_first(query, "mode") or "",
             )
             self._send_json({"ok": True, **body})
             return
         if path == "/api/stats":
             self._send_json({"ok": True, "stats": context.stats()})
+            return
+        if path == "/api/insights":
+            days = _bounded_int(_first(query, "days") or "7", default=7, lower=0, upper=3660)
+            self._send_json({"ok": True, "insights": context.insights(days)})
             return
         if path == "/api/settings":
             self._send_json({"ok": True, "settings": context.settings()})
@@ -543,6 +566,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "words": _word_count(text),
         "duration_seconds": _duration_seconds(row, metadata),
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
+        "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
+        "edited": bool(row.get("edited_at")),
     }
 
 

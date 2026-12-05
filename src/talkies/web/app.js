@@ -1,1422 +1,1326 @@
-const TYPING_WPM = 40;
-const POLL_MS = 4000;
+"use strict";
 
-const state = {
-  items: [],
-  query: "",
-  status: "",
-  hasMore: false,
-  nextBeforeId: null,
-  loadingMore: false,
-  loaded: false,
-  feedError: "",
-  editingIds: new Set(),
-  drafts: new Map(),
-  messages: new Map(),
-  fresh: new Set(),
-  hotkeyCaptureTimer: null,
-  stats: null,
-  lastCount: null,
-  service: null,
-  hotkey: null,
-  platform: detectPlatform(),
-  offline: false,
-  playingId: null,
-  copiedId: null,
-  pollTimer: null,
-};
+/* Talkies window. Spec: docs/design-system/index.html. Every number on these pages is computed
+   by the local service from this device's history (/api/insights); nothing is sent anywhere. */
+
+const POLL_MS = 4000;
+const TYPING_WPM = 40;
 
 const nodes = {
-  refreshButton: document.querySelector("#refreshButton"),
-  serviceState: document.querySelector("#serviceState"),
-  summary: document.querySelector("#summary"),
-  transcriptCount: document.querySelector("#transcriptCount"),
-  dictionaryCount: document.querySelector("#dictionaryCount"),
-  searchInput: document.querySelector("#searchInput"),
-  statusFilter: document.querySelector("#statusFilter"),
-  historyList: document.querySelector("#historyList"),
-  modelSetting: document.querySelector("#modelSetting"),
-  engineSetting: document.querySelector("#engineSetting"),
-  pasteSetting: document.querySelector("#pasteSetting"),
-  audioSetting: document.querySelector("#audioSetting"),
-  permissionsGroup: document.querySelector("#permissionsGroup"),
-  permissions: document.querySelector("#permissions"),
-  historyTotal: document.querySelector("#historyTotal"),
-  hotkeyCurrent: document.querySelector("#hotkeyCurrent"),
-  hotkeyBinding: document.querySelector("#hotkeyBinding"),
-  hotkeyPreset: document.querySelector("#hotkeyPreset"),
-  hotkeyState: document.querySelector("#hotkeyState"),
-  clearHotkeyButton: document.querySelector("#clearHotkeyButton"),
-  captureHotkeyButton: document.querySelector("#captureHotkeyButton"),
-  saveHotkeyButton: document.querySelector("#saveHotkeyButton"),
-  shortcutList: document.querySelector("#shortcutList"),
-  holdHint: document.querySelector("#holdHint"),
-  breakdown: document.querySelector("#breakdown"),
-  dictionary: document.querySelector("#dictionary"),
-  dictionaryForm: document.querySelector("#dictionaryForm"),
-  dictionaryState: document.querySelector("#dictionaryState"),
-  offlineBanner: document.querySelector("#offlineBanner"),
-  retryConnection: document.querySelector("#retryConnection"),
+  nav: document.querySelector("#nav"),
+  sideFoot: document.querySelector("#sideFoot"),
+  menuButton: document.querySelector("#menuButton"),
+  pageTitle: document.querySelector("#pageTitle"),
+  localBadge: document.querySelector("#localBadge"),
+  banner: document.querySelector("#banner"),
+  scroller: document.querySelector("#scroller"),
+  page: document.querySelector("#page"),
   toast: document.querySelector("#toast"),
-  main: document.querySelector("#main"),
+  player: document.querySelector("#player"),
 };
 
-const player = new Audio();
-player.preload = "none";
+/* ---------- icons (16 pt grid, from the design system) ---------- */
 
-const MODE_META = {
-  dictation: { label: "Dictation", icon: "i-mic" },
-  note: { label: "Note", icon: "i-note" },
-  meeting: { label: "Meeting", icon: "i-people" },
+const IC = {
+  mic: '<rect x="5.5" y="1.5" width="5" height="8" rx="2.5" fill="currentColor"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+  check: '<path d="m3.5 8.4 3 3 6-6.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+  warn: '<path d="M8 1.8 15 14H1z" fill="currentColor"/><path d="M8 6v3.6M8 11.6v.2" stroke="var(--wb)" stroke-width="1.7" stroke-linecap="round"/>',
+  home: '<path d="M8 1.6 1.5 7.2V14.5h4.6v-4.3h3.8v4.3h4.6V7.2z" fill="currentColor"/>',
+  clock: '<circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 4.3V8l2.6 1.7" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+  book: '<path d="M2.5 2.5h4A1.5 1.5 0 0 1 8 4v10a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v10a1.5 1.5 0 0 1 1.5-1.5h4z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>',
+  kbd: '<rect x="1" y="3.5" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 6.6h1m2.5 0h1m2.5 0h1M5 9.6h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  note: '<path d="M3 1.8h6.5L13 5.3v8.9H3z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M6 8.5v2.5M8 7v5.5M10 8.8v1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  search: '<circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="m10.4 10.4 3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  chart: '<path d="M2 14.2h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3" y="8" width="2.4" height="5" rx="1" fill="currentColor"/><rect x="6.8" y="3.5" width="2.4" height="9.5" rx="1" fill="currentColor"/><rect x="10.6" y="6" width="2.4" height="7" rx="1" fill="currentColor"/>',
+  play: '<path d="M5 3.2v9.6L12.6 8z" fill="currentColor"/>',
+  pause: '<path d="M4.5 3h2.6v10H4.5zM8.9 3h2.6v10H8.9z" fill="currentColor"/>',
+  gear: '<circle cx="8" cy="8" r="2.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 1.2v2.3m0 9v2.3M1.2 8h2.3m9 0h2.3M3.2 3.2l1.6 1.6m6.4 6.4 1.6 1.6m0-9.6-1.6 1.6M4.8 11.2l-1.6 1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  x: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+  copy: '<rect x="5" y="5" width="9" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M11 3V2.8A1.8 1.8 0 0 0 9.2 1H3.8A1.8 1.8 0 0 0 2 2.8v5.4A1.8 1.8 0 0 0 3.8 10H4" stroke="currentColor" stroke-width="1.5" fill="none"/>',
 };
 
-const STATUS_LABELS = {
-  pasted: "Pasted",
-  saved: "Saved",
-  cancelled: "Cancelled",
-  failed: "Failed",
+function svg(name, style = "") {
+  return `<svg viewBox="0 0 16 16" aria-hidden="true"${style ? ` style="${style}"` : ""}>${IC[name] || ""}</svg>`;
+}
+
+/* ---------- platform ---------- */
+
+const params = new URLSearchParams(window.location.search);
+const nativeMac = params.get("shell") === "mac" || /Talkies(Mac|App)/.test(navigator.userAgent);
+const looksMac = /mac/i.test(
+  `${navigator.userAgentData?.platform || ""} ${navigator.platform || ""} ${navigator.userAgent}`,
+);
+const root = document.documentElement;
+root.dataset.skin = params.get("skin") === "gnome" || params.get("skin") === "mac"
+  ? params.get("skin")
+  : nativeMac || looksMac ? "mac" : "gnome";
+if (nativeMac) root.dataset.shell = "mac";
+if (params.has("vibrancy")) root.dataset.vibrancy = "";
+
+const mac = () => root.dataset.skin === "mac";
+const where = () => (mac() ? "this Mac" : "this computer");
+
+const NAV = [
+  ["home", "Home", "home"],
+  ["history", "History", "clock"],
+  ["insights", "Insights", "chart"],
+  ["dictionary", "Dictionary", "book"],
+  ["notes", "Voice notes", "note"],
+  ["shortcuts", "Shortcuts", "kbd"],
+  ["settings", "Settings", "gear"],
+];
+const pageLabel = (key) =>
+  key === "settings" && !mac() ? "Preferences" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+
+/* ---------- state ---------- */
+
+const S = {
+  page: "home",
+  service: null,
+  offline: false,
+  stats: null,
+  count: null,
+  settings: null,
+  hotkey: null,
+  insights: new Map(),
+  homeDays: 7,
+  insightDays: 30,
+  recent: [],
+  hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, error: "" },
+  sel: null,
+  editing: false,
+  busy: new Set(),
+  notes: null,
+  dictQuery: "",
+  peaks: new Map(),
+  playing: null,
+  capture: null,
+  serviceSig: "",
 };
 
-applyShell();
-bindEvents();
-route();
-renderSkeleton();
-refresh();
-startPolling();
-
-/* ---------- Setup ---------- */
-
-function detectPlatform() {
-  const hint = `${navigator.userAgentData?.platform || ""} ${navigator.platform || ""} ${navigator.userAgent}`;
-  return /mac/i.test(hint) ? "mac" : "linux";
-}
-
-function applyShell() {
-  const params = new URLSearchParams(window.location.search);
-  const native = params.get("shell") === "mac" || /Talkies(Mac|App)/.test(navigator.userAgent);
-  if (native) {
-    document.documentElement.dataset.shell = "mac";
-  }
-  if (params.has("vibrancy")) {
-    document.documentElement.dataset.vibrancy = "";
+function go(page) {
+  if (window.location.hash !== `#${page}`) {
+    window.location.hash = page;
+  } else {
+    route();
   }
 }
 
-function bindEvents() {
-  window.addEventListener("hashchange", route);
-  nodes.refreshButton?.addEventListener("click", () => refresh());
-  nodes.retryConnection?.addEventListener("click", () => refresh());
-  nodes.searchInput?.addEventListener(
-    "input",
-    debounce(() => {
-      state.query = nodes.searchInput.value;
-      refreshHistory({ reset: true });
-    }, 180),
-  );
-  nodes.searchInput?.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && nodes.searchInput.value) {
-      event.preventDefault();
-      nodes.searchInput.value = "";
-      state.query = "";
-      refreshHistory({ reset: true });
-    }
-  });
-  nodes.statusFilter?.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-status]");
-    if (button) {
-      setStatusFilter(button.dataset.status);
-    }
-  });
-  nodes.statusFilter?.addEventListener("keydown", (event) => {
-    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) {
-      return;
-    }
-    const buttons = [...nodes.statusFilter.querySelectorAll("button")];
-    const index = buttons.findIndex((button) => button.dataset.status === state.status);
-    const next = buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length];
-    event.preventDefault();
-    setStatusFilter(next.dataset.status);
-    next.focus();
-  });
-  nodes.historyList?.addEventListener("click", (event) => handleHistoryClick(event));
-  nodes.historyList?.addEventListener("keydown", (event) => handleEditorKeys(event));
-  nodes.clearHotkeyButton?.addEventListener("click", () => {
-    nodes.hotkeyBinding.value = "";
-    nodes.hotkeyState.textContent = "Cleared. Choose or detect a key, then save.";
-  });
-  nodes.hotkeyPreset?.addEventListener("change", () => {
-    if (nodes.hotkeyPreset.value) {
-      nodes.hotkeyBinding.value = nodes.hotkeyPreset.value;
-      nodes.hotkeyState.textContent = "Ready to save";
-    }
-  });
-  nodes.captureHotkeyButton?.addEventListener("click", () => startHotkeyCapture());
-  nodes.saveHotkeyButton?.addEventListener("click", () => saveHotkey());
-  nodes.dictionaryForm?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const phrase = nodes.dictionaryForm.elements.phrase.value.trim();
-    const replacement = nodes.dictionaryForm.elements.replacement.value.trim();
-    await updateReplacement(phrase, replacement);
-  });
-  nodes.dictionary?.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-phrase]");
-    if (button) {
-      updateReplacement(button.dataset.phrase, null);
-    }
-  });
-  document.addEventListener("keydown", (event) => {
-    const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
-    if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
-      event.preventDefault();
-      window.location.hash = "#history";
-      nodes.searchInput?.focus();
-    }
-    if (event.key === "f" && (event.metaKey || event.ctrlKey) && currentView() === "history") {
-      event.preventDefault();
-      nodes.searchInput?.focus();
-    }
-  });
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-      poll();
-    }
-  });
-  player.addEventListener("timeupdate", updatePlayerProgress);
-  player.addEventListener("ended", () => {
-    state.playingId = null;
-    renderHistory();
-  });
-  player.addEventListener("error", () => {
-    if (state.playingId !== null) {
-      state.messages.set(state.playingId, { text: "This recording can’t be played.", tone: "error" });
-      state.playingId = null;
-      renderHistory();
-    }
-  });
+function route() {
+  const key = window.location.hash.slice(1);
+  S.page = NAV.some((n) => n[0] === key) ? key : "home";
+  S.editing = false;
+  renderNav();
+  nodes.pageTitle.textContent = pageLabel(S.page);
+  document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)} · Talkies`;
+  nodes.scroller.scrollTop = 0;
+  mountPage();
+  load(S.page);
 }
 
-function currentView() {
-  const view = window.location.hash.replace("#", "");
-  return ["history", "dictionary", "shortcuts", "settings"].includes(view) ? view : "history";
-}
-
-function route(event) {
-  const view = currentView();
-  if (event) {
-    document.documentElement.dataset.navigated = "";
-  }
-  for (const panel of document.querySelectorAll("[data-view-panel]")) {
-    panel.hidden = panel.dataset.viewPanel !== view;
-  }
-  for (const link of document.querySelectorAll(".nav-item")) {
-    if (link.dataset.view === view) {
-      link.setAttribute("aria-current", "page");
-    } else {
-      link.removeAttribute("aria-current");
-    }
-  }
-  nodes.main?.scrollTo({ top: 0 });
-}
-
-/* ---------- Data ---------- */
-
-async function refresh() {
-  await Promise.all([
-    refreshHealth(),
-    refreshStats(),
-    refreshSettings(),
-    refreshHotkey(),
-    refreshHistory(),
-  ]);
-}
-
-function startPolling() {
-  window.clearInterval(state.pollTimer);
-  state.pollTimer = window.setInterval(() => {
-    if (!document.hidden) {
-      poll();
-    }
-  }, POLL_MS);
+async function refreshAll() {
+  await loadHealth();
+  await Promise.all([loadStats(), loadSettings(), loadHotkey()]);
+  load(S.page);
 }
 
 async function poll() {
-  const wasOffline = state.offline;
-  await refreshHealth();
-  if (state.offline) {
-    return;
-  }
+  const wasOffline = S.offline;
+  await loadHealth();
+  if (S.offline) return;
   if (wasOffline) {
-    await refresh();
+    await refreshAll();
     return;
   }
-  const before = state.lastCount;
-  await refreshStats();
-  if (before !== null && state.lastCount !== before) {
-    await checkForNew();
+  const before = S.count;
+  await loadStats();
+  if (before !== null && S.count !== before) {
+    S.insights.clear();
+    S.notes = null;
+    await load(S.page, { fresh: true });
   }
 }
 
-async function refreshHealth() {
+async function load(page, { fresh = false } = {}) {
+  try {
+    if (page === "home") {
+      await Promise.all([loadInsights(S.homeDays), loadRecent()]);
+    } else if (page === "insights") {
+      await loadInsights(S.insightDays);
+    } else if (page === "history") {
+      if (!S.hist.loaded || fresh) await loadHistory({ reset: true });
+    } else if (page === "notes") {
+      if (!S.notes || fresh) await loadNotes();
+    } else if (page === "dictionary") {
+      if (fresh) await loadSettings();
+    }
+  } catch (error) {
+    if (!S.offline) showToast(error.message, "error");
+  }
+  if (S.page === page) updatePage();
+}
+
+/* ---------- data ---------- */
+
+async function loadHealth() {
   try {
     const response = await getJson("/api/health");
-    state.service = response.service || {};
-    setOffline(false);
-    renderService();
-    renderPermissions();
-  } catch (error) {
-    setOffline(true, error.message);
+    S.service = response.service || {};
+    S.offline = false;
+  } catch {
+    S.offline = true;
+  }
+  renderStatus();
+  const sig = JSON.stringify([S.offline, S.service?.state, S.service?.busy, S.service?.permissions]);
+  if (sig !== S.serviceSig) {
+    S.serviceSig = sig;
+    if (S.page === "home" || S.page === "settings") updatePage();
   }
 }
 
-function setOffline(offline, detail = "") {
-  state.offline = offline;
-  nodes.offlineBanner.hidden = !offline;
-  if (offline) {
-    const detail = document.querySelector("#offlineDetail");
-    if (detail) {
-      detail.replaceChildren(
-        ...(state.platform === "mac"
-          ? ["Open Talkies from Applications, or run ", code("talkies restart"), " in Terminal."]
-          : ["Run ", code("talkies restart"), " in a terminal, then try again."]),
-      );
-    }
-    nodes.serviceState.dataset.state = "offline";
-    nodes.serviceState.querySelector(".service-text").textContent = "Not running";
-    if (detail) {
-      nodes.offlineBanner.title = detail;
-    }
-  }
-}
-
-function renderService() {
-  const service = state.service || {};
-  const platform = service.permissions ? "mac" : "hold_key" in service ? "linux" : state.platform;
-  if (platform !== state.platform) {
-    state.platform = platform;
-    renderShortcuts();
-  }
-  let status = service.ok === false ? "offline" : service.state || "ready";
-  let text = "Ready";
-  if (service.ok === false) {
-    text = service.error || "Unavailable";
-  } else if (service.busy && status !== "recording") {
-    status = "busy";
-    text = "Transcribing…";
-  } else if (status === "recording") {
-    text = `Recording ${MODE_META[service.mode]?.label.toLowerCase() || ""}`.trim();
-  } else if (service.model) {
-    text = `Ready, ${service.model}`;
-  }
-  nodes.serviceState.dataset.state = status;
-  nodes.serviceState.querySelector(".service-text").textContent = text;
-}
-
-async function refreshStats() {
+async function loadStats() {
   try {
     const response = await getJson("/api/stats");
-    state.stats = response.stats || {};
-  } catch (error) {
-    if (!state.stats) {
-      nodes.summary.textContent = "";
-    }
-    return;
-  }
-  const stats = state.stats;
-  state.lastCount = Number(stats.count || stats.items || 0);
-  renderSummary();
-  renderBreakdown(stats.by_status || {});
-  renderFilterCounts(stats.by_status || {});
-  nodes.transcriptCount.textContent = state.lastCount ? formatNumber(state.lastCount) : "";
-}
-
-function renderSummary() {
-  const stats = state.stats || {};
-  const today = Number(stats.words_today || 0);
-  const week = Number(stats.words_week || 0);
-  const wpm = Number(stats.words_per_minute || 0);
-  const count = Number(stats.count || 0);
-  nodes.summary.replaceChildren();
-  nodes.summary.closest(".history-head").hidden = count === 0;
-  if (count === 0) {
-    return;
-  }
-  if (today > 0) {
-    nodes.summary.append(
-      strong(formatNumber(today), "wordsToday"),
-      ` ${today === 1 ? "word" : "words"} today, `,
-      strong(formatNumber(week), "wordsWeek"),
-      " this week.",
-    );
-  } else {
-    nodes.summary.append(
-      "Nothing dictated yet today. ",
-      strong(formatNumber(week), "wordsWeek"),
-      ` ${week === 1 ? "word" : "words"} this week.`,
-    );
-  }
-  const sub = document.createElement("span");
-  sub.className = "summary-sub";
-  if (wpm) {
-    const factor = wpm / TYPING_WPM;
-    sub.append(
-      "You speak at ",
-      strong(`${wpm} wpm`, "wpm"),
-      factor >= 1.5
-        ? `, about ${factor.toFixed(1)}× faster than typing.`
-        : ".",
-    );
-    sub.title = "Measured only on recordings with a reliable duration. Typing is taken as 40 wpm.";
-  } else {
-    sub.append("Your speaking pace appears after a few timed dictations.");
-  }
-  nodes.summary.append(sub);
-}
-
-function renderFilterCounts(byStatus) {
-  const total = Object.values(byStatus).reduce((sum, value) => sum + Number(value || 0), 0);
-  for (const button of nodes.statusFilter.querySelectorAll("button")) {
-    const key = button.dataset.status;
-    const value = key ? Number(byStatus[key] || 0) : total;
-    let count = button.querySelector(".count");
-    if (!count) {
-      count = document.createElement("span");
-      count.className = "count";
-      button.append(count);
-    }
-    count.textContent = value ? formatNumber(value) : "";
-    button.hidden = Boolean(key) && !value && state.status !== key && (key === "failed" || key === "cancelled");
+    S.stats = response.stats || {};
+    S.count = Number(S.stats.count || 0);
+    renderNav();
+  } catch {
+    /* the health check reports the outage */
   }
 }
 
-function setStatusFilter(value) {
-  state.status = value;
-  for (const button of nodes.statusFilter.querySelectorAll("button")) {
-    button.setAttribute("aria-checked", String(button.dataset.status === value));
-    button.tabIndex = button.dataset.status === value ? 0 : -1;
-  }
-  refreshHistory({ reset: true });
-}
-
-async function refreshSettings() {
+async function loadSettings() {
   try {
     const response = await getJson("/api/settings");
-    const settings = response.settings || {};
-    nodes.modelSetting.textContent = settings.model || "–";
-    nodes.pasteSetting.textContent = valueLabel(settings.paste);
-    nodes.audioSetting.textContent =
-      settings.keep_dictation_audio === null || settings.keep_dictation_audio === undefined
-        ? "–"
-        : settings.keep_dictation_audio
-          ? "Kept for review"
-          : "Deleted after transcription";
-    renderDictionary(settings.replacements || []);
-  } catch (error) {
-    nodes.dictionaryState.textContent = error.message;
+    S.settings = response.settings || {};
+    renderNav();
+    if (S.page === "dictionary" || S.page === "settings" || S.page === "home") updatePage();
+  } catch {
+    /* shown as empty */
   }
 }
 
-function renderPermissions() {
-  const service = state.service || {};
-  nodes.engineSetting.textContent = service.model_loaded
-    ? `Loaded${service.backend ? `, ${service.backend}` : ""}`
-    : "Loads on first use";
-  const permissions = service.permissions;
-  nodes.permissionsGroup.hidden = !permissions;
-  if (!permissions) {
-    return;
-  }
-  const labels = {
-    accessibility: ["Accessibility", "Lets Talkies paste at your cursor"],
-    input_monitoring: ["Input Monitoring", "Lets Talkies hear the talk key"],
-  };
-  nodes.permissions.replaceChildren();
-  for (const [key, granted] of Object.entries(permissions)) {
-    const [label, purpose] = labels[key] || [titleCase(key.replace(/_/g, " ")), ""];
-    const row = document.createElement("div");
-    row.className = "row";
-    const dt = document.createElement("dt");
-    dt.textContent = label;
-    if (purpose) {
-      dt.title = purpose;
-    }
-    const dd = document.createElement("dd");
-    dd.append(
-      icon(granted ? "i-check" : "i-alert", granted ? "ok" : "warn"),
-      granted ? "Allowed" : "Needed. Open System Settings → Privacy & Security",
-    );
-    row.append(dt, dd);
-    nodes.permissions.append(row);
-  }
-}
-
-/* ---------- Hotkey ---------- */
-
-async function refreshHotkey() {
-  if (!nodes.hotkeyBinding) {
-    return;
-  }
+async function loadHotkey() {
   try {
     const response = await getJson("/api/hotkey");
-    renderHotkey(response);
+    S.hotkey = response.hotkey || {};
+    if (S.page === "shortcuts" || S.page === "home") updatePage();
+  } catch {
+    S.hotkey = null;
+  }
+}
+
+async function loadInsights(days) {
+  if (S.insights.has(days)) return S.insights.get(days);
+  const response = await getJson(`/api/insights?days=${days}`);
+  S.insights.set(days, response.insights);
+  return response.insights;
+}
+
+async function loadRecent() {
+  const response = await getJson("/api/history?limit=4");
+  S.recent = response.items || [];
+}
+
+function historyQuery(extra = {}) {
+  const query = new URLSearchParams({ limit: "40", ...extra });
+  if (S.hist.query) query.set("query", S.hist.query);
+  if (S.hist.filter === "dictation" || S.hist.filter === "note") query.set("mode", S.hist.filter);
+  if (S.hist.filter === "failed") query.set("status", "failed");
+  return query;
+}
+
+async function loadHistory({ reset = false, append = false } = {}) {
+  const query = historyQuery(append && S.hist.next ? { before_id: String(S.hist.next) } : {});
+  try {
+    const response = await getJson(`/api/history?${query}`);
+    const items = response.items || [];
+    S.hist.items = append ? [...S.hist.items, ...items] : items;
+    S.hist.hasMore = Boolean(response.has_more);
+    S.hist.next = response.next_before_id;
+    S.hist.error = "";
   } catch (error) {
-    nodes.hotkeyCurrent.replaceChildren();
-    nodes.hotkeyState.textContent = `Talk key unavailable: ${error.message}`;
-    renderShortcuts();
+    S.hist.error = error.message;
+    if (reset) S.hist.items = [];
+  }
+  S.hist.loaded = true;
+  if (!S.hist.items.some((item) => item.id === S.sel)) {
+    S.sel = S.hist.items[0]?.id ?? null;
+    S.editing = false;
   }
 }
 
-function renderHotkey(payload) {
-  const info = payload.hotkey || payload;
-  const binding = info.binding || "";
-  const recommendation = info.recommendation || "";
-  const reason = info.recommendation_reason || "";
-  const presets = info.presets || (Array.isArray(info.available) ? info.available : []);
-  state.hotkey = info;
-  if (binding === "Fn" || presets.some((item) => item?.binding === "Fn")) {
-    state.platform = "mac";
-  } else if (state.service && !state.service.permissions && "hold_key" in state.service) {
-    state.platform = "linux";
-  }
-  renderHotkeyPresets(presets);
-  nodes.hotkeyCurrent.replaceChildren(keyCaps(binding || "", { size: "sm" }));
-  if (!binding) {
-    nodes.hotkeyCurrent.textContent = "Not set";
-  }
-  nodes.hotkeyBinding.value = binding;
-  nodes.hotkeyState.textContent = info.available === false && reason
-    ? reason
-    : recommendation && recommendation !== binding
-      ? `Suggested: ${recommendation}. ${reason}`.trim()
-      : reason || "";
-  renderShortcuts();
+async function loadNotes() {
+  const response = await getJson("/api/history?mode=note&limit=100");
+  S.notes = response.items || [];
 }
 
-function renderHotkeyPresets(available) {
-  if (!Array.isArray(available) || available.length === 0) {
+/* ---------- frame: sidebar, status, banner ---------- */
+
+function renderNav() {
+  const counts = {
+    history: S.count ? fmt(S.count) : "",
+    dictionary: S.settings?.replacements?.length ? fmt(S.settings.replacements.length) : "",
+  };
+  nodes.nav.innerHTML = NAV.map(
+    ([key, , icon]) =>
+      `<button type="button" class="nav-item${key === "settings" ? " end" : ""}" data-page="${key}"${
+        key === S.page ? ' aria-current="page"' : ""
+      }>${svg(icon)}<span>${esc(pageLabel(key))}</span>${
+        counts[key] ? `<span class="count">${counts[key]}</span>` : ""
+      }</button>`,
+  ).join("");
+}
+
+function talkKey() {
+  const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
+  return describeBinding(binding);
+}
+
+function renderStatus() {
+  const service = S.service || {};
+  let state = "ready";
+  let title = "Ready";
+  let detail = `Hold ${talkKey()} to talk`;
+  if (S.offline || service.ok === false) {
+    state = "offline";
+    title = "Not running";
+    detail = service.error || "Talkies isn’t responding";
+  } else if (service.state === "recording") {
+    state = "recording";
+    title = service.mode === "note" ? "Recording a voice note" : "Listening";
+    detail = "Let go to paste";
+  } else if (service.busy) {
+    state = "busy";
+    title = "Transcribing";
+    detail = service.model || "";
+  } else if (service.model) {
+    detail = `${detail} · ${service.model}`;
+  }
+  nodes.sideFoot.dataset.state = state;
+  nodes.sideFoot.innerHTML = `<span class="dot"></span><span><b>${esc(title)}</b>${esc(detail)}</span>`;
+  renderBanner();
+}
+
+function renderBanner() {
+  const service = S.service || {};
+  const missing = Object.entries(service.permissions || {}).filter(([, granted]) => !granted);
+  let html = "";
+  let tone = "info";
+  if (S.offline) {
+    tone = "error";
+    html = `<span>Talkies isn’t responding. ${
+      mac() ? "Open Talkies from Applications, or run" : "Run"
+    } <code>talkies restart</code>.</span><button type="button" class="btn sm pri" data-action="reconnect">Try Again</button>`;
+  } else if (missing.length) {
+    const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
+    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn sm pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+  }
+  nodes.banner.hidden = !html;
+  nodes.banner.dataset.tone = tone;
+  if (html) nodes.banner.innerHTML = html;
+}
+
+const PERMISSION_LABELS = {
+  accessibility: ["Accessibility", "Lets Talkies paste at your cursor"],
+  input_monitoring: ["Input Monitoring", "Lets Talkies hear the talk key"],
+  microphone: ["Microphone", "Lets Talkies hear you"],
+};
+
+/* ---------- pages ---------- */
+
+function mountPage() {
+  // Pages with inputs keep a fixed skeleton so typing never loses focus; the rest redraw whole.
+  if (S.page === "history") {
+    nodes.page.innerHTML = `
+      <div class="tb">
+        <label class="search">${svg("search")}<span class="sr-only">Search</span><input type="search" data-input="hist-query" placeholder="Search what you said" autocomplete="off" spellcheck="false" value="${esc(S.hist.query)}"></label>
+        <span class="acts" data-region="chips"></span>
+      </div>
+      <div class="hist2"><div data-region="list"></div><div data-region="detail"></div></div>`;
+  } else if (S.page === "dictionary") {
+    nodes.page.innerHTML = `
+      <div class="pg-top"><div><div class="t1">Dictionary</div><div class="cap" data-region="dict-cap"></div></div></div>
+      <form class="form" data-form="dict">
+        <label>When it hears<input class="field" name="phrase" maxlength="100" required placeholder="cube control" autocomplete="off" spellcheck="false"></label>
+        <label>Write<input class="field" name="replacement" maxlength="200" required placeholder="kubectl" autocomplete="off" spellcheck="false"></label>
+        <button type="submit" class="btn pri" style="height:36px">Add Word</button>
+      </form>
+      <p class="form-state" data-region="dict-state" role="status"></p>
+      <div class="tb"><label class="search">${svg("search")}<span class="sr-only">Search</span><input type="search" data-input="dict-query" placeholder="Search dictionary" autocomplete="off" spellcheck="false" value="${esc(S.dictQuery)}"></label></div>
+      <div data-region="dict" style="margin-top:10px"></div>
+      <p class="foot">${
+        mac()
+          ? "Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over. "
+          : ""
+      }Fixing a transcript in History teaches you which words to add here.</p>`;
+  } else if (S.page === "shortcuts") {
+    nodes.page.innerHTML = `<div data-region="keys"></div><div data-region="talk-key"></div>`;
+  } else {
+    nodes.page.innerHTML = "";
+  }
+  updatePage();
+}
+
+function updatePage() {
+  const page = S.page;
+  if (page === "home") nodes.page.innerHTML = homePage();
+  else if (page === "insights") nodes.page.innerHTML = insightsPage();
+  else if (page === "notes") nodes.page.innerHTML = notesPage();
+  else if (page === "settings") nodes.page.innerHTML = settingsPage();
+  else if (page === "history") updateHistory();
+  else if (page === "dictionary") updateDictionary();
+  else if (page === "shortcuts") updateShortcuts();
+}
+
+function region(name) {
+  return nodes.page.querySelector(`[data-region="${name}"]`);
+}
+
+/* Home: is this worth it? */
+
+function homePage() {
+  const data = S.insights.get(S.homeDays);
+  if (!data) return `<div class="empty">Loading…</div>`;
+  if (!data.first_day) return firstRunPage();
+  const words = data.words;
+  const wpm = data.wpm;
+  // Only gains are called out: a slower week is not a loss to be reported (calm technology).
+  const delta = wpm && data.previous_wpm ? wpm - data.previous_wpm : 0;
+  const daily = data.daily.slice(-14);
+  const range = S.homeDays === 7 ? "Last 7 days" : "Last 30 days";
+  const today = new Date();
+  return `
+    <div class="pg-top">
+      <div><div class="cap">${esc(today.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))} · ${range.toLowerCase()}</div>
+      <div class="t1">${fmt(words)} ${plural(words, "word")}, ${fmtMin(data.saved_minutes)} saved</div></div>
+      ${seg("home-range", [[7, "Week"], [30, "Month"]], S.homeDays)}
+    </div>
+    <div class="kpis">
+      ${kpi(wpm ? `${wpm} wpm` : "–", "Speaking pace", delta > 0 ? `+${delta}` : "")}
+      ${kpi(wpm ? `${(wpm / TYPING_WPM).toFixed(1)}×` : "–", "Faster than typing")}
+      ${kpi(fmt(data.dictations), plural(data.dictations, "Dictation"))}
+      ${kpi(fmt(S.settings?.replacements?.length || 0), "Dictionary words")}
+    </div>
+    <div class="panel"><h2>Words per day <span class="cap">Last 14 days · this week solid</span></h2>
+      ${vbars(daily.map((d) => d.words), (i) => shortDay(daily[i].date), 7, 13)}</div>
+    <div class="two">
+      ${setupPanel()}
+      <div class="panel"><h2>Recent <button type="button" class="link" data-page-link="history">All history ›</button></h2>
+        ${
+          S.recent.length
+            ? `<div class="rows">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`
+            : '<div class="empty">Nothing yet.</div>'
+        }</div>
+    </div>`;
+}
+
+function firstRunPage() {
+  const live = S.service?.state === "recording";
+  const key = talkKey();
+  return `
+    <div class="t1">Welcome to Talkies</div>
+    <div class="cap">Speech becomes text on ${where()}. No account, no uploads.</div>
+    <div class="panel try" style="margin-top:18px">
+      <span class="keycap${live ? " lit" : ""}">${esc(key)}</span>
+      <b>${live ? "Listening… let go to paste" : `Hold ${esc(key)}, say something, then let go`}</b>
+      <p>Click into any text field first. What you say is pasted at the cursor, and every dictation shows up here with your stats.</p>
+    </div>
+    ${setupPanel()}`;
+}
+
+function setupPanel() {
+  const service = S.service || {};
+  const steps = [];
+  if (service.permissions) {
+    const ok = Object.values(service.permissions).every(Boolean);
+    steps.push(["Allow Accessibility and Input Monitoring", ok, "settings"]);
+  }
+  steps.push(["Choose a talk key", Boolean(S.hotkey?.binding || service.hold_key), "shortcuts"]);
+  steps.push(["Try your first dictation", Boolean(S.count), null]);
+  steps.push(["Add a word Talkies gets wrong", Boolean(S.settings?.replacements?.length), "dictionary"]);
+  const done = steps.filter((step) => step[1]).length;
+  if (done === steps.length) return "";
+  return `<div class="panel todo"><h2>Finish setting up <span class="cap">${done} of ${steps.length}</span></h2>
+    <div class="prog"><i style="width:${(done / steps.length) * 100}%"></i></div>
+    <div class="rows">${steps
+      .map(
+        ([text, ok, page]) =>
+          `<div class="r"><span class="tick${ok ? " done" : ""}">${ok ? svg("check") : ""}</span><span class="tx">${esc(text)}</span>${
+            !ok && page ? `<button type="button" class="link" data-page-link="${page}">Do it ›</button>` : ""
+          }</div>`,
+      )
+      .join("")}</div></div>`;
+}
+
+/* Insights: for the curious */
+
+function insightsPage() {
+  const data = S.insights.get(S.insightDays);
+  if (!data) return `<div class="empty">Loading…</div>`;
+  const title =
+    S.insightDays === 7 ? "this week" : S.insightDays === 30 ? "this month" : "since you started";
+  const span = `${longDate(data.since)} – ${longDate(data.until)}`;
+  const daily = data.daily;
+  const pace = data.weekly.map((w) => w.wpm).filter((v) => v);
+  const fixes = data.weekly.map((w) => w.fixed_pct).filter((v) => v !== null && v !== undefined);
+  const apps = data.apps;
+  const maxApp = Math.max(1, ...apps.map((a) => a.words));
+  const maxHour = Math.max(1, ...data.hours.flat());
+  const lastFix = fixes.length ? fixes[fixes.length - 1] : null;
+  return `
+    <div class="pg-top">
+      <div><div class="cap">${esc(span)}</div><div class="t1">${fmt(data.words)} ${plural(data.words, "word")} ${title}</div></div>
+      ${seg("insight-range", [[7, "Week"], [30, "Month"], [0, "All time"]], S.insightDays)}
+    </div>
+    <div class="kpis">
+      ${kpi(fmtMin(data.saved_minutes), "Time saved")}
+      ${kpi(data.wpm ? `${data.wpm} wpm` : "–", "Average pace")}
+      ${kpi(fmt(data.dictations), plural(data.dictations, "Dictation"))}
+      ${kpi(lastFix === null ? "–" : `${fmtPct(lastFix)}`, "Dictations you fixed", fixes.length > 1 ? `was ${fmtPct(fixes[0])}` : "")}
+    </div>
+    <div class="panel"><h2>Words per day <span class="cap">Last 30 days</span></h2>
+      ${vbars(daily.map((d) => d.words), (i) => (parseDay(daily[i].date).getDay() === 1 ? dayMonth(daily[i].date) : ""), 0, daily.length - 1)}</div>
+    <div class="two">
+      <div class="panel"><h2>Speaking pace <span class="cap">${pace.length} ${plural(pace.length, "week")}</span></h2>
+        ${pace.length > 1 ? spark(pace, `${pace[0]} wpm`, `${pace[pace.length - 1]} wpm`) : '<div class="empty">Shows up after two weeks of dictation.</div>'}</div>
+      <div class="panel"><h2>Fixes needed <span class="cap">share of dictations you edited</span></h2>
+        ${fixes.length > 1 ? spark(fixes, `${fmtPct(fixes[0])} then`, `${fmtPct(fixes[fixes.length - 1])} now`) : '<div class="empty">Shows up after two weeks of dictation.</div>'}</div>
+    </div>
+    <div class="two">
+      <div class="panel hrows"><h2>Where you dictate</h2>
+        ${
+          apps.length
+            ? apps
+                .map(
+                  (a) =>
+                    `<div class="r"><span title="${esc(a.name)}">${esc(a.name)}</span><span><span class="bar" style="display:block;width:${(a.words / maxApp) * 100}%"></span></span><span class="v">${fmt(a.words)}</span></div>`,
+                )
+                .join("")
+            : '<div class="empty">No dictations in this range.</div>'
+        }</div>
+      <div class="panel"><h2>When you talk <span class="cap">2-hour blocks</span></h2>
+        <div class="hgrid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+          .map(
+            (day, di) =>
+              `<span>${day}</span>${data.hours[di]
+                .map((v, hi) => {
+                  const pct = v ? Math.round((v / maxHour) * 86) + 10 : 4;
+                  return `<i title="${day} ${hi * 2}:00–${hi * 2 + 2}:00 · ${fmt(v)} ${plural(v, "word")}" style="background:color-mix(in srgb,var(--wa) ${pct}%,var(--wc))"></i>`;
+                })
+                .join("")}`,
+          )
+          .join("")}<span></span>${Array.from({ length: 12 }, (_, i) => `<span>${i % 2 ? "" : i * 2}</span>`).join("")}</div></div>
+    </div>
+    <p class="foot">Calculated on ${where()} from your history. Time saved compares speaking with typing at ${data.typing_wpm || TYPING_WPM} wpm.</p>`;
+}
+
+/* History: fix and reuse */
+
+function updateHistory() {
+  const chips = region("chips");
+  const list = region("list");
+  const detail = region("detail");
+  if (!chips) return;
+  const byStatus = S.stats?.by_status || {};
+  chips.innerHTML = [
+    ["all", "All"],
+    ["dictation", "Dictations"],
+    ["note", "Voice notes"],
+    ["failed", "Didn’t catch", byStatus.failed],
+  ]
+    .map(
+      ([key, label, n]) =>
+        `<button type="button" class="chip" data-action="hist-filter" data-filter="${key}" aria-pressed="${S.hist.filter === key}">${label}${
+          n ? ` <span class="n">${n}</span>` : ""
+        }</button>`,
+    )
+    .join("");
+  if (!S.hist.loaded) {
+    list.innerHTML = '<div class="empty">Loading…</div>';
+    detail.innerHTML = "";
     return;
   }
-  const current = nodes.hotkeyPreset.value;
-  const options = [new Option("Choose a key", "")];
-  for (const item of available) {
-    if (typeof item === "string") {
-      options.push(new Option(item, item));
-    } else if (item?.binding) {
-      options.push(new Option(item.label || item.binding, item.binding));
-    }
+  if (S.hist.error) {
+    list.innerHTML = `<div class="empty">Couldn’t load history: ${esc(S.hist.error)}</div>`;
+    detail.innerHTML = "";
+    return;
   }
-  nodes.hotkeyPreset.replaceChildren(...options);
-  if (current && options.some((option) => option.value === current)) {
-    nodes.hotkeyPreset.value = current;
+  if (!S.hist.items.length) {
+    list.innerHTML = `<div class="empty" style="margin-top:16px">${
+      S.hist.query || S.hist.filter !== "all"
+        ? "Nothing matches."
+        : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
+    }</div>`;
+    detail.innerHTML = "";
+    return;
+  }
+  const groups = [];
+  for (const item of S.hist.items) {
+    const label = dayLabel(item.created_at);
+    if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
+    groups[groups.length - 1][1].push(item);
+  }
+  list.innerHTML =
+    groups
+      .map(
+        ([label, items]) =>
+          `<div class="grp-l">${esc(label)}</div><div class="rows" role="listbox" aria-label="${esc(label)}">${items
+            .map((item) => histRow(item, { selectable: true }))
+            .join("")}</div>`,
+      )
+      .join("") +
+    (S.hist.hasMore
+      ? '<div class="rows" style="margin-top:12px"><button type="button" class="r more-row" data-action="hist-more">Show older</button></div>'
+      : "");
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  detail.innerHTML = item ? detailCard(item) : "";
+  if (item) loadPeaks(item);
+}
+
+function histRow(item, { selectable = false, link = false } = {}) {
+  const failed = item.status === "failed";
+  const text = failed ? "Didn’t catch that" : compact(item.text) || "No speech";
+  const app = appName(item);
+  const bits = [timeLabel(item.created_at), app];
+  if (!selectable && dayLabel(item.created_at) !== "Today") bits.unshift(dayLabel(item.created_at));
+  bits.push(failed ? "audio kept" : `${fmt(item.words)} ${plural(item.words, "word")}`);
+  if (item.status === "cancelled") bits.push("cancelled");
+  const attrs = selectable
+    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${item.id === S.sel}"`
+    : `data-action="open-item" data-id="${item.id}"`;
+  return `<button type="button" class="r${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${tile(item)}<span class="tx"><q>${esc(text)}</q><small>${esc(bits.join(" · "))}</small></span></button>`;
+}
+
+function detailCard(item) {
+  const failed = item.status === "failed";
+  const head = `<div class="cap">${esc(dayLabel(item.created_at))} ${esc(timeLabel(item.created_at))} · ${esc(appName(item))}${
+    item.status === "cancelled" ? " · cancelled" : ""
+  }</div>`;
+  const busy = S.busy.has(item.id);
+  if (S.editing) {
+    return `<div class="det">${head}
+      <textarea data-input="draft" aria-label="Transcript text">${esc(item.text)}</textarea>
+      <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="cap">${mac() ? "⌘↩ to save, esc to cancel" : "Ctrl+Enter to save, Esc to cancel"}</span></div></div>`;
+  }
+  if (failed) {
+    return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
+      <p class="cap">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
+      ${player(item)}
+      <div class="acts">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe Again"}</button>` : ""}${statusButton(item)}</div></div>`;
+  }
+  const diff = item.raw_text ? wordDiff(item.raw_text, item.text) : null;
+  const body = diff && diff.pairs.length ? diff.html : esc(item.text);
+  let note = "";
+  if (diff && diff.pairs.length) {
+    const [wrote, heard] = diff.pairs[0];
+    const more = diff.pairs.length > 1 ? ` and ${diff.pairs.length - 1} more` : "";
+    note = `<div class="fixnote">${item.edited ? "You changed" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</div>`;
+  }
+  const seconds = item.duration_seconds;
+  const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
+  const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
+  return `<div class="det">${head}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}
+    ${player(item)}
+    <div class="meta"><span><b>${fmt(item.words)}</b>${plural(item.words, "Word")}</span><span><b>${pace && pace < 400 ? `${pace} wpm` : "–"}</b>Pace</span><span><b>${seconds ? fmtDur(seconds) : "–"}</b>Length</span><span><b title="${esc(model)}">${esc(model)}</b>Model</span></div>
+    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${statusButton(item)}</div></div>`;
+}
+
+function statusButton(item) {
+  return item.status === "cancelled"
+    ? '<button type="button" class="btn" data-action="restore">Restore</button>'
+    : '<button type="button" class="btn del" data-action="discard">Discard</button>';
+}
+
+function player(item) {
+  if (!item.audio_path) return "";
+  const peaks = S.peaks.get(item.id);
+  const bars = (peaks || Array.from({ length: 56 }, () => 0.18))
+    .map((v) => `<i style="height:${Math.max(6, Math.round(v * 100))}%"></i>`)
+    .join("");
+  const playing = S.playing === item.id;
+  return `<div class="wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span data-time>${item.duration_seconds ? fmtDur(item.duration_seconds) : ""}</span></div>`;
+}
+
+/* Voice notes */
+
+function notesPage() {
+  if (!S.notes) return '<div class="empty">Loading…</div>';
+  const folder = S.notes.find((n) => n.note_path)?.note_path?.replace(/\/[^/]+$/, "");
+  const how = mac()
+    ? "Record one from the Talkies menu bar."
+    : "Run <code>talkies note</code> to start one, and again to save it.";
+  return `<div class="pg-top"><div><div class="t1">Voice notes</div><div class="cap">${
+    folder ? `Saved as Markdown in ${esc(tidyPath(folder))}. ` : ""
+  }${how}</div></div></div>
+    ${
+      S.notes.length
+        ? `<div class="rows" style="margin-top:16px">${S.notes
+            .map((item) => {
+              const text = compact(item.text);
+              const title = text.split(/(?<=[.!?])\s/)[0].split(/\s+/).slice(0, 8).join(" ");
+              return `<button type="button" class="r" data-action="open-item" data-id="${item.id}">${tile(item)}<span class="tx"><b>${esc(title || "Untitled note")}</b><q style="font-size:15px">${esc(text)}</q><small>${esc(dayLabel(item.created_at))}, ${esc(timeLabel(item.created_at))} · ${item.duration_seconds ? fmtDur(item.duration_seconds) : "–"} · ${fmt(item.words)} ${plural(item.words, "word")}</small></span></button>`;
+            })
+            .join("")}</div>`
+        : '<div class="empty" style="margin-top:16px">No voice notes yet.</div>'
+    }`;
+}
+
+/* Dictionary */
+
+function updateDictionary() {
+  const list = region("dict");
+  if (!list) return;
+  const all = S.settings?.replacements || [];
+  region("dict-cap").textContent = `Talkies spells these your way. ${fmt(all.length)} ${plural(all.length, "word")}.`;
+  const q = S.dictQuery.trim().toLowerCase();
+  const items = q
+    ? all.filter((r) => `${r.phrase} ${r.replacement}`.toLowerCase().includes(q))
+    : all;
+  if (!items.length) {
+    list.innerHTML = `<div class="empty">${all.length ? "Nothing matches." : "No words yet. Add a name or term Talkies gets wrong, and it’s spelled your way from then on."}</div>`;
+    return;
+  }
+  list.innerHTML = `<div class="rows dict"><div class="r hdr"><span>Write</span><span>When it hears</span><span class="u">Used</span><span></span></div>${items
+    .map(
+      (r) =>
+        `<div class="r"><span class="w">${esc(r.replacement)}</span><span class="h">“${esc(r.phrase)}”</span><span class="u">${fmt(r.used || 0)}×</span><button type="button" class="icon-btn" data-action="dict-remove" data-phrase="${esc(r.phrase)}" aria-label="Remove ${esc(r.replacement)}" title="Remove">${svg("x")}</button></div>`,
+    )
+    .join("")}</div>`;
+}
+
+/* Shortcuts */
+
+function updateShortcuts() {
+  const keys = region("keys");
+  if (!keys) return;
+  const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
+  const first = binding.split("+")[0];
+  const rows = [["Hold to talk", "Speak while held; let go to paste", caps(binding), "hold"]];
+  if (mac()) {
+    rows.push(
+      ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
+      ["Cancel", "Stops without pasting; the recording stays in History", caps(["Escape"]), ""],
+      ["Paste last transcript", "Into whatever app you’re in", caps(["⌃", "⌘", "V"], true), ""],
+      ["Copy last transcript", "To the clipboard", caps(["⌃", "⌘", "C"], true), ""],
+    );
+  } else {
+    rows.push(
+      ["Hands-free", "Keeps listening until you press it again", caps(binding), "double-tap"],
+      ["Cancel", "Use ✕ on the recording overlay; the recording stays in History", "", ""],
+    );
+  }
+  keys.innerHTML = `<div class="pg-top"><div><div class="t1">Shortcuts</div><div class="cap">${
+    mac()
+      ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
+      : "Hold keys work on X11. On Wayland, set a shortcut in Settings → Keyboard that runs talkies toggle."
+  }</div></div></div>
+    <div class="rows" style="margin-top:16px">${rows
+      .map(
+        ([title, text, keyHtml, how]) =>
+          `<div class="r"><span class="tx"><b>${esc(title)}</b><small>${esc(text)}</small></span>${
+            keyHtml ? `<span class="keys">${keyHtml}${how ? `<span class="how">${how}</span>` : ""}</span>` : ""
+          }</div>`,
+      )
+      .join("")}</div>`;
+  const talk = region("talk-key");
+  const sig = JSON.stringify([binding, S.hotkey?.presets?.length, S.hotkey?.available]);
+  if (talk.dataset.sig === sig) {
+    paintCapture();
+    return;
+  }
+  talk.dataset.sig = sig;
+  const presets = S.hotkey?.presets || (Array.isArray(S.hotkey?.available) ? S.hotkey.available : []);
+  talk.innerHTML = `<div class="grp-l">Talk key</div><div class="panel talk-key">
+      <div class="cap">Current: <span class="keys">${caps(binding)}</span></div>
+      <div class="line">
+        ${
+          presets.length
+            ? `<select class="field" data-input="preset" aria-label="Choose a key"><option value="">Choose a key</option>${presets
+                .map((p) => (typeof p === "string" ? [p, p] : [p.binding, p.label || p.binding]))
+                .map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`)
+                .join("")}</select>`
+            : ""
+        }
+        <input class="field" data-input="binding" aria-label="Key binding" value="${esc(binding)}" autocomplete="off" spellcheck="false">
+        <button type="button" class="btn" data-action="capture">Detect Key…</button>
+        <button type="button" class="btn pri" data-action="save-key">Save</button>
+      </div>
+      <p class="form-state" data-region="key-state" role="status"></p>
+    </div>`;
+  paintCapture();
+}
+
+function paintCapture() {
+  const state = region("key-state");
+  if (!state) return;
+  const info = S.hotkey || {};
+  state.textContent =
+    S.capture ||
+    (info.available === false && info.recommendation_reason
+      ? info.recommendation_reason
+      : info.recommendation && info.recommendation !== info.binding
+        ? `Suggested: ${info.recommendation}. ${info.recommendation_reason || ""}`.trim()
+        : "");
+}
+
+/* Settings */
+
+function settingsPage() {
+  const settings = S.settings || {};
+  const service = S.service || {};
+  const byStatus = S.stats?.by_status || {};
+  const row = (label, value, tone = "") =>
+    `<div class="r"><span class="tx">${esc(label)}</span><span class="v ${tone}">${value}</span></div>`;
+  const yes = (v) => (v === null || v === undefined ? "–" : v ? "On" : "Off");
+  const groups = [
+    [
+      "Transcription",
+      [
+        row("Speech model", esc(settings.model || service.model || "–")),
+        row("Engine", service.model_loaded ? `Loaded${service.backend ? `, ${esc(service.backend)}` : ""}` : "Loads on first use"),
+        row("Paste into the active app", yes(settings.paste)),
+        row(
+          "Dictation audio",
+          settings.keep_dictation_audio === null || settings.keep_dictation_audio === undefined
+            ? "–"
+            : settings.keep_dictation_audio
+              ? "Kept, so you can listen and retry"
+              : "Deleted after transcription",
+        ),
+      ],
+    ],
+  ];
+  if (service.permissions) {
+    groups.push([
+      "Permissions",
+      Object.entries(service.permissions).map(([key, granted]) =>
+        row(PERMISSION_LABELS[key]?.[0] || key, granted ? "Allowed" : "Needed", granted ? "ok" : "warn"),
+      ),
+    ]);
+  }
+  groups.push([
+    "History",
+    [
+      row("Transcripts", fmt(S.count || 0)),
+      ...Object.entries(byStatus)
+        .sort((a, b) => b[1] - a[1])
+        .map(([status, n]) => row(STATUS_LABELS[status] || status, fmt(n))),
+    ],
+  ]);
+  return `<div class="t1">${esc(pageLabel("settings"))}</div>
+    ${groups.map(([title, rows]) => `<div class="grp-l">${title}</div><div class="rows set">${rows.join("")}</div>`).join("")}
+    <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Change settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
+}
+
+const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Didn’t catch" };
+
+/* ---------- events ---------- */
+
+async function onClick(event) {
+  const link = event.target.closest("[data-page-link]");
+  if (link) {
+    go(link.dataset.pageLink);
+    return;
+  }
+  const target = event.target.closest("[data-action]");
+  if (!target) return;
+  const action = target.dataset.action;
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  switch (action) {
+    case "reconnect":
+      await refreshAll();
+      break;
+    case "home-range":
+      S.homeDays = Number(target.dataset.value);
+      await load("home");
+      break;
+    case "insight-range":
+      S.insightDays = Number(target.dataset.value);
+      updatePage();
+      await load("insights");
+      break;
+    case "open-item":
+      await openItem(Number(target.dataset.id));
+      break;
+    case "select":
+      S.sel = Number(target.dataset.id);
+      S.editing = false;
+      stopAudio();
+      updateHistory();
+      break;
+    case "hist-filter":
+      S.hist.filter = target.dataset.filter;
+      S.hist.loaded = false;
+      updateHistory();
+      await loadHistory({ reset: true });
+      updateHistory();
+      break;
+    case "hist-more":
+      await loadHistory({ append: true });
+      updateHistory();
+      break;
+    case "copy":
+      if (item) await copyItem(item);
+      break;
+    case "edit":
+      S.editing = true;
+      updateHistory();
+      region("detail")?.querySelector("textarea")?.focus();
+      break;
+    case "edit-cancel":
+      S.editing = false;
+      updateHistory();
+      break;
+    case "edit-save":
+      if (item) await saveEdit(item);
+      break;
+    case "discard":
+    case "restore":
+      if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
+      break;
+    case "retry":
+      if (item) await retry(item);
+      break;
+    case "play":
+      if (item) togglePlay(item);
+      break;
+    case "seek":
+      if (item) seek(item, event, target);
+      break;
+    case "dict-remove":
+      await updateReplacement(target.dataset.phrase, null);
+      break;
+    case "capture":
+      await startCapture(target);
+      break;
+    case "save-key":
+      await saveKey(target);
+      break;
+    default:
+      break;
   }
 }
 
-async function startHotkeyCapture() {
-  clearHotkeyCaptureTimer();
-  nodes.captureHotkeyButton.disabled = true;
-  nodes.hotkeyState.textContent = "Press the key you want to use";
+const searchHistory = debounce(async () => {
+  await loadHistory({ reset: true });
+  updateHistory();
+}, 220);
+
+function onInput(event) {
+  const kind = event.target.dataset.input;
+  if (kind === "hist-query") {
+    S.hist.query = event.target.value.trim();
+    searchHistory();
+  } else if (kind === "dict-query") {
+    S.dictQuery = event.target.value;
+    updateDictionary();
+  }
+}
+
+function onChange(event) {
+  if (event.target.dataset.input === "preset" && event.target.value) {
+    const input = nodes.page.querySelector('[data-input="binding"]');
+    if (input) input.value = event.target.value;
+  }
+}
+
+async function onSubmit(event) {
+  const form = event.target.closest('[data-form="dict"]');
+  if (!form) return;
+  event.preventDefault();
+  const data = new FormData(form);
+  const phrase = String(data.get("phrase") || "").trim();
+  const replacement = String(data.get("replacement") || "").trim();
+  if (!phrase || !replacement) return;
+  if (await updateReplacement(phrase, replacement)) form.reset();
+}
+
+function onKey(event) {
+  if (event.target.dataset.input !== "draft") return;
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    if (item) saveEdit(item);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    S.editing = false;
+    updateHistory();
+  }
+}
+
+/* ---------- actions ---------- */
+
+async function openItem(id) {
+  S.sel = id;
+  S.hist.filter = "all";
+  S.hist.query = "";
+  if (!S.hist.items.some((item) => item.id === id)) {
+    try {
+      const response = await getJson(`/api/transcripts/${id}`);
+      await loadHistory({ reset: true });
+      if (!S.hist.items.some((item) => item.id === id)) S.hist.items.unshift(response.item);
+    } catch (error) {
+      showToast(error.message, "error");
+    }
+  }
+  S.sel = id;
+  go("history");
+}
+
+function replaceItem(updated) {
+  const index = S.hist.items.findIndex((item) => item.id === updated.id);
+  if (index >= 0) S.hist.items[index] = updated;
+}
+
+async function withBusy(item, work) {
+  S.busy.add(item.id);
+  updateHistory();
+  try {
+    await work();
+  } catch (error) {
+    showToast(error.message, "error");
+  } finally {
+    S.busy.delete(item.id);
+    updateHistory();
+  }
+}
+
+async function copyItem(item) {
+  await withBusy(item, async () => {
+    // The service puts the text on the system clipboard, which works in every shell.
+    await sendJson(`/api/transcripts/${item.id}/paste`, "POST", {});
+    showToast(`Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
+  });
+}
+
+async function saveEdit(item) {
+  const draft = nodes.page.querySelector('[data-input="draft"]');
+  const text = draft ? draft.value : item.text;
+  if (!text.trim()) {
+    showToast("A transcript can’t be empty", "error");
+    return;
+  }
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}`, "PATCH", { text });
+    replaceItem(response.item);
+    S.editing = false;
+    S.insights.clear();
+    showToast("Saved");
+  });
+}
+
+async function setStatus(item, status) {
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}/status`, "POST", { status });
+    replaceItem(response.item);
+    S.insights.clear();
+    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats." : "Restored");
+    await loadStats();
+  });
+}
+
+async function retry(item) {
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
+    replaceItem(response.item);
+    S.insights.clear();
+    const words = response.item.words || 0;
+    showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
+    await loadStats();
+  });
+}
+
+async function updateReplacement(phrase, replacement) {
+  const state = region("dict-state");
+  try {
+    const response = await sendJson("/api/replacements", "POST", { phrase, replacement });
+    S.settings = response.settings || S.settings;
+    if (state) state.textContent = replacement ? `Added ${replacement}` : "Removed";
+    renderNav();
+    updateDictionary();
+    return true;
+  } catch (error) {
+    if (state) state.textContent = error.message;
+    return false;
+  }
+}
+
+async function startCapture(button) {
+  button.disabled = true;
+  S.capture = "Press the key you want to use";
+  paintCapture();
   try {
     const response = await sendJson("/api/hotkey/capture", "POST", {});
-    const capture = response.capture || response;
-    if (capture.error || capture.supported === false) {
-      throw new Error(capture.error || "Key detection isn’t supported in this session");
+    let capture = response.capture || response;
+    for (let i = 0; i < 30 && !captureDone(capture); i += 1) {
+      await sleep(700);
+      capture = (await getJson("/api/hotkey/capture")).capture || {};
     }
-    const done = renderHotkeyCapture(capture);
-    if (done) {
-      nodes.captureHotkeyButton.disabled = false;
-    } else {
-      state.hotkeyCaptureTimer = window.setInterval(pollHotkeyCapture, 700);
-    }
+    if (!captureDone(capture)) S.capture = "No key press detected. Try again.";
   } catch (error) {
-    nodes.hotkeyState.textContent = `Can’t detect keys: ${error.message}`;
-    nodes.captureHotkeyButton.disabled = false;
+    S.capture = `Can’t detect keys: ${error.message}`;
   }
+  button.disabled = false;
+  paintCapture();
 }
 
-async function pollHotkeyCapture() {
-  try {
-    const response = await getJson("/api/hotkey/capture");
-    const done = renderHotkeyCapture(response.capture || response);
-    if (done) {
-      clearHotkeyCaptureTimer();
-      nodes.captureHotkeyButton.disabled = false;
-    }
-  } catch (error) {
-    clearHotkeyCaptureTimer();
-    nodes.hotkeyState.textContent = `Detection stopped: ${error.message}`;
-    nodes.captureHotkeyButton.disabled = false;
-  }
-}
-
-function renderHotkeyCapture(payload) {
-  const status = payload.state || payload.status || "waiting";
-  const binding = payload.binding || "";
-  if (binding) {
-    nodes.hotkeyBinding.value = binding;
-    nodes.hotkeyState.textContent = `Detected ${describeBinding(binding)}. Save to use it.`;
+function captureDone(capture) {
+  if (capture.binding) {
+    const input = nodes.page.querySelector('[data-input="binding"]');
+    if (input) input.value = capture.binding;
+    S.capture = `Detected ${describeBinding(capture.binding)}. Save to use it.`;
     return true;
   }
-  if (status === "error" || payload.supported === false) {
-    nodes.hotkeyState.textContent =
-      payload.error || payload.message || "Key detection isn’t supported in this session";
+  if (capture.error || capture.supported === false || capture.state === "error") {
+    S.capture = capture.error || capture.message || "Key detection isn’t supported in this session";
     return true;
   }
-  if (status === "timeout") {
-    nodes.hotkeyState.textContent = "No key press detected. Try again.";
+  if (capture.state === "timeout") {
+    S.capture = "No key press detected. Try again.";
     return true;
   }
-  nodes.hotkeyState.textContent = payload.message || "Waiting for a key press";
   return false;
 }
 
-async function saveHotkey() {
-  const binding = nodes.hotkeyBinding.value.trim();
+async function saveKey(button) {
+  const input = nodes.page.querySelector('[data-input="binding"]');
+  const binding = input?.value.trim();
   if (!binding) {
-    nodes.hotkeyState.textContent = "Choose a key before saving";
+    S.capture = "Choose a key first";
+    paintCapture();
     return;
   }
-  nodes.saveHotkeyButton.disabled = true;
-  nodes.hotkeyState.textContent = "Saving";
+  button.disabled = true;
   try {
     const response = await sendJson("/api/hotkey", "PUT", { binding });
-    renderHotkey(response);
-    nodes.hotkeyPreset.value = "";
-    nodes.hotkeyState.textContent = "Saved";
+    S.hotkey = response.hotkey || S.hotkey;
+    S.capture = "Saved";
     showToast(`Talk key set to ${describeBinding(binding)}`);
+    const talk = region("talk-key");
+    if (talk) delete talk.dataset.sig;
+    updateShortcuts();
+    renderStatus();
   } catch (error) {
-    nodes.hotkeyState.textContent = error.message;
-  } finally {
-    nodes.saveHotkeyButton.disabled = false;
+    S.capture = error.message;
+    paintCapture();
+  }
+  button.disabled = false;
+}
+
+/* ---------- audio ---------- */
+
+function audioUrl(item) {
+  return `/api/transcripts/${item.id}/audio`;
+}
+
+function togglePlay(item) {
+  if (S.playing === item.id) {
+    nodes.player.pause();
+    S.playing = null;
+  } else {
+    if (!nodes.player.src.endsWith(audioUrl(item))) nodes.player.src = audioUrl(item);
+    nodes.player.play().catch((error) => showToast(`Can’t play this recording: ${error.message}`, "error"));
+    S.playing = item.id;
+  }
+  paintPlayer();
+}
+
+function seek(item, event, bar) {
+  const rect = bar.getBoundingClientRect();
+  const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+  if (!nodes.player.src.endsWith(audioUrl(item))) nodes.player.src = audioUrl(item);
+  const apply = () => {
+    if (Number.isFinite(nodes.player.duration)) nodes.player.currentTime = fraction * nodes.player.duration;
+    paintProgress();
+  };
+  if (nodes.player.readyState >= 1) apply();
+  else nodes.player.addEventListener("loadedmetadata", apply, { once: true });
+}
+
+function stopAudio() {
+  if (S.playing !== null) nodes.player.pause();
+  S.playing = null;
+}
+
+function paintPlayer() {
+  const button = nodes.page.querySelector('.wave [data-action="play"]');
+  if (!button) return;
+  const playing = S.playing !== null && Number(button.closest(".wave").dataset.wave) === S.playing;
+  button.innerHTML = svg(playing ? "pause" : "play");
+  button.setAttribute("aria-label", playing ? "Pause" : "Play");
+}
+
+function paintProgress() {
+  const wave = nodes.page.querySelector(".wave");
+  if (!wave || !Number.isFinite(nodes.player.duration)) return;
+  const fraction = nodes.player.currentTime / nodes.player.duration;
+  const bars = wave.querySelectorAll(".w i");
+  bars.forEach((bar, i) => bar.classList.toggle("p", i / bars.length < fraction));
+  const time = wave.querySelector("[data-time]");
+  if (time) time.textContent = `${fmtDur(nodes.player.currentTime)} / ${fmtDur(nodes.player.duration)}`;
+}
+
+async function loadPeaks(item) {
+  if (!item.audio_path || S.peaks.has(item.id)) return;
+  S.peaks.set(item.id, null);
+  try {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    const buffer = await (await fetch(audioUrl(item))).arrayBuffer();
+    const context = new Context();
+    const audio = await context.decodeAudioData(buffer);
+    context.close?.();
+    const data = audio.getChannelData(0);
+    const bins = 56;
+    const size = Math.max(1, Math.floor(data.length / bins));
+    const peaks = [];
+    for (let b = 0; b < bins; b += 1) {
+      let sum = 0;
+      for (let i = b * size; i < Math.min(data.length, (b + 1) * size); i += 1) sum += data[i] * data[i];
+      peaks.push(Math.sqrt(sum / size));
+    }
+    const top = Math.max(...peaks) || 1;
+    S.peaks.set(item.id, peaks.map((v) => Math.min(1, v / top)));
+  } catch {
+    S.peaks.set(item.id, Array.from({ length: 56 }, () => 0.18));
+  }
+  const wave = nodes.page.querySelector(`.wave[data-wave="${item.id}"] .w`);
+  if (wave) {
+    wave.innerHTML = S.peaks
+      .get(item.id)
+      .map((v) => `<i style="height:${Math.max(6, Math.round(v * 100))}%"></i>`)
+      .join("");
+    paintProgress();
   }
 }
 
-function clearHotkeyCaptureTimer() {
-  if (state.hotkeyCaptureTimer) {
-    window.clearInterval(state.hotkeyCaptureTimer);
-    state.hotkeyCaptureTimer = null;
-  }
+/* ---------- building blocks ---------- */
+
+function kpi(value, label, extra = "") {
+  return `<div class="kpi"><b>${esc(value)}</b>${esc(label)}${extra ? ` <em>${esc(extra)}</em>` : ""}</div>`;
 }
 
-/* ---------- Keys and shortcuts ---------- */
+function seg(action, options, current) {
+  return `<span class="seg" role="group">${options
+    .map(
+      ([value, label]) =>
+        `<button type="button" data-action="${action}" data-value="${value}" aria-pressed="${value === current}">${label}</button>`,
+    )
+    .join("")}</span>`;
+}
+
+function vbars(values, label, firstCurrent, nowIndex) {
+  const top = Math.max(1, ...values);
+  return `<div class="vbars">${values
+    .map(
+      (v, i) =>
+        `<div class="${i >= firstCurrent ? "cur" : ""} ${i === nowIndex ? "now" : ""}" title="${fmt(v)} ${plural(v, "word")}"><u>${
+          i === nowIndex && v ? fmt(v) : ""
+        }</u><i style="height:${Math.max(2, (v / top) * 100)}px"></i><s>${esc(label(i))}</s></div>`,
+    )
+    .join("")}</div>`;
+}
+
+function spark(values, from, to) {
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const n = values.length;
+  const points = values.map(
+    (v, i) => `${((i / (n - 1)) * 100).toFixed(2)},${(36 - ((v - lo) / (hi - lo || 1)) * 32).toFixed(2)}`,
+  );
+  return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none"><path d="M0,40 L${points.join(" L")} L100,40 Z" fill="var(--wa)" opacity=".12"/><path d="M${points.join(" L")}" fill="none" stroke="var(--wa)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${esc(from)}</span><b>${esc(to)}</b></div>`;
+}
+
+const TILE_COLOURS = ["#2a7de1", "#4a154b", "#d93025", "#1d1d1f", "#e0a800", "#3584e4", "#e66100", "#26a269", "#9141ac"];
+
+function tile(item) {
+  if (item.mode === "note") return `<span class="tile" style="background:#0b6468">${svg("note")}</span>`;
+  const name = item.app_name;
+  if (!name) return `<span class="tile" style="background:#6b7a7d">${svg("mic")}</span>`;
+  let hash = 0;
+  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  return `<span class="tile" style="background:${TILE_COLOURS[hash % TILE_COLOURS.length]}">${esc([...name][0].toUpperCase())}</span>`;
+}
+
+function appName(item) {
+  if (item.mode === "note") return "Voice note";
+  if (item.mode === "meeting") return "Meeting";
+  return item.app_name || "Dictation";
+}
+
+function caps(binding, literal = false) {
+  const parts = Array.isArray(binding) ? binding : String(binding || "").split("+").filter(Boolean);
+  return parts.map((part) => `<kbd>${esc(literal ? part : keyLabel(part))}</kbd>`).join("");
+}
+
+/* Word-level diff of what was heard against what was written; highlights the changed words. */
+function wordDiff(raw, text) {
+  const a = raw.split(/\s+/).filter(Boolean);
+  const b = text.split(/\s+/).filter(Boolean);
+  if (!a.length || !b.length || a.length * b.length > 200000) return null;
+  const norm = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const n = a.length;
+  const m = b.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      dp[i][j] = norm(a[i]) === norm(b[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  const pairs = [];
+  let removed = [];
+  let added = [];
+  const flush = () => {
+    if (added.length) out.push(`<mark class="fix">${esc(added.join(" "))}</mark>`);
+    if (added.length && removed.length) pairs.push([added.join(" "), removed.join(" ")]);
+    removed = [];
+    added = [];
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && norm(a[i]) === norm(b[j])) {
+      flush();
+      out.push(esc(b[j]));
+      i += 1;
+      j += 1;
+    } else if (j < m && (i >= n || dp[i][j + 1] >= dp[i + 1][j])) {
+      added.push(b[j]);
+      j += 1;
+    } else {
+      removed.push(a[i]);
+      i += 1;
+    }
+  }
+  flush();
+  return { html: out.join(" "), pairs };
+}
+
+/* ---------- keys ---------- */
 
 const MAC_KEYS = {
-  Fn: "fn",
-  Control_L: "⌃ control",
-  Control_R: "right ⌃",
-  Alt_L: "⌥ option",
-  Alt_R: "right ⌥",
-  Super_L: "⌘ command",
-  Super_R: "right ⌘",
-  Shift_L: "⇧ shift",
-  Shift_R: "right ⇧",
-  Caps_Lock: "⇪ caps lock",
-  Escape: "esc",
-  space: "space",
-  Hyper_L: "hyper",
+  Fn: "fn", Control_L: "⌃ control", Control_R: "right ⌃", Alt_L: "⌥ option", Alt_R: "right ⌥",
+  Super_L: "⌘ command", Super_R: "right ⌘", Shift_L: "⇧ shift", Shift_R: "right ⇧",
+  Caps_Lock: "⇪ caps lock", Escape: "esc", space: "space", Hyper_L: "hyper",
 };
-
 const LINUX_KEYS = {
-  Control_L: "Ctrl",
-  Control_R: "Right Ctrl",
-  Alt_L: "Alt",
-  Alt_R: "Right Alt",
-  Super_L: "Super",
-  Super_R: "Right Super",
-  Shift_L: "Shift",
-  Shift_R: "Right Shift",
-  Caps_Lock: "Caps Lock",
-  Hyper_L: "Hyper",
-  Escape: "Esc",
-  space: "Space",
+  Control_L: "Ctrl", Control_R: "Right Ctrl", Alt_L: "Alt", Alt_R: "Right Alt", Super_L: "Super",
+  Super_R: "Right Super", Shift_L: "Shift", Shift_R: "Right Shift", Caps_Lock: "Caps Lock",
+  Hyper_L: "Hyper", Escape: "Esc", space: "Space",
 };
 
 function keyLabel(part) {
-  const table = state.platform === "mac" ? MAC_KEYS : LINUX_KEYS;
+  const table = mac() ? MAC_KEYS : LINUX_KEYS;
   return table[part] || part.replace(/_/g, " ");
 }
 
 function describeBinding(binding) {
-  return String(binding || "")
-    .split("+")
-    .filter(Boolean)
-    .map(keyLabel)
-    .join(" + ");
+  return String(binding || "").split("+").filter(Boolean).map(keyLabel).join(" + ");
 }
 
-function keyCaps(binding, { size = "lg" } = {}) {
-  const wrap = document.createElement("span");
-  wrap.className = "keys";
-  const parts = Array.isArray(binding) ? binding : String(binding || "").split("+").filter(Boolean);
-  for (const part of parts) {
-    const cap = document.createElement("kbd");
-    cap.className = size === "lg" ? "cap cap-lg" : "cap";
-    cap.textContent = Array.isArray(binding) ? part : keyLabel(part);
-    wrap.append(cap);
-  }
-  return wrap;
-}
-
-function renderShortcuts() {
-  const binding = state.hotkey?.binding || (state.platform === "mac" ? "Fn" : "Control_R");
-  const holdName = describeBinding(binding);
-  const mac = state.platform === "mac";
-  const rows = [
-    {
-      keys: keyCaps(binding),
-      hold: true,
-      title: "Dictate",
-      text: "Hold, speak, then let go. Your words are pasted at the cursor.",
-    },
-    mac
-      ? {
-          keys: keyCaps([keyLabel(binding.split("+")[0]), "space"]),
-          title: "Hands-free",
-          text: `Press space while holding ${holdName} to keep listening. Press ${holdName} again to finish.`,
-        }
-      : {
-          keys: keyCaps(binding),
-          double: true,
-          title: "Hands-free",
-          text: `Double-tap ${holdName} to keep listening. Press it again to finish.`,
-        },
-  ];
-  if (mac) {
-    rows.push(
-      {
-        keys: keyCaps(["esc"]),
-        title: "Cancel",
-        text: "Stops without pasting. The recording stays in History.",
-      },
-      {
-        keys: keyCaps(["⌃", "⌘", "V"]),
-        title: "Paste last transcript",
-        text: "Pastes your most recent dictation again.",
-      },
-      {
-        keys: keyCaps(["⌃", "⌘", "C"]),
-        title: "Copy last transcript",
-        text: "Puts your most recent dictation on the clipboard.",
-      },
-    );
-  } else {
-    rows.push({
-      keys: keyCaps(["Cancel"]),
-      title: "Cancel",
-      text: "Use Cancel on the recording overlay. The recording stays in History.",
-    });
-  }
-  nodes.shortcutList.replaceChildren(
-    ...rows.map((row) => {
-      const item = document.createElement("div");
-      item.className = "shortcut";
-      const keys = document.createElement("div");
-      keys.className = "keys";
-      keys.append(row.keys);
-      if (row.hold || row.double) {
-        const label = document.createElement("span");
-        label.className = "hold-label";
-        label.textContent = row.hold ? "hold" : "double-tap";
-        keys.append(label);
-      }
-      const copy = document.createElement("div");
-      const title = document.createElement("h3");
-      title.textContent = row.title;
-      const text = document.createElement("p");
-      text.textContent = row.text;
-      copy.append(title, text);
-      item.append(keys, copy);
-      return item;
-    }),
-  );
-  nodes.holdHint.replaceChildren("Hold ", keyCaps(binding, { size: "sm" }), " to dictate");
-  if (state.loaded && state.items.length === 0 && state.lastCount === 0) {
-    renderHistory();
-  }
-}
-
-/* ---------- History ---------- */
-
-function renderSkeleton() {
-  nodes.historyList.replaceChildren(
-    ...[0, 1, 2].map(() => {
-      const row = document.createElement("div");
-      row.className = "skeleton-entry";
-      row.innerHTML =
-        '<span class="skeleton"></span><div><span class="skeleton"></span><span class="skeleton" style="width:70%"></span></div>';
-      return row;
-    }),
-  );
-}
-
-async function refreshHistory({ reset = false, append = false } = {}) {
-  if (reset) {
-    state.items = [];
-    state.hasMore = false;
-    state.nextBeforeId = null;
-    state.feedError = "";
-    state.editingIds.clear();
-    state.drafts.clear();
-    state.messages.clear();
-  }
-  if (append && state.loadingMore) {
-    return;
-  }
-  const params = historyParams();
-  if (append && state.nextBeforeId) {
-    params.set("before_id", String(state.nextBeforeId));
-  }
-  state.loadingMore = append;
-  state.feedError = "";
-  if (append) {
-    renderHistory();
-  }
-  try {
-    const response = await getJson(`/api/history?${params}`);
-    const items = response.items || [];
-    state.items = append ? [...state.items, ...items] : items;
-    state.hasMore = Boolean(response.has_more);
-    state.nextBeforeId = response.next_before_id || null;
-  } catch (error) {
-    state.feedError = error.message;
-  } finally {
-    state.loaded = true;
-    state.loadingMore = false;
-    nodes.historyList.setAttribute("aria-busy", "false");
-    renderHistory();
-  }
-}
-
-function historyParams() {
-  const params = new URLSearchParams({ limit: "30" });
-  if (state.query) {
-    params.set("query", state.query);
-  }
-  if (state.status) {
-    params.set("status", state.status);
-  }
-  return params;
-}
-
-async function checkForNew() {
-  if (state.editingIds.size > 0) {
-    return;
-  }
-  try {
-    const params = historyParams();
-    params.set("limit", "10");
-    const response = await getJson(`/api/history?${params}`);
-    const known = new Map(state.items.map((item) => [item.id, item]));
-    const top = state.items.reduce((max, item) => Math.max(max, item.id), 0);
-    const incoming = response.items || [];
-    const fresh = incoming.filter((item) => item.id > top);
-    for (const item of incoming) {
-      if (known.has(item.id)) {
-        Object.assign(known.get(item.id), item);
-      }
-    }
-    for (const item of fresh) {
-      state.fresh.add(item.id);
-    }
-    state.items = [...fresh, ...state.items];
-    renderHistory();
-    window.setTimeout(() => {
-      for (const item of fresh) {
-        state.fresh.delete(item.id);
-      }
-    }, 2800);
-  } catch {
-    // The next poll tries again.
-  }
-}
-
-function renderHistory() {
-  const list = nodes.historyList;
-  const toolbar = document.querySelector(".toolbar");
-  const firstRun = state.loaded && state.items.length === 0 && !state.query && !state.status && state.lastCount === 0 && !state.feedError;
-  toolbar.hidden = firstRun;
-  list.replaceChildren();
-  if (firstRun) {
-    list.append(renderOnboarding());
-    return;
-  }
-  if (state.items.length === 0) {
-    list.append(renderEmptyResult());
-    return;
-  }
-  let currentDay = null;
-  let group = null;
-  for (const item of state.items) {
-    const day = dayKey(item.created_at);
-    if (day !== currentDay) {
-      currentDay = day;
-      group = document.createElement("section");
-      group.className = "day";
-      const label = document.createElement("h2");
-      label.className = "day-label";
-      label.textContent = dayLabel(item.created_at);
-      group.setAttribute("aria-label", label.textContent);
-      group.append(label);
-      list.append(group);
-    }
-    group.append(renderTranscriptCard(item));
-  }
-  if (state.feedError) {
-    const error = document.createElement("p");
-    error.className = "feed-error";
-    error.setAttribute("role", "alert");
-    error.textContent = state.feedError;
-    list.append(error);
-  }
-  if (state.hasMore) {
-    const more = document.createElement("button");
-    more.type = "button";
-    more.className = "button load-more";
-    more.dataset.action = "load-more";
-    more.disabled = state.loadingMore;
-    more.textContent = state.loadingMore ? "Loading…" : "Show older";
-    list.append(more);
-  }
-}
-
-function renderOnboarding() {
-  const binding = state.hotkey?.binding || (state.platform === "mac" ? "Fn" : "Control_R");
-  const keyName = describeBinding(binding);
-  const wrap = document.createElement("div");
-  wrap.className = "onboarding";
-  const demo = document.createElement("div");
-  demo.className = "demo";
-  demo.setAttribute("aria-hidden", "true");
-  const key = document.createElement("div");
-  key.className = "demo-key";
-  key.textContent = keyName;
-  if (keyName.length > 6) {
-    key.style.fontSize = "14px";
-  }
-  if (binding === "Fn") {
-    key.append(icon("i-globe"));
-  }
-  const wave = document.createElement("div");
-  wave.className = "demo-wave";
-  wave.innerHTML = "<i></i><i></i><i></i><i></i><i></i><i></i><i></i>";
-  demo.append(key, wave);
-  const title = document.createElement("h2");
-  title.textContent = `Hold ${keyName} and say something.`;
-  const text = document.createElement("p");
-  text.textContent =
-    "Click into any text field first. Let go, and your words are typed where your cursor is. Everything you dictate appears here, so you can fix or reuse it.";
-  const privacy = document.createElement("p");
-  privacy.className = "privacy";
-  privacy.append(icon("i-lock"), "Transcribed on this device. Nothing is uploaded.");
-  const link = document.createElement("a");
-  link.href = "#shortcuts";
-  link.className = "button";
-  link.textContent = "See all shortcuts";
-  wrap.append(demo, title, text, link, privacy);
-  return wrap;
-}
-
-function renderEmptyResult() {
-  const empty = document.createElement("div");
-  empty.className = "empty";
-  if (state.feedError) {
-    const title = document.createElement("strong");
-    title.textContent = "History couldn’t be loaded.";
-    const text = document.createElement("p");
-    text.textContent = state.feedError;
-    const retry = document.createElement("button");
-    retry.type = "button";
-    retry.className = "button";
-    retry.textContent = "Try again";
-    retry.addEventListener("click", () => refreshHistory({ reset: true }));
-    empty.append(title, text, retry);
-    return empty;
-  }
-  const title = document.createElement("strong");
-  const filter = state.status ? STATUS_LABELS[state.status]?.toLowerCase() : "";
-  title.textContent = state.query
-    ? `Nothing ${filter ? `${filter} ` : ""}matches “${state.query}”.`
-    : `No ${filter || ""} transcripts.`.replace("  ", " ");
-  const text = document.createElement("p");
-  text.textContent = state.query
-    ? "Search looks through the text of every transcript. Try a shorter phrase."
-    : "Choose All to see everything.";
-  const clear = document.createElement("button");
-  clear.type = "button";
-  clear.className = "button";
-  clear.textContent = "Show all transcripts";
-  clear.addEventListener("click", () => {
-    nodes.searchInput.value = "";
-    state.query = "";
-    setStatusFilter("");
-  });
-  empty.append(title, text, clear);
-  return empty;
-}
-
-function renderTranscriptCard(item) {
-  const card = document.createElement("article");
-  card.className = "entry transcript-card";
-  card.dataset.id = String(item.id);
-  card.dataset.status = item.status;
-  if (state.fresh.has(item.id)) {
-    card.classList.add("is-fresh");
-  }
-  const editing = state.editingIds.has(item.id);
-
-  const gutter = document.createElement("div");
-  gutter.className = "entry-gutter";
-  const time = document.createElement("time");
-  time.dateTime = item.created_at;
-  time.textContent = formatTime(item.created_at);
-  time.title = formatDate(item.created_at);
-  gutter.append(time);
-  if (item.mode !== "dictation") {
-    const meta = MODE_META[item.mode] || { label: titleCase(item.mode), icon: "i-note" };
-    const mode = document.createElement("span");
-    mode.className = "entry-mode";
-    mode.append(icon(meta.icon), meta.label);
-    gutter.append(mode);
-  }
-
-  const body = document.createElement("div");
-  body.className = "entry-body transcript-body";
-  if (editing) {
-    const editor = document.createElement("div");
-    editor.className = "editor";
-    const label = document.createElement("label");
-    label.className = "sr-only";
-    label.htmlFor = `transcript-${item.id}`;
-    label.textContent = "Transcript text";
-    const textarea = document.createElement("textarea");
-    textarea.id = `transcript-${item.id}`;
-    textarea.className = "transcript-editor";
-    textarea.spellcheck = true;
-    textarea.value = state.drafts.get(item.id) ?? item.text ?? "";
-    textarea.addEventListener("input", () => {
-      state.drafts.set(item.id, textarea.value);
-      autosizeTextarea(textarea);
-    });
-    editor.append(label, textarea);
-    body.append(editor);
-    queueMicrotask(() => {
-      autosizeTextarea(textarea);
-      if (document.activeElement?.closest(".transcript-card") === card || !document.activeElement || document.activeElement === document.body) {
-        textarea.focus();
-      }
-    });
-  } else if (compactText(item.text)) {
-    const text = document.createElement("p");
-    text.className = "entry-text transcript-text";
-    text.textContent = item.text;
-    body.append(text);
-  } else if (item.status === "failed") {
-    const error = document.createElement("p");
-    error.className = "entry-error";
-    let reason = String(item.metadata?.error || "Transcription failed").trim();
-    if (!/[.!?]$/.test(reason)) {
-      reason += ".";
-    }
-    if (item.audio_path && !/audio/i.test(reason)) {
-      reason += " The audio was kept, so you can try again.";
-    }
-    error.append(icon("i-alert"), reason);
-    body.append(error);
-  } else {
-    const empty = document.createElement("p");
-    empty.className = "entry-text is-empty";
-    empty.textContent = item.audio_path
-      ? "No speech was detected. The audio is kept below."
-      : "No speech was detected.";
-    body.append(empty);
-  }
-
-  const foot = document.createElement("div");
-  foot.className = "entry-foot";
-  const tag = document.createElement("span");
-  tag.className = `tag tag-${item.status}`;
-  tag.textContent = STATUS_LABELS[item.status] || titleCase(item.status);
-  const meta = document.createElement("span");
-  meta.className = "entry-meta";
-  const appName = item.app_name || item.metadata?.app_name;
-  if (appName) {
-    meta.append(span(`in ${appName}`));
-  }
-  if (item.words) {
-    meta.append(span(wordLabel(item)));
-  }
-  if (item.duration_seconds) {
-    meta.append(span(formatDuration(item.duration_seconds)));
-  }
-  foot.append(tag, meta);
-  if (item.audio_path) {
-    foot.append(renderPlayer(item));
-  }
-  foot.append(renderActions(item, editing));
-  body.append(foot);
-
-  const message = document.createElement("p");
-  message.className = "entry-state";
-  message.setAttribute("role", "status");
-  message.setAttribute("aria-live", "polite");
-  const note = state.messages.get(item.id);
-  message.textContent = typeof note === "object" && note ? note.text : note || "";
-  if (note?.tone) {
-    message.dataset.tone = note.tone;
-  }
-  body.append(message);
-
-  card.append(gutter, body);
-  return card;
-}
-
-function renderActions(item, editing) {
-  const actions = document.createElement("div");
-  actions.className = "entry-actions transcript-actions";
-  if (editing) {
-    const hint = document.createElement("span");
-    hint.className = "editor-hint";
-    hint.textContent = state.platform === "mac" ? "⌘↩ to save" : "Ctrl+Enter to save";
-    actions.append(
-      hint,
-      textButton("discard", "Discard"),
-      textButton("edit", "Save", { primary: true }),
-    );
-    return actions;
-  }
-  if (item.status === "failed" && item.audio_path) {
-    actions.append(textButton("retry", "Retry transcription", { primary: true, iconId: "i-retry" }));
-  }
-  if (compactText(item.text)) {
-    const copied = state.copiedId === item.id;
-    actions.append(
-      iconButton("copy", copied ? "Copied" : "Copy to clipboard", copied ? "i-check" : "i-copy"),
-    );
-    actions.append(iconButton("edit", "Edit text", "i-pencil"));
-  }
-  actions.append(
-    item.status === "cancelled"
-      ? iconButton("status", "Restore", "i-undo")
-      : iconButton("status", "Mark cancelled", "i-ban"),
-  );
-  return actions;
-}
-
-function renderPlayer(item) {
-  const wrap = document.createElement("span");
-  const active = state.playingId === item.id;
-  wrap.className = active ? "player is-active" : "player";
-  const button = iconButton("play", active ? "Pause recording" : "Play recording", active ? "i-pause" : "i-play");
-  const track = document.createElement("span");
-  track.className = "player-track";
-  track.append(document.createElement("span"));
-  wrap.append(button, track);
-  return wrap;
-}
-
-function iconButton(action, label, iconId) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "icon-button";
-  button.dataset.action = action;
-  button.title = label;
-  button.setAttribute("aria-label", label);
-  button.append(icon(iconId));
-  return button;
-}
-
-function textButton(action, label, { primary = false, iconId = null } = {}) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = primary ? "button button-primary" : "button";
-  button.dataset.action = action;
-  if (iconId) {
-    button.append(icon(iconId));
-  }
-  button.append(label);
-  return button;
-}
-
-async function handleHistoryClick(event) {
-  const button = event.target.closest("button[data-action]");
-  if (!button) {
-    return;
-  }
-  if (button.dataset.action === "load-more") {
-    await refreshHistory({ append: true });
-    return;
-  }
-  const card = button.closest(".transcript-card");
-  const item = state.items.find((candidate) => String(candidate.id) === card?.dataset.id);
-  if (!item) {
-    return;
-  }
-  const action = button.dataset.action;
-  if (action === "retry") {
-    await retrySelected(item);
-  } else if (action === "copy") {
-    await pasteSelected(item);
-  } else if (action === "play") {
-    togglePlayback(item);
-  } else if (action === "status") {
-    await setSelectedStatus(item, item.status === "cancelled" ? "saved" : "cancelled");
-  } else if (action === "edit") {
-    if (state.editingIds.has(item.id)) {
-      const editor = card.querySelector(".transcript-editor");
-      const text = editor?.value || "";
-      state.drafts.set(item.id, text);
-      await saveCorrection(item, text);
-    } else {
-      state.editingIds.add(item.id);
-      state.drafts.set(item.id, item.text || "");
-      state.messages.delete(item.id);
-      renderHistory();
-    }
-  } else if (action === "discard") {
-    discardEdit(item);
-  }
-}
-
-function handleEditorKeys(event) {
-  const editor = event.target.closest(".transcript-editor");
-  if (!editor) {
-    return;
-  }
-  const card = editor.closest(".transcript-card");
-  const item = state.items.find((candidate) => String(candidate.id) === card?.dataset.id);
-  if (!item) {
-    return;
-  }
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    event.preventDefault();
-    state.drafts.set(item.id, editor.value);
-    saveCorrection(item, editor.value);
-  } else if (event.key === "Escape") {
-    event.preventDefault();
-    discardEdit(item);
-  }
-}
-
-function discardEdit(item) {
-  state.editingIds.delete(item.id);
-  state.drafts.delete(item.id);
-  state.messages.set(item.id, "Edit discarded");
-  renderHistory();
-  focusAction(item.id, "edit");
-}
-
-function focusAction(id, action) {
-  nodes.historyList
-    .querySelector(`.transcript-card[data-id="${id}"] button[data-action="${action}"]`)
-    ?.focus();
-}
-
-function togglePlayback(item) {
-  if (state.playingId === item.id) {
-    player.pause();
-    state.playingId = null;
-  } else {
-    player.pause();
-    player.src = `/api/transcripts/${item.id}/audio`;
-    state.playingId = item.id;
-    player.play().catch(() => {
-      state.messages.set(item.id, { text: "This recording can’t be played.", tone: "error" });
-      state.playingId = null;
-      renderHistory();
-    });
-  }
-  renderHistory();
-  focusAction(item.id, "play");
-}
-
-function updatePlayerProgress() {
-  if (state.playingId === null || !player.duration) {
-    return;
-  }
-  const track = nodes.historyList.querySelector(
-    `.transcript-card[data-id="${state.playingId}"] .player-track`,
-  );
-  track?.style.setProperty("--progress", String(player.currentTime / player.duration));
-}
-
-function autosizeTextarea(editor) {
-  editor.style.height = "auto";
-  editor.style.height = `${Math.max(editor.scrollHeight + 2, 120)}px`;
-}
-
-/* ---------- Settings, breakdown, dictionary ---------- */
-
-function renderBreakdown(statuses) {
-  nodes.breakdown.replaceChildren();
-  const entries = Object.entries(statuses);
-  const total = entries.reduce((sum, [, count]) => sum + Number(count || 0), 0);
-  nodes.historyTotal.textContent = total ? `${formatNumber(total)} in total` : "";
-  if (entries.length === 0) {
-    const row = document.createElement("div");
-    row.className = "row breakdown-row";
-    const dt = document.createElement("dt");
-    dt.textContent = "Nothing recorded yet";
-    row.append(dt, document.createElement("dd"));
-    nodes.breakdown.append(row);
-    return;
-  }
-  const order = ["pasted", "saved", "cancelled", "failed"];
-  entries.sort(([a], [b]) => (order.indexOf(a) + 99) % 99 - (order.indexOf(b) + 99) % 99);
-  for (const [status, count] of entries) {
-    const row = document.createElement("div");
-    row.className = "row breakdown-row";
-    const label = document.createElement("dt");
-    const tag = document.createElement("span");
-    tag.className = `tag tag-${status}`;
-    tag.textContent = STATUS_LABELS[status] || titleCase(status);
-    label.append(tag);
-    const value = document.createElement("dd");
-    value.textContent = formatNumber(count);
-    row.append(label, value);
-    nodes.breakdown.append(row);
-  }
-}
-
-function renderDictionary(replacements) {
-  nodes.dictionary.replaceChildren();
-  nodes.dictionaryCount.textContent = replacements.length ? String(replacements.length) : "";
-  if (replacements.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "empty";
-    const title = document.createElement("strong");
-    title.textContent = "No replacements yet.";
-    const text = document.createElement("p");
-    text.textContent = "Add a name, acronym or term Talkies gets wrong, and it’s fixed in every future transcript.";
-    empty.append(title, text);
-    nodes.dictionary.append(empty);
-    return;
-  }
-  for (const entry of replacements) {
-    const row = document.createElement("div");
-    row.className = "dictionary-row";
-    row.setAttribute("role", "listitem");
-    const phrase = document.createElement("span");
-    phrase.className = "spoken";
-    phrase.textContent = entry.phrase;
-    const arrow = icon("i-arrow", "arrow");
-    arrow.setAttribute("aria-label", "becomes");
-    const replacement = document.createElement("span");
-    replacement.className = "written";
-    replacement.textContent = entry.replacement;
-    const remove = iconButton("remove", `Remove ${entry.phrase}`, "i-x");
-    remove.className = "icon-button remove-replacement";
-    remove.dataset.phrase = entry.phrase;
-    row.append(phrase, arrow, replacement, remove);
-    nodes.dictionary.append(row);
-  }
-}
-
-async function updateReplacement(phrase, replacement) {
-  try {
-    const response = await sendJson("/api/replacements", "POST", { phrase, replacement });
-    renderDictionary(response.settings.replacements || []);
-    nodes.dictionaryState.textContent =
-      replacement === null ? `Removed “${phrase}”` : `Saved. “${phrase}” now becomes “${replacement}”.`;
-    if (replacement !== null) {
-      nodes.dictionaryForm.reset();
-      nodes.dictionaryForm.elements.phrase.focus();
-    }
-  } catch (error) {
-    nodes.dictionaryState.textContent = error.message;
-  }
-}
-
-/* ---------- Transcript actions ---------- */
-
-async function saveCorrection(item, text) {
-  state.messages.set(item.id, "Saving");
-  try {
-    const response = await sendJson(`/api/transcripts/${item.id}`, "PATCH", {
-      text,
-    });
-    state.editingIds.delete(item.id);
-    state.drafts.delete(item.id);
-    state.messages.set(response.item.id, "Saved");
-    updateSelected(response.item);
-    focusAction(item.id, "edit");
-    await refreshStats();
-  } catch (error) {
-    state.messages.set(item.id, { text: error.message, tone: "error" });
-    renderHistory();
-  }
-}
-
-async function setSelectedStatus(item, status) {
-  state.messages.set(item.id, status === "cancelled" ? "Marking cancelled" : "Restoring");
-  renderHistory();
-  try {
-    const response = await sendJson(`/api/transcripts/${item.id}/status`, "POST", {
-      status,
-    });
-    state.messages.set(response.item.id, status === "cancelled" ? "Marked cancelled" : "Restored");
-    updateSelected(response.item);
-    focusAction(item.id, "status");
-    await refreshStats();
-  } catch (error) {
-    state.messages.set(item.id, { text: error.message, tone: "error" });
-    renderHistory();
-  }
-}
-
-async function retrySelected(item) {
-  state.messages.set(item.id, "Transcribing. Long recordings can take a minute.");
-  renderHistory();
-  try {
-    const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
-    const words = response.item.words || 0;
-    state.messages.set(
-      response.item.id,
-      words ? `Transcribed ${words} words. Use Copy to paste it.` : "No speech detected",
-    );
-    updateSelected(response.item);
-    await refreshStats();
-  } catch (error) {
-    state.messages.set(item.id, { text: error.message, tone: "error" });
-    renderHistory();
-  }
-}
-
-async function pasteSelected(item) {
-  state.messages.set(item.id, "Copying");
-  renderHistory();
-  try {
-    await sendJson(`/api/transcripts/${item.id}/paste`, "POST", {});
-    state.messages.set(item.id, "Copied. Paste in your app.");
-    state.copiedId = item.id;
-    renderHistory();
-    focusAction(item.id, "copy");
-    showToast(`Copied. Paste anywhere with ${state.platform === "mac" ? "⌘V" : "Ctrl+V"}.`);
-    window.setTimeout(() => {
-      if (state.copiedId === item.id) {
-        state.copiedId = null;
-        const button = nodes.historyList.querySelector(
-          `.transcript-card[data-id="${item.id}"] button[data-action="copy"]`,
-        );
-        if (button) {
-          button.replaceChildren(icon("i-copy"));
-          button.title = "Copy to clipboard";
-          button.setAttribute("aria-label", "Copy to clipboard");
-        }
-      }
-    }, 1800);
-  } catch (error) {
-    state.messages.set(item.id, { text: error.message, tone: "error" });
-    renderHistory();
-  }
-}
-
-function updateSelected(item) {
-  const index = state.items.findIndex((candidate) => candidate.id === item.id);
-  if (index >= 0) {
-    state.items[index] = item;
-  }
-  renderHistory();
-}
-
-/* ---------- Toast ---------- */
+/* ---------- toast and HTTP ---------- */
 
 let toastTimer = null;
 
@@ -1424,33 +1328,27 @@ function showToast(text, tone = "ok") {
   window.clearTimeout(toastTimer);
   nodes.toast.hidden = false;
   nodes.toast.dataset.tone = tone;
-  nodes.toast.replaceChildren(icon(tone === "ok" ? "i-check" : "i-alert"), text);
-  // Restart the entrance animation for consecutive toasts.
+  nodes.toast.textContent = text;
   nodes.toast.style.animation = "none";
   void nodes.toast.offsetWidth;
   nodes.toast.style.animation = "";
   toastTimer = window.setTimeout(() => {
     nodes.toast.hidden = true;
-  }, 2400);
+  }, tone === "ok" ? 2400 : 4200);
 }
 
-/* ---------- HTTP ---------- */
-
 async function getJson(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
-  return readResponse(response);
+  return readResponse(await fetch(path, { headers: { Accept: "application/json" } }));
 }
 
 async function sendJson(path, method, body) {
-  const response = await fetch(path, {
-    method,
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-  return readResponse(response);
+  return readResponse(
+    await fetch(path, {
+      method,
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
 }
 
 async function readResponse(response) {
@@ -1460,43 +1358,79 @@ async function readResponse(response) {
   } catch {
     throw new Error(`Talkies returned an unexpected response (HTTP ${response.status})`);
   }
-  if (!response.ok || payload.ok === false) {
-    throw new Error(payload.error || `HTTP ${response.status}`);
-  }
+  if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
   return payload;
 }
 
-/* ---------- Helpers ---------- */
+/* ---------- formatting ---------- */
 
-function icon(id, className = "") {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("class", className ? `icon ${className}` : "icon");
-  svg.setAttribute("aria-hidden", "true");
-  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", `#${id}`);
-  svg.append(use);
-  return svg;
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
-function strong(text, id) {
-  const node = document.createElement("strong");
-  node.textContent = text;
-  if (id) {
-    node.id = id;
-  }
-  return node;
+function fmt(n) {
+  return Number(n || 0).toLocaleString();
 }
 
-function code(text) {
-  const node = document.createElement("code");
-  node.textContent = text;
-  return node;
+function fmtPct(v) {
+  return `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
 }
 
-function span(text) {
-  const node = document.createElement("span");
-  node.textContent = text;
-  return node;
+function plural(n, word) {
+  return Number(n) === 1 ? word : `${word}s`;
+}
+
+function fmtMin(minutes) {
+  const m = Math.round(Number(minutes) || 0);
+  if (m >= 60) return `${Math.floor(m / 60)} h ${m % 60} min`;
+  return `${m} min`;
+}
+
+function fmtDur(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function compact(text) {
+  return String(text || "").replace(/\s+/g, " ").trim();
+}
+
+function tidyPath(path) {
+  return path.replace(/^\/(Users|home)\/[^/]+/, "~");
+}
+
+function parseDay(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function shortDay(iso) {
+  return parseDay(iso).toLocaleDateString(undefined, { weekday: "narrow" });
+}
+
+function dayMonth(iso) {
+  return parseDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+function longDate(iso) {
+  return parseDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+}
+
+function dayLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Earlier";
+  const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((start(new Date()) - start(date)) / 86400000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return date.toLocaleDateString(undefined, { weekday: "long" });
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
+function timeLabel(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 function debounce(callback, delay) {
@@ -1507,90 +1441,42 @@ function debounce(callback, delay) {
   };
 }
 
-function compactText(text) {
-  return String(text || "").replace(/\s+/g, " ").trim();
+function sleep(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-function wordLabel(item) {
-  const words = Number(item?.words || 0);
-  return `${formatNumber(words)} ${words === 1 ? "word" : "words"}`;
-}
+/* ---------- boot (last, so every table above is initialised) ---------- */
 
-function parseDate(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function dayKey(value) {
-  const date = parseDate(value);
-  return date ? date.toDateString() : "unknown";
-}
-
-function dayLabel(value) {
-  const date = parseDate(value);
-  if (!date) {
-    return "Earlier";
-  }
-  const today = new Date();
-  const start = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((start(today) - start(date)) / 86_400_000);
-  if (days === 0) {
-    return "Today";
-  }
-  if (days === 1) {
-    return "Yesterday";
-  }
-  return date.toLocaleDateString([], {
-    weekday: days < 7 ? "long" : "short",
-    month: "long",
-    day: "numeric",
-    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+function boot() {
+  nodes.localBadge.textContent = `Nothing leaves ${where()}`;
+  nodes.menuButton.innerHTML = svg("menu");
+  nodes.menuButton.addEventListener("click", () => go("settings"));
+  nodes.nav.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-page]");
+    if (button) go(button.dataset.page);
   });
-}
-
-function formatTime(value) {
-  const date = parseDate(value);
-  if (!date) {
-    return "–";
-  }
-  return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function formatDate(value) {
-  const date = parseDate(value);
-  if (!date) {
-    return value || "–";
-  }
-  return date.toLocaleString([], {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
+  nodes.page.addEventListener("click", onClick);
+  nodes.page.addEventListener("input", onInput);
+  nodes.page.addEventListener("submit", onSubmit);
+  nodes.page.addEventListener("keydown", onKey);
+  nodes.page.addEventListener("change", onChange);
+  nodes.banner.addEventListener("click", onClick);
+  window.addEventListener("hashchange", route);
+  nodes.player.addEventListener("timeupdate", paintProgress);
+  nodes.player.addEventListener("ended", () => {
+    S.playing = null;
+    paintPlayer();
   });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) poll();
+  });
+
+  renderNav();
+  route();
+  refreshAll();
+  window.setInterval(() => {
+    if (!document.hidden) poll();
+  }, POLL_MS);
 }
 
-function formatDuration(seconds) {
-  const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const minutes = Math.floor(total / 60);
-  const rest = String(total % 60).padStart(2, "0");
-  return `${minutes}:${rest}`;
-}
-
-function formatNumber(value) {
-  return new Intl.NumberFormat().format(value);
-}
-
-function valueLabel(value) {
-  if (value === true) {
-    return "On";
-  }
-  if (value === false) {
-    return "Off";
-  }
-  return "–";
-}
-
-function titleCase(value) {
-  return String(value).replace(/(^|\s)\S/g, (letter) => letter.toUpperCase());
-}
+boot();

@@ -104,8 +104,11 @@ def test_dashboard_history_pages_by_cursor(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     ids = [
         store.save(
-            mode="dictation", text=f"entry {index}", audio_path=None,
-            note_path=None, metadata={},
+            mode="dictation",
+            text=f"entry {index}",
+            audio_path=None,
+            note_path=None,
+            metadata={},
         )
         for index in range(3)
     ]
@@ -114,9 +117,7 @@ def test_dashboard_history_pages_by_cursor(tmp_path: Path) -> None:
         first = _read_json(f"{handle.url}api/history?limit=2")
         assert [item["id"] for item in first["items"]] == ids[:0:-1]
         assert first["has_more"] is True
-        older = _read_json(
-            f"{handle.url}api/history?limit=2&before_id={first['next_before_id']}"
-        )
+        older = _read_json(f"{handle.url}api/history?limit=2&before_id={first['next_before_id']}")
         assert [item["id"] for item in older["items"]] == [ids[0]]
         assert older["has_more"] is False
     finally:
@@ -199,25 +200,27 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
         settings = _read_json(f"{handle.url}api/settings")["settings"]
         assert settings["model"] == "fake-model"
         assert settings["replacements"] == [
-            {"phrase": "talkies", "replacement": "Talkies"},
-            {"phrase": "wispr", "replacement": "Wispr"},
+            {"phrase": "talkies", "replacement": "Talkies", "used": 0},
+            {"phrase": "wispr", "replacement": "Wispr", "used": 0},
         ]
 
         response = _send_json(f"{handle.url}api/transcripts/{transcript_id}/paste", "POST", {})
         assert response["ok"] is True
-        assert service.requests == [
-            {"command": "paste_transcript", "transcript_id": transcript_id}
-        ]
+        assert service.requests == [{"command": "paste_transcript", "transcript_id": transcript_id}]
         added = _send_json(
-            f"{handle.url}api/replacements", "POST",
+            f"{handle.url}api/replacements",
+            "POST",
             {"phrase": "linux", "replacement": "Linux"},
         )
-        assert {"phrase": "linux", "replacement": "Linux"} in added["settings"]["replacements"]
+        assert {"phrase": "linux", "replacement": "Linux", "used": 0} in (
+            added["settings"]["replacements"]
+        )
         removed = _send_json(
-            f"{handle.url}api/replacements", "POST",
+            f"{handle.url}api/replacements",
+            "POST",
             {"phrase": "linux", "replacement": None},
         )
-        assert {"phrase": "linux", "replacement": "Linux"} not in (
+        assert {"phrase": "linux", "replacement": "Linux", "used": 0} not in (
             removed["settings"]["replacements"]
         )
     finally:
@@ -262,9 +265,7 @@ def test_dashboard_can_capture_and_update_hotkey(tmp_path: Path) -> None:
         service.capture = {"state": "captured", "binding": "Super_L+Shift_L+F23"}
         captured = _read_json(f"{handle.url}api/hotkey/capture")
         assert captured["capture"]["binding"] == "Super_L+Shift_L+F23"
-        saved = _send_json(
-            f"{handle.url}api/hotkey", "PUT", {"binding": "Super_L+Shift_L+F23"}
-        )
+        saved = _send_json(f"{handle.url}api/hotkey", "PUT", {"binding": "Super_L+Shift_L+F23"})
         assert saved["hotkey"]["binding"] == "Super_L+Shift_L+F23"
     finally:
         handle.shutdown()
@@ -336,9 +337,7 @@ def test_dashboard_retry_routes_to_service_and_returns_item(tmp_path: Path) -> N
         response = _send_json(f"{handle.url}api/transcripts/{transcript_id}/retry", "POST", {})
         assert response["ok"] is True
         assert response["item"]["id"] == transcript_id
-        assert service.requests == [
-            {"command": "retry_transcript", "transcript_id": transcript_id}
-        ]
+        assert service.requests == [{"command": "retry_transcript", "transcript_id": transcript_id}]
     finally:
         handle.shutdown()
 
@@ -361,3 +360,49 @@ def test_dashboard_script_targets_exist_in_markup(tmp_path: Path) -> None:
     assert missing_icons == []
     assert "prefers-color-scheme: dark" in css
     assert "prefers-reduced-motion" in css
+
+
+def test_dashboard_serves_insights_and_filters_history_by_mode(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    store.save(
+        mode="dictation",
+        text="ship the Talkies release",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="pasted",
+        duration_seconds=2.0,
+        app_name="Mail",
+        raw_text="ship the talkies release",
+    )
+    note_id = store.save(
+        mode="note",
+        text="a voice note",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+    )
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0)
+    try:
+        insights = _read_json(f"{handle.url}api/insights?days=30")["insights"]
+        assert insights["words"] == 7
+        assert insights["dictations"] == 1
+        assert insights["apps"][0] == {"name": "Mail", "words": 4}
+        notes = _read_json(f"{handle.url}api/history?mode=note")
+        assert [item["id"] for item in notes["items"]] == [note_id]
+        everything = _read_json(f"{handle.url}api/history")["items"]
+        assert everything[-1]["raw_text"] == "ship the talkies release"
+        assert everything[-1]["edited"] is False
+        settings = _read_json(f"{handle.url}api/settings")["settings"]
+        assert {"phrase": "talkies", "replacement": "Talkies", "used": 1} in (
+            settings["replacements"]
+        )
+        try:
+            _read_json(f"{handle.url}api/history?mode=bogus")
+        except HTTPError as error:
+            assert error.code == 400
+        else:  # pragma: no cover - the request above must fail
+            raise AssertionError("expected a 400 for an unknown mode")
+    finally:
+        handle.shutdown()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 import wave
 from datetime import datetime, timedelta
@@ -13,6 +14,12 @@ MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
 RECORDING_MODES = {"dictation", "note", "meeting"}
 EMPTY_WAV_BYTES = 44
+# "Time saved" compares speaking with typing at this speed, a common average for adults.
+TYPING_WPM = 40
+INSIGHT_DAYS = 30
+INSIGHT_WEEKS = 12
+INSIGHT_APPS = 6
+VOICE_NOTES_APP = "Voice notes"
 
 
 class TranscriptStore:
@@ -99,9 +106,13 @@ class TranscriptStore:
         query: str | None = "",
         status: str | None = "",
         before_id: int | None = None,
+        mode: str | None = "",
     ) -> list[dict[str, object]]:
         clauses: list[str] = []
         parameters: list[object] = []
+        if mode:
+            clauses.append("mode = ?")
+            parameters.append(mode)
         if query:
             clauses.append("(text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')")
             term = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -248,6 +259,129 @@ class TranscriptStore:
             "count": len(rows),
         }
 
+    def insights(self, days: int = 7, now: datetime | None = None) -> dict[str, object]:
+        """Aggregate history for the Home and Insights pages; everything stays on this device.
+
+        ``days`` picks the range the headline numbers cover (0 means all time). The daily series
+        always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
+        charts keep their shape whichever range is picked.
+        """
+        # Bucket days and hours in the caller's timezone (the machine's own when none is given).
+        now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT created_at, text, duration_seconds, mode, status, app_name, edited_at
+                   FROM transcripts WHERE status != 'failed' AND mode IN ('dictation', 'note')"""
+            ).fetchall()
+        entries = []
+        for created, text, duration, mode, _status, app_name, edited_at in rows:
+            stamp = _local_stamp(created, now)
+            if stamp is None or stamp > now + timedelta(minutes=5):
+                continue
+            words = len(text.split())
+            entries.append(
+                {
+                    "stamp": stamp,
+                    "day": stamp.date(),
+                    "words": words,
+                    "seconds": _valid_wpm_duration(duration, words),
+                    "mode": mode,
+                    "app": VOICE_NOTES_APP if mode == "note" else (app_name or "Other apps"),
+                    "edited": bool(edited_at),
+                }
+            )
+        first_day = min((entry["day"] for entry in entries), default=today.date())
+        if days > 0:
+            start = today.date() - timedelta(days=days - 1)
+            previous = [e for e in entries if start - timedelta(days=days) <= e["day"] < start]
+        else:
+            start = first_day
+            previous = []
+        current = [entry for entry in entries if entry["day"] >= start]
+        words = sum(entry["words"] for entry in current)
+        dictations = [entry for entry in current if entry["mode"] == "dictation"]
+        # Pace is about dictation: voice notes include thinking pauses and would drag it down.
+        wpm = _pace(dictations)
+        saved_minutes = words / TYPING_WPM - (words / wpm if wpm else words / TYPING_WPM)
+
+        daily_totals: dict[object, int] = {}
+        for entry in entries:
+            daily_totals[entry["day"]] = daily_totals.get(entry["day"], 0) + entry["words"]
+        daily = []
+        for offset in range(INSIGHT_DAYS - 1, -1, -1):
+            day = today.date() - timedelta(days=offset)
+            daily.append({"date": day.isoformat(), "words": daily_totals.get(day, 0)})
+
+        weekly = []
+        for index in range(INSIGHT_WEEKS - 1, -1, -1):
+            week_end = today.date() - timedelta(days=7 * index)
+            week_start = week_end - timedelta(days=6)
+            week = [e for e in entries if week_start <= e["day"] <= week_end]
+            week_dictations = [e for e in week if e["mode"] == "dictation"]
+            weekly.append(
+                {
+                    "start": week_start.isoformat(),
+                    "words": sum(e["words"] for e in week),
+                    "wpm": _pace(week_dictations) or None,
+                    "fixed_pct": (
+                        round(
+                            100 * sum(e["edited"] for e in week_dictations) / len(week_dictations),
+                            1,
+                        )
+                        if week_dictations
+                        else None
+                    ),
+                }
+            )
+
+        apps: dict[str, int] = {}
+        hours = [[0] * 12 for _ in range(7)]
+        for entry in current:
+            apps[entry["app"]] = apps.get(entry["app"], 0) + entry["words"]
+            hours[entry["stamp"].weekday()][entry["stamp"].hour // 2] += entry["words"]
+        top_apps = sorted(apps.items(), key=lambda item: (-item[1], item[0]))[:INSIGHT_APPS]
+        previous_wpm = _pace([entry for entry in previous if entry["mode"] == "dictation"])
+        return {
+            "days": days,
+            "since": start.isoformat(),
+            "until": today.date().isoformat(),
+            "first_day": first_day.isoformat() if entries else None,
+            "words": words,
+            "dictations": len(dictations),
+            "notes": len(current) - len(dictations),
+            "fixed": sum(entry["edited"] for entry in dictations),
+            "wpm": wpm,
+            "previous_wpm": previous_wpm or None,
+            "typing_wpm": TYPING_WPM,
+            "saved_minutes": round(max(0.0, saved_minutes), 1),
+            "daily": daily,
+            "weekly": weekly,
+            "apps": [{"name": name, "words": total} for name, total in top_apps if total],
+            "hours": hours,
+        }
+
+    def term_counts(self, terms: list[str]) -> dict[str, int]:
+        """How many times each dictionary term appears in transcripts that were kept."""
+        if not terms:
+            return {}
+        with self._connect() as connection:
+            texts = [
+                row[0]
+                for row in connection.execute(
+                    "SELECT text FROM transcripts WHERE status != 'failed'"
+                )
+            ]
+        corpus = "\n".join(texts)
+        counts = {}
+        for term in terms:
+            if not term.strip():
+                counts[term] = 0
+                continue
+            pattern = re.compile(r"(?<!\w)" + re.escape(term.strip()) + r"(?!\w)", re.IGNORECASE)
+            counts[term] = len(pattern.findall(corpus))
+        return counts
+
     def prune_audio(self, retention_days: int) -> int:
         if retention_days <= 0:
             return 0
@@ -294,6 +428,24 @@ def _wav_seconds(path: Path) -> float | None:
             return audio.getnframes() / audio.getframerate()
     except (wave.Error, EOFError, OSError, ZeroDivisionError):
         return None
+
+
+def _local_stamp(value: object, now: datetime) -> datetime | None:
+    try:
+        stamp = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return stamp.replace(tzinfo=now.tzinfo)
+    return stamp.astimezone(now.tzinfo)
+
+
+def _pace(entries: list[dict[str, object]]) -> int:
+    timed = [entry for entry in entries if entry["seconds"]]
+    seconds = sum(float(entry["seconds"]) for entry in timed)
+    if not seconds:
+        return 0
+    return round(sum(int(entry["words"]) for entry in timed) * 60 / seconds)
 
 
 def _valid_wpm_duration(value: object, word_count: int) -> float | None:
