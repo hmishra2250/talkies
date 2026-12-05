@@ -41,17 +41,41 @@ def database(tmp_path: Path) -> Path:
         # id, asr, formatted, edited, timestamp, audio, status, archived
         ("a-1", "um hello world", "Hello world.", None, "2026-01-01", audio, "formatted", 0),
         # Wispr copies formattedText into editedText when nothing was edited.
-        ("a-2", "so the plan is", "The plan is.", "The plan is. ", "2026-01-02", audio,
-         "formatted", 0),
+        (
+            "a-2",
+            "so the plan is",
+            "The plan is.",
+            "The plan is. ",
+            "2026-01-02",
+            audio,
+            "formatted",
+            0,
+        ),
         # A real user correction changes the words.
-        ("a-3", "ship it to zeta", "Ship it to Zeta.", "Ship it to Zetta.", "2026-01-03", audio,
-         "raw_transcript", 0),
+        (
+            "a-3",
+            "ship it to zeta",
+            "Ship it to Zeta.",
+            "Ship it to Zetta.",
+            "2026-01-03",
+            audio,
+            "raw_transcript",
+            0,
+        ),
         ("a-4", "archived words", "Archived words.", None, "2026-01-04", audio, "formatted", 1),
         ("a-5", "", "", None, "2026-01-05", audio, "formatted", 0),
         ("a-6", "never pasted", "Never pasted.", None, "2026-01-06", audio, "dismissed", 0),
         ("a-7", "no audio", "No audio.", None, "2026-01-07", None, "formatted", 0),
-        ("a-8", "bad audio", "Bad audio.", None, "2026-01-08", b"not a wav file at all" * 4,
-         "formatted", 0),
+        (
+            "a-8",
+            "bad audio",
+            "Bad audio.",
+            None,
+            "2026-01-08",
+            b"not a wav file at all" * 4,
+            "formatted",
+            0,
+        ),
         ("a-9", "failed", "Failed.", None, "2026-01-09", audio, "error", 0),
     ]
     dictionary = [

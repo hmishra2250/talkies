@@ -294,12 +294,7 @@ def build_app(
     plist = info_plist(python=python, bundle_id=bundle_id, environment=environment)
     icon = icon_source()
     stamp = fingerprint(plist, source, icon_digest(icon))
-    if (
-        not force
-        and app.exists()
-        and _existing_fingerprint(app) == stamp
-        and _signature_valid(app)
-    ):
+    if not force and app.exists() and _existing_fingerprint(app) == stamp and _signature_valid(app):
         return app
 
     app.parent.mkdir(parents=True, exist_ok=True)
@@ -452,8 +447,15 @@ def write_icns(output: Path, source: Path | None = None) -> None:
         for name, pixels in iconset_entries():
             if source is not None:
                 resized = subprocess.run(
-                    ["/usr/bin/sips", "-z", str(pixels), str(pixels), str(source),
-                     "--out", str(iconset / name)],
+                    [
+                        "/usr/bin/sips",
+                        "-z",
+                        str(pixels),
+                        str(pixels),
+                        str(source),
+                        "--out",
+                        str(iconset / name),
+                    ],
                     capture_output=True,
                     text=True,
                     check=False,

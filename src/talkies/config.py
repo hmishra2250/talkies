@@ -179,9 +179,9 @@ def save_replacements(replacements: dict[str, str], path: Path | None = None) ->
         for source, target in sorted(replacements.items(), key=lambda pair: pair[0].casefold())
     )
     if section:
-        next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end():])
+        next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
-        updated = original[:section.end()] + "\n" + lines + original[end:]
+        updated = original[: section.end()] + "\n" + lines + original[end:]
     else:
         updated = original.rstrip() + "\n\n[replacements]\n" + lines
     _atomic_write_toml(path, updated)
@@ -195,15 +195,15 @@ def save_setting(section_name: str, key: str, value: str, path: Path | None = No
     section = re.search(rf"(?m)^\[{re.escape(section_name)}\][ \t]*$", original)
     setting = f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
     if section:
-        next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end():])
+        next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
-        body = original[section.end():end]
+        body = original[section.end() : end]
         match = re.search(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=[^\n]*(?:\n|$)", body)
         if match:
-            body = body[:match.start()] + setting + body[match.end():]
+            body = body[: match.start()] + setting + body[match.end() :]
         else:
             body = body.rstrip() + "\n" + setting
-        updated = original[:section.end()] + body + original[end:]
+        updated = original[: section.end()] + body + original[end:]
     else:
         updated = original.rstrip() + f"\n\n[{section_name}]\n" + setting
     _atomic_write_toml(path, updated)
