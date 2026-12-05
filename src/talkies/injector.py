@@ -16,6 +16,10 @@ class InjectionError(RuntimeError):
     pass
 
 
+class AccessibilityRequired(InjectionError):
+    """Pasting is blocked until Talkies is allowed to control the computer (macOS)."""
+
+
 TERMINAL_WINDOW_CLASSES = {
     "alacritty",
     "gnome-terminal",
@@ -156,11 +160,33 @@ class TextInjector:
                 time.sleep(self.restore_delay_ms / 1000)
                 _run(["xclip", "-selection", "clipboard", "-in"], input_text=previous)
 
+    def undo(self) -> None:
+        """Send the platform undo keystroke to the focused app (Command+Z or Ctrl+Z)."""
+
+        if IS_MACOS:
+            from . import macos
+
+            if not macos.permissions()["accessibility"]:
+                raise AccessibilityRequired("Undo needs Accessibility permission")
+            macos.send_undo()
+            return
+        if not shutil.which("xdotool"):
+            raise InjectionError("xdotool is required to undo in the active X11 window")
+        target = active_window_id()
+        if not target:
+            raise InjectionError("Could not identify the active window")
+        if active_window_paste_shortcut(target) != "ctrl+v":
+            # Ctrl+Z in a terminal suspends the running program instead of undoing.
+            raise InjectionError("Undo is not available in a terminal")
+        result = _run(["xdotool", "key", "--clearmodifiers", "ctrl+z"])
+        if result.returncode != 0:
+            raise InjectionError(result.stderr.strip() or "Could not undo in the active window")
+
     def _inject_macos(self, text: str, *, paste: bool, target_app_id: str | None) -> None:
         from . import macos
 
         if paste and not macos.permissions()["accessibility"]:
-            raise InjectionError(
+            raise AccessibilityRequired(
                 "Pasting needs Accessibility permission for "
                 f"{macos._permission_subject()}. The text is on the clipboard."
                 if macos.write_clipboard(text)

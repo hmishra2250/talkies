@@ -137,6 +137,7 @@ _FLAGS_CHANGED = 12  # kCGEventFlagsChanged
 _TAP_DISABLED_BY_TIMEOUT = 0xFFFFFFFE
 _TAP_DISABLED_BY_USER_INPUT = 0xFFFFFFFF
 _V_KEYCODE = 9
+_Z_KEYCODE = 6  # kVK_ANSI_Z
 _FN_KEYCODE = 63
 _C_KEYCODE = 8
 _SHIFT_FLAG = 0x00020000  # kCGEventFlagMaskShift
@@ -299,11 +300,7 @@ class MacHotkeyListener(HotkeyListener):
             return True
         if event_type == _KEY_DOWN:
             if self._capture_state != "waiting":
-                if (
-                    not autorepeat
-                    and keycode == self._cancel_keycode
-                    and self.machine.recording
-                ):
+                if not autorepeat and keycode == self._cancel_keycode and self.machine.recording:
                     # Like Wispr Flow: Esc during dictation cancels it and is not passed on,
                     # so it cannot also close a dialog or clear a field in the target app.
                     self._swallowed[keycode] = True
@@ -315,11 +312,7 @@ class MacHotkeyListener(HotkeyListener):
                     if not autorepeat:
                         self._events.put(command)
                     return True
-                if (
-                    not autorepeat
-                    and keycode == self._lock_keycode
-                    and self._hold_is_down(flags)
-                ):
+                if not autorepeat and keycode == self._lock_keycode and self._hold_is_down(flags):
                     self._swallowed[keycode] = True
                     self._queue(KEY_PRESS, keycode)
                     return True
@@ -407,9 +400,7 @@ class MacHotkeyListener(HotkeyListener):
                     == self._own_pid
                 ):
                     return event
-                keycode = Quartz.CGEventGetIntegerValueField(
-                    event, Quartz.kCGKeyboardEventKeycode
-                )
+                keycode = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
                 autorepeat = bool(
                     Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat)
                 )
@@ -581,17 +572,45 @@ def write_clipboard(text: str) -> bool:
     return result.returncode == 0
 
 
-def send_paste() -> None:
-    """Post Command+V. The flags are set explicitly, so a held hold-key cannot leak in."""
+def _send_command_key(keycode: int) -> None:
+    """Post Command+key. The flags are set explicitly, so a held hold-key cannot leak in."""
 
     import Quartz
 
     source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
     for down in (True, False):
-        event = Quartz.CGEventCreateKeyboardEvent(source, _V_KEYCODE, down)
+        event = Quartz.CGEventCreateKeyboardEvent(source, keycode, down)
         Quartz.CGEventSetFlags(event, _COMMAND_FLAG)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
         time.sleep(0.01)
+
+
+def send_paste() -> None:
+    """Post Command+V to the frontmost app."""
+
+    _send_command_key(_V_KEYCODE)
+
+
+def send_undo() -> None:
+    """Post Command+Z to the frontmost app."""
+
+    _send_command_key(_Z_KEYCODE)
+
+
+ACCESSIBILITY_SETTINGS_URL = (
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+)
+
+
+def open_accessibility_settings(popen=subprocess.Popen) -> None:
+    """Open System Settings → Privacy & Security → Accessibility."""
+
+    popen(
+        ["open", ACCESSIBILITY_SETTINGS_URL],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def notify(summary: str, body: str = "") -> None:

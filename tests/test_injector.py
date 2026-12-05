@@ -47,3 +47,45 @@ def test_paste_failure_restores_clipboard(monkeypatch) -> None:
     with pytest.raises(injector.InjectionError):
         instance.inject("private words", target_window_id="10")
     assert writes == ["private words", "previous"]
+
+
+def test_linux_undo_sends_ctrl_z_to_the_active_window(monkeypatch) -> None:
+    commands = []
+
+    def run(command, *, input_text=None):
+        commands.append(command)
+        if command[-1] == "getactivewindow":
+            return result("10")
+        if command[0] == "xprop":
+            return result('WM_CLASS(STRING) = "gedit", "Gedit"\n')
+        return result()
+
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector.shutil, "which", lambda _name: "/bin/tool")
+    injector.TextInjector().undo()
+    assert commands[-1] == ["xdotool", "key", "--clearmodifiers", "ctrl+z"]
+
+
+def test_linux_undo_refuses_terminals(monkeypatch) -> None:
+    commands = []
+
+    def run(command, *, input_text=None):
+        commands.append(command)
+        if command[-1] == "getactivewindow":
+            return result("10")
+        return result("Gnome-terminal\n")
+
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector.shutil, "which", lambda _name: "/bin/tool")
+    with pytest.raises(injector.InjectionError, match="terminal"):
+        injector.TextInjector().undo()
+    assert ["xdotool", "key", "--clearmodifiers", "ctrl+z"] not in commands
+
+
+def test_linux_undo_needs_xdotool(monkeypatch) -> None:
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setattr(injector.shutil, "which", lambda _name: None)
+    with pytest.raises(injector.InjectionError, match="xdotool"):
+        injector.TextInjector().undo()

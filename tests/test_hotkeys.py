@@ -307,11 +307,11 @@ def test_fn_space_before_start_locks_immediately_and_next_fn_press_stops() -> No
     assert not machine.recording
 
 
-def test_fn_space_while_recording_locks_without_a_second_start() -> None:
+def test_fn_space_while_recording_locks_and_reports_hands_free() -> None:
     machine = wispr_machine()
     machine.feed(KeyEvent("press", "Fn", 1.0, 63))
     assert commands(machine.tick(1.2)) == ["start"]
-    assert commands(machine.feed(KeyEvent("press", "space", 1.5, 49))) == []
+    assert commands(machine.feed(KeyEvent("press", "space", 1.5, 49))) == ["hands_free"]
     assert commands(machine.feed(KeyEvent("release", "Fn", 1.6, 63))) == []
     assert machine.locked
     assert commands(machine.feed(KeyEvent("press", "Fn", 3.0, 63))) == ["stop"]
@@ -392,3 +392,27 @@ def test_xinput_listener_keeps_linux_behaviour() -> None:
     assert listener.machine.lock_key is None
     assert listener.machine.cancel_key is None
     assert listener.hold_key == "Control_R"
+
+
+def test_reset_after_an_outside_stop_starts_fresh() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    machine.feed(KeyEvent("press", "space", 1.05, 49))
+    machine.feed(KeyEvent("release", "Fn", 1.2, 63))
+    assert machine.locked
+    # The overlay's stop button ended the recording; the next Fn press must not "stop" again.
+    machine.reset()
+    assert not machine.recording
+    assert commands(machine.feed(KeyEvent("press", "Fn", 4.0, 63))) == []
+    assert commands(machine.tick(4.2)) == ["start"]
+
+
+def test_reset_while_the_hold_key_is_down_ignores_its_release() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    machine.tick(1.2)
+    machine.reset()
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.3, 63))) == []
+    # The release was not a tap, so a quick press is not a double tap.
+    assert commands(machine.feed(KeyEvent("press", "Fn", 1.4, 63))) == []
+    assert not machine.locked

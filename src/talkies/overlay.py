@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import atexit
 import logging
+import math
 import multiprocessing
 import queue
 import threading
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
+from itertools import pairwise
 from multiprocessing.process import BaseProcess
 from typing import Any
 
@@ -154,22 +157,103 @@ def _read_actions(handle: OverlayHandle) -> None:
             LOG.exception("Overlay action callback failed")
 
 
+# The overlay state contract, shared by the Tk overlay (Linux) and the AppKit pill (macOS).
+#
+#   kind          live | handsfree | work | done | quiet | error | info: what the pill looks like
+#   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
+#                 "hidden" hides the overlay whatever the kind
+#   message       the bold label ("Listening", "42 words", "Didn't catch that")
+#   detail        muted meta text ("→ Mail"); live kinds show their own m:ss clock instead
+#   action        "" or a daemon command sent back verbatim when the button is pressed
+#   show_cancel   True iff action is cancel or stop (kept for older renderers)
+#   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
+#   started_at    epoch seconds when the recording began (live kinds), else 0.0
+KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info")
+ACTIONS = ("", "cancel", "stop", "undo_paste", "open_permissions")
+LIVE_KINDS = frozenset({"live", "handsfree"})
+
+_KIND_ALIASES = {"err": "error", "hands_free": "handsfree", "hands-free": "handsfree"}
+_STATUS_KINDS = {
+    "recording": "live",
+    "transcribing": "work",
+    "ready": "info",
+    "cancelled": "quiet",
+    "hidden": "quiet",
+}
+_KIND_STATUSES = {
+    "live": "recording",
+    "handsfree": "recording",
+    "work": "transcribing",
+    "done": "ready",
+    "quiet": "cancelled",
+    "error": "ready",
+    "info": "ready",
+}
+_KIND_MESSAGES = {
+    "live": "Listening",
+    "handsfree": "Hands-free",
+    "work": "Transcribing",
+    "done": "Done",
+    "quiet": "Cancelled",
+    "error": "Something went wrong",
+    "info": "Ready",
+}
+_KIND_ACTIONS = {"live": "cancel", "handsfree": "stop"}
+_KIND_AUTO_HIDE_MS = {
+    "done": 1500,
+    "quiet": _DEFAULT_READY_MS,
+    "info": _DEFAULT_READY_MS,
+    "error": 6000,
+}
+
+
 def _normalise_state(state: OverlayState) -> dict[str, Any]:
     if isinstance(state, str):
         state = {"status": state}
-    status = str(state.get("status", "ready")).casefold()
+    raw_kind = str(state.get("kind") or "").casefold()
+    raw_kind = _KIND_ALIASES.get(raw_kind, raw_kind)
+    raw_status = str(state.get("status") or "").casefold()
+    kind = raw_kind if raw_kind in KINDS else _STATUS_KINDS.get(raw_status or "ready", "info")
+    status = raw_status or _KIND_STATUSES[kind]
+    hidden = status == "hidden"
+
     message = state.get("message")
+    if message is None:
+        legacy = bool(raw_status) and raw_kind not in KINDS
+        message = _default_message(status) if legacy else _KIND_MESSAGES[kind]
     detail = state.get("detail")
-    normalised = {
+
+    if hidden:
+        action = ""
+    elif "action" in state:
+        action = str(state.get("action") or "")
+        action = action if action in ACTIONS else ""
+    elif "show_cancel" in state:
+        # Older callers only said whether to offer a cancel button.
+        action = (_KIND_ACTIONS.get(kind) or "cancel") if state["show_cancel"] else ""
+    elif kind == "done":
+        action = "undo_paste" if state.get("pasted") else ""
+    else:
+        action = _KIND_ACTIONS.get(kind, "")
+
+    auto_hide = state.get("auto_hide_ms")
+    if auto_hide is None:
+        auto_hide = 0 if hidden else _KIND_AUTO_HIDE_MS.get(kind, 0)
+    try:
+        started_at = float(state.get("started_at") or 0.0)
+    except (TypeError, ValueError):
+        started_at = 0.0
+
+    return {
+        "kind": kind,
         "status": status,
-        "message": str(message) if message is not None else _default_message(status),
+        "message": "" if hidden else str(message),
         "detail": str(detail) if detail is not None else "",
-        "show_cancel": bool(state.get("show_cancel", status == "recording")),
-        "auto_hide_ms": int(
-            state.get("auto_hide_ms", _DEFAULT_READY_MS if status in {"ready", "cancelled"} else 0)
-        ),
+        "action": action,
+        "show_cancel": action in {"cancel", "stop"},
+        "auto_hide_ms": max(0, int(auto_hide)),
+        "started_at": started_at if kind in LIVE_KINDS else 0.0,
     }
-    return normalised
 
 
 def _default_message(status: str) -> str:
@@ -180,6 +264,256 @@ def _default_message(status: str) -> str:
         "cancelled": "Cancelled",
         "hidden": "",
     }.get(status, status.capitalize())
+
+
+# Linux overlay: the GNOME on-screen display from docs/design-system (Linux tab), drawn with Tk.
+# Anatomy, left to right, with one left edge for the label in every state:
+#   [16 pad][20 indicator][12][label, takes the slack][12][84 level][12][meta][12][32 button][8 pad]
+_OSD_HEIGHT = 48
+_OSD_MIN_WIDTH = 252
+_OSD_PAD_LEFT = 16
+_OSD_PAD_RIGHT = 20
+_OSD_PAD_RIGHT_BUTTON = 8
+_OSD_GAP = 12
+_OSD_INDICATOR = 20
+_OSD_GLYPH = 18
+_OSD_LEVEL_WIDTH = 84
+_OSD_LEVEL_HEIGHT = 6
+_OSD_BUTTON = 32
+_OSD_BUTTON_PAD = 10
+_OSD_BOTTOM_MARGIN = 48
+_OSD_FRAME_MS = 40
+
+# The spec's rgba colours, pre-blended onto the capsule because Tk has no per-item alpha.
+_OSD_BG = "#202024"  # rgba(32, 32, 36, .92)
+_OSD_EDGE = "#2c2c30"  # white at 6 %: the resting hairline
+_OSD_TEXT = "#ffffff"
+_OSD_META = "#bcbcbd"  # white at 70 %
+_OSD_MUTED = "#a6a6a7"  # white at 60 %
+_OSD_MUTED_DIM = "#6a6a6c"  # the muted glyph at 55 %
+_OSD_TRACK = "#48484b"  # white at 18 %
+_OSD_SPIN_TRACK = "#515154"  # white at 22 %
+_OSD_BUTTON_BG = "#3b3b3e"  # white at 12 %
+_OSD_BUTTON_HOVER = "#4d4d50"  # white at 20 %
+_OSD_AQUA = "#85ced1"  # Aqua Splash: the microphone is live, nothing else
+_OSD_WARN = "#ffbe6f"
+
+_OSD_FONT_FAMILIES = ("Adwaita Sans", "Cantarell", "Inter")
+_OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open"}
+# Width of the level bar over one second, as in the spec's @keyframes lvl.
+_OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
+
+
+@dataclass(frozen=True, slots=True)
+class _OsdLayout:
+    width: int
+    indicator_x: int
+    label_x: int
+    level_x: int | None
+    meta_right: int | None
+    button_x: int | None
+    button_width: int
+
+
+def _osd_layout(label_width: int, *, level: bool, meta_width: int, button_width: int) -> _OsdLayout:
+    """Place the OSD parts. The label starts at the same x in every state."""
+
+    label_x = _OSD_PAD_LEFT + _OSD_INDICATOR + _OSD_GAP
+    tail = 0
+    if level:
+        tail += _OSD_GAP + _OSD_LEVEL_WIDTH
+    if meta_width:
+        tail += _OSD_GAP + meta_width
+    if button_width:
+        tail += _OSD_GAP + button_width
+    pad_right = _OSD_PAD_RIGHT_BUTTON if button_width else _OSD_PAD_RIGHT
+    width = max(_OSD_MIN_WIDTH, label_x + label_width + tail + pad_right)
+    # The label takes any slack (flex: 1 0 auto), so the rest sits against the right end.
+    right = width - pad_right
+    button_x = meta_right = level_x = None
+    if button_width:
+        button_x = right - button_width
+        right = button_x - _OSD_GAP
+    if meta_width:
+        meta_right = right
+        right -= meta_width + _OSD_GAP
+    if level:
+        level_x = right - _OSD_LEVEL_WIDTH
+    return _OsdLayout(
+        width=width,
+        indicator_x=_OSD_PAD_LEFT,
+        label_x=label_x,
+        level_x=level_x,
+        meta_right=meta_right,
+        button_x=button_x,
+        button_width=button_width,
+    )
+
+
+def _capsule_insets(height: int) -> list[int]:
+    """How far each pixel row of a capsule with fully rounded ends starts from the left."""
+
+    radius = height / 2
+    insets = []
+    for row in range(height):
+        dy = row + 0.5 - radius
+        insets.append(round(radius - math.sqrt(max(0.0, radius * radius - dy * dy))))
+    return insets
+
+
+def _capsule_rects(width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """The capsule as (x, y, w, h) rectangles, rows with the same inset merged."""
+
+    rects: list[tuple[int, int, int, int]] = []
+    for row, inset in enumerate(_capsule_insets(height)):
+        if rects and rects[-1][0] == inset and rects[-1][1] + rects[-1][3] == row:
+            x, y, w, h = rects[-1]
+            rects[-1] = (x, y, w, h + 1)
+        else:
+            rects.append((inset, row, max(0, width - 2 * inset), 1))
+    return rects
+
+
+def _capsule_ring(width: int, height: int) -> list[tuple[int, int, int, int]]:
+    """The capsule's 1 px outline as (x, y, w, h) runs that exactly follow its shape."""
+
+    insets = _capsule_insets(height)
+    runs: list[tuple[int, int, int, int]] = []
+    for row, inset in enumerate(insets):
+        if row in (0, height - 1):
+            runs.append((inset, row, max(0, width - 2 * inset), 1))
+            continue
+        # Rows near the top and bottom step in by several pixels; fill the step.
+        outer = insets[row - 1] if row < height / 2 else insets[row + 1]
+        run = max(1, outer - inset)
+        runs.append((inset, row, run, 1))
+        runs.append((width - inset - run, row, run, 1))
+    return runs
+
+
+def _osd_clock(seconds: float) -> str:
+    seconds = max(0, int(seconds))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+def _osd_level(phase: float) -> float:
+    """The level bar's fill (0..1) at a point in its one-second loop."""
+
+    phase %= 1.0
+    for (start, low), (end, high) in pairwise(_OSD_LEVEL_KEYFRAMES):
+        if start <= phase <= end:
+            t = (phase - start) / (end - start)
+            t = t * t * (3 - 2 * t)  # ease-in-out between keyframes
+            return low + (high - low) * t
+    return _OSD_LEVEL_KEYFRAMES[0][1]
+
+
+class _XShape:
+    """Cut the overlay window to a capsule with the X11 SHAPE extension, through ctypes.
+
+    Tk cannot make part of a window transparent on X11. libX11 and libXext ship with every
+    X11 desktop that runs Tk; if either is missing the overlay stays a dark rectangle.
+    """
+
+    def __init__(self) -> None:
+        import ctypes
+        import ctypes.util
+
+        def load(name: str) -> Any:
+            path = ctypes.util.find_library(name) or f"lib{name}.so.6"
+            return ctypes.CDLL(path)
+
+        self._ctypes = ctypes
+        self.x11 = load("X11")
+        self.xext = load("Xext")
+        self.x11.XOpenDisplay.restype = ctypes.c_void_p
+        self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        self.x11.XFlush.argtypes = [ctypes.c_void_p]
+        self.xext.XShapeQueryExtension.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        self.display = self.x11.XOpenDisplay(None)
+        if not self.display:
+            raise OSError("Cannot open the X display")
+        event_base, error_base = ctypes.c_int(), ctypes.c_int()
+        if not self.xext.XShapeQueryExtension(
+            self.display, ctypes.byref(event_base), ctypes.byref(error_base)
+        ):
+            raise OSError("The X server has no SHAPE extension")
+
+        class XRectangle(ctypes.Structure):
+            _fields_ = [
+                ("x", ctypes.c_short),
+                ("y", ctypes.c_short),
+                ("width", ctypes.c_ushort),
+                ("height", ctypes.c_ushort),
+            ]
+
+        self.rectangle = XRectangle
+        self.xext.XShapeCombineRectangles.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(XRectangle),
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+
+        window = ctypes.c_ulong
+        self.x11.XQueryTree.argtypes = [
+            ctypes.c_void_p,
+            window,
+            ctypes.POINTER(window),
+            ctypes.POINTER(window),
+            ctypes.POINTER(ctypes.POINTER(window)),
+            ctypes.POINTER(ctypes.c_uint),
+        ]
+        self.x11.XFree.argtypes = [ctypes.c_void_p]
+
+    def _parent(self, window_id: int) -> int | None:
+        ctypes = self._ctypes
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+        children, count = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        if not self.x11.XQueryTree(
+            self.display,
+            window_id,
+            ctypes.byref(root),
+            ctypes.byref(parent),
+            ctypes.byref(children),
+            ctypes.byref(count),
+        ):
+            return None
+        if children:
+            self.x11.XFree(children)
+        return parent.value if parent.value and parent.value != root.value else None
+
+    def apply(self, window_id: int, width: int, height: int) -> None:
+        """Shape the Tk toplevel and the wrapper window Tk puts around it on X11."""
+        rects = _capsule_rects(width, height)
+        array = (self.rectangle * len(rects))(*(self.rectangle(*rect) for rect in rects))
+        shape_bounding, shape_set, unsorted = 0, 0, 0
+        targets = [window_id]
+        parent = self._parent(window_id)
+        if parent is not None:
+            targets.append(parent)
+        for target in targets:
+            self.xext.XShapeCombineRectangles(
+                self.display, target, shape_bounding, 0, 0, array, len(rects), shape_set, unsorted
+            )
+        self.x11.XFlush(self.display)
+
+
+def _osd_font_family(font_module: Any, root: Any) -> str:
+    available = set(font_module.families(root))
+    for family in _OSD_FONT_FAMILIES:
+        if family in available:
+            return family
+    return str(font_module.nametofont("TkDefaultFont").actual("family"))
 
 
 def _run_overlay(state_queue: Any, action_queue: Any) -> None:
@@ -195,132 +529,368 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         return
     root.withdraw()
     root.title("Talkies")
-    root.attributes("-topmost", True)
-    root.resizable(False, False)
 
     window = tk.Toplevel(root)
     window.withdraw()
     window.overrideredirect(True)
     window.attributes("-topmost", True)
     with suppress(Exception):
-        window.attributes("-alpha", 0.96)
-    window.configure(bg=_TK_BORDER)
+        # Lets compositors treat it like other on-screen displays (no focus, no shadow).
+        window.attributes("-type", "notification")
+    window.configure(bg=_OSD_BG, takefocus=0)
 
-    base_font = font.nametofont("TkDefaultFont")
-    title_font = base_font.copy()
-    title_font.configure(size=11, weight="bold")
-    detail_font = base_font.copy()
-    detail_font.configure(size=10)
+    family = _osd_font_family(font, root)
+    label_font = font.Font(root, family=family, size=-15, weight="bold")
+    meta_font = font.Font(root, family=family, size=-15)
+    button_font = font.Font(root, family=family, size=-14, weight="bold")
 
-    # A 1px border frame stands in for the rounded hairline of the macOS pill.
-    frame = tk.Frame(window, bg=_TK_BG, padx=16, pady=9)
-    frame.grid(row=0, column=0, padx=1, pady=1)
-    indicator = tk.Canvas(frame, width=12, height=12, bg=_TK_BG, highlightthickness=0)
-    dot = indicator.create_oval(2, 2, 10, 10, fill=_status_colour("ready"), outline="")
-    indicator.grid(row=0, column=0, padx=(0, 10))
-    message_var = tk.StringVar(value="")
-    detail_var = tk.StringVar(value="")
-    tk.Label(frame, textvariable=message_var, font=title_font, bg=_TK_BG, fg=_TK_TEXT).grid(
-        row=0, column=1, sticky="w"
-    )
-    tk.Label(frame, textvariable=detail_var, font=detail_font, bg=_TK_BG, fg=_TK_MUTED).grid(
-        row=0, column=2, sticky="w", padx=(8, 0)
-    )
-    cancel_button = tk.Button(
-        frame,
-        text="Cancel",
-        command=lambda: action_queue.put("cancel"),
-        bg=_TK_RAISED,
-        fg=_TK_TEXT,
-        activebackground="#2C4448",
-        activeforeground=_TK_TEXT,
-        relief="flat",
-        borderwidth=0,
+    canvas = tk.Canvas(
+        window,
+        width=_OSD_MIN_WIDTH,
+        height=_OSD_HEIGHT,
+        bg=_OSD_BG,
         highlightthickness=0,
-        font=detail_font,
-        padx=10,
-        pady=2,
-        cursor="hand2",
+        borderwidth=0,
+        takefocus=0,
     )
-    cancel_button.grid(row=0, column=3, padx=(14, 0))
+    canvas.pack()
 
-    pulse_after_id: str | None = None
+    # Map once off-screen so the X window exists before the first real state needs shaping.
+    window.geometry("1x1+-10000+-10000")
+    window.deiconify()
+    window.update_idletasks()
+    window.withdraw()
+    shaper: _XShape | None
+    try:
+        shaper = _XShape()
+    except Exception:
+        LOG.debug("Overlay window shaping is unavailable", exc_info=True)
+        shaper = None
 
-    def pulse(bright: bool = True) -> None:
-        nonlocal pulse_after_id
-        indicator.itemconfigure(dot, fill=_status_colour("recording" if bright else "transcribing"))
-        pulse_after_id = root.after(520, pulse, not bright)
-
-    def stop_pulse() -> None:
-        nonlocal pulse_after_id
-        if pulse_after_id is not None:
-            root.after_cancel(pulse_after_id)
-            pulse_after_id = None
-
+    current: dict[str, Any] = {}
+    clock_base = 0.0
     hide_after_id: str | None = None
+    frame_after_id: str | None = None
+    hovering = False
+    mid = _OSD_HEIGHT / 2
 
-    def show(state: dict[str, Any]) -> None:
+    def glyph_point(ox: float, oy: float, x: float, y: float) -> tuple[float, float]:
+        scale = _OSD_GLYPH / 16
+        return ox + x * scale, oy + y * scale
+
+    def draw_mic(ox: float, oy: float, colour: str, body: str) -> None:
+        def p(x: float, y: float) -> tuple[float, float]:
+            return glyph_point(ox, oy, x, y)
+
+        canvas.create_oval(*p(5.5, 1.5), *p(10.5, 6.5), fill=body, outline="")
+        canvas.create_oval(*p(5.5, 4.5), *p(10.5, 9.5), fill=body, outline="")
+        canvas.create_rectangle(*p(5.5, 4), *p(10.5, 7), fill=body, outline="")
+        canvas.create_arc(
+            *p(3, 2.5), *p(13, 12.5), start=180, extent=180, style="arc", outline=colour, width=2
+        )
+        canvas.create_line(*p(8, 12.5), *p(8, 15.2), fill=colour, width=2)
+
+    def draw_indicator(kind: str, x: int) -> None:
+        ox = x + (_OSD_INDICATOR - _OSD_GLYPH) / 2
+        oy = mid - _OSD_GLYPH / 2
+
+        def p(gx: float, gy: float) -> tuple[float, float]:
+            return glyph_point(ox, oy, gx, gy)
+
+        if kind == "live":
+            draw_mic(ox, oy, _OSD_AQUA, _OSD_AQUA)
+        elif kind == "handsfree":
+            canvas.create_rectangle(*p(3, 7), *p(13, 14.5), fill=_OSD_AQUA, outline="")
+            canvas.create_arc(
+                *p(5.2, 2.2),
+                *p(10.8, 7.8),
+                start=0,
+                extent=180,
+                style="arc",
+                outline=_OSD_AQUA,
+                width=2,
+            )
+            canvas.create_line(*p(5.2, 5), *p(5.2, 7.5), fill=_OSD_AQUA, width=2)
+            canvas.create_line(*p(10.8, 5), *p(10.8, 7.5), fill=_OSD_AQUA, width=2)
+        elif kind == "work":
+            cx, cy, r = x + _OSD_INDICATOR / 2, mid, (_OSD_GLYPH - 2.5) / 2
+            canvas.create_oval(cx - r, cy - r, cx + r, cy + r, outline=_OSD_SPIN_TRACK, width=2.5)
+            canvas.create_arc(
+                cx - r,
+                cy - r,
+                cx + r,
+                cy + r,
+                start=45,
+                extent=90,
+                style="arc",
+                outline=_OSD_TEXT,
+                width=2.5,
+                tags=("spinner",),
+            )
+        elif kind == "done":
+            canvas.create_line(
+                *p(3.5, 8.4),
+                *p(6.5, 11.4),
+                *p(12.5, 4.9),
+                fill=_OSD_TEXT,
+                width=2.5,
+                capstyle="round",
+                joinstyle="round",
+            )
+        elif kind == "error":
+            canvas.create_polygon(*p(8, 1.8), *p(15, 14), *p(1, 14), fill=_OSD_WARN, outline="")
+            canvas.create_line(*p(8, 6), *p(8, 9.6), fill=_OSD_BG, width=2, capstyle="round")
+            cx, cy = p(8, 11.8)
+            canvas.create_oval(cx - 1.2, cy - 1.2, cx + 1.2, cy + 1.2, fill=_OSD_BG, outline="")
+        elif kind == "quiet":
+            draw_mic(ox, oy, _OSD_MUTED, _OSD_MUTED_DIM)
+            canvas.create_line(*p(2, 2), *p(14, 14), fill=_OSD_MUTED, width=2, capstyle="round")
+        else:
+            draw_mic(ox, oy, _OSD_MUTED, _OSD_MUTED)
+
+    def draw_pill(x0: float, y0: float, x1: float, y1: float, **options: Any) -> None:
+        radius = (y1 - y0) / 2
+        canvas.create_oval(x0, y0, x0 + 2 * radius, y1, outline="", **options)
+        canvas.create_oval(x1 - 2 * radius, y0, x1, y1, outline="", **options)
+        if x1 - x0 > 2 * radius:
+            canvas.create_rectangle(x0 + radius, y0, x1 - radius, y1, outline="", **options)
+
+    def draw_button(action: str, x: int, width: int) -> None:
+        y0 = mid - _OSD_BUTTON / 2
+        draw_pill(x, y0, x + width, y0 + _OSD_BUTTON, fill=_OSD_BUTTON_BG, tags=("button", "face"))
+        cx = x + width / 2
+        if action == "cancel":
+            for dx in (-1, 1):
+                canvas.create_line(
+                    cx - 5,
+                    mid - 5 * dx,
+                    cx + 5,
+                    mid + 5 * dx,
+                    fill=_OSD_TEXT,
+                    width=2,
+                    capstyle="round",
+                    tags=("button",),
+                )
+        elif action == "stop":
+            canvas.create_rectangle(
+                cx - 5, mid - 5, cx + 5, mid + 5, fill=_OSD_TEXT, outline="", tags=("button",)
+            )
+        else:
+            canvas.create_text(
+                cx,
+                mid,
+                text=_OSD_BUTTON_TEXT.get(action, action),
+                font=button_font,
+                fill=_OSD_TEXT,
+                tags=("button",),
+            )
+
+    def button_width(action: str) -> int:
+        if not action:
+            return 0
+        if action in {"cancel", "stop"}:
+            return _OSD_BUTTON
+        text = _OSD_BUTTON_TEXT.get(action, action)
+        return max(_OSD_BUTTON, button_font.measure(text) + 2 * _OSD_BUTTON_PAD)
+
+    def meta_text(state: dict[str, Any]) -> str:
+        if state["kind"] in LIVE_KINDS:
+            return _osd_clock(time.time() - clock_base)
+        return str(state["detail"])
+
+    def draw(state: dict[str, Any]) -> _OsdLayout:
+        canvas.delete("all")
+        kind = state["kind"]
+        live = kind in LIVE_KINDS
+        meta = meta_text(state)
+        # Reserve room for a two-digit minute so the clock never pushes into the level bar.
+        meta_width = (
+            max(meta_font.measure(meta), meta_font.measure("00:00"))
+            if live
+            else (meta_font.measure(meta) if meta else 0)
+        )
+        action = state["action"]
+        layout = _osd_layout(
+            label_font.measure(state["message"]),
+            level=live,
+            meta_width=meta_width,
+            button_width=button_width(action),
+        )
+        width = layout.width
+        canvas.configure(width=width, height=_OSD_HEIGHT)
+        if shaper is None:
+            # Without window shaping, draw the capsule on a plain dark rectangle.
+            canvas.configure(bg=_OSD_BG)
+        ring = _OSD_AQUA if live else _OSD_EDGE
+        for x, y, w, h in _capsule_ring(width, _OSD_HEIGHT):
+            canvas.create_rectangle(x, y, x + w, y + h, fill=ring, outline="", width=0)
+        draw_indicator(kind, layout.indicator_x)
+        canvas.create_text(
+            layout.label_x, mid, anchor="w", text=state["message"], font=label_font, fill=_OSD_TEXT
+        )
+        if layout.level_x is not None:
+            x0, y = layout.level_x, mid
+            half = _OSD_LEVEL_HEIGHT / 2
+            canvas.create_line(
+                x0 + half,
+                y,
+                x0 + _OSD_LEVEL_WIDTH - half,
+                y,
+                fill=_OSD_TRACK,
+                width=_OSD_LEVEL_HEIGHT,
+                capstyle="round",
+            )
+            canvas.create_line(
+                x0 + half,
+                y,
+                x0 + half + 1,
+                y,
+                fill=_OSD_AQUA,
+                width=_OSD_LEVEL_HEIGHT,
+                capstyle="round",
+                tags=("level",),
+            )
+        if layout.meta_right is not None:
+            canvas.create_text(
+                layout.meta_right,
+                mid,
+                anchor="e",
+                text=meta,
+                font=meta_font,
+                fill=_OSD_META,
+                tags=("meta",),
+            )
+        if layout.button_x is not None:
+            draw_button(action, layout.button_x, layout.button_width)
+        return layout
+
+    def animate() -> None:
+        nonlocal frame_after_id
+        frame_after_id = None
+        if not current:
+            return
+        now = time.time()
+        kind = current["kind"]
+        if kind == "work":
+            for item in canvas.find_withtag("spinner"):
+                start = float(canvas.itemcget(item, "start"))
+                canvas.itemconfigure(item, start=(start - 18) % 360)
+        if kind in LIVE_KINDS:
+            for item in canvas.find_withtag("level"):
+                x0, y, _x1, _y = canvas.coords(item)
+                span = _OSD_LEVEL_WIDTH - _OSD_LEVEL_HEIGHT
+                canvas.coords(item, x0, y, x0 + max(1.0, span * _osd_level(now)), y)
+            canvas.itemconfigure("meta", text=_osd_clock(now - clock_base))
+        if kind == "work" or kind in LIVE_KINDS:
+            frame_after_id = root.after(_OSD_FRAME_MS, animate)
+
+    def stop_animation() -> None:
+        nonlocal frame_after_id
+        if frame_after_id is not None:
+            root.after_cancel(frame_after_id)
+            frame_after_id = None
+
+    def cancel_hide() -> None:
         nonlocal hide_after_id
         if hide_after_id is not None:
             root.after_cancel(hide_after_id)
             hide_after_id = None
-        stop_pulse()
+
+    def hide() -> None:
+        nonlocal hide_after_id
+        hide_after_id = None
+        stop_animation()
+        current.clear()
+        window.withdraw()
+
+    def schedule_hide(delay_ms: int) -> None:
+        nonlocal hide_after_id
+        cancel_hide()
+        if delay_ms > 0:
+            hide_after_id = root.after(delay_ms, hide)
+
+    def show(state: dict[str, Any]) -> None:
+        nonlocal clock_base
+        cancel_hide()
+        stop_animation()
         if state["status"] == "hidden":
-            window.withdraw()
+            hide()
             return
-        message_var.set(state["message"])
-        detail_var.set(state["detail"])
-        indicator.itemconfigure(dot, fill=_status_colour(state["status"]))
-        if state["status"] == "recording":
-            pulse()
-        if state["show_cancel"]:
-            cancel_button.grid()
-        else:
-            cancel_button.grid_remove()
+        was_live = current.get("kind") in LIVE_KINDS
+        if state["kind"] in LIVE_KINDS:
+            if state["started_at"] > 0:
+                clock_base = state["started_at"]
+            elif not was_live:
+                clock_base = time.time()
+        current.clear()
+        current.update(state)
+        layout = draw(state)
+        x = int((window.winfo_screenwidth() - layout.width) / 2)
+        y = max(0, window.winfo_screenheight() - _OSD_HEIGHT - _OSD_BOTTOM_MARGIN)
+        window.geometry(f"{layout.width}x{_OSD_HEIGHT}+{x}+{y}")
         window.update_idletasks()
-        width = window.winfo_reqwidth()
-        height = window.winfo_reqheight()
-        screen_width = window.winfo_screenwidth()
-        screen_height = window.winfo_screenheight()
-        x = int((screen_width - width) / 2)
-        y = max(24, screen_height - height - 96)
-        window.geometry(f"{width}x{height}+{x}+{y}")
+        if shaper is not None:
+            try:
+                shaper.apply(int(window.wm_frame(), 16), layout.width, _OSD_HEIGHT)
+            except Exception:
+                LOG.debug("Could not shape the overlay window", exc_info=True)
         window.deiconify()
-        auto_hide_ms = state["auto_hide_ms"]
-        if auto_hide_ms > 0:
-            hide_after_id = root.after(auto_hide_ms, window.withdraw)
+        window.lift()
+        animate()
+        if not hovering:
+            schedule_hide(state["auto_hide_ms"])
+
+    def press_button(_event: Any) -> None:
+        action = current.get("action")
+        if action:
+            action_queue.put(action)
+
+    def hover_button(colour: str) -> None:
+        canvas.itemconfigure("face", fill=colour)
+
+    def enter(_event: Any) -> None:
+        nonlocal hovering
+        hovering = True
+        # Hold a finished state while the pointer is on it, so Undo stays reachable.
+        cancel_hide()
+
+    def leave(_event: Any) -> None:
+        nonlocal hovering
+        hovering = False
+        if current and current.get("auto_hide_ms", 0) > 0:
+            schedule_hide(1000)
+
+    canvas.tag_bind("button", "<Button-1>", press_button)
+    canvas.tag_bind("button", "<Enter>", lambda _e: hover_button(_OSD_BUTTON_HOVER), add="+")
+    canvas.tag_bind("button", "<Leave>", lambda _e: hover_button(_OSD_BUTTON_BG), add="+")
+    canvas.tag_bind("button", "<Enter>", lambda _e: canvas.configure(cursor="hand2"), add="+")
+    canvas.tag_bind("button", "<Leave>", lambda _e: canvas.configure(cursor=""), add="+")
+    window.bind("<Enter>", enter)
+    window.bind("<Leave>", leave)
 
     def poll() -> None:
+        latest = None
         while True:
             try:
                 item = state_queue.get_nowait()
             except queue.Empty:
                 break
+            except (EOFError, OSError):
+                root.destroy()
+                return
             if item == _STOP:
                 root.destroy()
                 return
-            show(_normalise_state(item))
+            latest = item
+        if latest is not None:
+            try:
+                show(_normalise_state(latest))
+            except Exception:
+                LOG.exception("Could not draw the overlay")
         root.after(80, poll)
 
     root.after(80, poll)
     root.mainloop()
-
-
-# Tk overlay palette (docs/design.md): ink pill, Cloud Dancer text, Aqua Splash status.
-_TK_BG = "#0E1B1E"
-_TK_RAISED = "#1E3236"
-_TK_BORDER = "#2A3D41"
-_TK_TEXT = "#F0EEE9"
-_TK_MUTED = "#93A5A7"
-
-
-def _status_colour(status: str) -> str:
-    return {
-        "recording": "#85CED1",
-        "transcribing": "#4F8F92",
-        "ready": "#85CED1",
-        "cancelled": "#8A9A9D",
-    }.get(status, "#85CED1")
 
 
 class _NullQueue:

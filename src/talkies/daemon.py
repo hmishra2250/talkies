@@ -27,7 +27,7 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
-from .injector import InjectionError, TextInjector, window_app_name
+from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, write_note
@@ -37,6 +37,8 @@ from .transcriber import Transcriber
 LOG = logging.getLogger(__name__)
 VALID_MODES = {"dictation", "note", "meeting"}
 TOGGLE_DEBOUNCE_SECONDS = 0.75
+# The overlay offers Undo for this long after a paste (it hides after 1.5 s).
+UNDO_PASTE_SECONDS = 10.0
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
 
@@ -85,6 +87,26 @@ class ActiveRecording:
     path: Path
     target_window_id: str | None = None
     app_name: str | None = None
+    hands_free: bool = False
+
+
+@dataclass(slots=True)
+class LastPaste:
+    at: float
+    target: str | None
+    transcript_id: int
+
+
+def _words(count: int) -> str:
+    return "1 word" if count == 1 else f"{count} words"
+
+
+def _app_label(name: str | None) -> str:
+    """A readable app name for the overlay: X11 class names are often lower case."""
+
+    if not name:
+        return ""
+    return name[:1].upper() + name[1:] if name.islower() else name
 
 
 class TalkiesService:
@@ -110,6 +132,7 @@ class TalkiesService:
         self._warming_thread: threading.Thread | None = None
         self.dashboard_url: str | None = None
         self.hotkeys: HotkeyListener | None = None
+        self._last_paste: LastPaste | None = None
 
     def warm_model(self) -> None:
         try:
@@ -154,6 +177,7 @@ class TalkiesService:
             # A stop or retry holds the operation lock while it transcribes.
             "busy": self._operation_lock.locked(),
             "mode": active.mode if active else None,
+            "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
             "model": self.config.transcription.model,
             "model_loaded": self.transcriber.loaded,
@@ -163,7 +187,7 @@ class TalkiesService:
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
         }
 
-    def start(self, mode: str) -> dict[str, Any]:
+    def start(self, mode: str, *, hands_free: bool = False) -> dict[str, Any]:
         if mode not in VALID_MODES:
             raise ValueError(f"Unknown mode: {mode}")
         if self.active:
@@ -179,7 +203,10 @@ class TalkiesService:
             path=destination,
             target_window_id=target_window_id,
             app_name=window_app_name(target_window_id),
+            # Notes and meetings keep going until stopped, like hands-free dictation.
+            hands_free=hands_free or mode != "dictation",
         )
+        self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
         labels = {
@@ -188,8 +215,45 @@ class TalkiesService:
             "meeting": ("Recording meeting…", "Microphone and speaker audio are being captured"),
         }
         notify(*labels[mode], urgency="low")
-        publish({"status": "recording", "detail": mode.capitalize()})
+        publish(self._recording_state())
         return self.status()
+
+    def _recording_state(self) -> dict[str, Any]:
+        active = self.active
+        assert active is not None
+        kind = "handsfree" if active.hands_free else "live"
+        message = {"note": "Voice note", "meeting": "Meeting"}.get(
+            active.mode, "Hands-free" if active.hands_free else "Listening"
+        )
+        return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
+
+    def set_hands_free(self) -> dict[str, Any]:
+        """The hold key was locked mid-recording: keep recording after it is released."""
+        if not self.active:
+            return {"ok": False, "error": "Nothing is being recorded"}
+        self.active.hands_free = True
+        publish(self._recording_state())
+        return self.status()
+
+    def undo_paste(self) -> dict[str, Any]:
+        """Undo the last paste with the platform undo key, while the overlay still offers it."""
+        last = self._last_paste
+        if not last or time.monotonic() - last.at > UNDO_PASTE_SECONDS:
+            return {"ok": False, "error": "Nothing to undo"}
+        current = self.injector.capture_target()
+        if last.target and current != last.target:
+            # Undo in another app would undo something the person did not dictate.
+            return {"ok": False, "error": "The app that received the paste is not in front"}
+        self.injector.undo()
+        self._last_paste = None
+        publish({"kind": "quiet", "message": "Paste undone"})
+        return {"ok": True, "transcript_id": last.transcript_id}
+
+    def _release_hotkey(self) -> None:
+        """Keep the hold-key state machine in step when something else ends a recording."""
+        reset = getattr(self.hotkeys, "reset_recording", None)
+        if reset:
+            reset()
 
     def stop(self, *, cancelled: bool = False) -> dict[str, Any]:
         if not self.active:
@@ -204,12 +268,12 @@ class TalkiesService:
                 if active.path.exists() and active.path.stat().st_size <= 44:
                     active.path.unlink()
                 publish(
-                    {"status": "ready", "message": "Recording ended", "detail": "No audio captured"}
+                    {"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"}
                 )
             raise
         self.active = None
         notify("Transcribing locally…", self.config.transcription.model, urgency="low")
-        publish({"status": "transcribing", "detail": self.config.transcription.model})
+        publish({"kind": "work", "message": "Transcribing"})
         try:
             raw_text, metadata = self.transcriber.transcribe(path)
         except Exception as exc:
@@ -225,7 +289,7 @@ class TalkiesService:
             )
             message = f"{exc}. Raw audio was kept at {path}"
             notify("Transcription failed; audio kept", str(path), urgency="critical")
-            publish({"status": "ready", "message": "Transcription failed", "detail": "Audio saved"})
+            publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
             raise RuntimeError(message) from exc
         finally:
             self._last_model_activity = time.monotonic()
@@ -234,11 +298,14 @@ class TalkiesService:
             replacements=self.config.replacements,
             spoken_commands=self.config.behavior.spoken_commands,
         )
-        keep_audio = cancelled or {
-            "dictation": self.config.behavior.keep_dictation_audio,
-            "note": self.config.behavior.keep_note_audio,
-            "meeting": self.config.behavior.keep_meeting_audio,
-        }[active.mode]
+        keep_audio = (
+            cancelled
+            or {
+                "dictation": self.config.behavior.keep_dictation_audio,
+                "note": self.config.behavior.keep_note_audio,
+                "meeting": self.config.behavior.keep_meeting_audio,
+            }[active.mode]
+        )
         saved_audio = path if keep_audio else None
         note_path = None
         if active.mode in {"note", "meeting"} and text:
@@ -255,6 +322,7 @@ class TalkiesService:
             app_name=active.app_name,
         )
         injection_error = None
+        needs_accessibility = False
         if active.mode == "dictation" and text and not cancelled:
             try:
                 self.injector.inject(
@@ -264,31 +332,59 @@ class TalkiesService:
                 )
                 if self.config.behavior.paste:
                     self.store.set_status(transcript_id, "pasted")
+                    self._last_paste = LastPaste(
+                        at=time.monotonic(),
+                        target=self.injector.capture_target(),
+                        transcript_id=transcript_id,
+                    )
             except InjectionError as exc:
                 injection_error = str(exc)
+                needs_accessibility = isinstance(exc, AccessibilityRequired)
                 self.store.set_status(transcript_id, "failed")
                 LOG.warning("Injection failed: %s", injection_error)
                 notify("Dictation not pasted", injection_error, urgency="critical")
         if not keep_audio:
             path.unlink(missing_ok=True)
+        words = _words(len(text.split()))
         if not text:
             notify("No speech detected", "Try again and speak closer to the microphone")
-            publish({"status": "ready", "message": "No speech detected", "detail": "Try again"})
+            publish({"kind": "quiet", "message": "Didn’t catch that"})
         elif cancelled:
             notify("Recording cancelled", "Saved in history", urgency="low")
-            publish({"status": "cancelled", "detail": "Saved in history"})
-        elif active.mode == "dictation" and not injection_error:
-            notify("Dictation pasted", f"{len(text.split())} words", urgency="low")
+            publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
+        elif needs_accessibility:
             publish(
-                {"status": "ready", "message": "Pasted", "detail": f"{len(text.split())} words"}
+                {
+                    "kind": "error",
+                    "message": "Allow Accessibility",
+                    "detail": "Text is on the clipboard",
+                    "action": "open_permissions",
+                }
             )
+        elif injection_error:
+            publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
+        elif active.mode == "dictation":
+            notify("Dictation pasted", words, urgency="low")
+            if self.config.behavior.paste:
+                app = _app_label(active.app_name)
+                publish(
+                    {
+                        "kind": "done",
+                        "message": words,
+                        "detail": f"→ {app}" if app else "",
+                        "action": "undo_paste",
+                    }
+                )
+            else:
+                publish({"kind": "done", "message": words, "detail": "Copied"})
         else:
             notify(
                 "Transcript saved",
                 str(note_path) if note_path else f"History item {transcript_id}",
                 urgency="low",
             )
-            publish({"status": "ready", "message": "Saved", "detail": active.mode.capitalize()})
+            label = "Note saved" if active.mode == "note" else "Meeting saved"
+            publish({"kind": "done", "message": label, "detail": words})
         return {
             "ok": not injection_error,
             "state": "idle",
@@ -300,8 +396,12 @@ class TalkiesService:
             "metadata": metadata,
             "error": injection_error,
             "status": (
-                "cancelled" if cancelled else "failed" if injection_error else
-                "pasted" if active.mode == "dictation" and text and self.config.behavior.paste
+                "cancelled"
+                if cancelled
+                else "failed"
+                if injection_error
+                else "pasted"
+                if active.mode == "dictation" and text and self.config.behavior.paste
                 else "saved"
             ),
         }
@@ -313,11 +413,11 @@ class TalkiesService:
         path = Path(str(item["audio_path"])) if item.get("audio_path") else None
         if path is None or not path.is_file():
             raise RuntimeError("The audio for this transcript is no longer available")
-        publish({"status": "transcribing", "detail": self.config.transcription.model})
+        publish({"kind": "work", "message": "Transcribing"})
         try:
             raw_text, metadata = self.transcriber.transcribe(path)
         except Exception:
-            publish({"status": "ready", "message": "Transcription failed", "detail": "Audio saved"})
+            publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
             raise
         finally:
             self._last_model_activity = time.monotonic()
@@ -340,10 +440,9 @@ class TalkiesService:
             note_path=note_path,
         )
         if text:
-            words = len(text.split())
-            publish({"status": "ready", "message": "Transcribed", "detail": f"{words} words"})
+            publish({"kind": "done", "message": _words(len(text.split())), "detail": "Transcribed"})
         else:
-            publish({"status": "ready", "message": "No speech detected", "detail": "Audio saved"})
+            publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
         return {"ok": True, "transcript_id": transcript_id, "text": text, "item": updated}
 
     def undo_cancel(self, transcript_id: int | None = None) -> dict[str, Any]:
@@ -423,8 +522,7 @@ class TalkiesService:
                     _mac_hotkey_reason(self.config.behavior.hold_key)
                     if running
                     else error
-                    or "Allow Input Monitoring for "
-                    f"{_permission_subject()}, then restart Talkies."
+                    or f"Allow Input Monitoring for {_permission_subject()}, then restart Talkies."
                 ),
             }
         return {
@@ -476,6 +574,8 @@ class TalkiesService:
         command = request.get("command")
         if command == "status":
             return self.status()
+        if command == "open_permissions":
+            return open_permissions()
         if command == "toggle":
             try:
                 request_time = float(request.get("request_time", time.monotonic()))
@@ -489,12 +589,22 @@ class TalkiesService:
         if not self._operation_lock.acquire(blocking=False):
             return {"ok": False, "error": "Talkies is busy"}
         try:
+            ends_recording = command in {"stop", "cancel"} or (command == "toggle" and self.active)
+            if ends_recording and request.get("source") != "hotkey":
+                self._release_hotkey()
             if command == "start":
-                return self.start(str(request.get("mode", "dictation")))
+                return self.start(
+                    str(request.get("mode", "dictation")),
+                    hands_free=bool(request.get("hands_free")),
+                )
             if command == "stop":
                 return self.stop()
             if command == "cancel":
                 return self.stop(cancelled=True)
+            if command == "hands_free":
+                return self.set_hands_free()
+            if command == "undo_paste":
+                return self.undo_paste()
             if command == "undo":
                 return self.undo_cancel(
                     int(request["transcript_id"]) if request.get("transcript_id") else None
@@ -515,7 +625,8 @@ class TalkiesService:
                 return self.update_replacement(str(request.get("phrase", "")), None)
             if command == "toggle":
                 mode = str(request.get("mode", "dictation"))
-                return self.stop() if self.active else self.start(mode)
+                # A toggled recording runs until the next toggle: hands-free.
+                return self.stop() if self.active else self.start(mode, hands_free=True)
             if command == "shutdown":
                 return {"ok": True, "shutdown": True}
             return {"ok": False, "error": f"Unknown command: {command}"}
@@ -525,6 +636,19 @@ class TalkiesService:
             return {"ok": False, "error": str(exc)}
         finally:
             self._operation_lock.release()
+
+
+def open_permissions() -> dict[str, Any]:
+    """Open the macOS Accessibility settings; there is nothing to open on Linux."""
+    if not IS_MACOS:
+        return {"ok": True, "opened": None}
+    from .macos import ACCESSIBILITY_SETTINGS_URL, open_accessibility_settings
+
+    try:
+        open_accessibility_settings()
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+    return {"ok": True, "opened": ACCESSIBILITY_SETTINGS_URL}
 
 
 def _mac_hotkey_reason(binding: str) -> str:
@@ -586,8 +710,14 @@ class Daemon:
         if not behavior.hold_hotkey:
             return None
 
+        listener: list[HotkeyListener] = []
+
         def callback(action: str) -> None:
-            self.service.handle({"command": action, "mode": "dictation"})
+            request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
+            if action == "start" and listener:
+                # A double tap (or hold + lock key before the start) begins hands-free.
+                request["hands_free"] = listener[0].machine.locked
+            self.service.handle(request)
 
         if IS_MACOS:
             from .macos import MacHotkeyListener, permissions
@@ -597,10 +727,12 @@ class Daemon:
             missing = [name for name, ok in granted.items() if not ok]
             if missing:
                 LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
-            return MacHotkeyListener(callback, hold_key=behavior.hold_key)
+            listener.append(MacHotkeyListener(callback, hold_key=behavior.hold_key))
+            return listener[0]
         x11_session = os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
         if x11_session and os.environ.get("DISPLAY"):
-            return XInputHotkeyListener(callback, hold_key=behavior.hold_key)
+            listener.append(XInputHotkeyListener(callback, hold_key=behavior.hold_key))
+            return listener[0]
         return None
 
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:

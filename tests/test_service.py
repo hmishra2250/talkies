@@ -72,6 +72,11 @@ class FakeInjector:
         self.value = text
         self.target = target_window_id
 
+    undos = 0
+
+    def undo(self) -> None:
+        self.undos += 1
+
 
 class FakeHotkeys:
     running = True
@@ -134,8 +139,12 @@ def test_cancel_saves_without_paste_and_undo_restores(tmp_path: Path, monkeypatc
 def test_dashboard_copy_does_not_claim_paste(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     transcript_id = instance.store.save(
-        mode="dictation", text="remember this", audio_path=None,
-        note_path=None, metadata={}, status="cancelled",
+        mode="dictation",
+        text="remember this",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="cancelled",
     )
     result = instance.handle({"command": "paste_transcript", "transcript_id": transcript_id})
     assert result["delivery"] == "clipboard"
@@ -167,9 +176,9 @@ def test_hotkey_capture_and_save_apply_live_and_persist(tmp_path: Path, monkeypa
     assert listener.hold_key == "Super_L+Shift_L+F23"
     assert instance.config.behavior.hold_key == listener.hold_key
     assert (tmp_path / "config/talkies/config.toml").exists()
-    assert 'hold_key = "Super_L+Shift_L+F23"' in (
-        tmp_path / "config/talkies/config.toml"
-    ).read_text()
+    assert (
+        'hold_key = "Super_L+Shift_L+F23"' in (tmp_path / "config/talkies/config.toml").read_text()
+    )
 
 
 def test_key_repeat_does_not_toggle_recording(tmp_path: Path, monkeypatch) -> None:
@@ -233,7 +242,9 @@ def test_empty_recording_recovers_to_idle(tmp_path: Path, monkeypatch) -> None:
     assert instance.status()["state"] == "idle"
     assert not path.exists()
     assert states[-1] == {
-        "status": "ready", "message": "Recording ended", "detail": "No audio captured"
+        "kind": "quiet",
+        "message": "Didn’t catch that",
+        "detail": "No audio captured",
     }
 
 
@@ -247,7 +258,7 @@ def test_no_speech_recording_closes_listening_overlay(tmp_path: Path, monkeypatc
     assert finished["ok"] is True
     assert finished["text"] == ""
     assert instance.status()["state"] == "idle"
-    assert states[-1] == {"status": "ready", "message": "No speech detected", "detail": "Try again"}
+    assert states[-1] == {"kind": "quiet", "message": "Didn’t catch that"}
 
 
 def _write_wav(path: Path, seconds: float = 1.0) -> None:
@@ -355,3 +366,252 @@ def test_daemon_survives_a_client_that_hangs_up_before_the_reply() -> None:
     daemon = Daemon.__new__(Daemon)
     daemon.service = SimpleNamespace(handle=lambda request: {"ok": True, "state": "idle"})
     assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}
+
+
+class OneWordTranscriber(FakeTranscriber):
+    def transcribe(self, _path: Path):
+        return "hello", {"model": "fake"}
+
+
+class RefusingInjector(FakeInjector):
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    def inject(self, text: str, *, paste: bool = True, target_window_id: str | None = None) -> None:
+        raise self.error
+
+
+def overlay_states(monkeypatch) -> list[dict[str, object]]:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "Mail")
+    return states
+
+
+def test_hold_recording_is_live_and_cancelable(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    status = instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    assert status["hands_free"] is False
+    assert states[-1]["kind"] == "live"
+    assert states[-1]["message"] == "Listening"
+    assert states[-1]["started_at"] == instance.active.started_at.timestamp()
+    assert "action" not in states[-1]  # live defaults to cancel
+
+
+def test_hands_free_start_toggle_and_mid_recording_lock(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation", "hands_free": True})
+    assert states[-1]["kind"] == "handsfree" and states[-1]["message"] == "Hands-free"
+    instance.handle({"command": "cancel"})
+
+    instance.handle({"command": "toggle", "mode": "dictation", "request_time": 1.0})
+    assert states[-1]["kind"] == "handsfree"
+    assert instance.status()["hands_free"] is True
+    instance.handle({"command": "cancel"})
+
+    instance.handle({"command": "start", "mode": "dictation"})
+    started_at = states[-1]["started_at"]
+    locked = instance.handle({"command": "hands_free", "source": "hotkey"})
+    assert locked["hands_free"] is True
+    assert states[-1]["kind"] == "handsfree"
+    # The clock keeps counting from the original start.
+    assert states[-1]["started_at"] == started_at
+
+
+def test_hands_free_without_a_recording_is_harmless(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    assert instance.handle({"command": "hands_free"}) == {
+        "ok": False,
+        "error": "Nothing is being recorded",
+    }
+
+
+def test_paste_ends_on_word_count_target_app_and_undo(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert {"kind": "work", "message": "Transcribing"} in states
+    assert states[-1] == {
+        "kind": "done",
+        "message": "2 words",
+        "detail": "→ Mail",
+        "action": "undo_paste",
+    }
+
+    instance.transcriber = OneWordTranscriber()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert states[-1]["message"] == "1 word"
+
+
+def test_x11_class_names_are_capitalised_for_the_overlay(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "firefox")
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert states[-1]["detail"] == "→ Firefox"
+
+
+def test_clipboard_only_dictation_offers_no_undo(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.paste = False
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert states[-1] == {"kind": "done", "message": "2 words", "detail": "Copied"}
+    assert instance.handle({"command": "undo_paste"})["ok"] is False
+
+
+def test_undo_paste_only_soon_after_and_in_the_same_app(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    assert instance.handle({"command": "undo_paste"}) == {"ok": False, "error": "Nothing to undo"}
+
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    undone = instance.handle({"command": "undo_paste"})
+    assert undone == {"ok": True, "transcript_id": finished["transcript_id"]}
+    assert instance.injector.undos == 1
+    assert states[-1] == {"kind": "quiet", "message": "Paste undone"}
+    # One paste, one undo.
+    assert instance.handle({"command": "undo_paste"})["ok"] is False
+    assert instance.injector.undos == 1
+
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    instance._last_paste.at -= 11
+    assert instance.handle({"command": "undo_paste"})["ok"] is False
+
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    monkeypatch.setattr(instance.injector, "capture_target", lambda: "99")
+    moved = instance.handle({"command": "undo_paste"})
+    assert moved["ok"] is False and "not in front" in moved["error"]
+    assert instance.injector.undos == 1
+
+
+def test_failed_transcription_shows_an_error_with_audio_kept(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = FailingTranscriber()
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert states[-1] == {
+        "kind": "error",
+        "message": "Couldn’t transcribe",
+        "detail": "Audio saved",
+    }
+
+
+def test_cancel_is_quiet(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert states[-1] == {"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"}
+
+
+def test_voice_note_records_hands_free_and_ends_saved(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "note"})
+    assert states[-1]["kind"] == "handsfree" and states[-1]["message"] == "Voice note"
+    instance.handle({"command": "stop"})
+    assert states[-1] == {"kind": "done", "message": "Note saved", "detail": "2 words"}
+
+
+def test_missing_accessibility_asks_for_it(tmp_path: Path, monkeypatch) -> None:
+    from talkies.injector import AccessibilityRequired, InjectionError
+
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.injector = RefusingInjector(AccessibilityRequired("Pasting needs Accessibility"))
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert states[-1] == {
+        "kind": "error",
+        "message": "Allow Accessibility",
+        "detail": "Text is on the clipboard",
+        "action": "open_permissions",
+    }
+
+    instance.injector = RefusingInjector(InjectionError("xdotool failed"))
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert states[-1] == {
+        "kind": "error",
+        "message": "Couldn’t paste",
+        "detail": "Saved in history",
+    }
+
+
+def test_open_permissions_is_a_no_op_on_linux(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    assert instance.handle({"command": "open_permissions"}) == {"ok": True, "opened": None}
+
+
+def test_open_permissions_opens_accessibility_on_macos(tmp_path: Path, monkeypatch) -> None:
+    from talkies import macos
+
+    instance = service(tmp_path, monkeypatch)
+    opened: list[bool] = []
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
+    monkeypatch.setattr(macos, "open_accessibility_settings", lambda: opened.append(True))
+    # It works even while a transcription holds the operation lock.
+    with instance._operation_lock:
+        response = instance.handle({"command": "open_permissions"})
+    assert response == {"ok": True, "opened": macos.ACCESSIBILITY_SETTINGS_URL}
+    assert opened == [True]
+
+
+class ResettableHotkeys(FakeHotkeys):
+    resets = 0
+
+    def reset_recording(self) -> None:
+        self.resets += 1
+
+
+def test_overlay_stop_and_cancel_resync_the_hold_key(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.hotkeys = ResettableHotkeys()
+    instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    instance.handle({"command": "stop", "source": "hotkey"})
+    assert instance.hotkeys.resets == 0
+    instance.handle({"command": "start", "mode": "dictation", "hands_free": True})
+    instance.handle({"command": "stop"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.hotkeys.resets == 2
+
+
+def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
+    from talkies.daemon import Daemon
+
+    requests: list[dict[str, object]] = []
+
+    class Listener:
+        def __init__(self, callback, *, hold_key: str) -> None:
+            self.callback = callback
+            self.machine = SimpleNamespace(locked=True)
+
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    monkeypatch.setattr("talkies.daemon.XInputHotkeyListener", Listener)
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    fake_service = SimpleNamespace(config=Config(), handle=requests.append)
+    listener = Daemon(service=fake_service)._create_hotkey_listener()
+    listener.callback("start")
+    listener.machine.locked = False
+    listener.callback("start")
+    listener.callback("stop")
+    assert requests == [
+        {"command": "start", "mode": "dictation", "source": "hotkey", "hands_free": True},
+        {"command": "start", "mode": "dictation", "source": "hotkey", "hands_free": False},
+        {"command": "stop", "mode": "dictation", "source": "hotkey"},
+    ]

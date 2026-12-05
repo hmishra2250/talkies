@@ -68,9 +68,7 @@ def test_option_letter_combination_does_not_start_dictation() -> None:
 
 
 def test_capture_records_a_lone_right_option() -> None:
-    listener = macos.MacHotkeyListener(
-        lambda _command: None, capture_modifier_debounce_seconds=0
-    )
+    listener = macos.MacHotkeyListener(lambda _command: None, capture_modifier_debounce_seconds=0)
     listener.begin_capture()
     listener._handle_event(KeyEvent(KEY_PRESS, "Alt_R", 1.0, RIGHT_OPTION))
     listener._handle_event(KeyEvent(KEY_RELEASE, "Alt_R", 1.1, RIGHT_OPTION))
@@ -245,9 +243,7 @@ def test_control_command_v_and_c_are_swallowed_and_emitted() -> None:
 
 
 def test_nothing_is_swallowed_while_capturing_a_new_key() -> None:
-    listener = macos.MacHotkeyListener(
-        lambda _command: None, capture_modifier_debounce_seconds=0
-    )
+    listener = macos.MacHotkeyListener(lambda _command: None, capture_modifier_debounce_seconds=0)
     listener.begin_capture()
     assert listener._on_event(macos._KEY_DOWN, 9, CONTROL_COMMAND, False) is False
     listener._on_event(macos._KEY_UP, 9, CONTROL_COMMAND, False)
@@ -313,9 +309,7 @@ def test_paste_last_and_copy_last_deliver_the_latest_dictation(tmp_path, monkeyp
 
 
 def test_avfoundation_recording_command() -> None:
-    command = audio.recording_command(
-        Path("voice.wav"), AudioConfig(), macos=True
-    )
+    command = audio.recording_command(Path("voice.wav"), AudioConfig(), macos=True)
     assert command[command.index("-f") + 1] == "avfoundation"
     assert command[command.index("-i") + 1] == ":default"
 
@@ -401,3 +395,40 @@ def test_running_fn_dictation_apps_reports_wispr_flow() -> None:
         return SimpleNamespace(returncode=0 if command[-1] == "Wispr Flow" else 1)
 
     assert macos.running_fn_dictation_apps(run) == ["Wispr Flow"]
+
+
+def test_mac_paste_without_accessibility_is_a_permission_error(monkeypatch) -> None:
+    FakeMac(trusted=False).install(monkeypatch)
+    with pytest.raises(injector.AccessibilityRequired):
+        injector.TextInjector(restore_delay_ms=0).inject("hello")
+
+
+def test_mac_undo_sends_command_z(monkeypatch) -> None:
+    FakeMac().install(monkeypatch)
+    undos: list[bool] = []
+    monkeypatch.setattr(macos, "send_undo", lambda: undos.append(True))
+    injector.TextInjector().undo()
+    assert undos == [True]
+
+
+def test_mac_undo_needs_accessibility(monkeypatch) -> None:
+    FakeMac(trusted=False).install(monkeypatch)
+    monkeypatch.setattr(macos, "send_undo", lambda: pytest.fail("must not send keys"))
+    with pytest.raises(injector.AccessibilityRequired):
+        injector.TextInjector().undo()
+
+
+def test_undo_and_paste_post_command_key_codes(monkeypatch) -> None:
+    sent: list[int] = []
+    monkeypatch.setattr(macos, "_send_command_key", sent.append)
+    macos.send_paste()
+    macos.send_undo()
+    assert sent == [9, 6]  # kVK_ANSI_V, kVK_ANSI_Z
+
+
+def test_open_accessibility_settings_opens_the_privacy_pane() -> None:
+    calls: list[list[str]] = []
+    macos.open_accessibility_settings(lambda command, **_kwargs: calls.append(command))
+    assert calls == [
+        ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]
+    ]

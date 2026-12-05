@@ -282,8 +282,9 @@ class HoldKeyStateMachine:
         self._locked = True
         self._last_tap_time = None
         if self._started_by_hold:
+            # Already recording: tell the daemon the recording is now hands-free.
             self._started_by_hold = False
-            return []
+            return [HotkeyAction("hands_free", when)]
         self._pending_start = False
         return [HotkeyAction("start", when)]
 
@@ -316,11 +317,7 @@ class HoldKeyStateMachine:
             self._started_by_hold = False
             self._last_tap_time = None
             return [HotkeyAction("stop", when)]
-        if (
-            was_pending
-            and not self._modified
-            and when - self._press_time <= self.tap_max_seconds
-        ):
+        if was_pending and not self._modified and when - self._press_time <= self.tap_max_seconds:
             self._last_tap_time = when
         elif self._modified:
             self._last_tap_time = None
@@ -334,6 +331,16 @@ class HoldKeyStateMachine:
 
     def _binding_is_down(self) -> bool:
         return set(self._binding.parts).issubset(self._binding_down_parts)
+
+    def reset(self) -> None:
+        """Forget the current recording after something other than the keys ended it.
+
+        A held hold key's release must not then count as a tap, and the next press starts a
+        fresh recording instead of stopping one that no longer exists.
+        """
+        self._reset_recording()
+        if self._hold_down:
+            self._modified = True
 
     def _reset_recording(self) -> None:
         self._pending_start = False
@@ -405,6 +412,11 @@ class HotkeyListener:
         with self._lock:
             self.hold_key = normalized
             self.machine.set_hold_key(normalized)
+
+    def reset_recording(self) -> None:
+        """Sync the hold-key state after a recording ended without the keys (overlay, CLI)."""
+        with self._lock:
+            self.machine.reset()
 
     def begin_capture(self, timeout_seconds: float = 8) -> dict[str, str]:
         with self._lock:
