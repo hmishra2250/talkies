@@ -17,7 +17,7 @@ unless the user sends it, one explicit action at a time.
 | `live_transcript` daemon request (read-only, answered even while busy) | Done | `daemon.py` |
 | Local MCP server: live meeting + history tools for Claude Desktop / Claude Code | Done | `mcp.py`, [mcp.md](mcp.md) |
 | "Ask about this meeting": ⌃⌘M paste, menu bar Ask Claude/ChatGPT, `talkies context`/`ask` | Done | `companion.py` |
-| Meeting detection (Zoom, Teams, Meet, Slack, FaceTime) with a notify prompt | Planned (phase 3) | |
+| Meeting detection (Zoom, Teams, Meet, Slack, FaceTime) with a notify prompt | Done | `meetings.py` |
 | System audio without BlackHole (Core Audio process taps) | Planned (phase 4) | |
 | Live meeting view on the dashboard, with the user's own notes | Planned (phase 5) | |
 | Notes + Enhance: the user's bullets expanded from the transcript | Planned (phase 6) | |
@@ -71,7 +71,13 @@ The user's core wish: paste the live context into ChatGPT or Claude mid-call.
   `ask {assistant}` deliver it. On Linux, bind `talkies context` and `talkies ask claude` to
   GNOME custom shortcuts.
 
-### 3. Meeting detection
+### 3. Meeting detection (done)
+
+`[behavior] meeting_detection`: `"notify"` (default) shows "Zoom call · Record this meeting?"
+with a Record button on the pill and names the call in the menu bar; `"auto"` records the call
+and saves it once the app lets go of the microphone; `"off"`. The daemon checks every 3 s; a
+call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
+and device switches don't end it. Detected meetings are saved with the call app's name.
 
 Spike result (macOS 26.5): works with no permission at all and costs about 0.05 ms per poll
 while the microphone is idle (a single `kAudioDevicePropertyDeviceIsRunningSomewhere` check on

@@ -1078,8 +1078,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "toggleNote:",
                 enabled=usable and (note or not state.recording),
             )
+            detected = status.get("meeting_detected")
             add(
-                "Stop Meeting Recording" if meeting else "Record Meeting",
+                "Stop Meeting Recording"
+                if meeting
+                else f"Record {detected} Meeting"
+                if detected
+                else "Record Meeting",
                 "toggleMeeting:",
                 enabled=usable and (meeting or not state.recording),
             )

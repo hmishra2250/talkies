@@ -69,6 +69,9 @@ class BehaviorConfig:
     keep_meeting_audio: bool = True
     # Transcribe meetings and voice notes while they record (live view, MCP, fast stop).
     live_transcription: bool = True
+    # When a call app (Zoom, Teams, Meet in a browser, ...) uses the microphone:
+    # "notify" offers to record it, "auto" records it and stops when the call ends, "off".
+    meeting_detection: str = "notify"
     spoken_commands: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
@@ -112,6 +115,8 @@ dictation_audio_retention_days = 14
 keep_note_audio = true
 keep_meeting_audio = true
 live_transcription = true
+# "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
+meeting_detection = "notify"
 spoken_commands = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true

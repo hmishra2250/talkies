@@ -188,6 +188,10 @@ def test_explicit_action_wins_and_unknown_actions_are_dropped() -> None:
     )
     assert error["action"] == "open_permissions"
     assert error["show_cancel"] is False
+    offer = overlay._normalise_state(
+        {"kind": "info", "message": "Zoom call", "action": "record_meeting"}
+    )
+    assert offer["action"] == "record_meeting"  # the daemon starts a meeting recording
     assert overlay._normalise_state({"kind": "live", "action": "rm -rf"})["action"] == ""
     assert overlay._normalise_state({"kind": "live", "action": None})["action"] == ""
 

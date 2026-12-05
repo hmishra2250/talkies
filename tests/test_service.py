@@ -762,3 +762,60 @@ def test_ask_opens_the_assistant_with_the_context(tmp_path: Path, monkeypatch) -
     assert opened == ["chatgpt://open"]
     assert "Catch me up" in instance.injector.value  # on the clipboard to paste
     assert states[-1]["message"] == "Copied for ChatGPT"
+
+
+class Sense:
+    def __init__(self) -> None:
+        from talkies.meetings import MeetingSignal
+
+        self.signal = MeetingSignal("Zoom", "us.zoom.xos", 10)
+        self.on = True
+
+    def __call__(self):
+        return self.signal if self.on else None
+
+
+def _detecting(tmp_path: Path, monkeypatch, mode: str):
+    from talkies.meetings import MeetingWatcher
+
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.meeting_detection = mode
+    instance.config.behavior.live_transcription = False
+    monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
+    sense = Sense()
+    instance.meeting_watcher = MeetingWatcher(
+        sense=sense, clock=lambda: 0.0, start_after=0, end_after=0
+    )
+    return instance, sense
+
+
+def test_a_detected_call_is_offered_for_recording(tmp_path: Path, monkeypatch) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance, _sense = _detecting(tmp_path, monkeypatch, "notify")
+    event = instance.check_meetings()
+    assert event and event.kind == "started"
+    assert instance.active is None  # notify only offers
+    assert states[-1]["action"] == "record_meeting" and states[-1]["message"] == "Zoom call"
+    assert instance.status()["meeting_detected"] == "Zoom"
+    instance.handle({"command": "record_meeting"})  # the pill's Record button
+    assert instance.active and instance.active.mode == "meeting"
+    assert instance.active.app_name == "Zoom"
+
+
+def test_auto_mode_records_the_call_and_saves_when_it_ends(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.check_meetings()
+    assert instance.active and instance.active.mode == "meeting"
+    sense.on = False
+    instance.check_meetings()  # gone: noticed
+    event = instance.check_meetings()
+    assert event is None or event.kind == "ended"
+    assert instance.active is None  # stopped and saved
+    assert instance.store.search(mode="meeting")
+
+
+def test_detection_off_does_nothing(tmp_path: Path, monkeypatch) -> None:
+    instance, _sense = _detecting(tmp_path, monkeypatch, "off")
+    assert instance.check_meetings() is None and instance.active is None

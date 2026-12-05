@@ -134,6 +134,7 @@ ACTIONS: dict[str, tuple[str | None, str, str]] = {
     "stop": ("stop.fill", "■", "Stop"),
     "undo_paste": (None, "⌘Z", "Undo paste"),
     "open_permissions": (None, "Open", "Open System Settings"),
+    "record_meeting": (None, "Record", "Record this meeting"),
 }
 
 

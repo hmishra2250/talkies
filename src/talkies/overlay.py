@@ -169,7 +169,7 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
 KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info")
-ACTIONS = ("", "cancel", "stop", "undo_paste", "open_permissions")
+ACTIONS = ("", "cancel", "stop", "undo_paste", "open_permissions", "record_meeting")
 LIVE_KINDS = frozenset({"live", "handsfree"})
 
 _KIND_ALIASES = {"err": "error", "hands_free": "handsfree", "hands-free": "handsfree"}
@@ -299,7 +299,7 @@ _OSD_AQUA = "#85ced1"  # Aqua Splash: the microphone is live, nothing else
 _OSD_WARN = "#ffbe6f"
 
 _OSD_FONT_FAMILIES = ("Adwaita Sans", "Cantarell", "Inter")
-_OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open"}
+_OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open", "record_meeting": "Record"}
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
 

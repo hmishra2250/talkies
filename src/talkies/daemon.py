@@ -37,6 +37,7 @@ from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
 from .live import LiveTranscript, format_segments
+from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, write_note
@@ -60,6 +61,7 @@ def _context_options(
 
 
 TOGGLE_DEBOUNCE_SECONDS = 0.75
+MEETING_POLL_SECONDS = 3.0
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
 _NOTIFICATION_ID: str | None = None
@@ -157,6 +159,8 @@ class TalkiesService:
         self.dashboard_url: str | None = None
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
+        self.meeting_watcher = MeetingWatcher()
+        self._detected_recording = False  # the current meeting recording was started by detection
 
     def warm_model(self) -> None:
         try:
@@ -180,6 +184,8 @@ class TalkiesService:
         timeout = self.config.transcription.model_idle_timeout_seconds
         if timeout <= 0 or self.active or not self.transcriber.loaded:
             return False
+        if self.meeting_watcher.current is not None:
+            return False  # a restart would forget the call and offer to record it again
         # stop() clears self.active before transcribing, so an in-flight request is
         # the only signal that recycling now would kill a transcription mid-way.
         if self._operation_lock.locked():
@@ -208,6 +214,9 @@ class TalkiesService:
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
+            "meeting_detected": (
+                self.meeting_watcher.current.app if self.meeting_watcher.current else None
+            ),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
         }
 
@@ -231,7 +240,11 @@ class TalkiesService:
             started_at=started_at,
             path=destination,
             target_window_id=target_window_id,
-            app_name=window_app_name(target_window_id),
+            app_name=window_app_name(target_window_id)
+            if mode == "dictation"
+            else self.meeting_watcher.current.app
+            if mode == "meeting" and self.meeting_watcher.current
+            else None,
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode != "dictation",
             live=live,
@@ -295,6 +308,40 @@ class TalkiesService:
             "pending_seconds": round(live.pending_seconds(), 1),
             "error": live.error,
         }
+
+    def check_meetings(self) -> MeetingEvent | None:
+        """Look for a call using the microphone; offer to record it, or record it (auto)."""
+
+        mode = self.config.behavior.meeting_detection
+        if mode not in {"notify", "auto"}:
+            return None
+        event = self.meeting_watcher.poll()
+        if event is None:
+            return None
+        app = event.signal.app
+        LOG.info("Meeting %s: %s", event.kind, app)
+        if event.kind == "started" and self.active is None:
+            if mode == "auto":
+                response = self.handle({"command": "record_meeting", "source": "detector"})
+                if not response.get("ok"):
+                    LOG.warning("Could not record the %s meeting: %s", app, response.get("error"))
+                return event
+            notify(f"{app} call", "Record it with Talkies? Use the pill or the menu bar.")
+            publish(
+                {
+                    "kind": "info",
+                    "message": f"{app} call",
+                    "detail": "Record this meeting?",
+                    "action": "record_meeting",
+                    "auto_hide_ms": 20000,
+                }
+            )
+        elif event.kind == "ended" and self.active is not None and self.active.mode == "meeting":
+            if mode == "auto" and self._detected_recording:
+                self.handle({"command": "stop", "source": "detector"})
+            else:
+                notify(f"{app} call ended", "Stop the meeting recording to save it.")
+        return event
 
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
@@ -792,6 +839,10 @@ class TalkiesService:
                     str(request.get("mode", "dictation")),
                     hands_free=bool(request.get("hands_free")),
                 )
+            if command == "record_meeting":
+                response = self.start("meeting")
+                self._detected_recording = request.get("source") == "detector"
+                return response
             if command == "stop":
                 return self.stop()
             if command == "cancel":
@@ -899,6 +950,15 @@ class Daemon:
             LOG.exception("Could not finish the active recording during shutdown")
         self.service.active = None
 
+    def _watch_meetings(self) -> None:
+        while self.running:
+            try:
+                self.service.check_meetings()
+            except Exception:
+                LOG.exception("Meeting detection failed; it stops until Talkies restarts")
+                return
+            time.sleep(MEETING_POLL_SECONDS)
+
     def _stop_companions(self) -> None:
         if self.hotkeys:
             self.hotkeys.stop()
@@ -976,6 +1036,10 @@ class Daemon:
         self.server.listen(64)
         self.server.settimeout(1)
         start_overlay(lambda action: self.service.handle({"command": action}))
+        if self.service.config.behavior.meeting_detection in {"notify", "auto"}:
+            threading.Thread(
+                target=self._watch_meetings, name="talkies-meetings", daemon=True
+            ).start()
         self.hotkeys = self._create_hotkey_listener()
         if self.hotkeys:
             self.service.hotkeys = self.hotkeys
