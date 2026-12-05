@@ -103,6 +103,10 @@ const S = {
   live: null,
   meetings: null,
   askWith: "claude",
+  notesModel: undefined, // the local model that writes up meetings: null when none is running
+  templates: [],
+  template: "general",
+  writing: [],
   mtgShape: "",
 };
 
@@ -156,11 +160,11 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "insights") {
       await loadInsights(S.insightDays);
     } else if (page === "history") {
-      if (!S.hist.loaded || fresh) await loadHistory({ reset: true });
+      await Promise.all([loadNotesModel(), !S.hist.loaded || fresh ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
-      await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
+      await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
     }
@@ -181,6 +185,11 @@ async function loadHealth() {
     S.offline = true;
   }
   renderStatus();
+  const writing = S.service?.writing_up || [];
+  const finished = S.writing.filter((id) => !writing.includes(id));
+  const started = writing.some((id) => !S.writing.includes(id));
+  S.writing = writing;
+  if (finished.length || started) refreshWritten(finished);
   const sig = JSON.stringify([S.offline, S.service?.state, S.service?.busy, S.service?.permissions]);
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
@@ -271,6 +280,32 @@ async function loadLive() {
 async function loadMeetings() {
   const response = await getJson("/api/history?mode=meeting&limit=30");
   S.meetings = response.items || [];
+}
+
+async function loadNotesModel({ fresh = false } = {}) {
+  if (S.notesModel !== undefined && !fresh) return;
+  try {
+    const response = await getJson("/api/notes-model");
+    S.notesModel = response.model || null;
+    S.templates = response.templates || [];
+  } catch {
+    S.notesModel = null;
+  }
+}
+
+async function refreshWritten(ids) {
+  for (const id of ids) {
+    try {
+      const { item } = await getJson(`/api/transcripts/${id}`);
+      for (const list of [S.hist.items, S.meetings || [], S.notes || []]) {
+        const at = list.findIndex((candidate) => candidate.id === id);
+        if (at >= 0) list[at] = item;
+      }
+    } catch {
+      /* it was deleted meanwhile */
+    }
+  }
+  if (S.page === "history" || S.page === "meetings") updatePage();
 }
 
 async function loadNotes() {
@@ -649,7 +684,12 @@ function detailCard(item) {
   const seconds = item.duration_seconds;
   const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
-  return `<div class="det">${head}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}
+  const long = item.mode === "meeting" || item.mode === "note";
+  const summary = long && item.metadata?.summary
+    ? `<div class="summary"><div class="grp-l">Notes<span class="cap"> · ${esc(item.metadata.summary_model || "written up")}</span></div>${markdown(item.metadata.summary)}</div>`
+    : "";
+  return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}
+    ${long ? writeUpRow(item.id) : ""}
     ${player(item)}
     <div class="meta"><span><b>${fmt(item.words)}</b>${plural(item.words, "Word")}</span><span><b>${pace && pace < 400 ? `${pace} wpm` : "–"}</b>Pace</span><span><b>${seconds ? fmtDur(seconds) : "–"}</b>Length</span><span><b title="${esc(model)}">${esc(model)}</b>Model</span></div>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${statusButton(item)}</div></div>`;
@@ -669,6 +709,68 @@ function player(item) {
     .join("");
   const playing = S.playing === item.id;
   return `<div class="wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span data-time>${item.duration_seconds ? fmtDur(item.duration_seconds) : ""}</span></div>`;
+}
+
+/* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
+
+function writeUpRow(id, { live = false } = {}) {
+  const templates = S.templates.length ? S.templates : [{ id: "general", label: "General" }];
+  const select = `<select class="field sel" data-input="wu-template" aria-label="Kind of meeting">${templates
+    .map((t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`)
+    .join("")}</select>`;
+  const writing = id != null && S.writing.includes(id);
+  const at = id != null ? ` data-id="${id}"` : "";
+  const local = S.notesModel && !live
+    ? `<button type="button" class="btn sm pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(`${S.notesModel.model} via ${S.notesModel.server}`)}">${writing ? "Writing up…" : mac() ? "This Mac" : "This Computer"}</button>`
+    : "";
+  const handoff = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
+    .map(([key, label]) => `<button type="button" class="btn sm" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
+    .join("");
+  const hint = S.notesModel
+    ? ""
+    : live ? "" : `<p class="cap" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
+  return `<div class="writeup"><span class="cap">Write up</span>${select}<span class="cap">notes with</span>${local}${handoff}</div>${hint}`;
+}
+
+/* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first. */
+function markdown(text) {
+  const inline = (line) => esc(line).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const out = [];
+  let list = false;
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trimEnd();
+    const item = line.match(/^\s*[-*] (?:\[( |x|X)\] )?(.*)$/);
+    if (item) {
+      if (!list) out.push("<ul>");
+      list = true;
+      const box = item[1] === undefined ? "" : `<span class="box${item[1] === " " ? "" : " on"}"></span>`;
+      out.push(`<li${box ? ' class="todo"' : ""}>${box}${inline(item[2])}</li>`);
+      continue;
+    }
+    if (list) out.push("</ul>");
+    list = false;
+    const heading = line.match(/^#{1,6} (.*)$/);
+    if (heading) out.push(`<h4>${inline(heading[1])}</h4>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+
+async function writeUp(target) {
+  const body = { template: S.template };
+  if (target.dataset.id) body.transcript_id = Number(target.dataset.id);
+  if (target.dataset.with !== "local") body.assistant = target.dataset.with;
+  try {
+    const response = await sendJson("/api/meeting/write-up", "POST", body);
+    if (response.writing) {
+      S.writing = [...new Set([...S.writing, response.transcript_id])];
+      showToast(`Writing up notes with ${response.model.model}. They appear here when ready.`);
+      updatePage();
+    }
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 /* Voice notes */
@@ -718,6 +820,7 @@ function askPanel(title) {
     .join("");
   return `<div class="panel"><h2>${title}<span class="seg" data-region="ask-with">${seg}</span></h2>
     <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}">${label}</button>`).join("")}</div>
+    ${writeUpRow(S.live?.active ? null : S.meetings?.[0]?.id ?? null, { live: Boolean(S.live?.active) })}
     <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy">${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "for any assistant"}</span></div>
     <p class="cap" style="margin:10px 0 0">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
 }
@@ -1009,6 +1112,9 @@ async function onClick(event) {
       updatePage();
       await load("insights");
       break;
+    case "write-up":
+      await writeUp(target);
+      break;
     case "mtg-start":
       await meetingCommand("start", {});
       break;
@@ -1107,6 +1213,13 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (event.target.dataset.input === "wu-template") {
+    S.template = event.target.value;
+    nodes.page.querySelectorAll('[data-input="wu-template"]').forEach((select) => {
+      select.value = S.template;
+    });
+    return;
+  }
   if (event.target.dataset.input === "preset" && event.target.value) {
     const input = nodes.page.querySelector('[data-input="binding"]');
     if (input) input.value = event.target.value;

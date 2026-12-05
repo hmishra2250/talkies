@@ -480,3 +480,17 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 .notes { height: 170px; padding: 10px 12px; resize: vertical; line-height: 1.45; font: inherit; }
 .mtg-side .panel h2 { flex-wrap: wrap; align-items: center; }
 .mtg-side .panel h2 .seg button { padding: 3px 10px; font-size: 12.5px; }
+
+/* Write-ups */
+.writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
+.det > .grp-l { margin: 12px 0 2px; padding: 0; }
+.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 13px; }
+.summary { margin: 10px 0 14px; padding: 12px 14px; border-radius: var(--r-card); background: var(--ws); }
+.summary .grp-l { margin: 0 0 6px; }
+.summary h4 { margin: 10px 0 4px; font-size: 14px; }
+.summary p { margin: 4px 0; line-height: 1.5; }
+.summary ul { margin: 4px 0; padding-left: 20px; }
+.summary li { margin: 2px 0; line-height: 1.45; }
+.summary li.todo { list-style: none; margin-left: -20px; display: flex; gap: 8px; align-items: baseline; }
+.summary .box { flex: none; width: 12px; height: 12px; border: 1.5px solid var(--wd); border-radius: 3px; transform: translateY(1px); }
+.summary .box.on { background: var(--wa); border-color: var(--wa); }

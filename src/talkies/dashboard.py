@@ -24,6 +24,7 @@ MEETING_COMMANDS = {
     "/api/meeting/notes": "meeting_notes",
     "/api/meeting/copy": "copy_context",
     "/api/meeting/ask": "ask",
+    "/api/meeting/write-up": "write_up",
 }
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
@@ -397,7 +398,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json()
                 request = {"command": MEETING_COMMANDS[parsed.path]}
-                for key in ("text", "assistant", "preset", "minutes"):
+                for key in ("text", "assistant", "preset", "minutes", "template", "transcript_id"):
                     if payload.get(key) is not None:
                         request[key] = payload[key]
                 self._send_json(self.server.context.command(request))
@@ -457,6 +458,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
+        if path == "/api/notes-model":
+            self._send_json(self.server.context.command({"command": "notes_model"}))
+            return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
             return

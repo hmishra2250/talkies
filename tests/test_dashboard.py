@@ -415,6 +415,7 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
     handle = start_dashboard(service, port=0)
     try:
         assert _read_json(f"{handle.url}api/live")["command"] == "live_transcript"
+        assert _read_json(f"{handle.url}api/notes-model")["command"] == "notes_model"
         for path, payload, expected in (
             ("start", {}, {"command": "record_meeting"}),
             (
@@ -429,6 +430,11 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
             ),
             ("copy", {"minutes": 5}, {"command": "copy_context", "minutes": 5}),
             ("stop", {}, {"command": "stop"}),
+            (
+                "write-up",
+                {"template": "standup", "transcript_id": 3},
+                {"command": "write_up", "template": "standup", "transcript_id": 3},
+            ),
         ):
             assert _send_json(f"{handle.url}api/meeting/{path}", "POST", payload)["ok"] is True
             assert service.requests[-1] == expected
