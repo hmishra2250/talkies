@@ -339,3 +339,19 @@ def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> 
     daemon._finish_active_recording()
     assert stopped == [True]
     assert service.active is None
+
+
+class _HungUpConnection:
+    def recv(self, _size: int) -> bytes:
+        return b'{"command": "status"}\n'
+
+    def sendall(self, _data: bytes) -> None:
+        raise BrokenPipeError(32, "Broken pipe")
+
+
+def test_daemon_survives_a_client_that_hangs_up_before_the_reply() -> None:
+    from talkies.daemon import Daemon
+
+    daemon = Daemon.__new__(Daemon)
+    daemon.service = SimpleNamespace(handle=lambda request: {"ok": True, "state": "idle"})
+    assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}

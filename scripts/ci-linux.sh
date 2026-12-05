@@ -11,7 +11,9 @@ pythons="${PYTHONS:-3.11 3.12}"
 
 for python in $pythons; do
   printf '== Linux, Python %s ==\n' "$python"
+  # Like setup-uv in CI, force the matrix Python over .python-version.
   git archive "$tree" | docker run --rm -i \
+    -e "UV_PYTHON=${python}" -e UV_PYTHON_DOWNLOADS=never \
     "ghcr.io/astral-sh/uv:python${python}-bookworm-slim" \
     sh -euc 'mkdir /src && cd /src && tar -x \
       && uv sync --locked --group dev --quiet \

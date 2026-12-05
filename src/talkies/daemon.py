@@ -603,6 +603,30 @@ class Daemon:
             return XInputHotkeyListener(callback, hold_key=behavior.hold_key)
         return None
 
+    def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
+        """Answer one request. A client that hangs up early must not take the daemon down."""
+        try:
+            payload = b""
+            while not payload.endswith(b"\n") and len(payload) < 1_048_576:
+                chunk = connection.recv(65536)
+                if not chunk:
+                    break
+                payload += chunk
+        except OSError as exc:
+            LOG.warning("Client disconnected before sending a request: %s", exc)
+            return {}
+        try:
+            request = json.loads(payload.decode("utf-8"))
+            response = self.service.handle(request)
+        except Exception as exc:
+            response = {"ok": False, "error": f"Invalid request: {exc}"}
+        try:
+            connection.sendall((json.dumps(response) + "\n").encode("utf-8"))
+        except OSError as exc:
+            # The command still ran; only the reply was lost (e.g. a client timed out).
+            LOG.warning("Client disconnected before the reply: %s", exc)
+        return response
+
     def serve(self) -> None:
         path = socket_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -647,18 +671,7 @@ class Daemon:
                         break
                     raise
                 with connection:
-                    payload = b""
-                    while not payload.endswith(b"\n") and len(payload) < 1_048_576:
-                        chunk = connection.recv(65536)
-                        if not chunk:
-                            break
-                        payload += chunk
-                    try:
-                        request = json.loads(payload.decode("utf-8"))
-                        response = self.service.handle(request)
-                    except Exception as exc:
-                        response = {"ok": False, "error": f"Invalid request: {exc}"}
-                    connection.sendall((json.dumps(response) + "\n").encode("utf-8"))
+                    response = self._serve_connection(connection)
                     if response.get("shutdown"):
                         self.running = False
         finally:
