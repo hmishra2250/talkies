@@ -2,17 +2,18 @@
 
 [![CI](https://github.com/hmishra2250/talkies/actions/workflows/ci.yml/badge.svg)](https://github.com/hmishra2250/talkies/actions/workflows/ci.yml)
 
-Talkies is a dictation tool for Linux. Hold a key, speak, and let go: Talkies transcribes what you
-said on your own computer with Whisper (through
+Talkies is a dictation tool for Linux and macOS. Hold a key, speak, and let go: Talkies transcribes
+what you said on your own computer with Whisper (through
 [`faster-whisper`](https://github.com/SYSTRAN/faster-whisper)) and pastes the text where your cursor
 is. It can also record voice notes and meetings (your microphone plus whatever your speakers play)
 and save them as Markdown files. Audio and transcripts stay in your home directory, and after the
-speech model is downloaded once, nothing is sent over the network. A small dashboard on localhost
-lets you search your history, replay audio, correct transcripts, and measure how accurately
-different models hear your voice. Talkies runs on Ubuntu and Debian in an X11 session. It uses an
-NVIDIA GPU when one is available and the CPU otherwise.
+speech model is downloaded once, nothing is sent over the network. A small dashboard lets you search
+your history, replay audio, correct transcripts, and measure how accurately different models hear
+your voice. On Linux it runs on Ubuntu and Debian in an X11 session and opens in your browser; on
+macOS, Talkies is a menu bar app with its own window (see [macOS](#macos)). It uses an NVIDIA GPU
+when one is available and the CPU otherwise.
 
-## Requirements
+## Requirements (Linux)
 
 - **An X11 session.** Talkies listens for the hold key with `xinput` and pastes with `xdotool`,
   which only work under X11. Ubuntu's default GNOME session is Wayland on most machines; choose
@@ -40,7 +41,7 @@ press and can capture a Copilot key even when it sends a key combination.
 The installed GNOME shortcut, **Ctrl+Super+Space**, remains as a fallback toggle: press once to
 start, speak, then press again to stop and paste.
 
-## Install
+## Install (Linux)
 
 On Ubuntu or Debian, clone the repository and run the installer:
 
@@ -64,6 +65,87 @@ The installer:
 6. Registers the GNOME fallback shortcut, then runs `talkies doctor`.
 
 System packages may require your `sudo` password. The Talkies daemon runs as your normal user.
+
+## macOS
+
+On a Mac, Talkies is a menu bar app, **Talkies.app**. The same Python core runs underneath; the app
+adds a menu bar icon and a window that shows the dashboard, so nothing opens in a browser.
+
+### Requirements
+
+- **macOS 13 (Ventura) or newer**, Apple silicon or Intel.
+- **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's small
+  launcher with `clang`.
+- **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
+- **About 1 GB of free memory** for the default `small.en` model.
+
+### Install
+
+```bash
+git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/install-macos.sh
+```
+
+The installer installs Talkies as an isolated `uv tool`, downloads the `small.en` model, builds
+`~/Applications/Talkies.app`, adds a login item that opens it when you log in, and opens it. A
+microphone icon appears in the menu bar, and the Talkies window opens. Run
+`talkies build-app` to rebuild only the app (it prints the path), and `talkies install` to rebuild
+it and re-register the login item.
+
+### Permissions
+
+macOS asks for three permissions, each naming **Talkies**:
+
+| Permission | Why | When it is asked |
+| --- | --- | --- |
+| **Input Monitoring** | hearing the hold key anywhere | when Talkies starts |
+| **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
+| **Microphone** | recording | on your first recording |
+
+The menu bar menu lists each permission with a check mark; choose a missing one to open the right
+pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility, run
+`talkies restart` (or quit and reopen Talkies). `talkies doctor` reports what the running app has.
+
+### Keys
+
+The defaults match Wispr Flow:
+
+| Keys | Action |
+| --- | --- |
+| Hold **fn** | Push to talk: speak, release to paste |
+| **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
+| **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
+| **Control+Command+V** | Paste the last transcript again |
+| **Control+Command+C** | Copy the last transcript |
+
+A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation set under
+System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
+another key, choose **Right Option** or **Right Command** (with double-tap for hands-free) under
+**Settings → Hotkey** in the Talkies window.
+
+### The menu bar
+
+The icon shows a microphone while idle, a filled red microphone while recording, and a waveform
+while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **Record Voice Note**,
+**Record Meeting**, **Cancel Recording**, **Open Talkies…** (the dashboard window: history,
+corrections, dictionary, hotkey settings), the permission status, **Open at Login**, and **Quit
+Talkies**, which also stops the background service. `talkies dashboard` opens the same window from a
+terminal.
+
+### Meetings on macOS
+
+macOS has no built-in way to record what your speakers play. Install a loopback driver such as
+[BlackHole](https://existential.audio/blackhole/) (`brew install blackhole-2ch`), create a
+Multi-Output Device in Audio MIDI Setup that sends sound to both your speakers and BlackHole, and
+select it as the output. Meeting mode then records your microphone plus BlackHole (or Loopback Audio
+or Soundflower, if one of those is installed). Without a loopback device, meetings record only the
+microphone.
+
+### Files and logs
+
+Settings, history and recordings use the same paths as on Linux (`~/.config/talkies/`,
+`~/.local/state/talkies/`, `~/.local/share/talkies/`). Logs are in `~/Library/Logs/talkies/`
+(`app.log` and `daemon.log`). To uninstall, quit Talkies, then delete `~/Applications/Talkies.app`
+and `~/Library/LaunchAgents/dev.talkies.login.plist`, and run `uv tool uninstall talkies-local`.
 
 ## Use
 
@@ -120,14 +202,14 @@ Change the hold key in dashboard Settings; it applies immediately and is saved t
 `~/.config/talkies/config.toml`. For other settings, edit that file and restart the service:
 
 ```bash
-systemctl --user restart talkies.service
+talkies restart    # systemctl --user restart talkies.service on Linux; the app's service on macOS
 ```
 
 Useful defaults:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `behavior.hold_key` | `"Control_R"` | X11 key name, captured keycode, or key combination for press-and-hold dictation |
+| `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation |
 | `behavior.hold_hotkey` | `true` | Enables the `xinput` hold listener when `DISPLAY` is set |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
@@ -170,9 +252,10 @@ Talkies is built for a computer that only you log in to. Three things to know:
 
 ## Limitations
 
-- Talkies is currently verified for Linux/X11. Wayland, macOS, and mobile are roadmap targets, not
+- Talkies is verified on Linux/X11 and macOS 13+. Wayland and mobile are roadmap targets, not
   supported platforms.
-- The hold key listener uses `xinput test-xi2 --root` and `xmodmap`, so it needs an X11 session.
+- On Linux, the hold key listener uses `xinput test-xi2 --root` and `xmodmap`, so it needs an X11
+  session.
 - GNOME custom shortcuts do not expose key-up events; use **Ctrl+Super+Space** as a toggle
   fallback rather than a hold shortcut.
 - Dictation is transcribed after recording stops. True partial streaming is not implemented.

@@ -22,6 +22,60 @@ Model loading uses faster-whisper in offline mode after download. After
 `transcription.model_idle_timeout_seconds` seconds of idle time, the daemon replaces its own process
 to release model, CUDA, and VAD memory that ordinary Python cleanup may not return to the OS.
 
+## Platform Adapters
+
+One Python core (`daemon.py`, `audio.py`, `transcriber.py`, `store.py`, `dashboard.py`, the web UI)
+runs on both platforms. Only the edges differ, selected with `platform.IS_MACOS`:
+
+| Concern | Linux | macOS |
+| --- | --- | --- |
+| Hold key | `XInputHotkeyListener` (`xinput test-xi2`) | `MacHotkeyListener`: Quartz event tap (`macos.py`) |
+| Capture | ffmpeg + PulseAudio/PipeWire, sink monitor for meetings | ffmpeg + AVFoundation, BlackHole-style loopback for meetings |
+| Paste | `xclip` + `xdotool` | `pbcopy` + a posted Command+V CGEvent |
+| Overlay | Tk window in a child process | non-activating `NSPanel` in a spawned process (`macos_overlay.py`) |
+| Service | systemd user unit `talkies.service` | Talkies.app supervises the daemon (below) |
+| Dashboard | browser tab on `http://127.0.0.1:8765/` | the same page in the app's `WKWebView` window |
+
+## macOS App Shell
+
+```text
+login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
+  -> Talkies.app/Contents/MacOS/Talkies     tiny C launcher, the responsible process
+       posix_spawn -> python -m talkies app  menu bar (NSStatusItem) + WKWebView window
+            Popen -> python -m talkies daemon  socket, hotkey tap, dashboard, overlay
+```
+
+- **Why a launcher.** macOS attributes Microphone, Accessibility and Input Monitoring to the
+  *responsible* process: the app LaunchServices launched, inherited by everything it spawns. The
+  bundle's main executable is a compiled launcher (`macos_bundle.py` generates the C source, builds it
+  with `clang` and ad-hoc signs the bundle as `dev.talkies.app`) that `posix_spawn`s the Python app as
+  a child instead of exec'ing it. Prompts and the Privacy & Security lists therefore say "Talkies",
+  not the Python binary. The interpreter path (the uv tool venv's `bin/python`, so its site-packages
+  load) is compiled in. The launcher forwards SIGTERM/SIGINT/SIGHUP, exits with the child's status,
+  and signals its process group when the child exits so a crashed app cannot leave a daemon behind.
+- **Supervision.** `macos_app.DaemonSupervisor` starts the daemon as a child, restarts it with
+  exponential backoff (reset after 30 s of healthy uptime), and stops it on Quit. A daemon that
+  already answers on the socket (the pre-app LaunchAgent, or `talkies daemon` in a terminal) is
+  adopted, never duplicated; one left by a crashed app instance (recorded in `app-daemon.pid`) is
+  stopped first. The daemon's own idle `execv` recycle keeps its pid, so the supervisor sees no exit.
+- **Status.** A background thread polls `status` every 0.5 s with a 1.5 s timeout; a timeout means
+  "busy" (the single-threaded socket loop is transcribing), a refused connection means "gone". Menu
+  actions (start/stop/cancel) are sent on worker threads, so a seconds-long transcription never
+  blocks the main thread. An `NSTimer` on the main thread redraws the SF Symbol icon (`mic`,
+  `mic.fill`, `waveform`, `mic.slash`).
+- **Window.** "Open Talkies…" switches the activation policy to Regular (Dock, Command-Tab), shows an
+  `NSWindow` whose `WKWebView` loads the daemon's dashboard URL, and returns to Accessory on close.
+  Navigation off localhost opens in the default browser. A main menu provides Edit (Command-C/V/A)
+  and Window (Command-W) shortcuts inside the web view.
+- **Single instance and IPC.** The app holds an `flock` on `<runtime>/app.lock`. `talkies dashboard`
+  posts the `dev.talkies.app.showWindow` distributed notification when the app is running, and
+  otherwise runs `open -a Talkies.app --args --show-window`. `talkies restart` asks the daemon to shut
+  down and lets the app start a fresh one.
+- **Install.** `install.install_app()` builds `~/Applications/Talkies.app` (skipped when the bundle's
+  fingerprint is unchanged, because ad-hoc signed apps keep their permissions only while their code
+  signature stays the same), writes the `dev.talkies.login` LaunchAgent, boots out and removes the
+  older `dev.talkies.daemon` agent, and opens the app.
+
 ## Current Linux Features
 
 - **Hold dictation:** `XInputHotkeyListener` watches X11 key press/release events through
@@ -63,8 +117,8 @@ to release model, CUDA, and VAD memory that ordinary Python cleanup may not retu
 
 ## Verified Limits
 
-- The implementation is verified on Linux/X11. Wayland, macOS, iOS, and Android are not supported
-  yet.
+- The implementation is verified on Linux/X11 and macOS 13+. Wayland, iOS, and Android are not
+  supported yet.
 - The hold-key listener depends on `xinput` and `xmodmap`; it does not run in a pure Wayland session.
 - GNOME custom shortcuts are toggle-only because they do not expose key-release events.
 - Transcription still runs after stop/cancel. The code does not perform true partial streaming while
@@ -81,6 +135,7 @@ to release model, CUDA, and VAD memory that ordinary Python cleanup may not retu
 3. Improve recognition with measured evidence: corrected-audio benchmarks first, then vocabulary
    biasing, then model changes or fine-tuning only when the benchmark supports the change.
 4. Add Wayland support with the correct permission model for capture and injection.
-5. Add macOS support with native hotkey, capture, paste, packaging, and model-cache adapters.
+5. macOS: done for the hotkey, capture, paste, overlay and app shell; next are a Developer ID
+   signature (so permissions survive rebuilds) and notarized distribution.
 6. Explore mobile support as a separate native shell around the same privacy model, benchmark
    format, and correction loop.

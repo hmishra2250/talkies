@@ -14,10 +14,13 @@ dependencies = [
   "faster-whisper>=1.1.1,<2",
   # PyAV 19 removed the metadata_errors argument faster-whisper passes to av.open().
   "av<19",
-  # macOS adapters: global hold key (event tap), paste (CGEvent), and the overlay (AppKit).
+  # macOS adapters: global hold key (event tap), paste (CGEvent), the overlay and menu bar app
+  # (AppKit).
   "pyobjc-framework-Quartz>=10.3; sys_platform == 'darwin'",
   "pyobjc-framework-Cocoa>=10.3; sys_platform == 'darwin'",
   "pyobjc-framework-ApplicationServices>=10.3; sys_platform == 'darwin'",
+  # Talkies.app: the dashboard window is a WKWebView inside the menu bar app.
+  "pyobjc-framework-WebKit>=10.3; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

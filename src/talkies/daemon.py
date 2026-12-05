@@ -151,6 +151,8 @@ class TalkiesService:
         return {
             "ok": True,
             "state": "recording" if active else "idle",
+            # A stop or retry holds the operation lock while it transcribes.
+            "busy": self._operation_lock.locked(),
             "mode": active.mode if active else None,
             "started_at": active.started_at.isoformat() if active else None,
             "model": self.config.transcription.model,
@@ -665,7 +667,18 @@ class Daemon:
             path.unlink(missing_ok=True)
 
 
+_PERMISSIONS_CACHE: tuple[float, dict[str, bool]] | None = None
+_PERMISSIONS_TTL_SECONDS = 5.0
+
+
 def _mac_permissions() -> dict[str, bool]:
+    """macOS permission state, cached briefly: the menu bar app polls status twice a second."""
+    global _PERMISSIONS_CACHE
+    now = time.monotonic()
+    if _PERMISSIONS_CACHE and now - _PERMISSIONS_CACHE[0] < _PERMISSIONS_TTL_SECONDS:
+        return dict(_PERMISSIONS_CACHE[1])
     from .macos import permissions
 
-    return permissions()
+    granted = permissions()
+    _PERMISSIONS_CACHE = (now, granted)
+    return dict(granted)

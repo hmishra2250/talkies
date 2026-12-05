@@ -609,3 +609,16 @@ def notify(summary: str, body: str = "") -> None:
         )
     except FileNotFoundError:
         LOG.info("%s: %s", summary, body)
+
+
+# Other dictation apps that also listen for Fn; running one alongside Talkies records twice.
+FN_DICTATION_APPS = ("Wispr Flow", "superwhisper", "OpenWhispr")
+
+
+def running_fn_dictation_apps(run=subprocess.run) -> list[str]:
+    running = []
+    for name in FN_DICTATION_APPS:
+        result = run(["pgrep", "-x", name], capture_output=True, text=True, check=False)
+        if result.returncode == 0:
+            running.append(name)
+    return running

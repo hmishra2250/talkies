@@ -1,13 +1,19 @@
 from __future__ import annotations
 
 import ast
+import os
+import plistlib
 import shlex
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .config import ensure_user_dirs
+from .platform import IS_MACOS
 
+LAUNCH_AGENT_LABEL = "dev.talkies.daemon"
 KEYBINDING_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies/"
 
 
@@ -37,7 +43,138 @@ WantedBy=graphical-session.target
 """
 
 
+def launch_agent_path() -> Path:
+    return Path.home() / "Library/LaunchAgents" / f"{LAUNCH_AGENT_LABEL}.plist"
+
+
+def launchd_domain() -> str:
+    return f"gui/{os.getuid()}"
+
+
+def _launch_agent(log_path: Path) -> dict[str, object]:
+    # launchd starts agents with a bare PATH; ffmpeg usually lives in Homebrew's prefix.
+    ffmpeg = shutil.which("ffmpeg")
+    path_entries = [str(Path(ffmpeg).parent)] if ffmpeg else []
+    path_entries += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin"]
+    return {
+        "Label": LAUNCH_AGENT_LABEL,
+        "ProgramArguments": [sys.executable, "-m", "talkies", "daemon"],
+        "RunAtLoad": True,
+        # Restart after a crash, but not after a clean `launchctl bootout` or shutdown request.
+        "KeepAlive": {"SuccessfulExit": False},
+        "ThrottleInterval": 5,
+        "ProcessType": "Interactive",
+        "EnvironmentVariables": {
+            "PATH": ":".join(dict.fromkeys(path_entries)),
+            "LANG": "en_US.UTF-8",
+            "PYTHONUNBUFFERED": "1",
+        },
+        "StandardOutPath": str(log_path),
+        "StandardErrorPath": str(log_path),
+    }
+
+
+def install_launch_agent() -> Path:
+    ensure_user_dirs()
+    plist_path = launch_agent_path()
+    log_path = Path.home() / "Library/Logs/talkies/daemon.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    with plist_path.open("wb") as handle:
+        plistlib.dump(_launch_agent(log_path), handle)
+    domain = launchd_domain()
+    # bootout fails harmlessly when the agent is not loaded yet.
+    _run(["launchctl", "bootout", f"{domain}/{LAUNCH_AGENT_LABEL}"], check=False)
+    _run(["launchctl", "bootstrap", domain, str(plist_path)])
+    _run(["launchctl", "kickstart", "-k", f"{domain}/{LAUNCH_AGENT_LABEL}"], check=False)
+    return plist_path
+
+
+LOGIN_AGENT_LABEL = "dev.talkies.login"
+
+
+def login_agent_path() -> Path:
+    return Path.home() / "Library/LaunchAgents" / f"{LOGIN_AGENT_LABEL}.plist"
+
+
+def _login_agent(app_path: Path) -> dict[str, object]:
+    """Open Talkies.app at login.
+
+    launchd only asks LaunchServices to open the bundle (no KeepAlive: the app supervises its own
+    daemon), so the app, not launchd or Python, stays the process macOS attributes permissions to.
+    """
+
+    from .macos_bundle import BUNDLE_ID
+
+    return {
+        "Label": LOGIN_AGENT_LABEL,
+        "ProgramArguments": ["/usr/bin/open", "-g", "-a", str(app_path)],
+        "RunAtLoad": True,
+        "LimitLoadToSessionType": "Aqua",
+        # Lets System Settings → General → Login Items show "Talkies" instead of "open".
+        "AssociatedBundleIdentifiers": [BUNDLE_ID],
+    }
+
+
+def write_login_agent(app_path: Path, plist_path: Path | None = None) -> Path:
+    """Open the app at the next login. launchd reads the file then; nothing is loaded now."""
+
+    plist_path = plist_path or login_agent_path()
+    plist_path.parent.mkdir(parents=True, exist_ok=True)
+    with plist_path.open("wb") as handle:
+        plistlib.dump(_login_agent(app_path), handle)
+    return plist_path
+
+
+def remove_login_agent(plist_path: Path | None = None) -> None:
+    (plist_path or login_agent_path()).unlink(missing_ok=True)
+
+
+def login_agent_enabled(plist_path: Path | None = None) -> bool:
+    return (plist_path or login_agent_path()).exists()
+
+
+def retire_daemon_launch_agent(run=_run, plist_path: Path | None = None) -> bool:
+    """Stop and remove the pre-app `dev.talkies.daemon` agent. True when there was one."""
+
+    plist_path = plist_path or launch_agent_path()
+    if not plist_path.exists():
+        return False
+    run(["launchctl", "bootout", f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}"], check=False)
+    plist_path.unlink(missing_ok=True)
+    return True
+
+
+def install_app(
+    app_path: Path | None = None,
+    *,
+    run=_run,
+    launch: bool = True,
+    agents_dir: Path | None = None,
+) -> Path:
+    """Build Talkies.app, open it at login instead of the bare daemon, and start it."""
+
+    from .daemon import socket_path
+    from .macos_bundle import build_app, default_app_path
+
+    ensure_user_dirs()
+    app = build_app(app_path or default_app_path())
+    login_plist = agents_dir / f"{LOGIN_AGENT_LABEL}.plist" if agents_dir else None
+    daemon_plist = agents_dir / f"{LAUNCH_AGENT_LABEL}.plist" if agents_dir else None
+    write_login_agent(app, login_plist)
+    if retire_daemon_launch_agent(run, daemon_plist):
+        # Let the old daemon release its socket, so the app starts its own instead of adopting it.
+        deadline = time.monotonic() + 5
+        while socket_path().exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+    if launch:
+        run(["/usr/bin/open", "-a", str(app), "--args", "--show-window"], check=False)
+    return app
+
+
 def install_service() -> Path:
+    if IS_MACOS:
+        return install_app()
     ensure_user_dirs()
     service_path = Path.home() / ".config/systemd/user/talkies.service"
     service_path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,8 +206,12 @@ def install_hotkey(binding: str, command: str) -> None:
     _run(["gsettings", "set", target, "binding", binding])
 
 
-def install(binding: str) -> tuple[Path, str]:
+def install(binding: str) -> tuple[Path, str | None]:
     service_path = install_service()
+    if IS_MACOS:
+        # There is no GNOME-style custom shortcut to register; the hold key is the trigger.
+        # service_path is Talkies.app.
+        return service_path, None
     command_path = Path(sys.executable).parent / "talkies"
     if not command_path.exists():
         command = f"{shlex.quote(sys.executable)} -m talkies toggle"

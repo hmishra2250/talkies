@@ -1,0 +1,412 @@
+"""Talkies.app: the menu bar app's pure logic, the bundle builder, and the CLI hooks.
+
+Nothing here imports AppKit or WebKit, so it runs on Linux CI; the few tests that compile and
+sign a real bundle only run on macOS.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from talkies import cli, macos_app, macos_bundle
+
+pytestmark = pytest.mark.macos
+
+ON_MAC = sys.platform == "darwin" and shutil.which("clang") is not None
+
+
+# --- bundle -------------------------------------------------------------------------------------
+
+
+def test_info_plist_describes_a_menu_bar_app() -> None:
+    plist = macos_bundle.info_plist(version="1.2.3", python="/venv/bin/python")
+    assert plist["CFBundleIdentifier"] == "dev.talkies.app"
+    assert plist["CFBundleName"] == "Talkies"
+    assert plist["CFBundleExecutable"] == "Talkies"
+    assert plist["CFBundlePackageType"] == "APPL"
+    assert plist["LSUIElement"] is True
+    assert plist["LSMinimumSystemVersion"] == "13.0"
+    assert "microphone" in str(plist["NSMicrophoneUsageDescription"]).lower()
+    assert plist["CFBundleShortVersionString"] == "1.2.3"
+    assert plist["TalkiesPython"] == "/venv/bin/python"
+    assert "LSEnvironment" not in plist
+
+
+def test_info_plist_carries_test_environment() -> None:
+    plist = macos_bundle.info_plist(environment={"XDG_STATE_HOME": "/tmp/x"}, icon=False)
+    assert plist["LSEnvironment"] == {"XDG_STATE_HOME": "/tmp/x"}
+    assert "CFBundleIconFile" not in plist
+
+
+def test_launcher_spawns_python_as_a_child() -> None:
+    source = macos_bundle.launcher_source("/Users/me/.local/share/uv/tools/talkies/bin/python")
+    assert 'PYTHON = "/Users/me/.local/share/uv/tools/talkies/bin/python";' in source
+    assert "posix_spawn(&pid, PYTHON" in source
+    assert "execv" not in source and "execl" not in source
+    assert '"talkies"' in source and '"app"' in source
+    assert "kill(child, sig)" in source  # forwards SIGTERM/SIGINT
+    assert "WEXITSTATUS" in source
+    assert "TALKIES_APP_BUNDLE" in source
+
+
+def test_launcher_string_escaping_is_byte_exact() -> None:
+    assert macos_bundle._c_string('a"b\\c') == '"a\\042b\\134c"'
+    assert macos_bundle._c_string("é") == '"\\303\\251"'
+    assert macos_bundle._c_string("??=") == '"\\077\\077="'  # no trigraphs
+
+
+def test_fingerprint_tracks_launcher_and_plist() -> None:
+    plist = macos_bundle.info_plist(python="/a")
+    source = macos_bundle.launcher_source("/a")
+    same = macos_bundle.fingerprint(macos_bundle.info_plist(python="/a"), source)
+    assert macos_bundle.fingerprint(plist, source) == same
+    assert macos_bundle.fingerprint(plist, macos_bundle.launcher_source("/b")) != same
+    assert macos_bundle.fingerprint(macos_bundle.info_plist(python="/b"), source) != same
+
+
+def test_iconset_has_every_size_iconutil_needs() -> None:
+    names = dict(macos_bundle.iconset_entries())
+    assert names["icon_16x16.png"] == 16
+    assert names["icon_512x512@2x.png"] == 1024
+    assert len(names) == 10
+
+
+def test_default_app_path_can_be_overridden(monkeypatch, tmp_path) -> None:
+    monkeypatch.delenv("TALKIES_APP_PATH", raising=False)
+    assert macos_bundle.default_app_path() == Path.home() / "Applications/Talkies.app"
+    monkeypatch.setenv("TALKIES_APP_PATH", str(tmp_path / "T.app"))
+    assert macos_bundle.default_app_path() == tmp_path / "T.app"
+
+
+@pytest.mark.skipif(not ON_MAC, reason="needs macOS with clang and codesign")
+def test_build_app_signs_and_skips_unchanged_rebuilds(tmp_path) -> None:
+    build = {"bundle_id": "dev.talkies.app.test", "register": False}
+    app = macos_bundle.build_app(tmp_path / "Talkies.app", python="/usr/bin/false", **build)
+    assert (app / "Contents/MacOS/Talkies").exists()
+    verify = subprocess.run(["codesign", "--verify", "--strict", str(app)], capture_output=True)
+    assert verify.returncode == 0, verify.stderr
+    details = subprocess.run(["codesign", "-dv", str(app)], capture_output=True, text=True)
+    assert "Identifier=dev.talkies.app.test" in details.stderr
+    binary = app / "Contents/MacOS/Talkies"
+    before = binary.stat().st_mtime_ns
+    macos_bundle.build_app(app, python="/usr/bin/false", **build)
+    assert binary.stat().st_mtime_ns == before
+    macos_bundle.build_app(app, python="/usr/bin/true", **build)
+    assert binary.stat().st_mtime_ns != before
+
+
+@pytest.mark.skipif(not ON_MAC, reason="needs macOS with clang")
+def test_launcher_runs_the_child_and_returns_its_status(tmp_path) -> None:
+    out = tmp_path / "out.txt"
+    fake_python = tmp_path / "python"
+    fake_python.write_text(
+        f'#!/bin/sh\necho "$@|$TALKIES_APP_BUNDLE" > "{out}"\nexit 3\n', encoding="utf-8"
+    )
+    fake_python.chmod(0o755)
+    executable = tmp_path / "X.app/Contents/MacOS/Talkies"
+    executable.parent.mkdir(parents=True)
+    macos_bundle._compile_launcher(macos_bundle.launcher_source(str(fake_python)), executable)
+    result = subprocess.run([str(executable), "-psn_0_1234", "--show-window"], check=False)
+    assert result.returncode == 3
+    args, bundle = out.read_text(encoding="utf-8").strip().split("|")
+    assert args == "-m talkies app --show-window"
+    assert Path(bundle).resolve() == (tmp_path / "X.app").resolve()
+
+
+# --- menu bar logic -----------------------------------------------------------------------------
+
+
+def test_key_labels_and_hint_follow_the_wispr_defaults() -> None:
+    assert macos_app.key_label("Fn") == "fn"
+    assert macos_app.key_label("Alt_R") == "Right Option"
+    assert macos_app.key_label("Super_R") == "Right Command"
+    assert macos_app.key_label("keycode:99") == "keycode:99"
+    assert macos_app.hold_hint("Fn") == "Hold fn to dictate · fn+Space for hands-free"
+    assert macos_app.hold_hint("Alt_R").startswith("Hold Right Option to dictate")
+
+
+def test_menu_state_for_each_daemon_state() -> None:
+    idle = macos_app.menu_state({"ok": True, "state": "idle"})
+    assert (idle.icon, idle.title, idle.available, idle.recording) == ("mic", "Idle", True, False)
+    recording = macos_app.menu_state({"ok": True, "state": "recording", "mode": "note"})
+    assert recording.icon == "mic.fill" and recording.recording and recording.mode == "note"
+    assert "voice note" in recording.title
+    stopping = macos_app.menu_state({"ok": True, "state": "idle"}, pending="stop")
+    assert stopping.icon == "waveform" and stopping.busy
+    slow = macos_app.menu_state({"ok": False, "timeout": True})
+    assert slow.busy and slow.available
+    starting = macos_app.menu_state({"ok": False, "unreachable": True}, starting=True)
+    assert starting.icon == "mic.slash" and starting.title == "Starting Talkies…"
+    assert not macos_app.menu_state(None).available
+
+
+def test_primary_and_mode_requests() -> None:
+    idle = macos_app.menu_state({"ok": True, "state": "idle"})
+    dictating = macos_app.menu_state({"ok": True, "state": "recording", "mode": "dictation"})
+    noting = macos_app.menu_state({"ok": True, "state": "recording", "mode": "note"})
+    assert macos_app.primary_request(idle) == {"command": "start", "mode": "dictation"}
+    assert macos_app.primary_request(dictating) == {"command": "stop"}
+    assert macos_app.mode_request(idle, "note") == {"command": "start", "mode": "note"}
+    assert macos_app.mode_request(noting, "note") == {"command": "stop"}
+
+
+def test_only_local_pages_stay_in_the_window() -> None:
+    assert macos_app.is_local_url("http://127.0.0.1:8765/")
+    assert macos_app.is_local_url("http://localhost:8765/api/history")
+    assert macos_app.is_local_url("about:blank")
+    assert not macos_app.is_local_url("https://github.com/hmishra2250/talkies")
+    assert not macos_app.is_local_url("http://127.0.0.1.evil.example/")
+    assert not macos_app.is_local_url("mailto:someone@example.com")
+
+
+def test_backoff_doubles_for_crash_loops_and_resets_after_healthy_runs() -> None:
+    assert macos_app.next_backoff(0, 2) == 1.0
+    assert macos_app.next_backoff(1, 2) == 2.0
+    assert macos_app.next_backoff(40, 2) == macos_app.MAX_BACKOFF_SECONDS
+    assert macos_app.next_backoff(40, 3600) == 1.0
+
+
+def test_daemon_environment_finds_homebrew_ffmpeg() -> None:
+    env = macos_app.daemon_environment({"PATH": "/usr/bin:/bin"})
+    path = env["PATH"].split(":")
+    assert path[:2] == ["/usr/bin", "/bin"]
+    assert "/opt/homebrew/bin" in path and "/usr/local/bin" in path
+    assert env["PYTHONUNBUFFERED"] == "1"
+    assert macos_app.daemon_command("/venv/bin/python") == [
+        "/venv/bin/python",
+        "-m",
+        "talkies",
+        "daemon",
+    ]
+
+
+class FakeProcess:
+    def __init__(self) -> None:
+        self.pid = 4242
+        self.code: int | None = None
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        return self.code
+
+    def terminate(self) -> None:
+        self.terminated = True
+        self.code = -15
+
+    def wait(self, timeout: float | None = None) -> int | None:
+        return self.code
+
+    def kill(self) -> None:
+        self.code = -9
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def make_supervisor(tmp_path: Path) -> tuple[macos_app.DaemonSupervisor, list, Clock]:
+    spawned: list[FakeProcess] = []
+
+    def popen(command, **kwargs):
+        assert command[-2:] == ["talkies", "daemon"]
+        assert "start_new_session" not in kwargs  # stays in the app's process group
+        process = FakeProcess()
+        spawned.append(process)
+        return process
+
+    clock = Clock()
+    supervisor = macos_app.DaemonSupervisor(
+        ["/venv/bin/python", "-m", "talkies", "daemon"],
+        log_path=tmp_path / "logs/daemon.log",
+        pid_path=tmp_path / "daemon.pid",
+        popen=popen,
+        clock=clock,
+    )
+    return supervisor, spawned, clock
+
+
+def test_supervisor_starts_restarts_with_backoff_and_stops(tmp_path) -> None:
+    supervisor, spawned, clock = make_supervisor(tmp_path)
+    assert supervisor.tick(daemon_reachable=False)
+    assert len(spawned) == 1 and supervisor.alive
+    assert (tmp_path / "daemon.pid").read_text().strip() == "4242"
+    assert not supervisor.tick(daemon_reachable=False)  # still starting: no second daemon
+    spawned[0].code = 1  # crashed right away
+    clock.now += 2
+    assert not supervisor.tick(daemon_reachable=False)  # waits out the backoff
+    clock.now += 1.1
+    assert supervisor.tick(daemon_reachable=False)
+    assert len(spawned) == 2 and supervisor.restarts == 1
+    supervisor.stop()
+    assert spawned[1].terminated
+    assert not (tmp_path / "daemon.pid").exists()
+    assert not supervisor.tick(daemon_reachable=False)  # quitting: never restarts
+
+
+def test_supervisor_leaves_a_running_daemon_alone(tmp_path) -> None:
+    supervisor, spawned, _clock = make_supervisor(tmp_path)
+    assert not supervisor.tick(daemon_reachable=True)
+    assert spawned == []
+    supervisor.stop()  # nothing of ours to stop
+
+
+def test_reap_orphan_ignores_pids_that_are_not_talkies(tmp_path, monkeypatch) -> None:
+    supervisor, _spawned, _clock = make_supervisor(tmp_path)
+    (tmp_path / "daemon.pid").write_text("1\n")
+    assert not supervisor.reap_orphan()
+    assert not (tmp_path / "daemon.pid").exists()
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(macos_app, "_is_talkies_daemon", lambda pid: True)
+    monkeypatch.setattr(macos_app, "_pid_alive", lambda pid: False)
+    monkeypatch.setattr(macos_app.os, "kill", lambda pid, sig: killed.append((pid, sig)))
+    (tmp_path / "daemon.pid").write_text("777\n")
+    assert supervisor.reap_orphan()
+    assert killed == [(777, macos_app.signal.SIGTERM)]
+
+
+def test_core_polls_status_and_only_a_refused_daemon_counts_as_gone(tmp_path) -> None:
+    replies = iter(
+        [
+            {"ok": False, "unreachable": True},
+            {"ok": False, "timeout": True},
+            {"ok": True, "state": "idle", "dashboard_url": "http://127.0.0.1:8765/"},
+        ]
+    )
+    calls: list[dict] = []
+
+    def request(payload, *, autostart=True, timeout=900):
+        calls.append({**payload, "autostart": autostart, "timeout": timeout})
+        return next(replies)
+
+    supervisor = SimpleNamespace(alive=False, ticks=[])
+    supervisor.tick = lambda daemon_reachable: supervisor.ticks.append(daemon_reachable)
+    core = macos_app.AppCore(supervisor, request=request)
+    core.poll_once()
+    core.poll_once()
+    assert core.state().title == "Working…"
+    core.poll_once()
+    assert supervisor.ticks == [False, True, True]
+    assert all(call["autostart"] is False for call in calls)
+    assert calls[0]["timeout"] == macos_app.STATUS_TIMEOUT_SECONDS
+    assert core.last_good_status["dashboard_url"] == "http://127.0.0.1:8765/"
+    assert core.state().title == "Idle"
+
+
+def test_core_dispatches_slow_requests_off_the_calling_thread() -> None:
+    seen: list[tuple[dict, str | None]] = []
+    core_ref: list[macos_app.AppCore] = []
+
+    def request(payload, *, autostart=True, timeout=900):
+        seen.append((payload, core_ref[0].pending))
+        return {"ok": payload["command"] != "stop", "error": "Talkies is busy"}
+
+    supervisor = SimpleNamespace(alive=True, tick=lambda daemon_reachable: None)
+    core = macos_app.AppCore(supervisor, request=request)
+    core_ref.append(core)
+    core.dispatch({"command": "stop"}).join(timeout=5)
+    assert seen[0] == ({"command": "stop"}, "stop")
+    assert core.pending is None
+    assert core.last_error == "Talkies is busy"
+
+
+def test_single_instance_lock(tmp_path) -> None:
+    lock_path = tmp_path / "run/app.lock"
+    assert not macos_app.app_running(lock_path)
+    held = macos_app.acquire_single_instance(lock_path)
+    assert held is not None
+    assert macos_app.app_running(lock_path)
+    assert macos_app.acquire_single_instance(lock_path) is None
+    held.close()
+    assert not macos_app.app_running(lock_path)
+
+
+def test_importing_the_app_module_does_not_need_appkit() -> None:
+    code = (
+        "import sys, talkies.macos_app, talkies.macos_bundle; "
+        "print(any(m in sys.modules for m in ('AppKit', 'WebKit', 'Foundation', 'objc')))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.strip() == "False"
+
+
+# --- CLI ----------------------------------------------------------------------------------------
+
+
+def test_cli_parses_app_commands() -> None:
+    parser = cli.build_parser()
+    assert parser.parse_args(["app", "--show-window"]).show_window
+    assert not parser.parse_args(["app"]).show_window
+    args = parser.parse_args(
+        ["build-app", "--output", "/tmp/T.app", "--force", "--env", "A=1", "--env", "B=x=y"]
+    )
+    assert args.output == Path("/tmp/T.app") and args.force
+    assert cli.parse_env(args.env) == {"A": "1", "B": "x=y"}
+    with pytest.raises(ValueError):
+        cli.parse_env(["nope"])
+
+
+def test_app_commands_refuse_to_run_off_macos(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    assert cli.main(["app"]) == 2
+    assert cli.main(["build-app"]) == 2
+    assert "macOS" in capsys.readouterr().err
+
+
+def test_send_request_tells_a_missing_daemon_from_a_slow_one(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(cli, "socket_path", lambda: tmp_path / "missing.sock")
+    response = cli.send_request({"command": "status"}, autostart=False, timeout=0.5)
+    assert response["ok"] is False and response["unreachable"] is True
+    assert "timeout" not in response
+
+
+def test_dashboard_on_macos_shows_the_app_window(monkeypatch) -> None:
+    monkeypatch.setattr(cli, "IS_MACOS", True)
+    shown: list[bool] = []
+    monkeypatch.setattr(cli, "_show_app_window", lambda: shown.append(True) or True)
+    monkeypatch.setattr(cli, "send_request", lambda *a, **k: pytest.fail("no browser path"))
+    assert cli.main(["dashboard"]) == 0
+    assert shown == [True]
+
+
+def test_start_daemon_on_macos_opens_the_app(monkeypatch, tmp_path) -> None:
+    app = tmp_path / "Talkies.app"
+    (app / "Contents/MacOS").mkdir(parents=True)
+    monkeypatch.setattr(cli, "IS_MACOS", True)
+    monkeypatch.setenv("TALKIES_APP_PATH", str(app))
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        cli.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append(command) or SimpleNamespace(returncode=0),
+    )
+    cli._start_daemon()
+    assert commands == [["/usr/bin/open", "-g", "-a", str(app)]]
+
+
+def test_open_app_with_window_passes_the_flag(monkeypatch, tmp_path) -> None:
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        cli.subprocess,
+        "run",
+        lambda command, **kwargs: commands.append(command) or SimpleNamespace(returncode=0),
+    )
+    assert cli._open_app(tmp_path / "T.app", show_window=True) == 0
+    assert commands == [["/usr/bin/open", "-a", str(tmp_path / "T.app"), "--args", "--show-window"]]
+
+
+def test_environment_is_not_leaked_by_tests() -> None:
+    # Guard: the tests above must not have pointed the real CLI at a scratch bundle.
+    assert os.environ.get("TALKIES_APP_PATH") is None

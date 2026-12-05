@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from talkies import audio, injector, macos
+from talkies import audio, injector, install, macos
 from talkies.config import AudioConfig
 from talkies.hotkeys import KEY_PRESS, KEY_RELEASE, KeyEvent
 
@@ -386,3 +386,18 @@ def test_mac_paste_without_accessibility_leaves_text_on_clipboard(monkeypatch) -
         injector.TextInjector(restore_delay_ms=0).inject("hello")
     assert fake.pastes == 0
     assert fake.clipboard == "hello"
+
+
+def test_launch_agent_runs_the_daemon_and_restarts_on_crash(tmp_path) -> None:
+    agent = install._launch_agent(tmp_path / "daemon.log")
+    assert agent["Label"] == install.LAUNCH_AGENT_LABEL
+    assert agent["ProgramArguments"][-2:] == ["talkies", "daemon"]
+    assert agent["KeepAlive"] == {"SuccessfulExit": False}
+    assert "/opt/homebrew/bin" in agent["EnvironmentVariables"]["PATH"]
+
+
+def test_running_fn_dictation_apps_reports_wispr_flow() -> None:
+    def run(command, **_kwargs):
+        return SimpleNamespace(returncode=0 if command[-1] == "Wispr Flow" else 1)
+
+    assert macos.running_fn_dictation_apps(run) == ["Wispr Flow"]

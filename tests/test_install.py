@@ -1,3 +1,9 @@
+import plistlib
+from pathlib import Path
+
+import pytest
+
+from talkies import install
 from talkies.install import _service_text
 
 
@@ -7,3 +13,76 @@ def test_service_starts_with_the_graphical_session() -> None:
     assert "PartOf=graphical-session.target" in unit
     assert "default.target" not in unit
     assert "Environment=DISPLAY" not in unit
+
+
+# --- macOS: Talkies.app and its login item --------------------------------------------------------
+
+
+@pytest.mark.macos
+def test_login_agent_opens_the_app_through_launch_services() -> None:
+    agent = install._login_agent(Path("/Users/me/Applications/Talkies.app"))
+    assert agent["Label"] == install.LOGIN_AGENT_LABEL != install.LAUNCH_AGENT_LABEL
+    assert agent["ProgramArguments"] == [
+        "/usr/bin/open",
+        "-g",
+        "-a",
+        "/Users/me/Applications/Talkies.app",
+    ]
+    assert agent["RunAtLoad"] is True
+    assert "KeepAlive" not in agent  # the app supervises its own daemon
+    assert agent["AssociatedBundleIdentifiers"] == ["dev.talkies.app"]
+
+
+@pytest.mark.macos
+def test_login_agent_toggle_writes_and_removes_the_plist(tmp_path) -> None:
+    plist_path = tmp_path / "LaunchAgents/dev.talkies.login.plist"
+    assert not install.login_agent_enabled(plist_path)
+    install.write_login_agent(tmp_path / "Talkies.app", plist_path)
+    assert install.login_agent_enabled(plist_path)
+    with plist_path.open("rb") as handle:
+        assert plistlib.load(handle)["ProgramArguments"][-1] == str(tmp_path / "Talkies.app")
+    install.remove_login_agent(plist_path)
+    assert not install.login_agent_enabled(plist_path)
+
+
+@pytest.mark.macos
+def test_install_app_replaces_the_daemon_agent(tmp_path, monkeypatch) -> None:
+    agents = tmp_path / "LaunchAgents"
+    agents.mkdir()
+    old_agent = agents / f"{install.LAUNCH_AGENT_LABEL}.plist"
+    old_agent.write_bytes(plistlib.dumps({"Label": install.LAUNCH_AGENT_LABEL}))
+    built: list[Path] = []
+
+    def fake_build(destination):
+        built.append(destination)
+        return destination
+
+    commands: list[list[str]] = []
+    monkeypatch.setattr("talkies.macos_bundle.build_app", fake_build)
+    monkeypatch.setattr("talkies.daemon.socket_path", lambda: tmp_path / "gone.sock")
+    monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
+    app = install.install_app(
+        tmp_path / "Talkies.app",
+        run=lambda command, check=True: commands.append(command),
+        agents_dir=agents,
+    )
+    assert built == [tmp_path / "Talkies.app"] and app == built[0]
+    assert not old_agent.exists()
+    assert (agents / f"{install.LOGIN_AGENT_LABEL}.plist").exists()
+    assert commands[0][:2] == ["launchctl", "bootout"]
+    assert commands[0][2].endswith(f"/{install.LAUNCH_AGENT_LABEL}")
+    assert commands[-1] == ["/usr/bin/open", "-a", str(app), "--args", "--show-window"]
+
+
+@pytest.mark.macos
+def test_install_app_without_an_old_agent_only_opens_the_app(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.macos_bundle.build_app", lambda destination: destination)
+    monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
+    commands: list[list[str]] = []
+    install.install_app(
+        tmp_path / "Talkies.app",
+        run=lambda command, check=True: commands.append(command),
+        agents_dir=tmp_path,
+        launch=False,
+    )
+    assert commands == []

@@ -16,13 +16,49 @@ from typing import Any
 from . import __version__
 from .config import ensure_user_dirs, load_config, runtime_dir
 from .daemon import Daemon, socket_path
-from .install import install
+from .install import LAUNCH_AGENT_LABEL, install, launch_agent_path, launchd_domain
+from .platform import IS_MACOS
 from .store import TranscriptStore
 
 
+def _app_bundle() -> Path | None:
+    """The installed Talkies.app on macOS, if there is one."""
+
+    if not IS_MACOS:
+        return None
+    from .macos_bundle import default_app_path
+
+    path = default_app_path()
+    return path if (path / "Contents/MacOS").is_dir() else None
+
+
+def _open_app(bundle: Path, *, show_window: bool = False) -> int:
+    """Launch Talkies.app through LaunchServices, which keeps permissions attributed to it."""
+
+    command = ["/usr/bin/open", "-a", str(bundle)]
+    if not show_window:
+        command.insert(1, "-g")  # do not bring anything to the front
+    else:
+        command += ["--args", "--show-window"]
+    return subprocess.run(command, check=False).returncode
+
+
 def _start_daemon() -> None:
+    if IS_MACOS:
+        bundle = _app_bundle()
+        if bundle:
+            # The app starts (and supervises) the daemon as its child.
+            _open_app(bundle)
+            return
+        command = (
+            ["launchctl", "kickstart", f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}"]
+            if launch_agent_path().exists()
+            else ["false"]
+        )
+    else:
+        command = ["systemctl", "--user", "start", "talkies.service"]
     result = subprocess.run(
-        ["systemctl", "--user", "start", "talkies.service"],
+        command,
         check=False,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -40,19 +76,36 @@ def _start_daemon() -> None:
             )
 
 
-def send_request(request: dict[str, Any], *, autostart: bool = True) -> dict[str, Any]:
+def send_request(
+    request: dict[str, Any], *, autostart: bool = True, timeout: float = 900
+) -> dict[str, Any]:
+    """Send one request to the daemon.
+
+    Failures come back as ``{"ok": False, "error": ...}``. ``unreachable`` marks a daemon that is
+    not running (nothing accepted the connection); ``timeout`` marks one that is running but did
+    not answer within ``timeout`` seconds, e.g. because it is transcribing a socket request.
+    """
+
     request = {**request, "request_time": time.monotonic()}
     path = socket_path()
     if not path.exists() and autostart:
         _start_daemon()
-        for _ in range(50):
+        # The app has to start before it starts the daemon, so give it longer.
+        for _ in range(150 if _app_bundle() else 50):
             if path.exists():
                 break
             time.sleep(0.1)
     client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(900)
+    client.settimeout(timeout)
     try:
-        client.connect(str(path))
+        try:
+            client.connect(str(path))
+        except OSError as exc:
+            return {
+                "ok": False,
+                "error": f"Could not reach Talkies daemon: {exc}",
+                "unreachable": True,
+            }
         client.sendall((json.dumps(request) + "\n").encode("utf-8"))
         payload = b""
         while not payload.endswith(b"\n"):
@@ -61,6 +114,12 @@ def send_request(request: dict[str, Any], *, autostart: bool = True) -> dict[str
                 break
             payload += chunk
         return json.loads(payload.decode("utf-8"))
+    except TimeoutError:
+        return {
+            "ok": False,
+            "error": f"Talkies daemon did not answer within {timeout:g} s",
+            "timeout": True,
+        }
     except (OSError, json.JSONDecodeError) as exc:
         return {"ok": False, "error": f"Could not reach Talkies daemon: {exc}"}
     finally:
@@ -84,8 +143,37 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     return 0
 
 
+def _mac_checks() -> dict[str, bool]:
+    checks = {
+        "ffmpeg": bool(shutil.which("ffmpeg")),
+        "pbcopy": bool(shutil.which("pbcopy")),
+        "osascript": bool(shutil.which("osascript")),
+    }
+    bundle = _app_bundle()
+    if bundle or not launch_agent_path().exists():
+        checks["Talkies.app"] = bundle is not None
+    else:
+        checks["launch agent (legacy; run `talkies install` to switch to Talkies.app)"] = True
+    try:
+        import Quartz  # noqa: F401
+        import WebKit  # noqa: F401
+
+        checks["PyObjC"] = True
+    except ImportError:
+        checks["PyObjC"] = False
+    from .macos import running_fn_dictation_apps
+
+    others = running_fn_dictation_apps()
+    checks["no other Fn dictation app running"] = not others
+    if others:
+        print(f"Quit {', '.join(others)}: it also listens for Fn, so both would dictate.")
+    return checks
+
+
 def doctor() -> int:
     config = load_config()
+    if IS_MACOS:
+        return _doctor_report(config, _mac_checks())
     checks = {
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "pactl": bool(shutil.which("pactl")),
@@ -98,6 +186,10 @@ def doctor() -> int:
         "X11 session": os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
         and bool(os.environ.get("DISPLAY")),
     }
+    return _doctor_report(config, checks)
+
+
+def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
     try:
         import faster_whisper  # noqa: F401
 
@@ -110,6 +202,21 @@ def doctor() -> int:
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
     response = send_request({"command": "status"}, autostart=False)
     print(f"Daemon: {response.get('state', response.get('error'))}")
+    granted = response.get("permissions")
+    if isinstance(granted, dict):
+        # Reported by the daemon itself: macOS grants these per binary, so the terminal's
+        # own permissions say nothing about the daemon's.
+        for name, ok in granted.items():
+            checks[f"daemon {name.replace('_', ' ')}"] = bool(ok)
+            print(f"{'✓' if ok else '✗'} daemon {name.replace('_', ' ')} permission")
+        if not all(granted.values()):
+            # Under Talkies.app the app is what macOS asks about; a bare daemon is the Python.
+            subject = "Talkies" if _app_bundle() else os.path.realpath(sys.executable)
+            print(
+                f"  Allow {subject} under System Settings → "
+                "Privacy & Security → Accessibility and Input Monitoring, then run "
+                "`talkies restart`."
+            )
     return 0 if all(checks.values()) else 1
 
 
@@ -135,7 +242,9 @@ def build_parser() -> argparse.ArgumentParser:
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
     install_parser = subparsers.add_parser(
-        "install", help="install the user service and GNOME hotkey"
+        "install",
+        help="install Talkies.app and open it at login (macOS), or the user service and "
+        "GNOME hotkey (Linux)",
     )
     install_parser.add_argument("--hotkey", default="<Control><Super>space")
     download = subparsers.add_parser(
@@ -156,8 +265,75 @@ def build_parser() -> argparse.ArgumentParser:
     )
     export.add_argument("output", type=Path)
     subparsers.add_parser("doctor", help="check local dependencies")
+    subparsers.add_parser("restart", help="restart the background daemon")
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
+    app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
+    app.add_argument("--show-window", action="store_true", help="open the Talkies window")
+    build_app = subparsers.add_parser(
+        "build-app", help="build Talkies.app without installing it (macOS)"
+    )
+    build_app.add_argument("--output", type=Path, help="bundle path (default ~/Applications)")
+    build_app.add_argument("--force", action="store_true", help="rebuild an unchanged bundle")
+    # For isolated test builds: LaunchServices applies these to the app (LSEnvironment).
+    build_app.add_argument(
+        "--env", action="append", default=[], metavar="NAME=VALUE", help=argparse.SUPPRESS
+    )
+    build_app.add_argument("--bundle-id", help=argparse.SUPPRESS)
     return parser
+
+
+def parse_env(pairs: list[str]) -> dict[str, str]:
+    environment: dict[str, str] = {}
+    for pair in pairs:
+        name, sep, value = pair.partition("=")
+        if not sep or not name:
+            raise ValueError(f"Expected NAME=VALUE, got {pair!r}")
+        environment[name] = value
+    return environment
+
+
+def _restart_macos() -> int:
+    bundle = _app_bundle()
+    if bundle is None:
+        if launch_agent_path().exists():
+            command = ["launchctl", "kickstart", "-k", f"{launchd_domain()}/{LAUNCH_AGENT_LABEL}"]
+            return subprocess.run(command, check=False).returncode
+        send_request({"command": "shutdown"}, autostart=False, timeout=30)
+        _wait_for_socket(present=False)
+        _start_daemon()
+    else:
+        from .macos_app import app_running
+
+        # The app supervises the daemon: a daemon that exits is started again within seconds.
+        send_request({"command": "shutdown"}, autostart=False, timeout=30)
+        _wait_for_socket(present=False)
+        if not app_running():
+            _open_app(bundle)
+    if not _wait_for_socket(present=True, seconds=20):
+        print("talkies: the daemon did not come back; see `talkies doctor`", file=sys.stderr)
+        return 1
+    return print_response(send_request({"command": "status"}, autostart=False, timeout=10))
+
+
+def _wait_for_socket(*, present: bool, seconds: float = 5) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if socket_path().exists() == present:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def _show_app_window() -> bool:
+    """Show the Talkies window of the macOS app; False when there is no app to show it."""
+
+    from .macos_app import app_running, post_show_window
+
+    if app_running():
+        post_show_window()
+        return True
+    bundle = _app_bundle()
+    return bool(bundle) and _open_app(bundle, show_window=True) == 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -171,10 +347,45 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "install":
         service_path, command = install(args.hotkey)
+        if IS_MACOS:
+            print(f"Installed Talkies.app: {service_path}")
+            print("Talkies is in the menu bar and opens when you log in.")
+            return 0
         print(f"Installed service: {service_path}")
-        print(f"Global dictation hotkey: {args.hotkey}")
-        print(f"Hotkey command: {command}")
+        if command:
+            print(f"Global dictation hotkey: {args.hotkey}")
+            print(f"Hotkey command: {command}")
         return 0
+    if args.command == "app":
+        if not IS_MACOS:
+            print("talkies: the menu bar app is macOS-only", file=sys.stderr)
+            return 2
+        from .macos_app import run_app
+
+        return run_app(show_window=args.show_window)
+    if args.command == "build-app":
+        if not IS_MACOS:
+            print("talkies: Talkies.app can only be built on macOS", file=sys.stderr)
+            return 2
+        from .macos_bundle import BUNDLE_ID, build_app
+
+        try:
+            path = build_app(
+                args.output,
+                force=args.force,
+                environment=parse_env(args.env) or None,
+                bundle_id=args.bundle_id or BUNDLE_ID,
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"talkies: {exc}", file=sys.stderr)
+            return 1
+        print(path)
+        return 0
+    if args.command == "restart":
+        if IS_MACOS:
+            return _restart_macos()
+        command = ["systemctl", "--user", "restart", "talkies.service"]
+        return subprocess.run(command, check=False).returncode
     if args.command == "doctor":
         return doctor()
     if args.command == "download-model":
@@ -190,6 +401,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Ready: {path}")
         return 0
     if args.command == "dashboard":
+        # On macOS the dashboard lives in the Talkies window rather than a browser tab.
+        if IS_MACOS and not args.no_open and _show_app_window():
+            return 0
         response = send_request({"command": "status"})
         if not response.get("ok"):
             return print_response(response)
