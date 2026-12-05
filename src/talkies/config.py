@@ -67,6 +67,8 @@ class BehaviorConfig:
     dictation_audio_retention_days: int = 14
     keep_note_audio: bool = True
     keep_meeting_audio: bool = True
+    # Transcribe meetings and voice notes while they record (live view, MCP, fast stop).
+    live_transcription: bool = True
     spoken_commands: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
@@ -109,6 +111,7 @@ keep_dictation_audio = true
 dictation_audio_retention_days = 14
 keep_note_audio = true
 keep_meeting_audio = true
+live_transcription = true
 spoken_commands = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true

@@ -82,17 +82,22 @@ def recording_command(
         "-y",
         *_input_args(config.microphone, macos),
     ]
+    channels = config.channels
     if include_system_audio and monitor_source:
+        # Stereo, microphone left and speaker output right: live transcription labels each
+        # line "You" or "Them" by the louder side, without a diarization model.
+        mono = f"aformat=channel_layouts=mono:sample_rates={config.sample_rate}"
         command += [
             *_input_args(monitor_source, macos),
             "-filter_complex",
-            "[0:a][1:a]amix=inputs=2:duration=longest:dropout_transition=0[a]",
+            f"[0:a]{mono}[mic];[1:a]{mono}[out];[mic][out]amerge=inputs=2[a]",
             "-map",
             "[a]",
         ]
+        channels = 2
     command += [
         "-ac",
-        str(config.channels),
+        str(channels),
         "-ar",
         str(config.sample_rate),
         "-c:a",

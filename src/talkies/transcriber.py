@@ -4,6 +4,7 @@ import logging
 import shutil
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from .config import TranscriptionConfig
 
@@ -21,6 +22,8 @@ class Transcriber:
         self._device = "cpu"
         self._compute_type = "int8"
         self._lock = Lock()
+        # One inference at a time: live meeting chunks and a retry may otherwise overlap.
+        self._inference_lock = Lock()
 
     @property
     def loaded(self) -> bool:
@@ -89,7 +92,36 @@ class Transcriber:
             except Exception as retry_exc:
                 raise TranscriptionError(f"Transcription failed: {retry_exc}") from retry_exc
 
+    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+        """Transcribe mono float32 samples at 16 kHz into (start, end, text) segments.
+
+        Used for live transcription while a meeting or note is still recording.
+        """
+
+        self.load()
+        assert self._model is not None
+        with self._inference_lock:
+            segments, _info = self._model.transcribe(
+                samples,
+                language=self.config.language or None,
+                beam_size=self.config.beam_size,
+                vad_filter=self.config.vad_filter,
+                initial_prompt=self.config.initial_prompt or None,
+                condition_on_previous_text=False,
+                word_timestamps=False,
+            )
+            return [
+                (float(segment.start), float(segment.end), segment.text.strip())
+                for segment in segments
+                if segment.text.strip()
+            ]
+
     def _transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+        assert self._model is not None
+        with self._inference_lock:
+            return self._transcribe_locked(audio_path)
+
+    def _transcribe_locked(self, audio_path: Path) -> tuple[str, dict[str, object]]:
         assert self._model is not None
         segments, info = self._model.transcribe(
             str(audio_path),

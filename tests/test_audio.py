@@ -25,7 +25,9 @@ def test_meeting_recording_command_mixes_monitor() -> None:
     assert command.count("-i") == 2
     assert "speakers.monitor" in command
     assert "-filter_complex" in command
-    assert "amix=inputs=2" in command[command.index("-filter_complex") + 1]
+    graph = command[command.index("-filter_complex") + 1]
+    assert "[mic][out]amerge=inputs=2" in graph  # microphone left, speakers right
+    assert command[command.index("-ac") + 1] == "2"
 
 
 def test_meeting_refuses_to_start_without_speaker_monitor(tmp_path, monkeypatch) -> None:

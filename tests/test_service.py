@@ -632,3 +632,75 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
         {"command": "start", "mode": "dictation", "source": "hotkey", "hands_free": False},
         {"command": "stop", "mode": "dictation", "source": "hotkey"},
     ]
+
+
+class StereoMeetingRecorder(FakeRecorder):
+    """Writes a real stereo WAV: the microphone speaks, then the speakers answer."""
+
+    def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+        import numpy as np
+        from test_live import tone, wav_header
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        quiet = tone(3, level=0.02)
+        frames = np.concatenate(
+            (
+                np.stack((tone(3), quiet), axis=1),
+                np.zeros((16000, 2), np.float32),
+                np.stack((quiet, tone(3)), axis=1),
+            )
+        )
+        path.write_bytes(wav_header(2) + (frames * 32767).astype("<i2").tobytes())
+        self.path = path
+
+
+class LiveTranscriber(FakeTranscriber):
+    def __init__(self) -> None:
+        self.whole_file_calls = 0
+
+    def transcribe(self, _path: Path):
+        self.whole_file_calls += 1
+        return "whole file", {"model": "fake"}
+
+    def transcribe_samples(self, mono):
+        import numpy as np
+
+        loud = np.flatnonzero(np.abs(mono) > 0.1)
+        return [(loud[0] / 16000, loud[-1] / 16000, "hello")] if len(loud) else []
+
+
+def test_meeting_is_transcribed_live_and_labelled(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = StereoMeetingRecorder()
+    instance.transcriber = LiveTranscriber()
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
+    instance.handle({"command": "start", "mode": "meeting"})
+    live = instance.active.live
+    live.cancel()  # drive it by hand instead of on its timer
+    live.chunk_seconds = 4
+    live.step()
+    during = instance.handle({"command": "live_transcript"})
+    assert during["active"] is True and during["mode"] == "meeting"
+    assert [segment["speaker"] for segment in during["segments"]] == ["you"]
+    assert during["text"].startswith("[00:00] You: hello")
+    finished = instance.handle({"command": "stop"})
+    assert instance.transcriber.whole_file_calls == 0  # stopping only finished the tail
+    assert finished["text"] == "hello hello"
+    note = Path(finished["note_path"]).read_text()
+    assert "You: hello" in note and "Them: hello" in note
+    assert instance.handle({"command": "live_transcript"})["active"] is False
+
+
+def test_live_transcript_answers_while_idle(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    response = instance.handle({"command": "live_transcript", "since_seconds": 60})
+    assert response == {
+        "ok": True,
+        "active": False,
+        "mode": None,
+        "started_at": None,
+        "elapsed": 0.0,
+        "segments": [],
+        "pending_seconds": 0.0,
+    }

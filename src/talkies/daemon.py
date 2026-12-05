@@ -28,6 +28,7 @@ from .config import (
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
+from .live import LiveTranscript, format_segments
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, write_note
@@ -88,6 +89,7 @@ class ActiveRecording:
     target_window_id: str | None = None
     app_name: str | None = None
     hands_free: bool = False
+    live: LiveTranscript | None = None  # transcribes meetings and notes while they record
 
 
 @dataclass(slots=True)
@@ -196,6 +198,11 @@ class TalkiesService:
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
         self.recorder.start(destination, include_system_audio=mode == "meeting")
+        live = None
+        transcribe_samples = getattr(self.transcriber, "transcribe_samples", None)
+        if mode != "dictation" and self.config.behavior.live_transcription and transcribe_samples:
+            live = LiveTranscript(destination, transcribe_samples)
+            live.start()
         target_window_id = self.injector.capture_target() if mode == "dictation" else None
         self.active = ActiveRecording(
             mode=mode,
@@ -205,6 +212,7 @@ class TalkiesService:
             app_name=window_app_name(target_window_id),
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode != "dictation",
+            live=live,
         )
         self._last_paste = None
         self._last_model_activity = time.monotonic()
@@ -217,6 +225,54 @@ class TalkiesService:
         notify(*labels[mode], urgency="low")
         publish(self._recording_state())
         return self.status()
+
+    def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
+        """The live transcript, finished; None when there was none or it failed."""
+
+        live = active.live
+        if live is None:
+            return None
+        segments = live.finish()
+        if not live.healthy:
+            LOG.warning("Live transcription failed (%s); transcribing the whole file", live.error)
+            return None
+        metadata = {
+            "language": self.config.transcription.language,
+            "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
+            "model": self.config.transcription.model,
+            "backend": self.transcriber.backend,
+            "live": True,
+            "segments": [segment.as_dict() for segment in segments],
+        }
+        return " ".join(segment.text for segment in segments).strip(), metadata
+
+    def live_transcript(self, since_seconds: float | None = None) -> dict[str, Any]:
+        """What has been said so far in the meeting or note being recorded."""
+
+        active = self.active
+        live = active.live if active else None
+        if active is None or live is None:
+            return {
+                "ok": True,
+                "active": False,
+                "mode": active.mode if active else None,
+                "started_at": None,
+                "elapsed": 0.0,
+                "segments": [],
+                "pending_seconds": 0.0,
+            }
+        segments = live.segments(since_seconds)
+        return {
+            "ok": True,
+            "active": True,
+            "mode": active.mode,
+            "started_at": active.started_at.isoformat(),
+            "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
+            "segments": [segment.as_dict() for segment in segments],
+            "text": format_segments(segments),
+            "pending_seconds": round(live.pending_seconds(), 1),
+            "error": live.error,
+        }
 
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
@@ -264,6 +320,8 @@ class TalkiesService:
             path = self.recorder.stop()
         except Exception:
             if getattr(self.recorder, "process", None) is None:
+                if active.live is not None:
+                    active.live.cancel()
                 self.active = None
                 if active.path.exists() and active.path.stat().st_size <= 44:
                     active.path.unlink()
@@ -275,7 +333,11 @@ class TalkiesService:
         notify("Transcribing locally…", self.config.transcription.model, urgency="low")
         publish({"kind": "work", "message": "Transcribing"})
         try:
-            raw_text, metadata = self.transcriber.transcribe(path)
+            live_result = self._finish_live(active)
+            if live_result is not None and live_result[0]:
+                raw_text, metadata = live_result
+            else:
+                raw_text, metadata = self.transcriber.transcribe(path)
         except Exception as exc:
             self.store.save(
                 mode=active.mode,
@@ -327,7 +389,8 @@ class TalkiesService:
         saved_audio = path if keep_audio else None
         note_path = None
         if active.mode in {"note", "meeting"} and text:
-            note_path = write_note(active.mode, text, saved_audio, active.started_at)
+            labelled = format_segments(metadata.get("segments") or []) if text == raw_text else ""
+            note_path = write_note(active.mode, labelled or text, saved_audio, active.started_at)
         transcript_id = self.store.save(
             mode=active.mode,
             text=text,
@@ -594,6 +657,10 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command == "live_transcript":
+            # Read-only, and wanted most while a long meeting is busy being saved.
+            since = request.get("since_seconds")
+            return self.live_transcript(float(since) if since is not None else None)
         if command == "toggle":
             try:
                 request_time = float(request.get("request_time", time.monotonic()))

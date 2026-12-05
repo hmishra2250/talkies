@@ -1,0 +1,135 @@
+import struct
+from pathlib import Path
+
+import numpy as np
+
+from talkies.live import LiveTranscript, Segment, format_segments, wav_data_offset
+
+RATE = 16000
+
+
+def wav_header(channels: int, *, with_list: bool = True) -> bytes:
+    # Like ffmpeg while recording: placeholder sizes and a LIST chunk before "data".
+    fmt = struct.pack("<HHIIHH", 1, channels, RATE, RATE * 2 * channels, 2 * channels, 16)
+    header = b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
+    header += b"fmt " + struct.pack("<I", len(fmt)) + fmt
+    if with_list:
+        info = b"INFOISFT\x0e\x00\x00\x00Lavf61.7.100\x00\x00"
+        header += b"LIST" + struct.pack("<I", len(info)) + info
+    return header + b"data" + struct.pack("<I", 0xFFFFFFFF)
+
+
+def tone(seconds: float, level: float = 0.3) -> np.ndarray:
+    t = np.arange(int(seconds * RATE)) / RATE
+    return (np.sin(2 * np.pi * 220 * t) * level).astype(np.float32)
+
+
+def silence(seconds: float) -> np.ndarray:
+    return np.zeros(int(seconds * RATE), dtype=np.float32)
+
+
+def append(path: Path, left: np.ndarray, right: np.ndarray | None = None) -> None:
+    frames = left[:, None] if right is None else np.stack((left, right), axis=1)
+    with path.open("ab") as handle:
+        handle.write((frames * 32767).astype("<i2").tobytes())
+
+
+class Recorder:
+    """A fake transcriber: one segment per chunk, covering its loud part."""
+
+    def __init__(self) -> None:
+        self.lengths: list[float] = []
+
+    def __call__(self, mono: np.ndarray) -> list[tuple[float, float, str]]:
+        self.lengths.append(len(mono) / RATE)
+        loud = np.flatnonzero(np.abs(mono) > 0.05)
+        if not len(loud):
+            return []
+        return [(loud[0] / RATE, loud[-1] / RATE, f"chunk {len(self.lengths)}")]
+
+
+def test_wav_header_with_list_chunk_and_placeholder_sizes() -> None:
+    header = wav_header(2)
+    assert wav_data_offset(header) == (len(header), 2, RATE)
+    assert wav_data_offset(header[:20]) is None
+    assert wav_data_offset(b"not a wav file") is None
+
+
+def test_chunks_are_cut_in_a_pause_and_the_tail_is_finished(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(1))
+    fake = Recorder()
+    live = LiveTranscript(path, fake, chunk_seconds=10, max_chunk_seconds=20)
+    append(path, np.concatenate((tone(8), silence(1), tone(3))))  # 12 s, a pause at 8-9 s
+    live.step()
+    assert len(fake.lengths) == 1
+    assert 8.0 <= fake.lengths[0] <= 9.0  # cut inside the pause, not mid-word
+    assert 3.0 <= live.pending_seconds() <= 4.0
+    append(path, tone(2))
+    segments = live.finish()
+    assert [segment.text for segment in segments] == ["chunk 1", "chunk 2"]
+    second = segments[1]
+    assert 8.0 <= second.start <= 9.5  # timed from the start of the recording
+    assert live.pending_seconds() == 0
+
+
+def test_silent_audio_is_not_transcribed(tmp_path) -> None:
+    path = tmp_path / "note.wav"
+    path.write_bytes(wav_header(1, with_list=False))
+    fake = Recorder()
+    live = LiveTranscript(path, fake, chunk_seconds=5)
+    append(path, silence(6))
+    live.step()
+    assert live.finish() == [] and fake.lengths == []
+
+
+def test_stereo_meetings_label_you_and_them(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    fake = Recorder()
+    live = LiveTranscript(path, fake, chunk_seconds=4)
+    # Microphone (left) speaks, then a pause, then the speakers (right) answer.
+    append(path, tone(3), tone(3, level=0.02))
+    append(path, silence(1), silence(1))
+    live.step()
+    append(path, tone(3, level=0.02), tone(3))
+    segments = live.finish()
+    assert [segment.speaker for segment in segments] == ["you", "them"]
+
+
+def test_since_seconds_keeps_only_recent_segments(tmp_path) -> None:
+    live = LiveTranscript(tmp_path / "x.wav", Recorder())
+    live._segments = [Segment(0, 5, "a"), Segment(60, 65, "b"), Segment(120, 125, "c")]
+    assert [s.text for s in live.segments(since_seconds=70)] == ["b", "c"]
+    assert len(live.segments()) == 3
+
+
+def test_format_segments_merges_a_speakers_consecutive_lines() -> None:
+    text = format_segments(
+        [
+            Segment(0, 2, "Hi.", "you"),
+            Segment(2, 4, "How are you?", "you"),
+            Segment(65, 70, "Good, thanks.", "them"),
+            {"start": 3700, "end": 3702, "text": "Bye.", "speaker": None},
+        ]
+    )
+    assert text.splitlines() == [
+        "[00:00] You: Hi. How are you?",
+        "[01:05] Them: Good, thanks.",
+        "[1:01:40] Bye.",
+    ]
+
+
+def test_a_failing_transcriber_stops_live_transcription_quietly(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(1))
+
+    def broken(_mono):
+        raise RuntimeError("model fell over")
+
+    live = LiveTranscript(path, broken, chunk_seconds=1, poll_seconds=0.01)
+    append(path, tone(2))
+    live.start()
+    live._thread.join(timeout=5)
+    assert not live.healthy and "fell over" in live.error
+    assert live.finish() == []  # the daemon then transcribes the whole file instead
