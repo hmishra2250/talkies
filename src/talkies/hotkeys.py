@@ -48,6 +48,7 @@ _MODIFIER_KEYS = {
     "ISO_Level3_Shift",
     "Mode_switch",
     "Caps_Lock",
+    "Fn",
 }
 
 _RECOMMENDED_KEYS = (
@@ -161,7 +162,12 @@ def _parse_binding_parts(binding: str) -> tuple[str, ...]:
 
 
 class HoldKeyStateMachine:
-    """Turn a solo hold key into start/stop actions without stealing modifier shortcuts."""
+    """Turn a solo hold key into start/stop actions without stealing modifier shortcuts.
+
+    Optional keys mirror Wispr Flow on macOS: ``lock_key`` pressed while the hold key is down
+    switches to hands-free (locked) recording, and ``cancel_key`` pressed while recording emits
+    "cancel". Both default to None, which keeps the plain hold/double-tap behaviour.
+    """
 
     def __init__(
         self,
@@ -170,9 +176,13 @@ class HoldKeyStateMachine:
         double_tap_seconds: float = DEFAULT_DOUBLE_TAP_SECONDS,
         start_delay_seconds: float = DEFAULT_START_DELAY_SECONDS,
         tap_max_seconds: float = DEFAULT_TAP_MAX_SECONDS,
+        lock_key: str | None = None,
+        cancel_key: str | None = None,
     ) -> None:
         self.hold_key = normalize_binding(hold_key)
         self._binding = parse_binding(hold_key)
+        self.lock_key = lock_key
+        self.cancel_key = cancel_key
         self.double_tap_seconds = double_tap_seconds
         self.start_delay_seconds = start_delay_seconds
         self.tap_max_seconds = tap_max_seconds
@@ -231,6 +241,10 @@ class HoldKeyStateMachine:
             if not was_active and self._binding_is_down():
                 return self._press_hold(event.when)
             return []
+        if self.lock_key is not None and event.key == self.lock_key and self._hold_down:
+            return self._lock_from_hold(event.when)
+        if self.cancel_key is not None and event.key == self.cancel_key and self.recording:
+            return self._cancel(event.when)
         if self._binding_is_down() or self._hold_down:
             self._modified = True
             self._pending_start = False
@@ -260,6 +274,25 @@ class HoldKeyStateMachine:
         self._pending_start = True
         self._press_time = when
         return []
+
+    def _lock_from_hold(self, when: float) -> list[HotkeyAction]:
+        """Hold key + lock key: keep recording after the hold key is released."""
+        if self._locked:
+            return []
+        self._locked = True
+        self._last_tap_time = None
+        if self._started_by_hold:
+            self._started_by_hold = False
+            return []
+        self._pending_start = False
+        return [HotkeyAction("start", when)]
+
+    def _cancel(self, when: float) -> list[HotkeyAction]:
+        self._reset_recording()
+        if self._hold_down:
+            # The hold key's release must not count as a tap or stop anything.
+            self._modified = True
+        return [HotkeyAction("cancel", when)]
 
     def _release(self, event: KeyEvent) -> list[HotkeyAction]:
         matches = self._matching_binding_parts(event)
@@ -309,25 +342,28 @@ class HoldKeyStateMachine:
         self._last_tap_time = None
 
 
-class XInputHotkeyListener:
-    """Listen to X11 key events from xinput and call back with hotkey actions."""
+class HotkeyListener:
+    """Turn a stream of key events into hotkey actions and dashboard key captures.
+
+    Subclasses supply the platform event source by implementing run_forever(), which feeds
+    events to _handle_event() and calls _tick() at least every poll_seconds.
+    """
 
     def __init__(
         self,
         callback: HotkeyCallback,
         *,
         hold_key: str = DEFAULT_HOLD_KEY,
-        xinput_command: tuple[str, ...] = ("xinput", "test-xi2", "--root"),
         poll_seconds: float = 0.02,
         capture_modifier_debounce_seconds: float = DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
+        lock_key: str | None = None,
+        cancel_key: str | None = None,
     ) -> None:
         self.callback = callback
         self.hold_key = hold_key
-        self.xinput_command = xinput_command
         self.poll_seconds = poll_seconds
         self.capture_modifier_debounce_seconds = capture_modifier_debounce_seconds
-        self.machine = HoldKeyStateMachine(hold_key)
-        self._process: subprocess.Popen[bytes] | None = None
+        self.machine = HoldKeyStateMachine(hold_key, lock_key=lock_key, cancel_key=cancel_key)
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.RLock()
@@ -354,10 +390,15 @@ class XInputHotkeyListener:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._process and self._process.poll() is None:
-            self._process.terminate()
+        self._interrupt()
         if self._thread:
             self._thread.join(timeout=1)
+
+    def _interrupt(self) -> None:
+        """Wake run_forever() so it notices the stop request."""
+
+    def run_forever(self) -> None:
+        raise NotImplementedError
 
     def set_hold_key(self, binding: str) -> None:
         normalized = normalize_binding(binding)
@@ -393,53 +434,15 @@ class XInputHotkeyListener:
                 return self._observed_recommendation
             return recommended_hold_binding(self._keymap)
 
-    def run_forever(self) -> None:
-        keymap = resolve_keymap()
+    def _tick(self) -> None:
         with self._lock:
-            self._keymap = keymap
-        if not _binding_found_in_keymap(self.hold_key, keymap):
-            LOG.warning("Hold key %s was not found in the X11 keymap", self.hold_key)
-        try:
-            self._process = subprocess.Popen(
-                self.xinput_command,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                bufsize=0,
-            )
-        except FileNotFoundError:
-            LOG.warning("xinput is not installed; hold hotkey listener is disabled")
-            return
-        if self._process.stdout is None:
-            return
-        try:
-            parser = XInputEventParser(keymap=keymap, include_unknown=True)
-            selector = selectors.DefaultSelector()
-            selector.register(self._process.stdout, selectors.EVENT_READ)
-            pending = b""
-            while not self._stop.is_set() and self._process.poll() is None:
-                for key, _mask in selector.select(timeout=self.poll_seconds):
-                    chunk = os.read(key.fd, 65536)
-                    if not chunk:
-                        break
-                    pending += chunk
-                    while b"\n" in pending:
-                        line, pending = pending.split(b"\n", 1)
-                        event = parser.feed_line(line.decode("utf-8", errors="replace"))
-                        if event:
-                            self._handle_event(event)
-                with self._lock:
-                    now = time.monotonic()
-                    self._expire_capture(now)
-                    self._finalize_pending_capture(now)
-                    if self._capture_state == "waiting":
-                        continue
-                    actions = self.machine.tick()
-                self._emit(actions)
-        finally:
-            selector.close()
-            if self._process.poll() is None:
-                self._process.terminate()
-            self._process.wait(timeout=1)
+            now = time.monotonic()
+            self._expire_capture(now)
+            self._finalize_pending_capture(now)
+            if self._capture_state == "waiting":
+                return
+            actions = self.machine.tick()
+        self._emit(actions)
 
     def _handle_event(self, event: KeyEvent) -> None:
         actions: list[HotkeyAction] = []
@@ -534,6 +537,73 @@ class XInputHotkeyListener:
                 self.callback(action.command)
             except Exception:
                 LOG.exception("Hotkey callback failed for %s", action.command)
+
+
+class XInputHotkeyListener(HotkeyListener):
+    """Listen to X11 key events from xinput and call back with hotkey actions."""
+
+    def __init__(
+        self,
+        callback: HotkeyCallback,
+        *,
+        hold_key: str = DEFAULT_HOLD_KEY,
+        xinput_command: tuple[str, ...] = ("xinput", "test-xi2", "--root"),
+        poll_seconds: float = 0.02,
+        capture_modifier_debounce_seconds: float = DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
+    ) -> None:
+        super().__init__(
+            callback,
+            hold_key=hold_key,
+            poll_seconds=poll_seconds,
+            capture_modifier_debounce_seconds=capture_modifier_debounce_seconds,
+        )
+        self.xinput_command = xinput_command
+        self._process: subprocess.Popen[bytes] | None = None
+
+    def _interrupt(self) -> None:
+        if self._process and self._process.poll() is None:
+            self._process.terminate()
+
+    def run_forever(self) -> None:
+        keymap = resolve_keymap()
+        with self._lock:
+            self._keymap = keymap
+        if not _binding_found_in_keymap(self.hold_key, keymap):
+            LOG.warning("Hold key %s was not found in the X11 keymap", self.hold_key)
+        try:
+            self._process = subprocess.Popen(
+                self.xinput_command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+            )
+        except FileNotFoundError:
+            LOG.warning("xinput is not installed; hold hotkey listener is disabled")
+            return
+        if self._process.stdout is None:
+            return
+        try:
+            parser = XInputEventParser(keymap=keymap, include_unknown=True)
+            selector = selectors.DefaultSelector()
+            selector.register(self._process.stdout, selectors.EVENT_READ)
+            pending = b""
+            while not self._stop.is_set() and self._process.poll() is None:
+                for key, _mask in selector.select(timeout=self.poll_seconds):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        break
+                    pending += chunk
+                    while b"\n" in pending:
+                        line, pending = pending.split(b"\n", 1)
+                        event = parser.feed_line(line.decode("utf-8", errors="replace"))
+                        if event:
+                            self._handle_event(event)
+                self._tick()
+        finally:
+            selector.close()
+            if self._process.poll() is None:
+                self._process.terminate()
+            self._process.wait(timeout=1)
 
 
 def resolve_keymap() -> dict[int, tuple[str, ...]]:

@@ -59,3 +59,12 @@ def test_save_hold_key_adds_missing_behavior_section(tmp_path: Path) -> None:
     path.write_text('[audio]\nmicrophone = "default"\n', encoding="utf-8")
     save_hold_key("keycode:207", path)
     assert load_config(path).behavior.hold_key == "keycode:207"
+
+
+def test_default_hold_key_is_fn_on_macos_and_right_control_on_linux() -> None:
+    from talkies.config import DEFAULT_CONFIG, DEFAULT_HOLD_KEY
+    from talkies.platform import IS_MACOS
+
+    expected = "Fn" if IS_MACOS else "Control_R"
+    assert expected == DEFAULT_HOLD_KEY
+    assert f'hold_key = "{DEFAULT_HOLD_KEY}"' in DEFAULT_CONFIG

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "talkies-local"
 version = "0.1.0"
-description = "Dictation for Linux: hold a key, speak, and the text is pasted at your cursor. Speech is transcribed on your own machine."
+description = "Dictation for Linux and macOS: hold a key, speak, and the text is pasted at your cursor. Speech is transcribed on your own machine."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -14,6 +14,10 @@ dependencies = [
   "faster-whisper>=1.1.1,<2",
   # PyAV 19 removed the metadata_errors argument faster-whisper passes to av.open().
   "av<19",
+  # macOS adapters: global hold key (event tap), paste (CGEvent), and the overlay (AppKit).
+  "pyobjc-framework-Quartz>=10.3; sys_platform == 'darwin'",
+  "pyobjc-framework-Cocoa>=10.3; sys_platform == 'darwin'",
+  "pyobjc-framework-ApplicationServices>=10.3; sys_platform == 'darwin'",
 ]
 
 [project.scripts]
@@ -32,6 +36,7 @@ include = ["src/talkies/web/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = ["macos: exercises the macOS code path (with fakes; runs on any host)"]
 
 [tool.ruff]
 line-length = 100

@@ -133,7 +133,7 @@ function renderHotkey(payload) {
   const recommendation = payload.recommendation || payload.hotkey?.recommendation || "";
   const reason = payload.recommendation_reason || payload.hotkey?.recommendation_reason || "";
   const available = payload.available || payload.hotkey?.available || [];
-  renderHotkeyPresets(available);
+  renderHotkeyPresets(payload.presets || payload.hotkey?.presets || available);
   nodes.hotkeyCurrent.textContent = binding || "Unset";
   nodes.hotkeyBinding.value = binding;
   nodes.hotkeyState.textContent = recommendation

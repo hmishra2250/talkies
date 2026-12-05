@@ -182,7 +182,7 @@ class _DashboardContext:
                 "available": False,
                 "recommendation": "Capture your Copilot key",
                 "recommendation_reason": (
-                    "Start Talkies on an X11 desktop to detect a physical key."
+                    "Start the Talkies daemon to detect a physical key."
                 ),
             }
         return dict(self.target.hotkey_info())

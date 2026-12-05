@@ -100,7 +100,7 @@ def _create_overlay(callback: ActionCallback) -> OverlayHandle:
         state_queue = context.Queue()
         action_queue = context.Queue()
         process = context.Process(
-            target=_run_overlay,
+            target=_overlay_target(),
             args=(state_queue, action_queue),
             daemon=True,
         )
@@ -126,6 +126,16 @@ def _create_overlay(callback: ActionCallback) -> OverlayHandle:
     handle.reader_thread = reader
     reader.start()
     return handle
+
+
+def _overlay_target() -> Callable[[Any, Any], None]:
+    from .platform import IS_MACOS
+
+    if IS_MACOS:
+        from .macos_overlay import run_overlay
+
+        return run_overlay
+    return _run_overlay
 
 
 def _read_actions(handle: OverlayHandle) -> None:

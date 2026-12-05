@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import signal
 import subprocess
@@ -7,13 +8,45 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import AudioConfig
+from .platform import IS_MACOS
+
+# Virtual loopback drivers that can carry speaker audio into a recording on macOS.
+MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
+_AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
 
 
 class AudioError(RuntimeError):
     pass
 
 
+def avfoundation_audio_devices(run: callable = subprocess.run) -> list[str]:
+    result = run(
+        ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    devices: list[str] = []
+    in_audio = False
+    for line in (result.stderr or "").splitlines():
+        if "AVFoundation audio devices" in line:
+            in_audio = True
+            continue
+        if "AVFoundation video devices" in line:
+            in_audio = False
+            continue
+        match = _AVFOUNDATION_AUDIO_RE.search(line)
+        if in_audio and match:
+            devices.append(match.group(2).strip())
+    return devices
+
+
 def default_monitor_source(run: callable = subprocess.run) -> str | None:
+    if IS_MACOS:
+        for device in avfoundation_audio_devices(run):
+            if any(device.startswith(name) for name in MAC_LOOPBACK_DEVICES):
+                return device
+        return None
     result = run(
         ["pactl", "get-default-sink"],
         check=False,
@@ -24,12 +57,22 @@ def default_monitor_source(run: callable = subprocess.run) -> str | None:
     return f"{sink}.monitor" if result.returncode == 0 and sink else None
 
 
+def _input_args(device: str, macos: bool) -> list[str]:
+    if not macos:
+        return ["-f", "pulse", "-i", device]
+    # avfoundation names inputs "<video>:<audio>"; an empty video part means audio only.
+    return ["-f", "avfoundation", "-i", device if device.startswith(":") else f":{device}"]
+
+
 def recording_command(
     destination: Path,
     config: AudioConfig,
     include_system_audio: bool = False,
     monitor_source: str | None = None,
+    *,
+    macos: bool | None = None,
 ) -> list[str]:
+    macos = IS_MACOS if macos is None else macos
     command = [
         "ffmpeg",
         "-nostdin",
@@ -37,17 +80,11 @@ def recording_command(
         "-loglevel",
         "error",
         "-y",
-        "-f",
-        "pulse",
-        "-i",
-        config.microphone,
+        *_input_args(config.microphone, macos),
     ]
     if include_system_audio and monitor_source:
         command += [
-            "-f",
-            "pulse",
-            "-i",
-            monitor_source,
+            *_input_args(monitor_source, macos),
             "-filter_complex",
             "[0:a][1:a]amix=inputs=2:duration=longest:dropout_transition=0[a]",
             "-map",
@@ -80,7 +117,10 @@ class AudioRecorder:
         monitor = default_monitor_source() if include_system_audio else None
         if include_system_audio and not monitor:
             raise AudioError(
-                "No speaker monitor source was found; meeting recording was not started"
+                "No speaker loopback device (BlackHole) was found; meeting recording was not "
+                "started. Install BlackHole and route your output through it."
+                if IS_MACOS
+                else "No speaker monitor source was found; meeting recording was not started"
             )
         command = recording_command(destination, self.config, include_system_audio, monitor)
         self.process = subprocess.Popen(

@@ -10,6 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .platform import IS_MACOS
+
+# macOS mirrors Wispr Flow: hold Fn (Globe). MacBook keyboards have no Right Control.
+DEFAULT_HOLD_KEY = "Fn" if IS_MACOS else "Control_R"
+
 
 def _xdg_path(variable: str, fallback: str) -> Path:
     configured = os.environ.get(variable)
@@ -63,7 +68,7 @@ class BehaviorConfig:
     keep_note_audio: bool = True
     keep_meeting_audio: bool = True
     spoken_commands: bool = True
-    hold_key: str = "Control_R"
+    hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
 
@@ -75,7 +80,7 @@ class Config:
     replacements: dict[str, str] = field(default_factory=dict)
 
 
-DEFAULT_CONFIG = """# Talkies stays offline after its speech model has been downloaded.
+DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
 
 [audio]
 microphone = "default"
@@ -105,7 +110,7 @@ dictation_audio_retention_days = 14
 keep_note_audio = true
 keep_meeting_audio = true
 spoken_commands = true
-hold_key = "Control_R"
+hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 
 # Exact, case-insensitive phrase substitutions applied after transcription.

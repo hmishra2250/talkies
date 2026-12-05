@@ -1,5 +1,6 @@
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 from talkies.audio import AudioError
 from talkies.config import Config
@@ -320,3 +321,21 @@ def test_retry_reports_missing_audio(tmp_path: Path, monkeypatch) -> None:
     response = instance.handle({"command": "retry_transcript", "transcript_id": transcript_id})
     assert response["ok"] is False
     assert "no longer available" in response["error"]
+
+
+def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> None:
+    from talkies.daemon import Daemon
+
+    stopped = []
+
+    class Recorder:
+        def stop(self):
+            stopped.append(True)
+            return tmp_path / "x.wav"
+
+    service = SimpleNamespace(active=object(), recorder=Recorder())
+    daemon = Daemon.__new__(Daemon)
+    daemon.service = service
+    daemon._finish_active_recording()
+    assert stopped == [True]
+    assert service.active is None

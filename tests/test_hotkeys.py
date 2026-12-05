@@ -279,3 +279,116 @@ def test_listener_emits_callback_after_releasing_lock() -> None:
     listener._handle_event(KeyEvent("release", "Hyper_L", 1.2, 207))
 
     assert emitted == [("start", 0), ("stop", 0)]
+
+
+def wispr_machine() -> HoldKeyStateMachine:
+    return HoldKeyStateMachine(
+        "Fn", start_delay_seconds=0.12, lock_key="space", cancel_key="Escape"
+    )
+
+
+def test_fn_hold_records_and_release_stops() -> None:
+    machine = wispr_machine()
+    assert commands(machine.feed(KeyEvent("press", "Fn", 1.0, 63))) == []
+    assert commands(machine.tick(1.12)) == ["start"]
+    assert commands(machine.feed(KeyEvent("release", "Fn", 2.0, 63))) == ["stop"]
+
+
+def test_fn_space_before_start_locks_immediately_and_next_fn_press_stops() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    assert commands(machine.feed(KeyEvent("press", "space", 1.05, 49))) == ["start"]
+    assert machine.locked
+    assert commands(machine.feed(KeyEvent("release", "space", 1.1, 49))) == []
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.2, 63))) == []
+    assert commands(machine.tick(5.0)) == []
+    assert commands(machine.feed(KeyEvent("press", "Fn", 6.0, 63))) == ["stop"]
+    assert commands(machine.feed(KeyEvent("release", "Fn", 6.1, 63))) == []
+    assert not machine.recording
+
+
+def test_fn_space_while_recording_locks_without_a_second_start() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    assert commands(machine.tick(1.2)) == ["start"]
+    assert commands(machine.feed(KeyEvent("press", "space", 1.5, 49))) == []
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.6, 63))) == []
+    assert machine.locked
+    assert commands(machine.feed(KeyEvent("press", "Fn", 3.0, 63))) == ["stop"]
+
+
+def test_fn_arrow_cancels_the_pending_start() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    assert commands(machine.feed(KeyEvent("press", "Up", 1.05, 126))) == []
+    assert commands(machine.feed(KeyEvent("release", "Up", 1.1, 126))) == []
+    assert commands(machine.tick(1.5)) == []
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.6, 63))) == []
+    # A later quick Fn tap is not mistaken for the second half of a double tap.
+    machine.feed(KeyEvent("press", "Fn", 1.7, 63))
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.75, 63))) == []
+    assert not machine.recording
+
+
+def test_space_without_fn_does_nothing() -> None:
+    machine = wispr_machine()
+    assert commands(machine.feed(KeyEvent("press", "space", 1.0, 49))) == []
+    assert commands(machine.tick(2.0)) == []
+
+
+def test_double_tap_fn_still_locks() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    machine.feed(KeyEvent("release", "Fn", 1.05, 63))
+    assert commands(machine.feed(KeyEvent("press", "Fn", 1.2, 63))) == ["start"]
+    assert commands(machine.feed(KeyEvent("press", "space", 1.25, 49))) == []
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.3, 63))) == []
+    assert commands(machine.feed(KeyEvent("press", "Fn", 4.0, 63))) == ["stop"]
+
+
+def test_escape_cancels_a_held_recording_and_release_does_nothing() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    machine.tick(1.2)
+    assert commands(machine.feed(KeyEvent("press", "Escape", 1.5, 53))) == ["cancel"]
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.6, 63))) == []
+    assert not machine.recording
+
+
+def test_escape_cancels_a_locked_recording() -> None:
+    machine = wispr_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    machine.feed(KeyEvent("press", "space", 1.05, 49))
+    machine.feed(KeyEvent("release", "Fn", 1.2, 63))
+    assert commands(machine.feed(KeyEvent("press", "Escape", 3.0, 53))) == ["cancel"]
+    # The next Fn press starts a fresh hold instead of stopping.
+    assert commands(machine.feed(KeyEvent("press", "Fn", 4.0, 63))) == []
+    assert commands(machine.tick(4.2)) == ["start"]
+
+
+def test_escape_is_ignored_when_not_recording() -> None:
+    machine = wispr_machine()
+    assert commands(machine.feed(KeyEvent("press", "Escape", 1.0, 53))) == []
+    machine.feed(KeyEvent("press", "Fn", 2.0, 63))
+    # Esc during the pending start is just another key: no start, no cancel.
+    assert commands(machine.feed(KeyEvent("press", "Escape", 2.05, 53))) == []
+    assert commands(machine.tick(2.5)) == []
+
+
+def test_linux_default_machine_has_no_lock_or_cancel_key() -> None:
+    machine = HoldKeyStateMachine(start_delay_seconds=0.12)
+    machine.feed(event("press", "Control_R", 1.0))
+    assert commands(machine.feed(event("press", "space", 1.05))) == []
+    assert commands(machine.tick(1.5)) == []
+    assert commands(machine.feed(event("release", "Control_R", 1.6))) == []
+    machine.feed(event("press", "Control_R", 2.0))
+    machine.tick(2.2)
+    assert commands(machine.feed(event("press", "Escape", 2.5))) == []
+    assert commands(machine.feed(event("release", "Control_R", 3.0))) == ["stop"]
+
+
+def test_xinput_listener_keeps_linux_behaviour() -> None:
+    listener = XInputHotkeyListener(lambda _command: None)
+    assert listener.machine.lock_key is None
+    assert listener.machine.cancel_key is None
+    assert listener.hold_key == "Control_R"

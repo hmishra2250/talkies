@@ -26,9 +26,10 @@ from .config import (
     save_replacements,
 )
 from .dashboard import DashboardHandle, start_dashboard
-from .hotkeys import XInputHotkeyListener
+from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import InjectionError, TextInjector, window_app_name
 from .overlay import publish, start_overlay, stop_overlay
+from .platform import IS_MACOS
 from .store import TranscriptStore, write_note
 from .text import normalize_text
 from .transcriber import Transcriber
@@ -46,6 +47,14 @@ def socket_path() -> Path:
 
 def notify(summary: str, body: str = "", *, urgency: str = "normal") -> None:
     global _NOTIFICATION_ID
+    if IS_MACOS:
+        # macOS notifications cannot be replaced in place and pile up in Notification
+        # Center, so routine progress is left to the overlay.
+        if urgency != "low":
+            from .macos import notify as mac_notify
+
+            mac_notify(summary, body)
+        return
     with _NOTIFICATION_LOCK:
         command = [
             "notify-send",
@@ -100,7 +109,7 @@ class TalkiesService:
         self._last_model_activity = time.monotonic()
         self._warming_thread: threading.Thread | None = None
         self.dashboard_url: str | None = None
-        self.hotkeys: XInputHotkeyListener | None = None
+        self.hotkeys: HotkeyListener | None = None
 
     def warm_model(self) -> None:
         try:
@@ -149,6 +158,7 @@ class TalkiesService:
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
+            **({"permissions": _mac_permissions()} if IS_MACOS else {}),
         }
 
     def start(self, mode: str) -> dict[str, Any]:
@@ -352,6 +362,22 @@ class TalkiesService:
         self.store.set_status(int(item["id"]), "pasted" if self.config.behavior.paste else "saved")
         return {"ok": True, "transcript_id": item["id"], "text": text}
 
+    def _last_dictation(self) -> dict[str, Any]:
+        for item in self.store.recent(limit=50):
+            if item["mode"] == "dictation" and str(item["text"] or "").strip():
+                return item
+        raise ValueError("No dictation to paste yet")
+
+    def paste_last(self, *, paste: bool = True) -> dict[str, Any]:
+        """Deliver the most recent non-empty dictation, cancelled or not, to the focused app."""
+        item = self._last_dictation()
+        self.injector.inject(str(item["text"]), paste=paste)
+        return {
+            "ok": True,
+            "transcript_id": item["id"],
+            "delivery": "paste" if paste else "clipboard",
+        }
+
     def copy_transcript(self, transcript_id: int) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item or not str(item["text"]):
@@ -378,6 +404,27 @@ class TalkiesService:
     def hotkey_info(self) -> dict[str, Any]:
         listener = self.hotkeys
         recommendation = listener.recommendation() if listener else None
+        if IS_MACOS:
+            from .macos import MAC_KEY_LABELS, _permission_subject
+
+            error = getattr(listener, "tap_error", None)
+            running = bool(listener and listener.running)
+            return {
+                "binding": self.config.behavior.hold_key,
+                "available": running,
+                "presets": [
+                    {"binding": binding, "label": label}
+                    for binding, label in MAC_KEY_LABELS.items()
+                ],
+                "recommendation": recommendation or "Fn",
+                "recommendation_reason": (
+                    _mac_hotkey_reason(self.config.behavior.hold_key)
+                    if running
+                    else error
+                    or "Allow Input Monitoring for "
+                    f"{_permission_subject()}, then restart Talkies."
+                ),
+            }
         return {
             "binding": self.config.behavior.hold_key,
             "available": bool(listener and listener.running),
@@ -393,7 +440,10 @@ class TalkiesService:
             if self.active:
                 raise RuntimeError("Finish the current recording before changing the hotkey")
             if not self.hotkeys or not self.hotkeys.running:
-                raise RuntimeError("Key detection requires a running X11 hotkey listener")
+                raise RuntimeError(
+                    "Key detection requires a running hotkey listener"
+                    + (" (check Input Monitoring permission)" if IS_MACOS else " (X11 only)")
+                )
             return self.hotkeys.begin_capture()
 
     def hotkey_capture_status(self) -> dict[str, Any]:
@@ -447,6 +497,10 @@ class TalkiesService:
                 return self.undo_cancel(
                     int(request["transcript_id"]) if request.get("transcript_id") else None
                 )
+            if command == "paste_last":
+                return self.paste_last()
+            if command == "copy_last":
+                return self.paste_last(paste=False)
             if command == "retry_transcript":
                 return self.retry_transcript(int(request["transcript_id"]))
             if command == "paste_transcript":
@@ -471,18 +525,49 @@ class TalkiesService:
             self._operation_lock.release()
 
 
+def _mac_hotkey_reason(binding: str) -> str:
+    keys = (
+        "Hold Fn (Globe) to dictate, press Space while holding it for hands-free, Esc cancels "
+        "and Control+Command+V pastes the last transcript, as in Wispr Flow."
+        if binding == "Fn"
+        else "Fn (Globe) matches Wispr Flow; Right Option and Right Command are alternatives."
+    )
+    from .macos import fn_key_system_action
+
+    action = fn_key_system_action() if "Fn" in binding.split("+") else None
+    if action:
+        keys += (
+            f" macOS also uses the Globe key to {action}: set System Settings → Keyboard → "
+            "Press 🌐 key to → Do Nothing."
+        )
+    return keys + " Select Capture key press to use another key."
+
+
 class Daemon:
     def __init__(self, service: TalkiesService | None = None) -> None:
         self.service = service or TalkiesService()
         self.running = True
         self.server: socket.socket | None = None
         self.dashboard: DashboardHandle | None = None
-        self.hotkeys: XInputHotkeyListener | None = None
+        self.hotkeys: HotkeyListener | None = None
 
     def _signal(self, _signum: int, _frame: FrameType | None) -> None:
         self.running = False
         if self.server:
             self.server.close()
+
+    def _finish_active_recording(self) -> None:
+        """Close ffmpeg cleanly on shutdown so the mic is released and the WAV is valid.
+
+        The file stays in the recordings folder; the next start recovers it into history.
+        """
+        if not self.service.active:
+            return
+        try:
+            self.service.recorder.stop()
+        except Exception:
+            LOG.exception("Could not finish the active recording during shutdown")
+        self.service.active = None
 
     def _stop_companions(self) -> None:
         if self.hotkeys:
@@ -493,6 +578,28 @@ class Daemon:
             self.dashboard.shutdown()
             self.dashboard = None
         stop_overlay()
+
+    def _create_hotkey_listener(self) -> HotkeyListener | None:
+        behavior = self.service.config.behavior
+        if not behavior.hold_hotkey:
+            return None
+
+        def callback(action: str) -> None:
+            self.service.handle({"command": action, "mode": "dictation"})
+
+        if IS_MACOS:
+            from .macos import MacHotkeyListener, permissions
+
+            # Ask at startup, but not after an idle recycle: the answer has not changed.
+            granted = permissions(prompt=not os.environ.get("TALKIES_RECYCLED"))
+            missing = [name for name, ok in granted.items() if not ok]
+            if missing:
+                LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
+            return MacHotkeyListener(callback, hold_key=behavior.hold_key)
+        x11_session = os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
+        if x11_session and os.environ.get("DISPLAY"):
+            return XInputHotkeyListener(callback, hold_key=behavior.hold_key)
+        return None
 
     def serve(self) -> None:
         path = socket_path()
@@ -507,12 +614,8 @@ class Daemon:
         self.server.listen(64)
         self.server.settimeout(1)
         start_overlay(lambda action: self.service.handle({"command": action}))
-        x11_session = os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
-        if self.service.config.behavior.hold_hotkey and x11_session and os.environ.get("DISPLAY"):
-            self.hotkeys = XInputHotkeyListener(
-                lambda action: self.service.handle({"command": action, "mode": "dictation"}),
-                hold_key=self.service.config.behavior.hold_key,
-            )
+        self.hotkeys = self._create_hotkey_listener()
+        if self.hotkeys:
             self.service.hotkeys = self.hotkeys
             self.hotkeys.start()
         try:
@@ -531,6 +634,7 @@ class Daemon:
                     self._stop_companions()
                     self.server.close()
                     path.unlink(missing_ok=True)
+                    os.environ["TALKIES_RECYCLED"] = "1"
                     os.execv(sys.executable, [sys.executable, "-m", "talkies", "daemon"])
                 try:
                     connection, _ = self.server.accept()
@@ -556,5 +660,12 @@ class Daemon:
                     if response.get("shutdown"):
                         self.running = False
         finally:
+            self._finish_active_recording()
             self._stop_companions()
             path.unlink(missing_ok=True)
+
+
+def _mac_permissions() -> dict[str, bool]:
+    from .macos import permissions
+
+    return permissions()

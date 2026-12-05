@@ -7,6 +7,8 @@ import subprocess
 import time
 from dataclasses import dataclass
 
+from .platform import IS_MACOS
+
 LOG = logging.getLogger(__name__)
 
 
@@ -55,6 +57,11 @@ def active_window_id() -> str | None:
 
 
 def window_app_name(window_id: str | None) -> str | None:
+    if IS_MACOS:
+        from .macos import frontmost_app
+
+        pid, name = frontmost_app()
+        return name if pid == window_id else None
     if not window_id or not shutil.which("xprop"):
         return None
     result = _run(["xprop", "-id", window_id, "WM_CLASS"])
@@ -84,6 +91,10 @@ class TextInjector:
     restore_delay_ms: int = 350
 
     def capture_target(self) -> str | None:
+        if IS_MACOS:
+            from .macos import frontmost_app
+
+            return frontmost_app()[0]
         return active_window_id() if shutil.which("xdotool") else None
 
     def inject(
@@ -94,6 +105,9 @@ class TextInjector:
         target_window_id: str | None = None,
     ) -> None:
         if not text:
+            return
+        if IS_MACOS:
+            self._inject_macos(text, paste=paste, target_app_id=target_window_id)
             return
         if not shutil.which("xclip"):
             raise InjectionError("xclip is required for clipboard injection")
@@ -141,3 +155,32 @@ class TextInjector:
             if self.restore_clipboard and clipboard_changed and paste:
                 time.sleep(self.restore_delay_ms / 1000)
                 _run(["xclip", "-selection", "clipboard", "-in"], input_text=previous)
+
+    def _inject_macos(self, text: str, *, paste: bool, target_app_id: str | None) -> None:
+        from . import macos
+
+        if paste and not macos.permissions()["accessibility"]:
+            raise InjectionError(
+                "Pasting needs Accessibility permission for "
+                f"{macos._permission_subject()}. The text is on the clipboard."
+                if macos.write_clipboard(text)
+                else "Pasting needs Accessibility permission"
+            )
+        previous = macos.read_clipboard() if self.restore_clipboard else None
+        if not macos.write_clipboard(text):
+            raise InjectionError("Could not update the clipboard")
+        if not paste:
+            return
+        try:
+            current, _name = macos.frontmost_app()
+            if target_app_id and current != target_app_id:
+                LOG.warning(
+                    "Focus changed during transcription; pasting into the new active app instead"
+                )
+            macos.send_paste()
+        finally:
+            # pbpaste returns "" for images and other non-text content; leave the dictated
+            # text in place then rather than wiping the clipboard.
+            if previous:
+                time.sleep(self.restore_delay_ms / 1000)
+                macos.write_clipboard(previous)
