@@ -29,7 +29,9 @@ fi
 # Talkies.app runs this environment's Python. A uv-managed Python only changes when Talkies is
 # reinstalled, whereas Homebrew's changes with every `brew upgrade`.
 printf 'Installing Talkies in an isolated environment…\n'
-uv tool install --force --managed-python --reinstall-package talkies-local .
+# Pin a Python that faster-whisper and onnxruntime publish wheels for; uv would
+# otherwise pick the newest release, which can be ahead of them.
+uv tool install --force --managed-python --python "${TALKIES_PYTHON_VERSION:-3.12}" --reinstall-package talkies-local .
 TALKIES_BIN="$(uv tool dir)/talkies-local/bin/talkies"
 if [[ ! -x "$TALKIES_BIN" ]]; then
   TALKIES_BIN="${HOME}/.local/bin/talkies"

@@ -59,7 +59,9 @@ for command in uv ffmpeg pactl xclip xdotool xprop xinput xmodmap systemctl gset
 done
 
 printf 'Installing Talkies in an isolated environment…\n'
-uv tool install --force --reinstall-package talkies-local .
+# Pin a Python that faster-whisper and onnxruntime publish wheels for; uv would
+# otherwise pick the newest release, which can be ahead of them.
+uv tool install --force --python "${TALKIES_PYTHON_VERSION:-3.12}" --reinstall-package talkies-local .
 TALKIES_BIN="$(uv tool dir)/talkies-local/bin/talkies"
 if [[ ! -x "$TALKIES_BIN" ]]; then
   TALKIES_BIN="${HOME}/.local/bin/talkies"
