@@ -15,6 +15,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from . import systap
 from .audio import AudioRecorder
 from .companion import (
     ASSISTANTS,
@@ -229,6 +230,8 @@ class TalkiesService:
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
         self.recorder.start(destination, include_system_audio=mode == "meeting")
+        if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
+            self._check_system_audio_permission()
         live = None
         transcribe_samples = getattr(self.transcriber, "transcribe_samples", None)
         if mode != "dictation" and self.config.behavior.live_transcription and transcribe_samples:
@@ -308,6 +311,23 @@ class TalkiesService:
             "pending_seconds": round(live.pending_seconds(), 1),
             "error": live.error,
         }
+
+    def _check_system_audio_permission(self) -> None:
+        """Say so when only the microphone side of a meeting can be recorded."""
+
+        answer = systap.permission()
+        if answer == "denied":
+            notify(
+                "Only your side is being recorded",
+                "Allow Talkies under System Settings → Privacy & Security → "
+                "Screen & System Audio Recording, then record again.",
+                urgency="critical",
+            )
+        elif answer == "undetermined":
+            notify(
+                "Allow System Audio Recording",
+                "macOS asks once so Talkies can hear the other side of the call.",
+            )
 
     def check_meetings(self) -> MeetingEvent | None:
         """Look for a call using the microphone; offer to record it, or record it (auto)."""

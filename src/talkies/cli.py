@@ -163,7 +163,18 @@ def _mac_checks() -> dict[str, bool]:
         checks["PyObjC"] = True
     except ImportError:
         checks["PyObjC"] = False
+    from . import audio, systap
     from .macos import running_fn_dictation_apps
+
+    if systap.available():
+        print("Meeting speaker audio: talkies-systap (Core Audio process tap)")
+    elif audio.default_monitor_source():
+        print("Meeting speaker audio: BlackHole")
+    else:
+        print(
+            "Meeting speaker audio: not available. Install the Xcode Command Line Tools "
+            "(xcode-select --install) on macOS 14.2+, or BlackHole."
+        )
 
     others = running_fn_dictation_apps()
     checks["no other Fn dictation app running"] = not others

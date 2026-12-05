@@ -1,0 +1,129 @@
+"""The speaker side of meetings on macOS, without BlackHole: the talkies-systap helper.
+
+talkies-systap (native/systap.swift) captures what the Mac plays through a Core Audio process
+tap (macOS 14.2+) and streams it as 16 kHz mono PCM on stdout. It is compiled on this machine
+with swiftc (Xcode Command Line Tools) into Talkies' data folder, outside Talkies.app: the app
+bundle's code signature never changes because of it, so the user's Accessibility and Input
+Monitoring permissions are kept. Launched by the daemon, it is attributed to Talkies, so the
+"System Audio Recording" permission prompt names Talkies.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import platform
+import shutil
+import subprocess
+from importlib import resources
+from pathlib import Path
+
+from .config import data_dir
+from .platform import IS_MACOS
+
+LOG = logging.getLogger(__name__)
+
+HELPER_NAME = "talkies-systap"
+MIN_MACOS = (14, 2)
+# System Settings > Privacy & Security > Screen & System Audio Recording
+PERMISSION_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
+
+
+def helper_path() -> Path:
+    return data_dir() / "bin" / HELPER_NAME
+
+
+def _source() -> bytes:
+    return resources.files("talkies").joinpath("native/systap.swift").read_bytes()
+
+
+def supported(version: str | None = None) -> bool:
+    if not IS_MACOS and version is None:
+        return False
+    release = version if version is not None else platform.mac_ver()[0]
+    try:
+        parts = tuple(int(part) for part in release.split(".")[:2])
+    except ValueError:
+        return False
+    return parts + (0,) * (2 - len(parts)) >= MIN_MACOS
+
+
+def build(*, force: bool = False) -> Path | None:
+    """Compile the helper if it is missing or its source changed; None when it can't be."""
+
+    if not supported():
+        return None
+    path = helper_path()
+    source = _source()
+    digest = hashlib.sha256(source).hexdigest()
+    stamp = path.with_suffix(".sha256")
+    if not force and path.exists() and stamp.exists() and stamp.read_text().strip() == digest:
+        return path
+    swiftc = shutil.which("swiftc")
+    if swiftc is None:
+        LOG.info("swiftc not found (xcode-select --install); meetings need BlackHole instead")
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    source_path = path.with_suffix(".swift")
+    source_path.write_bytes(source)
+    building = path.with_name(path.name + ".building")
+    result = subprocess.run(
+        [swiftc, "-O", str(source_path), "-o", str(building)],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    if result.returncode != 0:
+        LOG.warning("Could not build %s: %s", HELPER_NAME, result.stderr.strip()[-2000:])
+        building.unlink(missing_ok=True)
+        return None
+    building.replace(path)
+    stamp.write_text(digest + "\n")
+    LOG.info("Built %s", path)
+    return path
+
+
+def available() -> Path | None:
+    """The helper, built if needed, on a Mac that supports process taps."""
+
+    try:
+        return build()
+    except (OSError, subprocess.SubprocessError):
+        LOG.exception("Could not prepare %s", HELPER_NAME)
+        return None
+
+
+def permission(path: Path | None = None) -> str:
+    """authorized | denied | undetermined | unknown, without prompting."""
+
+    path = path or helper_path()
+    if not path.exists():
+        return "unknown"
+    try:
+        result = subprocess.run(
+            [str(path), "--preflight"], capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    answer = result.stdout.strip()
+    return answer if answer in {"authorized", "denied", "undetermined"} else "unknown"
+
+
+def start(path: Path) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(
+        [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    )
+
+
+def stop(process: subprocess.Popen[bytes]) -> None:
+    """Stop the helper without ever waiting long: it can block while a prompt is open."""
+
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=2)

@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import systap
 from .config import AudioConfig
 from .platform import IS_MACOS
 
@@ -57,7 +58,13 @@ def default_monitor_source(run: callable = subprocess.run) -> str | None:
     return f"{sink}.monitor" if result.returncode == 0 and sink else None
 
 
+# The speaker side of a meeting arriving on ffmpeg's stdin from talkies-systap (macOS).
+SYSTEM_AUDIO_PIPE = "pipe:0"
+
+
 def _input_args(device: str, macos: bool) -> list[str]:
+    if device == SYSTEM_AUDIO_PIPE:  # talkies-systap: 16 kHz mono s16le
+        return ["-f", "s16le", "-ar", "16000", "-ac", "1", "-i", SYSTEM_AUDIO_PIPE]
     if not macos:
         return ["-f", "pulse", "-i", device]
     # avfoundation names inputs "<video>:<audio>"; an empty video part means audio only.
@@ -112,6 +119,8 @@ class AudioRecorder:
     config: AudioConfig
     process: subprocess.Popen[bytes] | None = None
     destination: Path | None = None
+    system_tap: subprocess.Popen[bytes] | None = None  # talkies-systap, for macOS meetings
+    system_source: str | None = None  # where the speaker side comes from: tap | loopback | monitor
 
     def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
         if self.process is not None:
@@ -119,21 +128,36 @@ class AudioRecorder:
         if not shutil.which("ffmpeg"):
             raise AudioError("ffmpeg is required but was not found")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        monitor = default_monitor_source() if include_system_audio else None
-        if include_system_audio and not monitor:
-            raise AudioError(
-                "No speaker loopback device (BlackHole) was found; meeting recording was not "
-                "started. Install BlackHole and route your output through it."
-                if IS_MACOS
-                else "No speaker monitor source was found; meeting recording was not started"
-            )
+        monitor = None
+        tap = None
+        self.system_source = None
+        if include_system_audio:
+            helper = systap.available() if IS_MACOS else None
+            if helper is not None:
+                # The speaker side from a Core Audio process tap: no BlackHole, no routing.
+                tap = systap.start(helper)
+                monitor, self.system_source = SYSTEM_AUDIO_PIPE, "tap"
+            else:
+                monitor = default_monitor_source()
+                self.system_source = "loopback" if IS_MACOS else "monitor"
+            if not monitor:
+                raise AudioError(
+                    "Meeting recording needs the speaker audio: install the Xcode Command Line "
+                    "Tools (xcode-select --install) on macOS 14.2 or later, or install BlackHole "
+                    "and route your output through it."
+                    if IS_MACOS
+                    else "No speaker monitor source was found; meeting recording was not started"
+                )
         command = recording_command(destination, self.config, include_system_audio, monitor)
         self.process = subprocess.Popen(
             command,
-            stdin=subprocess.DEVNULL,
+            stdin=tap.stdout if tap and tap.stdout else subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
         )
+        if tap is not None and tap.stdout is not None:
+            tap.stdout.close()  # ffmpeg owns the read end now
+        self.system_tap = tap
         self.destination = destination
         try:
             self.process.wait(timeout=0.15)
@@ -141,9 +165,15 @@ class AudioRecorder:
             return
         error_bytes = self.process.stderr.read() if self.process.stderr else b""
         error = error_bytes.decode(errors="replace")
+        self._stop_tap()
         self.process = None
         self.destination = None
         raise AudioError(error.strip() or "ffmpeg could not start recording")
+
+    def _stop_tap(self) -> None:
+        tap, self.system_tap = self.system_tap, None
+        if tap is not None:
+            systap.stop(tap)
 
     def stop(self) -> Path:
         if self.process is None or self.destination is None:
@@ -159,6 +189,7 @@ class AudioRecorder:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+        self._stop_tap()
         self.process = None
         self.destination = None
         if not destination.exists() or destination.stat().st_size <= 44:

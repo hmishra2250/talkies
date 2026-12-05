@@ -18,7 +18,7 @@ unless the user sends it, one explicit action at a time.
 | Local MCP server: live meeting + history tools for Claude Desktop / Claude Code | Done | `mcp.py`, [mcp.md](mcp.md) |
 | "Ask about this meeting": ⌃⌘M paste, menu bar Ask Claude/ChatGPT, `talkies context`/`ask` | Done | `companion.py` |
 | Meeting detection (Zoom, Teams, Meet, Slack, FaceTime) with a notify prompt | Done | `meetings.py` |
-| System audio without BlackHole (Core Audio process taps) | Planned (phase 4) | |
+| System audio without BlackHole (Core Audio process taps) | Done | `systap.py`, `native/systap.swift` |
 | Live meeting view on the dashboard, with the user's own notes | Planned (phase 5) | |
 | Notes + Enhance: the user's bullets expanded from the transcript | Planned (phase 6) | |
 
@@ -96,7 +96,16 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
 - Modes like Superwhisper: Off · Notify ("Zoom is using the microphone. Record this meeting?")
   · Auto. Default Notify. Auto-stop prompt when the app releases the microphone.
 
-### 4. System audio without BlackHole
+### 4. System audio without BlackHole (done)
+
+`talkies install` compiles `native/systap.swift` with `swiftc` into Talkies' data folder
+(`bin/talkies-systap`), rebuilt only when the source changes. Meetings on macOS 14.2+ use it
+for the speaker side, BlackHole is the fallback, and without either Talkies explains what to
+install. The helper writes silence whenever real audio stops (for example while the permission
+prompt is open), so the microphone side never stalls. When the permission is denied or not
+yet asked, Talkies says so as the meeting starts instead of quietly recording one side.
+`NSAudioCaptureUsageDescription` is not in the bundle yet (macOS 26.5 prompts without it); it
+goes in with the next change that touches the bundle anyway.
 
 Core Audio process taps (macOS 14.2+) capture the speaker output with only the "System Audio
 Recording" permission. Spike result: a 155-line Swift helper (`CATapDescription` global tap
