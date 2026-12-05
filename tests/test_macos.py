@@ -432,3 +432,15 @@ def test_open_accessibility_settings_opens_the_privacy_pane() -> None:
     assert calls == [
         ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]
     ]
+
+
+def test_control_command_m_pastes_the_meeting_so_far() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    flags = CONTROL_COMMAND | 0x8 | 0x1
+    assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, flags, False) is True
+    assert listener._on_event(macos._KEY_UP, macos._M_KEYCODE, 0, False) is True
+    drain_all(listener)
+    assert actions == ["paste_context"]
+    # Command+M (minimise) is not touched.
+    assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, 0x100000, False) is False

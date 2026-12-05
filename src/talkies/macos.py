@@ -140,6 +140,7 @@ _V_KEYCODE = 9
 _Z_KEYCODE = 6  # kVK_ANSI_Z
 _FN_KEYCODE = 63
 _C_KEYCODE = 8
+_M_KEYCODE = 46  # kVK_ANSI_M
 _SHIFT_FLAG = 0x00020000  # kCGEventFlagMaskShift
 _CONTROL_FLAG = 0x00040000  # kCGEventFlagMaskControl
 _OPTION_FLAG = 0x00080000  # kCGEventFlagMaskAlternate
@@ -151,6 +152,7 @@ _SHORTCUT_FLAGS = _SHIFT_FLAG | _CONTROL_FLAG | _OPTION_FLAG | _COMMAND_FLAG
 MAC_COMMAND_SHORTCUTS: dict[int, str] = {
     _V_KEYCODE: "paste_last",
     _C_KEYCODE: "copy_last",
+    _M_KEYCODE: "paste_context",  # the meeting so far, into an assistant's chat box
 }
 
 

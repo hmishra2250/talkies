@@ -627,7 +627,11 @@ class TalkiesService:
     ) -> dict[str, Any]:
         """Paste the meeting so far into the focused app (an assistant's chat box, say)."""
 
-        context = self._meeting_context(minutes=minutes, preset=preset)
+        try:
+            context = self._meeting_context(minutes=minutes, preset=preset)
+        except ValueError:
+            publish({"kind": "quiet", "message": "No meeting yet", "detail": "Nothing to paste"})
+            raise
         self.injector.inject(context.text, paste=paste)
         detail = f"{context.segments} lines" if context.segments else "Nothing transcribed yet"
         publish(

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .companion import PRESETS
 from .config import runtime_dir, state_dir
 
 LOG = logging.getLogger("talkies.app")
@@ -594,6 +595,11 @@ class AppCore:
         return thread
 
 
+# "Ask About This Meeting" in the menu bar: each assistant with these questions.
+ASSISTANT_MENU = (("claude", "Claude"), ("chatgpt", "ChatGPT"))
+ASK_PRESETS = ("catch_up", "reply", "explain", "decisions", "follow_up")
+
+
 # --- single instance and cross-process signalling -----------------------------------------------
 
 
@@ -1077,8 +1083,32 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "toggleMeeting:",
                 enabled=usable and (meeting or not state.recording),
             )
-            separator()
             shortcut = NSEventModifierFlagControl | NSEventModifierFlagCommand
+            live = state.recording and state.mode in {"meeting", "note"}
+            if live or (usable and not state.recording):
+                # Mid-meeting (or just after one): bring the conversation to an assistant.
+                separator()
+                title = "Paste Meeting So Far" if live else "Paste Last Meeting"
+                add(title, "pasteContext:", key="m", mask=shortcut, enabled=state.available)
+                ask = add("Ask About This Meeting" if live else "Ask About Last Meeting")
+                ask.setEnabled_(state.available)
+                submenu = NSMenu.alloc().init()
+                for assistant, assistant_name in ASSISTANT_MENU:
+                    heading = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                        assistant_name, None, ""
+                    )
+                    heading.setEnabled_(False)
+                    submenu.addItem_(heading)
+                    for preset in ASK_PRESETS:
+                        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                            PRESETS[preset][0], "askAssistant:", ""
+                        )
+                        item.setTarget_(self)
+                        item.setIndentationLevel_(1)
+                        item.setRepresentedObject_(f"{assistant}:{preset}")
+                        submenu.addItem_(item)
+                ask.setSubmenu_(submenu)
+            separator()
             idle = usable and not state.recording
             add("Paste Last Transcript", "pasteLast:", key="v", mask=shortcut, enabled=idle)
             add("Copy Last Transcript", "copyLast:", key="c", mask=shortcut, enabled=idle)
@@ -1127,6 +1157,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def copyLast_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "copy_last"})
+
+        def pasteContext_(self, _sender):  # noqa: N802
+            self.core.dispatch({"command": "paste_context"})
+
+        def askAssistant_(self, sender):  # noqa: N802
+            assistant, preset = str(sender.representedObject()).split(":", 1)
+            self.core.dispatch({"command": "ask", "assistant": assistant, "preset": preset})
 
         def openWindow_(self, _sender):  # noqa: N802
             self.showWindow()
