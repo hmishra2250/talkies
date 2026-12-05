@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlparse
@@ -340,3 +341,23 @@ def test_dashboard_retry_routes_to_service_and_returns_item(tmp_path: Path) -> N
         ]
     finally:
         handle.shutdown()
+
+
+def test_dashboard_script_targets_exist_in_markup(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    handle = start_dashboard(store, port=0)
+    try:
+        html = _read_text(handle.url)
+        script = _read_text(f"{handle.url}app.js")
+        css = _read_text(f"{handle.url}app.css")
+    finally:
+        handle.shutdown()
+    ids = set(re.findall(r'querySelector\("#([A-Za-z][\w-]*)"\)', script))
+    assert ids, "expected app.js to bind elements by id"
+    missing = sorted(name for name in ids if f'id="{name}"' not in html)
+    assert missing == []
+    icons = set(re.findall(r'"(i-[\w-]+)"', script))
+    missing_icons = sorted(name for name in icons if f'<symbol id="{name}"' not in html)
+    assert missing_icons == []
+    assert "prefers-color-scheme: dark" in css
+    assert "prefers-reduced-motion" in css

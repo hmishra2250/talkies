@@ -524,6 +524,7 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "metadata": metadata,
         "words": _word_count(text),
         "duration_seconds": _duration_seconds(row, metadata),
+        "app_name": str(row["app_name"]) if row.get("app_name") else None,
     }
 
 

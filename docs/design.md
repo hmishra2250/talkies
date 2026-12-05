@@ -1,0 +1,281 @@
+# Talkies design system
+
+Talkies has one job: you hold a key, speak, let go, and your words appear at the cursor. Nothing
+leaves the machine. The design is built around that job. It should be calm while you work, clear
+at the moment the text lands, and quiet about everything else.
+
+This file covers the web dashboard (`src/talkies/web/`), the macOS recording pill
+(`src/talkies/macos_overlay.py`), the Linux Tk overlay, and the native macOS shell spec that
+`macos_app.py` implements.
+
+## 1. Principles
+
+| Principle | What it means here | Why it works |
+| --- | --- | --- |
+| **Calm technology** | The app lives at the edge of attention: a small pill while you speak, nothing when you don't. The dashboard has no badges, unread counts or charts. | Weiser and Brown: tools that move between the periphery and the centre of attention only when needed earn trust and cost little attention. |
+| **Your words are the content** | Transcripts are set in a book serif (New York on macOS). Chrome, labels and controls use the system sans. | Changing the typeface separates *what you said* from *the app*, so the history reads like a notebook, not a log. |
+| **Peak–end** | The two moments people remember are the paste (the peak) and the confirmation as the pill fades (the end). Both get the strongest colour (Aqua Splash), a small scale pop on the check, and the word count. Everything else stays neutral. | Kahneman's peak–end rule: people judge an experience mostly by its most intense moment and how it ends. |
+| **Progressive disclosure** | History shows the text, status and three icon actions. Edit, audio, mode labels, retry and the raw key binding only appear when they apply. Dictation is the default mode, so it is not labelled; notes and meetings are. | Hick's law: fewer visible choices mean faster decisions. Default states are not repeated on every row. |
+| **Visible trust** | Every surface says where the data lives ("Transcribed on this device. Nothing is uploaded."), the settings page explains it in full, and permissions are shown in plain language. No network fonts, no CDN, no telemetry. | Privacy that people can see reduces the uncertainty that stops them dictating sensitive things. |
+| **Competence feedback** | The history page leads with one sentence: "58 words today, 117 this week. You speak at 152 wpm, about 3.8× faster than typing." | A concrete, personal benefit reinforces the habit (self-efficacy) better than a grid of KPI cards. |
+| **Keyboard first, never hover-only** | `/` or ⌘F focuses search, arrow keys move the status filter, ⌘↩ saves an edit and Esc discards it. Every action is a visible button (icon plus tooltip and aria-label). Hover only adds a tint. | The window runs in a WKWebView and on touchpads; essential actions can't depend on hover. |
+
+## 2. Colour
+
+### Pantone anchor
+
+As of December 2026, the current Pantone Color of the Year is **2027's Aqua Splash, PANTONE 14-4812**
+(announced 1 December 2026). It follows **2026's Cloud Dancer, PANTONE 11-4201**. Pantone describes
+Aqua Splash as a restorative blue-green and a counterweight to screen fatigue, which suits a calm
+voice tool. We use both colours with clear jobs:
+
+- **Aqua Splash `#85CED1`** is the signature. It is *the voice*: the live waveform, the paste
+  confirmation, the primary button fill (with ink text, 9.8:1), focus and selection, and the app
+  icon's waveform. It is too light for text on white, so light mode uses a deep derivative,
+  **Lagoon `#0B6468`**, for text and icons.
+- **Cloud Dancer `#F0EEE9`** is the soft white *on dark surfaces*: the recording pill's text, the
+  toast's text and the app icon's caret. A slightly warm white is easier on the eye than `#FFF` on
+  near-black. We chose not to use it as the light canvas: a warm cream canvas has become a generic
+  look, and it would clash with the cool aqua.
+
+Screen values are Pantone's sRGB approximations (TCX). Swatch-match physical work.
+
+### Tokens
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--canvas` | `#F7F9F9` | `#0D1719` | Window background (cool, faintly aqua; not cream) |
+| `--sidebar` (Mist) | `#EDF2F2` | `#0A1315` | Sidebar |
+| `--surface` | `#FFFFFF` | `#132124` | Inputs, grouped lists, key caps |
+| `--ink` (Abyss) | `#0E1B1E` | `#E9EEEC` | Primary text. Deep sea ink, not neutral black |
+| `--ink-2` (Tide) | `#56686C` | `#93A5A7` | Secondary text, icons |
+| `--ink-3` | `#8A9A9D` | `#66797C` | Placeholders and decorative arrows only (not for essential text) |
+| `--accent-ink` (Lagoon) | `#0B6468` | `#85CED1` | Accent text and icons, focus ring, "Pasted" |
+| `--accent-wash` (Shallows) | `#E3F0F0` | `rgba(133,206,209,.10)` | Selected nav, privacy card, new-entry glow |
+| `--aqua-splash` | `#85CED1` | `#85CED1` | Primary button, waveform, toast check |
+| `--cloud-dancer` | `#F0EEE9` | `#F0EEE9` | Text on the pill and toast |
+| `--danger` | `#C93A3A` | `#FF8A80` | Failed, recording dot, errors |
+| `--saved` | `#5B6F8A` | `#9DB0CC` | "Saved" status (notes, meetings) |
+| `--hair` / `--hair-strong` | ink at 8% / 15% | light at 8% / 15% | Borders and dividers |
+
+Measured contrast (WCAG 2.x): ink on canvas 16.6:1; Tide on canvas 5.5:1, on white 5.9:1, on Mist
+5.2:1; Lagoon on white 6.9:1, on Shallows 5.9:1; ink on Aqua Splash 9.8:1; Aqua Splash on the dark
+canvas 10.2:1; dark Tide on the dark canvas 7.1:1; danger on white 5.1:1, dark danger on the dark
+canvas 8.0:1; Cloud Dancer on the pill 12.7:1. All text pairs pass AA; most pass AAA.
+
+Status colours are always paired with a word ("Pasted", "Failed"), never colour alone.
+
+## 3. Type
+
+| Role | Family | Size / line height | Weight |
+| --- | --- | --- | --- |
+| Hero sentence | System sans (SF Pro Display) | 30 / 1.2, −0.025em | 500, numbers 650, tabular |
+| View title | System sans | 24 / 1.2, −0.02em | 650 |
+| Transcript ("voice") | `ui-serif` → New York, Iowan Old Style, Charter, Source Serif, Georgia | 16.5 / 1.55, max 66ch | 400 |
+| Body / lede | System sans | 14.5 / 1.5 | 400–450 |
+| UI (controls, nav) | System sans | 13–13.5 / 1.45 | 500–550 |
+| Meta (times, counts) | System sans | 12, tabular numerals | 400–600 |
+| Caption, key caps | System sans | 11.5 | 550 |
+
+Stacks: `system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI",
+Cantarell, Ubuntu, sans-serif`. No web fonts are bundled: SF Pro and New York ship with macOS, and
+Linux falls back to the desktop sans and the best installed serif. Sentence case everywhere; no
+all-caps labels.
+
+## 4. Space, shape, elevation
+
+- **Spacing**: 4-pt scale `4 8 12 16 24 32 48 64`. Content column max 720px + 48px gutters; at the
+  ~960×680 native size that leaves about 650px of text, roughly 66 characters of serif.
+- **Radii** reflect hierarchy: key caps 6, controls and nav 8, segmented thumb 7 inside a 9 track,
+  grouped lists, entries and banners 12, the pill and toast fully round.
+- **Elevation**: flat by default. `shadow-1` (1px) for controls and grouped lists, `shadow-2` for
+  the selected segment and onboarding key, `shadow-3` for the toast. Borders are hairlines at
+  8–15% ink. No gradient washes.
+
+## 5. Motion
+
+| Token | Value | Use |
+| --- | --- | --- |
+| fast | 120ms ease | Hover and press tints |
+| base | 180ms `cubic-bezier(.2,.8,.2,1)` | Segmented control, state changes |
+| enter | 260ms same curve | View change (only after navigation), toast |
+| pill appear | 220ms, 10px rise and fade | Recording pill in |
+| pill hide | 200ms, 5px fall and fade | Recording pill out |
+| result pop | 280ms, scale 0.6→1 | Check, cross or warning in the pill |
+| fresh entry | 2.6s aqua glow fading out | New transcript arriving while the window is open |
+
+Only one animation runs without user input: the fn key on the empty-state screen presses and the
+waveform rises, demonstrating the gesture. `prefers-reduced-motion` (and macOS "Reduce motion" for
+the pill) turns animations into instant changes; the pill keeps its fade but drops the slide and
+shows a static waveform.
+
+## 6. Components (web)
+
+- **Sidebar**: brand mark, live service status (dot plus words: "Ready, small.en",
+  "Recording dictation", "Transcribing…", "Not running"), four sections (History, Dictionary,
+  Shortcuts, Settings) with counts, and a footer with the hold hint as a key cap and the privacy
+  line. Below 720px it becomes a top bar with icon-only navigation.
+- **Hero sentence**: words today and this week, and the speaking pace compared with 40 wpm typing.
+  It is hidden on a fresh install.
+- **Toolbar** (sticky, blurred): search with a `/` hint key, segmented status filter with counts
+  (Cancelled and Failed hide at zero), refresh.
+- **Timeline entry**: time gutter (mode label only for notes and meetings) | serif text, then a
+  footer with status tag, words, duration, audio player, and icon actions (copy, edit,
+  cancel/restore). Failed rows show the reason and a primary **Retry transcription** button.
+  Entries are grouped under Today, Yesterday, weekday or date.
+- **Editor**: inline serif textarea; Save (primary), Discard, ⌘↩ and Esc.
+- **Audio player**: round play/pause button; a progress line appears while playing.
+- **Key caps**: `.cap` (inline) and `.cap-lg` (shortcut list). macOS glyphs: fn, ⌃, ⌥, ⌘, ⇧,
+  "right ⌥" and so on. Linux names: Right Ctrl, Super.
+- **Shortcuts page**: the gesture vocabulary (hold to dictate, hands-free, cancel, paste last, copy
+  last; Linux shows double-tap and the overlay Cancel), followed by the Talk key card (preset
+  picker, raw binding with detect and clear, Save key).
+- **Settings page**: grouped lists in the System Settings style (Transcription, Permissions on
+  macOS, History breakdown) and the privacy card. Values are read-only and the page says which file
+  to edit.
+- **Toast**: a dark pill (the same object as the native overlay) for copy and key changes.
+- **States**: skeleton rows while loading; first-run onboarding with the animated key; "nothing
+  matches" with a reset; an inline feed error with a retry; a sticky "Talkies isn't responding"
+  banner when the daemon stops answering (health is polled every 4 seconds while the page is
+  visible, and new transcripts slide in with the aqua glow).
+
+## 7. Recording pill (macOS overlay)
+
+A 40px-tall non-activating `NSPanel` (status window level, joins all Spaces, full-screen
+auxiliary, ignored by window cycling), 64px above the bottom of the visible frame of the screen
+under the pointer.
+
+- **Material**: `NSVisualEffectView` HUD material, behind-window blending, always active, forced
+  Dark Aqua, under a 70% Abyss tint with a 1px Cloud Dancer hairline at 10%. Corner radius 20.
+- **Layout**: 14px leading inset, a 26px indicator, title (13 semibold, Cloud Dancer), detail
+  (12, Cloud Dancer at 60%), elapsed time while recording (12 monospaced digits), and a 22px round
+  Cancel (SF Symbol `xmark`, tooltip "Cancel (esc)"). Width follows the content (minimum 132) and
+  animates between states.
+- **Indicator**: listening shows five Aqua Splash bars with a speech-like random envelope at 30fps;
+  transcribing shows a calm travelling wave at 75%; results use SF Symbols:
+  `checkmark.circle.fill` (aqua, for Pasted, Saved and Transcribed), `xmark.circle.fill` (muted,
+  Cancelled), `exclamationmark.triangle.fill` (coral, failures), `mic.slash.fill` (muted, no
+  speech). The waveform is an activity indicator, not a meter.
+- **Contract**: unchanged. `run_overlay(state_queue, action_queue)`, states from
+  `overlay._normalise_state` (status, message, detail, show_cancel, auto_hide_ms), and `"cancel"`
+  on the action queue. The Cancel button accepts the first mouse click, so it works without
+  activating Talkies.
+- **Suggested later**: an optional `level` field (0–1 RMS) published about 20 times a second
+  while recording would turn the bars into a true level meter. `_normalise_state` would need to
+  pass it through.
+
+The Linux Tk overlay follows the same palette in a simpler form: an ink panel with a hairline
+border, Cloud Dancer title, a muted detail on the same line, an aqua status dot that pulses while
+recording, and a flat Cancel button.
+
+## 8. Native macOS shell spec (for `macos_app.py`)
+
+### Window
+
+- Content size **960×680** by default, minimum **760×520**, `setFrameAutosaveName_("TalkiesMain")`,
+  centred on first launch.
+- Style mask: titled, closable, miniaturizable, resizable and **full-size content view**.
+  `titlebarAppearsTransparent = YES`, `titleVisibility = hidden`, no toolbar,
+  `tabbingMode = disallowed`. The page reserves about 50px at the top of the sidebar for the
+  traffic lights and 48px above the content.
+- Make the top 28px draggable: add a transparent `NSView` across the top of the web view that
+  returns `mouseDownCanMoveWindow = YES` and calls `window.performWindowDragWithEvent_` in
+  `mouseDown_` (double-click should zoom, following `AppleActionOnDoubleClick`). The page keeps
+  nothing clickable in that strip.
+- Tell the page it is in the shell: set `WKWebViewConfiguration.applicationNameForUserAgent` to
+  `"TalkiesMac"` (or load the URL with `?shell=mac`). That turns on the traffic-light insets and
+  native-style default cursors.
+- Avoid the white flash: set `window.backgroundColor` to a dynamic colour (`#F7F9F9` light,
+  `#0D1719` dark) and set the web view's `underPageBackgroundColor` to match (macOS 12+), or keep
+  `drawsBackground = NO` until the first `didFinishNavigation`.
+- **Optional vibrancy**: put an `NSVisualEffectView` (material `.sidebar`, behind-window) under the
+  left 216px, set the web view's `drawsBackground` to `NO`, and load with `?vibrancy`. The page then
+  leaves the sidebar transparent and paints only the content area.
+- External links open in the default browser; `#history`, `#dictionary`, `#shortcuts` and
+  `#settings` are same-document navigation and must be allowed. Deep links from the menu
+  (for example "Shortcuts…") can open the window at `/#shortcuts`.
+- Keep Edit menu items for ⌘C, ⌘V, ⌘A and ⌘Z working in text fields. Let ⌘F reach the page (it
+  focuses search), or map it to `evaluateJavaScript("document.querySelector('#searchInput').focus()")`.
+
+### Menu bar status item
+
+Template images (monochrome, tinted by macOS) for every state, so the item matches the system.
+Motion comes from SF Symbol effects (macOS 14+), with static fallbacks. `symbol()` already falls
+back to `mic` when a name is unavailable.
+
+| State | Symbol | Effect (macOS 14+) | Tooltip |
+| --- | --- | --- | --- |
+| Ready | `waveform` | none | Talkies is ready. Hold fn to dictate. |
+| Recording (any mode) | `waveform` | `.variableColor.iterative`, repeating | Listening… |
+| Hands-free recording | `waveform.badge.mic`, falling back to `waveform` | `.variableColor.iterative` | Listening hands-free. Press fn to finish. |
+| Transcribing | `waveform` | `.pulse`, repeating | Transcribing… |
+| Model loading or downloading | `arrow.down.circle` | none | Downloading the speech model… |
+| Permission needed | `exclamationmark.triangle` | none | Talkies needs permission. Open the menu. |
+| Daemon down or error | `waveform.slash`, falling back to `mic.slash` | none | Talkies isn't running |
+
+Optional custom glyph: `src/talkies/assets/menubar-template.svg` (18pt template, bars into a
+caret). Use it for Ready if you prefer a branded mark; keep SF Symbols for the other states. The
+current red-tinted recording icon is acceptable, but macOS already shows its orange microphone
+indicator, so a template symbol with the variable-colour effect is calmer.
+
+Menu structure and copy (sentence case in descriptions, title case for menu commands as macOS
+expects):
+
+```
+Ready to Dictate                              (disabled; or "Listening… 0:12", "Transcribing…")
+  Hold fn to dictate, fn + Space for hands-free   (disabled hint, secondary colour)
+─────────────
+Start Dictation                               (while recording: "Stop and Paste" / "Stop and Save")
+Cancel Recording                              (only while recording; shows "esc" as a hint)
+Record Voice Note                             (toggles to "Stop Voice Note")
+Record Meeting                                (toggles to "Stop Meeting Recording")
+─────────────
+Paste Last Transcript              ⌃⌘V        (hint only; the global shortcut does the work)
+Copy Last Transcript               ⌃⌘C
+─────────────
+Open Talkies…                       ⌘,
+Shortcuts…                                    (opens the window at #shortcuts)
+─────────────
+Permissions                                   (section header; shown only if one is missing,
+  ✓ Microphone                                 otherwise collapse to a single
+  Accessibility — Allow…                       "Permissions: All Allowed ✓" row)
+  Input Monitoring — Allow…
+─────────────
+Open at Login                         ✓
+Quit Talkies                       ⌘Q
+```
+
+The last error goes in the header row's tooltip and a single "Last Error: …" row. Don't stack
+multiple error rows.
+
+### App icon
+
+`src/talkies/assets/icon.svg` is the source and `src/talkies/assets/icon-1024.png` the 1024×1024
+render (transparent corners, macOS grid: an 824px rounded square inset 100px with a ~185px corner
+radius and a soft drop shadow).
+
+**Concept: speech becomes text at the cursor.** On a deep-water gradient (`#16444A` to `#091C1F`),
+three rounded Aqua Splash waveform bars with a soft glow lead into a Cloud Dancer I-beam text
+caret. It reads at 16px (bars and a caret) and uses the same marks as the sidebar logo, the
+favicon and the menu bar glyph.
+
+To build the `.icns`:
+
+```sh
+mkdir Talkies.iconset
+for s in 16 32 128 256 512; do
+  sips -z $s $s icon-1024.png --out Talkies.iconset/icon_${s}x${s}.png
+  sips -z $((s*2)) $((s*2)) icon-1024.png --out Talkies.iconset/icon_${s}x${s}@2x.png
+done
+iconutil -c icns Talkies.iconset -o Talkies.icns
+```
+
+To re-render the PNG after editing the SVG, open it in headless Chrome with
+`--default-background-color=00000000 --window-size=1024,1024 --screenshot`.
+
+## 9. Data the UI would use if the API offered it
+
+- `app_name` on history items (the store already records it, but `_normalise_transcript` drops it).
+  `app.js` already shows "in Slack" in the entry footer when `item.app_name` is present.
+- `busy` is already used ("Transcribing…" in the sidebar).
+- A `level` field for the pill (see section 7).

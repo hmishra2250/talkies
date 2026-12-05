@@ -202,40 +202,60 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     window.withdraw()
     window.overrideredirect(True)
     window.attributes("-topmost", True)
-    window.configure(bg="#171717")
+    with suppress(Exception):
+        window.attributes("-alpha", 0.96)
+    window.configure(bg=_TK_BORDER)
 
     base_font = font.nametofont("TkDefaultFont")
     title_font = base_font.copy()
-    title_font.configure(size=12, weight="bold")
+    title_font.configure(size=11, weight="bold")
     detail_font = base_font.copy()
-    detail_font.configure(size=9)
+    detail_font.configure(size=10)
 
-    frame = tk.Frame(window, bg="#171717", padx=14, pady=10)
-    frame.grid(row=0, column=0)
-    indicator = tk.Canvas(frame, width=12, height=12, bg="#171717", highlightthickness=0)
-    dot = indicator.create_oval(2, 2, 10, 10, fill="#3ddc84", outline="")
-    indicator.grid(row=0, column=0, rowspan=2, padx=(0, 10), sticky="n")
+    # A 1px border frame stands in for the rounded hairline of the macOS pill.
+    frame = tk.Frame(window, bg=_TK_BG, padx=16, pady=9)
+    frame.grid(row=0, column=0, padx=1, pady=1)
+    indicator = tk.Canvas(frame, width=12, height=12, bg=_TK_BG, highlightthickness=0)
+    dot = indicator.create_oval(2, 2, 10, 10, fill=_status_colour("ready"), outline="")
+    indicator.grid(row=0, column=0, padx=(0, 10))
     message_var = tk.StringVar(value="")
     detail_var = tk.StringVar(value="")
-    tk.Label(frame, textvariable=message_var, font=title_font, bg="#171717", fg="#f6f6f6").grid(
+    tk.Label(frame, textvariable=message_var, font=title_font, bg=_TK_BG, fg=_TK_TEXT).grid(
         row=0, column=1, sticky="w"
     )
-    tk.Label(frame, textvariable=detail_var, font=detail_font, bg="#171717", fg="#b7b7b7").grid(
-        row=1, column=1, sticky="w"
+    tk.Label(frame, textvariable=detail_var, font=detail_font, bg=_TK_BG, fg=_TK_MUTED).grid(
+        row=0, column=2, sticky="w", padx=(8, 0)
     )
     cancel_button = tk.Button(
         frame,
         text="Cancel",
         command=lambda: action_queue.put("cancel"),
-        bg="#2a2a2a",
-        fg="#f6f6f6",
-        activebackground="#3a3a3a",
-        activeforeground="#ffffff",
+        bg=_TK_RAISED,
+        fg=_TK_TEXT,
+        activebackground="#2C4448",
+        activeforeground=_TK_TEXT,
         relief="flat",
-        padx=8,
-        pady=3,
+        borderwidth=0,
+        highlightthickness=0,
+        font=detail_font,
+        padx=10,
+        pady=2,
+        cursor="hand2",
     )
-    cancel_button.grid(row=0, column=2, rowspan=2, padx=(12, 0))
+    cancel_button.grid(row=0, column=3, padx=(14, 0))
+
+    pulse_after_id: str | None = None
+
+    def pulse(bright: bool = True) -> None:
+        nonlocal pulse_after_id
+        indicator.itemconfigure(dot, fill=_status_colour("recording" if bright else "transcribing"))
+        pulse_after_id = root.after(520, pulse, not bright)
+
+    def stop_pulse() -> None:
+        nonlocal pulse_after_id
+        if pulse_after_id is not None:
+            root.after_cancel(pulse_after_id)
+            pulse_after_id = None
 
     hide_after_id: str | None = None
 
@@ -244,12 +264,15 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if hide_after_id is not None:
             root.after_cancel(hide_after_id)
             hide_after_id = None
+        stop_pulse()
         if state["status"] == "hidden":
             window.withdraw()
             return
         message_var.set(state["message"])
         detail_var.set(state["detail"])
         indicator.itemconfigure(dot, fill=_status_colour(state["status"]))
+        if state["status"] == "recording":
+            pulse()
         if state["show_cancel"]:
             cancel_button.grid()
         else:
@@ -283,13 +306,21 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     root.mainloop()
 
 
+# Tk overlay palette (docs/design.md): ink pill, Cloud Dancer text, Aqua Splash status.
+_TK_BG = "#0E1B1E"
+_TK_RAISED = "#1E3236"
+_TK_BORDER = "#2A3D41"
+_TK_TEXT = "#F0EEE9"
+_TK_MUTED = "#93A5A7"
+
+
 def _status_colour(status: str) -> str:
     return {
-        "recording": "#ff5c5c",
-        "transcribing": "#f6c945",
-        "ready": "#3ddc84",
-        "cancelled": "#b7b7b7",
-    }.get(status, "#3ddc84")
+        "recording": "#85CED1",
+        "transcribing": "#4F8F92",
+        "ready": "#85CED1",
+        "cancelled": "#8A9A9D",
+    }.get(status, "#85CED1")
 
 
 class _NullQueue:
