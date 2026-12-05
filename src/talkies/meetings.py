@@ -318,12 +318,8 @@ def _macos_microphone_users() -> list[MicUser]:
         _core_audio = _CoreAudio()
     audio = _core_audio
     ctypes = audio.ctypes
-    try:
-        device = audio.get(audio.SYSTEM_OBJECT, "dIn ", ctypes.c_uint32)
-        if not audio.get(device, "gone", ctypes.c_uint32):  # nobody is using the microphone
-            return []
-    except OSError:
-        pass  # no default input device; scan anyway
+    # Every client, not just those of the default input: a call can use another microphone
+    # (a headset chosen in Zoom). The whole scan takes about a millisecond.
     own = audio.responsible_pid(os.getpid())
     users: dict[int, MicUser] = {}
     for obj in audio.ids(audio.SYSTEM_OBJECT, "prs#"):  # macOS 14+: one object per client

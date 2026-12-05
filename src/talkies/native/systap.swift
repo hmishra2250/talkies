@@ -11,7 +11,11 @@
 // The first capture asks for "System Audio Recording" permission. macOS asks the responsible
 // app (Talkies, which launched us), and until the user answers no audio arrives. A keep-alive
 // writes silence whenever real audio stops coming, so the microphone side of the recording
-// never stalls behind the prompt, a device switch or anything else.
+// never stalls behind the prompt, a device switch or anything else. It counts samples against
+// the time since start, so the speaker side stays as long as the microphone side.
+//
+// The tap and its aggregate device are private to this process: macOS removes them when it
+// exits, so stopping is just exiting (tearing them down from an IO block can deadlock).
 import AVFoundation
 import CoreAudio
 import Foundation
@@ -95,26 +99,45 @@ func release() {
 }
 
 // ---- 3. convert to 16 kHz mono s16le and write --------------------------------------------------
-guard let inputFormat = AVAudioFormat(streamDescription: &streamFormat),
+guard let firstFormat = AVAudioFormat(streamDescription: &streamFormat),
       let outputFormat = AVAudioFormat(
           commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
-      let converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+      let firstConverter = AVAudioConverter(from: firstFormat, to: outputFormat)
 else { release(); fail("could not set up the audio converter") }
-converter.downmix = true
+firstConverter.downmix = true
+// Both change when the output device does (AirPods at 24 kHz, a USB headset); only on `queue`.
+var inputFormat = firstFormat
+var converter = firstConverter
 
 let stdout = FileHandle.standardOutput
 signal(SIGPIPE, SIG_IGN)
 let queue = DispatchQueue(label: "talkies.systap", qos: .userInitiated)
-var lastWrite = DispatchTime.now()  // touched only on `queue`
+let started = DispatchTime.now()
+var lastWrite = started  // touched only on `queue`
+var written = 0  // samples written so far; touched only on `queue`
 
 func write(_ data: Data) {
     do {
         try stdout.write(contentsOf: data)
     } catch {
-        release()  // Talkies closed the pipe: the recording is over
-        exit(0)
+        exit(0)  // Talkies closed the pipe: the recording is over
     }
+    written += data.count / 2
     lastWrite = DispatchTime.now()
+}
+
+// Follow the tap's format when the output device changes, on the same queue as the IO block.
+AudioObjectAddPropertyListenerBlock(tap, &formatAddress, queue) { _, _ in
+    var changed = AudioStreamBasicDescription()
+    var changedSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    var where_ = address(kAudioTapPropertyFormat)
+    guard AudioObjectGetPropertyData(tap, &where_, 0, nil, &changedSize, &changed) == 0,
+          let format = AVAudioFormat(streamDescription: &changed),
+          let next = AVAudioConverter(from: format, to: outputFormat) else { return }
+    next.downmix = true
+    inputFormat = format
+    converter = next
+    log("output format changed: \(format)")
 }
 
 var ioProc: AudioDeviceIOProcID?
@@ -140,13 +163,16 @@ status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, inpu
 }
 if status != 0 { release(); fail("could not attach to the aggregate device", status) }
 
-// Keep-alive: if no audio has been written for a while, write the missing time as silence.
+// Keep-alive: if no audio has come for a while, write the missing time as silence, counted
+// in samples since start so that rounding never makes the speaker side drift short.
 let keepAlive = DispatchSource.makeTimerSource(queue: queue)
 keepAlive.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
 keepAlive.setEventHandler {
-    let gap = Double(DispatchTime.now().uptimeNanoseconds - lastWrite.uptimeNanoseconds) / 1e9
-    if gap >= 0.25 {
-        write(Data(count: Int(gap * 16000) * 2))
+    let now = DispatchTime.now().uptimeNanoseconds
+    guard Double(now - lastWrite.uptimeNanoseconds) / 1e9 >= 0.25 else { return }
+    let expected = Int(Double(now - started.uptimeNanoseconds) / 1e9 * 16000)
+    if expected > written {
+        write(Data(count: (expected - written) * 2))
     }
 }
 keepAlive.resume()
@@ -159,11 +185,7 @@ for stopSignal in [SIGINT, SIGTERM] {
     signal(stopSignal, SIG_IGN)
     let source = DispatchSource.makeSignalSource(signal: stopSignal, queue: .main)
     source.setEventHandler {
-        // Stopping can block while a permission prompt is open; Talkies kills us if so.
-        AudioDeviceStop(aggregate, ioProc)
-        if let ioProc { AudioDeviceDestroyIOProcID(aggregate, ioProc) }
-        release()
-        exit(0)
+        exit(0)  // the private tap and device go with the process; stopping them can block
     }
     source.resume()
     _ = Unmanaged.passRetained(source)

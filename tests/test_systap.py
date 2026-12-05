@@ -19,6 +19,7 @@ def fake_mac(monkeypatch, tmp_path):
     monkeypatch.setattr(systap, "supported", lambda version=None: True)
     monkeypatch.setattr(systap, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(systap.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(systap, "_developer_tools", lambda: True)
     builds: list[list[str]] = []
 
     def fake_run(command, **_kwargs):
@@ -68,3 +69,20 @@ def test_stopping_never_waits_on_a_stuck_helper() -> None:
     finally:
         if stuck.poll() is None:
             stuck.kill()
+
+
+def test_no_developer_tools_means_no_build_and_no_install_dialog(fake_mac, monkeypatch) -> None:
+    monkeypatch.setattr(systap, "_developer_tools", lambda: False)
+    assert systap.build() is None and fake_mac == []  # the swiftc shim was never run
+
+
+def test_a_failed_build_is_not_retried_until_install(fake_mac, monkeypatch, tmp_path) -> None:
+    def failing_run(command, **_kwargs):
+        fake_mac.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "error: no SDK")
+
+    monkeypatch.setattr(systap.subprocess, "run", failing_run)
+    assert systap.build() is None and len(fake_mac) == 1
+    assert systap.available() is None and len(fake_mac) == 1  # remembered
+    systap.available(retry=True)
+    assert len(fake_mac) == 2  # install tries again

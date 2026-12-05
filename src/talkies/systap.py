@@ -48,8 +48,27 @@ def supported(version: str | None = None) -> bool:
     return parts + (0,) * (2 - len(parts)) >= MIN_MACOS
 
 
+def _developer_tools() -> bool:
+    """Whether Xcode or its Command Line Tools are installed, without asking to install them.
+
+    /usr/bin/swiftc always exists, as a shim; run without the tools it opens Apple's "install
+    the command line developer tools" dialog, which Talkies must never do on its own.
+    """
+
+    try:
+        found = subprocess.run(
+            ["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return found.returncode == 0 and Path(found.stdout.strip()).is_dir()
+
+
 def build(*, force: bool = False) -> Path | None:
-    """Compile the helper if it is missing or its source changed; None when it can't be."""
+    """Compile the helper if it is missing or its source changed; None when it can't be.
+
+    A build that failed is not tried again for the same source unless forced (install does).
+    """
 
     if not supported():
         return None
@@ -57,11 +76,14 @@ def build(*, force: bool = False) -> Path | None:
     source = _source()
     digest = hashlib.sha256(source).hexdigest()
     stamp = path.with_suffix(".sha256")
+    failed = path.with_suffix(".failed")
     if not force and path.exists() and stamp.exists() and stamp.read_text().strip() == digest:
         return path
+    if not force and failed.exists() and failed.read_text().strip() == digest:
+        return None
     swiftc = shutil.which("swiftc")
-    if swiftc is None:
-        LOG.info("swiftc not found (xcode-select --install); meetings need BlackHole instead")
+    if swiftc is None or not _developer_tools():
+        LOG.info("No developer tools (xcode-select --install); meetings need BlackHole instead")
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     source_path = path.with_suffix(".swift")
@@ -77,18 +99,20 @@ def build(*, force: bool = False) -> Path | None:
     if result.returncode != 0:
         LOG.warning("Could not build %s: %s", HELPER_NAME, result.stderr.strip()[-2000:])
         building.unlink(missing_ok=True)
+        failed.write_text(digest + "\n")
         return None
     building.replace(path)
     stamp.write_text(digest + "\n")
+    failed.unlink(missing_ok=True)
     LOG.info("Built %s", path)
     return path
 
 
-def available() -> Path | None:
+def available(*, retry: bool = False) -> Path | None:
     """The helper, built if needed, on a Mac that supports process taps."""
 
     try:
-        return build()
+        return build(force=retry)
     except (OSError, subprocess.SubprocessError):
         LOG.exception("Could not prepare %s", HELPER_NAME)
         return None

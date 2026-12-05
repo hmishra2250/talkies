@@ -214,7 +214,7 @@ def install(binding: str) -> tuple[Path, str | None]:
         # meeting, and outside the app bundle so its signature (and permissions) never change.
         from . import systap
 
-        systap.available()
+        systap.available(retry=True)
         return service_path, None
     command_path = Path(sys.executable).parent / "talkies"
     if not command_path.exists():

@@ -1332,6 +1332,12 @@ class Daemon:
             threading.Thread(
                 target=self._watch_meetings, name="talkies-meetings", daemon=True
             ).start()
+        if IS_MACOS:
+            # After an update changes the helper's source, rebuild it now rather than inside the
+            # first meeting's start (which holds every other request while swiftc runs).
+            threading.Thread(
+                target=systap.available, name="talkies-systap-build", daemon=True
+            ).start()
         self.hotkeys = self._create_hotkey_listener()
         if self.hotkeys:
             self.service.hotkeys = self.hotkeys
