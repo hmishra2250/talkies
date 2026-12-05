@@ -956,3 +956,35 @@ def test_an_edited_meeting_is_handed_over_as_edited(tmp_path: Path, monkeypatch)
     instance.store.update_text(finished["transcript_id"], "redacted version")
     context = instance.handle({"command": "meeting_context", "minutes": None})["text"]
     assert "redacted version" in context and "hello" not in context
+
+
+def test_auto_mode_never_stops_a_recording_the_user_started(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.check_meetings()  # recorded by detection
+    instance.handle({"command": "stop"})
+    instance.handle({"command": "start", "mode": "meeting"})  # then by the user, same call
+    sense.on = False
+    instance.check_meetings()
+    instance.check_meetings()
+    assert instance.active and instance.active.mode == "meeting"
+
+
+def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.check_meetings()  # the call starts mid-dictation
+    assert instance.active.mode == "dictation"
+    instance.handle({"command": "stop"})
+    instance.check_meetings()
+    assert instance.active and instance.active.mode == "meeting"
+    # Busy when the call ends: the stop waits for the next poll instead of being lost.
+    instance._operation_lock.acquire()
+    sense.on = False
+    instance.check_meetings()
+    instance.check_meetings()
+    assert instance.active is not None
+    instance._operation_lock.release()
+    instance.check_meetings()
+    assert instance.active is None

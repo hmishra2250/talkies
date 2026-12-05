@@ -106,3 +106,12 @@ def test_linux_source_outputs(monkeypatch) -> None:
     assert users == [MicUser(77, "zoom"), MicUser(8, "firefox", ("Meet - xyz",))]
     assert current_meeting(users) == MeetingSignal("Zoom", "zoom", 77)
     assert meetings._linux_microphone_users("not json") == []
+
+
+def test_a_title_that_merely_mentions_a_word_is_not_a_call() -> None:
+    chrome = "com.google.Chrome"
+    assert classify(MicUser(1, chrome, ("Around the World in 80 Days - YouTube",))) is None
+    assert classify(MicUser(1, chrome, ("Discord | #general",))) is None
+    assert classify(MicUser(1, chrome, ("Huddle notes - Google Docs",))) is None
+    huddle = classify(MicUser(1, chrome, ("Huddle in #design - Acme - Slack",)))
+    assert huddle is not None and huddle.app == "Slack"

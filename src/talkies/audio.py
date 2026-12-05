@@ -97,7 +97,9 @@ def recording_command(
         command += [
             *_input_args(monitor_source, macos),
             "-filter_complex",
-            f"[0:a]{mono}[mic];[1:a]{mono}[out];[mic][out]amerge=inputs=2[a]",
+            # apad: amerge ends with its shorter input, and the speaker side can end early
+            # (the tap helper crashes, BlackHole disappears); the microphone must carry on.
+            f"[0:a]{mono}[mic];[1:a]{mono},apad[out];[mic][out]amerge=inputs=2[a]",
             "-map",
             "[a]",
         ]
@@ -149,12 +151,17 @@ class AudioRecorder:
                     else "No speaker monitor source was found; meeting recording was not started"
                 )
         command = recording_command(destination, self.config, include_system_audio, monitor)
-        self.process = subprocess.Popen(
-            command,
-            stdin=tap.stdout if tap and tap.stdout else subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        try:
+            self.process = subprocess.Popen(
+                command,
+                stdin=tap.stdout if tap and tap.stdout else subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+        except BaseException:
+            if tap is not None:
+                systap.stop(tap)  # or it would go on capturing everything the Mac plays
+            raise
         if tap is not None and tap.stdout is not None:
             tap.stdout.close()  # ffmpeg owns the read end now
         self.system_tap = tap

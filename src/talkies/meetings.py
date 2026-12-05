@@ -86,20 +86,19 @@ BROWSERS: dict[str, str] = {
     "vivaldi-bin": "Vivaldi",
 }
 
-# (substring of a window title, the service it means)
-CALL_TITLES: tuple[tuple[str, str], ...] = (
-    ("Meet - ", "Google Meet"),
-    ("Meet – ", "Google Meet"),
-    ("Google Meet", "Google Meet"),
-    ("Microsoft Teams", "Microsoft Teams"),
-    ("Zoom Meeting", "Zoom"),
-    ("Zoom Workplace", "Zoom"),
-    ("Webex", "Webex"),
-    ("Whereby", "Whereby"),
-    ("Jitsi Meet", "Jitsi Meet"),
-    ("Huddle", "Slack"),
-    ("Discord", "Discord"),
-    ("Around", "Around"),
+# (substrings a window title must all contain, the service it means). Kept specific: a title
+# that merely mentions a word ("Around the World") must not start a recording in auto mode.
+CALL_TITLES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("Meet - ",), "Google Meet"),
+    (("Meet – ",), "Google Meet"),
+    (("Google Meet",), "Google Meet"),
+    (("Microsoft Teams",), "Microsoft Teams"),
+    (("Zoom Meeting",), "Zoom"),
+    (("Zoom Workplace",), "Zoom"),
+    (("Webex",), "Webex"),
+    (("Whereby",), "Whereby"),
+    (("Jitsi Meet",), "Jitsi Meet"),
+    (("Huddle", "Slack"), "Slack"),
 )
 
 
@@ -127,8 +126,8 @@ def classify(user: MicUser) -> MeetingSignal | None:
         return MeetingSignal(CALL_APPS[user.app_id], user.app_id, user.pid)
     if user.app_id in BROWSERS:
         for title in user.titles:
-            for hint, service in CALL_TITLES:
-                if hint in title:
+            for hints, service in CALL_TITLES:
+                if all(hint in title for hint in hints):
                     return MeetingSignal(service, user.app_id, user.pid, title)
     return None
 

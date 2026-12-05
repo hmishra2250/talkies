@@ -179,6 +179,7 @@ class TalkiesService:
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
         self._auto_stop_pending = False  # the call ended but the auto-stop couldn't run yet
+        self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
 
     def warm_model(self) -> None:
         try:
@@ -264,6 +265,8 @@ class TalkiesService:
             live = LiveTranscript(destination, transcribe_samples)
             live.start()
         target_window_id = self.injector.capture_target() if mode == "dictation" else None
+        call = self.meeting_watcher.current  # read once: the watcher thread may clear it
+        self._detected_recording = False  # record_meeting sets it for the detector's recordings
         self.active = ActiveRecording(
             mode=mode,
             started_at=started_at,
@@ -271,8 +274,8 @@ class TalkiesService:
             target_window_id=target_window_id,
             app_name=window_app_name(target_window_id)
             if mode == "dictation"
-            else self.meeting_watcher.current.app
-            if mode == "meeting" and self.meeting_watcher.current
+            else call.app
+            if mode == "meeting" and call
             else None,
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode != "dictation",
@@ -368,17 +371,20 @@ class TalkiesService:
             return None
         if self._auto_stop_pending:
             self._auto_stop()
+        if self._auto_start_pending:
+            self._auto_start()
         event = self.meeting_watcher.poll()
         if event is None:
             return None
         app = event.signal.app
         LOG.info("Meeting %s: %s", event.kind, app)
-        if event.kind == "started" and self.active is None:
-            if mode == "auto":
-                response = self.handle({"command": "record_meeting", "source": "detector"})
-                if not response.get("ok"):
-                    LOG.warning("Could not record the %s meeting: %s", app, response.get("error"))
-                return event
+        active = self.active  # read once: requests change it from other threads
+        if event.kind == "started" and mode == "auto":
+            # Busy, or a dictation is running: try again on each poll while the call lasts.
+            self._auto_start_pending = True
+            self._auto_start()
+            return event
+        if event.kind == "started" and active is None:
             notify(f"{app} call", "Record it with Talkies? Use the pill or the menu bar.")
             publish(
                 {
@@ -389,13 +395,29 @@ class TalkiesService:
                     "auto_hide_ms": 20000,
                 }
             )
-        elif event.kind == "ended" and self.active is not None and self.active.mode == "meeting":
+        elif event.kind == "ended" and active is not None and active.mode == "meeting":
             if mode == "auto" and self._detected_recording:
                 self._auto_stop_pending = True
                 self._auto_stop()
             else:
                 notify(f"{app} call ended", "Stop the meeting recording to save it.")
         return event
+
+    def _auto_start(self) -> None:
+        """Record the call detection found, unless something is already recording."""
+
+        if self.meeting_watcher.current is None:
+            self._auto_start_pending = False  # the call ended before Talkies was free
+            return
+        if self.active is not None:
+            if self.active.mode != "dictation":
+                self._auto_start_pending = False  # the user is already recording it
+            return
+        response = self.handle({"command": "record_meeting", "source": "detector"})
+        if response.get("ok"):
+            self._auto_start_pending = False
+        else:
+            LOG.info("Auto-record deferred: %s", response.get("error"))
 
     def _auto_stop(self) -> None:
         """Stop the recording detection started; if Talkies is busy, try again next poll."""
@@ -1224,8 +1246,9 @@ class Daemon:
             try:
                 self.service.check_meetings()
             except Exception:
-                LOG.exception("Meeting detection failed; it stops until Talkies restarts")
-                return
+                # Keep watching: auto mode relies on this thread to stop what it started.
+                LOG.exception("Meeting detection failed; trying again shortly")
+                time.sleep(MEETING_POLL_SECONDS * 5)
             time.sleep(MEETING_POLL_SECONDS)
 
     def _stop_companions(self) -> None:
