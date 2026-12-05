@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talkies Design System</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<style>
+/* VOICE  calm, exact, quietly confident: a product spec a studio would hand an engineer
+   IDEA   a signal lamp: one colour, Aqua Splash, means "the microphone is live" and nothing else
+   PICTURE the recording pill itself, cycling through its real states over a real desktop
+   COLOUR obsidian and mist neutrals; Aqua Splash only for live signal; deep aqua for text on light
+   TYPE   Inter (stand-in for SF Pro and Adwaita Sans) + Newsreader for the user's own words
+   LAYOUT tabs on one line; each tab opens on its platform's desktop mock, specs below in bands */
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f7f7,#0b1113);--surface:light-dark(#ffffff,#121a1d);--raised:light-dark(#eaf0f0,#182226);
+--line:light-dark(#d9e2e2,#243034);--ink:light-dark(#0d1a1d,#e8eeed);--ink2:light-dark(#4a5b5f,#9fb1b3);
+--aqua:#85ced1;--aquaInk:light-dark(#0b6468,#85ced1);--glow:rgba(133,206,209,.38);--coral:light-dark(#b8402c,#ff8f7a);
+--cloud:#f0eee9;--obs:#0f1719;
+--sans:Inter,"Adwaita Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mac:-apple-system,"SF Pro Text",system-ui,Inter,sans-serif;--read:Newsreader,"New York",Iowan Old Style,Georgia,serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--sans);overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h2{font-size:28px;line-height:1.15;letter-spacing:-.015em;margin:0 0 6px;text-wrap:balance}
+h3{font-size:17px;margin:0 0 4px}
+p{margin:0 0 10px}.lede{color:var(--ink2);max-width:70ch}
+.top{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:18px 32px}
+.tabs{display:flex;gap:4px;background:var(--raised);border:1px solid var(--line);border-radius:999px;padding:4px;overflow-x:auto}
+.tabs a{flex:none;padding:10px 18px;border-radius:999px;color:var(--ink2);text-decoration:none;font-weight:600;font-size:15px;min-height:44px;display:flex;align-items:center}
+.tabs a[aria-selected=true]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.tabs a:focus-visible,button:focus-visible{outline:3px solid var(--aquaInk);outline-offset:2px}
+section[hidden]{display:none}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:24px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:16px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
+.note{font-size:14px;color:var(--ink2)}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--raised);color:var(--ink2);white-space:nowrap}
+.tag.live{background:color-mix(in srgb,var(--aqua) 30%,transparent);color:var(--aquaInk)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;color:var(--ink2);font-size:14px;border-bottom:1px solid var(--line);padding:8px 10px}
+td{border-bottom:1px solid var(--line);padding:10px;vertical-align:top}
+td:first-child{font-weight:600;white-space:nowrap}
+kbd{font:600 13px/1 var(--mac);display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:24px;padding:0 7px;border-radius:6px;background:var(--surface);border:1px solid var(--line);box-shadow:0 1px 0 var(--line);color:var(--ink);white-space:nowrap}
+/* desktop mock */
+.desk{position:relative;border-radius:18px;overflow:hidden;aspect-ratio:16/10;min-height:420px;background:radial-gradient(120% 90% at 85% 10%,#9fd8da 0%,#3d7f86 38%,#13282d 78%);box-shadow:0 30px 60px -30px rgba(0,0,0,.45)}
+.desk.gn{background:radial-gradient(110% 90% at 20% 0%,#2f5d63 0%,#16262a 55%,#0d1517 100%)}
+.mbar{position:absolute;inset:0 0 auto;height:28px;display:flex;align-items:center;gap:16px;padding:0 14px;font:500 13px var(--mac);color:#fff;background:rgba(20,30,33,.28);backdrop-filter:blur(20px)}
+.mbar b{font-weight:700}.mbar .r{margin-left:auto;display:flex;gap:14px;align-items:center}
+.mi{display:inline-flex;padding:2px 7px;border-radius:6px}.mi.on{background:rgba(255,255,255,.22)}
+.win{position:absolute;background:light-dark(#fbfcfc,#1a2124);color:var(--ink);border-radius:14px;box-shadow:0 24px 50px -18px rgba(0,0,0,.55),0 0 0 .5px rgba(0,0,0,.25);overflow:hidden}
+.tl{display:flex;gap:7px;padding:12px 14px}.tl i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.tl i:nth-child(2){background:#febc2e}.tl i:nth-child(3){background:#28c840}
+.menu{position:absolute;top:32px;right:118px;width:min(300px,62%);border-radius:14px;padding:6px;font:13px/1.3 var(--mac);color:#f4f6f6;background:rgba(30,40,44,.72);backdrop-filter:blur(30px) saturate(1.6);box-shadow:0 18px 40px -12px rgba(0,0,0,.6),inset 0 0 0 .5px rgba(255,255,255,.22);z-index:3}
+.menu .row{display:flex;align-items:center;gap:9px;padding:6px 9px;border-radius:8px}.menu .row:hover{background:rgba(133,206,209,.28)}
+.menu .row span:last-child{margin-left:auto;color:#b9c6c8;font-size:12px}
+.menu hr{border:0;border-top:1px solid rgba(255,255,255,.14);margin:5px 8px}
+.menu .hd{padding:8px 9px 6px}.menu .hd small{display:block;color:#b9c6c8}
+.menu svg{width:16px;height:16px;flex:none}
+.onmac{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:#cfe9ea;background:rgba(133,206,209,.18);border-radius:999px;padding:2px 8px}
+/* the pill: fixed anatomy [indicator 24][label][meta][action 28] so every state shares one left edge */
+.pill{display:inline-flex;align-items:center;gap:8px;height:40px;min-width:188px;padding:0 6px 0 10px;border-radius:999px;font:600 14px/1 var(--mac);color:var(--cloud);background:rgba(16,24,27,.74);backdrop-filter:blur(24px) saturate(1.5);box-shadow:0 12px 30px -10px rgba(0,0,0,.55),inset 0 0 0 .5px rgba(255,255,255,.2),inset 0 1px 0 rgba(255,255,255,.12);white-space:nowrap;transition:opacity .24s,box-shadow .16s}
+.pill:not(:has(.x)){padding-right:16px}
+.pill .ind{width:24px;height:24px;flex:none;display:grid;place-items:center}
+.pill .ind svg{width:16px;height:16px}
+.pill .lb{flex:1 0 auto}
+.pill .t{font-weight:500;color:#aebcbe;font-variant-numeric:tabular-nums}
+.pill .x{flex:none;min-width:28px;height:28px;padding:0 8px;border-radius:999px;display:grid;place-items:center;background:rgba(255,255,255,.13);color:#fff;font-size:12.5px;font-weight:600}
+.bars{display:flex;gap:2px;align-items:center;height:16px}.bars i{width:2.5px;border-radius:2px;background:var(--aqua);height:40%}
+.live .bars i{animation:lv .9s ease-in-out infinite}.live .bars i:nth-child(2){animation-delay:-.6s}.live .bars i:nth-child(3){animation-delay:-.3s}.live .bars i:nth-child(4){animation-delay:-.75s}.live .bars i:nth-child(5){animation-delay:-.45s}
+.live{box-shadow:0 0 0 1px rgba(133,206,209,.55),0 0 22px var(--glow),0 12px 30px -10px rgba(0,0,0,.55)!important}
+.work .bars i{background:#c9d3d4;animation:sweep 1.2s ease-in-out infinite}
+.work .bars i:nth-child(1),.work .bars i:nth-child(5){height:35%}.work .bars i:nth-child(2),.work .bars i:nth-child(4){height:65%}.work .bars i:nth-child(3){height:95%}
+.work .bars i:nth-child(2){animation-delay:.1s}.work .bars i:nth-child(3){animation-delay:.2s}.work .bars i:nth-child(4){animation-delay:.3s}.work .bars i:nth-child(5){animation-delay:.4s}
+.work .lb{background:linear-gradient(90deg,#9aa9ab 0%,#ffffff 45%,#9aa9ab 90%) 0 0/220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 1.6s linear infinite}
+@keyframes lv{0%,100%{height:30%}50%{height:100%}}@keyframes sweep{0%,100%{opacity:.35}50%{opacity:1}}@keyframes shine{from{background-position:120% 0}to{background-position:-100% 0}}
+.okc{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:rgba(240,238,233,.16);color:var(--cloud)}
+.dim{color:#8fa0a3}.bad{color:#ff9b88}
+.stage{position:absolute;left:50%;bottom:7%;transform:translateX(-50%);z-index:4}
+.mail{left:8%;top:13%;width:62%;height:62%;font:14px/1.5 var(--mac)}
+.mail .f{padding:7px 18px;border-bottom:1px solid var(--line);color:var(--ink2);font-size:13px}
+.mail .b{padding:14px 18px;font-size:14px}
+.caret{display:inline-block;width:2px;height:1.1em;vertical-align:-2px;background:var(--aquaInk);animation:bl 1s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+.typed{background:color-mix(in srgb,var(--aqua) 26%,transparent);border-radius:3px}
+/* states strip */
+.states.hero{display:grid;place-items:center;min-height:260px;grid-template-columns:minmax(0,1fr)}.states.hero figure{justify-items:center;text-align:center}.hero .pill{transform:scale(1.5);transform-origin:center;margin:18px 0}.hero figcaption{font-size:15px}
+.states{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px;padding:22px;border-radius:16px;background:linear-gradient(135deg,#21474c,#0f1c1f)}
+.states figure{margin:0;display:grid;gap:8px;justify-items:start}
+.states figcaption{font-size:13px;color:#cfe0e1}
+/* app window mocks */
+.appwin{display:grid;grid-template-columns:200px minmax(0,1fr);min-height:420px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--surface);box-shadow:0 20px 40px -24px rgba(0,0,0,.35)}
+.side{background:light-dark(rgba(234,240,240,.9),rgba(24,34,38,.9));padding:10px;border-right:1px solid var(--line);font:13.5px var(--mac)}
+.side .it{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:8px;color:var(--ink)}
+.side .it.sel{background:color-mix(in srgb,var(--aquaInk) 16%,transparent);font-weight:600}
+.side .it svg{width:16px;height:16px;color:var(--aquaInk)}
+.main{padding:22px 26px;font-family:var(--mac)}
+.big{font:600 clamp(26px,3vw,34px)/1.1 var(--mac);letter-spacing:-.02em}
+.stats{display:flex;flex-wrap:wrap;gap:8px 28px;margin:14px 0 18px}.stats div{font-size:13px;color:var(--ink2)}.stats b{display:block;font-size:22px;color:var(--ink);font-variant-numeric:tabular-nums}
+.heat{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:3px;max-width:420px}.heat i{aspect-ratio:1;border-radius:3px;background:var(--raised)}
+.heat i[data-v="1"]{background:color-mix(in srgb,var(--aquaInk) 25%,var(--raised))}.heat i[data-v="2"]{background:color-mix(in srgb,var(--aquaInk) 50%,var(--raised))}.heat i[data-v="3"]{background:color-mix(in srgb,var(--aquaInk) 80%,var(--raised))}
+.hist{margin-top:18px;border-top:1px solid var(--line)}
+.hist .h{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.hist time{color:var(--ink2);font-size:13px;white-space:nowrap}
+.hist q{quotes:none;font:17px/1.5 var(--read)}
+.hist small{display:block;color:var(--ink2);font-size:12.5px;margin-top:3px}
+/* onboarding */
+.steps{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:8px}
+.step{flex:0 0 min(270px,82%);scroll-snap-align:start;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:20px;display:grid;gap:10px;align-content:start;min-height:280px}
+.step .n{font-size:13px;color:var(--ink2)}
+.keycap{width:86px;height:70px;border-radius:12px;display:grid;place-items:center;font:600 22px var(--mac);background:var(--surface);border:1px solid var(--line);box-shadow:0 4px 0 var(--line)}
+.keycap.lit{border-color:var(--aqua);box-shadow:0 4px 0 color-mix(in srgb,var(--aqua) 60%,var(--line)),0 0 26px var(--glow)}
+.meter{display:flex;gap:3px;align-items:end;height:44px}.meter i{flex:1;border-radius:2px;background:var(--aqua)}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 16px;border-radius:999px;font-weight:600;font-size:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.prm{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px;padding:8px 0;border-bottom:1px solid var(--line)}
+/* swatches */
+.sw{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.sw div{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);font-size:13px}
+.sw i{display:block;height:64px}
+.sw p{margin:8px 10px 10px}.sw b{display:block;font-size:14px}
+.type .s{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--line)}
+.type .s span{font-size:13px;color:var(--ink2)}
+/* GNOME: Adwaita light, fixed (screens are shown as GNOME draws them) */
+.gtop{position:absolute;inset:0 0 auto;height:30px;background:#000;color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:700 13.5px var(--sans);z-index:3}
+.gtop .ws{display:flex;gap:5px}.gtop .ws i{width:7px;height:7px;border-radius:9px;background:#fff;opacity:.45}.gtop .ws i:first-child{width:30px;opacity:1}
+.gtop .st{display:flex;gap:12px;align-items:center}.gtop .mic{display:inline-flex;align-items:center;justify-content:center;width:26px;height:20px;background:#e66100;border-radius:99px}
+.gn{--a-win:#fafafb;--a-side:#ebebed;--a-card:#fff;--a-ink:rgba(0,0,6,.8);--a-dim:rgba(0,0,6,.55);--a-line:rgba(0,0,6,.08);--a-acc:#2190a4;--a-accfg:#0f6f7f;--a-btn:rgba(0,0,6,.06);color:var(--a-ink);font:15px/1.4 var(--sans)}
+.gn svg{width:16px;height:16px;flex:none}
+.gwin{background:var(--a-win);border-radius:15px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,6,.09),0 2px 4px rgba(0,0,6,.08),0 24px 48px -16px rgba(0,0,6,.45)}
+.hb{height:47px;display:flex;align-items:center;gap:6px;padding:0 8px;font-weight:700;font-size:15px;flex:none}
+.hb .ti{flex:1;text-align:center;line-height:1.15}.hb .ti small{display:block;font-weight:400;font-size:12.5px;color:var(--a-dim)}
+.ib{width:34px;height:34px;border-radius:8px;display:grid;place-items:center;color:var(--a-ink)}.ib.f{background:var(--a-btn)}
+.wc{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:var(--a-btn);font-size:12px}
+.gw{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:600px}
+.gw .sb{background:var(--a-side);display:flex;flex-direction:column;padding:0 0 10px}
+.nav{display:flex;align-items:center;gap:12px;margin:1px 8px;padding:9px 12px;border-radius:8px;font-size:15px}
+.nav.sel{background:rgba(0,0,6,.1);font-weight:700}
+.sbfoot{margin:auto 8px 0;padding:10px 12px;border-radius:10px;font-size:13px;color:var(--a-dim);display:flex;gap:10px;align-items:center}
+.sbfoot b{display:block;color:var(--a-ink);font-size:14px}
+.gw .ct{display:flex;flex-direction:column;min-width:0}
+.banner{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 16px;padding:9px 16px;background:color-mix(in srgb,var(--a-acc) 16%,var(--a-win));font-size:14.5px;font-weight:600;text-align:center}
+.pillbtn{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:0 17px;border-radius:999px;font-weight:700;font-size:14.5px;background:var(--a-btn);color:var(--a-ink);white-space:nowrap}
+.pillbtn.sug{background:var(--a-acc);color:#fff}
+.clamp{width:100%;max-width:720px;margin:0 auto;padding:22px 24px 30px}
+.t1{font:800 30px/1.1 var(--sans);letter-spacing:-.01em;margin:2px 0 4px}
+.cap{font-size:13.5px;color:var(--a-dim)}
+.hd4{font-weight:700;font-size:15px;margin:24px 2px 10px;display:flex;justify-content:space-between;align-items:baseline}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:18px}
+.cards div{background:var(--a-card);border-radius:12px;padding:12px 14px;box-shadow:0 0 0 1px var(--a-line),0 1px 2px rgba(0,0,6,.04);font-size:13.5px;color:var(--a-dim)}
+.cards b{display:block;font:800 22px/1.2 var(--sans);color:var(--a-ink);font-variant-numeric:tabular-nums}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end;height:92px;background:var(--a-card);border-radius:12px;padding:12px 14px 8px;box-shadow:0 0 0 1px var(--a-line)}
+.week div{display:grid;gap:4px;justify-items:center;font-size:12px;color:var(--a-dim);height:100%;align-content:end}
+.week i{display:block;width:100%;max-width:26px;border-radius:5px 5px 2px 2px;background:var(--a-acc)}
+.week div.today i{background:var(--a-accfg)}
+.blist{background:var(--a-card);border-radius:12px;box-shadow:0 0 0 1px var(--a-line),0 1px 2px rgba(0,0,6,.04);overflow:hidden}
+.blist .r{display:flex;align-items:center;gap:12px;padding:11px 12px 11px 14px;min-height:52px;border-bottom:1px solid var(--a-line)}
+.blist .r:last-child{border-bottom:0}
+.blist .tx{flex:1;min-width:0}
+.blist q{quotes:none;font:16px/1.45 var(--read);color:var(--a-ink)}
+.blist small{display:block;color:var(--a-dim);font-size:13px;margin-top:2px}
+.app{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;color:#fff;flex:none;font:800 13px var(--sans)}
+.sw2{width:46px;height:26px;border-radius:99px;background:var(--a-acc);position:relative;flex:none}.sw2::after{content:"";position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw2.off{background:rgba(0,0,6,.15)}.sw2.off::after{left:3px;right:auto}
+.suf{color:var(--a-dim);font-size:14px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.kc{font:700 13px var(--sans);padding:3px 8px;border-radius:6px;background:var(--a-btn);box-shadow:inset 0 -1px 0 rgba(0,0,6,.12);white-space:nowrap}
+.radio{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(0,0,6,.2);flex:none}.radio.on{box-shadow:inset 0 0 0 6px var(--a-acc)}
+/* OSD overlay */
+.osd{display:inline-flex;align-items:center;gap:12px;height:48px;min-width:252px;padding:0 8px 0 16px;border-radius:999px;background:rgba(32,32,36,.92);color:#fff;font:700 15px/1 var(--sans);box-shadow:0 0 0 1px rgba(255,255,255,.06),0 4px 14px rgba(0,0,0,.4);white-space:nowrap}
+.osd:not(:has(.x)){padding-right:20px}
+.osd .ind{width:20px;height:20px;display:grid;place-items:center;flex:none}.osd .ind svg{width:18px;height:18px}
+.osd .lb{flex:1 0 auto}
+.osd .t{font-weight:500;color:rgba(255,255,255,.7);font-variant-numeric:tabular-nums}
+.osd .x{min-width:32px;height:32px;padding:0 10px;border-radius:999px;display:grid;place-items:center;background:rgba(255,255,255,.12);font-size:14px}
+.lvl{width:84px;height:6px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden;flex:none}.lvl i{display:block;height:100%;width:60%;border-radius:3px;background:var(--aqua)}
+.osd.live{box-shadow:0 0 0 1px rgba(133,206,209,.6),0 4px 14px rgba(0,0,0,.4)}.osd.live .ind{color:var(--aqua)}.osd.live .lvl i{animation:lvl 1s ease-in-out infinite}
+@keyframes lvl{0%,100%{width:22%}35%{width:78%}60%{width:48%}80%{width:92%}}
+.spin{width:18px;height:18px;border-radius:50%;border:2.5px solid rgba(255,255,255,.22);border-top-color:#fff;animation:rot .8s linear infinite}@keyframes rot{to{transform:rotate(360deg)}}
+.osdstates{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:18px;padding:22px;border-radius:16px;background:linear-gradient(150deg,#3a4a6b 0%,#1f2a3a 55%,#161b24 100%)}
+.osdstates figure{margin:0;display:grid;gap:8px;justify-items:start}.osdstates figcaption{font-size:13px;color:#d7dce6}
+.ted{position:absolute;left:9%;top:13%;width:62%;height:66%;display:flex;flex-direction:column}
+.ted .doc{flex:1;background:var(--a-card);padding:18px 26px;font:15px/1.65 var(--sans);overflow:hidden}
+.ted .doc h4{margin:0 0 6px;font-size:18px}
+.ted .doc p{margin:0 0 8px}
+.gdesk{background:radial-gradient(90% 80% at 80% 15%,#4f6f9c 0%,#2a3d5c 40%,#141b29 85%)}
+.gdesk::before{content:"";position:absolute;inset:auto -10% -30% 30%;height:80%;border-radius:50%;background:radial-gradient(closest-side,rgba(133,206,209,.35),transparent)}
+.ostage{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);z-index:4}
+.sp{display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:14px}
+.spage .big-ic:has(.kc){width:auto;background:none}
+.spage{background:var(--a-win);border-radius:15px;box-shadow:0 0 0 1px rgba(0,0,6,.09),0 16px 32px -18px rgba(0,0,6,.4);padding:30px 18px 18px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;min-height:400px}
+.spage .big-ic{width:84px;height:84px;border-radius:22px;display:grid;place-items:center;background:rgba(0,0,6,.06);color:var(--a-ink)}
+.spage .big-ic svg{width:40px;height:40px}
+.spage h3{font:800 21px/1.2 var(--sans);margin:4px 0 0}
+.spage p{margin:0;color:var(--a-dim);font-size:14px;max-width:30ch}
+.spage .blist{width:100%;text-align:left}
+.dots{display:flex;gap:6px;margin-top:auto;padding-top:8px}.dots i{width:7px;height:7px;border-radius:50%;background:rgba(0,0,6,.2)}.dots i.on{background:var(--a-ink)}
+.field{width:100%;min-height:76px;border-radius:10px;background:var(--a-card);box-shadow:0 0 0 2px var(--a-acc);padding:10px 12px;text-align:left;font:15px/1.45 var(--sans)}
+.dlg{max-width:560px}
+.vsw{display:flex;gap:4px;justify-content:center;padding:0 12px 6px}.vsw span{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:8px;font-weight:700;font-size:14px}.vsw span.on{background:rgba(0,0,6,.1)}
+.grp{padding:4px 18px 14px}.grp h4{margin:12px 4px 2px;font-size:15px}.grp .cap{margin:0 4px 10px}
+.decide li{margin-bottom:8px}
+/* app screens: one set of pages, two skins */
+.mw{--wb:light-dark(#ffffff,#161d20);--wc:light-dark(#f5f7f7,#1e272a);--wl:var(--line);--wi:var(--ink);--wd:var(--ink2);--wa:light-dark(#0b6468,#5fb3b7);--ws:color-mix(in srgb,var(--wa) 14%,transparent);font-family:var(--mac)}
+.gn{--wb:#fafafb;--wc:#ffffff;--wl:rgba(0,0,6,.08);--wi:rgba(0,0,6,.8);--wd:rgba(0,0,6,.55);--wa:#2190a4;--ws:rgba(33,144,164,.13)}
+.cap{font-size:13.5px;color:var(--wd,var(--ink2))}
+.macwin{display:grid;grid-template-columns:212px minmax(0,1fr);height:740px;border-radius:14px;overflow:hidden;background:var(--wb);color:var(--wi);box-shadow:0 0 0 .5px rgba(0,0,0,.3),0 30px 60px -30px rgba(0,0,0,.5)}
+.msb{background:light-dark(#edf2f2,#1b2427);padding:0 10px 12px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--wl)}
+.msb .foot{margin-top:6px;padding:8px 10px;font-size:12.5px;color:var(--wd)}
+.nb{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;font:14px var(--mac);color:var(--wi);background:none;border:0;width:100%;text-align:left;cursor:pointer;min-height:34px}
+.nb svg{width:16px;height:16px;color:var(--wa)}.nb.sel{background:var(--ws);font-weight:600}.nb:hover{background:color-mix(in srgb,var(--wa) 8%,transparent)}
+.nb.end{margin-top:auto}
+.mmain{display:flex;flex-direction:column;min-height:0;min-width:0}
+.mtool{height:52px;flex:none;display:flex;align-items:center;gap:10px;padding:0 20px;border-bottom:1px solid var(--wl);font:700 15px var(--mac)}
+.mtool .onmac{margin-left:auto;color:var(--wa);background:var(--ws)}
+.pgwrap{overflow:auto;min-height:0;flex:1}
+.gw2{height:740px;min-height:0}.gw2 .ct{min-height:0}
+.gn .nav{background:none;border:0;font:inherit;color:inherit;text-align:left;cursor:pointer;width:calc(100% - 16px)}
+.gn .nav:hover{background:rgba(0,0,6,.05)}.gn .nav.sel{background:rgba(0,0,6,.1)}
+.pg{padding:22px 26px 30px;max-width:880px;margin:0 auto}
+.pg-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:12px;margin-bottom:4px}
+.mw .t1{font:700 28px/1.1 var(--mac);letter-spacing:-.02em;margin:2px 0 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0 12px}
+.kpi,.panel,.rows,.det,.srch,.chip,.seg{box-shadow:0 0 0 1px var(--wl)}
+.kpi{background:var(--wc);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--wd)}
+.kpi b{display:block;font-size:23px;font-weight:700;color:var(--wi);font-variant-numeric:tabular-nums;line-height:1.25}
+.kpi em{font-style:normal;white-space:nowrap;color:var(--wa);font-weight:600}
+.panel{background:var(--wc);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.panel h4{margin:0 0 12px;font-size:14.5px;display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:0 12px}
+.vbars{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;align-items:end;height:140px}
+.vbars div{position:relative;display:grid;justify-items:center;gap:5px;height:100%;align-content:end;padding-bottom:20px}
+.vbars s{position:absolute;bottom:0;left:50%;transform:translateX(-50%);text-decoration:none;font-size:12px;color:var(--wd);white-space:nowrap}
+.vbars i{display:block;width:100%;max-width:24px;border-radius:4px 4px 1px 1px;background:var(--wa);opacity:.4}
+.vbars .cur i{opacity:1}.vbars .now u{color:var(--wi);font-weight:700}
+.vbars u{text-decoration:none;font-size:12px;min-height:1em;color:var(--wd)}
+.hrows .r{display:grid;grid-template-columns:96px minmax(0,1fr) 56px;gap:10px;align-items:center;padding:5px 0;font-size:14px}
+.hrows .bar{height:10px;border-radius:5px;background:var(--wa)}
+.hrows .v{text-align:right;font-variant-numeric:tabular-nums;color:var(--wd)}
+.hgrid{display:grid;grid-template-columns:34px repeat(12,minmax(0,1fr));gap:3px;font-size:12px;color:var(--wd);align-items:center}
+.hgrid i{aspect-ratio:1.5;border-radius:3px}
+.spk{position:relative;height:110px}.spk svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.spkl{display:flex;justify-content:space-between;font-size:13px;color:var(--wd);margin-top:6px}.spkl b{color:var(--wi)}
+.rows{background:var(--wc);border-radius:12px;overflow:hidden}
+.rows .r{display:flex;gap:12px;align-items:center;padding:11px 14px;border:0;border-bottom:1px solid var(--wl);width:100%;text-align:left;background:none;font:inherit;color:inherit}
+.rows button.r{cursor:pointer}.rows button.r:hover{background:color-mix(in srgb,var(--wa) 6%,transparent)}
+.rows .r:last-child{border-bottom:0}.rows .r.sel{background:var(--ws)}
+.rows .tx{flex:1;min-width:0}
+.rows q{quotes:none;font:16px/1.45 var(--read);color:var(--wi);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rows small{display:block;color:var(--wd);font-size:13px;margin-top:2px}
+.rows .fail q{color:var(--wd);font-style:italic}
+.grp-l{font-weight:700;font-size:13.5px;color:var(--wd);margin:16px 2px 8px}
+.tb{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 4px}
+.srch{flex:1 1 220px;display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:9px;background:var(--wc);color:var(--wd);font-size:15px}
+.srch svg{width:15px;height:15px}
+.chip{height:32px;padding:0 13px;border-radius:999px;display:inline-flex;align-items:center;font-size:14px;font-weight:600;background:var(--wc);color:var(--wi);white-space:nowrap}
+.chip.on{background:var(--wi);color:var(--wb);box-shadow:none}
+.seg{display:inline-flex;padding:3px;border-radius:9px;background:var(--wc)}.seg span{padding:5px 12px;border-radius:7px;font-size:13.5px;font-weight:600;color:var(--wd)}.seg span.on{background:var(--wb);color:var(--wi);box-shadow:0 1px 2px rgba(0,0,0,.14)}
+.hist2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:14px;align-items:start}
+.det{background:var(--wc);border-radius:12px;padding:16px;position:sticky;top:12px;margin-top:42px}
+.det .txt{font:19px/1.55 var(--read);color:var(--wi);margin:6px 0 12px}
+mark.fix{background:var(--ws);color:inherit;border-bottom:2px solid var(--wa);border-radius:3px;padding:0 2px}
+.fixnote{font-size:13.5px;color:var(--wd);background:var(--wb);border-radius:8px;padding:8px 10px;margin-bottom:12px;box-shadow:0 0 0 1px var(--wl)}
+.wave{display:flex;align-items:center;gap:10px;margin:4px 0 12px;font-size:13px;color:var(--wd);font-variant-numeric:tabular-nums}
+.wave .play{width:34px;height:34px;border-radius:50%;background:var(--wi);color:var(--wb);display:grid;place-items:center;flex:none}
+.wave .w{flex:1;display:flex;align-items:center;gap:2px;height:34px}.wave .w i{flex:1;border-radius:1px;background:var(--wd);opacity:.45}.wave .w i.p{background:var(--wa);opacity:1}
+.meta{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;font-size:13px;color:var(--wd);border-top:1px solid var(--wl);padding-top:10px;margin-bottom:12px}.meta b{display:block;color:var(--wi);font-size:15px;white-space:nowrap}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.ab{height:32px;padding:0 13px;border-radius:8px;display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600;background:var(--ws);color:var(--wi);white-space:nowrap}
+.gn .ab{border-radius:999px}
+.ab.pri{background:var(--wa);color:#fff}.mw .ab.pri{color:light-dark(#fff,#0b1113)}.ab.del{color:#c01c28;background:transparent}.mw .ab.del{color:var(--coral)}
+.src{font-size:12.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--ws);color:var(--wi);white-space:nowrap}
+.dict .r{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto 52px;gap:12px;align-items:center}
+.dict .hdr{font-size:13px;color:var(--wd);font-weight:600;padding-block:8px}
+.dict .w{font-weight:700}.dict .h{color:var(--wd)}.dict .u{text-align:right;color:var(--wd);font-variant-numeric:tabular-nums}
+.kk{font:600 13px var(--mac);padding:4px 8px;border-radius:6px;background:var(--wb);box-shadow:0 0 0 1px var(--wl),0 1px 0 var(--wl);white-space:nowrap}
+.keys{display:flex;gap:4px;flex:none}
+.todo .r{gap:10px}.tk{width:20px;height:20px;border-radius:50%;flex:none;display:grid;place-items:center;box-shadow:inset 0 0 0 1.6px var(--wd)}.tk.y{background:var(--wa);box-shadow:none;color:#fff}.tk svg{width:12px;height:12px}
+.prog{height:6px;border-radius:3px;background:var(--wl);margin:-4px 0 12px;overflow:hidden}.prog i{display:block;height:100%;background:var(--wa);border-radius:3px}
+.set .r{justify-content:space-between}
+.mw .sw2{background:var(--wa)}.mw .sw2.off{background:rgba(127,127,127,.35)}
+.pop{font-size:14px;padding:4px 10px;border-radius:7px;background:var(--wb);box-shadow:0 0 0 1px var(--wl);white-space:nowrap}
+.okt{color:var(--wa);font-weight:600;font-size:14px;white-space:nowrap}
+.foot2{font-size:13px;color:var(--wd);margin-top:12px}
+.more{color:var(--wa);font-weight:600;font-size:14px}
+@media(max-width:760px){.macwin,.gw2{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}.msb,.gw2 .sb{display:flex!important;flex-direction:row;overflow-x:auto;padding:8px;border-right:0;border-bottom:1px solid var(--wl)}.msb .tl,.msb .foot,.gw2 .sb .hb,.gw2 .sbfoot{display:none}.nb,.gw2 .nav{flex:none;width:auto}.nb.end{margin-top:0}.hist2{grid-template-columns:minmax(0,1fr)}.det{position:static;margin-top:12px}.dict .r{grid-template-columns:minmax(0,1fr) auto}.dict .h,.dict .u{display:none}.meta{grid-template-columns:repeat(2,minmax(0,1fr))}.pg{padding:16px}.mtool .onmac{display:none}}
+@media(max-width:760px){.appwin,.gw{grid-template-columns:minmax(0,1fr)}.side,.gw .sb{display:none}.ted{left:5%;width:90%}.cards{grid-template-columns:minmax(0,1fr)}.menu{right:8px}.mail{width:84%;left:8%}.desk{aspect-ratio:auto;min-height:520px}.type .s{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band" style="padding-bottom:12px">
+ <div class="wrap top">
+  <div>
+   <h1>Talkies design system</h1>
+   <p class="lede" style="margin-top:10px">One system, two native homes. Shared foundations, then a macOS app that feels like macOS 26/27 and a Linux app that feels like GNOME 51. Proposal for review.</p>
+  </div>
+  <nav class="tabs" role="tablist" aria-label="Platform">
+   <a href="#foundations" role="tab" id="t-foundations">Foundations</a>
+   <a href="#macos" role="tab" id="t-macos">macOS</a>
+   <a href="#linux" role="tab" id="t-linux">Linux</a>
+  </nav>
+ </div>
+</header>
+
+<!-- ================= FOUNDATIONS ================= -->
+<section id="p-foundations" role="tabpanel" aria-labelledby="t-foundations">
+ <div class="band" style="padding-top:12px"><div class="wrap grid2" style="align-items:center">
+  <div>
+   <h2>Aqua means the microphone is live</h2>
+   <p class="lede">Talkies has one saturated colour, Pantone 2027 Aqua Splash, and spends it on a single meaning. When you see it, Talkies is listening; when it's gone, nothing is. The rest of the product is quiet obsidian and mist, so the signal stands out (Von Restorff) and doubles as a privacy promise you can check at a glance.</p>
+   <p class="note">Everything is transcribed on the device. The pill says so, the menu says so, and nothing in the product contradicts it.</p>
+  </div>
+  <div class="states hero" id="hero" aria-label="Recording pill, cycling through its states">
+   <figure><div class="pill live" id="heroPill"></div><figcaption id="heroCap">Hold fn: aqua glow within 100 ms of the key</figcaption></figure>
+  </div>
+ </div></div>
+
+ <div class="band" style="background:var(--surface);border-block:1px solid var(--line)"><div class="wrap">
+  <h2>Principles, and the psychology behind them</h2>
+  <p class="lede">Each principle is a rule the UI must obey, not a mood. If a screen breaks one, the screen changes.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Principle</th><th>Why it works</th><th>Rule in Talkies</th></tr></thead><tbody id="principles"></tbody></table></div>
+ </div></div>
+
+ <div class="band"><div class="wrap">
+  <h2>Colour</h2>
+  <p class="lede">Neutrals lean slightly toward aqua so the signal feels native to the palette. Aqua Splash (#85CED1) is too light for text on white (1.8:1), so text and icons use Deep aqua in light mode.</p>
+  <div class="sw" id="swatches"></div>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap grid2">
+  <div class="card type">
+   <h3>Type</h3>
+   <p class="note">The interface uses the platform's own face: SF Pro on macOS, Adwaita Sans on GNOME (shown here in Inter, its ancestor). Your words get a reading face, so a transcript never looks like a button.</p>
+   <div class="s"><span>Display 30/36</span><b style="font-size:30px;letter-spacing:-.02em">2,340 words</b></div>
+   <div class="s"><span>Title 22/28</span><b style="font-size:22px">This week</b></div>
+   <div class="s"><span>Body 15/22</span><span style="font-size:15px;color:var(--ink)">Hold fn, speak, let go.</span></div>
+   <div class="s"><span>Transcript 17/26</span><span style="font:17px/1.5 var(--read);color:var(--ink)">Let's move the review to Thursday so Priya can join.</span></div>
+   <div class="s"><span>Caption 13/18</span><span style="font-size:13px">Pasted in Mail · 42 words</span></div>
+  </div>
+  <div class="card">
+   <h3>Shape, space, motion, sound</h3>
+   <div class="scroll"><table><tbody id="tokens"></tbody></table></div>
+  </div>
+ </div></div>
+
+ <div class="band" style="background:var(--surface);border-block:1px solid var(--line)"><div class="wrap grid2">
+  <div>
+   <h2>Voice</h2>
+   <p class="lede">Short, specific, warm. Say what happened and what to do; never blame the person; never hype.</p>
+   <div class="scroll"><table><thead><tr><th>Moment</th><th>Write</th><th>Not</th></tr></thead><tbody id="voice"></tbody></table></div>
+  </div>
+  <div>
+   <h2>Decisions for you</h2>
+   <p class="lede">Each of these defaults is chosen; mark the ones you'd change.</p>
+   <ol class="decide" id="decisions"></ol>
+  </div>
+ </div></div>
+</section>
+
+<!-- ================= macOS ================= -->
+<section id="p-macos" role="tabpanel" aria-labelledby="t-macos" hidden>
+ <div class="band" style="padding-top:12px"><div class="wrap">
+  <div class="desk" aria-label="macOS desktop with the Talkies menu open and the pill pasting into Mail">
+   <div class="mbar"><b>Mail</b><span>File</span><span>Edit</span><span>View</span>
+    <span class="r"><span class="mi on" title="Talkies"><svg width="16" height="14" viewBox="0 0 16 14" fill="#fff"><rect x="1" y="4" width="2" height="6" rx="1"/><rect x="5" y="1" width="2" height="12" rx="1"/><rect x="9" y="3" width="2" height="8" rx="1"/><rect x="13" y="5" width="2" height="4" rx="1"/></svg></span><span>Sat 5 Dec&nbsp; 9:41</span></span></div>
+   <div class="menu" role="menu">
+    <div class="hd"><b>Talkies</b> <span class="onmac">● On this Mac</span><small>Ready · small.en · hold fn to dictate</small></div>
+    <hr>
+    <div class="row"><span>Start dictation</span><span>hold fn</span></div>
+    <div class="row"><span>Hands-free</span><span>fn Space</span></div>
+    <div class="row"><span>Paste last transcript</span><span>⌃⌘V</span></div>
+    <hr>
+    <div class="row"><span>New voice note</span><span>⌥⌘N</span></div>
+    <div class="row"><span>Record meeting</span><span></span></div>
+    <hr>
+    <div class="row"><span>Open Talkies…</span><span>⌘O</span></div>
+    <div class="row"><span>Settings…</span><span>⌘,</span></div>
+    <div class="row"><span>Microphone</span><span>MacBook Air ›</span></div>
+    <hr>
+    <div class="row"><span>Quit Talkies</span><span>⌘Q</span></div>
+   </div>
+   <div class="win mail"><div class="tl"><i></i><i></i><i></i></div>
+    <div class="f">To: Priya Raman</div><div class="f">Subject: Design review</div>
+    <div class="b">Hi Priya,<br><br><span class="typed">Let's move the design review to Thursday afternoon so you can join, and I'll send the updated mocks before then.</span><span class="caret"></span></div>
+   </div>
+   <div class="stage" id="macStage"></div>
+  </div>
+  <p class="note" style="margin-top:10px">Sample content. The menu is a glass panel from the menu bar extra; the pill confirms the paste (peak–end) with where it went and how to undo.</p>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>The pill</h2>
+  <p class="lede">A single NSGlassEffectView capsule, 40 pt tall, on the screen that holds the pointer, 72 pt above the Dock. Hidden while idle. It never takes focus (non-activating panel). Hover reveals 28 pt controls, larger than Wispr Flow's, which reviewers found fiddly.</p>
+  <div class="states" id="macStates"></div>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>The Talkies window, every page</h2>
+  <p class="lede">Click through the sidebar. Every number is computed on this Mac from your own history; nothing is sent anywhere to make these charts. Home answers "is this worth it?", History is where you fix and reuse, Insights is for the curious, Dictionary makes it smarter.</p>
+  <div class="mw macwin" aria-label="Talkies window on macOS">
+   <aside class="msb"><div class="tl"><i></i><i></i><i></i></div><nav id="macNav" style="display:contents"></nav><div class="foot">small.en · on this Mac</div></aside>
+   <div class="mmain"><div class="mtool"><span id="macTitle">Home</span><span class="onmac">● Nothing leaves this Mac</span></div><div class="pgwrap" id="macPg"></div></div>
+  </div>
+  <p class="note" style="margin-top:10px">Sample data. Interactive: pick a page, pick a transcript in History.</p>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>Build notes</h2>
+  <div class="scroll"><table><thead><tr><th>Surface</th><th>How</th></tr></thead><tbody id="macBuild"></tbody></table></div>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>First run: five steps, one real dictation</h2>
+  <p class="lede">Already-granted permissions are skipped; quitting resumes where you left off; every step can be skipped. It ends with a real paste, the moment the product proves itself.</p>
+  <div class="steps" id="onboard"></div>
+ </div></div>
+</section>
+
+<!-- ================= LINUX ================= -->
+<section id="p-linux" role="tabpanel" aria-labelledby="t-linux" hidden>
+ <div class="band" style="padding-top:12px"><div class="wrap">
+  <div class="desk gdesk gn" aria-label="GNOME desktop: dictating into Text Editor with the Talkies overlay listening">
+   <div class="gtop"><span class="ws"><i></i><i></i><i></i></span><span>Sat 5 Dec&nbsp; 21:41</span><span class="st"><span class="mic" title="Microphone in use"><i data-i="mic" style="color:#fff"></i></span><i data-i="net"></i><i data-i="vol"></i><i data-i="pow"></i></span></div>
+   <div class="gwin ted">
+    <div class="hb"><span class="ib f"><i data-i="doc"></i></span><span class="ti">Standup notes<small>~/Documents</small></span><span class="ib"><i data-i="menu"></i></span><span class="wc">✕</span></div>
+    <div class="doc"><h4>Friday standup</h4><p>Shipped the macOS build of Talkies; Linux CI is green on 3.11 and 3.12.</p><p>Next: <span class="typed">move the design review to Thursday afternoon so Priya can join, and send the updated mocks before then</span><span class="caret"></span></p></div>
+   </div>
+   <div class="ostage" id="gnStage"></div>
+  </div>
+  <p class="note" style="margin-top:10px">Sample content. While you hold the talk key, GNOME's own orange microphone indicator lights in the top bar and the Talkies overlay listens at the bottom of the screen. Talkies itself lives under Quick Settings → Background Apps; there is no tray icon to look for.</p>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>The overlay is a GNOME on-screen display</h2>
+  <p class="lede">The same states and words as the Mac pill, in the shape GNOME uses for volume and brightness: a solid 48 px capsule, a horizontal level bar, the system spinner. No glass, no glow beyond a hairline. Aqua still means one thing: the mic is live.</p>
+  <div class="osdstates" id="gnStates"></div>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>The Talkies window, every page</h2>
+  <p class="lede">The same pages as macOS, drawn the libadwaita way: a split view, flat header bars, a clamped column, boxed lists, pill buttons, the system accent (GNOME's teal shown). Preferences live in the main menu, as GNOME apps do.</p>
+  <div class="gwin gn gw gw2" aria-label="Talkies window on GNOME">
+   <div class="sb">
+    <div class="hb"><span style="width:34px"></span><span class="ti">Talkies</span><span class="ib"><i data-i="menu"></i></span></div>
+    <nav id="gnNav" style="display:contents"></nav>
+    <div class="sbfoot"><span class="ib f"><i data-i="mic"></i></span><span><b>Ready</b>Hold Right Ctrl to talk</span></div>
+   </div>
+   <div class="ct">
+    <div class="hb"><span style="width:34px"></span><span class="ti" id="gnTitle">Home</span><span class="ib"><i data-i="search"></i></span><span class="wc">✕</span></div>
+    <div class="pgwrap" id="gnPg"></div>
+   </div>
+  </div>
+  <p class="note" style="margin-top:10px">Sample data. Interactive: pick a page, pick a transcript in History.</p>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap">
+  <h2>First run: GNOME status pages</h2>
+  <p class="lede">One idea per page, a large symbol, one suggested button, dots to show where you are. Linux adds the step macOS doesn't need: choosing a talk key that works on your session.</p>
+  <div class="sp gn" id="gnOnboard"></div>
+ </div></div>
+
+ <div class="band" style="padding-top:0"><div class="wrap grid2">
+  <div>
+   <h2>Preferences</h2>
+   <p class="lede">An AdwPreferencesDialog with three pages. Every row says what it does; one destructive action, last.</p>
+   <div class="gwin gn dlg">
+    <div class="hb"><span style="width:34px"></span><span class="ti">Preferences</span><span class="wc">✕</span></div>
+    <div class="vsw"><span class="on"><i data-i="gear"></i>General</span><span><i data-i="kbd"></i>Shortcuts</span><span><i data-i="lock"></i>Privacy</span></div>
+    <div class="grp">
+     <h4>Dictation</h4>
+     <div class="blist">
+      <div class="r"><span class="tx">Talk key<small>Hold to talk, double-tap for hands-free</small></span><span class="kc">Right Ctrl</span></div>
+      <div class="r"><span class="tx">Model<small>small.en · fast, English</small></span><span class="suf">Change <i data-i="chev"></i></span></div>
+      <div class="r"><span class="tx">Paste into the focused app<small>Otherwise copy to the clipboard</small></span><span class="sw2"></span></div>
+     </div>
+     <h4>Feedback</h4>
+     <div class="blist">
+      <div class="r"><span class="tx">Sounds<small>Uses the Adwaita sound set</small></span><span class="sw2"></span></div>
+      <div class="r"><span class="tx">Show overlay while idle</span><span class="sw2 off"></span></div>
+     </div>
+     <h4>Privacy</h4>
+     <div class="blist">
+      <div class="r"><span class="tx">Keep recordings<small>Transcripts stay until you delete them</small></span><span class="suf">14 days <i data-i="chev"></i></span></div>
+      <div class="r"><span class="tx" style="color:#c01c28;font-weight:600">Delete All Recordings…</span></div>
+     </div>
+    </div>
+   </div>
+  </div>
+  <div>
+   <h2>Build notes</h2>
+   <div class="scroll"><table><thead><tr><th>Surface</th><th>How</th></tr></thead><tbody id="gnBuild"></tbody></table></div>
+  </div>
+ </div></div>
+</section>
+
+<footer class="band note" style="padding-top:0"><div class="wrap">Sources: Wispr Flow docs (Flow Bar, onboarding, usage), Apple WWDC25 sessions 310 and 337, GNOME 49–51 release notes, Laws of UX, Mobbin's study of 859 streak designs, Brewster on earcons. Pantone 14-4812 Aqua Splash shown as #85CED1 (third-party value).</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const principles=[
+ ['Signal, not decoration','Von Restorff: the one distinct item is the one remembered.','Aqua appears only while the mic is live. Never on buttons, links or charts.'],
+ ['Answer within 100 ms','Doherty threshold: under 400 ms feels instant; the acknowledgement matters more than the result.','The pill shows on key-down within 100 ms; "Transcribing" shows within 400 ms of release.'],
+ ['End on a high','Peak–end rule: people judge an experience by its peak and its ending.','Every paste ends with "✓ 42 words → Mail" and ⌘Z to undo, plus an optional soft chime.'],
+ ['Stay in the periphery','Calm technology: inform without demanding attention.','Hidden while idle. No pop-ups, no notifications for routine success, no badges.'],
+ ['Feel like home','Jakob’s law: people expect your app to work like the others they use.','SF Pro and glass on macOS; Adwaita Sans, header bars and boxed lists on GNOME. Same words, native shapes.'],
+ ['Big, few targets','Fitts and Hick: larger, nearer targets and fewer choices are faster.','Pill controls 28 pt. At most three modes: dictate, note, meeting.'],
+ ['Progress without guilt','Goal-gradient helps; loss-framed streaks drive churn (859-design study).','Weekly words and time saved, a heatmap with rest days, no "you broke your streak".'],
+ ['Beauty earns patience','Aesthetic–usability effect: polished tools get forgiven small errors.','Finish the pill, sounds and paste moment first; they carry the product’s reputation.'],
+ ['Prove privacy','Trust needs evidence, not claims.','"On this Mac" wherever a transcript appears; one-click delete of audio; no account.'],
+ ['Let people steer','Self-determination: autonomy and competence sustain use.','Pick the key, sounds, pill position; show "fixes learned" as corrections teach the dictionary.']
+];
+$('principles').innerHTML=principles.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('');
+
+const sw=[
+ ['Aqua Splash','#85CED1','#85CED1','Live signal only: glow, level bars, mic lit.'],
+ ['Deep aqua','#0B6468','#85CED1','Text and icons that point at the signal; selection.'],
+ ['Obsidian','#0F1719','#0F1719','Pill and HUD ground, dark window base.'],
+ ['Ink','#0D1A1D','#E8EEED','Primary text. 16:1 on paper.'],
+ ['Slate','#4A5B5F','#9FB1B3','Secondary text. 6.9:1 light, 7.4:1 dark.'],
+ ['Mist','#EAF0F0','#18222A','Raised surfaces, sidebars, inputs.'],
+ ['Paper','#F4F7F7','#0B1113','Window background.'],
+ ['Cloud Dancer','#F0EEE9','#F0EEE9','Text on the pill and HUDs (Pantone 2026).'],
+ ['Coral','#B8402C','#FF8F7A','Errors and destructive actions only.']
+];
+$('swatches').innerHTML=sw.map(([n,l,d,u])=>`<div><i style="background:linear-gradient(90deg,${l} 50%,${d} 50%)"></i><p><b>${esc(n)}</b>${esc(l)} · ${esc(d)}<br>${esc(u)}</p></div>`).join('');
+
+const tokens=[
+ ['Radius','Pill 999 · window 12 (macOS) / 12 (GNOME) · card 12 · control 8. Inner radius = outer − padding.'],
+ ['Space','4 · 8 · 12 · 16 · 24 · 32. Rows 44 pt minimum.'],
+ ['Motion','Ack 90 ms · state 160 ms · panel 240 ms, ease (.2,.8,.2,1). Reduce Motion: fades only.'],
+ ['Level bars','5 bars, 3 pt wide, driven by real mic level (Variable Draw on macOS).'],
+ ['Sound','Start tick 40 ms · paste chime 90 ms · cancel 60 ms. −18 LUFS, off during calls, optional.'],
+ ['Elevation','Pill: blur 24, 0.5 pt light edge. Menus: system. No large soft shadows in content.']
+];
+$('tokens').innerHTML=tokens.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('');
+
+const voice=[
+ ['Pasted','42 words → Mail','Success! Your text was inserted.'],
+ ['No speech','Didn’t catch that. Try again a little closer.','Error: no audio detected.'],
+ ['Permission','Talkies needs Accessibility to paste. Open Settings','Permission denied.'],
+ ['Privacy','Transcribed on this Mac. Nothing is uploaded.','Your data is safe with us!'],
+ ['Empty history','Hold fn and say something. It’ll show up here.','No items found.']
+];
+$('voice').innerHTML=voice.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('');
+
+const decisions=[
+ 'Pill default position: bottom centre, dockable left/right with drop zones (Wispr’s most-requested fix). Or start docked?',
+ 'Show live words inside the pill while you speak (needs streaming transcription; Aqua Voice and Spokenly do this).',
+ 'Sounds on by default (earcons speed confirmation) or off (quieter first impression).',
+ 'Transcripts in a reading serif (Newsreader / New York), or keep everything in the system sans like Wispr.',
+ 'Native windows everywhere (AppKit, GTK4) versus native chrome around the shared web history view.',
+ 'Home stats: weekly words, time saved, pace, fixes learned. Any daily streak at all?',
+ 'Insights as its own page (shown), or folded into Home behind a Week / Month switch?',
+ 'Linux window: native GTK4 + libadwaita (shown), or keep the web dashboard restyled to match?'
+];
+$('decisions').innerHTML=decisions.map(d=>'<li>'+esc(d)+'</li>').join('');
+
+const bars='<span class="bars"><i></i><i></i><i></i><i></i><i></i></span>';
+const IC={
+ mic:'<rect x="5.5" y="1.5" width="5" height="8" rx="2.5" fill="currentColor"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+ micoff:'<rect x="5.5" y="1.5" width="5" height="8" rx="2.5" fill="currentColor" opacity=".55"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5M2 2l12 12" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+ lock:'<rect x="3" y="7" width="10" height="7.5" rx="2" fill="currentColor"/><path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" stroke="currentColor" stroke-width="1.6" fill="none"/>',
+ check:'<path d="m3.5 8.4 3 3 6-6.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+ warn:'<path d="M8 1.8 15 14H1z" fill="currentColor"/><path d="M8 6v3.6M8 11.6v.2" stroke="#202024" stroke-width="1.7" stroke-linecap="round"/>',
+ home:'<path d="M8 1.6 1.5 7.2V14.5h4.6v-4.3h3.8v4.3h4.6V7.2z" fill="currentColor"/>',
+ clock:'<circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 4.3V8l2.6 1.7" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
+ book:'<path d="M2.5 2.5h4A1.5 1.5 0 0 1 8 4v10a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v10a1.5 1.5 0 0 1 1.5-1.5h4z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>',
+ kbd:'<rect x="1" y="3.5" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 6.6h1m2.5 0h1m2.5 0h1M5 9.6h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+ note:'<path d="M3 1.8h6.5L13 5.3v8.9H3z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M6 8.5v2.5M8 7v5.5M10 8.8v1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+ search:'<circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="m10.4 10.4 3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+ menu:'<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+ doc:'<path d="M3.5 1.8h5.5l3.5 3.5v8.9h-9z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M6 8.5h4M6 11h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+ copy:'<rect x="5" y="5" width="9" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M11 3V2.8A1.8 1.8 0 0 0 9.2 1H3.8A1.8 1.8 0 0 0 2 2.8v5.4A1.8 1.8 0 0 0 3.8 10H4" stroke="currentColor" stroke-width="1.5" fill="none"/>',
+ chart:'<path d="M2 14.2h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3" y="8" width="2.4" height="5" rx="1" fill="currentColor"/><rect x="6.8" y="3.5" width="2.4" height="9.5" rx="1" fill="currentColor"/><rect x="10.6" y="6" width="2.4" height="7" rx="1" fill="currentColor"/>',
+ play:'<path d="M5 3.2v9.6L12.6 8z" fill="currentColor"/>',
+ chev:'<path d="m6 3.5 4.5 4.5L6 12.5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+ gear:'<circle cx="8" cy="8" r="2.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 1.2v2.3m0 9v2.3M1.2 8h2.3m9 0h2.3M3.2 3.2l1.6 1.6m6.4 6.4 1.6 1.6m0-9.6-1.6 1.6M4.8 11.2l-1.6 1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+ net:'<path d="M1.5 6a9.5 9.5 0 0 1 13 0M4 8.7a6 6 0 0 1 8 0M6.4 11.3a2.6 2.6 0 0 1 3.2 0" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linecap="round"/>',
+ vol:'<path d="M2 6h2.5L8 3v10L4.5 10H2z" fill="currentColor"/><path d="M10.5 5.5a3.5 3.5 0 0 1 0 5M12.5 3.5a6.3 6.3 0 0 1 0 9" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/>',
+ pow:'<rect x="1.5" y="4.5" width="12" height="7" rx="2" stroke="currentColor" stroke-width="1.4" fill="none"/><rect x="3" y="6" width="7" height="4" rx="1" fill="currentColor"/><path d="M14.5 7v2" stroke="currentColor" stroke-width="1.4"/>',
+ talkies:'<rect x="1" y="1" width="14" height="14" rx="4" fill="#0b6468"/><path d="M5 6v4M7 4.5v7M9 5.5v5M11 7v2" stroke="#85ced1" stroke-width="1.4" stroke-linecap="round"/>'
+};
+const svg=(n,st='')=>`<svg viewBox="0 0 16 16" aria-hidden="true"${st?` style="${st}"`:''}>${IC[n]}</svg>`;
+
+// one model, two renderings: [state, caption, indicator, label, meta, action]
+const S=[
+ ['live','Listening','bars','Listening','0:04','✕'],
+ ['live','Hands-free (fn Space)','lock','Hands-free','1:12','■'],
+ ['work','Transcribing','work','Transcribing','',''],
+ ['done','Pasted, 1.5 s, then gone','check','42 words','→ Mail','⌘Z'],
+ ['quiet','Heard nothing','micoff','Didn’t catch that','',''],
+ ['err','Needs permission','warn','Allow Accessibility','','Open']
+];
+const macInd=k=>k==='bars'||k==='work'?bars:k==='check'?`<span class="okc">${svg('check','width:12px;height:12px')}</span>`:k==='lock'?svg('lock','color:var(--aqua)'):k==='warn'?svg('warn','color:#ff9b88'):svg(k,'color:#8fa0a3');
+const pill=([st,,ind,lb,t,x])=>`<div class="pill ${st==='live'||st==='work'?st:''}"><span class="ind">${macInd(ind)}</span><span class="lb">${esc(lb)}</span>${t?`<span class="t">${esc(t)}</span>`:''}${x?`<span class="x">${esc(x)}</span>`:''}</div>`;
+$('macStates').innerHTML=S.map(r=>`<figure>${pill(r)}<figcaption>${esc(r[1])}</figcaption></figure>`).join('');
+$('macStage').innerHTML=pill(S[3]);
+
+const GN={done:['done','Pasted, then gone','check','42 words','→ Text Editor','Undo'],err:['err','No shortcut on Wayland yet','warn','Talk key not set','','Set Up']};
+const gnInd=k=>k==='bars'?svg('mic'):k==='work'?'<span class="spin"></span>':k==='check'?svg('check'):k==='warn'?svg('warn','color:#ffbe6f'):svg(k,'color:rgba(255,255,255,.6)');
+const osd=r=>{const[st,,ind,lb,t,x]=GN[r[0]]||r;return `<div class="osd ${st==='live'?'live':''}"><span class="ind">${gnInd(ind==='lock'?'lock':ind)}</span><span class="lb">${esc(lb)}</span>${st==='live'?'<span class="lvl"><i></i></span>':''}${t?`<span class="t">${esc(t)}</span>`:''}${x?`<span class="x">${esc(x)}</span>`:''}</div>`};
+$('gnStates').innerHTML=S.map(r=>{const g=GN[r[0]]||r;return `<figure>${osd(r)}<figcaption>${esc(g[1])}</figcaption></figure>`}).join('');
+$('gnStage').innerHTML=osd(S[0]);
+
+const macBuild=[
+ ['Menu bar','NSStatusItem, template SF Symbol "waveform"; Variable Draw while listening; "waveform.slash" when stopped; triangle badge when a permission is missing.'],
+ ['Pill','NSPanel (non-activating) holding one NSGlassEffectView, cornerRadius 999. Radii from the system, not hard-coded, so macOS 27’s rounder corners just work.'],
+ ['Window','Full-size content view, transparent title bar, glass sidebar. History list can stay the shared web view with WKWebView user agent "TalkiesMac".'],
+ ['Settings','Native grouped form: General, Shortcuts, Sounds, Model, Privacy. ⌘, opens it.'],
+ ['Icon','Icon Composer layers: aqua bars, Cloud Dancer caret, deep-teal tile; light, dark, clear and tinted variants.']
+];
+const gnBuild=[
+ ['Window','GTK4 + libadwaita via PyGObject: AdwApplicationWindow → AdwNavigationSplitView; each pane an AdwToolbarView with a flat AdwHeaderBar; content in AdwClamp (720). Transcripts in boxed GtkListBox rows.'],
+ ['Overlay','A small undecorated GTK4 window: gtk4-layer-shell on wlroots/KDE, a GNOME Shell extension (optional) for true OSD placement, override-redirect on X11. Never takes focus.'],
+ ['Talk key','X11: xinput hold, as today. Wayland: GlobalShortcuts portal (activated/deactivated gives hold-to-talk). Unsupported session: AdwBanner explains and offers toggle mode.'],
+ ['Feedback','Overlay for dictation; AdwToast inside the window for its own actions (copied, deleted · Undo); AdwBanner for setup gaps. No desktop notifications for routine success.'],
+ ['Background','Background portal so Talkies appears in Quick Settings → Background Apps, with autostart from Preferences.'],
+ ['Type and colour','Adwaita Sans, system accent for controls (teal shown), Aqua Splash only in the overlay. Light and dark follow the system style manager.']
+];
+$('macBuild').innerHTML=macBuild.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('');
+$('gnBuild').innerHTML=gnBuild.map(r=>'<tr><td>'+esc(r[0])+'</td><td>'+esc(r[1])+'</td></tr>').join('');
+
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+const gsteps=[
+ [svg('talkies','width:56px;height:56px'),'Talk instead of type','Hold a key, speak, let go. Talkies types it where your cursor is. Everything stays on this computer.','<span class="pillbtn sug">Get Started</span>',0],
+ [svg('kbd'),'Choose a talk key','Hold to talk, double-tap for hands-free.','<div class="blist"><div class="r"><span class="radio on"></span><span class="tx">Right Ctrl<small>Recommended</small></span></div><div class="r"><span class="radio"></span><span class="tx">Right Alt</span></div><div class="r"><span class="radio"></span><span class="tx">Super + Space</span></div></div>',1],
+ [svg('mic'),'Say something','The bar should move when you speak and rest when you’re quiet.','<div style="width:100%;display:grid;gap:10px"><div class="lvl" style="width:100%;height:8px;background:rgba(0,0,6,.1)"><i style="width:64%;background:var(--a-acc)"></i></div><div class="blist"><div class="r"><span class="tx">Built-in Audio<small>Microphone</small></span><span class="suf"><i data-i="chev"></i></span></div></div></div>',2],
+ ['<span class="kc" style="font-size:20px;padding:12px 16px;box-shadow:inset 0 -3px 0 rgba(0,0,6,.15),0 0 0 2px var(--a-acc)">Right Ctrl</span>','Hold it and say hello','Let go and your words appear below.','<div class="field">Hello, this is my first dictation.<span class="caret"></span></div>',3],
+ [svg('check','color:var(--a-accfg)'),'You’re all set','Talkies keeps running in the background. Find it in Quick Settings → Background Apps.','<span class="pillbtn sug">Open Talkies</span>',4]
+];
+$('gnOnboard').innerHTML=gsteps.map(([ic,h,p,b,n])=>`<div class="spage"><span class="big-ic">${ic}</span><h3>${esc(h)}</h3><p>${esc(p)}</p>${b}<span class="dots">${[0,1,2,3,4].map(i=>`<i class="${i===n?'on':''}"></i>`).join('')}</span></div>`).join('');
+for(const el of document.querySelectorAll('[data-i]'))el.outerHTML=svg(el.dataset.i);
+
+
+const steps=[
+ ['1 of 5','Private by design','<p>Talkies turns speech into text on this Mac. No account, no uploads.</p><span class="onmac" style="color:var(--aquaInk);background:var(--raised)">● On this Mac</span><span class="btn pri">Get started</span>'],
+ ['2 of 5','Two permissions','<div class="prm">Input Monitoring <span class="tag live">Allowed</span></div><div class="prm">Accessibility <span class="btn">Open Settings</span></div><p class="note">Granted ones are skipped next time.</p>'],
+ ['3 of 5','Check your microphone','<div class="meter"><i style="height:20%"></i><i style="height:45%"></i><i style="height:80%"></i><i style="height:60%"></i><i style="height:95%"></i><i style="height:55%"></i><i style="height:30%"></i><i style="height:15%"></i></div><p class="note">Bars stay low when you’re quiet and rise when you speak.</p>'],
+ ['4 of 5','Hold fn and say hello','<div class="keycap lit">fn</div><p class="note">Let go to paste. Space while holding: hands-free. Esc cancels.</p>'],
+ ['5 of 5','That’s it','<div class="card" style="padding:12px"><q style="quotes:none;font:16px/1.4 var(--read)">Hello, this is my first dictation.</q></div><p class="note">You speak about 4× faster than you type.</p><span class="btn pri">Open Talkies</span>']
+];
+$('onboard').innerHTML=steps.map(([n,h,b])=>`<div class="step"><span class="n">${esc(n)}</span><h3 style="font-size:19px">${esc(h)}</h3>${b}</div>`).join('');
+
+const cycle=[[S[0],'Hold fn: aqua glow within 100 ms of the key'],[S[2],'Let go: the glow goes out, the mic is off'],[S[3],'Pasted: where it went, and how to undo'],[S[3],'Then it fades. Idle Talkies is invisible.']];
+let ci=0;const hp=$('heroPill'),hc=$('heroCap');
+const showCycle=()=>{const k=ci%cycle.length;const [r,cap]=cycle[k];const tmp=document.createElement('div');tmp.innerHTML=pill(r);hp.className=tmp.firstChild.className;hp.innerHTML=tmp.firstChild.innerHTML;hc.textContent=cap;hp.style.opacity=k===3?0:1;ci++};
+showCycle();
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+if(!still)setInterval(showCycle,2200);
+
+// ---------- app screens ----------
+const PL={
+ mac:{apps:{Mail:['M','#2a7de1'],Slack:['S','#4a154b'],Chrome:['C','#d93025'],Cursor:['›','#1d1d1f'],Notes:['N','#e0a800']},key:'fn',where:'this Mac',folder:'~/Documents/Talkies Notes'},
+ gn:{apps:{Mail:['T','#2a7de1'],Slack:['S','#4a154b'],Chrome:['F','#e66100'],Cursor:['›','#3d3846'],Notes:['E','#3584e4']},names:{Mail:'Thunderbird',Chrome:'Firefox',Cursor:'VS Code',Notes:'Text Editor'},key:'Right Ctrl',where:'this computer',folder:'~/Documents/Talkies'}
+};
+const an=(p,a)=>(PL[p].names||{})[a]||a;
+const wc=t=>t?t.trim().split(/\s+/).length:0;
+const H=[
+ {day:'Today',t:'21:36',app:'Mail',dur:9,text:'Let’s move the design review to Thursday afternoon so Priya can join, and I’ll send the updated mocks before then.',fix:['Priya','Pria']},
+ {day:'Today',t:'21:12',app:'Slack',dur:7,text:'Can you check whether the migration handles empty arrays? If not, run kubectl rollout undo and we’ll look tomorrow.',fix:['kubectl','cube control']},
+ {day:'Today',t:'20:24',app:'Voice note',dur:16,text:'Idea for onboarding: show the talk key as a real keycap, let people try it right there, and end on their first real paste.'},
+ {day:'Today',t:'18:02',app:'Chrome',dur:5,text:'Ship the hotfix after the standup, then tag the release.'},
+ {day:'Yesterday',t:'17:40',app:'Cursor',dur:10,text:'Refactor the store so stats come from one query, and add a test for the empty database case.'},
+ {day:'Yesterday',t:'11:05',app:'Mail',dur:3,text:'',failed:true}
+];
+const tile=(p,a)=>{if(a==='Voice note')return `<span class="app" style="background:#0b6468">${svg('note','color:#f0eee9')}</span>`;const[g,c]=PL[p].apps[a];return `<span class="app" style="background:${c}">${esc(g)}</span>`};
+const fmtMin=m=>{m=Math.round(m);return m>=60?`${Math.floor(m/60)} h ${m%60} min`:`${m} min`};
+const saved=(w,wpm)=>w/40-w/wpm;
+const LAST14=[310,420,380,0,95,460,515,280,390,520,610,340,120,80];
+const TODAY=new Date(2026,11,5);
+const dayAt=n=>new Date(TODAY.getFullYear(),TODAY.getMonth(),TODAY.getDate()-n);
+let sd=11;const r2=()=>(sd=sd*16807%2147483647)/2147483647;
+const M30=(()=>{const raw=Array.from({length:30},(_,i)=>{const d=dayAt(29-i).getDay();return (d===0||d===6?.25:1)*(.55+r2())});const k=9820/raw.reduce((a,b)=>a+b,0);const v=raw.map(x=>Math.round(x*k));v[29]+=9820-v.reduce((a,b)=>a+b,0);return v})();
+const APPS=[['Slack',.32],['Mail',.25],['Cursor',.2],['Notes',.13],['Chrome',.1]];
+const PACE=[128,131,129,134,137,136,140,141,143,142,146,148],FIXES=[3.1,2.6,2.2,1.9,1.5,1.3,1.1,0.9];
+const DICT=[['kubectl','cube control','Learned from a fix',14],['Priya','Pria','Added by you',6],['pgvector','PG vector','Imported',9],['OAuth','oh auth','Learned from a fix',5],['TypeScript','','Added by you',22],['Talkies','','Added by you',31]];
+const NOTES=[['Onboarding ideas','Today, 20:24','2:14',312,'Show the talk key as a real keycap, let people try it right there, and end on their first real paste.'],['Release checklist','Thursday, 09:10','1:02',148,'Bump the version, run the Linux containers, build the app, then smoke-test fn on a clean account.'],['Notes on calm technology','Tuesday, 22:41','4:38',655,'Technology should need the smallest possible amount of attention, and inform without overburdening.']];
+const KEYS=[['Hold to talk','Speak while held; let go to paste',['fn'],['Right Ctrl']],['Hands-free','Keeps listening until you press it again',['fn','Space'],['Right Ctrl','×2']],['Cancel','Stops and throws the recording away',['Esc'],['Esc']],['Paste last transcript','Into whatever app you’re in',['⌃','⌘','V'],['Super','Ctrl','V']],['Copy last transcript','To the clipboard',['⌃','⌘','C'],['Super','Ctrl','C']],['New voice note','Saved to your notes folder',['⌥','⌘','N'],['Super','Alt','N']]];
+
+const vbars=(vals,lab,cur,now)=>`<div class="vbars">${vals.map((v,i)=>{const mx=Math.max(...vals);return `<div class="${i>=cur?'cur':''} ${i===now?'now':''}"><u>${i===now?esc(v.toLocaleString()):''}</u><i style="height:${Math.max(2,v/mx*100)}px"></i><s>${esc(lab(i))}</s></div>`}).join('')}</div>`;
+const spark=(vals,fmtA,fmtB)=>{const lo=Math.min(...vals),hi=Math.max(...vals),n=vals.length;const pts=vals.map((v,i)=>`${(i/(n-1)*100).toFixed(2)},${(36-(v-lo)/(hi-lo||1)*32).toFixed(2)}`);return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none"><path d="M0,40 L${pts.join(' L')} L100,40 Z" fill="var(--wa)" opacity=".12"/><path d="M${pts.join(' L')}" fill="none" stroke="var(--wa)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${fmtA}</span><b>${fmtB}</b></div>`};
+const histRow=(p,h,i,sel)=>`<button class="r ${h.failed?'fail':''} ${i===sel?'sel':''}" data-h="${i}">${tile(p,h.app)}<span class="tx"><q>${h.failed?'Didn’t catch that':esc(h.text)}</q><small>${esc(h.t)} · ${esc(an(p,h.app))} · ${h.failed?'audio kept':wc(h.text)+' words'}</small></span></button>`;
+
+const PAGES={
+ home:p=>{const pace=148,w=LAST14.slice(7).reduce((a,b)=>a+b,0);return `
+  <div class="pg-top"><div><div class="cap">Saturday 5 December · this week</div><div class="t1">${w.toLocaleString()} words, ${fmtMin(saved(w,pace))} saved</div></div><span class="seg"><span class="on">Week</span><span>Month</span></span></div>
+  <div class="kpis"><div class="kpi"><b>${pace} wpm</b>Speaking pace <em>+4</em></div><div class="kpi"><b>${(pace/40).toFixed(1)}×</b>Faster than typing</div><div class="kpi"><b>96</b>Dictations</div><div class="kpi"><b>31</b>Fixes learned</div></div>
+  <div class="panel"><h4>Words per day <span class="cap">Last 14 days · this week solid</span></h4>${vbars(LAST14,i=>'SMTWTFS'[dayAt(13-i).getDay()],7,13)}</div>
+  <div class="two">
+   <div class="panel todo"><h4>Finish setting up <span class="cap">3 of 4</span></h4><div class="prog"><i style="width:75%"></i></div><div class="rows">${(p==='mac'?[['Allow Accessibility and Input Monitoring',1],['Try your first dictation',1],['Keep fn for Talkies',1],['Add words Talkies gets wrong',0]]:[['Choose a talk key',1],['Try your first dictation',1],['Start Talkies at login',1],['Set up the Wayland shortcut',0]]).map(([t,y])=>`<div class="r"><span class="tk ${y?'y':''}">${y?svg('check'):''}</span><span class="tx">${esc(t)}</span>${y?'':'<span class="more">Do it ›</span>'}</div>`).join('')}</div></div>
+   <div class="panel"><h4>Recent <span class="more" data-go="history">All history ›</span></h4><div class="rows">${H.slice(0,3).map((h,i)=>histRow(p,h,i,-1)).join('')}</div></div>
+  </div>`},
+ history:(p,st)=>{const h=H[st.sel];const groups=['Today','Yesterday'];let txt=esc(h.text);if(h.fix)txt=txt.replace(esc(h.fix[0]),`<mark class="fix">${esc(h.fix[0])}</mark>`);const n=48;const wave=Array.from({length:n},(_,i)=>{const v=.25+Math.abs(Math.sin(i*1.7)*.5)+((i*7)%5)/10;return `<i class="${i<n*.35?'p':''}" style="height:${Math.min(100,v*70)}%"></i>`}).join('');
+  return `<div class="tb"><span class="srch">${svg('search')}Search what you said</span><span class="chip on">All</span><span class="chip">Dictations</span><span class="chip">Voice notes</span><span class="chip">Didn’t catch</span></div>
+  <div class="hist2"><div>${groups.map(g=>`<div class="grp-l">${g}</div><div class="rows">${H.map((x,i)=>x.day===g?histRow(p,x,i,st.sel):'').join('')}</div>`).join('')}</div>
+  <div class="det">${h.failed?`<div class="cap">${esc(h.day)} ${esc(h.t)} · ${esc(an(p,h.app))}</div><div class="txt" style="color:var(--wd)">Didn’t catch that.</div><p class="cap">The audio is kept for 14 days, so you can try transcribing it again or listen to what happened.</p><div class="wave"><span class="play">${svg('play','width:14px;height:14px')}</span><span class="w">${wave}</span>0:03</div><div class="acts"><span class="ab pri">Transcribe again</span><span class="ab del">Delete</span></div>`:
+  `<div class="cap">${esc(h.day)} ${esc(h.t)} · ${esc(an(p,h.app))}</div><div class="txt">${txt}</div>${h.fix?`<div class="fixnote">Talkies wrote <b>${esc(h.fix[0])}</b> where it heard “${esc(h.fix[1])}”, from your dictionary.</div>`:''}
+  <div class="wave"><span class="play">${svg('play','width:14px;height:14px')}</span><span class="w">${wave}</span>0:0${Math.round(h.dur*.35)} / 0:0${h.dur}</div>
+  <div class="meta"><span><b>${wc(h.text)}</b>Words</span><span><b>${Math.round(wc(h.text)/h.dur*60)} wpm</b>Pace</span><span><b>0:0${h.dur}</b>Length</span><span><b>small.en</b>Model</span></div>
+  <div class="acts"><span class="ab pri">Copy</span><span class="ab">Paste again</span><span class="ab">Fix a word</span><span class="ab del">Delete</span></div>`}</div></div>`},
+ insights:p=>{const w=9820,pace=146;const mx=APPS[0][1];return `
+  <div class="pg-top"><div><div class="cap">November 6 – December 5</div><div class="t1">${w.toLocaleString()} words this month</div></div><span class="seg"><span>Week</span><span class="on">Month</span><span>All time</span></span></div>
+  <div class="kpis"><div class="kpi"><b>${fmtMin(saved(w,pace))}</b>Time saved</div><div class="kpi"><b>${pace} wpm</b>Average pace</div><div class="kpi"><b>412</b>Dictations</div><div class="kpi"><b>${FIXES.at(-1)}</b>Fixes per 100 words <em>was ${FIXES[0]}</em></div></div>
+  <div class="panel"><h4>Words per day <span class="cap">Weekends light, as they should be</span></h4>${vbars(M30,i=>{const d=dayAt(29-i);return d.getDay()===1?d.getDate()+' '+d.toLocaleString('en',{month:'short'}):''},0,29)}</div>
+  <div class="two"><div class="panel"><h4>Pace is climbing <span class="cap">12 weeks</span></h4>${spark(PACE,PACE[0]+' wpm',PACE.at(-1)+' wpm')}</div>
+  <div class="panel"><h4>Fewer fixes needed <span class="cap">per 100 words · 8 weeks</span></h4>${spark(FIXES,FIXES[0]+' then',FIXES.at(-1)+' now')}</div></div>
+  <div class="two"><div class="panel hrows"><h4>Where you dictate</h4>${APPS.map(([a,f])=>`<div class="r"><span>${esc(an(p,a))}</span><span class="bar" style="width:${f/mx*100}%"></span><span class="v">${Math.round(w*f).toLocaleString()}</span></div>`).join('')}</div>
+  <div class="panel"><h4>When you talk <span class="cap">2-hour blocks</span></h4><div class="hgrid">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((d,di)=>`<span>${d}</span>`+[0,0,0,.1,.6,.95,.5,.85,.7,.4,.25,.1].map(b=>{const v=Math.min(1,b*(di>4?.3:1)*(.75+r2()*.5));return `<i style="background:color-mix(in srgb,var(--wa) ${Math.round(v*90)+4}%,var(--wc))"></i>`}).join('')).join('')}<span></span>${['0','','4','','8','','12','','16','','20',''].map(h=>`<span>${h}</span>`).join('')}</div></div></div>
+  <p class="foot2">Calculated on ${esc(PL[p].where)} from your history. Time saved assumes you type at 40 wpm; change it in ${p==='mac'?'Settings':'Preferences'}.</p>`},
+ dictionary:p=>`<div class="pg-top"><div><div class="t1">Dictionary</div><div class="cap">Talkies spells these your way and listens for them. ${DICT.length} words, ${DICT.filter(d=>d[1]).length} replacements.</div></div><div class="acts"><span class="ab pri">Add Word</span>${p==='mac'?'<span class="ab">Import from Wispr Flow</span>':''}</div></div>
+  <div class="tb"><span class="srch">${svg('search')}Search dictionary</span><span class="chip on">All</span><span class="chip">Words</span><span class="chip">Replacements</span></div>
+  <div class="rows dict" style="margin-top:10px"><div class="r hdr"><span>Write</span><span>When it hears</span><span>Source</span><span class="u">Used</span></div>${DICT.map(([w,h,s,u])=>`<div class="r"><span class="w">${esc(w)}</span><span class="h">${h?'“'+esc(h)+'”':'—'}</span><span class="src">${esc(s)}</span><span class="u">${u}×</span></div>`).join('')}</div>
+  <p class="foot2">Fixing a word in History offers to add it here. Words are also given to the model as context, so they’re heard right more often.</p>`,
+ notes:p=>`<div class="pg-top"><div><div class="t1">Voice notes</div><div class="cap">Saved as Markdown in ${esc(PL[p].folder)}</div></div><span class="ab pri">New Note</span></div>
+  <div class="rows" style="margin-top:16px">${NOTES.map(([t,w,d,n,f])=>`<button class="r">${tile(p,'Voice note')}<span class="tx"><b>${esc(t)}</b><q style="font-size:15px">${esc(f)}</q><small>${esc(w)} · ${esc(d)} · ${n} words</small></span></button>`).join('')}</div>`,
+ shortcuts:p=>`<div class="pg-top"><div><div class="t1">Shortcuts</div><div class="cap">${p==='mac'?'The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut.':'Hold keys work on X11, and through the shortcut portal on Wayland.'}</div></div></div>
+  <div class="rows" style="margin-top:16px">${KEYS.map(([a,d,m,g])=>`<div class="r"><span class="tx"><b>${esc(a)}</b><small>${esc(d)}</small></span><span class="keys">${(p==='mac'?m:g).map(k=>`<span class="kk">${esc(k)}</span>`).join('')}</span><span class="ab">Change</span></div>`).join('')}</div>`,
+ settings:p=>`<div class="t1">Settings</div>${[['General',[['Open at login','<span class="sw2"></span>'],['Show the pill on the screen with the pointer','<span class="sw2"></span>'],['Sounds','<span class="sw2"></span>']]],['Transcription',[['Model','<span class="pop">small.en · fastest ⌄</span>'],['Language','<span class="pop">English ⌄</span>'],['Typing speed, for “time saved”','<span class="pop">40 wpm ⌄</span>']]],['Privacy',[['Keep dictation audio','<span class="pop">14 days ⌄</span>'],['Delete all audio…','']]],['Permissions',[['Microphone','<span class="okt">Allowed</span>'],['Accessibility','<span class="okt">Allowed</span>'],['Input Monitoring','<span class="okt">Allowed</span>']]]].map(([g,rows])=>`<div class="grp-l">${g}</div><div class="rows set">${rows.map(([l,c])=>`<div class="r"><span class="tx" ${c?'':'style="color:#c01c28;font-weight:600"'}>${esc(l)}</span>${c}</div>`).join('')}</div>`).join('')}`
+};
+const NAV=[['home','Home','home'],['history','History','clock'],['insights','Insights','chart'],['dictionary','Dictionary','book'],['notes','Voice notes','note'],['shortcuts','Shortcuts','kbd']];
+const mountApp=(p,navId,pgId,titleId)=>{const st={pg:'home',sel:1};const nav=$(navId),pg=$(pgId),ti=$(titleId);const items=p==='mac'?[...NAV,['settings','Settings','gear']]:NAV;
+ const draw=()=>{nav.innerHTML=items.map(([k,l,ic])=>`<button class="${p==='mac'?'nb':'nav'} ${k===st.pg?'sel':''} ${k==='settings'?'end':''}" data-pg="${k}">${svg(ic)}${esc(l)}</button>`).join('');
+  ti.textContent=items.find(i=>i[0]===st.pg)[1];
+  pg.innerHTML=(p==='gn'&&st.pg==='home'?'<div class="banner">Hold-to-talk needs a shortcut on Wayland <span class="pillbtn sug">Set Up</span></div>':'')+`<div class="pg">${PAGES[st.pg](p,st)}</div>`};
+ nav.addEventListener('click',e=>{const b=e.target.closest('[data-pg]');if(b){st.pg=b.dataset.pg;draw();pg.scrollTop=0}});
+ pg.addEventListener('click',e=>{const h=e.target.closest('[data-h]'),g=e.target.closest('[data-go]');if(h){st.sel=+h.dataset.h;st.pg='history';draw()}else if(g){st.pg=g.dataset.go;draw()}});
+ draw();return st};
+mountApp('mac','macNav','macPg','macTitle');
+mountApp('gn','gnNav','gnPg','gnTitle');
+
+const tabs=['foundations','macos','linux'];
+const route=()=>{const h=location.hash.slice(1);const cur=tabs.includes(h)?h:'foundations';
+ for(const t of tabs){$('p-'+t).hidden=t!==cur;$('t-'+t).setAttribute('aria-selected',String(t===cur))}};
+addEventListener('hashchange',()=>{route();scrollTo({top:0})});route();requestAnimationFrame(()=>scrollTo({top:0}));
+}
+</script>
+</body>
+</html>
