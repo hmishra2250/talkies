@@ -96,9 +96,12 @@ def build_context(
     preset: str = DEFAULT_PRESET,
     plain_text: str = "",
     notes: str = "",
+    question: str | None = None,
     max_chars: int = MAX_CONTEXT_CHARS,
 ) -> MeetingContext:
-    """The text to hand to an assistant. plain_text is used when there are no segments."""
+    """The text to hand to an assistant. plain_text is used when there are no segments.
+
+    question replaces the preset's request (a write-up template's, say)."""
 
     if preset not in PRESETS:
         raise ValueError(f"Unknown preset: {preset}")
@@ -125,7 +128,8 @@ def build_context(
     if notes.strip():
         lines += ["", "My own notes so far:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]
     lines += ["", "<transcript>", body or "(nothing transcribed yet)", "</transcript>"]
-    question = PRESETS[preset][1]
+    if question is None:
+        question = PRESETS[preset][1]
     if question:
         lines += ["", question]
     return MeetingContext(

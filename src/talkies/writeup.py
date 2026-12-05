@@ -1,0 +1,182 @@
+"""Meeting write-ups: a summary, decisions and action items from a transcript and the user's notes.
+
+A write-up is made one of two ways. The user hands it to Claude or ChatGPT (the request is the
+meeting context with a template's instructions; see companion.py), or a model running on this
+computer writes it. For the second, Talkies talks to an OpenAI-compatible server (Ollama, LM
+Studio, llama.cpp's llama-server) on the loopback interface only: a meeting transcript never
+leaves the machine without the user handing it over themselves.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+# Template -> (label, what to write). Every template asks for the same skeleton, so write-ups of
+# different kinds of meetings still read alike.
+TEMPLATES: dict[str, tuple[str, str]] = {
+    "general": (
+        "General",
+        "Write up notes for this meeting in Markdown: a two or three sentence **Summary**; "
+        "**Key points** as short bullets; **Decisions**; and **Action items** as a checklist "
+        "(- [ ] owner: task, by when) using only owners and dates that were actually said.",
+    ),
+    "standup": (
+        "Standup",
+        "Write up this standup in Markdown: for each person, **Done**, **Next** and "
+        "**Blockers** as short bullets; then **Action items** as a checklist "
+        "(- [ ] owner: task).",
+    ),
+    "one_on_one": (
+        "1:1",
+        "Write up this one-on-one in Markdown: **Summary** in two sentences; **Topics** "
+        "discussed as short bullets; **Feedback** given either way; and **Action items** as a "
+        "checklist (- [ ] owner: task, by when).",
+    ),
+    "interview": (
+        "Interview",
+        "Write up this interview in Markdown: **Summary** of the candidate in two sentences; "
+        "**Strengths** and **Concerns** as bullets with the evidence for each; **Questions "
+        "asked**; and **Next steps**. Stick to what was said; do not invent a verdict.",
+    ),
+    "customer": (
+        "Customer call",
+        "Write up this customer call in Markdown: **Summary**; the customer's **Needs and "
+        "pain points**; **Objections and questions**; **Commitments** we made; and **Next "
+        "steps** as a checklist (- [ ] owner: task, by when).",
+    ),
+}
+DEFAULT_TEMPLATE = "general"
+GROUNDING = (
+    " Use only what is in the transcript and my notes. Where the transcript is garbled or "
+    "unclear, leave it out rather than guess. Start directly with the notes, no preamble."
+)
+
+# OpenAI-compatible servers that run models on this computer, tried in this order.
+LOCAL_SERVERS: tuple[tuple[str, str], ...] = (
+    ("Ollama", "http://127.0.0.1:11434/v1"),
+    ("LM Studio", "http://127.0.0.1:1234/v1"),
+    ("llama.cpp", "http://127.0.0.1:8080/v1"),
+)
+SYSTEM_PROMPT = (
+    "You write concise, accurate meeting notes from transcripts. You never invent names, "
+    "numbers, owners or dates."
+)
+
+
+def instructions(template: str) -> str:
+    if template not in TEMPLATES:
+        raise ValueError(f"Unknown template: {template}")
+    return TEMPLATES[template][1] + GROUNDING
+
+
+@dataclass(frozen=True, slots=True)
+class LocalModel:
+    server: str  # "Ollama", "LM Studio", "llama.cpp" or "Custom"
+    url: str  # base URL ending in /v1
+    model: str
+
+
+def is_loopback(url: str) -> bool:
+    host = urlparse(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+Fetch = Callable[[Request, float], Any]
+
+
+def _fetch_json(request: Request, timeout: float) -> Any:
+    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - loopback only
+        return json.loads(response.read().decode("utf-8"))
+
+
+def find_model(
+    url: str = "", model: str = "", *, fetch: Fetch = _fetch_json, timeout: float = 0.6
+) -> LocalModel | None:
+    """The first local model server that answers, or the configured one; None if none does.
+
+    A configured URL that is not on this computer is refused, not used.
+    """
+
+    if url and not is_loopback(url):
+        raise ValueError("The notes model must run on this computer (localhost or 127.0.0.1)")
+    servers = [("Custom", url.rstrip("/"))] if url else list(LOCAL_SERVERS)
+    for name, base in servers:
+        try:
+            listing = fetch(
+                Request(f"{base}/models", headers={"Accept": "application/json"}), timeout
+            )
+        except (OSError, ValueError):
+            continue
+        ids = [str(item.get("id")) for item in (listing or {}).get("data", []) if item.get("id")]
+        # Embedding models can't write; skip them when choosing for the user.
+        usable = [item for item in ids if "embed" not in item.lower()]
+        chosen = model or (usable[0] if usable else "")
+        if chosen:
+            return LocalModel(name, base, chosen)
+    return None
+
+
+def write_up(
+    local: LocalModel, prompt: str, *, fetch: Fetch = _fetch_json, timeout: float = 600
+) -> str:
+    """Ask the local model for the write-up; the Markdown it returns."""
+
+    if not is_loopback(local.url):
+        raise ValueError("The notes model must run on this computer")
+    body = {
+        "model": local.model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.2,
+        "stream": False,
+    }
+    request = Request(
+        f"{local.url}/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    reply = fetch(request, timeout)
+    try:
+        text = str(reply["choices"][0]["message"]["content"])
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ValueError("The local model returned no write-up") from exc
+    # Reasoning models put their thinking first; the notes are what follows it.
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+    if not text:
+        raise ValueError("The local model returned an empty write-up")
+    return text
+
+
+_SUMMARY = re.compile(r"^## Summary\n.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+
+
+def add_to_note(path: Path, summary: str) -> None:
+    """Put the write-up in the Markdown note, above My notes and the transcript."""
+
+    text = path.read_text(encoding="utf-8")
+    # Headings in the write-up go one level down so they nest under ## Summary.
+    body = re.sub(r"^(#{1,5}) ", r"#\1 ", summary.strip(), flags=re.MULTILINE)
+    section = f"## Summary\n\n{body}\n\n"
+    if _SUMMARY.search(text):
+        text = _SUMMARY.sub(lambda _match: section, text, count=1)
+    else:
+        first = re.search(r"^## ", text, re.MULTILINE)
+        at = first.start() if first else len(text)
+        text = text[:at] + section + text[at:]
+    path.write_text(text, encoding="utf-8")

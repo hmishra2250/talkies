@@ -50,3 +50,29 @@ def test_no_meeting_is_an_error(monkeypatch, capsys) -> None:
         monkeypatch, capsys, ["context", "--copy"], {"ok": False, "error": "No meeting to share"}
     )
     assert code == 1 and "No meeting to share" in out.err
+
+
+def test_write_up_runs_on_this_computer_by_default(monkeypatch, capsys) -> None:
+    model = {"server": "Ollama", "url": "http://127.0.0.1:11434/v1", "model": "llama3.2"}
+    code, sent, out = run(
+        monkeypatch,
+        capsys,
+        ["write-up", "12", "--template", "standup"],
+        {"ok": True, "writing": True, "transcript_id": 12, "model": model},
+    )
+    assert code == 0
+    assert sent == [
+        {"command": "write_up", "transcript_id": 12, "template": "standup", "assistant": None}
+    ]
+    assert out.out.startswith("Writing up meeting 12 with llama3.2 (Ollama).")
+
+
+def test_write_up_with_claude_hands_it_over(monkeypatch, capsys) -> None:
+    code, sent, out = run(
+        monkeypatch,
+        capsys,
+        ["write-up", "--with", "claude"],
+        {"ok": True, "assistant": "claude", "prefilled": False, "segments": 40},
+    )
+    assert code == 0 and sent[0]["assistant"] == "claude" and sent[0]["transcript_id"] is None
+    assert "Claude" in out.out

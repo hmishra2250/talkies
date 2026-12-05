@@ -152,6 +152,25 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    def update_metadata(
+        self, transcript_id: int, changes: dict[str, object]
+    ) -> dict[str, object] | None:
+        """Merge changes into a transcript's metadata (a meeting's write-up, say)."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            metadata = json.loads(row[0] or "{}")
+            metadata.update(changes)
+            connection.execute(
+                "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                (json.dumps(metadata, sort_keys=True), transcript_id),
+            )
+        return self.get(transcript_id)
+
     def set_status(self, transcript_id: int, status: str) -> dict[str, object] | None:
         if status not in {"saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")

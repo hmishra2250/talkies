@@ -1,3 +1,5 @@
+import json
+import time
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -834,3 +836,58 @@ def test_notes_typed_during_a_meeting_are_kept_and_shared(tmp_path: Path, monkey
     assert "## My notes\n\n- ask about pricing" in note
     assert finished["metadata"]["notes"] == "- ask about pricing"
     assert instance.handle({"command": "meeting_notes", "text": "late"})["ok"] is False
+
+
+def test_write_up_hands_the_whole_meeting_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    monkeypatch.setattr(
+        "talkies.daemon.assistant_target", lambda name, text: (f"{name}://open", False)
+    )
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    response = instance.handle(
+        {
+            "command": "write_up",
+            "assistant": "claude",
+            "template": "standup",
+            "transcript_id": finished["transcript_id"],
+        }
+    )
+    assert response["ok"] and opened == ["claude://open"]
+    assert "Write up this standup" in instance.injector.value
+    assert "[00:00] You: hello" in instance.injector.value
+
+
+def test_write_up_on_this_computer_saves_it_with_the_meeting(tmp_path: Path, monkeypatch) -> None:
+    from talkies.writeup import LocalModel
+
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    assert instance.handle({"command": "write_up"})["ok"] is False  # no local model running
+
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
+    prompts: list[str] = []
+    monkeypatch.setattr(
+        "talkies.daemon.write_up", lambda model, text: prompts.append(text) or "- [ ] say hello"
+    )
+    response = instance.handle({"command": "write_up", "template": "general"})
+    assert response["ok"] and response["transcript_id"] == finished["transcript_id"]
+    for _ in range(100):
+        if not instance.status()["writing_up"]:
+            break
+        time.sleep(0.02)
+    item = instance.store.get(finished["transcript_id"])
+    metadata = json.loads(item["metadata_json"])
+    assert metadata["summary"] == "- [ ] say hello"
+    assert metadata["summary_model"] == "Ollama · llama3.2"
+    assert "## Summary\n\n- [ ] say hello" in Path(finished["note_path"]).read_text()
+    assert "Write up notes for this meeting" in prompts[0]
+    assert states[-1]["message"] == "Notes written"
+    models = instance.handle({"command": "notes_model"})
+    assert models["model"]["model"] == "llama3.2"
+    assert {"id": "standup", "label": "Standup"} in models["templates"]

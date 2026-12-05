@@ -44,11 +44,16 @@ from .platform import IS_MACOS
 from .store import TranscriptStore, write_note
 from .text import normalize_text
 from .transcriber import Transcriber
+from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
 
 LOG = logging.getLogger(__name__)
 VALID_MODES = {"dictation", "note", "meeting"}
 # "Ask about this meeting" right after it ends still finds it, for this long.
 RECENT_MEETING = timedelta(hours=3)
+# How much of a meeting a write-up sees: a local model's context is small (Ollama's default is
+# 4096 tokens unless OLLAMA_CONTEXT_LENGTH is raised); Claude and ChatGPT take far more.
+WRITE_UP_LOCAL_CHARS = 24_000
+WRITE_UP_HANDOFF_CHARS = 120_000
 
 
 def _context_options(
@@ -163,6 +168,7 @@ class TalkiesService:
         self._last_paste: LastPaste | None = None
         self.meeting_watcher = MeetingWatcher()
         self._detected_recording = False  # the current meeting recording was started by detection
+        self._writing_up: set[int] = set()  # meetings a local model is writing up now
 
     def warm_model(self) -> None:
         try:
@@ -219,6 +225,7 @@ class TalkiesService:
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
+            "writing_up": sorted(self._writing_up),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
         }
 
@@ -661,11 +668,52 @@ class TalkiesService:
             "delivery": "paste" if paste else "clipboard",
         }
 
+    def _saved_meeting(self, transcript_id: int | None = None) -> dict[str, Any]:
+        """A saved meeting or voice note with text: this one, or the latest."""
+
+        if transcript_id is not None:
+            row = self.store.get(transcript_id)
+            if not row or row["mode"] not in {"meeting", "note"} or not str(row["text"] or ""):
+                raise ValueError("That isn't a meeting or voice note with a transcript")
+            return row
+        for row in self.store.search(limit=50):
+            if row["mode"] in {"meeting", "note"} and str(row["text"] or "").strip():
+                return row
+        raise ValueError("No meeting to write up yet: record a meeting or a voice note first")
+
+    @staticmethod
+    def _row_context(row: dict[str, Any], **options: Any) -> MeetingContext:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        return build_context(
+            metadata.get("segments") or [],
+            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            mode=str(row["mode"]),
+            live=False,
+            plain_text=str(row["text"]),
+            notes=str(metadata.get("notes") or ""),
+            **options,
+        )
+
     def _meeting_context(
-        self, *, minutes: float | None = None, preset: str = DEFAULT_PRESET
+        self,
+        *,
+        minutes: float | None = None,
+        preset: str = DEFAULT_PRESET,
+        question: str | None = None,
+        transcript_id: int | None = None,
+        max_chars: int | None = None,
     ) -> MeetingContext:
         """Context from the meeting or note being recorded, else one that ended recently."""
 
+        sizing = {"max_chars": max_chars} if max_chars else {}
+        if transcript_id is not None:
+            return self._row_context(
+                self._saved_meeting(transcript_id),
+                minutes=minutes,
+                preset=preset,
+                question=question,
+                **sizing,
+            )
         active = self.active
         if active is not None and active.live is not None:
             return build_context(
@@ -675,25 +723,18 @@ class TalkiesService:
                 live=True,
                 minutes=minutes,
                 preset=preset,
+                question=question,
                 notes=active.notes,
+                **sizing,
             )
         horizon = datetime.now().astimezone() - RECENT_MEETING
         for row in self.store.search(limit=50):
             if row["mode"] not in {"meeting", "note"} or not str(row["text"] or "").strip():
                 continue
-            started_at = datetime.fromisoformat(str(row["created_at"])).astimezone()
-            if started_at < horizon:
+            if datetime.fromisoformat(str(row["created_at"])).astimezone() < horizon:
                 break
-            metadata = json.loads(str(row.get("metadata_json") or "{}"))
-            return build_context(
-                metadata.get("segments") or [],
-                started_at=started_at,
-                mode=str(row["mode"]),
-                live=False,
-                minutes=minutes,
-                preset=preset,
-                plain_text=str(row["text"]),
-                notes=str(metadata.get("notes") or ""),
+            return self._row_context(
+                row, minutes=minutes, preset=preset, question=question, **sizing
             )
         raise ValueError("No meeting to share yet: record a meeting or a voice note first")
 
@@ -725,11 +766,24 @@ class TalkiesService:
         return {"ok": True, "delivery": "paste" if paste else "clipboard", **asdict(context)}
 
     def ask_assistant(
-        self, assistant: str, *, minutes: float | None = None, preset: str = "catch_up"
+        self,
+        assistant: str,
+        *,
+        minutes: float | None = None,
+        preset: str = "catch_up",
+        question: str | None = None,
+        transcript_id: int | None = None,
+        max_chars: int | None = None,
     ) -> dict[str, Any]:
         """Open Claude or ChatGPT with the meeting context: prefilled, or on the clipboard."""
 
-        context = self._meeting_context(minutes=minutes, preset=preset)
+        context = self._meeting_context(
+            minutes=minutes,
+            preset=preset,
+            question=question,
+            transcript_id=transcript_id,
+            max_chars=max_chars,
+        )
         target, prefilled = assistant_target(assistant, context.text)
         # Always on the clipboard too, in case the prefill is cut short or the app was closed.
         self.injector.inject(context.text, paste=False)
@@ -748,6 +802,89 @@ class TalkiesService:
             }
         )
         return {"ok": True, "assistant": assistant, "prefilled": prefilled, **asdict(context)}
+
+    def notes_model(self) -> dict[str, Any]:
+        """The local model that would write up meetings, if one is running."""
+
+        behavior = self.config.behavior
+        local = find_model(behavior.notes_model_url, behavior.notes_model)
+        return {
+            "ok": True,
+            "model": asdict(local) if local else None,
+            "templates": [{"id": key, "label": label} for key, (label, _) in TEMPLATES.items()],
+        }
+
+    def write_up_meeting(
+        self,
+        *,
+        transcript_id: int | None = None,
+        template: str = DEFAULT_TEMPLATE,
+        assistant: str | None = None,
+    ) -> dict[str, Any]:
+        """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model."""
+
+        question = instructions(template)
+        if assistant:
+            # The whole meeting: past the prefill limit it goes by clipboard, which has none.
+            return self.ask_assistant(
+                assistant,
+                preset=DEFAULT_PRESET,
+                question=question,
+                transcript_id=transcript_id,
+                max_chars=WRITE_UP_HANDOFF_CHARS,
+            )
+        row = self._saved_meeting(transcript_id)
+        meeting_id = int(row["id"])
+        behavior = self.config.behavior
+        local = find_model(behavior.notes_model_url, behavior.notes_model)
+        if local is None:
+            raise ValueError(
+                "No local model is running. Start Ollama or LM Studio, "
+                "or write up the notes with Claude or ChatGPT"
+            )
+        if meeting_id in self._writing_up:
+            raise RuntimeError("Already writing up this meeting")
+        context = self._row_context(
+            row, preset=DEFAULT_PRESET, question=question, max_chars=WRITE_UP_LOCAL_CHARS
+        )
+        self._writing_up.add(meeting_id)
+        publish(
+            {
+                "kind": "info",
+                "message": "Writing up notes",
+                "detail": f"{local.model} on this computer",
+                "auto_hide_ms": 4000,
+            }
+        )
+
+        def run() -> None:
+            try:
+                summary = write_up(local, context.text)
+                self.store.update_metadata(
+                    meeting_id,
+                    {
+                        "summary": summary,
+                        "summary_template": template,
+                        "summary_model": f"{local.server} · {local.model}",
+                    },
+                )
+                if row.get("note_path") and Path(str(row["note_path"])).exists():
+                    add_to_note(Path(str(row["note_path"])), summary)
+                publish({"kind": "done", "message": "Notes written", "detail": local.model})
+            except Exception as exc:
+                LOG.exception("Write-up failed")
+                publish({"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)})
+            finally:
+                self._writing_up.discard(meeting_id)
+
+        threading.Thread(target=run, name="talkies-write-up", daemon=True).start()
+        return {
+            "ok": True,
+            "transcript_id": meeting_id,
+            "writing": True,
+            "model": asdict(local),
+            "truncated": context.truncated,
+        }
 
     def copy_transcript(self, transcript_id: int) -> dict[str, Any]:
         item = self.store.get(transcript_id)
@@ -840,6 +977,19 @@ class TalkiesService:
             self.config.behavior.hold_key = binding
         return {"ok": True, "binding": binding}
 
+    def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
+        if command == "notes_model":
+            return self.notes_model()
+        if command == "write_up":
+            return self.write_up_meeting(
+                transcript_id=int(request["transcript_id"])
+                if request.get("transcript_id")
+                else None,
+                template=str(request.get("template") or DEFAULT_TEMPLATE),
+                assistant=str(request["assistant"]) if request.get("assistant") else None,
+            )
+        return self.meeting_context(**_context_options(request))
+
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         command = request.get("command")
         if command == "status":
@@ -855,8 +1005,13 @@ class TalkiesService:
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
             self.active.notes = str(request.get("text") or "")[:20000]
             return {"ok": True, "chars": len(self.active.notes)}
-        if command == "meeting_context":
-            return self.meeting_context(**_context_options(request))
+        if command in {"notes_model", "write_up", "meeting_context"}:
+            # Outside the operation lock: none of these touch a recording, and a write-up or
+            # the context is wanted while a long meeting is still being saved.
+            try:
+                return self._handle_unlocked(command, request)
+            except (ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "toggle":
             try:
                 request_time = float(request.get("request_time", time.monotonic()))

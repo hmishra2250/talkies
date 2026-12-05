@@ -72,6 +72,10 @@ class BehaviorConfig:
     # When a call app (Zoom, Teams, Meet in a browser, ...) uses the microphone:
     # "notify" offers to record it, "auto" records it and stops when the call ends, "off".
     meeting_detection: str = "notify"
+    # Meeting write-ups on this computer: an OpenAI-compatible server on localhost. Empty finds
+    # Ollama, LM Studio or llama-server by itself, and its first model.
+    notes_model_url: str = ""
+    notes_model: str = ""
     spoken_commands: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
@@ -117,6 +121,10 @@ keep_meeting_audio = true
 live_transcription = true
 # "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
 meeting_detection = "notify"
+# Write up meetings with a model on this computer (Ollama, LM Studio, llama-server). Empty
+# finds one by itself; set e.g. "http://127.0.0.1:11434/v1" and "llama3.2" to choose.
+notes_model_url = ""
+notes_model = ""
 spoken_commands = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true

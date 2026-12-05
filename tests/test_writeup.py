@@ -1,0 +1,86 @@
+import json
+from urllib.request import Request
+
+import pytest
+
+from talkies.writeup import (
+    TEMPLATES,
+    LocalModel,
+    add_to_note,
+    find_model,
+    instructions,
+    is_loopback,
+    write_up,
+)
+
+
+def test_only_this_computer_counts_as_local() -> None:
+    assert is_loopback("http://127.0.0.1:11434/v1")
+    assert is_loopback("http://localhost:1234/v1")
+    assert is_loopback("http://[::1]:8080/v1")
+    assert not is_loopback("http://192.168.1.5:11434/v1")
+    assert not is_loopback("https://api.openai.com/v1")
+    with pytest.raises(ValueError):
+        find_model("https://api.openai.com/v1")
+    with pytest.raises(ValueError):
+        write_up(LocalModel("Custom", "https://example.com/v1", "m"), "hi")
+
+
+def test_finds_the_first_server_that_answers_and_skips_embedding_models() -> None:
+    asked: list[str] = []
+
+    def fetch(request: Request, timeout: float):
+        asked.append(request.full_url)
+        if ":1234/" not in request.full_url:
+            raise ConnectionRefusedError
+        return {"data": [{"id": "nomic-embed-text"}, {"id": "qwen3-8b"}]}
+
+    assert find_model(fetch=fetch) == LocalModel(
+        "LM Studio", "http://127.0.0.1:1234/v1", "qwen3-8b"
+    )
+    assert asked[0].startswith("http://127.0.0.1:11434/")
+    assert find_model(fetch=lambda request, timeout: {"data": []}) is None
+    chosen = find_model("http://localhost:11434/v1/", "llama3.2", fetch=fetch)
+    assert chosen is None  # the configured server isn't answering
+    answering = find_model(
+        "http://localhost:11434/v1/", "llama3.2", fetch=lambda r, t: {"data": [{"id": "x"}]}
+    )
+    assert answering == LocalModel("Custom", "http://localhost:11434/v1", "llama3.2")
+
+
+def test_write_up_asks_the_model_and_drops_its_thinking() -> None:
+    sent: list[dict] = []
+
+    def fetch(request: Request, timeout: float):
+        assert request.full_url == "http://127.0.0.1:11434/v1/chat/completions"
+        sent.append(json.loads(request.data))
+        return {"choices": [{"message": {"content": "<think>hmm</think>\n**Summary**: ok"}}]}
+
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    assert write_up(local, "the transcript", fetch=fetch) == "**Summary**: ok"
+    assert sent[0]["model"] == "llama3.2" and sent[0]["stream"] is False
+    assert sent[0]["messages"][-1] == {"role": "user", "content": "the transcript"}
+    with pytest.raises(ValueError):
+        write_up(local, "x", fetch=lambda r, t: {"choices": []})
+
+
+def test_every_template_asks_for_grounded_notes() -> None:
+    for key in TEMPLATES:
+        assert "Use only what is in the transcript" in instructions(key)
+    with pytest.raises(ValueError):
+        instructions("nope")
+
+
+def test_the_write_up_goes_above_the_notes_and_replaces_an_older_one(tmp_path) -> None:
+    note = tmp_path / "m.md"
+    note.write_text(
+        "# Meeting transcript\n\n- Recorded: x\n\n## My notes\n\nmine\n\n## Transcript\n\nhi\n"
+    )
+    add_to_note(note, "## Decisions\n\n- ship it")
+    text = note.read_text()
+    assert text.index("## Summary") < text.index("## My notes")
+    assert "### Decisions" in text  # nested under ## Summary
+    add_to_note(note, "newer")
+    text = note.read_text()
+    assert text.count("## Summary") == 1 and "newer" in text and "ship it" not in text
+    assert "## My notes\n\nmine" in text and "## Transcript\n\nhi" in text

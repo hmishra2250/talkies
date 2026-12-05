@@ -20,6 +20,7 @@ from .daemon import Daemon, socket_path
 from .install import LAUNCH_AGENT_LABEL, install, launch_agent_path, launchd_domain
 from .platform import IS_MACOS
 from .store import TranscriptStore
+from .writeup import DEFAULT_TEMPLATE, TEMPLATES
 
 
 def _app_bundle() -> Path | None:
@@ -302,6 +303,20 @@ def build_parser() -> argparse.ArgumentParser:
             "--minutes", type=float, help="only the last N minutes (default: all of it)"
         )
         meeting_parser.add_argument("--preset", choices=sorted(PRESETS), help="question to add")
+    write = subparsers.add_parser(
+        "write-up",
+        help="write up notes for the latest (or a given) meeting: on this computer, or with "
+        "Claude or ChatGPT",
+    )
+    write.add_argument("transcript_id", nargs="?", type=int, help="meeting id (see history)")
+    write.add_argument("--template", choices=list(TEMPLATES), default=DEFAULT_TEMPLATE)
+    write.add_argument(
+        "--with",
+        dest="assistant",
+        choices=["local", *sorted(ASSISTANTS)],
+        default="local",
+        help="local: a model on this computer (Ollama, LM Studio, llama-server); default",
+    )
     delivery = context.add_mutually_exclusive_group()
     delivery.add_argument("--copy", action="store_true", help="copy instead of pasting")
     delivery.add_argument("--print", action="store_true", help="print instead of pasting")
@@ -576,6 +591,13 @@ def main(argv: list[str] | None = None) -> int:
             return print_response(response, quiet=False)
         command = "copy_context" if args.copy else "paste_context"
         request = {"command": command, **options}
+    elif args.command == "write-up":
+        request = {
+            "command": "write_up",
+            "transcript_id": args.transcript_id,
+            "template": args.template,
+            "assistant": None if args.assistant == "local" else args.assistant,
+        }
     elif args.command == "ask":
         request = {
             "command": "ask",
@@ -586,7 +608,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         request = {"command": args.command}
     response = send_request(request)
-    if args.command in {"context", "ask"} and response.get("ok"):
+    if args.command == "write-up" and response.get("ok") and response.get("writing"):
+        model = response["model"]
+        print(
+            f"Writing up meeting {response['transcript_id']} with {model['model']} "
+            f"({model['server']}). Talkies says when the notes are ready; they go in the "
+            "meeting's Markdown note and in History."
+        )
+        return 0
+    if args.command in {"context", "ask", "write-up"} and response.get("ok"):
         print(_context_summary(response))
         return 0
     return print_response(response, quiet=False)
