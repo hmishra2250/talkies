@@ -5,16 +5,40 @@ Claude Desktop, Claude Code or any other MCP client read your Talkies transcript
 you can ask "what did they just say about pricing?" without copying anything.
 
 It is read-only. It cannot start, stop or change a recording, and it does not edit or delete
-history.
+history. It also offers prompts that put the meeting into the chat with a request such as
+"catch me up" (see [Prompts](#prompts)).
 
 ## Tools
 
 | Tool | What it returns |
 | --- | --- |
-| `live_meeting` `{minutes?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` / `Them: …` lines, optionally only the last N minutes. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
+| `live_meeting` `{minutes?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` / `Them: …` lines, optionally only the last N minutes, followed by the notes you have typed so far. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
 | `list_meetings` `{limit?}` | Recent meetings and voice notes, newest first: id, local time, duration, word count and the opening words. The default limit is 10. |
-| `get_transcript` `{id}` | The full text of one meeting, voice note or dictation, with its metadata. |
+| `get_transcript` `{id}` | The full text of one meeting, voice note or dictation, with its metadata. A meeting's write-up and your own notes come first. |
 | `search_transcripts` `{query, mode?, limit?}` | Saved transcripts that contain the text, with a snippet around each match. `mode` is `dictation`, `note` or `meeting`. The default limit is 20. |
+
+Meetings and voice notes you marked private (`talkies private`, or the Private switch in the
+window) are left out: lists and searches don't show them, and `get_transcript` and
+`live_meeting` say they are private instead of returning them.
+
+## Prompts
+
+The server also offers prompts, which clients such as Claude Desktop list in their attachment
+or + menu. Each puts the meeting in progress (or the one that ended in the last 3 hours) into
+the chat as your message, with a request:
+
+| Prompt | Asks for |
+| --- | --- |
+| Catch Me Up | A few bullets on what was just discussed, and anything you were asked |
+| Suggest a Reply | Two or three things you could say next |
+| Explain Terms | Terms, names, acronyms and numbers you might not know |
+| Decisions & Actions | Decisions and action items so far, with owners and dates if said |
+| Draft Follow-up | A follow-up message to the other participants |
+| Meeting So Far | Just the transcript, to ask your own question |
+| Write Up Notes `{template}` | Summary, decisions and action items; template general, standup, one_on_one, interview or customer |
+
+The first five take an optional `minutes` argument for only the last N minutes. Nothing is
+sent until you send the message.
 
 The live transcript comes from the running Talkies daemon. If Talkies isn't running,
 `live_meeting` says so, and the history tools still work.
@@ -78,6 +102,8 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
   conversation with the assistant. With Claude Desktop or Claude Code, that means it is sent to the
   model provider like anything else you type. Leave the server out of a client's config if you
   don't want that client to read your meetings. Most clients also ask before running a tool.
+- **Private meetings stay out.** A meeting marked private is never returned by a tool or a
+  prompt.
 - **The tools only read.** They mark themselves `readOnlyHint` and call only read methods. If you
   have no history yet, the server doesn't create the database. It never starts Talkies: if the
   daemon isn't running, `live_meeting` reports that.

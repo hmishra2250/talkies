@@ -65,7 +65,8 @@ PROMPTS: list[dict[str, Any]] = [
     {
         "name": "write_up",
         "title": "Talkies: Write Up Notes",
-        "description": "Notes for the latest meeting: summary, decisions and action items.",
+        "description": "Notes for the meeting in progress or just ended: summary, decisions "
+        "and action items.",
         "arguments": [
             {
                 "name": "template",

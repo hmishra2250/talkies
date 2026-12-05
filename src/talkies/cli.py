@@ -214,6 +214,12 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
         print(f"{'✓' if ok else '✗'} {name}")
     print(f"Model: {config.transcription.model}")
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
+    if not IS_MACOS:
+        from .audio import default_monitor_source
+
+        monitor = default_monitor_source()
+        print(f"Meeting speaker audio: {monitor or 'no monitor source (is PulseAudio running?)'}")
+    print(_write_up_line(config))
     response = send_request({"command": "status"}, autostart=False)
     print(f"Daemon: {response.get('state', response.get('error'))}")
     granted = response.get("permissions")
@@ -232,6 +238,23 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
                 "`talkies restart`."
             )
     return 0 if all(checks.values()) else 1
+
+
+def _write_up_line(config: Any) -> str:
+    """Which local model would write up meetings; informational, not a check."""
+
+    from .writeup import find_model
+
+    try:
+        local = find_model(config.behavior.notes_model_url, config.behavior.notes_model)
+    except ValueError as exc:
+        return f"Meeting write-ups: {exc}"
+    if local is None:
+        return (
+            "Meeting write-ups: with Claude or ChatGPT (no local model running; start Ollama "
+            "or LM Studio to write them on this computer)"
+        )
+    return f"Meeting write-ups: on this computer with {local.model} ({local.server})"
 
 
 def import_wispr(args: argparse.Namespace) -> int:

@@ -5,8 +5,9 @@
 Talkies is a dictation tool for Linux and macOS. Hold a key, speak, and let go: Talkies transcribes
 what you said on your own computer with Whisper (through
 [`faster-whisper`](https://github.com/SYSTRAN/faster-whisper)) and pastes the text where your cursor
-is. It can also record voice notes and meetings (your microphone plus whatever your speakers play)
-and save them as Markdown files. Audio and transcripts stay in your home directory, and after the
+is. It can also record voice notes and meetings (your microphone plus whatever your speakers play),
+transcribe them live, hand the conversation to Claude or ChatGPT mid-call, write up notes, and
+save everything as Markdown files (see [Meetings](#meetings)). Audio and transcripts stay in your home directory, and after the
 speech model is downloaded once, nothing is sent over the network. A small dashboard lets you search
 your history, replay audio, correct transcripts, and measure how accurately different models hear
 your voice. On Linux it runs on Ubuntu and Debian in an X11 session and opens in your browser; on
@@ -126,19 +127,23 @@ another key, choose **Right Option** or **Right Command** (with double-tap for h
 
 The icon shows a microphone while idle, a filled red microphone while recording, and a waveform
 while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **Record Voice Note**,
-**Record Meeting**, **Cancel Recording**, **Open Talkies…** (the dashboard window: history,
-corrections, dictionary, hotkey settings), the permission status, **Open at Login**, and **Quit
-Talkies**, which also stops the background service. `talkies dashboard` opens the same window from a
+**Record Meeting** (named after a call Talkies noticed, such as **Record Zoom Meeting**),
+**Cancel Recording**, **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
+ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Transcript** (⌃⌘C),
+**Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings),
+the permission status, **Open at Login**, and **Quit Talkies**, which also stops the background
+service. `talkies dashboard` opens the same window from a
 terminal.
 
 ### Meetings on macOS
 
-macOS has no built-in way to record what your speakers play. Install a loopback driver such as
+On macOS 14.2 and later, Talkies records what your speakers play itself, with a small helper that
+`talkies install` builds (it needs Xcode or the Command Line Tools: `xcode-select --install`).
+macOS asks once to allow **System Audio Recording** for Talkies; nothing about your audio setup
+changes. On older macOS, or without the developer tools, install a loopback driver such as
 [BlackHole](https://existential.audio/blackhole/) (`brew install blackhole-2ch`), create a
 Multi-Output Device in Audio MIDI Setup that sends sound to both your speakers and BlackHole, and
-select it as the output. Meeting mode then records your microphone plus BlackHole (or Loopback Audio
-or Soundflower, if one of those is installed). Without a loopback device, meetings record only the
-microphone.
+select it as the output. `talkies doctor` says which one meetings use.
 
 ### Files and logs
 
@@ -157,6 +162,11 @@ talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note; save Markdown + audio
 talkies meeting         # start/stop mic + default speaker capture
+talkies context         # paste the meeting so far into the focused app (--copy, --print)
+talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
+talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
+talkies private on      # keep the meeting being recorded (or one by id) away from assistants
+talkies mcp             # MCP server for Claude Desktop / Claude Code (see docs/mcp.md)
 talkies dashboard       # open the localhost dashboard
 talkies status
 talkies history
@@ -196,6 +206,38 @@ talkies benchmark ~/.local/share/talkies/benchmark/manifest.json --model small.e
 `talkies benchmark` uses already-downloaded models by default. Add `--online` only when you want it
 to download a missing model.
 
+## Meetings
+
+Talkies records meetings without a bot joining the call, and transcribes them on your computer
+while they happen. Ask everyone's consent before you record them.
+
+- **Recording.** Choose **Record Meeting** in the menu bar or on the Meetings page, or run
+  `talkies meeting`. Your microphone is the left channel and the other side the right, so the
+  transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
+  call app starts using the microphone, Talkies offers to record it
+  (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
+- **Live transcript and notes.** The window's Meetings page shows the transcript as it arrives
+  and a **My notes** box. Your notes are saved with the meeting.
+- **Ask Claude or ChatGPT mid-call.** ⌃⌘M (Ctrl+Super+M on GNOME) pastes the meeting so far into
+  the app you're in, such as a chat box. **Ask About This Meeting** in the menu bar, the Ask
+  buttons in the window, or `talkies ask` open Claude or ChatGPT with the conversation and a
+  request: catch me up, suggest a reply, explain terms, decisions and actions, or draft a
+  follow-up. Claude Desktop gets it prefilled; otherwise it is on the clipboard. Nothing is sent
+  until you press Return.
+- **Write-ups.** **Write up** in History or on the Meetings page (or `talkies write-up`) turns
+  the transcript and your notes into a summary, decisions and action items, from a template
+  (general, standup, 1:1, interview, customer call). A model on your computer writes it when one
+  is running (Ollama, LM Studio or llama-server, only ever on `localhost`); otherwise hand it to
+  Claude or ChatGPT. The write-up is saved at the top of the meeting's Markdown note.
+- **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
+  and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude or
+  ChatGPT write-up, or MCP.
+- **AI assistants (MCP).** `talkies mcp` lets Claude Desktop, Claude Code and other MCP clients
+  read the live meeting and your history, and offers prompts such as "Catch me up". See
+  [docs/mcp.md](docs/mcp.md).
+
+More detail, and what is planned: [docs/meetings.md](docs/meetings.md).
+
 ## Configure
 
 Change the hold key in dashboard Settings; it applies immediately and is saved to
@@ -213,6 +255,10 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Enables the `xinput` hold listener when `DISPLAY` is set |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
+| `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
+| `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
+| `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
+| `behavior.notes_model` | `""` | The model on that server; empty uses its first |
 | `transcription.model` | `"small.en"` | Local faster-whisper model |
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 
@@ -232,7 +278,8 @@ talkies download-model distil-large-v3
 - Cancelled dictations are saved in history so they can be undone or corrected.
 - The dashboard only binds to localhost and rejects non-local hosts.
 - Normal inference runs in offline mode after the model is downloaded.
-- No telemetry or cloud API exists in the application.
+- No telemetry or cloud API exists in the application. A meeting goes to Claude or ChatGPT only
+  when you ask, and a local write-up model must be on `localhost`.
 
 ## Privacy
 
@@ -260,6 +307,8 @@ Talkies is built for a computer that only you log in to. Three things to know:
   fallback rather than a hold shortcut.
 - Dictation is transcribed after recording stops. True partial streaming is not implemented.
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
+- Speaker labels are "You" and "Them" (the louder channel); Talkies doesn't tell individual people
+  on the call apart. FaceTime calls aren't detected yet; record them from the menu bar.
 - The daemon processes one stop/transcribe operation at a time.
 
 ## Development

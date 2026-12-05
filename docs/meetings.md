@@ -7,25 +7,24 @@ unless the user sends it, one explicit action at a time.
 
 ## What exists
 
-| Piece | Status | Where |
-| --- | --- | --- |
-| Meeting recording: microphone + speaker output, no bot | Done (BlackHole on macOS, sink monitor on Linux) | `audio.py` |
-| Stereo meetings: microphone left, speakers right | Done | `audio.py` |
-| Live transcription in pause-aligned chunks, "You"/"Them" by louder channel | Done | `live.py` |
-| Fast stop: only the untranscribed tail is processed when a meeting ends | Done | `daemon.py` |
-| Meeting note with a labelled, timestamped transcript | Done | `store.write_note` |
-| `live_transcript` daemon request (read-only, answered even while busy) | Done | `daemon.py` |
-| Local MCP server: live meeting + history tools for Claude Desktop / Claude Code | Done | `mcp.py`, [mcp.md](mcp.md) |
-| "Ask about this meeting": ⌃⌘M paste, menu bar Ask Claude/ChatGPT, `talkies context`/`ask` | Done | `companion.py` |
-| Meeting detection (Zoom, Teams, Meet, Slack, FaceTime) with a notify prompt | Done | `meetings.py` |
-| System audio without BlackHole (Core Audio process taps) | Done | `systap.py`, `native/systap.swift` |
-| Live meeting view on the dashboard, with the user's own notes | Planned (phase 5) | |
-| Notes + Enhance: the user's bullets expanded from the transcript | Planned (phase 6) | |
+| Piece | Where |
+| --- | --- |
+| Meeting recording: microphone + speaker output, no bot; stereo, microphone left | `audio.py` |
+| Speaker side on macOS 14.2+ from a Core Audio process tap; BlackHole as fallback; the sink monitor on Linux | `systap.py`, `native/systap.swift` |
+| Live transcription in pause-aligned chunks, "You"/"Them" by the louder channel | `live.py` |
+| Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
+| Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `writeup.py` |
+| Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
+| Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
+| Write-ups: summary, decisions, action items; local model or Claude/ChatGPT | `writeup.py`, `talkies write-up` |
+| Call detection (Zoom, Teams, Meet and others) with notify or auto-record | `meetings.py` |
+| Private meetings, never handed to an assistant | `daemon.py`, `talkies private` |
+| MCP server: live meeting, history, notes, write-ups, and meeting prompts | `mcp.py`, [mcp.md](mcp.md) |
 
 Measured on an Apple Silicon Mac with `small.en` on the CPU: live transcription keeps up at
 about 7× real time (3.4 s of work for 23 s of conversation), and stopping a meeting only waits
 for the last chunk (under a second). The You/Them labels held with the other side audible in
-the microphone (speaker bleed at 15%).
+the microphone (speaker bleed at 15%). Call detection costs about a millisecond every 3 s.
 
 ## Principles
 
@@ -58,18 +57,19 @@ help; so would de-duplicating text heard on both channels.
 The user's core wish: paste the live context into ChatGPT or Claude mid-call.
 
 - **⌃⌘M pastes meeting context** into the focused app (the ChatGPT or Claude chat box), like
-  ⌃⌘V pastes the last dictation. The context is a short preamble ("Live transcript of my
-  meeting, started 14:02, last 5 minutes; You = me") plus the labelled lines.
+  ⌃⌘V pastes the last dictation; Ctrl+Super+M on GNOME, set up by `talkies install`. The
+  context is a short preamble ("Here is the transcript of a meeting I'm in, started 14:02.
+  "You" is me; "Them" is the other side.") plus the user's notes and the labelled lines.
 - **Menu bar: Ask Claude / Ask ChatGPT about this meeting.** Copies the context and opens the
   assistant: Claude Desktop through `claude://claude.ai/new?q=` (documented, prefilled but not
   sent, about 14,000 characters), otherwise the web app with a "⌘V to paste" toast.
-- **Presets** in the prompt: Catch me up · What was decided · What should I say next ·
-  Explain the last term · Draft a follow-up. The window defaults to the last 5 minutes;
-  "the whole meeting" and "since my last ask" are options.
+- **Presets** in the prompt: Catch me up · Suggest a reply · Explain terms · Decisions &
+  actions · Draft follow-up. The whole meeting by default; `--minutes N` for the last N.
+  Past about 12,000 characters the newest part is kept, marked as such.
 - Daemon request `meeting_context {minutes, preset}` builds the text so the CLI, menu, hotkey,
   dashboard and MCP all share one formatter. `paste_context`, `copy_context` and
-  `ask {assistant}` deliver it. On Linux, bind `talkies context` and `talkies ask claude` to
-  GNOME custom shortcuts.
+  `ask {assistant}` deliver it. Edited transcripts are handed over as edited, with the
+  dictionary applied to every line.
 
 ### 3. Meeting detection (done)
 
@@ -79,10 +79,13 @@ and saves it once the app lets go of the microphone; `"off"`. The daemon checks 
 call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
 and device switches don't end it. Detected meetings are saved with the call app's name.
 
-Spike result (macOS 26.5): works with no permission at all and costs about 0.05 ms per poll
-while the microphone is idle (a single `kAudioDevicePropertyDeviceIsRunningSomewhere` check on
-the default input) and about 1 ms when it is in use. Attribute each microphone user to its
-*responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
+Spike result (macOS 26.5): works with no permission at all. Every audio client is checked on
+each poll (about 1 ms), not only when the default input is busy, so a call on another
+microphone is noticed. Auto mode only stops recordings it started, and a call that starts
+while Talkies is busy is recorded once it is free. Browser titles must name the service
+("Meet - ", "Microsoft Teams", "Huddle" with "Slack"...), never a bare word.
+
+Attribute each microphone user to its *responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
 Chrome captures in helper processes and Safari and every web view in `com.apple.WebKit.GPU`
 (including Talkies' own dashboard, which must be ignored). For browsers, the Accessibility
 tree gives tab titles (Chromium's `AXTabGroup`, about 30 ms) with the permission Talkies
@@ -90,11 +93,11 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
 
 - macOS 14+: Core Audio lists which processes use the microphone
   (`kAudioHardwarePropertyProcessObjectList`, `kAudioProcessPropertyIsRunningInput`,
-  `kAudioProcessPropertyBundleID`). Match a bundle allowlist (Zoom, Teams, Slack, FaceTime,
-  Webex, Discord) and browsers with a meeting tab title (Meet, Teams web), sustained for 10+ s.
-- Linux: `pactl -f json list source-outputs` (and `pactl subscribe` for changes).
-- Modes like Superwhisper: Off · Notify ("Zoom is using the microphone. Record this meeting?")
-  · Auto. Default Notify. Auto-stop prompt when the app releases the microphone.
+  `kAudioProcessPropertyPID`). Call apps by bundle id (Zoom, Teams, Slack, Webex, Discord and
+  others; FaceTime is listed but probably not seen, see Later) and browsers with a call's tab
+  title (Meet, Teams on the web).
+- Linux: `pactl -f json list source-outputs`, Talkies' own ffmpeg excluded by parent pid.
+  `scripts/e2e-linux-meetings.sh` tests detection and recording in Docker with PulseAudio.
 
 ### 4. System audio without BlackHole (done)
 
@@ -102,7 +105,11 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
 (`bin/talkies-systap`), rebuilt only when the source changes. Meetings on macOS 14.2+ use it
 for the speaker side, BlackHole is the fallback, and without either Talkies explains what to
 install. The helper writes silence whenever real audio stops (for example while the permission
-prompt is open), so the microphone side never stalls. When the permission is denied or not
+prompt is open), counting samples against the time since start so both sides stay the same
+length, and follows the output format when the device changes mid-call. If the helper dies,
+the microphone keeps recording (the speaker side is padded with silence). Building needs Xcode
+or its Command Line Tools (checked with `xcode-select -p`, so Apple's install dialog never
+appears); a failed build is retried by `talkies install`, not by every meeting. When the permission is denied or not
 yet asked, Talkies says so as the meeting starts instead of quietly recording one side.
 `NSAudioCaptureUsageDescription` is not in the bundle yet (macOS 26.5 prompts without it); it
 goes in with the next change that touches the bundle anyway.
@@ -127,24 +134,50 @@ Permission facts that shape the design:
 - Onboarding offers "Enable meeting audio", which runs the helper for a second to raise the
   prompt at a calm moment. BlackHole stays as the fallback.
 
-### 5. Live meeting view
+### 5. Meetings page (done)
 
-A Meeting page on the dashboard: the live transcript streaming in (server-sent events), a
-notes box for the user's own bullets, and the Ask buttons from phase 2. The menu bar shows the
-latest line while a meeting records.
+A Meetings page in the Talkies window. While a meeting records it shows the transcript as it
+arrives (polled every 1.5 s, following the bottom unless the user scrolled up), the Ask
+buttons with a Claude/ChatGPT switch, Copy transcript, and **My notes**: a box saved as the
+user types (and once more when they press Stop). Notes are kept with the meeting, written
+under "My notes" in its Markdown, and included whenever the meeting is handed to an assistant.
+Otherwise the page offers to record (naming a call Talkies noticed) and lists past meetings,
+with Ask and Write up for one that ended in the last 3 hours. Endpoints: `GET /api/live`,
+`GET /api/notes-model`, `POST /api/meeting/{start,stop,notes,copy,ask,write-up,private}`.
 
-### 6. Notes + Enhance
+### 6. Write-ups (done)
 
-After the meeting, the user's bullets are expanded with the transcript into decisions, action
-items and a summary (Granola's pattern). Runs on a local model (Ollama or any OpenAI-compatible
-localhost server) or by explicit handoff to the user's assistant. Templates are markdown files:
-1:1, standup, interview, customer call.
+`talkies write-up [ID] --template T --with local|claude|chatgpt`, or Write up in the window
+(History and the Meetings page). Templates: general, standup, 1:1, interview, customer call;
+each asks for a summary, decisions and action items grounded in what was said, without
+invented owners or dates.
+
+- **On this computer**: an OpenAI-compatible server on the loopback interface (Ollama, LM
+  Studio or llama-server, found by itself, or `behavior.notes_model_url`). Only loopback
+  addresses are accepted, and requests never use a proxy or follow a redirect. It runs in the
+  background; the write-up goes in the meeting's metadata and as `## Summary` at the top of its
+  Markdown note. A local model sees at most the last 24,000 characters, and a write-up from
+  less than the whole meeting says so. Ollama's default context is 4,096 tokens; raise
+  `OLLAMA_CONTEXT_LENGTH` for long meetings.
+- **With Claude or ChatGPT**: the whole meeting (up to 120,000 characters) handed over like
+  Ask: prefilled in Claude Desktop when it fits, otherwise on the clipboard.
+
+A new transcription of the recording keeps the user's notes, the write-up and the private flag.
+
+### 7. Private meetings (done)
+
+`talkies private on|off [ID]`, or the Private switch in the window, during a meeting or after.
+A private meeting is never handed to an assistant: Ask, paste or copy for an assistant,
+write-ups with Claude or ChatGPT, and MCP all leave it out, and say why. A write-up on this
+computer is still allowed.
 
 ### Later
 
-Calendar matching (EventKit / Evolution Data Server) for titles and attendees; per-meeting
-"private" flag hidden from MCP and handoff; a floating companion panel answered by a local
-model; speaker names from the calendar; export to Obsidian, Notion and Markdown folders.
+Calendar matching (EventKit / Evolution Data Server) for titles and attendees; a floating
+companion panel answered by a local model; speaker names from the calendar; export to
+Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in
+`avconferenced`, which has no bundle id); `NSAudioCaptureUsageDescription` in the bundle with
+the next change that touches it.
 
 ## Not doing
 
