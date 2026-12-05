@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 # Template -> (label, what to write). Every template asks for the same skeleton, so write-ups of
 # different kinds of meetings still read alike.
@@ -97,8 +97,18 @@ def is_loopback(url: str) -> bool:
 Fetch = Callable[[Request, float], Any]
 
 
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("The local model server redirected elsewhere; not following it")
+
+
+# Straight to the loopback server: never through a system or environment proxy (which would
+# see the transcript), and never on to wherever a redirect points.
+_OPENER = build_opener(ProxyHandler({}), _NoRedirects())
+
+
 def _fetch_json(request: Request, timeout: float) -> Any:
-    with urlopen(request, timeout=timeout) as response:  # noqa: S310 - loopback only
+    with _OPENER.open(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -170,8 +180,8 @@ def add_to_note(path: Path, summary: str) -> None:
     """Put the write-up in the Markdown note, above My notes and the transcript."""
 
     text = path.read_text(encoding="utf-8")
-    # Headings in the write-up go one level down so they nest under ## Summary.
-    body = re.sub(r"^(#{1,5}) ", r"#\1 ", summary.strip(), flags=re.MULTILINE)
+    # Headings in the write-up go below ## Summary (# -> ###), so a later write-up replaces it all.
+    body = re.sub(r"^(#{1,4}) ", r"##\1 ", summary.strip(), flags=re.MULTILINE)
     section = f"## Summary\n\n{body}\n\n"
     if _SUMMARY.search(text):
         text = _SUMMARY.sub(lambda _match: section, text, count=1)
@@ -179,4 +189,7 @@ def add_to_note(path: Path, summary: str) -> None:
         first = re.search(r"^## ", text, re.MULTILINE)
         at = first.start() if first else len(text)
         text = text[:at] + section + text[at:]
-    path.write_text(text, encoding="utf-8")
+    # Write beside it and swap, so an interrupted write never leaves half a note.
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(text, encoding="utf-8")
+    partial.replace(path)

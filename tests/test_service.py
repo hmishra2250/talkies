@@ -891,3 +891,68 @@ def test_write_up_on_this_computer_saves_it_with_the_meeting(tmp_path: Path, mon
     models = instance.handle({"command": "notes_model"})
     assert models["model"]["model"] == "llama3.2"
     assert {"id": "standup", "label": "Standup"} in models["templates"]
+
+
+def test_transcribing_again_keeps_the_notes_and_write_up(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    instance.handle({"command": "meeting_notes", "text": "- pricing"})
+    finished = instance.handle({"command": "stop"})
+    instance.store.update_metadata(
+        finished["transcript_id"], {"summary": "**Decisions**\n- ship", "summary_model": "m"}
+    )
+    retried = instance.handle(
+        {"command": "retry_transcript", "transcript_id": finished["transcript_id"]}
+    )
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["notes"] == "- pricing" and metadata["summary"].endswith("- ship")
+    note = Path(retried["item"]["note_path"]).read_text()
+    assert "## Summary" in note and "## My notes\n\n- pricing" in note
+
+
+def test_failed_transcription_keeps_the_notes(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "note"})
+    instance.handle({"command": "meeting_notes", "text": "remember the dentist"})
+    instance.transcriber = FailingTranscriber()
+    assert instance.handle({"command": "stop"})["ok"] is False
+    row = instance.store.search(limit=1)[0]
+    assert json.loads(row["metadata_json"])["notes"] == "remember the dentist"
+
+
+def test_notes_reach_a_meeting_that_is_being_saved(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "note"})
+    typed = {}
+
+    class SlowTranscriber(FakeTranscriber):
+        def transcribe(self, path):
+            # The window's last keystrokes arrive while the note is being transcribed.
+            typed["response"] = instance.handle({"command": "meeting_notes", "text": "late"})
+            return super().transcribe(path)
+
+    instance.transcriber = SlowTranscriber()
+    finished = instance.handle({"command": "stop"})
+    assert typed["response"]["ok"] is True
+    assert finished["metadata"]["notes"] == "late"
+    assert instance.handle({"command": "meeting_notes", "text": "later"})["ok"] is False
+
+
+def test_no_restart_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transcription.model_idle_timeout_seconds = 1
+    instance._last_model_activity = 0.0
+    assert instance.should_recycle_model(now=1000.0)
+    instance._writing_up.add(7)
+    assert not instance.should_recycle_model(now=1000.0)
+
+
+def test_an_edited_meeting_is_handed_over_as_edited(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    instance.store.update_text(finished["transcript_id"], "redacted version")
+    context = instance.handle({"command": "meeting_context", "minutes": None})["text"]
+    assert "redacted version" in context and "hello" not in context

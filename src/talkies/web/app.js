@@ -738,7 +738,7 @@ function markdown(text) {
   const out = [];
   let list = false;
   for (const raw of String(text || "").split("\n")) {
-    const line = raw.trimEnd();
+    const line = raw.trimEnd().replace(/^_(.+)_$/, "$1");
     const item = line.match(/^\s*[-*] (?:\[( |x|X)\] )?(.*)$/);
     if (item) {
       if (!list) out.push("<ul>");
@@ -1118,8 +1118,13 @@ async function onClick(event) {
     case "mtg-start":
       await meetingCommand("start", {});
       break;
-    case "mtg-stop":
+    case "mtg-stop": {
+      // Save the last keystrokes before the meeting stops, not 600 ms after.
+      const box = nodes.page.querySelector('[data-input="mtg-notes"]');
+      if (box) await sendJson("/api/meeting/notes", "POST", { text: box.value }).catch(() => {});
       await meetingCommand("stop", {}, "Meeting saved");
+      break;
+    }
       break;
     case "mtg-ask":
       await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset });

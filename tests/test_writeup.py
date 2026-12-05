@@ -84,3 +84,42 @@ def test_the_write_up_goes_above_the_notes_and_replaces_an_older_one(tmp_path) -
     text = note.read_text()
     assert text.count("## Summary") == 1 and "newer" in text and "ship it" not in text
     assert "## My notes\n\nmine" in text and "## Transcript\n\nhi" in text
+
+
+def test_requests_never_go_through_a_proxy(monkeypatch) -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from talkies import writeup
+
+    class Model(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            body = b'{"data": [{"id": "m"}]}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = HTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # A proxy that would see the transcript: nothing listens there, so using it fails.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/v1"
+        assert writeup.find_model(url) == LocalModel("Custom", url, "m")
+    finally:
+        server.shutdown()
+
+
+def test_a_second_write_up_replaces_the_first_even_with_top_level_headings(tmp_path) -> None:
+    note = tmp_path / "m.md"
+    note.write_text("# Meeting transcript\n\n## Transcript\n\nhi\n")
+    add_to_note(note, "# Meeting Notes\n\nFirst version")
+    add_to_note(note, "# Meeting Notes\n\nSecond version")
+    text = note.read_text()
+    assert "Second version" in text and "First version" not in text
+    assert "### Meeting Notes" in text and text.count("## Summary") == 1

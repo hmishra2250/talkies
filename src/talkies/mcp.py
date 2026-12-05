@@ -360,6 +360,8 @@ class Server:
         item = _summary(row)
         text = str(row["text"] or "")
         metadata = _metadata(row.get("metadata_json"))
+        if row.get("edited_at"):
+            metadata.pop("segments", None)  # as first heard; the user has edited the text since
         item.update(
             text=text,
             note_path=row.get("note_path"),
