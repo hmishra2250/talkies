@@ -273,3 +273,35 @@ def test_term_counts_match_whole_words_case_insensitively(tmp_path: Path) -> Non
             mode="dictation", text=text, audio_path=None, note_path=None, metadata={}, status=status
         )
     assert store.term_counts(["Talkies", "kubectl", " "]) == {"Talkies": 2, "kubectl": 0, " ": 0}
+
+
+def test_empty_dictations_are_hidden_from_history_and_insights(tmp_path) -> None:
+    store = TranscriptStore(tmp_path / "t.db")
+    kept = store.save(
+        mode="dictation",
+        text="hello there",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="pasted",
+        duration_seconds=2,
+    )
+    store.save(
+        mode="dictation",
+        text="  ",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="saved",
+        duration_seconds=0.2,
+    )
+    retry = store.save(
+        mode="dictation",
+        text="",
+        audio_path=tmp_path / "a.wav",
+        note_path=None,
+        metadata={},
+        status="failed",
+    )
+    assert [row["id"] for row in store.search()] == [retry, kept]
+    assert store.insights()["dictations"] == 1

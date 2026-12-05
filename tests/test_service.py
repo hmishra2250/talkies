@@ -253,12 +253,29 @@ def test_no_speech_recording_closes_listening_overlay(tmp_path: Path, monkeypatc
     instance.transcriber = SilentTranscriber()
     states: list[dict[str, object]] = []
     monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance.config.behavior.keep_dictation_audio = True
     instance.handle({"command": "start", "mode": "dictation"})
+    path = instance.active.path
     finished = instance.handle({"command": "stop"})
     assert finished["ok"] is True
     assert finished["text"] == ""
+    assert finished["transcript_id"] is None
     assert instance.status()["state"] == "idle"
     assert states[-1] == {"kind": "quiet", "message": "Didn’t catch that"}
+    # A stray tap of the hold key leaves nothing behind: no history item, no audio.
+    assert instance.store.search() == []
+    assert not path.exists()
+
+
+def test_silent_note_with_kept_audio_is_saved_to_retry(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = SilentTranscriber()
+    instance.config.behavior.keep_note_audio = True
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance.handle({"command": "start", "mode": "note"})
+    finished = instance.handle({"command": "stop"})
+    item = instance.store.get(finished["transcript_id"])
+    assert item["status"] == "failed" and item["audio_path"]
 
 
 def _write_wav(path: Path, seconds: float = 1.0) -> None:

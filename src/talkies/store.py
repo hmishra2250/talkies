@@ -96,6 +96,10 @@ class TranscriptStore:
             )
             return int(cursor.lastrowid)
 
+    # Dictations that heard nothing (saved by earlier versions): hidden from history and
+    # insights. Failed ones stay visible, since their audio can be transcribed again.
+    _NOT_EMPTY = "NOT (mode = 'dictation' AND status != 'failed' AND trim(coalesce(text, '')) = '')"
+
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
         return self.search(limit=limit)
 
@@ -108,7 +112,7 @@ class TranscriptStore:
         before_id: int | None = None,
         mode: str | None = "",
     ) -> list[dict[str, object]]:
-        clauses: list[str] = []
+        clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
         if mode:
             clauses.append("mode = ?")
@@ -227,7 +231,8 @@ class TranscriptStore:
         week = now - timedelta(days=7)
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT created_at, text, duration_seconds, mode, status FROM transcripts"
+                "SELECT created_at, text, duration_seconds, mode, status FROM transcripts WHERE "
+                + self._NOT_EMPTY
             ).fetchall()
         words_today = words_week = total_words = 0
         wpm_words = 0
@@ -272,7 +277,9 @@ class TranscriptStore:
         with self._connect() as connection:
             rows = connection.execute(
                 """SELECT created_at, text, duration_seconds, mode, status, app_name, edited_at
-                   FROM transcripts WHERE status != 'failed' AND mode IN ('dictation', 'note')"""
+                   FROM transcripts WHERE status != 'failed' AND mode IN ('dictation', 'note')
+                   AND """
+                + self._NOT_EMPTY
             ).fetchall()
         entries = []
         for created, text, duration, mode, _status, app_name, edited_at in rows:

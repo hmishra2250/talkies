@@ -306,6 +306,24 @@ class TalkiesService:
                 "meeting": self.config.behavior.keep_meeting_audio,
             }[active.mode]
         )
+        if not text and (active.mode == "dictation" or not keep_audio):
+            # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
+            # A silent note or meeting with its audio kept is saved as failed, to retry.
+            path.unlink(missing_ok=True)
+            notify("No speech detected", "Try again and speak closer to the microphone")
+            publish({"kind": "quiet", "message": "Didn’t catch that"})
+            return {
+                "ok": True,
+                "state": "idle",
+                "mode": active.mode,
+                "text": "",
+                "transcript_id": None,
+                "audio_path": None,
+                "note_path": None,
+                "metadata": metadata,
+                "error": None,
+                "status": "empty",
+            }
         saved_audio = path if keep_audio else None
         note_path = None
         if active.mode in {"note", "meeting"} and text:
@@ -316,7 +334,7 @@ class TalkiesService:
             audio_path=saved_audio,
             note_path=note_path,
             metadata=metadata,
-            status="cancelled" if cancelled else "saved",
+            status="cancelled" if cancelled else "saved" if text else "failed",
             raw_text=raw_text,
             duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
             app_name=active.app_name,
