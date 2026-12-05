@@ -303,6 +303,12 @@ def build_parser() -> argparse.ArgumentParser:
             "--minutes", type=float, help="only the last N minutes (default: all of it)"
         )
         meeting_parser.add_argument("--preset", choices=sorted(PRESETS), help="question to add")
+    private = subparsers.add_parser(
+        "private",
+        help="keep the meeting being recorded (or a saved one) away from AI assistants",
+    )
+    private.add_argument("state", choices=["on", "off"], nargs="?", default="on")
+    private.add_argument("transcript_id", nargs="?", type=int, help="a saved meeting's id")
     write = subparsers.add_parser(
         "write-up",
         help="write up notes for the latest (or a given) meeting: on this computer, or with "
@@ -591,6 +597,12 @@ def main(argv: list[str] | None = None) -> int:
             return print_response(response, quiet=False)
         command = "copy_context" if args.copy else "paste_context"
         request = {"command": command, **options}
+    elif args.command == "private":
+        request = {
+            "command": "set_private",
+            "private": args.state == "on",
+            "transcript_id": args.transcript_id,
+        }
     elif args.command == "write-up":
         request = {
             "command": "write_up",
@@ -608,6 +620,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         request = {"command": args.command}
     response = send_request(request)
+    if args.command == "private" and response.get("ok"):
+        which = f"Meeting {args.transcript_id}" if args.transcript_id else "This recording"
+        print(
+            f"{which} is private: Talkies won't hand it to AI assistants."
+            if response.get("private")
+            else f"{which} can be shared with AI assistants again."
+        )
+        return 0
     if args.command == "write-up" and response.get("ok") and response.get("writing"):
         model = response["model"]
         print(

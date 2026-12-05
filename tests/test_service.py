@@ -988,3 +988,28 @@ def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> 
     instance._operation_lock.release()
     instance.check_meetings()
     assert instance.active is None
+
+
+def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    assert instance.handle({"command": "set_private", "private": True})["ok"]
+    assert instance.handle({"command": "live_transcript"})["private"] is True
+    for request in (
+        {"command": "meeting_context"},
+        {"command": "paste_context"},
+        {"command": "ask", "assistant": "claude"},
+    ):
+        response = instance.handle(request)
+        assert response["ok"] is False and "private" in response["error"], request
+    finished = instance.handle({"command": "stop"})
+    assert finished["metadata"]["private"] is True
+    refused = instance.handle({"command": "write_up", "assistant": "chatgpt"})
+    assert refused["ok"] is False and opened == []
+    # Shared again, by the user's choice.
+    instance.handle(
+        {"command": "set_private", "private": False, "transcript_id": finished["transcript_id"]}
+    )
+    assert instance.handle({"command": "meeting_context"})["ok"] is True

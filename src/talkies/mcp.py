@@ -16,8 +16,10 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import IO, Any
 
+from .companion import PRESETS
 from .config import state_dir
-from .store import TranscriptStore
+from .store import TranscriptStore, is_private
+from .writeup import TEMPLATES
 
 LOG = logging.getLogger("talkies.mcp")
 
@@ -37,8 +39,48 @@ INTERNAL_ERROR = -32603
 INSTRUCTIONS = (
     "Talkies transcribes the user's meetings, voice notes and dictation on their own machine. "
     "Use live_meeting for what is being said in the meeting happening right now, and "
-    "list_meetings, search_transcripts and get_transcript for earlier ones. Read-only."
+    "list_meetings, search_transcripts and get_transcript for earlier ones. Meetings include "
+    "the user's own notes and any write-up. Meetings the user marked private are not available. "
+    "Read-only."
 )
+
+# Prompts the user can pick in their assistant (Claude Desktop's + menu, say): the meeting so
+# far, or the latest one, with a request. Built by the daemon, which knows the live meeting.
+PROMPTS: list[dict[str, Any]] = [
+    {
+        "name": key,
+        "title": f"Talkies: {label}",
+        "description": f"{label}: the meeting in progress, or the one that just ended.",
+        "arguments": [
+            {
+                "name": "minutes",
+                "description": "Only the last N minutes (default: all of it)",
+                "required": False,
+            }
+        ],
+    }
+    for key, (label, _question) in PRESETS.items()
+    if key != "context"
+] + [
+    {
+        "name": "write_up",
+        "title": "Talkies: Write Up Notes",
+        "description": "Notes for the latest meeting: summary, decisions and action items.",
+        "arguments": [
+            {
+                "name": "template",
+                "description": "Kind of meeting: " + ", ".join(TEMPLATES),
+                "required": False,
+            }
+        ],
+    },
+    {
+        "name": "context",
+        "title": "Talkies: Meeting So Far",
+        "description": "The meeting in progress, or the one that just ended, to ask about.",
+        "arguments": [],
+    },
+]
 
 READ_ONLY = {
     "readOnlyHint": True,
@@ -243,7 +285,7 @@ class Server:
                 "protocolVersion": (
                     requested if requested in SUPPORTED_VERSIONS else LATEST_VERSION
                 ),
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "prompts": {}},
                 "serverInfo": {"name": "talkies", "title": "Talkies", "version": server_version()},
                 "instructions": INSTRUCTIONS,
             }
@@ -253,6 +295,10 @@ class Server:
             return {"tools": TOOLS}
         if method == "tools/call":
             return self.call_tool(params)
+        if method == "prompts/list":
+            return {"prompts": PROMPTS}
+        if method == "prompts/get":
+            return self.get_prompt(params)
         raise JsonRpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
 
     def call_tool(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -278,6 +324,45 @@ class Server:
             "isError": is_error,
         }
 
+    def get_prompt(self, params: dict[str, Any]) -> dict[str, Any]:
+        name = params.get("name")
+        if not any(prompt["name"] == name for prompt in PROMPTS):
+            raise JsonRpcError(INVALID_PARAMS, f"Unknown prompt: {name}")
+        arguments = params.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            raise JsonRpcError(INVALID_PARAMS, "Prompt arguments must be an object")
+        request: dict[str, Any] = {"command": "meeting_context"}
+        if name == "write_up":
+            template = str(arguments.get("template") or "general")
+            if template not in TEMPLATES:
+                raise JsonRpcError(
+                    INVALID_PARAMS, "template must be one of " + ", ".join(TEMPLATES)
+                )
+            request["template"] = template
+        else:
+            request["preset"] = name
+            minutes = arguments.get("minutes")
+            if minutes not in (None, ""):
+                try:
+                    request["minutes"] = float(minutes)
+                except (TypeError, ValueError) as exc:
+                    raise JsonRpcError(INVALID_PARAMS, "minutes must be a number") from exc
+        response = self._request(request)
+        if not response.get("ok"):
+            # Not a protocol error: the client shows this text, which says what to do.
+            text = _daemon_problem(response)
+            return {
+                "description": text,
+                "messages": [{"role": "user", "content": {"type": "text", "text": text}}],
+            }
+        title = next(prompt["title"] for prompt in PROMPTS if prompt["name"] == name)
+        return {
+            "description": title,
+            "messages": [
+                {"role": "user", "content": {"type": "text", "text": str(response["text"])}}
+            ],
+        }
+
     # Tools ------------------------------------------------------------------------------------
 
     def live_meeting(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -299,6 +384,11 @@ class Server:
                 )
             return text, {"active": False, "latest_meeting": latest}
 
+        if response.get("private"):
+            return (
+                "Talkies is recording a private meeting; the user keeps it away from assistants.",
+                {"active": True, "private": True},
+            )
         elapsed = _float(response.get("elapsed"))
         pending = _float(response.get("pending_seconds"))
         segments = [
@@ -330,15 +420,20 @@ class Server:
             "pending_seconds": pending,
             "minutes": minutes,
             "segments": segments,
+            "notes": str(response.get("notes") or ""),
         }
-        return " ".join(header) + "\n\n" + "\n".join(lines), structured
+        notes = structured["notes"].strip()
+        tail = f"\n\nThe user's own notes so far:\n{notes}" if notes else ""
+        return " ".join(header) + "\n\n" + "\n".join(lines) + tail, structured
 
     def list_meetings(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         limit = _limit(arguments, default=10)
         store = self._history()
         if store is None:
             return "No meetings or voice notes yet.", {"items": []}
-        rows = store.search(limit=limit, mode="meeting") + store.search(limit=limit, mode="note")
+        rows = store.search(limit=limit, mode="meeting", include_private=False) + store.search(
+            limit=limit, mode="note", include_private=False
+        )
         rows = sorted(rows, key=lambda row: int(row["id"]), reverse=True)[:limit]
         if not rows:
             return "No meetings or voice notes yet.", {"items": []}
@@ -357,6 +452,8 @@ class Server:
         row = store.get(transcript_id) if store else None
         if row is None:
             raise ToolError(f"No transcript with id {transcript_id}.")
+        if is_private(row):
+            raise ToolError(f"#{transcript_id} is private: the user keeps it away from assistants.")
         item = _summary(row)
         text = str(row["text"] or "")
         metadata = _metadata(row.get("metadata_json"))
@@ -375,6 +472,13 @@ class Server:
         if item["note_path"]:
             header.append(f"Saved as: {item['note_path']}")
         body = text or _empty_note(row, metadata)
+        sections = []
+        if str(metadata.get("summary") or "").strip():
+            sections.append(f"## Written-up notes\n\n{str(metadata['summary']).strip()}")
+        if str(metadata.get("notes") or "").strip():
+            sections.append(f"## The user's own notes\n\n{str(metadata['notes']).strip()}")
+        if sections:
+            body = "\n\n".join([*sections, f"## Transcript\n\n{body}"])
         return "\n".join(header) + "\n\n" + body, item
 
     def search_transcripts(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -387,7 +491,11 @@ class Server:
             raise ToolError("mode must be one of dictation, note, meeting")
         limit = _limit(arguments, default=20)
         store = self._history()
-        rows = store.search(limit=limit, query=query, mode=mode) if store else []
+        rows = (
+            store.search(limit=limit, query=query, mode=mode, include_private=False)
+            if store
+            else []
+        )
         items = []
         lines = []
         for row in rows:
@@ -413,7 +521,7 @@ class Server:
     def _latest_meeting(self) -> dict[str, Any] | None:
         try:
             store = self._history()
-            rows = store.search(limit=1, mode="meeting") if store else []
+            rows = store.search(limit=1, mode="meeting", include_private=False) if store else []
         except sqlite3.Error as exc:
             LOG.warning("Reading Talkies history failed: %s", exc)
             return None

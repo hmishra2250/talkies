@@ -41,7 +41,7 @@ from .live import LiveTranscript, format_segments
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
-from .store import TranscriptStore, write_note
+from .store import TranscriptStore, is_private, write_note
 from .text import normalize_text
 from .transcriber import Transcriber
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
@@ -58,7 +58,18 @@ PARTIAL_WRITE_UP = (
     "can read. Claude or ChatGPT can write up the whole meeting._\n\n"
 )
 # Metadata the user made, kept when a recording is transcribed again.
-KEPT_ON_RETRY = ("notes", "summary", "summary_template", "summary_model", "summary_partial")
+KEPT_ON_RETRY = (
+    "notes",
+    "summary",
+    "summary_template",
+    "summary_model",
+    "summary_partial",
+    "private",
+)
+PRIVATE_REFUSAL = (
+    "This meeting is private: Talkies doesn't hand it to AI assistants. "
+    "Turn Private off to share it."
+)
 WRITE_UP_HANDOFF_CHARS = 120_000
 
 
@@ -127,6 +138,7 @@ class ActiveRecording:
     hands_free: bool = False
     live: LiveTranscript | None = None  # transcribes meetings and notes while they record
     notes: str = ""  # what the user typed on the Meeting page while it recorded
+    private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
 
 
 @dataclass(slots=True)
@@ -342,6 +354,7 @@ class TalkiesService:
             "pending_seconds": round(live.pending_seconds(), 1),
             "error": live.error,
             "notes": active.notes,
+            "private": active.private,
             "app": active.app_name,
             "detected": detected,
         }
@@ -534,6 +547,8 @@ class TalkiesService:
         self._finishing = None
         if active.notes.strip():
             metadata = {**metadata, "notes": active.notes.strip()}
+        if active.private:
+            metadata = {**metadata, "private": True}
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
@@ -794,8 +809,11 @@ class TalkiesService:
 
         sizing = {"max_chars": max_chars} if max_chars else {}
         if transcript_id is not None:
+            row = self._saved_meeting(transcript_id)
+            if is_private(row):
+                raise ValueError(PRIVATE_REFUSAL)
             return self._row_context(
-                self._saved_meeting(transcript_id),
+                row,
                 minutes=minutes,
                 preset=preset,
                 question=question,
@@ -803,6 +821,8 @@ class TalkiesService:
             )
         active = self.active
         if active is not None and active.live is not None:
+            if active.private:
+                raise ValueError(PRIVATE_REFUSAL)
             return build_context(
                 self._clean_segments(active.live.segments()),
                 started_at=active.started_at,
@@ -820,15 +840,28 @@ class TalkiesService:
                 continue
             if datetime.fromisoformat(str(row["created_at"])).astimezone() < horizon:
                 break
+            if is_private(row):
+                raise ValueError(PRIVATE_REFUSAL)
             return self._row_context(
                 row, minutes=minutes, preset=preset, question=question, **sizing
             )
         raise ValueError("No meeting to share yet: record a meeting or a voice note first")
 
     def meeting_context(
-        self, *, minutes: float | None = None, preset: str = DEFAULT_PRESET
+        self,
+        *,
+        minutes: float | None = None,
+        preset: str = DEFAULT_PRESET,
+        template: str | None = None,
     ) -> dict[str, Any]:
-        context = self._meeting_context(minutes=minutes, preset=preset)
+        """The meeting as a prompt; with a write-up template, asking for the write-up."""
+
+        context = self._meeting_context(
+            minutes=minutes,
+            preset=preset,
+            question=instructions(template) if template else None,
+            max_chars=WRITE_UP_HANDOFF_CHARS if template else None,
+        )
         return {"ok": True, **asdict(context), "chars": len(context.text)}
 
     def paste_meeting_context(
@@ -838,8 +871,15 @@ class TalkiesService:
 
         try:
             context = self._meeting_context(minutes=minutes, preset=preset)
-        except ValueError:
-            publish({"kind": "quiet", "message": "No meeting yet", "detail": "Nothing to paste"})
+        except ValueError as exc:
+            private = str(exc) == PRIVATE_REFUSAL
+            publish(
+                {
+                    "kind": "quiet",
+                    "message": "Private meeting" if private else "No meeting yet",
+                    "detail": "Not shared with assistants" if private else "Nothing to paste",
+                }
+            )
             raise
         self.injector.inject(context.text, paste=paste)
         detail = f"{context.segments} lines" if context.segments else "Nothing transcribed yet"
@@ -889,6 +929,21 @@ class TalkiesService:
             }
         )
         return {"ok": True, "assistant": assistant, "prefilled": prefilled, **asdict(context)}
+
+    def set_private(self, private: bool, *, transcript_id: int | None = None) -> dict[str, Any]:
+        """Mark the meeting being recorded, or a saved one, private (or not)."""
+
+        if transcript_id is None:
+            target = self.active or self._finishing
+            if target is None or target.mode == "dictation":
+                raise ValueError("Nothing is being recorded: name the meeting to mark")
+            target.private = private
+            return {"ok": True, "private": private}
+        row = self.store.get(transcript_id)
+        if not row or row["mode"] not in {"meeting", "note"}:
+            raise ValueError("Only meetings and voice notes can be private")
+        self.store.update_metadata(transcript_id, {"private": private})
+        return {"ok": True, "private": private, "transcript_id": transcript_id}
 
     def notes_model(self) -> dict[str, Any]:
         """The local model that would write up meetings, if one is running."""
@@ -1083,7 +1138,15 @@ class TalkiesService:
                 template=str(request.get("template") or DEFAULT_TEMPLATE),
                 assistant=str(request["assistant"]) if request.get("assistant") else None,
             )
-        return self.meeting_context(**_context_options(request))
+        if command == "set_private":
+            return self.set_private(
+                bool(request.get("private", True)),
+                transcript_id=int(request["transcript_id"])
+                if request.get("transcript_id")
+                else None,
+            )
+        template = str(request["template"]) if request.get("template") else None
+        return self.meeting_context(**_context_options(request), template=template)
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         command = request.get("command")
@@ -1102,7 +1165,7 @@ class TalkiesService:
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
             target.notes = str(request.get("text") or "")[:20000]
             return {"ok": True, "chars": len(target.notes)}
-        if command in {"notes_model", "write_up", "meeting_context"}:
+        if command in {"notes_model", "write_up", "meeting_context", "set_private"}:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.
             try:

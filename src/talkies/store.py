@@ -98,6 +98,10 @@ class TranscriptStore:
 
     # Dictations that heard nothing (saved by earlier versions): hidden from history and
     # insights. Failed ones stay visible, since their audio can be transcribed again.
+    # Meetings and notes the user marked private: never handed to an AI assistant.
+    _NOT_PRIVATE = (
+        "NOT (json_valid(metadata_json) AND coalesce(json_extract(metadata_json, '$.private'), 0))"
+    )
     _NOT_EMPTY = "NOT (mode = 'dictation' AND status != 'failed' AND trim(coalesce(text, '')) = '')"
 
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
@@ -111,9 +115,12 @@ class TranscriptStore:
         status: str | None = "",
         before_id: int | None = None,
         mode: str | None = "",
+        include_private: bool = True,
     ) -> list[dict[str, object]]:
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
+        if not include_private:
+            clauses.append(self._NOT_PRIVATE)
         if mode:
             clauses.append("mode = ?")
             parameters.append(mode)
@@ -506,3 +513,14 @@ def write_note(
         encoding="utf-8",
     )
     return path
+
+
+def is_private(row: dict[str, object] | None) -> bool:
+    """Whether the user marked this meeting or note private (kept away from AI assistants)."""
+
+    if not row:
+        return False
+    try:
+        return bool(json.loads(str(row.get("metadata_json") or "{}")).get("private"))
+    except ValueError:
+        return False

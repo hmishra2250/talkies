@@ -435,6 +435,11 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
                 {"template": "standup", "transcript_id": 3},
                 {"command": "write_up", "template": "standup", "transcript_id": 3},
             ),
+            (
+                "private",
+                {"private": True, "transcript_id": 3},
+                {"command": "set_private", "private": True, "transcript_id": 3},
+            ),
         ):
             assert _send_json(f"{handle.url}api/meeting/{path}", "POST", payload)["ok"] is True
             assert service.requests[-1] == expected

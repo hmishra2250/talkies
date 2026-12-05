@@ -76,3 +76,16 @@ def test_write_up_with_claude_hands_it_over(monkeypatch, capsys) -> None:
     )
     assert code == 0 and sent[0]["assistant"] == "claude" and sent[0]["transcript_id"] is None
     assert "Claude" in out.out
+
+
+def test_private_marks_the_recording_or_a_saved_meeting(monkeypatch, capsys) -> None:
+    code, sent, out = run(monkeypatch, capsys, ["private"], {"ok": True, "private": True})
+    assert code == 0 and sent == [
+        {"command": "set_private", "private": True, "transcript_id": None}
+    ]
+    assert out.out.startswith("This recording is private")
+    code, sent, out = run(
+        monkeypatch, capsys, ["private", "off", "12"], {"ok": True, "private": False}
+    )
+    assert sent[-1] == {"command": "set_private", "private": False, "transcript_id": 12}
+    assert out.out.startswith("Meeting 12 can be shared")

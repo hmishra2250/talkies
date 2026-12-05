@@ -689,7 +689,8 @@ function detailCard(item) {
     ? `<div class="summary"><div class="grp-l">Notes<span class="cap"> · ${esc(item.metadata.summary_model || "written up")}</span></div>${markdown(item.metadata.summary)}</div>`
     : "";
   return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}
-    ${long ? writeUpRow(item.id) : ""}
+    ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
+    ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${player(item)}
     <div class="meta"><span><b>${fmt(item.words)}</b>${plural(item.words, "Word")}</span><span><b>${pace && pace < 400 ? `${pace} wpm` : "–"}</b>Pace</span><span><b>${seconds ? fmtDur(seconds) : "–"}</b>Length</span><span><b title="${esc(model)}">${esc(model)}</b>Model</span></div>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${statusButton(item)}</div></div>`;
@@ -713,7 +714,7 @@ function player(item) {
 
 /* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
 
-function writeUpRow(id, { live = false } = {}) {
+function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const templates = S.templates.length ? S.templates : [{ id: "general", label: "General" }];
   const select = `<select class="field sel" data-input="wu-template" aria-label="Kind of meeting">${templates
     .map((t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`)
@@ -723,10 +724,10 @@ function writeUpRow(id, { live = false } = {}) {
   const local = S.notesModel && !live
     ? `<button type="button" class="btn sm pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(`${S.notesModel.model} via ${S.notesModel.server}`)}">${writing ? "Writing up…" : mac() ? "This Mac" : "This Computer"}</button>`
     : "";
-  const handoff = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
+  const handoff = privateOnly ? "" : [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" class="btn sm" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
     .join("");
-  const hint = S.notesModel
+  const hint = S.notesModel || privateOnly
     ? ""
     : live ? "" : `<p class="cap" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
   return `<div class="writeup"><span class="cap">Write up</span>${select}<span class="cap">notes with</span>${local}${handoff}</div>${hint}`;
@@ -755,6 +756,23 @@ function markdown(text) {
   }
   if (list) out.push("</ul>");
   return out.join("");
+}
+
+async function setPrivate(target) {
+  const body = { private: !target.dataset.on };
+  if (target.dataset.id) body.transcript_id = Number(target.dataset.id);
+  try {
+    await sendJson("/api/meeting/private", "POST", body);
+    showToast(body.private ? "Private: kept away from AI assistants" : "Can be shared with assistants again");
+  } catch (error) {
+    showToast(error.message, "error");
+    return;
+  }
+  if (body.transcript_id) await refreshWritten([body.transcript_id]);
+  if (S.page === "meetings") {
+    await Promise.all([loadLive(), loadMeetings()]);
+    mountMeetings();
+  }
 }
 
 async function writeUp(target) {
@@ -814,11 +832,23 @@ function meetingShape() {
   return last && Date.now() - new Date(last.created_at).getTime() < RECENT_MEETING_MS ? "after" : "idle";
 }
 
+function privateSwitch(on, id) {
+  return `<button type="button" class="chip priv" data-action="private" data-on="${on ? "1" : ""}"${id != null ? ` data-id="${id}"` : ""} aria-pressed="${on}" title="Private meetings are never handed to Claude, ChatGPT or other assistants">${on ? "Private" : "Make Private"}</button>`;
+}
+
 function askPanel(title) {
+  const live = S.live?.active;
+  const last = S.meetings?.[0];
+  const isPrivate = live ? S.live.private : Boolean(last?.metadata?.private);
+  if (isPrivate) {
+    return `<div class="panel"><h2>${title}${privateSwitch(true, live ? null : last?.id)}</h2>
+      <p class="cap" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${S.notesModel && !live ? " You can still write up notes on this computer." : ""}</p>
+      ${!live && S.notesModel ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
+  }
   const seg = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" data-action="ask-with" data-with="${key}" aria-pressed="${S.askWith === key}">${label}</button>`)
     .join("");
-  return `<div class="panel"><h2>${title}<span class="seg" data-region="ask-with">${seg}</span></h2>
+  return `<div class="panel"><h2>${title}<span class="acts">${privateSwitch(false, live ? null : last?.id)}<span class="seg" data-region="ask-with">${seg}</span></span></h2>
     <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}">${label}</button>`).join("")}</div>
     ${writeUpRow(S.live?.active ? null : S.meetings?.[0]?.id ?? null, { live: Boolean(S.live?.active) })}
     <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy">${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
@@ -912,7 +942,7 @@ function updateMeetings() {
     const items = S.meetings || [];
     pastRegion.innerHTML = items.length
       ? `<div class="rows">${items
-          .map((item) => `<button type="button" class="r" data-action="open-item" data-id="${item.id}">${tile(item)}<span class="tx"><b>${esc(item.app_name ? `${item.app_name} call` : "Meeting")}</b><q style="font-size:15px">${esc(compact(item.text))}</q><small>${esc(dayLabel(item.created_at))}, ${esc(timeLabel(item.created_at))} · ${item.duration_seconds ? fmtDur(item.duration_seconds) : "–"} · ${fmt(item.words)} ${plural(item.words, "word")}</small></span></button>`)
+          .map((item) => `<button type="button" class="r" data-action="open-item" data-id="${item.id}">${tile(item)}<span class="tx"><b>${esc(item.app_name ? `${item.app_name} call` : "Meeting")}</b><q style="font-size:15px">${esc(compact(item.text))}</q><small>${esc(dayLabel(item.created_at))}, ${esc(timeLabel(item.created_at))} · ${item.duration_seconds ? fmtDur(item.duration_seconds) : "–"} · ${fmt(item.words)} ${plural(item.words, "word")}${item.metadata?.private ? " · private" : ""}${item.metadata?.summary ? " · notes written" : ""}</small></span></button>`)
           .join("")}</div>`
       : `<div class="empty">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</div>`;
   }
@@ -1114,6 +1144,9 @@ async function onClick(event) {
       break;
     case "write-up":
       await writeUp(target);
+      break;
+    case "private":
+      await setPrivate(target);
       break;
     case "mtg-start":
       await meetingCommand("start", {});

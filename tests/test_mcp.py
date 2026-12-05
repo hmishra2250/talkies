@@ -95,7 +95,7 @@ def test_initialize_negotiates_version(requested: str, expected: str) -> None:
     result = reply["result"]
     assert reply == {"jsonrpc": "2.0", "id": 1, "result": result}
     assert result["protocolVersion"] == expected
-    assert result["capabilities"] == {"tools": {}}
+    assert result["capabilities"] == {"tools": {}, "prompts": {}}
     assert result["serverInfo"]["name"] == "talkies"
     assert result["serverInfo"]["version"] == __version__
 
@@ -341,3 +341,72 @@ def test_cli_has_mcp_command(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mcp, "serve", lambda: called.append(True) or 0)
     assert cli.main(["mcp"]) == 0
     assert called == [True]
+
+
+def _private(store: TranscriptStore, text: str) -> int:
+    return store.save(
+        mode="meeting", text=text, audio_path=None, note_path=None, metadata={"private": True}
+    )
+
+
+def test_private_meetings_are_not_available(store: TranscriptStore) -> None:
+    shared = save(store, "meeting", "Budget review with finance")
+    hidden = _private(store, "Budget talk with my doctor")
+    listed = call("list_meetings", {}, store=store)["structuredContent"]["items"]
+    assert [item["id"] for item in listed] == [shared]
+    found = call("search_transcripts", {"query": "Budget"}, store=store)["structuredContent"]
+    assert [item["id"] for item in found["items"]] == [shared]
+    refused = call("get_transcript", {"id": hidden}, store=store)
+    assert refused["isError"] is True and "private" in refused["content"][0]["text"]
+    live_private = call("live_meeting", {}, request=lambda _p: live(private=True), store=store)
+    assert "private" in live_private["content"][0]["text"]
+    assert "pricing" not in live_private["content"][0]["text"]
+
+
+def test_transcripts_include_the_users_notes_and_write_up(store: TranscriptStore) -> None:
+    meeting = store.save(
+        mode="meeting",
+        text="We agreed to ship Friday.",
+        audio_path=None,
+        note_path=None,
+        metadata={"notes": "- ask about QA", "summary": "**Decisions**\n- ship Friday"},
+    )
+    text = call("get_transcript", {"id": meeting}, store=store)["content"][0]["text"]
+    assert text.index("## Written-up notes") < text.index("## The user's own notes")
+    assert text.index("## The user's own notes") < text.index("## Transcript")
+    live_text = call("live_meeting", {}, request=lambda _p: live(notes="- QA?"), store=store)
+    assert live_text["content"][0]["text"].endswith("The user's own notes so far:\n- QA?")
+
+
+def test_prompts_put_the_meeting_in_the_chat() -> None:
+    (listed,) = run([{"jsonrpc": "2.0", "id": 1, "method": "prompts/list"}])
+    names = [prompt["name"] for prompt in listed["result"]["prompts"]]
+    assert {"catch_up", "reply", "write_up", "context"} <= set(names)
+    sent: list[dict[str, Any]] = []
+
+    def request(payload: dict[str, Any]) -> dict[str, Any]:
+        sent.append(payload)
+        return {"ok": True, "text": "Here is the transcript…\nCatch me up"}
+
+    get = {"jsonrpc": "2.0", "id": 2, "method": "prompts/get"}
+    (reply,) = run(
+        [{**get, "params": {"name": "catch_up", "arguments": {"minutes": "5"}}}], request=request
+    )
+    message = reply["result"]["messages"][0]
+    assert message == {
+        "role": "user",
+        "content": {"type": "text", "text": "Here is the transcript…\nCatch me up"},
+    }
+    assert sent[-1] == {"command": "meeting_context", "preset": "catch_up", "minutes": 5.0}
+    run(
+        [{**get, "params": {"name": "write_up", "arguments": {"template": "standup"}}}],
+        request=request,
+    )
+    assert sent[-1] == {"command": "meeting_context", "template": "standup"}
+    (bad,) = run([{**get, "params": {"name": "nope"}}])
+    assert bad["error"]["code"] == mcp.INVALID_PARAMS
+    (refused,) = run(
+        [{**get, "params": {"name": "catch_up"}}],
+        request=lambda _p: {"ok": False, "error": "This meeting is private"},
+    )
+    assert "private" in refused["result"]["messages"][0]["content"]["text"]

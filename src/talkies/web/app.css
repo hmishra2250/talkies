@@ -494,3 +494,6 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 .summary li.todo { list-style: none; margin-left: -20px; display: flex; gap: 8px; align-items: baseline; }
 .summary .box { flex: none; width: 12px; height: 12px; border: 1.5px solid var(--wd); border-radius: 3px; transform: translateY(1px); }
 .summary .box.on { background: var(--wa); border-color: var(--wa); }
+.chip.priv { height: 26px; padding: 0 10px; font-size: 12.5px; }
+.chip.priv[aria-pressed="true"] { background: var(--wa); color: var(--wa-fg); }
+.panel h2 .acts { gap: 8px; }
