@@ -1,0 +1,343 @@
+import io
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from talkies import __version__, cli, mcp
+from talkies.store import TranscriptStore
+
+
+def run(messages: list[Any], **kwargs: Any) -> list[Any]:
+    """Feed messages (dicts, or raw strings sent verbatim) through serve(); return the replies."""
+
+    lines = [m if isinstance(m, str) else json.dumps(m) for m in messages]
+    stdout = io.StringIO()
+    kwargs.setdefault("request", lambda payload: pytest.fail(f"unexpected request {payload}"))
+    assert mcp.serve(io.StringIO("\n".join(lines) + "\n"), stdout, **kwargs) == 0
+    output = stdout.getvalue()
+    assert output == "" or output.endswith("\n")
+    return [json.loads(line) for line in output.splitlines()]
+
+
+def call(name: str, arguments: dict[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
+    message = {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name}}
+    if arguments is not None:
+        message["params"]["arguments"] = arguments
+    (reply,) = run([message], **kwargs)
+    assert reply["id"] == 7
+    result = reply["result"]
+    assert result["content"][0]["type"] == "text"
+    assert isinstance(result["structuredContent"], dict)
+    return result
+
+
+def initialize(version: str) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": version,
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        },
+    }
+
+
+@pytest.fixture(autouse=True)
+def isolated_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the real history database and daemon socket out of reach."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+
+
+@pytest.fixture
+def store(tmp_path: Path) -> TranscriptStore:
+    return TranscriptStore(tmp_path / "history.sqlite3")
+
+
+def save(store: TranscriptStore, mode: str, text: str, **kwargs: Any) -> int:
+    return store.save(mode=mode, text=text, audio_path=None, note_path=None, metadata={}, **kwargs)
+
+
+def live(**fields: Any) -> dict[str, Any]:
+    response = {
+        "ok": True,
+        "active": True,
+        "mode": "meeting",
+        "started_at": "2026-12-06T14:00:00-05:00",
+        "elapsed": 600.0,
+        "segments": [
+            {"start": 5.2, "end": 9.0, "text": "Shall we start with pricing?", "speaker": "you"},
+            {"start": 300.0, "end": 304.5, "text": "We can do  ten percent.", "speaker": "them"},
+            {"start": 590.0, "end": 596.0, "text": "Annual billing only.", "speaker": None},
+        ],
+        "pending_seconds": 4.4,
+    }
+    return {**response, **fields}
+
+
+@pytest.mark.parametrize(
+    ("requested", "expected"),
+    [
+        ("2025-06-18", "2025-06-18"),
+        ("2025-03-26", "2025-03-26"),
+        ("2024-11-05", "2024-11-05"),
+        ("2025-11-25", "2025-11-25"),
+        ("1999-01-01", mcp.LATEST_VERSION),
+    ],
+)
+def test_initialize_negotiates_version(requested: str, expected: str) -> None:
+    (reply,) = run([initialize(requested)])
+    result = reply["result"]
+    assert reply == {"jsonrpc": "2.0", "id": 1, "result": result}
+    assert result["protocolVersion"] == expected
+    assert result["capabilities"] == {"tools": {}}
+    assert result["serverInfo"]["name"] == "talkies"
+    assert result["serverInfo"]["version"] == __version__
+
+
+def test_notifications_get_no_reply_and_ping_answers() -> None:
+    replies = run(
+        [
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 3}},
+            {"jsonrpc": "2.0", "method": "notifications/made_up"},
+            "",
+            {"jsonrpc": "2.0", "id": "p", "method": "ping"},
+        ]
+    )
+    assert replies == [{"jsonrpc": "2.0", "id": "p", "result": {}}]
+
+
+def test_unknown_method_and_bad_json_are_errors() -> None:
+    replies = run(
+        [
+            "{not json",
+            {"jsonrpc": "2.0", "id": 2, "method": "resources/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "server/discover"},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "nope"}},
+            {"jsonrpc": "2.0", "id": 5, "method": "ping"},
+        ]
+    )
+    assert replies[0]["id"] is None
+    assert replies[0]["error"]["code"] == -32700
+    assert replies[1]["error"]["code"] == -32601
+    # A dual-era client probes with server/discover and falls back to initialize on an error.
+    assert replies[2]["error"]["code"] == -32601
+    assert replies[3]["error"]["code"] == -32602
+    assert replies[4]["result"] == {}  # still serving
+
+
+def test_batch_gets_batched_replies() -> None:
+    (reply,) = run(
+        [
+            [
+                {"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+            ]
+        ]
+    )
+    assert [item["id"] for item in reply] == [1, 2]
+
+
+def test_tools_list_schema() -> None:
+    (reply,) = run([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])
+    tools = {tool["name"]: tool for tool in reply["result"]["tools"]}
+    assert set(tools) == {"live_meeting", "list_meetings", "get_transcript", "search_transcripts"}
+    for tool in tools.values():
+        assert tool["description"]
+        assert tool["inputSchema"]["type"] == "object"
+        assert tool["annotations"]["readOnlyHint"] is True
+    assert tools["get_transcript"]["inputSchema"]["required"] == ["id"]
+    assert tools["search_transcripts"]["inputSchema"]["required"] == ["query"]
+    assert tools["search_transcripts"]["inputSchema"]["properties"]["mode"]["enum"] == [
+        "dictation",
+        "note",
+        "meeting",
+    ]
+    assert "minutes" in tools["live_meeting"]["inputSchema"]["properties"]
+
+
+def test_live_meeting_formats_transcript(store: TranscriptStore) -> None:
+    requests: list[dict[str, Any]] = []
+
+    def request(payload: dict[str, Any]) -> dict[str, Any]:
+        requests.append(payload)
+        return live()
+
+    result = call("live_meeting", {}, request=request, store=store)
+    assert requests == [{"command": "live_transcript", "since_seconds": None}]
+    assert result["isError"] is False
+    text = result["content"][0]["text"]
+    assert text.startswith("Meeting in progress, started ")
+    assert "(10 min so far)" in text
+    assert "4 s of audio not transcribed yet." in text
+    assert "[00:05] You: Shall we start with pricing?" in text
+    assert "[05:00] Them: We can do ten percent." in text
+    assert "[09:50] Annual billing only." in text
+    assert result["structuredContent"]["active"] is True
+    assert len(result["structuredContent"]["segments"]) == 3
+
+
+def test_live_meeting_last_minutes(store: TranscriptStore) -> None:
+    result = call("live_meeting", {"minutes": 1}, request=lambda _: live(), store=store)
+    text = result["content"][0]["text"]
+    assert "Annual billing only." in text
+    assert "pricing" not in text
+    assert "Showing the last 1 min." in text
+    assert [s["start"] for s in result["structuredContent"]["segments"]] == [590.0]
+
+    quiet = call("live_meeting", {"minutes": 0.05}, request=lambda _: live(), store=store)
+    assert "Nothing transcribed in the last 0.05 min." in quiet["content"][0]["text"]
+
+
+def test_live_meeting_long_recording_uses_hours() -> None:
+    response = live(elapsed=4000.0, segments=[{"start": 3725, "end": 3730, "text": "Hi"}])
+    result = call("live_meeting", request=lambda _: response, store=None)
+    assert "[1:02:05] Hi" in result["content"][0]["text"]
+    assert "(1 h 06 min so far)" in result["content"][0]["text"]
+
+
+def test_live_meeting_idle_points_to_latest_meeting(store: TranscriptStore) -> None:
+    save(store, "meeting", "older meeting")
+    latest = save(store, "meeting", "latest meeting", duration_seconds=1800)
+    save(store, "dictation", "a dictation after it")
+    idle = {"ok": True, "active": False, "mode": None, "segments": [], "elapsed": 0}
+    result = call("live_meeting", request=lambda _: idle, store=store)
+    assert result["isError"] is False
+    text = result["content"][0]["text"]
+    assert "not recording" in text
+    assert f"#{latest}" in text
+    assert result["structuredContent"]["latest_meeting"]["id"] == latest
+
+
+def test_live_meeting_without_daemon(store: TranscriptStore) -> None:
+    unreachable = {"ok": False, "error": "Could not reach Talkies daemon", "unreachable": True}
+    result = call("live_meeting", request=lambda _: unreachable, store=store)
+    assert result["isError"] is True
+    assert "Talkies isn't running" in result["content"][0]["text"]
+    assert "error" in result["structuredContent"]
+
+    busy = {"ok": False, "error": "did not answer", "timeout": True}
+    assert "busy" in call("live_meeting", request=lambda _: busy)["content"][0]["text"]
+    old = {"ok": False, "error": "Unknown command: live_transcript"}
+    assert "too old" in call("live_meeting", request=lambda _: old)["content"][0]["text"]
+
+
+def test_default_request_never_starts_the_daemon(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_send_request(payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        seen.update(payload=payload, **kwargs)
+        return {"ok": False, "error": "Could not reach Talkies daemon", "unreachable": True}
+
+    monkeypatch.setattr(cli, "send_request", fake_send_request)
+    result = call("live_meeting", request=None)
+    assert result["isError"] is True
+    assert seen["autostart"] is False
+    assert seen["timeout"] <= 30
+
+
+def test_live_meeting_rejects_bad_minutes() -> None:
+    result = call("live_meeting", {"minutes": "five"}, request=lambda _: live())
+    assert result["isError"] is True
+    assert "minutes" in result["content"][0]["text"]
+
+
+def test_list_meetings(store: TranscriptStore) -> None:
+    save(store, "dictation", "not a meeting")
+    meeting = save(
+        store,
+        "meeting",
+        "We agreed on pricing. " + "word " * 200,
+        duration_seconds=2700,
+        created_at=datetime.now().astimezone() - timedelta(days=1),
+    )
+    note = save(store, "note", "Remember to email Dana.", duration_seconds=42)
+    failed = save(store, "meeting", "", status="failed")
+    result = call("list_meetings", {}, store=store)
+    items = result["structuredContent"]["items"]
+    assert [item["id"] for item in items] == [failed, note, meeting]
+    assert items[2]["words"] == 204
+    assert items[2]["preview"].endswith("…") and len(items[2]["preview"]) <= 101
+    text = result["content"][0]["text"]
+    assert f"#{meeting}" in text and "45 min" in text and "204 words" in text
+    assert "Voice note" in text and "42 s" in text
+    assert "transcription failed" in text
+    assert "not a meeting" not in text
+
+    limited = call("list_meetings", {"limit": 1}, store=store)
+    assert [item["id"] for item in limited["structuredContent"]["items"]] == [failed]
+
+
+def test_list_meetings_without_history(tmp_path: Path) -> None:
+    result = call("list_meetings")
+    assert result["isError"] is False
+    assert "No meetings" in result["content"][0]["text"]
+    # Reading must not create a database.
+    assert not (tmp_path / "state").exists()
+
+
+def test_get_transcript(store: TranscriptStore, tmp_path: Path) -> None:
+    note_path = tmp_path / "meeting.md"
+    transcript_id = store.save(
+        mode="meeting",
+        text="Full meeting text about pricing.",
+        audio_path=None,
+        note_path=note_path,
+        metadata={"model": "small.en"},
+        duration_seconds=3725,
+    )
+    result = call("get_transcript", {"id": transcript_id}, store=store)
+    assert result["isError"] is False
+    text = result["content"][0]["text"]
+    assert text.startswith(f"#{transcript_id} · ")
+    assert "Meeting" in text and "1 h 02 min" in text and "5 words" in text
+    assert str(note_path) in text
+    assert text.endswith("\n\nFull meeting text about pricing.")
+    structured = result["structuredContent"]
+    assert structured["text"] == "Full meeting text about pricing."
+    assert structured["metadata"] == {"model": "small.en"}
+
+    missing = call("get_transcript", {"id": transcript_id + 1}, store=store)
+    assert missing["isError"] is True
+    assert "No transcript with id" in missing["content"][0]["text"]
+
+    invalid = call("get_transcript", {}, store=store)
+    assert invalid["isError"] is True
+
+
+def test_search_transcripts(store: TranscriptStore) -> None:
+    save(store, "meeting", "Long intro. " * 20 + "Then the Pricing question came up. " + "x " * 50)
+    dictation = save(store, "dictation", "pricing email draft")
+    save(store, "note", "nothing relevant")
+    result = call("search_transcripts", {"query": "pricing"}, store=store)
+    items = result["structuredContent"]["items"]
+    assert len(items) == 2
+    assert items[0]["id"] == dictation
+    assert "Pricing question" in items[1]["snippet"]
+    assert items[1]["snippet"].startswith("…") and items[1]["snippet"].endswith("…")
+    assert result["content"][0]["text"].startswith("2 matches for 'pricing'")
+
+    only_meetings = call("search_transcripts", {"query": "pricing", "mode": "meeting"}, store=store)
+    assert [item["mode"] for item in only_meetings["structuredContent"]["items"]] == ["meeting"]
+
+    nothing = call("search_transcripts", {"query": "zebra"}, store=store)
+    assert nothing["isError"] is False
+    assert "Nothing" in nothing["content"][0]["text"]
+
+    bad = call("search_transcripts", {"query": "x", "mode": "podcast"}, store=store)
+    assert bad["isError"] is True
+    assert call("search_transcripts", {"query": "  "}, store=store)["isError"] is True
+
+
+def test_cli_has_mcp_command(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = []
+    monkeypatch.setattr(mcp, "serve", lambda: called.append(True) or 0)
+    assert cli.main(["mcp"]) == 0
+    assert called == [True]

@@ -329,6 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
     subparsers.add_parser("doctor", help="check local dependencies")
+    subparsers.add_parser("mcp", help="serve Talkies to an AI assistant over MCP (stdio)")
     subparsers.add_parser("restart", help="restart the background daemon")
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
@@ -511,6 +512,10 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(benchmark_to_json(report), end="")
         return 0 if all(item["status"] == "ok" for item in report["models"]) else 1
+    if args.command == "mcp":
+        from .mcp import serve
+
+        return serve()
     if args.command == "import-wispr":
         return import_wispr(args)
     if args.command == "export-benchmark":
