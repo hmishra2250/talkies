@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -71,6 +72,54 @@ def test_fingerprint_tracks_launcher_and_plist() -> None:
     assert macos_bundle.fingerprint(macos_bundle.info_plist(python="/b"), source) != same
 
 
+def test_icon_comes_from_the_packaged_asset_and_is_fingerprinted(tmp_path) -> None:
+    source = macos_bundle.icon_source()
+    assert source is not None and source.name == "icon-1024.png"
+    plist = macos_bundle.info_plist(python="/a")
+    launcher = macos_bundle.launcher_source("/a")
+    digest = macos_bundle.icon_digest(source)
+    assert macos_bundle.fingerprint(plist, launcher, digest) == macos_bundle.fingerprint(
+        plist, launcher, macos_bundle.icon_digest(source)
+    )
+    other = tmp_path / "icon.png"
+    other.write_bytes(source.read_bytes() + b"changed")
+    assert macos_bundle.fingerprint(plist, launcher, macos_bundle.icon_digest(other)) != (
+        macos_bundle.fingerprint(plist, launcher, digest)
+    )
+    assert macos_bundle.icon_digest(None).startswith("drawn-")
+
+
+@pytest.mark.skipif(not ON_MAC, reason="needs macOS sips and iconutil")
+def test_icns_is_built_from_the_asset(tmp_path) -> None:
+    output = tmp_path / "Talkies.icns"
+    macos_bundle.write_icns(output, macos_bundle.icon_source())
+    assert output.read_bytes()[:4] == b"icns"
+    assert output.stat().st_size > 50_000
+
+
+def test_dashboard_port_can_be_moved_for_isolated_runs() -> None:
+    from talkies.dashboard import DEFAULT_PORT, dashboard_port
+
+    assert DEFAULT_PORT == 8765
+    assert dashboard_port({}) == 8765
+    assert dashboard_port({"TALKIES_DASHBOARD_PORT": "18765"}) == 18765
+    assert dashboard_port({"TALKIES_DASHBOARD_PORT": "0"}) == 0
+    assert dashboard_port({"TALKIES_DASHBOARD_PORT": "nope"}) == 8765
+    assert dashboard_port({"TALKIES_DASHBOARD_PORT": "70000"}) == 8765
+
+
+def test_dashboard_binds_the_overridden_port(monkeypatch) -> None:
+    from talkies.dashboard import start_dashboard
+    from talkies.store import TranscriptStore
+
+    monkeypatch.setenv("TALKIES_DASHBOARD_PORT", "0")  # any free port
+    handle = start_dashboard(TranscriptStore.__new__(TranscriptStore))
+    try:
+        assert handle.server.server_address[1] not in (0, 8765)
+    finally:
+        handle.shutdown()
+
+
 def test_iconset_has_every_size_iconutil_needs() -> None:
     names = dict(macos_bundle.iconset_entries())
     assert names["icon_16x16.png"] == 16
@@ -128,23 +177,110 @@ def test_key_labels_and_hint_follow_the_wispr_defaults() -> None:
     assert macos_app.key_label("Alt_R") == "Right Option"
     assert macos_app.key_label("Super_R") == "Right Command"
     assert macos_app.key_label("keycode:99") == "keycode:99"
-    assert macos_app.hold_hint("Fn") == "Hold fn to dictate · fn+Space for hands-free"
+    assert macos_app.hold_hint("Fn") == "Hold fn to dictate, fn + Space for hands-free"
     assert macos_app.hold_hint("Alt_R").startswith("Hold Right Option to dictate")
 
 
 def test_menu_state_for_each_daemon_state() -> None:
-    idle = macos_app.menu_state({"ok": True, "state": "idle"})
-    assert (idle.icon, idle.title, idle.available, idle.recording) == ("mic", "Idle", True, False)
-    recording = macos_app.menu_state({"ok": True, "state": "recording", "mode": "note"})
-    assert recording.icon == "mic.fill" and recording.recording and recording.mode == "note"
-    assert "voice note" in recording.title
+    granted = {"accessibility": True, "input_monitoring": True}
+    idle = macos_app.menu_state(
+        {"ok": True, "state": "idle", "hold_key": "Fn", "permissions": granted}
+    )
+    assert (idle.kind, idle.title, idle.available, idle.recording) == (
+        "ready",
+        "Ready to Dictate",
+        True,
+        False,
+    )
+    assert idle.tooltip == "Talkies is ready. Hold fn to dictate."
+    assert idle.icon == macos_app.MENU_BAR_SYMBOLS["ready"][0]
+    recording = macos_app.menu_state(
+        {
+            "ok": True,
+            "state": "recording",
+            "mode": "note",
+            "started_at": "2026-12-05T10:00:00+00:00",
+        },
+        now=datetime(2026, 12, 5, 10, 1, 5, tzinfo=UTC),
+    )
+    assert recording.kind == "recording" and recording.recording and recording.mode == "note"
+    assert recording.title == "Recording a Voice Note… 1:05"
+    hands_free = macos_app.menu_state(
+        {"ok": True, "state": "recording", "mode": "dictation", "hands_free": True}
+    )
+    assert hands_free.kind == "hands_free" and hands_free.title == "Listening…"
+    transcribing = macos_app.menu_state({"ok": True, "state": "idle", "busy": True})
+    assert transcribing.kind == "transcribing" and transcribing.busy
     stopping = macos_app.menu_state({"ok": True, "state": "idle"}, pending="stop")
-    assert stopping.icon == "waveform" and stopping.busy
+    assert stopping.kind == "transcribing"
+    loading = macos_app.menu_state({"ok": True, "busy": True, "model_loaded": False})
+    assert loading.kind == "loading"
     slow = macos_app.menu_state({"ok": False, "timeout": True})
     assert slow.busy and slow.available
     starting = macos_app.menu_state({"ok": False, "unreachable": True}, starting=True)
-    assert starting.icon == "mic.slash" and starting.title == "Starting Talkies…"
-    assert not macos_app.menu_state(None).available
+    assert starting.kind == "starting" and starting.title == "Starting Talkies…"
+    stopped = macos_app.menu_state(None)
+    assert stopped.kind == "stopped" and not stopped.available
+    blocked = macos_app.menu_state(
+        {"ok": True, "state": "idle", "permissions": {"accessibility": False}}
+    )
+    assert blocked.kind == "permission" and blocked.needs_permission
+    mic_denied = macos_app.menu_state(
+        {"ok": True, "state": "idle", "permissions": granted}, microphone="denied"
+    )
+    assert mic_denied.kind == "permission"
+    # An unasked microphone is asked on the first recording; it is not a problem yet.
+    mic_new = macos_app.menu_state(
+        {"ok": True, "state": "idle", "permissions": granted}, microphone="undetermined"
+    )
+    assert mic_new.kind == "ready"
+
+
+def test_every_state_has_a_symbol_and_text() -> None:
+    for kind in ("ready", "recording", "hands_free", "transcribing", "loading", "permission"):
+        assert kind in macos_app.MENU_BAR_SYMBOLS and kind in macos_app.MENU_TEXT
+    for kind in ("starting", "stopped"):
+        assert kind in macos_app.MENU_BAR_SYMBOLS and kind in macos_app.MENU_TEXT
+    assert all(len(pair) == 2 and all(pair) for pair in macos_app.MENU_BAR_SYMBOLS.values())
+
+
+def test_elapsed_label() -> None:
+    now = datetime(2026, 12, 5, 10, 0, 7, tzinfo=UTC)
+    assert macos_app.elapsed_label("2026-12-05T10:00:00+00:00", now) == "0:07"
+    assert macos_app.elapsed_label(None, now) == ""
+    assert macos_app.elapsed_label("garbage", now) == ""
+
+
+def test_window_url_marks_the_native_shell() -> None:
+    assert macos_app.window_url("http://127.0.0.1:8765/") == "http://127.0.0.1:8765/?shell=mac"
+    assert (
+        macos_app.window_url("http://127.0.0.1:8765/?a=1", view="shortcuts")
+        == "http://127.0.0.1:8765/?a=1&shell=mac#shortcuts"
+    )
+    assert macos_app.window_url("http://127.0.0.1:9/?shell=mac").count("shell=mac") == 1
+
+
+def test_window_metrics_follow_the_design_spec() -> None:
+    metrics = macos_app.WINDOW_METRICS
+    assert metrics["default_size"] == (960, 680)
+    assert metrics["min_size"] == (760, 520)
+    assert metrics["drag_strip_height"] == 28
+    assert macos_app.USER_AGENT_APP_NAME == "TalkiesMac"
+    assert set(macos_app.WINDOW_BACKGROUND) == {"light", "dark"}
+
+
+def test_window_frame_is_remembered_in_the_state_dir(tmp_path) -> None:
+    path = tmp_path / "state/window-frame"
+    assert macos_app.load_window_frame(path) is None
+    macos_app.save_window_frame("255 182 960 680 0 0 1470 923 ", path)
+    assert macos_app.load_window_frame(path) == "255 182 960 680 0 0 1470 923"
+
+
+def test_double_click_follows_the_system_setting() -> None:
+    assert macos_app.double_click_action(None) == "zoom"
+    assert macos_app.double_click_action("Maximize") == "zoom"
+    assert macos_app.double_click_action("Minimize") == "minimize"
+    assert macos_app.double_click_action("None") == "none"
 
 
 def test_primary_and_mode_requests() -> None:
@@ -294,13 +430,13 @@ def test_core_polls_status_and_only_a_refused_daemon_counts_as_gone(tmp_path) ->
     core = macos_app.AppCore(supervisor, request=request)
     core.poll_once()
     core.poll_once()
-    assert core.state().title == "Working…"
+    assert core.state().busy
     core.poll_once()
     assert supervisor.ticks == [False, True, True]
     assert all(call["autostart"] is False for call in calls)
     assert calls[0]["timeout"] == macos_app.STATUS_TIMEOUT_SECONDS
     assert core.last_good_status["dashboard_url"] == "http://127.0.0.1:8765/"
-    assert core.state().title == "Idle"
+    assert core.state().title == "Ready to Dictate"
 
 
 def test_core_dispatches_slow_requests_off_the_calling_thread() -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import threading
 import webbrowser
 from dataclasses import dataclass
@@ -42,11 +43,27 @@ class DashboardError(Exception):
         super().__init__(message)
 
 
+DEFAULT_PORT = 8765
+
+
+def dashboard_port(env: dict[str, str] | None = None) -> int:
+    """8765, or ``TALKIES_DASHBOARD_PORT`` (e.g. for an isolated test daemon)."""
+
+    value = (os.environ if env is None else env).get("TALKIES_DASHBOARD_PORT", "").strip()
+    if not value:
+        return DEFAULT_PORT
+    try:
+        port = int(value)
+    except ValueError:
+        return DEFAULT_PORT
+    return port if 0 <= port <= 65535 else DEFAULT_PORT
+
+
 def start_dashboard(
     target: Any,
     *,
     host: str = "127.0.0.1",
-    port: int = 8765,
+    port: int | None = None,
     open_browser: bool = False,
     background: bool = True,
 ) -> DashboardHandle:
@@ -60,6 +77,7 @@ def start_dashboard(
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("Talkies dashboard only binds to localhost")
     context = _DashboardContext.from_target(target)
+    port = dashboard_port() if port is None else port
     server = _DashboardServer((host, port), _DashboardRequestHandler, context)
     thread = None
     if background:

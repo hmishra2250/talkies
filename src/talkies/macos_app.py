@@ -25,11 +25,12 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from .config import runtime_dir
+from .config import runtime_dir, state_dir
 
 LOG = logging.getLogger("talkies.app")
 
@@ -81,29 +82,107 @@ def key_label(binding: str | None) -> str:
 def hold_hint(binding: str | None) -> str:
     key = key_label(binding)
     if key == "fn":
-        return "Hold fn to dictate · fn+Space for hands-free"
-    return f"Hold {key} to dictate · double-tap for hands-free"
+        return "Hold fn to dictate, fn + Space for hands-free"
+    return f"Hold {key} to dictate, double-tap for hands-free"
+
+
+def elapsed_label(started_at: str | None, now: datetime | None = None) -> str:
+    """``m:ss`` since an ISO timestamp from the daemon, or "" when unknown."""
+
+    if not started_at:
+        return ""
+    try:
+        start = datetime.fromisoformat(started_at)
+    except ValueError:
+        return ""
+    current = now or datetime.now(start.tzinfo)
+    seconds = max(0, int((current - start).total_seconds()))
+    return f"{seconds // 60}:{seconds % 60:02d}"
+
+
+# The shell's look, kept as data so the design system can swap values without touching logic.
+# Menu bar icons are template SF Symbols: (symbol, fallback for older macOS).
+MENU_BAR_SYMBOLS: dict[str, tuple[str, str]] = {
+    "ready": ("mic", "mic"),
+    "recording": ("mic.fill", "mic.fill"),
+    "hands_free": ("mic.fill", "mic.fill"),
+    "transcribing": ("waveform", "waveform"),
+    "loading": ("arrow.down.circle", "waveform"),
+    "permission": ("exclamationmark.triangle", "mic"),
+    "starting": ("mic.slash", "mic"),
+    "stopped": ("mic.slash", "mic"),
+}
+# (first menu line, menu bar tooltip). {key} is the hold key, e.g. "fn".
+MENU_TEXT: dict[str, tuple[str, str]] = {
+    "ready": ("Ready to Dictate", "Talkies is ready. Hold {key} to dictate."),
+    "recording": ("Listening…", "Listening…"),
+    "hands_free": ("Listening…", "Listening hands-free. Press {key} to finish."),
+    "note": ("Recording a Voice Note…", "Recording a voice note…"),
+    "meeting": ("Recording a Meeting…", "Recording a meeting…"),
+    "transcribing": ("Transcribing…", "Transcribing…"),
+    "loading": ("Loading the Speech Model…", "Loading the speech model…"),
+    "permission": ("Permission Needed", "Talkies needs permission. Open the menu."),
+    "starting": ("Starting Talkies…", "Starting Talkies…"),
+    "stopped": ("Talkies Isn't Running", "Talkies isn't running."),
+}
+WINDOW_METRICS = {
+    "default_size": (960, 680),
+    "min_size": (760, 520),
+    "drag_strip_height": 28,  # transparent title bar strip that moves the window
+}
+# The page's --canvas colour, shown before the page paints (no white flash in dark mode).
+WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
+USER_AGENT_APP_NAME = "TalkiesMac"
 
 
 @dataclass(frozen=True, slots=True)
 class MenuState:
-    icon: str  # SF Symbol name for the menu bar
+    kind: str  # key into MENU_BAR_SYMBOLS / MENU_TEXT
     title: str  # first, disabled line of the menu
+    tooltip: str = ""
     recording: bool = False
     busy: bool = False
     available: bool = False  # the daemon answers requests
     mode: str | None = None
+    needs_permission: bool = False
+
+    @property
+    def icon(self) -> str:
+        return MENU_BAR_SYMBOLS[self.kind][0]
+
+    @property
+    def fallback(self) -> str:
+        return MENU_BAR_SYMBOLS[self.kind][1]
 
 
-_RECORDING_TITLES = {
-    "dictation": "Recording…",
-    "note": "Recording a voice note…",
-    "meeting": "Recording a meeting…",
-}
+def _state(
+    kind: str, text_key: str | None = None, *, key: str = "fn", suffix: str = "", **fields: Any
+) -> MenuState:
+    title, tooltip = MENU_TEXT[text_key or kind]
+    return MenuState(
+        kind,
+        f"{title} {suffix}".strip(),
+        tooltip=tooltip.format(key=key),
+        **fields,
+    )
+
+
+def missing_permissions(status: dict[str, Any], microphone: str = "unknown") -> list[str]:
+    """Permissions the user still has to grant; an unasked microphone is not missing yet."""
+
+    missing = [name for name, ok in (status.get("permissions") or {}).items() if not ok]
+    if microphone == "denied":
+        missing.insert(0, "microphone")
+    return missing
 
 
 def menu_state(
-    status: dict[str, Any] | None, *, pending: str | None = None, starting: bool = False
+    status: dict[str, Any] | None,
+    *,
+    pending: str | None = None,
+    starting: bool = False,
+    microphone: str = "unknown",
+    now: datetime | None = None,
 ) -> MenuState:
     """What the menu bar shows for the latest daemon status.
 
@@ -112,24 +191,61 @@ def menu_state(
     """
 
     status = status or {}
-    if pending in {"stop", "cancel"} or status.get("state") == "transcribing" or status.get("busy"):
-        return MenuState("waveform", "Transcribing…", busy=True, available=True)
-    if status.get("timeout"):
-        # Running but not answering: it is serving a long request (usually a transcription).
-        return MenuState("waveform", "Working…", busy=True, available=True)
+    key = key_label(status.get("hold_key"))
+    busy = (
+        pending in {"stop", "cancel"}
+        or status.get("state") == "transcribing"
+        or bool(status.get("busy"))
+        or bool(status.get("timeout"))  # running but not answering: serving a long request
+    )
+    if busy:
+        loading = bool(status.get("ok")) and status.get("model_loaded") is False
+        kind = "loading" if loading else "transcribing"
+        return _state(kind, key=key, busy=True, available=True)
     if not status.get("ok"):
-        title = "Starting Talkies…" if starting else "Talkies is not running"
-        return MenuState("mic.slash", title)
+        return _state("starting" if starting else "stopped", key=key)
     if status.get("state") == "recording":
         mode = status.get("mode") or "dictation"
-        return MenuState(
-            "mic.fill",
-            _RECORDING_TITLES.get(mode, "Recording…"),
+        kind = "hands_free" if status.get("hands_free") else "recording"
+        text = mode if mode in {"note", "meeting"} else kind
+        return _state(
+            kind,
+            text,
+            key=key,
+            suffix=elapsed_label(status.get("started_at"), now),
             recording=True,
             available=True,
             mode=mode,
         )
-    return MenuState("mic", "Idle", available=True)
+    if missing_permissions(status, microphone):
+        return _state("permission", key=key, available=True, needs_permission=True)
+    return _state("ready", key=key, available=True)
+
+
+def window_url(base: str, *, view: str | None = None) -> str:
+    """The dashboard URL for the Talkies window.
+
+    ``shell=mac`` (also signalled by the "TalkiesMac" user agent) turns on the page's native-shell
+    layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``.
+    """
+
+    parsed = urlparse(base)
+    query = [part for part in parsed.query.split("&") if part]
+    if "shell=mac" not in query:
+        query.append("shell=mac")
+    fragment = view.lstrip("#") if view else parsed.fragment
+    return parsed._replace(query="&".join(query), fragment=fragment).geturl()
+
+
+def double_click_action(preference: str | None) -> str:
+    """What a double-click in the title strip does (System Settings → Desktop & Dock)."""
+
+    value = (preference or "Maximize").strip().lower()
+    if value == "minimize":
+        return "minimize"
+    if value == "none":
+        return "none"
+    return "zoom"
 
 
 def primary_request(state: MenuState) -> dict[str, str]:
@@ -165,6 +281,25 @@ def next_backoff(previous: float, uptime: float) -> float:
     if uptime >= HEALTHY_UPTIME_SECONDS:
         return 1.0
     return min(max(previous * 2, 1.0), MAX_BACKOFF_SECONDS)
+
+
+def window_frame_path() -> Path:
+    return state_dir() / "window-frame"
+
+
+def load_window_frame(path: Path | None = None) -> str | None:
+    try:
+        value = (path or window_frame_path()).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return value or None
+
+
+def save_window_frame(frame: str, path: Path | None = None) -> None:
+    path = path or window_frame_path()
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{frame}\n", encoding="utf-8")
 
 
 def log_dir() -> Path:
@@ -367,6 +502,7 @@ class AppCore:
         self._last_good: dict[str, Any] = {}
         self.pending: str | None = None
         self.last_error: str | None = None
+        self.microphone = "unknown"  # set by the UI, which can ask AVFoundation
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -383,7 +519,12 @@ class AppCore:
             return dict(self._last_good)
 
     def state(self) -> MenuState:
-        return menu_state(self.status, pending=self.pending, starting=self.supervisor.alive)
+        return menu_state(
+            self.status,
+            pending=self.pending,
+            starting=self.supervisor.alive,
+            microphone=self.microphone,
+        )
 
     def poll_once(self) -> dict[str, Any]:
         response = self._request(
@@ -485,8 +626,9 @@ def post_show_window() -> None:
 
     from Foundation import NSDistributedNotificationCenter
 
+    # The runtime directory as the object: only the app serving these settings answers.
     NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
-        SHOW_WINDOW_NOTIFICATION, None, None, True
+        SHOW_WINDOW_NOTIFICATION, str(runtime_dir()), None, True
     )
 
 
@@ -591,6 +733,8 @@ def run_app(show_window: bool = False) -> int:
 def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the AppKit glue
     import objc
     from AppKit import (
+        NSAppearanceNameAqua,
+        NSAppearanceNameDarkAqua,
         NSApplication,
         NSApplicationActivationPolicyAccessory,
         NSApplicationActivationPolicyRegular,
@@ -599,18 +743,24 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSControlStateValueOff,
         NSControlStateValueOn,
         NSEventModifierFlagCommand,
+        NSEventModifierFlagControl,
         NSEventModifierFlagShift,
         NSImage,
         NSMakeRect,
         NSMenu,
         NSMenuItem,
+        NSSquareStatusItemLength,
         NSStatusBar,
-        NSVariableStatusItemLength,
+        NSView,
         NSWindow,
+        NSWindowAbove,
         NSWindowStyleMaskClosable,
+        NSWindowStyleMaskFullSizeContentView,
         NSWindowStyleMaskMiniaturizable,
         NSWindowStyleMaskResizable,
         NSWindowStyleMaskTitled,
+        NSWindowTabbingModeDisallowed,
+        NSWindowTitleHidden,
         NSWorkspace,
     )
     from Foundation import (
@@ -619,41 +769,84 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSDistributedNotificationCenter,
         NSObject,
         NSProcessInfo,
+        NSRunLoop,
+        NSRunLoopCommonModes,
         NSTimer,
         NSURLRequest,
+        NSUserDefaults,
     )
     from PyObjCTools import AppHelper
     from WebKit import WKWebView, WKWebViewConfiguration
 
     try:
         from AppKit import NSImageSymbolConfiguration
-    except ImportError:  # pragma: no cover - macOS < 12
+    except ImportError:  # pragma: no cover - macOS < 11
         NSImageSymbolConfiguration = None  # noqa: N806
 
     wk_allow, wk_cancel = 1, 0  # WKNavigationActionPolicyAllow / Cancel
     suspension_immediately = 4  # NSNotificationSuspensionBehaviorDeliverImmediately
+    sizable, min_y_margin = 18, 8  # NSAutoresizingMaskOptions
     bundle_path = os.environ.get("TALKIES_APP_BUNDLE")
-
-    def symbol(name: str, *, red: bool = False) -> Any:
-        image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(name, "Talkies")
-        if image is None:
-            image = NSImage.imageWithSystemSymbolName_accessibilityDescription_("mic", "Talkies")
-        if red and NSImageSymbolConfiguration is not None:
-            config = NSImageSymbolConfiguration.configurationWithPaletteColors_(
-                [NSColor.systemRedColor()]
-            )
-            tinted = image.imageWithSymbolConfiguration_(config)
-            if tinted is not None:
-                tinted.setTemplate_(False)
-                return tinted
-        image.setTemplate_(True)
-        return image
+    notification_object = str(runtime_dir())
 
     def nsapp() -> Any:
         return NSApplication.sharedApplication()
 
     def open_url(url: str) -> None:
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
+
+    def symbol(name: str, fallback: str = "waveform") -> Any:
+        image = None
+        for candidate in (name, fallback, "mic"):
+            image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+                candidate, "Talkies"
+            )
+            if image is not None:
+                break
+        if NSImageSymbolConfiguration is not None:
+            configured = image.imageWithSymbolConfiguration_(
+                NSImageSymbolConfiguration.configurationWithPointSize_weight_(15.0, 0.0)
+            )
+            image = configured or image
+        image.setTemplate_(True)
+        return image
+
+    def srgb(hex_value: str) -> Any:
+        red, green, blue = (int(hex_value[i : i + 2], 16) / 255 for i in (1, 3, 5))
+        return NSColor.colorWithSRGBRed_green_blue_alpha_(red, green, blue, 1.0)
+
+    canvas_light = srgb(WINDOW_BACKGROUND["light"])
+    canvas_dark = srgb(WINDOW_BACKGROUND["dark"])
+
+    def canvas_provider(appearance: Any) -> Any:
+        best = appearance.bestMatchFromAppearancesWithNames_(
+            [NSAppearanceNameAqua, NSAppearanceNameDarkAqua]
+        )
+        return canvas_dark if best == NSAppearanceNameDarkAqua else canvas_light
+
+    # The page's --canvas, so the window shows the right colour before the page has painted.
+    canvas = NSColor.colorWithName_dynamicProvider_("TalkiesCanvas", canvas_provider)
+
+    class TalkiesDragStrip(NSView):
+        """A transparent strip over the web view's top 28px that moves the window."""
+
+        def mouseDownCanMoveWindow(self):  # noqa: N802
+            return True
+
+        def mouseDown_(self, event):  # noqa: N802
+            window = self.window()
+            if window is None:
+                return
+            if event.clickCount() >= 2:
+                action = double_click_action(
+                    NSUserDefaults.standardUserDefaults().stringForKey_("AppleActionOnDoubleClick")
+                )
+                if action == "zoom":
+                    window.performZoom_(None)
+                elif action == "minimize":
+                    window.performMiniaturize_(None)
+                return
+            window.performWindowDragWithEvent_(event)
 
     # No protocols= declaration: declaring WKNavigationDelegate makes PyObjC take the method
     # signatures from the protocol, which lack the decision handler's block signature, and calling
@@ -671,42 +864,46 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.webview = None
             self.loaded_url = None
             self.needs_load = True
-            self.icon_name = None
+            self.pending_view = None
+            self.icon_key = None
+            self.header_item = None
             self.mic = "unknown"
             return self
 
         def applicationDidFinishLaunching_(self, _note):  # noqa: N802
             self.statusItem = NSStatusBar.systemStatusBar().statusItemWithLength_(
-                NSVariableStatusItemLength
+                NSSquareStatusItemLength
             )
-            self.statusItem.button().setToolTip_("Talkies")
+            button = self.statusItem.button()
+            button.setToolTip_("Talkies")
             self.menu = NSMenu.alloc().init()
             self.menu.setDelegate_(self)
             self.menu.setAutoenablesItems_(False)
             self.statusItem.setMenu_(self.menu)
             self.buildMainMenu()
-            self.mic = microphone_status()
+            self.refreshMicrophone()
             self.refreshIcon()
-            button_window = self.statusItem.button().window()
-            if button_window is not None:
-                LOG.info(
-                    "Menu bar item ready (visible=%s, frame=%s)",
-                    bool(self.statusItem.isVisible()),
-                    tuple(button_window.frame()),
-                )
+            LOG.info("Menu bar item ready (visible=%s)", bool(self.statusItem.isVisible()))
             NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
-                self, "showWindowNotification:", SHOW_WINDOW_NOTIFICATION, None,
+                self,
+                "showWindowNotification:",
+                SHOW_WINDOW_NOTIFICATION,
+                notification_object,
                 suspension_immediately,
             )
             self.core.start_polling()
-            # The timer also gives Python's SIGTERM handler a chance to run.
-            self.timer = NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            # Common modes: the timer keeps running (and the elapsed time keeps counting) while
+            # the menu is open. It also gives Python's SIGTERM handler a chance to run.
+            self.timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
                 POLL_SECONDS, self, "tick:", None, True
             )
+            NSRunLoop.currentRunLoop().addTimer_forMode_(self.timer, NSRunLoopCommonModes)
             if self.show_on_launch:
                 self.showWindow()
 
         def applicationWillTerminate_(self, _note):  # noqa: N802
+            with contextlib.suppress(Exception):
+                self.saveFrame()
             self.core.stop_polling()
             self.core.supervisor.stop()
             LOG.info("Talkies quit")
@@ -718,31 +915,47 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def tick_(self, _timer):
             # An exception escaping a timer callback would abort the whole app.
             try:
-                self.refreshIcon()
+                state = self.refreshIcon()
+                if self.header_item is not None:
+                    self.header_item.setTitle_(state.title)
                 if self.window is not None and self.window.isVisible() and self.needs_load:
                     self.loadDashboard()
             except Exception:
                 LOG.exception("Menu bar refresh failed")
 
         @objc.python_method
+        def refreshMicrophone(self):
+            self.mic = microphone_status()
+            self.core.microphone = self.mic
+
+        @objc.python_method
         def refreshIcon(self):
             state = self.core.state()
-            key = (state.icon, state.recording)
-            if key != self.icon_name:
-                self.icon_name = key
-                self.statusItem.button().setImage_(symbol(state.icon, red=state.recording))
-            self.statusItem.button().setToolTip_(f"Talkies — {state.title}")
+            key = (state.icon, state.fallback)
+            if key != self.icon_key:
+                self.icon_key = key
+                self.statusItem.button().setImage_(symbol(state.icon, state.fallback))
+            tooltip = state.tooltip or state.title
+            if self.core.last_error:
+                tooltip = f"{tooltip}\nLast error: {self.core.last_error}"
+            self.statusItem.button().setToolTip_(tooltip)
+            return state
 
         # ---- status menu --------------------------------------------------------------------
 
+        def menuDidClose_(self, _menu):  # noqa: N802
+            self.header_item = None
+
         def menuNeedsUpdate_(self, menu):  # noqa: N802
-            self.mic = microphone_status()
+            self.refreshMicrophone()
             menu.removeAllItems()
             state = self.core.state()
             status = self.core.last_good_status
 
-            def add(title, action=None, *, key="", enabled=True, checked=None, obj=None):
+            def add(title, action=None, *, key="", mask=None, enabled=True, checked=None, obj=None):
                 item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key)
+                if mask is not None:
+                    item.setKeyEquivalentModifierMask_(mask)
                 if action:
                     item.setTarget_(self)
                 item.setEnabled_(enabled and action is not None)
@@ -753,17 +966,23 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 menu.addItem_(item)
                 return item
 
-            add(state.title)
+            def separator():
+                menu.addItem_(NSMenuItem.separatorItem())
+
+            header = add(state.title)
+            if self.core.last_error:
+                header.setToolTip_(f"Last error: {self.core.last_error}")
+            self.header_item = header
             if state.available and not state.recording and not state.busy:
                 add(hold_hint(status.get("hold_key")))
             if self.core.last_error:
-                add(f"Last error: {self.core.last_error[:80]}")
-            menu.addItem_(NSMenuItem.separatorItem())
+                add(f"Last Error: {self.core.last_error[:80]}")
+            separator()
             usable = state.available and not state.busy
             if state.recording:
                 verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
                 add(verb, "primary:", enabled=usable)
-                add("Cancel Recording", "cancelRecording:", enabled=usable)
+                add("Cancel Recording", "cancelRecording:", key="\x1b", mask=0, enabled=usable)
             else:
                 add("Start Dictation", "primary:", enabled=usable)
             note = state.recording and state.mode == "note"
@@ -778,22 +997,30 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "toggleMeeting:",
                 enabled=usable and (meeting or not state.recording),
             )
-            menu.addItem_(NSMenuItem.separatorItem())
+            separator()
+            shortcut = NSEventModifierFlagControl | NSEventModifierFlagCommand
+            idle = usable and not state.recording
+            add("Paste Last Transcript", "pasteLast:", key="v", mask=shortcut, enabled=idle)
+            add("Copy Last Transcript", "copyLast:", key="c", mask=shortcut, enabled=idle)
+            separator()
             add("Open Talkies…", "openWindow:", key=",")
-            menu.addItem_(NSMenuItem.separatorItem())
-            add("Permissions")
-            granted = dict(status.get("permissions") or {})
-            granted["microphone"] = self.mic == "granted"
-            for name in ("microphone", "accessibility", "input_monitoring"):
-                label = PERMISSION_LABELS[name]
-                known = name == "microphone" or "permissions" in status
-                if not known:
-                    add(f"{label} — checking…")
-                elif granted.get(name):
-                    add(label, "noop:", checked=True, enabled=False)
+            add("Shortcuts…", "openShortcuts:")
+            if "permissions" in status:
+                separator()
+                granted = dict(status.get("permissions") or {})
+                granted["microphone"] = self.mic == "granted"
+                names = ("microphone", "accessibility", "input_monitoring")
+                if all(granted.get(name) for name in names):
+                    add("Permissions: All Allowed", "noop:", checked=True, enabled=False)
                 else:
-                    add(f"{label} — Allow…", "openPermission:", checked=False, obj=name)
-            menu.addItem_(NSMenuItem.separatorItem())
+                    add("Permissions")
+                    for name in names:
+                        label = PERMISSION_LABELS[name]
+                        if granted.get(name):
+                            add(label, "noop:", checked=True, enabled=False)
+                        else:
+                            add(f"{label} — Allow…", "openPermission:", obj=name)
+            separator()
             if bundle_path:
                 from .install import login_agent_enabled
 
@@ -815,8 +1042,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def toggleMeeting_(self, _sender):  # noqa: N802
             self.core.dispatch(mode_request(self.core.state(), "meeting"))
 
+        def pasteLast_(self, _sender):  # noqa: N802
+            self.core.dispatch({"command": "paste_last"})
+
+        def copyLast_(self, _sender):  # noqa: N802
+            self.core.dispatch({"command": "copy_last"})
+
         def openWindow_(self, _sender):  # noqa: N802
             self.showWindow()
+
+        def openShortcuts_(self, _sender):  # noqa: N802
+            self.showWindow("shortcuts")
+
+        def openSettings_(self, _sender):  # noqa: N802
+            self.showWindow("settings")
 
         def showWindowNotification_(self, _note):  # noqa: N802
             self.showWindow()
@@ -837,7 +1076,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             else:
                 write_login_agent(Path(bundle_path))
 
-        # ---- main menu (needed for Cmd-C/V/A and Cmd-W in the window) ------------------------
+        # ---- main menu (needed for ⌘C/V/A/Z and ⌘W in the window) -----------------------------
 
         @objc.python_method
         def buildMainMenu(self):
@@ -854,7 +1093,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     item = sub.addItemWithTitle_action_keyEquivalent_(label, action, key)
                     if rest and rest[0]:
                         item.setKeyEquivalentModifierMask_(rest[0])
-                    if action in {"reload:", "openWindow:"}:
+                    if action in {"reload:", "openWindow:", "openSettings:", "openShortcuts:"}:
                         item.setTarget_(self)
                 holder.setSubmenu_(sub)
                 main.addItem_(holder)
@@ -866,12 +1105,16 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 [
                     ("About Talkies", "orderFrontStandardAboutPanel:", ""),
                     None,
+                    ("Settings…", "openSettings:", ","),
+                    ("Shortcuts…", "openShortcuts:", ""),
+                    None,
                     ("Hide Talkies", "hide:", "h"),
                     ("Show All", "unhideAllApplications:", ""),
                     None,
                     ("Quit Talkies", "terminate:", "q"),
                 ],
             )
+            # No ⌘F item: the page handles ⌘F itself (it focuses the history search).
             submenu(
                 "Edit",
                 [
@@ -895,12 +1138,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         # ---- the Talkies window -------------------------------------------------------------
 
         @objc.python_method
-        def showWindow(self):
+        def showWindow(self, view=None):
             if self.window is None:
                 self.createWindow()
             nsapp().setActivationPolicy_(NSApplicationActivationPolicyRegular)
             nsapp().activateIgnoringOtherApps_(True)
             self.window.makeKeyAndOrderFront_(None)
+            if view and not self.needs_load and self.loaded_url not in (None, "placeholder"):
+                # Same-document navigation: the page routes on the hash.
+                self.webview.evaluateJavaScript_completionHandler_(
+                    f"window.location.hash = {('#' + view)!r};", None
+                )
+                return
+            if view:
+                self.pending_view = view
             if self.needs_load:
                 self.loadDashboard()
 
@@ -911,25 +1162,61 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 | NSWindowStyleMaskClosable
                 | NSWindowStyleMaskMiniaturizable
                 | NSWindowStyleMaskResizable
+                | NSWindowStyleMaskFullSizeContentView
             )
             window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-                NSMakeRect(0, 0, 1120, 780), style, NSBackingStoreBuffered, False
+                NSMakeRect(0, 0, *WINDOW_METRICS["default_size"]),
+                style,
+                NSBackingStoreBuffered,
+                False,
             )
             window.setTitle_("Talkies")
+            window.setTitleVisibility_(NSWindowTitleHidden)
+            window.setTitlebarAppearsTransparent_(True)
+            window.setTabbingMode_(NSWindowTabbingModeDisallowed)
+            window.setContentMinSize_(WINDOW_METRICS["min_size"])
+            window.setBackgroundColor_(canvas)
             window.setReleasedWhenClosed_(False)
-            window.setMinSize_((720, 480))
             window.setDelegate_(self)
-            window.center()
+            # Our own state file, not setFrameAutosaveName_: an unbundled Python process would
+            # keep it in a defaults domain called "python", shared with every other script.
+            saved = load_window_frame()
+            if saved:
+                window.setFrameFromString_(saved)
+            else:
+                window.center()
+
+            container = NSView.alloc().initWithFrame_(window.contentView().bounds())
+            container.setAutoresizingMask_(sizable)
+            window.setContentView_(container)
+            bounds = container.bounds()
+            width, height = bounds.size.width, bounds.size.height
             config = WKWebViewConfiguration.alloc().init()
-            webview = WKWebView.alloc().initWithFrame_configuration_(
-                window.contentView().bounds(), config
-            )
-            webview.setAutoresizingMask_(18)  # width + height sizable
+            # The page switches on its native-shell layout when it sees this in the user agent.
+            config.setApplicationNameForUserAgent_(USER_AGENT_APP_NAME)
+            webview = WKWebView.alloc().initWithFrame_configuration_(bounds, config)
+            webview.setAutoresizingMask_(sizable)
+            # Transparent until the first page has painted: no white flash on a dark Mac.
+            webview.setValue_forKey_(False, "drawsBackground")
+            if webview.respondsToSelector_(b"setUnderPageBackgroundColor:"):
+                webview.setUnderPageBackgroundColor_(canvas)
             webview.setNavigationDelegate_(self)
             webview.setUIDelegate_(self)
-            window.setContentView_(webview)
+            container.addSubview_(webview)
+
+            strip = WINDOW_METRICS["drag_strip_height"]
+            drag = TalkiesDragStrip.alloc().initWithFrame_(
+                NSMakeRect(0, height - strip, width, strip)
+            )
+            drag.setAutoresizingMask_(2 | min_y_margin)  # full width, pinned to the top
+            container.addSubview_positioned_relativeTo_(drag, NSWindowAbove, webview)
             self.window = window
             self.webview = webview
+            LOG.info(
+                "Window created: %s, min %s, full-size content, transparent title bar",
+                tuple(int(v) for v in window.frame().size),
+                tuple(int(v) for v in window.contentMinSize()),
+            )
 
         @objc.python_method
         def loadDashboard(self):
@@ -945,9 +1232,11 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     self.loaded_url = "placeholder"
                 self.needs_load = True
                 return
+            target = window_url(url, view=self.pending_view)
+            self.pending_view = None
             self.needs_load = False
-            self.loaded_url = url
-            self.webview.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(url)))
+            self.loaded_url = target
+            self.webview.loadRequest_(NSURLRequest.requestWithURL_(NSURL.URLWithString_(target)))
 
         def reload_(self, _sender):
             if self.webview is not None:
@@ -956,7 +1245,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 self.loadDashboard()
 
         def windowWillClose_(self, _note):  # noqa: N802
+            self.saveFrame()
             nsapp().setActivationPolicy_(NSApplicationActivationPolicyAccessory)
+
+        @objc.python_method
+        def saveFrame(self):
+            if self.window is not None:
+                save_window_frame(self.window.stringWithSavedFrame())
 
         # WKNavigationDelegate / WKUIDelegate
 
@@ -965,6 +1260,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         ):
             url = action.request().URL()
             target = url.absoluteString() if url is not None else None
+            # Local pages, including same-document #history, #dictionary, #shortcuts, #settings.
             if is_local_url(target):
                 handler(wk_allow)
                 return
@@ -983,11 +1279,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def webView_didFinishNavigation_(self, webview, _navigation):  # noqa: N802
             url = webview.URL()
+            if url is not None and url.scheme() in {"http", "https"}:
+                webview.setValue_forKey_(True, "drawsBackground")
             LOG.info(
                 "Window loaded %s (%s)",
                 url.absoluteString() if url is not None else "page",
                 webview.title(),
             )
+            if url is not None and url.scheme() in {"http", "https"}:
+                # Whether the page took on its native-shell layout ("mac").
+                webview.evaluateJavaScript_completionHandler_(
+                    "(document.documentElement.dataset.shell || 'browser') + "
+                    "(navigator.userAgent.includes('TalkiesMac') ? ', user agent TalkiesMac' : '')",
+                    lambda result, _error: LOG.info("Page shell layout: %s", result),
+                )
 
         def webView_didFailProvisionalNavigation_withError_(  # noqa: N802
             self, _webview, _navigation, _error

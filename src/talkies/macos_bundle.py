@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from importlib import resources as package_resources
 from pathlib import Path
 
 from . import __version__
@@ -219,9 +220,11 @@ def launcher_source(python: str) -> str:
     return _LAUNCHER_TEMPLATE.replace("@PYTHON@", _c_string(python))
 
 
-def fingerprint(plist: dict[str, object], source: str) -> str:
+def fingerprint(plist: dict[str, object], source: str, icon: str = "") -> str:
+    """Identifies a build. ``icon`` is :func:`icon_digest` of the icon it was made from."""
+
     payload = json.dumps(
-        {"schema": _BUILD_SCHEMA, "plist": plist, "launcher": source},
+        {"schema": _BUILD_SCHEMA, "plist": plist, "launcher": source, "icon": icon},
         sort_keys=True,
         default=str,
     )
@@ -289,7 +292,8 @@ def build_app(
     python = python or launcher_python()
     source = launcher_source(python)
     plist = info_plist(python=python, bundle_id=bundle_id, environment=environment)
-    stamp = fingerprint(plist, source)
+    icon = icon_source()
+    stamp = fingerprint(plist, source, icon_digest(icon))
     if (
         not force
         and app.exists()
@@ -307,7 +311,7 @@ def build_app(
         resources.mkdir()
         _compile_launcher(source, contents / "MacOS" / EXECUTABLE_NAME)
         try:
-            write_icns(resources / f"{ICON_NAME}.icns")
+            write_icns(resources / f"{ICON_NAME}.icns", icon)
         except Exception as exc:  # the icon is cosmetic; never fail the build over it
             print(f"talkies: skipped the app icon: {exc}", file=sys.stderr)
             plist.pop("CFBundleIconFile", None)
@@ -354,6 +358,28 @@ def build_app(
 
 
 # --- icon -------------------------------------------------------------------------------------
+
+ICON_ASSET = "assets/icon-1024.png"  # in the talkies package; the designer's 1024px render
+
+
+def icon_source() -> Path | None:
+    """The packaged 1024px app icon, or None (then a simple icon is drawn instead)."""
+
+    try:
+        resource = package_resources.files("talkies").joinpath(ICON_ASSET)
+    except (ModuleNotFoundError, FileNotFoundError):
+        return None
+    path = Path(str(resource))
+    return path if path.is_file() else None
+
+
+def icon_digest(source: Path | None) -> str:
+    """What the bundle's icon was made from, for the build fingerprint."""
+
+    if source is None:
+        return f"drawn-{_BUILD_SCHEMA}"
+    return hashlib.sha256(source.read_bytes()).hexdigest()
+
 
 ICON_SIZES = (16, 32, 128, 256, 512)
 
@@ -416,12 +442,25 @@ def _icon_png(pixels: int) -> bytes:
     return bytes(data)
 
 
-def write_icns(output: Path) -> None:
+def write_icns(output: Path, source: Path | None = None) -> None:
+    """Write output (.icns) from a 1024px PNG, scaled with sips, or from the drawn fallback."""
+
     with tempfile.TemporaryDirectory(prefix="talkies-icon-") as scratch:
         iconset = Path(scratch) / f"{ICON_NAME}.iconset"
         iconset.mkdir()
         rendered: dict[int, bytes] = {}
         for name, pixels in iconset_entries():
+            if source is not None:
+                resized = subprocess.run(
+                    ["/usr/bin/sips", "-z", str(pixels), str(pixels), str(source),
+                     "--out", str(iconset / name)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if resized.returncode != 0:
+                    raise RuntimeError(resized.stderr.strip() or "sips failed")
+                continue
             if pixels not in rendered:
                 rendered[pixels] = _icon_png(pixels)
             (iconset / name).write_bytes(rendered[pixels])
