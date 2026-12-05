@@ -4,6 +4,7 @@
    by the local service from this device's history (/api/insights); nothing is sent anywhere. */
 
 const POLL_MS = 4000;
+const LIVE_POLL_MS = 1500;
 const TYPING_WPM = 40;
 
 const nodes = {
@@ -37,6 +38,7 @@ const IC = {
   pause: '<path d="M4.5 3h2.6v10H4.5zM8.9 3h2.6v10H8.9z" fill="currentColor"/>',
   gear: '<circle cx="8" cy="8" r="2.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 1.2v2.3m0 9v2.3M1.2 8h2.3m9 0h2.3M3.2 3.2l1.6 1.6m6.4 6.4 1.6 1.6m0-9.6-1.6 1.6M4.8 11.2l-1.6 1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
   x: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+  people: '<circle cx="5.5" cy="5" r="2.4" fill="currentColor"/><circle cx="11.2" cy="5.6" r="2" fill="currentColor" opacity=".7"/><path d="M1 13.8a4.5 4.5 0 0 1 9 0z" fill="currentColor"/><path d="M9.6 10a4 4 0 0 1 5.4 3.8h-4.2" fill="currentColor" opacity=".7"/>',
   copy: '<rect x="5" y="5" width="9" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M11 3V2.8A1.8 1.8 0 0 0 9.2 1H3.8A1.8 1.8 0 0 0 2 2.8v5.4A1.8 1.8 0 0 0 3.8 10H4" stroke="currentColor" stroke-width="1.5" fill="none"/>',
 };
 
@@ -67,6 +69,7 @@ const NAV = [
   ["insights", "Insights", "chart"],
   ["dictionary", "Dictionary", "book"],
   ["notes", "Voice notes", "note"],
+  ["meetings", "Meetings", "people"],
   ["shortcuts", "Shortcuts", "kbd"],
   ["settings", "Settings", "gear"],
 ];
@@ -97,6 +100,10 @@ const S = {
   playing: null,
   capture: null,
   serviceSig: "",
+  live: null,
+  meetings: null,
+  askWith: "claude",
+  mtgShape: "",
 };
 
 function go(page) {
@@ -152,6 +159,8 @@ async function load(page, { fresh = false } = {}) {
       if (!S.hist.loaded || fresh) await loadHistory({ reset: true });
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
+    } else if (page === "meetings") {
+      await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
     }
@@ -226,7 +235,7 @@ async function loadRecent() {
 function historyQuery(extra = {}) {
   const query = new URLSearchParams({ limit: "40", ...extra });
   if (S.hist.query) query.set("query", S.hist.query);
-  if (S.hist.filter === "dictation" || S.hist.filter === "note") query.set("mode", S.hist.filter);
+  if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("status", "failed");
   return query;
 }
@@ -249,6 +258,19 @@ async function loadHistory({ reset = false, append = false } = {}) {
     S.sel = S.hist.items[0]?.id ?? null;
     S.editing = false;
   }
+}
+
+async function loadLive() {
+  try {
+    S.live = await getJson("/api/live");
+  } catch {
+    S.live = null;
+  }
+}
+
+async function loadMeetings() {
+  const response = await getJson("/api/history?mode=meeting&limit=30");
+  S.meetings = response.items || [];
 }
 
 async function loadNotes() {
@@ -289,8 +311,9 @@ function renderStatus() {
     detail = service.error || "Talkies isn’t responding";
   } else if (service.state === "recording") {
     state = "recording";
-    title = service.mode === "note" ? "Recording a voice note" : "Listening";
-    detail = "Let go to paste";
+    const long = service.mode === "note" || service.mode === "meeting";
+    title = service.mode === "note" ? "Recording a voice note" : service.mode === "meeting" ? "Recording a meeting" : "Listening";
+    detail = long ? "Stop to save it" : "Let go to paste";
   } else if (service.busy) {
     state = "busy";
     title = "Transcribing";
@@ -357,6 +380,9 @@ function mountPage() {
       }Fixing a transcript in History teaches you which words to add here.</p>`;
   } else if (S.page === "shortcuts") {
     nodes.page.innerHTML = `<div data-region="keys"></div><div data-region="talk-key"></div>`;
+  } else if (S.page === "meetings") {
+    mountMeetings();
+    return;
   } else {
     nodes.page.innerHTML = "";
   }
@@ -372,6 +398,7 @@ function updatePage() {
   else if (page === "history") updateHistory();
   else if (page === "dictionary") updateDictionary();
   else if (page === "shortcuts") updateShortcuts();
+  else if (page === "meetings") updateMeetings();
 }
 
 function region(name) {
@@ -528,6 +555,7 @@ function updateHistory() {
     ["all", "All"],
     ["dictation", "Dictations"],
     ["note", "Voice notes"],
+    ["meeting", "Meetings"],
     ["failed", "Didn’t catch", byStatus.failed],
   ]
     .map(
@@ -665,6 +693,146 @@ function notesPage() {
             .join("")}</div>`
         : '<div class="empty" style="margin-top:16px">No voice notes yet.</div>'
     }`;
+}
+
+/* Meetings: the live transcript, the user's notes, and Ask Claude/ChatGPT */
+
+const ASK = [
+  ["catch_up", "Catch me up"],
+  ["reply", "Suggest a reply"],
+  ["explain", "Explain terms"],
+  ["decisions", "Decisions & actions"],
+  ["follow_up", "Draft follow-up"],
+];
+const RECENT_MEETING_MS = 3 * 3600 * 1000;
+
+function meetingShape() {
+  if (S.live?.active) return "live";
+  const last = S.meetings?.[0];
+  return last && Date.now() - new Date(last.created_at).getTime() < RECENT_MEETING_MS ? "after" : "idle";
+}
+
+function askPanel(title) {
+  const seg = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
+    .map(([key, label]) => `<button type="button" data-action="ask-with" data-with="${key}" aria-pressed="${S.askWith === key}">${label}</button>`)
+    .join("");
+  return `<div class="panel"><h2>${title}<span class="seg" data-region="ask-with">${seg}</span></h2>
+    <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}">${label}</button>`).join("")}</div>
+    <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy">${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "for any assistant"}</span></div>
+    <p class="cap" style="margin:10px 0 0">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
+}
+
+function mountMeetings() {
+  const shape = meetingShape();
+  S.mtgShape = shape;
+  const top = `<div class="pg-top"><div><div class="t1">Meetings</div><div class="cap" data-region="mtg-cap"></div></div><span class="acts" data-region="mtg-acts"></span></div>`;
+  const past = `<div class="grp-l">Past meetings</div><div data-region="mtg-past"></div>`;
+  if (shape === "live") {
+    nodes.page.innerHTML = `${top}
+      <div class="mtg">
+        <div class="panel mtg-tx"><h2><span data-region="mtg-title"></span><span class="cap" data-region="mtg-clock"></span></h2><div class="lines" data-region="mtg-lines"></div></div>
+        <div class="mtg-side">${askPanel("Ask about this meeting")}
+          <div class="panel"><h2>My notes</h2><textarea class="field notes" data-input="mtg-notes" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea></div>
+        </div>
+      </div>${past}`;
+    const box = nodes.page.querySelector('[data-input="mtg-notes"]');
+    if (box) box.value = S.live?.notes || "";
+  } else {
+    nodes.page.innerHTML = `${top}<div data-region="mtg-idle" style="margin-top:14px"></div>${shape === "after" ? askPanel("Ask about the last meeting") : ""}${past}`;
+  }
+  updateMeetings();
+}
+
+function transcriptLines(segments) {
+  const turns = [];
+  for (const seg of segments || []) {
+    const last = turns[turns.length - 1];
+    if (last && last.speaker === seg.speaker && seg.start - last.end <= 20 && last.text.length < 600) {
+      last.text += ` ${seg.text}`;
+      last.end = seg.end;
+    } else {
+      turns.push({ ...seg });
+    }
+  }
+  return turns
+    .map((turn) => {
+      const who = turn.speaker === "you" ? "You" : turn.speaker === "them" ? "Them" : "";
+      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}"><span class="who">${who}<small>${fmtDur(turn.start)}</small></span><p>${esc(turn.text)}</p></div>`;
+    })
+    .join("");
+}
+
+function updateMeetings() {
+  if (meetingShape() !== S.mtgShape) {
+    mountMeetings();
+    return;
+  }
+  const live = S.live || {};
+  const cap = region("mtg-cap");
+  const acts = region("mtg-acts");
+  if (cap) {
+    cap.textContent = live.active
+      ? "Transcribed on this device as it happens."
+      : `Talkies ${live.detected ? "noticed a call" : "watches for Zoom, Teams, Meet and other calls"}, and keeps the transcript on ${where()}.`;
+  }
+  if (acts) {
+    acts.innerHTML = live.active
+      ? `<button type="button" class="btn pri" data-action="mtg-stop">Stop and Save</button>`
+      : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} Call` : "Record Meeting"}</button>`;
+  }
+  if (live.active) {
+    const title = region("mtg-title");
+    if (title) title.innerHTML = `<span class="live-dot"></span>${esc(live.app ? `${live.app} call` : live.mode === "note" ? "Voice note" : "Meeting")}`;
+    const clock = region("mtg-clock");
+    if (clock) {
+      const pending = Number(live.pending_seconds || 0);
+      clock.textContent = `${fmtDur(live.elapsed)}${pending >= 4 ? ` · catching up ${Math.round(pending)} s` : ""}`;
+    }
+    const lines = region("mtg-lines");
+    if (lines) {
+      const atEnd = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
+      lines.innerHTML = live.segments?.length
+        ? transcriptLines(live.segments)
+        : `<div class="empty">Listening… the first lines appear about ten seconds in.</div>`;
+      if (atEnd) lines.scrollTop = lines.scrollHeight;
+    }
+  } else {
+    const idle = region("mtg-idle");
+    if (idle) {
+      idle.innerHTML = live.detected
+        ? `<div class="panel"><h2>${esc(live.detected)} call in progress</h2><p class="cap" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
+        : "";
+    }
+  }
+  const pastRegion = region("mtg-past");
+  if (pastRegion) {
+    const items = S.meetings || [];
+    pastRegion.innerHTML = items.length
+      ? `<div class="rows">${items
+          .map((item) => `<button type="button" class="r" data-action="open-item" data-id="${item.id}">${tile(item)}<span class="tx"><b>${esc(item.app_name ? `${item.app_name} call` : "Meeting")}</b><q style="font-size:15px">${esc(compact(item.text))}</q><small>${esc(dayLabel(item.created_at))}, ${esc(timeLabel(item.created_at))} · ${item.duration_seconds ? fmtDur(item.duration_seconds) : "–"} · ${fmt(item.words)} ${plural(item.words, "word")}</small></span></button>`)
+          .join("")}</div>`
+      : `<div class="empty">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</div>`;
+  }
+}
+
+const saveMeetingNotes = debounce(async (text) => {
+  try {
+    await sendJson("/api/meeting/notes", "POST", { text });
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}, 600);
+
+async function meetingCommand(path, body, done) {
+  try {
+    await sendJson(`/api/meeting/${path}`, "POST", body);
+    if (done) showToast(done);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  await loadLive();
+  if (path === "stop") await loadMeetings();
+  if (S.page === "meetings") updateMeetings();
 }
 
 /* Dictionary */
@@ -841,6 +1009,22 @@ async function onClick(event) {
       updatePage();
       await load("insights");
       break;
+    case "mtg-start":
+      await meetingCommand("start", {});
+      break;
+    case "mtg-stop":
+      await meetingCommand("stop", {}, "Meeting saved");
+      break;
+    case "mtg-ask":
+      await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset });
+      break;
+    case "mtg-copy":
+      await meetingCommand("copy", {}, "Transcript copied");
+      break;
+    case "ask-with":
+      S.askWith = target.dataset.with;
+      nodes.page.querySelectorAll('[data-action="ask-with"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.with === S.askWith)));
+      break;
     case "open-item":
       await openItem(Number(target.dataset.id));
       break;
@@ -913,6 +1097,9 @@ function onInput(event) {
   if (kind === "hist-query") {
     S.hist.query = event.target.value.trim();
     searchHistory();
+  } else if (kind === "mtg-notes") {
+    if (S.live) S.live.notes = event.target.value;
+    saveMeetingNotes(event.target.value);
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -1477,6 +1664,12 @@ function boot() {
   window.setInterval(() => {
     if (!document.hidden) poll();
   }, POLL_MS);
+  // The Meeting page follows the live transcript more closely than the rest of the window.
+  window.setInterval(async () => {
+    if (document.hidden || S.page !== "meetings" || S.offline) return;
+    await loadLive();
+    if (S.page === "meetings") updateMeetings();
+  }, LIVE_POLL_MS);
 }
 
 boot();

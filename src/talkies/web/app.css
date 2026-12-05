@@ -461,3 +461,22 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Meetings: live transcript beside Ask and My notes */
+.mtg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 0 12px; align-items: start; margin-top: 14px; }
+@media (max-width: 860px) { .mtg { grid-template-columns: 1fr; } }
+.mtg-tx h2 > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
+.live-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--aqua); box-shadow: 0 0 0 0 rgba(133, 206, 209, 0.6); animation: live-pulse 1.8s ease-out infinite; }
+@keyframes live-pulse { to { box-shadow: 0 0 0 7px rgba(133, 206, 209, 0); } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+.lines { max-height: min(62vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.ln { display: grid; grid-template-columns: 52px 1fr; gap: 10px; }
+.ln .who { font-size: 12.5px; font-weight: 700; color: var(--wd); padding-top: 3px; display: flex; flex-direction: column; }
+.ln .who small { font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.ln.you .who { color: var(--wa); }
+.ln p { margin: 0; font-family: var(--read); font-size: 16px; line-height: 1.5; }
+.ln.them p { color: var(--wi); }
+.ask { display: flex; flex-wrap: wrap; gap: 6px; }
+.notes { height: 170px; padding: 10px 12px; resize: vertical; line-height: 1.45; font: inherit; }
+.mtg-side .panel h2 { flex-wrap: wrap; align-items: center; }
+.mtg-side .panel h2 .seg button { padding: 3px 10px; font-size: 12.5px; }
