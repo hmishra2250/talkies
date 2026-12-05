@@ -108,7 +108,7 @@ def _login_agent(app_path: Path) -> dict[str, object]:
 
     return {
         "Label": LOGIN_AGENT_LABEL,
-        "ProgramArguments": ["/usr/bin/open", "-g", "-a", str(app_path)],
+        "ProgramArguments": ["/usr/bin/open", "-g", "-a", str(app_path), "--args", "--background"],
         "RunAtLoad": True,
         "LimitLoadToSessionType": "Aqua",
         # Lets System Settings → General → Login Items show "Talkies" instead of "open".

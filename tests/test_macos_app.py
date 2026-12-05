@@ -529,7 +529,7 @@ def test_start_daemon_on_macos_opens_the_app(monkeypatch, tmp_path) -> None:
         lambda command, **kwargs: commands.append(command) or SimpleNamespace(returncode=0),
     )
     cli._start_daemon()
-    assert commands == [["/usr/bin/open", "-g", "-a", str(app)]]
+    assert commands == [["/usr/bin/open", "-g", "-a", str(app), "--args", "--background"]]
 
 
 def test_open_app_with_window_passes_the_flag(monkeypatch, tmp_path) -> None:
@@ -546,3 +546,14 @@ def test_open_app_with_window_passes_the_flag(monkeypatch, tmp_path) -> None:
 def test_environment_is_not_leaked_by_tests() -> None:
     # Guard: the tests above must not have pointed the real CLI at a scratch bundle.
     assert os.environ.get("TALKIES_APP_PATH") is None
+
+
+@pytest.mark.parametrize(("background", "shown"), [(False, 1), (True, 0)])
+def test_second_launch_shows_the_running_apps_window(monkeypatch, background, shown) -> None:
+    # Opening Talkies again from Spotlight or Finder must bring up the running app's window;
+    # Talkies' own background launches (restart, login) must not.
+    posts: list[None] = []
+    monkeypatch.setattr(macos_app, "acquire_single_instance", lambda: None)
+    monkeypatch.setattr(macos_app, "post_show_window", lambda: posts.append(None))
+    assert macos_app.run_app(background=background) == 0
+    assert len(posts) == shown

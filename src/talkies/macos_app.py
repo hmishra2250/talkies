@@ -101,17 +101,28 @@ def elapsed_label(started_at: str | None, now: datetime | None = None) -> str:
 
 
 # The shell's look, kept as data so the design system can swap values without touching logic.
-# Menu bar icons are template SF Symbols: (symbol, fallback for older macOS).
+# Menu bar icons: (glyph, SF Symbol fallback). A "talkies…" glyph is the Talkies mark drawn in
+# code (src/talkies/assets/menubar-template.svg: three waveform bars resolving into a text caret).
+# "talkies" is a template image that macOS tints. "talkies.live" paints the bars Aqua Splash,
+# the colour that means the microphone is live. "talkies.work" and "talkies.off" dim the bars
+# while transcribing or loading, and when stopped. Anything else is an SF Symbol name.
 MENU_BAR_SYMBOLS: dict[str, tuple[str, str]] = {
-    "ready": ("mic", "mic"),
-    "recording": ("mic.fill", "mic.fill"),
-    "hands_free": ("mic.fill", "mic.fill"),
-    "transcribing": ("waveform", "waveform"),
-    "loading": ("arrow.down.circle", "waveform"),
-    "permission": ("exclamationmark.triangle", "mic"),
-    "starting": ("mic.slash", "mic"),
-    "stopped": ("mic.slash", "mic"),
+    "ready": ("talkies", "waveform"),
+    "recording": ("talkies.live", "mic.fill"),
+    "hands_free": ("talkies.live", "mic.fill"),
+    "transcribing": ("talkies.work", "waveform"),
+    "loading": ("talkies.work", "waveform"),
+    "permission": ("exclamationmark.triangle", "waveform"),
+    "starting": ("talkies.off", "waveform"),
+    "stopped": ("talkies.off", "waveform"),
 }
+# The glyph on an 18 pt grid, y down: (x, y, width, height, corner radius).
+MENU_BAR_GLYPH_BARS = ((2, 7, 2, 4, 1), (5.5, 4.5, 2, 9, 1), (9, 6, 2, 6, 1))
+MENU_BAR_GLYPH_CARET = (
+    (13.25, 3, 1.5, 12, 0.75),
+    (12, 2.5, 4, 1.5, 0.75),
+    (12, 14, 4, 1.5, 0.75),
+)
 # (first menu line, menu bar tooltip). {key} is the hold key, e.g. "fn".
 MENU_TEXT: dict[str, tuple[str, str]] = {
     "ready": ("Ready to Dictate", "Talkies is ready. Hold {key} to dictate."),
@@ -630,6 +641,23 @@ def post_show_window() -> None:
     NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
         SHOW_WINDOW_NOTIFICATION, str(runtime_dir()), None, True
     )
+    _activate_running_app()
+
+
+def _activate_running_app(path: Path | None = None) -> None:
+    """Bring the running app forward. The process asking was just launched by the user (from
+    Spotlight, Finder or the Dock), so macOS lets it pass activation on; the running app can't
+    take it by itself."""
+
+    try:
+        pid = int((path or app_lock_path()).read_text().split()[0])
+        from AppKit import NSApplicationActivateAllWindows, NSRunningApplication
+
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        if app is not None:
+            app.activateWithOptions_(NSApplicationActivateAllWindows)
+    except (OSError, ValueError, IndexError, ImportError):
+        LOG.debug("Could not activate the running Talkies", exc_info=True)
 
 
 # --- microphone permission (AVFoundation without a PyObjC wrapper) ------------------------------
@@ -707,11 +735,13 @@ def _configure_logging() -> None:
     )
 
 
-def run_app(show_window: bool = False) -> int:
+def run_app(show_window: bool = False, background: bool = False) -> int:
     lock = acquire_single_instance()
     if lock is None:
-        # Already running (e.g. `talkies app` twice): bring its window up instead.
-        if show_window:
+        # Already running. Opening Talkies again (Spotlight, Finder, the Dock) means "show me
+        # the window", as with any Mac app; only Talkies' own background launches (`talkies
+        # restart`, the login item) pass --background and stay out of the way.
+        if not background:
             post_show_window()
         return 0
     _configure_logging()
@@ -739,6 +769,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSApplicationActivationPolicyAccessory,
         NSApplicationActivationPolicyRegular,
         NSBackingStoreBuffered,
+        NSBezierPath,
         NSColor,
         NSControlStateValueOff,
         NSControlStateValueOn,
@@ -795,7 +826,38 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
     def open_url(url: str) -> None:
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
 
+    def glyph(name: str) -> Any:
+        live = name == "talkies.live"
+        bar_alpha = {"talkies.work": 0.45, "talkies.off": 0.3}.get(name, 1.0)
+        caret_alpha = 0.3 if name == "talkies.off" else 1.0
+
+        def draw(_rect):
+            def fill(rects, colour):
+                colour.setFill()
+                for x, y, w, h, r in rects:
+                    NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+                        NSMakeRect(x, y, w, h), r, r
+                    ).fill()
+
+            ink = NSColor.labelColor() if live else NSColor.blackColor()
+            bars = (
+                srgb("#85CED1")
+                if live
+                else NSColor.blackColor().colorWithAlphaComponent_(bar_alpha)
+            )
+            fill(MENU_BAR_GLYPH_BARS, bars)
+            fill(MENU_BAR_GLYPH_CARET, ink.colorWithAlphaComponent_(caret_alpha))
+            return True
+
+        image = NSImage.imageWithSize_flipped_drawingHandler_((18, 18), True, draw)
+        # Template images follow the menu bar's light/dark tint; the live glyph keeps its aqua.
+        image.setTemplate_(not live)
+        image.setAccessibilityDescription_("Talkies")
+        return image
+
     def symbol(name: str, fallback: str = "waveform") -> Any:
+        if name.startswith("talkies"):
+            return glyph(name)
         image = None
         for candidate in (name, fallback, "mic"):
             image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
@@ -851,6 +913,24 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
     # No protocols= declaration: declaring WKNavigationDelegate makes PyObjC take the method
     # signatures from the protocol, which lack the decision handler's block signature, and calling
     # that block then fails. The informal metadata from pyobjc-framework-WebKit has it.
+    class TalkiesWindowDelegate(NSObject):
+        """The window's delegate, kept apart from the app controller on purpose.
+
+        The window's delegate sits in the responder chain. With the controller there, menu key
+        equivalents (⌘Q, ⌘W, ⌘M, ⌘,) stopped reaching the main menu while the web view had
+        focus, so the window ignored them. A delegate that only forwards the close keeps them.
+        """
+
+        def initWithController_(self, controller):  # noqa: N802
+            self = objc.super(TalkiesWindowDelegate, self).init()
+            if self is None:
+                return None
+            self.controller = controller
+            return self
+
+        def windowWillClose_(self, note):  # noqa: N802
+            self.controller.windowWillClose_(note)
+
     class TalkiesAppController(NSObject):
         # ---- lifecycle ----------------------------------------------------------------------
 
@@ -1144,6 +1224,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             nsapp().setActivationPolicy_(NSApplicationActivationPolicyRegular)
             nsapp().activateIgnoringOtherApps_(True)
             self.window.makeKeyAndOrderFront_(None)
+            # macOS 14+ may refuse the activation when another app is in front (a reopen from
+            # Spotlight arrives as a notification); the window still comes up on top.
+            self.window.orderFrontRegardless()
             if view and not self.needs_load and self.loaded_url not in (None, "placeholder"):
                 # Same-document navigation: the page routes on the hash.
                 self.webview.evaluateJavaScript_completionHandler_(
@@ -1177,7 +1260,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             window.setContentMinSize_(WINDOW_METRICS["min_size"])
             window.setBackgroundColor_(canvas)
             window.setReleasedWhenClosed_(False)
-            window.setDelegate_(self)
+            self.window_delegate = TalkiesWindowDelegate.alloc().initWithController_(self)
+            window.setDelegate_(self.window_delegate)
             # Our own state file, not setFrameAutosaveName_: an unbundled Python process would
             # keep it in a defaults domain called "python", shared with every other script.
             saved = load_window_frame()

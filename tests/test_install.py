@@ -27,6 +27,8 @@ def test_login_agent_opens_the_app_through_launch_services() -> None:
         "-g",
         "-a",
         "/Users/me/Applications/Talkies.app",
+        "--args",
+        "--background",
     ]
     assert agent["RunAtLoad"] is True
     assert "KeepAlive" not in agent  # the app supervises its own daemon
@@ -40,7 +42,8 @@ def test_login_agent_toggle_writes_and_removes_the_plist(tmp_path) -> None:
     install.write_login_agent(tmp_path / "Talkies.app", plist_path)
     assert install.login_agent_enabled(plist_path)
     with plist_path.open("rb") as handle:
-        assert plistlib.load(handle)["ProgramArguments"][-1] == str(tmp_path / "Talkies.app")
+        arguments = plistlib.load(handle)["ProgramArguments"]
+        assert arguments[-3:] == [str(tmp_path / "Talkies.app"), "--args", "--background"]
     install.remove_login_agent(plist_path)
     assert not install.login_agent_enabled(plist_path)
 

@@ -38,6 +38,7 @@ def _open_app(bundle: Path, *, show_window: bool = False) -> int:
     command = ["/usr/bin/open", "-a", str(bundle)]
     if not show_window:
         command.insert(1, "-g")  # do not bring anything to the front
+        command += ["--args", "--background"]
     else:
         command += ["--args", "--show-window"]
     return subprocess.run(command, check=False).returncode
@@ -332,6 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
     app.add_argument("--show-window", action="store_true", help="open the Talkies window")
+    app.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     build_app = subparsers.add_parser(
         "build-app", help="build Talkies.app without installing it (macOS)"
     )
@@ -425,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         from .macos_app import run_app
 
-        return run_app(show_window=args.show_window)
+        return run_app(show_window=args.show_window, background=args.background)
     if args.command == "build-app":
         if not IS_MACOS:
             print("talkies: Talkies.app can only be built on macOS", file=sys.stderr)
