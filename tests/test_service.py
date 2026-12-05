@@ -704,3 +704,61 @@ def test_live_transcript_answers_while_idle(tmp_path: Path, monkeypatch) -> None
         "segments": [],
         "pending_seconds": 0.0,
     }
+
+
+def _live_meeting(tmp_path: Path, monkeypatch) -> TalkiesService:
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = StereoMeetingRecorder()
+    instance.transcriber = LiveTranscriber()
+    monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
+    instance.handle({"command": "start", "mode": "meeting"})
+    live = instance.active.live
+    live.cancel()
+    live.chunk_seconds = 4
+    live.step()
+    return instance
+
+
+def test_meeting_context_and_paste_while_recording(tmp_path: Path, monkeypatch) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    context = instance.handle({"command": "meeting_context"})
+    assert context["ok"] and context["live"] and context["segments"] == 1
+    assert "[00:00] You: hello" in context["text"]
+    pasted = instance.handle({"command": "paste_context", "preset": "catch_up"})
+    assert pasted["delivery"] == "paste"
+    assert "Catch me up" in instance.injector.value
+    assert states[-1]["message"] == "Meeting pasted"
+
+
+def test_context_after_the_meeting_comes_from_history(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    instance.handle({"command": "stop"})
+    context = instance.handle({"command": "meeting_context", "minutes": 10})
+    assert context["ok"] and not context["live"]
+    assert "a meeting I just had" in context["text"]
+    assert "You: hello" in context["text"] and "Them: hello" in context["text"]
+
+
+def test_no_meeting_means_no_context(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    response = instance.handle({"command": "paste_context"})
+    assert response["ok"] is False and "No meeting" in response["error"]
+
+
+def test_ask_opens_the_assistant_with_the_context(tmp_path: Path, monkeypatch) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    monkeypatch.setattr(
+        "talkies.daemon.assistant_target", lambda name, text: (f"{name}://open", False)
+    )
+    instance = _live_meeting(tmp_path, monkeypatch)
+    response = instance.handle({"command": "ask", "assistant": "chatgpt"})
+    assert response["ok"] and response["preset"] == "catch_up"
+    assert opened == ["chatgpt://open"]
+    assert "Catch me up" in instance.injector.value  # on the clipboard to paste
+    assert states[-1]["message"] == "Copied for ChatGPT"

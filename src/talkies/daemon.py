@@ -9,13 +9,21 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from .audio import AudioRecorder
+from .companion import (
+    ASSISTANTS,
+    DEFAULT_PRESET,
+    MeetingContext,
+    assistant_target,
+    build_context,
+    open_target,
+)
 from .config import (
     Config,
     data_dir,
@@ -37,6 +45,20 @@ from .transcriber import Transcriber
 
 LOG = logging.getLogger(__name__)
 VALID_MODES = {"dictation", "note", "meeting"}
+# "Ask about this meeting" right after it ends still finds it, for this long.
+RECENT_MEETING = timedelta(hours=3)
+
+
+def _context_options(
+    request: dict[str, Any], *, default_preset: str = DEFAULT_PRESET
+) -> dict[str, Any]:
+    minutes = request.get("minutes")
+    return {
+        "minutes": float(minutes) if minutes not in (None, "") else None,
+        "preset": str(request.get("preset") or default_preset),
+    }
+
+
 TOGGLE_DEBOUNCE_SECONDS = 0.75
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
@@ -560,6 +582,88 @@ class TalkiesService:
             "delivery": "paste" if paste else "clipboard",
         }
 
+    def _meeting_context(
+        self, *, minutes: float | None = None, preset: str = DEFAULT_PRESET
+    ) -> MeetingContext:
+        """Context from the meeting or note being recorded, else one that ended recently."""
+
+        active = self.active
+        if active is not None and active.live is not None:
+            return build_context(
+                active.live.segments(),
+                started_at=active.started_at,
+                mode=active.mode,
+                live=True,
+                minutes=minutes,
+                preset=preset,
+            )
+        horizon = datetime.now().astimezone() - RECENT_MEETING
+        for row in self.store.search(limit=50):
+            if row["mode"] not in {"meeting", "note"} or not str(row["text"] or "").strip():
+                continue
+            started_at = datetime.fromisoformat(str(row["created_at"])).astimezone()
+            if started_at < horizon:
+                break
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            return build_context(
+                metadata.get("segments") or [],
+                started_at=started_at,
+                mode=str(row["mode"]),
+                live=False,
+                minutes=minutes,
+                preset=preset,
+                plain_text=str(row["text"]),
+            )
+        raise ValueError("No meeting to share yet: record a meeting or a voice note first")
+
+    def meeting_context(
+        self, *, minutes: float | None = None, preset: str = DEFAULT_PRESET
+    ) -> dict[str, Any]:
+        context = self._meeting_context(minutes=minutes, preset=preset)
+        return {"ok": True, **asdict(context), "chars": len(context.text)}
+
+    def paste_meeting_context(
+        self, *, minutes: float | None = None, preset: str = DEFAULT_PRESET, paste: bool = True
+    ) -> dict[str, Any]:
+        """Paste the meeting so far into the focused app (an assistant's chat box, say)."""
+
+        context = self._meeting_context(minutes=minutes, preset=preset)
+        self.injector.inject(context.text, paste=paste)
+        detail = f"{context.segments} lines" if context.segments else "Nothing transcribed yet"
+        publish(
+            {
+                "kind": "done",
+                "message": "Meeting pasted" if paste else "Meeting copied",
+                "detail": detail,
+            }
+        )
+        return {"ok": True, "delivery": "paste" if paste else "clipboard", **asdict(context)}
+
+    def ask_assistant(
+        self, assistant: str, *, minutes: float | None = None, preset: str = "catch_up"
+    ) -> dict[str, Any]:
+        """Open Claude or ChatGPT with the meeting context: prefilled, or on the clipboard."""
+
+        context = self._meeting_context(minutes=minutes, preset=preset)
+        target, prefilled = assistant_target(assistant, context.text)
+        # Always on the clipboard too, in case the prefill is cut short or the app was closed.
+        self.injector.inject(context.text, paste=False)
+        open_target(target)
+        name = ASSISTANTS[assistant]["name"]
+        publish(
+            {
+                "kind": "info",
+                "message": f"Opened in {name}" if prefilled else f"Copied for {name}",
+                "detail": "Press Return to send"
+                if prefilled
+                else "Press ⌘V, then Return"
+                if IS_MACOS
+                else "Press Ctrl+V, then Enter",
+                "auto_hide_ms": 5000,
+            }
+        )
+        return {"ok": True, "assistant": assistant, "prefilled": prefilled, **asdict(context)}
+
     def copy_transcript(self, transcript_id: int) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item or not str(item["text"]):
@@ -661,6 +765,8 @@ class TalkiesService:
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")
             return self.live_transcript(float(since) if since is not None else None)
+        if command == "meeting_context":
+            return self.meeting_context(**_context_options(request))
         if command == "toggle":
             try:
                 request_time = float(request.get("request_time", time.monotonic()))
@@ -693,6 +799,15 @@ class TalkiesService:
             if command == "undo":
                 return self.undo_cancel(
                     int(request["transcript_id"]) if request.get("transcript_id") else None
+                )
+            if command in {"paste_context", "copy_context"}:
+                return self.paste_meeting_context(
+                    **_context_options(request), paste=command == "paste_context"
+                )
+            if command == "ask":
+                return self.ask_assistant(
+                    str(request.get("assistant", "claude")),
+                    **_context_options(request, default_preset="catch_up"),
                 )
             if command == "paste_last":
                 return self.paste_last()

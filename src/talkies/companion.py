@@ -1,0 +1,165 @@
+"""Meeting context for the user's AI assistant: the "Ask about this meeting" companion.
+
+Builds a prompt from the live (or just-finished) meeting transcript: a one-line preamble, the
+labelled lines, and optionally a preset question. The user then pastes it into ChatGPT or
+Claude, or Talkies opens the assistant with it prefilled. Talkies never sends it anywhere by
+itself: the text goes to the clipboard or the focused app, and a prefilled prompt is not sent
+until the user presses Return.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from .live import Segment, format_segments
+from .platform import IS_MACOS
+
+# A preset is the question added after the transcript. "context" adds none, for when the user
+# wants to type their own question after pasting.
+PRESETS: dict[str, tuple[str, str]] = {
+    "context": ("Paste Context", ""),
+    "catch_up": (
+        "Catch Me Up",
+        "Catch me up: summarise what was just discussed in a few short bullets, and point out "
+        "anything I was asked or need to respond to.",
+    ),
+    "reply": (
+        "Suggest a Reply",
+        "Suggest what I could say next: two or three short options I could say out loud.",
+    ),
+    "explain": (
+        "Explain Terms",
+        "Explain any terms, names, acronyms or numbers from this part of the conversation that "
+        "I might not know, briefly.",
+    ),
+    "decisions": (
+        "Decisions & Actions",
+        "List the decisions made and the action items so far, with owners and dates if they "
+        "were mentioned.",
+    ),
+    "follow_up": (
+        "Draft Follow-up",
+        "Draft a short follow-up message to the other participants summarising this meeting, "
+        "the decisions and next steps.",
+    ),
+}
+DEFAULT_PRESET = "context"
+# Claude Desktop truncates a prefilled prompt at about 14,000 characters; ChatGPT has no
+# documented prefill at all. Keep the newest part of long meetings under this.
+MAX_CONTEXT_CHARS = 12_000
+CLAUDE_PREFILL_LIMIT = 14_000
+
+ASSISTANTS: dict[str, dict[str, Any]] = {
+    "claude": {
+        "name": "Claude",
+        "mac_apps": ["/Applications/Claude.app"],
+        # Documented by Anthropic: fills the prompt in Claude Desktop without sending it.
+        "prefill": "claude://claude.ai/new?q={q}",
+        "web": "https://claude.ai/new",
+    },
+    "chatgpt": {
+        "name": "ChatGPT",
+        "mac_apps": ["/Applications/ChatGPT.app"],
+        "prefill": None,  # no documented prefill: copy and open, the user presses ⌘V
+        "web": "https://chatgpt.com/",
+    },
+}
+
+
+@dataclass(frozen=True, slots=True)
+class MeetingContext:
+    text: str
+    preset: str
+    minutes: float | None
+    live: bool  # from a meeting being recorded now, not a saved one
+    truncated: bool
+    segments: int
+
+
+def _segments(raw: list[Segment] | list[dict[str, Any]]) -> list[Segment]:
+    return [item if isinstance(item, Segment) else Segment(**item) for item in raw]
+
+
+def build_context(
+    segments: list[Segment] | list[dict[str, Any]],
+    *,
+    started_at: datetime | None,
+    mode: str = "meeting",
+    live: bool = True,
+    minutes: float | None = None,
+    preset: str = DEFAULT_PRESET,
+    plain_text: str = "",
+    max_chars: int = MAX_CONTEXT_CHARS,
+) -> MeetingContext:
+    """The text to hand to an assistant. plain_text is used when there are no segments."""
+
+    if preset not in PRESETS:
+        raise ValueError(f"Unknown preset: {preset}")
+    items = _segments(segments)
+    if minutes is not None and items:
+        horizon = max(item.end for item in items) - minutes * 60
+        items = [item for item in items if item.end >= horizon]
+    body = format_segments(items) if items else plain_text.strip()
+    truncated = False
+    if len(body) > max_chars:
+        cut = body[-max_chars:]
+        if "\n" in cut:
+            cut = cut[cut.find("\n") + 1 :]  # start at a whole line
+        body = "[…earlier part omitted]\n" + cut
+        truncated = True
+
+    kind = "meeting" if mode == "meeting" else "voice note"
+    when = f", started {started_at.astimezone():%H:%M}" if started_at else ""
+    tense = "I'm in" if live else "I just had"
+    span = f"; the last {minutes:g} minutes" if minutes is not None else ""
+    lines = [f"Here is the transcript of a {kind} {tense}{when}{span}."]
+    if any(item.speaker for item in items):
+        lines[0] += ' "You" is me; "Them" is the other side.'
+    lines += ["", "<transcript>", body or "(nothing transcribed yet)", "</transcript>"]
+    question = PRESETS[preset][1]
+    if question:
+        lines += ["", question]
+    return MeetingContext(
+        text="\n".join(lines) + "\n",
+        preset=preset,
+        minutes=minutes,
+        live=live,
+        truncated=truncated,
+        segments=len(items),
+    )
+
+
+def assistant_target(assistant: str, text: str, *, macos: bool = IS_MACOS) -> tuple[str, bool]:
+    """(what to open, whether it carries the prompt prefilled) for an assistant."""
+
+    spec = ASSISTANTS.get(assistant)
+    if spec is None:
+        raise ValueError(f"Unknown assistant: {assistant}")
+    app = next((path for path in spec["mac_apps"] if Path(path).exists()), None) if macos else None
+    prefill = spec["prefill"]
+    if app and prefill and len(text) <= CLAUDE_PREFILL_LIMIT:
+        return prefill.format(q=quote(text, safe="")), True
+    if app:
+        return app, False
+    return spec["web"], False
+
+
+def open_target(target: str, *, macos: bool = IS_MACOS) -> None:
+    """Open an app bundle, URL or custom-scheme link without waiting for it."""
+
+    if macos:
+        command = ["/usr/bin/open", target]
+    else:
+        opener = shutil.which("xdg-open") or shutil.which("gio")
+        if opener is None:
+            raise RuntimeError("Neither xdg-open nor gio is available to open a browser")
+        command = [opener, target] if opener.endswith("xdg-open") else [opener, "open", target]
+    subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )

@@ -133,3 +133,17 @@ def test_a_failing_transcriber_stops_live_transcription_quietly(tmp_path) -> Non
     live._thread.join(timeout=5)
     assert not live.healthy and "fell over" in live.error
     assert live.finish() == []  # the daemon then transcribes the whole file instead
+
+
+def test_a_long_pause_or_a_long_line_starts_a_new_line() -> None:
+    text = format_segments(
+        [
+            Segment(0, 2, "First thought.", "you"),
+            Segment(40, 42, "After a long pause.", "you"),
+            *[Segment(50 + i, 51 + i, "word " * 40, "you") for i in range(4)],
+        ]
+    )
+    lines = text.splitlines()
+    assert lines[0] == "[00:00] You: First thought."
+    assert lines[1].startswith("[00:40] You: After a long pause.")
+    assert len(lines) >= 3  # a monologue still gets a timestamp now and then

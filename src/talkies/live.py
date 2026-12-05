@@ -59,19 +59,33 @@ def _clock(seconds: float) -> str:
 
 
 SPEAKER_NAMES = {"you": "You", "them": "Them"}
+MERGE_GAP_SECONDS = 20.0  # a longer pause starts a new line, even for the same speaker
+MERGE_LINE_CHARS = 600
 
 
 def format_segments(segments: list[Segment] | list[dict[str, Any]]) -> str:
-    """Transcript lines: "[mm:ss] You: text", merging consecutive lines by the same speaker."""
+    """Transcript lines: "[mm:ss] You: text".
+
+    Consecutive segments by the same speaker share a line while the pauses between them are
+    short and the line stays readable; a long monologue still gets a timestamp now and then.
+    """
 
     lines: list[str] = []
     last_speaker: object = object()
+    last_end = 0.0
     for raw in segments:
         segment = raw if isinstance(raw, Segment) else Segment(**raw)
-        name = SPEAKER_NAMES.get(segment.speaker or "", "")
-        if lines and segment.speaker == last_speaker:
+        same_turn = (
+            lines
+            and segment.speaker == last_speaker
+            and segment.start - last_end <= MERGE_GAP_SECONDS
+            and len(lines[-1]) < MERGE_LINE_CHARS
+        )
+        last_end = segment.end
+        if same_turn:
             lines[-1] += " " + segment.text
             continue
+        name = SPEAKER_NAMES.get(segment.speaker or "", "")
         label = f"{name}: " if name else ""
         lines.append(f"[{_clock(segment.start)}] {label}{segment.text}")
         last_speaker = segment.speaker

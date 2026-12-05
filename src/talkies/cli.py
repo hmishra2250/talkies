@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .companion import ASSISTANTS, PRESETS
 from .config import ensure_user_dirs, load_config, runtime_dir
 from .daemon import Daemon, socket_path
 from .install import LAUNCH_AGENT_LABEL, install, launch_agent_path, launchd_domain
@@ -277,6 +278,22 @@ def build_parser() -> argparse.ArgumentParser:
     start = subparsers.add_parser("start", help="begin recording")
     start.add_argument("--mode", choices=["dictation", "note", "meeting"], default="dictation")
     subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
+    context = subparsers.add_parser(
+        "context",
+        help="the meeting so far, for an AI assistant: paste, copy or print it",
+    )
+    ask = subparsers.add_parser(
+        "ask", help="open Claude or ChatGPT with the meeting so far and a question"
+    )
+    ask.add_argument("assistant", choices=sorted(ASSISTANTS), nargs="?", default="claude")
+    for meeting_parser in (context, ask):
+        meeting_parser.add_argument(
+            "--minutes", type=float, help="only the last N minutes (default: all of it)"
+        )
+        meeting_parser.add_argument("--preset", choices=sorted(PRESETS), help="question to add")
+    delivery = context.add_mutually_exclusive_group()
+    delivery.add_argument("--copy", action="store_true", help="copy instead of pasting")
+    delivery.add_argument("--print", action="store_true", help="print instead of pasting")
     subparsers.add_parser("cancel", help="save the active recording without pasting")
     undo = subparsers.add_parser("undo", help="paste the last cancelled dictation")
     undo.add_argument("transcript_id", nargs="?", type=int)
@@ -538,9 +555,40 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": "start", "mode": args.mode}
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
+    elif args.command == "context":
+        options = {"minutes": args.minutes, "preset": args.preset}
+        if args.print:
+            response = send_request({"command": "meeting_context", **options})
+            if response.get("ok"):
+                print(response["text"], end="")
+                return 0
+            return print_response(response, quiet=False)
+        command = "copy_context" if args.copy else "paste_context"
+        request = {"command": command, **options}
+    elif args.command == "ask":
+        request = {
+            "command": "ask",
+            "assistant": args.assistant,
+            "minutes": args.minutes,
+            "preset": args.preset,
+        }
     else:
         request = {"command": args.command}
-    return print_response(send_request(request), quiet=False)
+    response = send_request(request)
+    if args.command in {"context", "ask"} and response.get("ok"):
+        print(_context_summary(response))
+        return 0
+    return print_response(response, quiet=False)
+
+
+def _context_summary(response: dict[str, Any]) -> str:
+    lines = response.get("segments", 0)
+    what = f"{lines} transcript line{'s' if lines != 1 else ''}"
+    if response.get("assistant"):
+        name = ASSISTANTS[str(response["assistant"])]["name"]
+        how = "prefilled, press Return to send" if response.get("prefilled") else "on the clipboard"
+        return f"Opened {name} with {what} ({how})"
+    return f"{'Pasted' if response.get('delivery') == 'paste' else 'Copied'} {what}"
 
 
 if __name__ == "__main__":
