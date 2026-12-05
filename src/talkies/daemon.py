@@ -115,6 +115,7 @@ class ActiveRecording:
     app_name: str | None = None
     hands_free: bool = False
     live: LiveTranscript | None = None  # transcribes meetings and notes while they record
+    notes: str = ""  # what the user typed on the Meeting page while it recorded
 
 
 @dataclass(slots=True)
@@ -289,10 +290,12 @@ class TalkiesService:
 
         active = self.active
         live = active.live if active else None
+        detected = self.meeting_watcher.current.app if self.meeting_watcher.current else None
         if active is None or live is None:
             return {
                 "ok": True,
                 "active": False,
+                "detected": detected,
                 "mode": active.mode if active else None,
                 "started_at": None,
                 "elapsed": 0.0,
@@ -310,6 +313,9 @@ class TalkiesService:
             "text": format_segments(segments),
             "pending_seconds": round(live.pending_seconds(), 1),
             "error": live.error,
+            "notes": active.notes,
+            "app": active.app_name,
+            "detected": detected,
         }
 
     def _check_system_audio_permission(self) -> None:
@@ -457,7 +463,9 @@ class TalkiesService:
                 "meeting": self.config.behavior.keep_meeting_audio,
             }[active.mode]
         )
-        if not text and (active.mode == "dictation" or not keep_audio):
+        if active.notes.strip():
+            metadata = {**metadata, "notes": active.notes.strip()}
+        if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
             path.unlink(missing_ok=True)
@@ -479,7 +487,9 @@ class TalkiesService:
         note_path = None
         if active.mode in {"note", "meeting"} and text:
             labelled = format_segments(metadata.get("segments") or []) if text == raw_text else ""
-            note_path = write_note(active.mode, labelled or text, saved_audio, active.started_at)
+            note_path = write_note(
+                active.mode, labelled or text, saved_audio, active.started_at, notes=active.notes
+            )
         transcript_id = self.store.save(
             mode=active.mode,
             text=text,
@@ -600,7 +610,9 @@ class TalkiesService:
         note_path = None
         if mode in {"note", "meeting"} and text:
             started_at = datetime.fromisoformat(str(item["created_at"]))
-            note_path = write_note(mode, text, path, started_at)
+            note_path = write_note(
+                mode, text, path, started_at, notes=str(metadata.get("notes") or "")
+            )
         updated = self.store.update_transcription(
             transcript_id,
             text=text,
@@ -663,6 +675,7 @@ class TalkiesService:
                 live=True,
                 minutes=minutes,
                 preset=preset,
+                notes=active.notes,
             )
         horizon = datetime.now().astimezone() - RECENT_MEETING
         for row in self.store.search(limit=50):
@@ -680,6 +693,7 @@ class TalkiesService:
                 minutes=minutes,
                 preset=preset,
                 plain_text=str(row["text"]),
+                notes=str(metadata.get("notes") or ""),
             )
         raise ValueError("No meeting to share yet: record a meeting or a voice note first")
 
@@ -836,6 +850,11 @@ class TalkiesService:
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")
             return self.live_transcript(float(since) if since is not None else None)
+        if command == "meeting_notes":
+            if self.active is None or self.active.mode == "dictation":
+                return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
+            self.active.notes = str(request.get("text") or "")[:20000]
+            return {"ok": True, "chars": len(self.active.notes)}
         if command == "meeting_context":
             return self.meeting_context(**_context_options(request))
         if command == "toggle":

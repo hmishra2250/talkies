@@ -17,6 +17,14 @@ WEB_ROOT = resources.files("talkies") / "web"
 MAX_BODY_BYTES = 64_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
+# The Meeting page's actions: POST path -> daemon command.
+MEETING_COMMANDS = {
+    "/api/meeting/start": "record_meeting",
+    "/api/meeting/stop": "stop",
+    "/api/meeting/notes": "meeting_notes",
+    "/api/meeting/copy": "copy_context",
+    "/api/meeting/ask": "ask",
+}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 
@@ -245,6 +253,18 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         return self.hotkey()
 
+    def command(self, request: dict[str, object]) -> dict[str, object]:
+        """Run a daemon request for the Meeting page; its error becomes a 400."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This requires the Talkies service")
+        response = self.target.handle(request)
+        if not isinstance(response, dict):
+            raise DashboardError(HTTPStatus.INTERNAL_SERVER_ERROR, "Invalid response")
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error") or "Failed"))
+        return response
+
     def repaste(self, transcript_id: int) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Paste requires the Talkies service")
@@ -374,6 +394,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 settings = self.server.context.update_replacement(phrase, replacement)
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path in MEETING_COMMANDS:
+                payload = self._read_json()
+                request = {"command": MEETING_COMMANDS[parsed.path]}
+                for key in ("text", "assistant", "preset", "minutes"):
+                    if payload.get(key) is not None:
+                        request[key] = payload[key]
+                self._send_json(self.server.context.command(request))
+                return
             if parsed.path.endswith("/retry"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
                 self._send_json({"ok": True, "item": self.server.context.retry(transcript_id)})
@@ -429,6 +457,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
+        if path == "/api/live":
+            self._send_json(self.server.context.command({"command": "live_transcript"}))
+            return
         if path == "/api/health":
             self._send_json({"ok": True, "service": context.service_status()})
             return

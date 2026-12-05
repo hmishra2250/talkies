@@ -95,6 +95,7 @@ def build_context(
     minutes: float | None = None,
     preset: str = DEFAULT_PRESET,
     plain_text: str = "",
+    notes: str = "",
     max_chars: int = MAX_CONTEXT_CHARS,
 ) -> MeetingContext:
     """The text to hand to an assistant. plain_text is used when there are no segments."""
@@ -121,6 +122,8 @@ def build_context(
     lines = [f"Here is the transcript of a {kind} {tense}{when}{span}."]
     if any(item.speaker for item in items):
         lines[0] += ' "You" is me; "Them" is the other side.'
+    if notes.strip():
+        lines += ["", "My own notes so far:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]
     lines += ["", "<transcript>", body or "(nothing transcribed yet)", "</transcript>"]
     question = PRESETS[preset][1]
     if question:

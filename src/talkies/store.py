@@ -469,7 +469,9 @@ def _valid_wpm_duration(value: object, word_count: int) -> float | None:
     return seconds
 
 
-def write_note(mode: str, text: str, audio_path: Path | None, started_at: datetime) -> Path:
+def write_note(
+    mode: str, text: str, audio_path: Path | None, started_at: datetime, *, notes: str = ""
+) -> Path:
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     directory.mkdir(parents=True, exist_ok=True)
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
@@ -480,7 +482,8 @@ def write_note(mode: str, text: str, audio_path: Path | None, started_at: dateti
         f"# {title}\n\n"
         f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
         f"{audio_line}\n"
-        f"## Transcript\n\n{text}\n",
+        + (f"## My notes\n\n{notes.strip()}\n\n" if notes.strip() else "")
+        + f"## Transcript\n\n{text}\n",
         encoding="utf-8",
     )
     return path

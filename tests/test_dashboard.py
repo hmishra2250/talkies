@@ -7,6 +7,8 @@ from urllib.error import HTTPError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
+import pytest
+
 from talkies.dashboard import start_dashboard
 from talkies.store import TranscriptStore
 
@@ -404,5 +406,45 @@ def test_dashboard_serves_insights_and_filters_history_by_mode(tmp_path: Path) -
             assert error.code == 400
         else:  # pragma: no cover - the request above must fail
             raise AssertionError("expected a 400 for an unknown mode")
+    finally:
+        handle.shutdown()
+
+
+def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0)
+    try:
+        assert _read_json(f"{handle.url}api/live")["command"] == "live_transcript"
+        for path, payload, expected in (
+            ("start", {}, {"command": "record_meeting"}),
+            (
+                "notes",
+                {"text": "ask about pricing"},
+                {"command": "meeting_notes", "text": "ask about pricing"},
+            ),
+            (
+                "ask",
+                {"assistant": "claude", "preset": "catch_up"},
+                {"command": "ask", "assistant": "claude", "preset": "catch_up"},
+            ),
+            ("copy", {"minutes": 5}, {"command": "copy_context", "minutes": 5}),
+            ("stop", {}, {"command": "stop"}),
+        ):
+            assert _send_json(f"{handle.url}api/meeting/{path}", "POST", payload)["ok"] is True
+            assert service.requests[-1] == expected
+    finally:
+        handle.shutdown()
+
+
+def test_a_failed_meeting_command_is_a_400(tmp_path: Path) -> None:
+    class Refusing(FakeService):
+        def handle(self, request):
+            return {"ok": False, "error": "No meeting to share yet"}
+
+    handle = start_dashboard(Refusing(TranscriptStore(tmp_path / "h.sqlite3")), port=0)
+    try:
+        with pytest.raises(HTTPError) as error:
+            _send_json(f"{handle.url}api/meeting/copy", "POST", {})
+        assert error.value.code == 400
     finally:
         handle.shutdown()

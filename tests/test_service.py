@@ -698,6 +698,7 @@ def test_live_transcript_answers_while_idle(tmp_path: Path, monkeypatch) -> None
     assert response == {
         "ok": True,
         "active": False,
+        "detected": None,
         "mode": None,
         "started_at": None,
         "elapsed": 0.0,
@@ -819,3 +820,17 @@ def test_auto_mode_records_the_call_and_saves_when_it_ends(tmp_path: Path, monke
 def test_detection_off_does_nothing(tmp_path: Path, monkeypatch) -> None:
     instance, _sense = _detecting(tmp_path, monkeypatch, "off")
     assert instance.check_meetings() is None and instance.active is None
+
+
+def test_notes_typed_during_a_meeting_are_kept_and_shared(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    assert instance.handle({"command": "meeting_notes", "text": "- ask about pricing"})["ok"]
+    assert instance.handle({"command": "live_transcript"})["notes"] == "- ask about pricing"
+    context = instance.handle({"command": "meeting_context"})["text"]
+    assert "<my_notes>\n- ask about pricing\n</my_notes>" in context
+    finished = instance.handle({"command": "stop"})
+    note = Path(finished["note_path"]).read_text()
+    assert "## My notes\n\n- ask about pricing" in note
+    assert finished["metadata"]["notes"] == "- ask about pricing"
+    assert instance.handle({"command": "meeting_notes", "text": "late"})["ok"] is False
