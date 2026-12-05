@@ -417,14 +417,26 @@ class MacHotkeyListener(HotkeyListener):
             | Quartz.CGEventMaskBit(_KEY_UP)
             | Quartz.CGEventMaskBit(_FLAGS_CHANGED)
         )
-        tap = Quartz.CGEventTapCreate(
-            Quartz.kCGSessionEventTap,
-            Quartz.kCGHeadInsertEventTap,
-            Quartz.kCGEventTapOptionDefault,
-            mask,
-            callback,
-            None,
-        )
+        # The HID-level tap sees the Fn/Globe key before macOS acts on it, so swallowing a lone
+        # Fn there keeps the "Press 🌐 key to" action (the emoji picker by default) from
+        # firing. A session tap is too late for that: the picker opens even when the event is
+        # dropped. The HID tap needs Accessibility; the session tap is the fallback.
+        tap = None
+        for location in (Quartz.kCGHIDEventTap, Quartz.kCGSessionEventTap):
+            tap = Quartz.CGEventTapCreate(
+                location,
+                Quartz.kCGHeadInsertEventTap,
+                Quartz.kCGEventTapOptionDefault,
+                mask,
+                callback,
+                None,
+            )
+            if tap is not None:
+                LOG.info(
+                    "Key event tap active at the %s level",
+                    "HID" if location == Quartz.kCGHIDEventTap else "session",
+                )
+                break
         if tap is None:
             LOG.warning(
                 "macOS refused an active key event tap (Accessibility permission?); "
