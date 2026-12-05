@@ -6,6 +6,7 @@ import queue
 import re
 import sys
 import time
+import wave
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,11 +38,15 @@ class BenchmarkOptions:
     vad_filter: bool = True
     initial_prompt: str = ""
     offline: bool = True
+    # None scales the per-model worker deadline with the total audio duration.
+    timeout_seconds: float | None = None
 
 
-def word_error_rate(reference: str, hypothesis: str) -> float:
-    reference_words = _tokens(reference)
-    hypothesis_words = _tokens(hypothesis)
+def word_error_rate(reference: str, hypothesis: str, *, normalize: bool = True) -> float:
+    """Word error rate; ``normalize=False`` keeps case and punctuation (raw WER)."""
+    tokens = _tokens if normalize else _raw_tokens
+    reference_words = tokens(reference)
+    hypothesis_words = tokens(hypothesis)
     if not reference_words:
         return 0.0 if not hypothesis_words else 1.0
     return _edit_distance(reference_words, hypothesis_words) / len(reference_words)
@@ -74,6 +79,7 @@ def run_benchmark(
             "vad_filter": options.vad_filter,
             "initial_prompt": options.initial_prompt,
             "offline": options.offline,
+            "timeout_seconds": options.timeout_seconds,
         },
         "models": results,
     }
@@ -122,10 +128,21 @@ def _benchmark_model(
             offline=options.offline,
         )
     )
+    load_seconds: float | None = None
+    load = getattr(transcriber, "load", None)
+    if callable(load):
+        started = time.perf_counter()
+        load()
+        load_seconds = time.perf_counter() - started
     case_results = []
     total_words = 0
     total_errors = 0
+    total_raw_words = 0
+    total_raw_errors = 0
     total_elapsed = 0.0
+    total_audio = 0.0
+    timed_elapsed = 0.0
+    case_rtfs: list[float] = []
     peak_rss_mb: float | None = None
     for pair in pairs:
         started = time.perf_counter()
@@ -134,9 +151,20 @@ def _benchmark_model(
         reference_words = _tokens(pair.reference_text)
         errors = _edit_distance(reference_words, _tokens(text))
         words = len(reference_words)
+        raw_reference = _raw_tokens(pair.reference_text)
+        raw_errors = _edit_distance(raw_reference, _raw_tokens(text))
+        raw_words = len(raw_reference)
+        audio_seconds = _audio_seconds(pair.audio_path, metadata)
+        rtf = elapsed / audio_seconds if audio_seconds else None
         total_words += words
         total_errors += errors
+        total_raw_words += raw_words
+        total_raw_errors += raw_errors
         total_elapsed += elapsed
+        if audio_seconds and rtf is not None:
+            total_audio += audio_seconds
+            timed_elapsed += elapsed
+            case_rtfs.append(rtf)
         peak_rss_mb = _peak_rss_mb()
         case_results.append(
             {
@@ -146,7 +174,12 @@ def _benchmark_model(
                 "word_count": words,
                 "word_errors": errors,
                 "wer": _ratio(errors, words),
+                "raw_word_count": raw_words,
+                "raw_word_errors": raw_errors,
+                "raw_wer": _ratio(raw_errors, raw_words),
                 "elapsed_seconds": elapsed,
+                "audio_seconds": audio_seconds,
+                "real_time_factor": rtf,
                 "peak_rss_mb": peak_rss_mb,
                 "metadata": metadata,
             }
@@ -157,7 +190,15 @@ def _benchmark_model(
         "wer": _ratio(total_errors, total_words),
         "word_count": total_words,
         "word_errors": total_errors,
+        "raw_wer": _ratio(total_raw_errors, total_raw_words),
+        "raw_word_count": total_raw_words,
+        "raw_word_errors": total_raw_errors,
+        "load_seconds": load_seconds,
         "elapsed_seconds": total_elapsed,
+        "audio_seconds": total_audio,
+        "real_time_factor": timed_elapsed / total_audio if total_audio else None,
+        "real_time_factor_median": _median(case_rtfs),
+        "real_time_factor_max": max(case_rtfs) if case_rtfs else None,
         "peak_rss_mb": peak_rss_mb,
         "peak_rss_scope": "model_process",
         "cases": case_results,
@@ -182,7 +223,7 @@ def _benchmark_model_isolated(
         args=(model_name, pairs, options, result_queue),
     )
     process.start()
-    deadline = time.monotonic() + 900
+    deadline = time.monotonic() + _timeout_seconds(pairs, options)
     result = None
     while time.monotonic() < deadline:
         try:
@@ -250,6 +291,42 @@ def _validate_pairs(pairs: list[BenchmarkPair]) -> None:
 
 def _tokens(text: str) -> list[str]:
     return TOKEN_PATTERN.findall(text.casefold())
+
+
+def _raw_tokens(text: str) -> list[str]:
+    return text.split()
+
+
+def _wav_seconds(path: Path) -> float | None:
+    try:
+        with wave.open(str(path)) as audio:
+            return audio.getnframes() / audio.getframerate()
+    except (wave.Error, EOFError, OSError, ZeroDivisionError):
+        return None
+
+
+def _audio_seconds(path: Path, metadata: dict[str, Any]) -> float | None:
+    duration = metadata.get("duration") if isinstance(metadata, dict) else None
+    if isinstance(duration, int | float) and duration > 0:
+        return float(duration)
+    return _wav_seconds(path)
+
+
+def _timeout_seconds(pairs: list[BenchmarkPair], options: BenchmarkOptions) -> float:
+    if options.timeout_seconds is not None:
+        return options.timeout_seconds
+    audio = sum(_wav_seconds(pair.audio_path) or 0.0 for pair in pairs)
+    return max(900.0, 300.0 + 4.0 * audio)
+
+
+def _median(values: list[float]) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2
 
 
 def _edit_distance(left: list[str], right: list[str]) -> int:

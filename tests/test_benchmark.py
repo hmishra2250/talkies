@@ -101,3 +101,61 @@ def test_model_failure_is_reported_without_raising(monkeypatch, tmp_path: Path) 
     assert result["model"] == "broken"
     assert result["error"] == "RuntimeError: broken cannot load"
     assert result["cases"] == []
+
+
+def test_raw_word_error_rate_keeps_case_and_punctuation() -> None:
+    assert word_error_rate("Hello, world.", "hello world", normalize=False) == 1.0
+    assert word_error_rate("Hello, world.", "Hello, world.", normalize=False) == 0.0
+    assert word_error_rate("Hello, world.", "hello world") == 0.0
+
+
+def test_benchmark_model_reports_load_time_rtf_and_raw_wer(monkeypatch, tmp_path: Path) -> None:
+    import wave
+
+    audio_path = tmp_path / "two-seconds.wav"
+    with wave.open(str(audio_path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(b"\0\0" * 32000)
+
+    class FakeTranscriber:
+        loads = 0
+
+        def __init__(self, config):
+            self.config = config
+
+        def load(self) -> None:
+            FakeTranscriber.loads += 1
+
+        def transcribe(self, audio: Path):
+            return "hello brave world", {"duration": None}
+
+    clock = iter([10.0, 10.5, 20.0, 21.0])
+    monkeypatch.setattr(benchmark, "Transcriber", FakeTranscriber)
+    monkeypatch.setattr(benchmark.time, "perf_counter", lambda: next(clock))
+
+    result = benchmark._benchmark_model(
+        "fake",
+        [BenchmarkPair(audio_path=audio_path, reference_text="Hello, brave world.")],
+        BenchmarkOptions(),
+    )
+
+    assert FakeTranscriber.loads == 1
+    assert result["load_seconds"] == 0.5
+    assert result["wer"] == 0.0
+    assert result["raw_wer"] == 2 / 3
+    assert result["audio_seconds"] == 2.0
+    assert result["real_time_factor"] == 0.5
+    assert result["real_time_factor_median"] == 0.5
+    assert result["cases"][0]["real_time_factor"] == 0.5
+    assert result["cases"][0]["raw_word_errors"] == 2
+
+
+def test_worker_timeout_scales_with_audio(tmp_path: Path) -> None:
+    missing = BenchmarkPair(audio_path=tmp_path / "missing.wav", reference_text="x")
+
+    assert benchmark._timeout_seconds([missing], BenchmarkOptions()) == 900.0
+    assert benchmark._timeout_seconds([missing], BenchmarkOptions(timeout_seconds=5)) == 5
+    assert benchmark._median([3.0, 1.0, 2.0, 4.0]) == 2.5
+    assert benchmark._median([]) is None

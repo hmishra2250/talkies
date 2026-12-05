@@ -220,6 +220,49 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
     return 0 if all(checks.values()) else 1
 
 
+def import_wispr(args: argparse.Namespace) -> int:
+    import sqlite3
+
+    from . import wispr
+    from .config import save_initial_prompt, save_replacements
+
+    database = args.database or wispr.default_database()
+    if not database.exists():
+        print(f"talkies: no Wispr Flow database at {database}", file=sys.stderr)
+        return 1
+    try:
+        entries = wispr.read_dictionary(database)
+    except sqlite3.Error as exc:
+        print(f"talkies: could not read {database}: {exc}", file=sys.stderr)
+        return 1
+    config = load_config()
+    imported = entries.talkies_replacements(include_snippets=args.include_snippets)
+    replacements = {**config.replacements, **imported}
+    prompt = entries.initial_prompt()
+    current_prompt = config.transcription.initial_prompt
+    write_prompt = bool(prompt) and (
+        not current_prompt or current_prompt == prompt or args.replace_prompt
+    )
+    print(f"Vocabulary terms: {len(entries.vocabulary)} → transcription.initial_prompt")
+    print(f"Replacements: {len(imported)} imported ({len(replacements)} in total)")
+    if prompt and not write_prompt:
+        print("Kept your existing initial_prompt; pass --replace-prompt to use Wispr's terms.")
+    if args.dry_run:
+        print(f"initial_prompt = {json.dumps(prompt, ensure_ascii=False)}")
+    else:
+        save_replacements(replacements)
+        if write_prompt:
+            save_initial_prompt(prompt)
+        print("Saved. Run `talkies restart` to apply.")
+    if args.benchmark:
+        summary = wispr.export_benchmark(args.benchmark, database)
+        print(
+            f"Benchmark set: {summary.exported} clips "
+            f"({summary.audio_seconds / 60:.1f} min) → {summary.manifest_path}"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="talkies",
@@ -264,6 +307,26 @@ def build_parser() -> argparse.ArgumentParser:
         "export-benchmark", help="write a manifest of corrected transcripts with retained audio"
     )
     export.add_argument("output", type=Path)
+    wispr = subparsers.add_parser(
+        "import-wispr",
+        help="import your Wispr Flow dictionary (read-only, local) into Talkies",
+    )
+    wispr.add_argument("--database", type=Path, help="Wispr Flow flow.sqlite path")
+    wispr.add_argument(
+        "--include-snippets", action="store_true", help="also import spoken snippet triggers"
+    )
+    wispr.add_argument(
+        "--replace-prompt",
+        action="store_true",
+        help="overwrite an existing transcription.initial_prompt",
+    )
+    wispr.add_argument(
+        "--benchmark",
+        type=Path,
+        metavar="DIR",
+        help="also export Wispr recordings with audio as a benchmark set in DIR",
+    )
+    wispr.add_argument("--dry-run", action="store_true", help="show what would change")
     subparsers.add_parser("doctor", help="check local dependencies")
     subparsers.add_parser("restart", help="restart the background daemon")
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
@@ -446,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(benchmark_to_json(report), end="")
         return 0 if all(item["status"] == "ok" for item in report["models"]) else 1
+    if args.command == "import-wispr":
+        return import_wispr(args)
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)

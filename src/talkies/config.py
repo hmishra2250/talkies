@@ -187,23 +187,32 @@ def save_replacements(replacements: dict[str, str], path: Path | None = None) ->
     _atomic_write_toml(path, updated)
 
 
-def save_hold_key(binding: str, path: Path | None = None) -> None:
-    """Persist the selected X11 binding without rewriting unrelated TOML settings."""
+def save_setting(section_name: str, key: str, value: str, path: Path | None = None) -> None:
+    """Persist one string setting without rewriting unrelated TOML settings."""
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
-    section = re.search(r"(?m)^\[behavior\][ \t]*$", original)
-    setting = f"hold_key = {json.dumps(binding)}\n"
+    section = re.search(rf"(?m)^\[{re.escape(section_name)}\][ \t]*$", original)
+    setting = f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
     if section:
         next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end():])
         end = section.end() + next_section.start() if next_section else len(original)
         body = original[section.end():end]
-        match = re.search(r"(?m)^[ \t]*hold_key[ \t]*=[^\n]*(?:\n|$)", body)
+        match = re.search(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=[^\n]*(?:\n|$)", body)
         if match:
             body = body[:match.start()] + setting + body[match.end():]
         else:
             body = body.rstrip() + "\n" + setting
         updated = original[:section.end()] + body + original[end:]
     else:
-        updated = original.rstrip() + "\n\n[behavior]\n" + setting
+        updated = original.rstrip() + f"\n\n[{section_name}]\n" + setting
     _atomic_write_toml(path, updated)
+
+
+def save_hold_key(binding: str, path: Path | None = None) -> None:
+    """Persist the selected hold-key binding without rewriting unrelated TOML settings."""
+    save_setting("behavior", "hold_key", binding, path)
+
+
+def save_initial_prompt(prompt: str, path: Path | None = None) -> None:
+    save_setting("transcription", "initial_prompt", prompt, path)
