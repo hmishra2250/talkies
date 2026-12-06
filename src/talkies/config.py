@@ -90,6 +90,8 @@ class BehaviorConfig:
     backtrack: bool = True
     # Ending a dictation with "press enter" pastes it and then presses Return.
     press_enter_command: bool = True
+    # Mute the speakers while dictating or recording a note (not a meeting), then unmute.
+    mute_while_dictating: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
@@ -148,6 +150,8 @@ remove_fillers = true
 backtrack = true
 # End a dictation with "press enter" to paste it and press Return (to send a chat message).
 press_enter_command = true
+# Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
+mute_while_dictating = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 

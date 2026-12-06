@@ -262,6 +262,7 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text) |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.mute_while_dictating` | `true` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |

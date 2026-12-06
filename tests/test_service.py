@@ -1114,3 +1114,20 @@ def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypat
     assert (
         instance.handle({"command": "set_snippet", "trigger": "x", "expansion": "y"})["ok"] is False
     )
+
+
+def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    calls: list[str] = []
+    instance.muter.mute = lambda: calls.append("mute")
+    instance.muter.restore = lambda: calls.append("restore")
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert calls == ["mute"]
+    instance.handle({"command": "stop"})
+    assert calls == ["mute", "restore"]
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.handle({"command": "stop"})
+    assert calls == ["mute", "restore", "restore"]
+    instance.config.behavior.mute_while_dictating = False
+    instance.handle({"command": "start", "mode": "note"})
+    assert calls.count("mute") == 1

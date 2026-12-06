@@ -35,11 +35,13 @@ from .config import (
     save_hold_key,
     save_replacements,
     save_snippets,
+    state_dir,
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
 from .live import LiveTranscript, format_segments
+from .media import OutputMuter
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
@@ -197,6 +199,7 @@ class TalkiesService:
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
         self.meeting_watcher = MeetingWatcher()
+        self.muter = OutputMuter(state_dir() / "muted.json")
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings a local model is writing up now
         self._writing_lock = threading.Lock()
@@ -316,6 +319,8 @@ class TalkiesService:
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
+        if mode != "meeting" and self.config.behavior.mute_while_dictating:
+            self.muter.mute()
         labels = {
             "dictation": ("Listening…", "Release the hold key, or use the toggle shortcut again"),
             "note": ("Recording voice note…", "Run “talkies note” again to save"),
@@ -510,6 +515,7 @@ class TalkiesService:
         active = self.active
         target_window_id = active.target_window_id
         clock = time.perf_counter()
+        self.muter.restore()  # the user's audio comes back while Talkies transcribes
         recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
         timing: dict[str, float] = {}
         try:
@@ -1509,6 +1515,8 @@ class Daemon:
             self.service.dashboard_url = self.dashboard.url
         except OSError:
             LOG.exception("Could not start the local dashboard")
+        # A mute left behind by a crash or a forced quit.
+        self.service.muter.restore()
         LOG.info("Talkies listening at %s", path)
         if self.dashboard:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
@@ -1541,6 +1549,7 @@ class Daemon:
         finally:
             self._finish_active_recording()
             self._stop_companions()
+            self.service.muter.restore().result(timeout=10)
             path.unlink(missing_ok=True)
 
 
