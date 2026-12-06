@@ -87,7 +87,7 @@ html[data-grad=off] .mac>.bgf .grain,html[data-grad=off] .gn>.bgf .grain{display
 
 /* ===== macOS window =====
    Keylines (window coordinates): sidebar 8..222; K1 = 250 (title, headers, group edges);
-   K2 = K1 + 16 (text inside rows); KR = width - 28 (toolbar controls and content end); T1 = 64. */
+   K2 = K1 + 16 (text inside rows); KR = width - 28 (toolbar controls and content end); T1 = 64; B1 = height - 28 (list, pane and sidebar footer end). */
 .mac{--ink1:#182324;--ink2:#46524F;--ink3:#5C6764;--acc:#85CED1;--accInk:#0F5C61;--accOn:#0E2C2E;--sel:rgba(15,92,97,.11);
   --hair:rgba(22,46,48,.10);--grp:rgba(255,255,255,.62);--pane:rgba(255,255,255,.86);--solid:#FFFFFF;
   --barNow:#0F7377;--barThen:#767E7E;--warm:#8A5A44;--ok:#2F7A57;
@@ -114,7 +114,7 @@ html[data-grad=off] .mac>.bgf .grain,html[data-grad=off] .gn>.bgf .grain{display
 .mac .nb.sel{background:var(--sel);font-weight:var(--ui-strong)}
 .mac .nb.sel svg{color:var(--accInk)}
 .mac .sgap{flex:1}
-.mac .status{padding:8px 10px 4px}
+.mac .status{padding:8px 10px 12px}
 .mac .status b{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:var(--ui-strong)}
 .mac .status b i{width:7px;height:7px;border-radius:50%;background:var(--ok)}
 .mac .status span{display:block;font-size:11.5px;line-height:16px;color:var(--ink2);padding-left:15px}
@@ -167,9 +167,11 @@ html[data-grad=off] .mac>.bgf .grain,html[data-grad=off] .gn>.bgf .grain{display
 .mac mark{background:none;color:inherit;text-decoration:underline 1.5px var(--accInk);text-underline-offset:3px}
 .mac .hist{display:grid;grid-template-columns:minmax(0,1fr) 380px;column-gap:20px;height:100%}
 .mac.nosb .hist{grid-template-columns:minmax(0,1fr) 320px}
+.mac.nosb .facts{grid-template-columns:repeat(2,1fr);row-gap:12px}
+.mac .facts dd,.mac .facts dt{white-space:nowrap}
 .mac .day{height:16px;margin:0 0 8px;font-size:13px;line-height:16px;font-weight:var(--ui-strong)}
 .mac .day+.grp{margin-bottom:24px}
-.mac .det{margin-top:24px;padding:20px}
+.mac .det{margin-top:24px;padding:20px;box-sizing:border-box;height:calc(100% - 24px)}
 .mac .dh{display:flex;justify-content:space-between;align-items:baseline;font-size:12.5px;line-height:16px}
 .mac .dh b{font-weight:var(--ui-strong)}.mac .dh span{color:var(--ink2);font-variant-numeric:tabular-nums}
 .mac .det .say{font-size:calc(17px*var(--ui-k));line-height:26px;-webkit-line-clamp:unset;display:block;margin:12px 0 16px}
@@ -305,8 +307,10 @@ html[data-grad=off] .mac>.bgf .grain,html[data-grad=off] .gn>.bgf .grain{display
 .gn .tools{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-bottom:20px}
 .gn .dd{height:36px;border-radius:9px;background:var(--hover);display:flex;align-items:center;gap:8px;padding:0 12px;font-weight:600}
 .gn .dd svg{width:14px;height:14px}
-.gn .gsplit{display:grid;grid-template-columns:minmax(0,1fr) 330px;column-gap:20px}
-.gn .gdet{margin-top:30px;padding:16px}
+.gn .gbody:has(>.gsplit){display:flex;flex-direction:column}
+.gn .gsplit{display:grid;grid-template-columns:minmax(0,1fr) 330px;column-gap:20px;flex:1;min-height:0}
+.gn .gsplit>div:first-child{overflow:hidden}
+.gn .gdet{margin-top:30px;padding:16px;box-sizing:border-box;height:calc(100% - 30px)}
 .gn .gdh{display:flex;justify-content:space-between;font-size:13px}.gn .gdh b{font-weight:700}.gn .gdh span{color:var(--ink2)}
 .gn .gdet .say{font-size:calc(16.5px*var(--ui-k));line-height:25px;-webkit-line-clamp:unset;display:block;margin:10px 0 12px}
 .gn .gfix{font-size:13px;color:var(--ink2);margin:0 0 12px}
@@ -421,7 +425,7 @@ html.shot body>*:not(.shotwrap){display:none!important}
 <section class="band" id="mac"><div class="wrap">
   <h2>macOS</h2>
   <div class="frame"><div class="desk deskD" id="m-history"></div></div>
-  <p class="cap">History, dark. Filters fold into one pull-down next to search, so the toolbar never overflows. Today and Yesterday are separate groups, and the reading pane lines up with the first one.</p>
+  <p class="cap">History, dark. Filters fold into one pull-down next to search, so the toolbar never overflows. Today and Yesterday are separate groups. The reading pane is a column: its top is the first group's top and its bottom is the list's bottom, so it belongs to the whole list rather than to one day.</p>
   <div class="gap"></div>
   <div class="frame"><div class="desk deskD" id="m-home"></div></div>
   <p class="cap">Home, dark. One headline and the comparison that explains it; the chart below shows why. The date sits in the toolbar subtitle. Speaking pace and time saved move to Insights, where the 40 wpm typing assumption can be stated. In Recent, the app and the time each have their own column.</p>
@@ -434,7 +438,7 @@ html.shot body>*:not(.shotwrap){display:none!important}
 </div></section>
 <section class="band" id="layout"><div class="wrap">
   <h2>Alignment: keylines</h2>
-  <p class="lede">Each screen is built on a few vertical lines and a few top lines, and everything sits on one of them. Below, History: the dashed blue lines are the keylines from the spec; the thin pink lines are drawn where the elements actually landed, measured from the page. Where they agree you see one line; anything off its keyline shows as a pink line on its own.</p>
+  <p class="lede">Each screen is built on a few vertical lines and a few horizontal ones (top and bottom), and everything sits on one of them. Below, History: the dashed blue lines are the keylines from the spec; the thin pink lines are drawn where the elements actually landed, measured from the page. Where they agree you see one line; anything off its keyline shows as a pink line on its own.</p>
   <div class="frame"><div class="desk deskD" id="m-keylines"></div></div>
   <div class="cols" style="margin-top:28px">
     <div><h3>Mac (window coordinates)</h3><ul class="plain">
@@ -443,6 +447,7 @@ html.shot body>*:not(.shotwrap){display:none!important}
       <li>Right keyline KR = width − 28: the last toolbar control, the end of every group, the reading pane.</li>
       <li>Top line T1 = 64 pt: the first sidebar row and the first header.</li>
       <li>The reading pane starts on the top edge of the first group, not on the header above it.</li>
+      <li>Bottom line B1 = height − 28: the list's scroll edge, the reading pane's bottom and the sidebar's last line all end on it. The pane is a full-height column beside the whole list, as in Mail, so it never ends partway down one day's group and runs into the next.</li>
       <li>Times are right-aligned in their own column, on the first line.</li>
       <li>Vertical rhythm in multiples of 4: rows 12 + 20 + 2 + 16 + 12; 24 between groups; 28 before a section.</li>
     </ul></div>
@@ -678,7 +683,7 @@ const lights='<div class=lights><i></i><i></i><i></i></div>';
 const macSide=sel=>`<div class=side>${lights}<span class=sbt>${I('side')}</span>
  ${NAV.map(([k,t,ic,n],i)=>`<div class="nb${k===sel?' sel':''}"${i===0?' data-k="t"':''}>${I(ic)}<span>${t}</span>${n?`<span class=n>${n}</span>`:''}</div>`).join('')}
  <div class=sgap></div><div class="nb${sel==='settings'?' sel':''}">${I('gear')}<span>Settings</span></div>
- <div class=status><b><i></i>Ready</b><span>Hold fn to dictate</span></div></div>`;
+ <div class=status><b><i></i>Ready</b><span data-k="b">Hold fn to dictate</span></div></div>`;
 const macWin=o=>`<div class="mac${o.dark?' dark':''}${o.nosb?' nosb':''}${o.always?' always':''}" style="${o.w?`width:${o.w}px;height:${o.h}px`:''}"><div class="bgf ${o.dark?'night':'shore'}"><div class=grain></div></div>${o.nosb?lights+`<span class=sbt2>${I('side')}</span>`:macSide(o.sel)}
  <div class=main><div class=tb><div class=ttl data-k="x"><b>${o.title}</b>${o.sub?`<span>${o.sub}</span>`:''}</div><span class=sp></span>${o.tools||''}</div><div class=body>${o.body}</div></div><div class=kl-layer></div></div>`;
 const row=([a,t,s],i,sel)=>`<div class="row${i===sel?' sel':''}"><div data-k="x"><p class=say>${s}</p><div class=app>${a}</div></div><span class=tm data-k="xr">${t}</span></div>`;
@@ -694,12 +699,12 @@ const histTools=w=>`<div class="gcap srch" style="${w?`width:${w}px`:''}">${I('s
 const list=`<div class=day data-k="x t">Today</div><div class=grp data-k="x y xr">${TODAY.map((r,i)=>row(r,i,1)).join('')}</div>
  <div class=day data-k="x">Yesterday</div><div class=grp data-k="x">${YDAY.map((r,i)=>row(r,i,-1)).join('')}</div>`;
 const wave=Array.from({length:56},(_,i)=>`<i class="${i<17?'p':''}" style="height:${6+Math.round(Math.abs(Math.sin(i*1.7)*Math.cos(i*.37))*18)}px"></i>`).join('');
-const pane=`<div class="pane det" data-k="x y xr"><div class=dh data-k="x"><b>Slack</b><span>Today at 21:12</span></div><p class=say>${TODAY[1][2]}</p>
+const pane=`<div class="pane det" data-k="x y xr b"><div class=dh data-k="x"><b>Slack</b><span>Today at 21:12</span></div><p class=say>${TODAY[1][2]}</p>
  <p class=fix>Talkies wrote <b>kubectl</b> where it heard “cube control”, from your dictionary.</p>
  <div class=player><span class=play>${I('play')}</span><div class=wave>${wave}</div><span class=time>0:02 of 0:07</span></div>
  <dl class=facts><div><dt>Words</dt><dd>19</dd></div><div><dt>Pace</dt><dd>163 wpm</dd></div><div><dt>Length</dt><dd>7 s</dd></div><div><dt>Model</dt><dd>Parakeet</dd></div></dl>
  <div class=acts><span class="btn pri">${I('copy')}Copy</span><span class=btn>Fix a word</span><span class="btn more" title="Paste again, Compare models, Delete">${I('more')}</span></div></div>`;
-const histBody=`<div class=hist><div style="overflow:hidden">${list}</div><div>${pane}</div></div>`;
+const histBody=`<div class=hist><div style="overflow:hidden" data-k="b">${list}</div><div>${pane}</div></div>`;
 $('m-history').innerHTML=macWin({dark:1,sel:'history',title:'History',sub:'148 dictations',tools:histTools(),body:histBody});
 $('m-keylines').innerHTML=macWin({dark:1,always:1,sel:'history',title:'History',sub:'148 dictations',tools:histTools(),body:histBody});
 $('m-narrow').innerHTML=macWin({nosb:1,w:760,h:560,title:'History',tools:histTools(150),body:histBody});
@@ -757,7 +762,7 @@ const gtools=`<div class=tools><div class=search data-k="x">${I('search')}Search
 const glist=`<div class=heading data-k="x t"><span>Today</span></div><div class=bl data-k="x y">${TODAY.map((r,i)=>grow(r,i,1)).join('')}</div>
  <div class=heading data-k="x"><span>Yesterday</span></div><div class=bl data-k="x">${YDAY.map((r,i)=>grow(r,i,-1)).join('')}</div>`;
 $('g-history').innerHTML=gnWin({dark:1,sel:'history',title:'History',body:`${gtools}<div class=gsplit><div>${glist}</div>
- <div><div class="bl gdet" data-k="y xr"><div class=gdh data-k="x"><b>Slack</b><span>Today at 21:12</span></div><p class=say>${TODAY[1][2]}</p><p class=gfix>Wrote <b>kubectl</b> for “cube control”, from your dictionary.</p>
+ <div><div class="bl gdet" data-k="y xr b"><div class=gdh data-k="x"><b>Slack</b><span>Today at 21:12</span></div><p class=say>${TODAY[1][2]}</p><p class=gfix>Wrote <b>kubectl</b> for “cube control”, from your dictionary.</p>
  <div class=gplay><span class=pb>${I('play')}</span><span class=wv></span><span>0:02 of 0:07</span></div>
  <div style="display:flex;gap:8px"><span class="pbtn sug">${I('copy')}Copy</span><span class=pbtn>Fix a word</span><span class="pbtn icon">${I('more')}</span></div></div></div></div>`});
 $('g-narrow').innerHTML=gnWin({dark:1,narrow:1,title:'History',left:`<span class=ib>${I('side')}</span>`,body:`<div class=tools><div class=search data-k="x">${I('search')}Search</div><div class=dd data-k="xr">All${I('down')}</div></div>${glist}`})
@@ -785,8 +790,9 @@ function keylines(){
     for(const el of win.querySelectorAll('[data-k]')){const r=el.getBoundingClientRect(),k=el.dataset.k.split(' ');
       if(k.includes('x'))xs.add(Math.round((r.left-wr.left)/s));
       if(k.includes('xr'))xs.add(Math.round((r.right-wr.left)/s));
-      if(k.includes('t')||k.includes('y'))ys.add(Math.round((r.top-wr.top)/s));}
-    const exp=win.classList.contains('mac')&&!win.classList.contains('nosb')&&win.offsetWidth===1120?{x:[250,266,676,692,712,732,1092],y:[64,88]}:{x:[],y:[]};
+      if(k.includes('t')||k.includes('y'))ys.add(Math.round((r.top-wr.top)/s));
+      if(k.includes('b'))ys.add(Math.round((r.bottom-wr.top)/s));}
+    const exp=win.classList.contains('mac')&&!win.classList.contains('nosb')&&win.offsetWidth===1120?{x:[250,266,676,692,712,732,1092],y:[64,88,win.offsetHeight-28]}:{x:[],y:[]};
     layer.innerHTML=exp.x.map(x=>`<i class="v e" style="left:${x}px"></i>`).join('')+exp.y.map(y=>`<i class="h e" style="top:${y}px"></i>`).join('')+[...xs].map(x=>`<i class=v style="left:${x}px"></i>`).join('')+[...ys].map(y=>`<i class=h style="top:${y}px"></i>`).join('');
     layer.dataset.x=[...xs].sort((a,b)=>a-b).join(',');layer.dataset.y=[...ys].sort((a,b)=>a-b).join(',');
   }
