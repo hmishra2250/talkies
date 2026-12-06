@@ -208,11 +208,15 @@ def padded(samples: Any) -> Any:
 
 
 def _numbered(raw: list[tuple[float, float, int]]) -> list[Turn]:
-    """Voices numbered 1, 2, 3 in the order they first speak."""
+    """Voices numbered 1, 2, 3 in the order they first speak.
+
+    Sorted by start alone, and stably: turns whose starts round alike keep their order, so
+    anything kept per turn (its voiceprint) still lines up after renumbering again.
+    """
 
     order: dict[int, int] = {}
     turns = []
-    for start, end, speaker in sorted(raw):
+    for start, end, speaker in sorted(raw, key=lambda turn: turn[0]):
         order.setdefault(speaker, len(order) + 1)
         turns.append(Turn(round(start, 2), round(end, 2), order[speaker]))
     return turns
@@ -590,45 +594,56 @@ def dissolve_mixtures(result: dict[str, Any], prints: Any, alone: list[float]) -
     """A voice that is two people at once handed back to them (see ``MIXED_SIMILARITY``).
 
     ``prints`` and ``alone`` hold each turn's voiceprint and the seconds it was heard alone, in
-    the order of ``result["turns"]``. A turn of the mixture goes to the voice it sounds most
-    like, or, heard too little alone to say, to whoever spoke nearest in time.
+    the order of ``result["turns"]``. A turn of the mixture goes to whichever of the voices it
+    is made of it sounds most like, or, heard too little alone to say, to the one of them that
+    spoke nearest in time.
     """
 
     import numpy as np
 
-    voices = {key: dict(value) for key, value in (result.get("voices") or {}).items()}
     turns = [list(turn) for turn in result.get("turns") or []]
+    if len(prints) != len(turns) or len(alone) != len(turns):
+        return result
+    voices = {str(key): dict(value) for key, value in (result.get("voices") or {}).items()}
+    label = [str(int(turn[2])) for turn in turns]
     vectors = {
         key: np.array(value["embedding"], dtype=np.float32)
         for key, value in voices.items()
-        if value.get("embedding")
+        if value.get("embedding") and key in label
     }
-    talk = {key: float(value.get("seconds") or 0) for key, value in voices.items()}
-    mixed = set()
+    talk = {key: float(voices[key].get("seconds") or 0) for key in vectors}
+    parts: dict[str, list[str]] = {}  # each mixture and the voices it is made of
     for key, vector in vectors.items():
         if talk[key] >= MIXED_SECONDS:
             continue
         alike = [
-            float(vector @ other)
+            other_key
             for other_key, other in vectors.items()
-            if other_key != key and talk[other_key] > talk[key]
+            if other_key != key
+            and talk[other_key] > talk[key]
+            and float(vector @ other) >= MIXED_SIMILARITY
         ]
-        if sum(similarity >= MIXED_SIMILARITY for similarity in alike) >= 2:
-            mixed.add(key)
-    main = {key: vector for key, vector in vectors.items() if key not in mixed}
-    if not mixed or len(main) < 2 or len(prints) != len(turns):
+        if len(alike) >= 2:
+            parts[key] = alike
+    parts = {key: [v for v in alike if v not in parts] for key, alike in parts.items()}
+    parts = {key: alike for key, alike in parts.items() if alike}
+    if not parts:
         return result
-    kept = [index for index, turn in enumerate(turns) if str(int(turn[2])) not in mixed]
+
+    def gap(a: list[Any], b: list[Any]) -> float:
+        return max(0.0, max(a[0], b[0]) - min(a[1], b[1]))
+
     for index, turn in enumerate(turns):
-        if str(int(turn[2])) not in mixed:
+        made_of = parts.get(label[index])
+        if made_of is None:
             continue
         if alone[index] >= TURN_PRINT_MIN and np.any(prints[index]):
-            turn[2] = int(max(main, key=lambda key: float(prints[index] @ main[key])))
-        else:
-            nearest = min(kept, key=lambda other: abs(other - index))
-            turn[2] = int(turns[nearest][2])
-    for key in mixed:
-        voices.pop(key)
+            turn[2] = int(max(made_of, key=lambda key: float(prints[index] @ vectors[key])))
+            continue
+        near = [other for i, other in enumerate(turns) if label[i] in made_of]
+        turn[2] = int(min(near, key=lambda other: gap(turn, other))[2]) if near else int(made_of[0])
+    for key in parts:
+        voices.pop(key, None)
     for key, value in voices.items():
         spoken = sum(turn[1] - turn[0] for turn in turns if str(int(turn[2])) == key)
         value["seconds"] = round(spoken, 1)

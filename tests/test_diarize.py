@@ -376,9 +376,40 @@ def test_a_voice_that_is_two_people_at_once_goes_back_to_them():
     prints = np.stack([a, b, c, a, np.zeros(3, dtype=np.float32)])
     out = dissolve_mixtures(result, prints, [60, 60, 60, 10, 0.1])
     assert set(out["voices"]) == {"1", "2", "3"}
-    # The turn heard alone sounds like voice 1; the other goes to whoever spoke nearest.
-    assert [turn[2] for turn in out["turns"]] == [1, 2, 3, 1, 3]
+    # The turn heard alone sounds like voice 1; the other goes to whichever of the two voices
+    # it is made of spoke nearest in time (voice 2, 70 s before), never to voice 3.
+    assert [turn[2] for turn in out["turns"]] == [1, 2, 3, 1, 2]
     assert out["voices"]["1"]["seconds"] == 70.0
+    assert out["voices"]["2"]["seconds"] == 70.0
+
+
+def test_mixtures_ignore_malformed_input():
+    import numpy as np
+
+    from talkies.diarize import dissolve_mixtures
+
+    a, b, c = np.eye(3, dtype=np.float32)
+    mix = (a + b) / np.linalg.norm(a + b)
+    result = {
+        "turns": [[0, 60, 1], [60, 120, 2], [120, 140, 4]],
+        "voices": {
+            "1": {"seconds": 60.0, "embedding": a.tolist()},
+            "2": {"seconds": 60.0, "embedding": b.tolist()},
+            "4": {"seconds": 20.0, "embedding": mix.tolist()},
+            "9": {"seconds": 99.0, "embedding": c.tolist()},  # no turns left
+        },
+    }
+    assert dissolve_mixtures(result, np.stack([a, b, mix]), [60, 60]) is result  # short
+    out = dissolve_mixtures(result, np.stack([a, b, mix]), [60, 60, 0.1])
+    assert [turn[2] for turn in out["turns"]] == [1, 2, 2]
+
+
+def test_turns_starting_alike_keep_their_order_when_renumbered():
+    from talkies.diarize import _numbered
+
+    once = _numbered([(1.001, 12.0, 7), (1.004, 5.0, 3)])
+    again = _numbered([(t.start, t.end, t.voice) for t in once])
+    assert [(t.start, t.end) for t in again] == [(1.0, 12.0), (1.0, 5.0)]
 
 
 def test_a_quiet_person_like_only_one_other_voice_is_kept():
