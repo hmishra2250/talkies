@@ -448,6 +448,8 @@ class TalkiesService:
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
+            # With the hold key held, records a voice note (Fn+N); Linux has a shortcut instead.
+            "note_key": self.config.behavior.note_key if IS_MACOS else None,
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
@@ -527,7 +529,7 @@ class TalkiesService:
                 self.speakers.mute()
         labels = {
             "dictation": ("Listening…", "Release the hold key, or use the toggle shortcut again"),
-            "note": ("Recording voice note…", "Run “talkies note” again to save"),
+            "note": ("Recording voice note…", "Press Ctrl+Super+N again to save"),
             "meeting": ("Recording meeting…", "Microphone and speaker audio are being captured"),
             "command": (
                 "Say what to do…",
@@ -776,6 +778,41 @@ class TalkiesService:
         if not self.active:
             return {"ok": False, "error": "Nothing is being recorded"}
         self.active.hands_free = True
+        publish(self._recording_state())
+        return self.status()
+
+    def record_note(self, *, from_keys: bool = False) -> dict[str, Any]:
+        """Start a voice note: the Voice notes page, or the hold key + N (``from_keys``).
+
+        From the keys, a dictation the hold key started a moment before the N becomes the
+        note, and a note already recording (started elsewhere) is stopped and saved. From the
+        page, a note already recording is left alone: the click came from a stale page.
+        """
+        active = self.active
+        if active is None:
+            return self.start("note")
+        if active.mode == "note":
+            if not from_keys:
+                return self.status()
+            self._release_hotkey()  # the keys took this for a new note
+            return self.stop()
+        if from_keys and active.mode == "dictation":
+            return self._dictation_to_note(active)
+        return {"ok": False, "error": f"Already recording a {active.mode}"}
+
+    def _dictation_to_note(self, active: ActiveRecording) -> dict[str, Any]:
+        """Carry on recording as a voice note: never pasted, saved as Markdown when stopped.
+
+        The recording keeps its file (named for a dictation, so a crash before it is saved
+        recovers it as one, with its audio) and its clock.
+        """
+        active.mode = "note"
+        active.hands_free = True
+        active.target_window_id = None
+        active.app_name = None
+        active.context = None
+        active.warning = None  # "Stopping in 10 s" was the dictation's limit
+        self._write_sidecar(active)
         publish(self._recording_state())
         return self.status()
 
@@ -2257,6 +2294,7 @@ class TalkiesService:
             running = bool(listener and listener.running)
             return {
                 "binding": self.config.behavior.hold_key,
+                "note_key": self.config.behavior.note_key,
                 "available": running,
                 "presets": [
                     {"binding": binding, "label": label}
@@ -2423,7 +2461,12 @@ class TalkiesService:
         if not self._operation_lock.acquire(blocking=False):
             return {"ok": False, "error": "Talkies is busy"}
         try:
-            ends_recording = command in {"stop", "cancel"} or (command == "toggle" and self.active)
+            note = bool(self.active and self.active.mode == "note")
+            ends_recording = (
+                command in {"stop", "cancel"}
+                or (command == "toggle" and self.active)
+                or (command == "stop_note" and note)
+            )
             if ends_recording and request.get("source") != "hotkey":
                 self._release_hotkey()
             if command == "hold_for_update":
@@ -2434,7 +2477,9 @@ class TalkiesService:
                     return {"ok": True, "held": False}
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
-            starts = command in {"start", "toggle", "record_meeting"} and not self.active
+            starts = (
+                command in {"start", "toggle", "record_meeting", "record_note"} and not self.active
+            )
             if starts:
                 # Which key, menu or client began each recording: one began unexplained.
                 LOG.info(
@@ -2468,6 +2513,13 @@ class TalkiesService:
                 return self.stop(cancelled=True)
             if command == "hands_free":
                 return self.set_hands_free()
+            if command == "record_note":
+                return self.record_note(from_keys=request.get("source") == "hotkey")
+            if command == "stop_note":
+                # The Voice notes page's Stop and save: never a dictation or meeting it can't see.
+                if not note:
+                    return {"ok": False, "error": "No voice note is being recorded"}
+                return self.stop()
             if command == "undo_paste":
                 return self.undo_paste()
             if command == "undo":
@@ -2613,6 +2665,8 @@ class Daemon:
 
         def callback(action: str) -> None:
             request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
+            if action == "record_note":
+                request["mode"] = "note"
             if action == "start" and listener:
                 # A double tap (or hold + lock key before the start) begins hands-free.
                 request["hands_free"] = listener[0].machine.locked
@@ -2626,7 +2680,11 @@ class Daemon:
             missing = [name for name, ok in granted.items() if not ok]
             if missing:
                 LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
-            listener.append(MacHotkeyListener(callback, hold_key=behavior.hold_key))
+            listener.append(
+                MacHotkeyListener(
+                    callback, hold_key=behavior.hold_key, note_key=behavior.note_key or None
+                )
+            )
             return listener[0]
         x11_session = os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
         if x11_session and os.environ.get("DISPLAY"):

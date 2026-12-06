@@ -27,10 +27,12 @@ from .hotkeys import (
 LOG = logging.getLogger(__name__)
 
 # The defaults mirror Wispr Flow: hold Fn to talk, Fn+Space for hands-free, Esc to cancel,
-# Control+Command+V to paste the last transcript and Control+Command+C to copy it.
+# Control+Command+V to paste the last transcript and Control+Command+C to copy it. Fn+N, Talkies'
+# own, records a voice note (behavior.note_key changes the N).
 DEFAULT_MAC_HOLD_KEY = "Fn"
 DEFAULT_MAC_LOCK_KEY = "space"
 DEFAULT_MAC_CANCEL_KEY = "Escape"
+DEFAULT_MAC_NOTE_KEY = "n"
 
 # macOS virtual keycodes (Carbon kVK_*) mapped to X11-style names, so bindings keep the same
 # vocabulary and validation on both platforms. Unlisted keys are reported as keycode:N.
@@ -199,9 +201,9 @@ def _binding_tokens(binding: str) -> frozenset[str]:
 class MacHotkeyListener(HotkeyListener):
     """Listen to global key events with a Quartz event tap.
 
-    The tap is active (it may swallow events) so that the hands-free Space and the
-    Control+Command+V/C shortcuts never reach the focused app. If macOS refuses an active tap it
-    falls back to listen-only. The callback decides synchronously from state it keeps itself
+    The tap is active (it may swallow events) so that the hands-free Space, the voice note's N
+    and the Control+Command+V/C shortcuts never reach the focused app. If macOS refuses an active
+    tap it falls back to listen-only. The callback decides synchronously from state it keeps itself
     and only queues events, so a slow transcription never stalls keyboard input and macOS never
     disables the tap for timing out.
     """
@@ -215,8 +217,13 @@ class MacHotkeyListener(HotkeyListener):
         capture_modifier_debounce_seconds: float = DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
         lock_key: str | None = DEFAULT_MAC_LOCK_KEY,
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
+        note_key: str | None = DEFAULT_MAC_NOTE_KEY,
         shortcuts: dict[int, str] | None = None,
     ) -> None:
+        # A note key the tap cannot name would reach the app as well as start a note: none then.
+        note_keycode = _key_keycode(note_key) if note_key else None
+        if note_key and note_keycode is None:
+            LOG.warning("Voice note key %s is not a key Talkies knows; Fn+N is off", note_key)
         super().__init__(
             callback,
             hold_key=hold_key,
@@ -224,6 +231,7 @@ class MacHotkeyListener(HotkeyListener):
             capture_modifier_debounce_seconds=capture_modifier_debounce_seconds,
             lock_key=lock_key,
             cancel_key=cancel_key,
+            note_key=note_key if note_keycode is not None else None,
         )
         self._events: queue.Queue[KeyEvent | str] = queue.Queue()
         self._tap_thread: threading.Thread | None = None
@@ -238,6 +246,7 @@ class MacHotkeyListener(HotkeyListener):
         self._down_tokens: set[str] = set()
         self._lock_keycode = _key_keycode(lock_key) if lock_key else None
         self._cancel_keycode = _key_keycode(cancel_key) if cancel_key else None
+        self._note_keycode = note_keycode
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
         # keycode -> whether its key-down was queued, for swallowed keys awaiting key-up.
         self._swallowed: dict[int, bool] = {}
@@ -314,7 +323,9 @@ class MacHotkeyListener(HotkeyListener):
                     if not autorepeat:
                         self._events.put(command)
                     return True
-                if not autorepeat and keycode == self._lock_keycode and self._hold_is_down(flags):
+                chord = keycode in {self._lock_keycode, self._note_keycode}
+                if not autorepeat and chord and self._hold_is_down(flags):
+                    # Fn+Space and Fn+N: the Space or N is Talkies', not the focused app's.
                     self._swallowed[keycode] = True
                     self._queue(KEY_PRESS, keycode)
                     return True
@@ -442,7 +453,7 @@ class MacHotkeyListener(HotkeyListener):
         if tap is None:
             LOG.warning(
                 "macOS refused an active key event tap (Accessibility permission?); "
-                "falling back to listen-only, so Fn+Space also types a space"
+                "falling back to listen-only, so Fn+Space and Fn+N also type a space or an n"
             )
             self._tap_listen_only = True
             tap = Quartz.CGEventTapCreate(

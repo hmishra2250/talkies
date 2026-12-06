@@ -17,7 +17,13 @@ from . import __version__, gnome_window
 from .companion import ASSISTANTS, PRESETS
 from .config import ensure_user_dirs, load_config, runtime_dir
 from .daemon import Daemon, socket_path
-from .install import LAUNCH_AGENT_LABEL, install, launch_agent_path, launchd_domain
+from .install import (
+    LAUNCH_AGENT_LABEL,
+    NOTE_BINDING,
+    install,
+    launch_agent_path,
+    launchd_domain,
+)
 from .platform import IS_MACOS
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES
@@ -794,6 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         if command:
             print(f"Global dictation hotkey: {args.hotkey}")
             print(f"Hotkey command: {command}")
+            print(f"Voice note shortcut: {NOTE_BINDING} (again to save)")
         return 0
     if args.command == "app":
         if not IS_MACOS:

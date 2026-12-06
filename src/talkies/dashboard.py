@@ -48,6 +48,9 @@ MEETING_COMMANDS = {
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
     "/api/meeting/private": "set_private",
+    # The Voice notes page's Record a voice note and Stop and save.
+    "/api/note/start": "record_note",
+    "/api/note/stop": "stop_note",
 }
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 

@@ -166,7 +166,9 @@ class HoldKeyStateMachine:
 
     Optional keys mirror Wispr Flow on macOS: ``lock_key`` pressed while the hold key is down
     switches to hands-free (locked) recording, and ``cancel_key`` pressed while recording emits
-    "cancel". Both default to None, which keeps the plain hold/double-tap behaviour.
+    "cancel". ``note_key`` pressed while the hold key is down emits "record_note": a voice note,
+    which keeps recording until the hold key is pressed again (or the note key, while the hold
+    key is still down). All default to None, which keeps the plain hold/double-tap behaviour.
     """
 
     def __init__(
@@ -178,11 +180,13 @@ class HoldKeyStateMachine:
         tap_max_seconds: float = DEFAULT_TAP_MAX_SECONDS,
         lock_key: str | None = None,
         cancel_key: str | None = None,
+        note_key: str | None = None,
     ) -> None:
         self.hold_key = normalize_binding(hold_key)
         self._binding = parse_binding(hold_key)
         self.lock_key = lock_key
         self.cancel_key = cancel_key
+        self.note_key = note_key
         self.double_tap_seconds = double_tap_seconds
         self.start_delay_seconds = start_delay_seconds
         self.tap_max_seconds = tap_max_seconds
@@ -191,6 +195,7 @@ class HoldKeyStateMachine:
         self._pending_start = False
         self._started_by_hold = False
         self._locked = False
+        self._note_held = False  # a note started by this press of the hold key
         self._modified = False
         self._press_time = 0.0
         self._last_tap_time: float | None = None
@@ -241,6 +246,8 @@ class HoldKeyStateMachine:
             if not was_active and self._binding_is_down():
                 return self._press_hold(event.when)
             return []
+        if self.note_key is not None and event.key == self.note_key and self._hold_down:
+            return self._note_from_hold(event.when)
         if self.lock_key is not None and event.key == self.lock_key and self._hold_down:
             return self._lock_from_hold(event.when)
         if self.cancel_key is not None and event.key == self.cancel_key and self.recording:
@@ -288,6 +295,24 @@ class HoldKeyStateMachine:
         self._pending_start = False
         return [HotkeyAction("start", when)]
 
+    def _note_from_hold(self, when: float) -> list[HotkeyAction]:
+        """Hold key + note key: record a voice note, hands-free like the lock key.
+
+        A dictation the hold key already started becomes the note (the daemon turns it into
+        one), so holding the hold key a moment before the note key loses nothing. Pressing
+        the note key again before the hold key is let go stops the note.
+        """
+        if self._note_held:
+            self._reset_recording()
+            self._modified = True  # the hold key's release is not a tap
+            return [HotkeyAction("stop", when)]
+        self._pending_start = False
+        self._started_by_hold = False
+        self._locked = True
+        self._note_held = True
+        self._last_tap_time = None
+        return [HotkeyAction("record_note", when)]
+
     def _cancel(self, when: float) -> list[HotkeyAction]:
         self._reset_recording()
         if self._hold_down:
@@ -309,6 +334,7 @@ class HoldKeyStateMachine:
         if not self._hold_down:
             return []
         self._hold_down = False
+        self._note_held = False
         was_pending = self._pending_start
         self._pending_start = False
         if self._locked:
@@ -346,6 +372,7 @@ class HoldKeyStateMachine:
         self._pending_start = False
         self._started_by_hold = False
         self._locked = False
+        self._note_held = False
         self._last_tap_time = None
 
 
@@ -365,12 +392,15 @@ class HotkeyListener:
         capture_modifier_debounce_seconds: float = DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
         lock_key: str | None = None,
         cancel_key: str | None = None,
+        note_key: str | None = None,
     ) -> None:
         self.callback = callback
         self.hold_key = hold_key
         self.poll_seconds = poll_seconds
         self.capture_modifier_debounce_seconds = capture_modifier_debounce_seconds
-        self.machine = HoldKeyStateMachine(hold_key, lock_key=lock_key, cancel_key=cancel_key)
+        self.machine = HoldKeyStateMachine(
+            hold_key, lock_key=lock_key, cancel_key=cancel_key, note_key=note_key
+        )
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._lock = threading.RLock()

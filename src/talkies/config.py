@@ -118,6 +118,9 @@ class BehaviorConfig:
     max_dictation_minutes: int = 10
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
+    # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
+    # saves it. Empty turns the chord off. Linux has a desktop shortcut instead (Ctrl+Super+N).
+    note_key: str = "n"
 
 
 # The field of colour behind the window (design system v2, "Glass and gradient"): the rich
@@ -207,6 +210,8 @@ sound_cues = false
 max_dictation_minutes = 10
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
+# On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
+note_key = "n"
 
 [window]
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".

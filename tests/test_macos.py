@@ -444,3 +444,43 @@ def test_control_command_m_pastes_the_meeting_so_far() -> None:
     assert actions == ["paste_context"]
     # Command+M (minimise) is not touched.
     assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, 0x100000, False) is False
+
+
+N_KEY = 45
+
+
+def test_fn_n_records_a_note_and_the_n_never_reaches_the_app(monkeypatch) -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    assert listener.machine.note_key == "n"
+    clock = iter([1.0, 1.05, 1.1, 1.2, 3.0, 3.1, 5.0])
+    monkeypatch.setattr(macos.time, "monotonic", lambda: next(clock))
+    listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
+    assert listener._on_event(macos._KEY_DOWN, N_KEY, FN_FLAG, False) is True
+    assert listener._on_event(macos._KEY_DOWN, N_KEY, FN_FLAG, True) is True  # auto-repeat
+    listener._on_event(macos._FLAGS_CHANGED, FN, 0, False)
+    assert listener._on_event(macos._KEY_UP, N_KEY, 0, False) is True
+    drain_all(listener)
+    assert actions == ["record_note"]
+    # N without fn is typing; the next fn press saves the note.
+    assert listener._on_event(macos._KEY_DOWN, N_KEY, 0, False) is False
+    assert listener._on_event(macos._KEY_UP, N_KEY, 0, False) is False
+    listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
+    drain_all(listener)
+    assert actions == ["record_note", "stop"]
+
+
+def test_the_note_key_follows_the_setting() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append, note_key="j")
+    listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
+    assert listener._on_event(macos._KEY_DOWN, N_KEY, FN_FLAG, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 38, FN_FLAG, False) is True  # J
+    drain_all(listener)
+    assert actions == ["record_note"]
+    # Off, or a key the tap can't name: fn + N is left to macOS.
+    for off in (None, "keycode:300"):
+        listener = macos.MacHotkeyListener(lambda _command: None, note_key=off)
+        assert listener.machine.note_key is None
+        listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False)
+        assert listener._on_event(macos._KEY_DOWN, N_KEY, FN_FLAG, False) is False

@@ -2431,3 +2431,94 @@ def test_each_recording_logs_what_asked_for_it(tmp_path: Path, monkeypatch, capl
         )
     assert "Recording requested: start dictation from hotkey, hands-free" in caplog.text
     instance.handle({"command": "cancel"})
+
+
+def test_voice_notes_page_records_a_note_that_is_never_pasted(tmp_path: Path, monkeypatch) -> None:
+    from talkies.overlay import pill_content
+
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    started = instance.handle({"command": "record_note"})
+    assert started["state"] == "recording" and started["mode"] == "note"
+    # The pill: "Voice note" with its clock and a stop button.
+    live = pill_content({**states[-1], "status": "recording"})
+    assert (live.text, live.clock, live.control) == ("Voice note", True, "stop")
+    # A second click from a page that has not caught up leaves the note recording.
+    assert instance.handle({"command": "record_note"})["state"] == "recording"
+    saved = instance.handle({"command": "stop_note"})
+    assert saved["mode"] == "note" and saved["note_path"]
+    assert Path(saved["note_path"]).read_text().count("hello") == 1
+    assert instance.injector.value == ""  # never pasted
+    assert states[-1] == {"kind": "done", "message": "Note saved", "detail": "2 words"}
+    done = pill_content({**states[-1], "status": "done"})
+    assert (done.shape, done.text, done.detail) == ("check", "Note saved", "2 words")
+    assert instance.store.search(limit=1)[0]["mode"] == "note"
+
+
+def test_stop_note_never_stops_a_dictation_or_meeting(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.hotkeys = ResettableHotkeys()
+    assert instance.handle({"command": "stop_note"})["ok"] is False
+    instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    refused = instance.handle({"command": "stop_note"})
+    assert refused == {"ok": False, "error": "No voice note is being recorded"}
+    assert instance.active.mode == "dictation"
+    assert instance.hotkeys.resets == 0  # the held key still stops the dictation
+    # Nor does the page's Record turn a dictation into a note: only the keys do.
+    assert instance.handle({"command": "record_note"})["ok"] is False
+    assert instance.active.mode == "dictation"
+
+
+def test_fn_n_turns_the_dictation_it_started_into_a_note(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states = overlay_states(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    started_at = states[-1]["started_at"]
+    note = instance.handle({"command": "record_note", "mode": "note", "source": "hotkey"})
+    assert note["mode"] == "note" and note["hands_free"] is True
+    assert states[-1]["kind"] == "handsfree" and states[-1]["message"] == "Voice note"
+    assert states[-1]["started_at"] == started_at  # the clock keeps counting
+    saved = instance.handle({"command": "stop", "source": "hotkey"})
+    assert saved["mode"] == "note" and saved["note_path"] and saved["status"] == "saved"
+    assert instance.injector.value == ""
+    assert states[-1]["message"] == "Note saved"
+
+
+def test_fn_n_saves_a_note_started_elsewhere(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.hotkeys = ResettableHotkeys()
+    instance.handle({"command": "start", "mode": "note"})
+    saved = instance.handle({"command": "record_note", "source": "hotkey"})
+    assert saved["mode"] == "note" and saved["note_path"]
+    # The keys took it for a new note: they are told it was saved instead.
+    assert instance.hotkeys.resets == 1
+    instance.handle({"command": "start", "mode": "meeting"})
+    refused = instance.handle({"command": "record_note", "source": "hotkey"})
+    assert refused == {"ok": False, "error": "Already recording a meeting"}
+
+
+def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
+    from talkies import macos
+    from talkies.daemon import Daemon
+
+    requests: list[dict[str, object]] = []
+    made: dict[str, object] = {}
+
+    class Listener:
+        def __init__(self, callback, *, hold_key: str, note_key: str | None) -> None:
+            self.callback = callback
+            made["note_key"] = note_key
+            self.machine = SimpleNamespace(locked=True)
+
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
+    monkeypatch.setattr(macos, "MacHotkeyListener", Listener)
+    monkeypatch.setattr(macos, "permissions", lambda prompt=False: {"accessibility": True})
+    config = Config()
+    fake_service = SimpleNamespace(config=config, handle=requests.append)
+    listener = Daemon(service=fake_service)._create_hotkey_listener()
+    assert made["note_key"] == "n"
+    listener.callback("record_note")
+    assert requests == [{"command": "record_note", "mode": "note", "source": "hotkey"}]
+    config.behavior.note_key = ""  # turned off
+    Daemon(service=fake_service)._create_hotkey_listener()
+    assert made["note_key"] is None

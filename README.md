@@ -126,6 +126,7 @@ The defaults match Wispr Flow:
 | Hold **fn** | Push to talk: speak, release to paste |
 | **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
+| **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
 | **Control+Command+V** | Paste the last transcript again |
 | **Control+Command+C** | Copy the last transcript |
 
@@ -171,7 +172,7 @@ talkies start           # start dictation
 talkies stop            # stop, transcribe, and paste/save
 talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
-talkies note            # start/stop a voice note; save Markdown + audio
+talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)

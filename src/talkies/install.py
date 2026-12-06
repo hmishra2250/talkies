@@ -20,6 +20,11 @@ CONTEXT_KEYBINDING_PATH = (
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies-context/"
 )
 CONTEXT_BINDING = "<Control><Super>m"
+# Start a voice note, and again save it: Fn+N on a Mac.
+NOTE_KEYBINDING_PATH = (
+    "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies-note/"
+)
+NOTE_BINDING = "<Control><Super>n"
 
 
 def _run(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
@@ -354,5 +359,11 @@ def install(binding: str) -> tuple[Path, str | None]:
         f"{talkies} context",
         path=CONTEXT_KEYBINDING_PATH,
         name="Talkies: paste the meeting so far",
+    )
+    install_hotkey(
+        NOTE_BINDING,
+        f"{talkies} note",
+        path=NOTE_KEYBINDING_PATH,
+        name="Talkies: record a voice note",
     )
     return service_path, command

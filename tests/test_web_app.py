@@ -561,3 +561,153 @@ return {
     assert result["dates"] == ["8", "9", "10"]
     assert [m[1] for m in result["months"]] == ["8", "1"]  # Nov at the start, Dec on the 1st
     assert result["titled"]
+
+
+# A voice note as /api/history?mode=note returns it.
+NOTE = """
+const note = (id, text) => ({
+  id, mode: "note", status: "saved", text, words: 2, duration_seconds: 9,
+  note_path: "/Users/me/.local/share/talkies/notes/n.md",
+  created_at: new Date(Date.now() - (100 - id) * 1000).toISOString(), metadata: {},
+});
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+"""
+
+
+def test_the_voice_notes_page_records_a_note_and_shows_it_when_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        NOTE
+        + """
+let notes = [note(1, "buy milk")];
+let health = { state: "idle" };
+H.routes["/api/health"] = () => ({ ok: true, service: health, build: "b1" });
+H.routes["/api/history"] = () => ({ ok: true, items: notes });
+go("notes");
+await H.advance(0);
+const idle = nodes.page.innerHTML;
+// The service records the note once the button asks it to.
+H.routes["/api/note/start"] = () => {
+  const started_at = new Date(Date.now() - 65000).toISOString();
+  health = { state: "recording", mode: "note", started_at };
+  return { ok: true, state: "recording", mode: "note" };
+};
+await click({ action: "note-start" });
+await H.advance(0);
+const recording = nodes.page.innerHTML;
+// Stop waits for the transcript; the saved note comes back at the top.
+H.routes["/api/note/stop"] = () => {
+  health = { state: "idle" };
+  notes = [note(2, "call the bank"), ...notes];
+  return { ok: true, state: "idle", mode: "note" };
+};
+await click({ action: "note-stop" });
+await H.advance(0);
+const saved = nodes.page.innerHTML;
+return {
+  idle, recording, saved, toast: nodes.toast.textContent,
+  posts: H.requests.filter((r) => r.method === "POST").map((r) => r.path),
+};
+""",
+    )
+    idle, recording, saved = result["idle"], result["recording"], result["saved"]
+    assert 'data-action="note-start"' in idle and "Record a voice note" in idle
+    # The keys, as keycaps, in place of "Record one from the Talkies menu bar".
+    assert "<kbd>fn</kbd><kbd>N</kbd>" in idle and "menu bar" not in idle
+    assert "never pasted" in idle
+    assert 'data-action="note-stop"' in recording and "Stop and save" in recording
+    assert ">1:05<" in recording and 'data-action="note-start"' not in recording
+    assert result["posts"] == ["/api/note/start", "/api/note/stop"]
+    assert result["toast"] == "Note saved"
+    assert 'data-action="note-start"' in saved
+    assert saved.index("call the bank") < saved.index("buy milk")
+
+
+def test_a_note_saved_from_the_keys_shows_saving_then_the_note(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        NOTE
+        + """
+let notes = [];
+let count = 0;
+let health = { state: "recording", mode: "note", started_at: new Date().toISOString() };
+H.routes["/api/health"] = () => ({ ok: true, service: health, build: "b1" });
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count, by_status: {} } });
+H.routes["/api/history"] = () => ({ ok: true, items: notes });
+await poll();
+go("notes");
+await H.advance(0);
+const empty = nodes.page.innerHTML;
+health = { state: "idle", busy: true };  // fn pressed: the note is being transcribed
+await poll();
+const saving = nodes.page.innerHTML;
+health = { state: "idle", busy: false };
+notes = [note(1, "remember the keys")];
+count = 1;
+await poll();
+await H.advance(0);
+return { empty, saving, saved: nodes.page.innerHTML };
+""",
+    )
+    assert "Stop and save" in result["empty"]
+    assert "Saving…" in result["saving"] and "disabled" in result["saving"]
+    assert "remember the keys" in result["saved"]
+    assert "Record a voice note" in result["saved"]
+
+
+def test_the_page_refuses_a_note_while_another_recording_runs(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        NOTE
+        + """
+H.routes["/api/health"] = () => ({ ok: true, service: { state: "recording", mode: "meeting" } });
+await poll();
+go("notes");
+await H.advance(0);
+return nodes.page.innerHTML;
+""",
+    )
+    assert re.search(r'data-action="note-start" disabled', str(result))
+
+
+def test_the_note_keys_are_shown_on_linux_and_where_they_are_listed(tmp_path: Path) -> None:
+    scenario = """
+H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
+S.insights.clear();
+go("notes");
+await H.advance(0);
+const notes = nodes.page.innerHTML;
+go("shortcuts");
+await H.advance(0);
+const shortcuts = nodes.page.querySelector('[data-region="keys"]').innerHTML;
+go("home");
+await H.advance(0);
+return { notes, shortcuts, home: nodes.page.innerHTML };
+"""
+    linux = run_page(tmp_path, scenario, search="?skin=gnome")
+    assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["notes"]
+    assert "<code>talkies note</code>" in linux["notes"]
+    assert "Voice note" in linux["shortcuts"]
+    assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["shortcuts"]
+    mac = run_page(tmp_path, scenario)
+    assert "<kbd>fn</kbd><kbd>N</kbd>" in mac["shortcuts"]
+    assert "fn saves it" in mac["shortcuts"]
+    # Try it, on Home's first run, names the gesture in one line.
+    assert "voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
+
+
+def test_the_note_keys_follow_the_setting(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.hotkey = { binding: "Alt_R", note_key: "j" };
+const moved = caps(noteKeys());
+S.hotkey = { binding: "Fn", note_key: "" };
+go("notes");
+await H.advance(0);
+return { moved, off: nodes.page.innerHTML };
+""",
+    )
+    assert result["moved"] == "<kbd>right ⌥</kbd><kbd>J</kbd>"
+    assert "menu bar" in result["off"] and "<kbd>" not in result["off"]

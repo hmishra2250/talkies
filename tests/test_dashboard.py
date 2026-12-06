@@ -664,3 +664,15 @@ def test_stats_count_notes_and_meetings_for_the_sidebar(tmp_path: Path) -> None:
         assert stats["count"] == sum(stats["by_mode"].values())
     finally:
         handle.shutdown()
+
+
+def test_the_voice_notes_page_starts_and_stops_a_note(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "h.sqlite3"))
+    handle = start_dashboard(service, port=0)
+    try:
+        assert _send_json(f"{handle.url}api/note/start", "POST", {})["ok"] is True
+        assert service.requests[-1] == {"command": "record_note"}
+        assert _send_json(f"{handle.url}api/note/stop", "POST", {})["ok"] is True
+        assert service.requests[-1] == {"command": "stop_note"}
+    finally:
+        handle.shutdown()

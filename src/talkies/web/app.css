@@ -540,6 +540,8 @@ kbd {
 html[data-skin="gnome"] kbd { font-size: 13px; height: 26px; border-radius: 6px; }
 .keys { display: inline-flex; gap: 4px; flex: none; align-items: center; }
 .keys .how { font-size: 12px; color: var(--ink2); margin-left: 4px; }
+/* Keycaps in a line of text (the voice note keys under Voice notes and in Try it). */
+p .keys { vertical-align: middle; margin: 0 2px; }
 
 /* ---------- Home ---------- */
 
@@ -720,6 +722,7 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 }
 .det .lines { max-height: none; overflow: visible; margin: 12px 0 16px; }
 .det .ln { grid-template-columns: 84px minmax(0, 1fr); }
+.clock { display: inline-flex; align-items: center; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--aqua); display: inline-block; margin-right: 8px; }
 .speakers { margin: 0 0 16px; display: grid; gap: 6px; }
 .speakers .vrow { grid-template-columns: 84px minmax(70px, auto) minmax(120px, 200px); align-items: center; margin: 0; }

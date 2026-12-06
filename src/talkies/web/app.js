@@ -238,10 +238,13 @@ async function loadHealth() {
   const started = writing.some((id) => !S.writing.includes(id));
   S.writing = writing;
   if (finished.length || started) refreshWritten(finished);
-  const sig = JSON.stringify([S.offline, S.service?.state, S.service?.busy, S.service?.permissions]);
+  // Whether the recording that is being saved now was a note, for the Voice notes page.
+  if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
+  else if (!S.service?.busy) S.noteRecording = false;
+  const sig = JSON.stringify([S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions]);
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
-    if (S.page === "home" || S.page === "settings") updatePage();
+    if (S.page === "home" || S.page === "settings" || S.page === "notes") updatePage();
   }
 }
 
@@ -830,6 +833,8 @@ function chart(days, firstCurrent) {
 function firstRunPage() {
   const live = S.service?.state === "recording";
   const key = talkKey();
+  const noteChord = noteKeys();
+  const notes = noteChord ? caps(noteChord, !mac()) : "";
   return `
     <h2 class="big">Welcome to Talkies</h2>
     <p class="lead">Speech becomes text on ${where()}. No account, and nothing is uploaded.</p>
@@ -838,6 +843,7 @@ function firstRunPage() {
       <span class="keycap${live ? " lit" : ""}">${esc(key)}</span>
       <b>${live ? "Listening. Let go to paste." : `Hold ${esc(key)}, say something, then let go`}</b>
       <p>Click into any text field first. What you say is pasted at the cursor, and every dictation shows up here.</p>
+      ${notes ? `<p>For a voice note that is kept and never pasted, press <span class="keys">${notes}</span>.</p>` : ""}
     </div>
     ${setupPanel()}`;
 }
@@ -1220,15 +1226,76 @@ async function writeUp(target) {
 function notesPage() {
   if (!S.notes) return '<p class="empty">Loading…</p>';
   const folder = S.notes.find((n) => n.note_path)?.note_path?.replace(/\/[^/]+$/, "");
-  const how = mac()
-    ? "Record one from the Talkies menu bar."
-    : "Run <code>talkies note</code> to start one, and again to save it.";
+  const keys = noteKeys();
+  const how = keys
+    ? `Press <span class="keys">${caps(keys, !mac())}</span> anywhere to start one, and again to save it.${
+        mac() ? "" : " In a terminal, <code>talkies note</code> does the same."
+      }`
+    : "Record one here or from the Talkies menu bar.";
   const foot = `<p class="note">${folder ? `Saved as Markdown in ${esc(tidyPath(folder))}. ` : ""}${how}</p>`;
-  if (!S.notes.length) return `<p class="lead">No voice notes yet.</p>${foot}`;
-  return `${dayGroups(S.notes, (item) => {
+  const service = S.service || {};
+  const recording = service.state === "recording" && service.mode === "note";
+  const saving = !recording && (S.noteAction === "stop" || (service.busy && S.noteRecording));
+  // Something else records (a dictation, a meeting): one recording at a time.
+  const other = service.state === "recording" && !recording;
+  const lead = recording
+    ? "Recording a voice note. Stop to save it here."
+    : saving
+      ? "Saving your voice note."
+      : `${S.notes.length ? "" : "No voice notes yet. "}A voice note is kept here, never pasted into the app in front.`;
+  const acts = recording
+    ? `<span class="clock"><span class="live-dot"></span><span data-region="note-clock">${fmtDur(noteElapsed())}</span></span><button type="button" class="btn pri" data-action="note-stop">Stop and save</button>`
+    : `<button type="button" class="btn pri" data-action="note-start"${saving || other || S.offline || S.noteAction ? " disabled" : ""}>${saving ? "Saving…" : "Record a voice note"}</button>`;
+  const head = `<div class="head"><p class="lead">${esc(lead)}</p><span class="acts">${acts}</span></div>`;
+  if (!S.notes.length) return `${head}${foot}`;
+  return `${head}${dayGroups(S.notes, (item) => {
     const length = item.duration_seconds ? fmtSeconds(item.duration_seconds) : "";
     return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(`${fmt(item.words)} ${plural(item.words, "word")}${length ? `, ${length}` : ""}`)}</span></span><span class="tm">${esc(timeLabel(item.created_at))}</span></button>`;
   })}${foot}`;
+}
+
+// The keys that start a voice note and save it: the talk key and N on a Mac (behavior.note_key,
+// "" turns them off), the desktop shortcut that talkies install sets up on Linux.
+function noteKeys() {
+  if (!mac()) return ["Ctrl", "Super", "N"];
+  const key = S.hotkey?.note_key ?? S.service?.note_key ?? "n";
+  if (!key) return null;
+  const binding = S.hotkey?.binding || S.service?.hold_key || "Fn";
+  return [...binding.split("+"), key];
+}
+
+function noteElapsed() {
+  const started = Date.parse(S.service?.started_at || "");
+  return Number.isNaN(started) ? 0 : (Date.now() - started) / 1000;
+}
+
+// The recording note's clock counts every second, between the health checks.
+function paintNoteClock() {
+  const clock = region("note-clock");
+  if (clock) clock.textContent = fmtDur(noteElapsed());
+}
+
+// Record a voice note and Stop and save. Stopping waits for the transcript, so the saved note is
+// at the top of the list when the button comes back.
+async function noteCommand(path) {
+  S.noteAction = path;
+  updatePage();
+  try {
+    await sendJson(`/api/note/${path}`, "POST", {});
+    if (path === "stop") showToast("Note saved");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.noteAction = "";
+  await loadHealth();
+  if (path === "stop") {
+    await loadStats();
+    await loadNotes();
+  }
+  if (S.page === "notes") {
+    updatePage();
+    renderHeader();
+  }
 }
 
 // Items under a header per day, each day its own group, as in History.
@@ -1595,6 +1662,7 @@ function updateShortcuts() {
     rows.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
       ["Cancel", "Stops without pasting; the recording stays in History", caps(["Escape"]), ""],
+      ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys()), ""]] : []),
       ["Paste last transcript", "Into whatever app you’re in", caps(["⌃", "⌘", "V"], true), ""],
       ["Copy last transcript", "To the clipboard", caps(["⌃", "⌘", "C"], true), ""],
     );
@@ -1602,6 +1670,7 @@ function updateShortcuts() {
     rows.push(
       ["Hands-free", "Keeps listening until you press it again", caps(binding), "twice"],
       ["Cancel", "Use ✕ on the recording overlay; the recording stays in History", "", ""],
+      ["Voice note", "Kept in Voice notes, never pasted; press it again to save it", caps(noteKeys(), true), ""],
     );
   }
   keys.innerHTML = `<div class="sh"><h2>Keys</h2></div>
@@ -1861,6 +1930,12 @@ async function onClick(event) {
       break;
     case "mtg-start":
       await meetingCommand("start", {});
+      break;
+    case "note-start":
+      await noteCommand("start");
+      break;
+    case "note-stop":
+      await noteCommand("stop");
       break;
     case "mtg-stop":
       // Save the last keystrokes before the meeting stops, not 600 ms after.
@@ -2492,6 +2567,7 @@ const LINUX_KEYS = {
 
 function keyLabel(part) {
   const table = mac() ? MAC_KEYS : LINUX_KEYS;
+  if (/^[a-z]$/.test(part)) return part.toUpperCase(); // as on the keycap
   return table[part] || part.replace(/^XF86/, "").replace(/_/g, " ");
 }
 
@@ -2713,6 +2789,9 @@ function boot() {
   window.setInterval(() => {
     if (!document.hidden) poll();
   }, POLL_MS);
+  window.setInterval(() => {
+    if (!document.hidden && S.page === "notes") paintNoteClock();
+  }, 1000);
   // The Meeting page follows the live transcript more closely than the rest of the window.
   window.setInterval(async () => {
     if (document.hidden || S.page !== "meetings" || S.offline) return;

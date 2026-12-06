@@ -98,7 +98,9 @@ def test_install_app_without_an_old_agent_only_opens_the_app(tmp_path, monkeypat
     assert commands == []
 
 
-def test_gnome_gets_the_talk_key_and_the_paste_meeting_shortcut(monkeypatch, tmp_path) -> None:
+def test_gnome_gets_the_talk_key_the_paste_meeting_and_the_voice_note_shortcuts(
+    monkeypatch, tmp_path
+) -> None:
     from talkies import install
 
     calls: list[list[str]] = []
@@ -122,11 +124,19 @@ def test_gnome_gets_the_talk_key_and_the_paste_meeting_shortcut(monkeypatch, tmp
     assert eval(state["custom-keybindings"]) == [  # noqa: S307 - the gsettings list we wrote
         install.KEYBINDING_PATH,
         install.CONTEXT_KEYBINDING_PATH,
+        install.NOTE_KEYBINDING_PATH,
     ]
-    bindings = {c[-1] for c in calls if c[-2] == "binding"}
-    assert bindings == {"<Control>space", "<Control><Super>m"}
+    bindings = [c[-1] for c in calls if c[-2] == "binding"]
+    assert bindings == ["<Control>space", "<Control><Super>m", "<Control><Super>n"]
     commands = [c[-1] for c in calls if c[-2] == "command"]
     assert commands[0].endswith(" toggle") and commands[1].endswith(" context")
+    # Ctrl+Super+N starts a voice note and saves it, as fn+N does on a Mac.
+    assert commands[2].endswith(" note")
+    names = [c[-1] for c in calls if c[-2] == "name"]
+    assert names[2] == "Talkies: record a voice note"
+    # Installing again (an update) adds nothing twice.
+    install.install("<Control>space")
+    assert len(eval(state["custom-keybindings"])) == 3  # noqa: S307
 
 
 def test_quit_running_app_leaves_a_recording_alone(monkeypatch) -> None:

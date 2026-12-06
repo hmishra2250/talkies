@@ -416,3 +416,69 @@ def test_reset_while_the_hold_key_is_down_ignores_its_release() -> None:
     # The release was not a tap, so a quick press is not a double tap.
     assert commands(machine.feed(KeyEvent("press", "Fn", 1.4, 63))) == []
     assert not machine.locked
+
+
+def note_machine() -> HoldKeyStateMachine:
+    return HoldKeyStateMachine(
+        "Fn", start_delay_seconds=0.12, lock_key="space", cancel_key="Escape", note_key="n"
+    )
+
+
+def test_fn_n_records_a_note_and_the_next_fn_press_saves_it() -> None:
+    machine = note_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    assert commands(machine.feed(KeyEvent("press", "n", 1.05, 45))) == ["record_note"]
+    assert machine.locked
+    assert commands(machine.feed(KeyEvent("release", "n", 1.1, 45))) == []
+    # Letting go of fn neither stops the note nor counts as a tap; no dictation starts.
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.2, 63))) == []
+    assert commands(machine.tick(5.0)) == []
+    assert commands(machine.feed(KeyEvent("press", "Fn", 6.0, 63))) == ["stop"]
+    # fn + N again: fn has already saved the note, so the N does nothing more.
+    assert commands(machine.feed(KeyEvent("press", "n", 6.05, 45))) == []
+    assert commands(machine.feed(KeyEvent("release", "Fn", 6.1, 63))) == []
+    assert not machine.recording
+
+
+def test_fn_n_after_the_dictation_started_turns_it_into_the_note() -> None:
+    machine = note_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    assert commands(machine.tick(1.2)) == ["start"]
+    assert commands(machine.feed(KeyEvent("press", "n", 1.3, 45))) == ["record_note"]
+    # The release that would have stopped (and pasted) the dictation does nothing.
+    assert commands(machine.feed(KeyEvent("release", "Fn", 1.4, 63))) == []
+    assert machine.recording
+    assert commands(machine.feed(KeyEvent("press", "Fn", 9.0, 63))) == ["stop"]
+
+
+def test_n_again_while_fn_is_still_held_saves_the_note() -> None:
+    machine = note_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    assert commands(machine.feed(KeyEvent("press", "n", 1.05, 45))) == ["record_note"]
+    machine.feed(KeyEvent("release", "n", 1.1, 45))
+    assert commands(machine.feed(KeyEvent("press", "n", 4.0, 45))) == ["stop"]
+    assert commands(machine.feed(KeyEvent("release", "Fn", 4.1, 63))) == []
+    assert not machine.recording
+    # The release was not a tap: a quick press after it starts a fresh hold.
+    assert commands(machine.feed(KeyEvent("press", "Fn", 4.2, 63))) == []
+    assert commands(machine.tick(4.4)) == ["start"]
+
+
+def test_escape_cancels_a_note_from_the_keys() -> None:
+    machine = note_machine()
+    machine.feed(KeyEvent("press", "Fn", 1.0, 63))
+    machine.feed(KeyEvent("press", "n", 1.05, 45))
+    machine.feed(KeyEvent("release", "Fn", 1.2, 63))
+    assert commands(machine.feed(KeyEvent("press", "Escape", 3.0, 53))) == ["cancel"]
+    assert not machine.recording
+
+
+def test_n_without_fn_or_without_a_note_key_is_just_typing() -> None:
+    machine = note_machine()
+    assert commands(machine.feed(KeyEvent("press", "n", 1.0, 45))) == []
+    assert not machine.recording
+    plain = wispr_machine()
+    plain.feed(KeyEvent("press", "Fn", 2.0, 63))
+    assert commands(plain.feed(KeyEvent("press", "n", 2.05, 45))) == []
+    assert commands(plain.tick(2.5)) == []  # fn + another key is not a dictation
+    assert XInputHotkeyListener(lambda _command: None).machine.note_key is None
