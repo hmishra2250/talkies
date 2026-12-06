@@ -166,6 +166,17 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.add(self, name: "talkies")
+        // The page's uncaught errors reach the window's log (Console.app, "TalkiesWindow"): a
+        // page that fails in WebKit alone otherwise shows nothing anywhere.
+        config.userContentController.addUserScript(
+            WKUserScript(
+                source: """
+                    window.addEventListener('error', (e) => window.webkit.messageHandlers.talkies
+                      .postMessage({ log: `error: ${e.message} at ${e.filename}:${e.lineno}` }));
+                    window.addEventListener('unhandledrejection', (e) => window.webkit.messageHandlers
+                      .talkies.postMessage({ log: `rejection: ${e.reason?.stack || e.reason}` }));
+                    """,
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
     }
@@ -211,6 +222,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             let ok = await Self.isDashboard(base)
             guard let self, attempt == self.loads else { return }  // a newer load took over
             guard ok else {
+                NSLog("Talkies window: %@ did not answer as Talkies", base.absoluteString)
                 self.offline()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
                     if self?.ready == false { self?.load() }
@@ -292,9 +304,14 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any] else { return }
+        if let line = body["log"] as? String {
+            NSLog("Talkies window page: %@", String(line.prefix(2000)))
+            return
+        }
         // The service refused the page's key (Talkies restarted since it loaded): load the page
         // again with the key the new daemon wrote.
         if body["reload"] as? Bool == true {
+            NSLog("Talkies window: the service refused the page's key; loading it again")
             load()
             return
         }

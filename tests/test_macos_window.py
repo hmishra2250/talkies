@@ -118,7 +118,7 @@ def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
     assert "HMAC<SHA256>.isValidAuthenticationCode(" in source
     assert "completionHandler(nil)" in source and "delegate: refuse" in source
     assert 'appendingPathComponent("talkies/dashboard-token")' in source
-    assert "guard ok else {\n                self.offline()" in source
+    assert "guard ok else {" in source and "self.offline()" in source
     # A page queued for an earlier load isn't replayed over this one.
     assert "pending = nil  // this load shows `page`" in source
 
@@ -220,3 +220,10 @@ def test_the_window_registers_the_bundled_fonts_and_draws_the_field() -> None:
     assert 'body["toast"]' in source
     # The static "Nothing leaves this Mac" badge is gone from the toolbar (design system v2).
     assert 'Nothing leaves this Mac")' not in source
+
+
+def test_the_pages_errors_reach_the_windows_log() -> None:
+    # A page that fails in WebKit alone showed nothing anywhere; its errors now reach the log.
+    source = (Path(__file__).parents[1] / "src/talkies/native/window.swift").read_text()
+    assert "unhandledrejection" in source and "postMessage({ log:" in source
+    assert 'NSLog("Talkies window page: %@"' in source
