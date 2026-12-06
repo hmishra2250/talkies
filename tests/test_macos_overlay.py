@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import queue
 import sys
+import time
 
 import pytest
 
@@ -9,100 +10,46 @@ if sys.platform != "darwin":
     pytest.skip("the macOS pill needs AppKit", allow_module_level=True)
 pytest.importorskip("AppKit")
 
+from talkies import macos_fonts  # noqa: E402
 from talkies import macos_overlay as mo  # noqa: E402
+from talkies import overlay as ov  # noqa: E402
+from talkies.overlay import pill_content  # noqa: E402
 
 pytestmark = pytest.mark.macos
 
-SPEC_STATES = [
-    {"status": "recording", "kind": "live", "message": "Listening", "action": "cancel"},
-    {"status": "recording", "kind": "handsfree", "message": "Hands-free", "action": "stop"},
-    {"status": "transcribing", "kind": "work", "message": "Transcribing", "action": ""},
-    {
-        "status": "ready",
-        "kind": "done",
-        "message": "42 words",
-        "detail": "→ Mail",
-        "action": "undo_paste",
-    },
-    {"status": "ready", "kind": "quiet", "message": "Didn’t catch that", "action": ""},
-    {
-        "status": "ready",
-        "kind": "error",
-        "message": "Allow Accessibility",
-        "action": "open_permissions",
-    },
-]
-
-
-# ---- model ----------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("status", "kind", "action"),
-    [
-        ("recording", "live", "cancel"),
-        ("transcribing", "work", ""),
-        ("ready", "info", ""),
-        ("cancelled", "quiet", ""),
-    ],
-)
-def test_legacy_state_derives_kind_and_action(status: str, kind: str, action: str) -> None:
-    model = mo.pill_model({"status": status})
-
-    assert model is not None
-    assert model.kind == kind
-    assert model.action == action
-
-
-def test_legacy_show_cancel_maps_to_cancel_action() -> None:
-    model = mo.pill_model({"status": "transcribing", "show_cancel": True})
-
-    assert model is not None and model.action == "cancel"
-
-
-def test_legacy_hands_free_detail_is_handsfree() -> None:
-    model = mo.pill_model({"status": "recording", "detail": "Hands-free"})
-
-    assert model is not None and model.kind == "handsfree"
-
-
-def test_hidden_state_has_no_model() -> None:
-    assert mo.pill_model({"status": "hidden"}) is None
-
-
-def test_explicit_kind_and_action_win() -> None:
-    model = mo.pill_model(
+# (state, the spec's drawn width, or None for "at most 200")
+SPEC_STATES = {
+    "listening": ({"kind": "live", "message": "Listening", "action": "cancel"}, 56),
+    "working": ({"kind": "work", "message": "Transcribing"}, 44),
+    "pasted": (
+        {"kind": "done", "message": "42 words", "detail": "→ Mail", "action": "undo_paste"},
+        138,
+    ),
+    "copied": ({"kind": "done", "message": "42 words", "detail": "Copied"}, 76),
+    "handsfree": (
+        {"kind": "handsfree", "message": "Hands-free", "started_at": time.time() - 84},
+        None,
+    ),
+    "miss": ({"kind": "quiet", "message": "Didn’t catch that"}, 120),
+    "permissions": (
         {
-            "status": "ready",
-            "kind": "done",
-            "message": "42 words",
-            "detail": "→ Mail",
-            "action": "undo_paste",
-            "show_cancel": True,
-            "auto_hide_ms": 1500,
-        }
-    )
-
-    assert model == mo.PillModel("done", "42 words", "→ Mail", "undo_paste", 1500)
+            "kind": "error",
+            "message": "Allow Accessibility",
+            "detail": "Text is on the clipboard",
+            "action": "open_permissions",
+        },
+        None,
+    ),
+}
 
 
-def test_unknown_action_and_kind_are_ignored() -> None:
-    model = mo.pill_model({"status": "ready", "kind": "party", "action": "explode"})
-
-    assert model is not None
-    assert model.kind == "info"
-    assert model.action == ""
+@pytest.fixture
+def controller() -> mo.OverlayController:
+    return mo.OverlayController(queue.Queue(), appearance="light", reduce_motion=True)
 
 
-def test_live_states_drop_detail_for_the_clock() -> None:
-    model = mo.pill_model({"status": "recording", "kind": "live", "detail": "Dictation"})
-
-    assert model is not None and model.meta == ""
-
-
-def test_level_is_clamped() -> None:
-    assert mo.pill_model({"status": "recording", "level": 3}).level == 1.0
-    assert mo.pill_model({"status": "recording", "level": "loud"}).level is None
+def _render(controller: mo.OverlayController, state: dict) -> float:
+    return controller.render(pill_content(state), state)
 
 
 def test_elapsed_clock_format() -> None:
@@ -111,95 +58,133 @@ def test_elapsed_clock_format() -> None:
     assert mo.format_elapsed(600) == "10:00"
 
 
-# ---- layout ---------------------------------------------------------------------------------
+@pytest.mark.parametrize("name", sorted(SPEC_STATES))
+def test_every_state_is_26_tall_and_as_wide_as_drawn(controller, name: str) -> None:
+    state, drawn = SPEC_STATES[name]
+    width = _render(controller, state)
+
+    assert controller.body.frame().size.height == mo.HEIGHT == 26
+    assert controller.body.layer().cornerRadius() == 13
+    assert controller.body.frame().size.width == width
+    assert ov.PILL_MIN_WIDTH <= width <= mo.PILL_MAX_WIDTH
+    if drawn is not None:
+        assert width == pytest.approx(drawn, abs=2)
+    for view in controller.parts:
+        if not view.isHidden():
+            frame = view.frame()
+            assert frame.origin.x >= 0 and frame.origin.x + frame.size.width <= width + 2.5
+            assert frame.origin.y + frame.size.height / 2 == pytest.approx(mo.HEIGHT / 2, abs=0.5)
+
+
+def test_listening_shows_microphone_and_bars_only(controller) -> None:
+    _render(controller, SPEC_STATES["listening"][0])
+
+    shown = [view for view in controller.parts if not view.isHidden()]
+    assert shown == [controller.mic, controller.bars_view]
+    assert controller.button.isHidden()
+
+
+def test_working_is_three_centred_dots(controller) -> None:
+    _render(controller, SPEC_STATES["working"][0])
+
+    assert [view for view in controller.parts if not view.isHidden()] == [controller.dots_view]
+    assert controller.dots_view.frame().origin.x == 13
+
+
+def test_hands_free_stop_has_a_28_point_hit_area(controller) -> None:
+    width = _render(controller, SPEC_STATES["handsfree"][0])
+
+    stop = controller.stop_view.frame()
+    assert stop.size.width == stop.size.height == 18
+    assert stop.origin.x + stop.size.width == width - (ov.PILL_PAD - ov.PILL_STOP_OVERHANG)
+    hit = controller.button.frame()
+    assert not controller.button.isHidden()
+    assert hit.size.height == 28 and hit.size.width >= 28
+    assert hit.origin.x - mo.MARGIN + hit.size.width / 2 == pytest.approx(
+        stop.origin.x + stop.size.width / 2
+    )
+    assert controller.quiet.stringValue().count(":") == 1
+
+
+def test_pasted_shows_the_undo_hint(controller) -> None:
+    _render(controller, SPEC_STATES["pasted"][0])
+
+    assert controller.label.stringValue() == "Pasted in Mail"
+    assert controller.quiet.stringValue() == "⌘Z"
+    assert not controller.glyph.isHidden() and not controller.button.isHidden()
+
+
+def test_undo_goes_when_it_is_no_longer_safe(controller) -> None:
+    _render(controller, SPEC_STATES["pasted"][0])
+    before = controller.width
+
+    controller._drop_undo()
+
+    assert controller.button.isHidden() and controller.quiet.isHidden()
+    assert controller.label.stringValue() == "Pasted in Mail"
+    assert controller.width < before
+
+
+def test_long_results_drop_the_detail_then_stay_within_200(controller) -> None:
+    width = _render(
+        controller,
+        {"kind": "error", "message": "Allow Accessibility", "detail": "Text is on the clipboard"}
+        | {"action": "open_permissions"},
+    )
+
+    assert width <= 200
+    assert controller.quiet.isHidden()
+    assert not controller.chip.isHidden()
+    long = _render(controller, {"kind": "info", "message": "x" * 120})
+    assert long == 200
+
+
+def test_the_type_is_atkinson_hyperlegible_next(controller) -> None:
+    for field in (controller.label, controller.quiet, controller.chip_label):
+        assert field.font().familyName() == macos_fonts.UI_FAMILY
+        assert field.font().pointSize() == 11.5
+
+
+@pytest.mark.parametrize("look", ["light", "dark"])
+def test_glass_or_opaque_by_reduce_transparency(look: str) -> None:
+    glass = mo.OverlayController(queue.Queue(), appearance=look, reduce_transparency=False)
+    glass.forced_contrast = False
+    glass.restyle()
+    opaque = mo.OverlayController(queue.Queue(), appearance=look, reduce_transparency=True)
+
+    assert not glass.glass.isHidden() and opaque.glass.isHidden()
+    assert glass.dark == (look == "dark")
+    top, bottom = glass.fill.colors()
+    assert _alpha(top) == pytest.approx(mo.PALETTE[look]["fill_top"][1])
+    assert _alpha(bottom) == pytest.approx(mo.PALETTE[look]["fill_bottom"][1])
+    assert all(_alpha(colour) == 1.0 for colour in opaque.fill.colors())
+
+
+def test_regular_glass_on_macos_26() -> None:
+    if mo._glass_class() is None:
+        pytest.skip("Liquid Glass needs macOS 26")
+    controller = mo.OverlayController(queue.Queue(), reduce_transparency=False)
+
+    assert controller.glass.style() == 0  # regular, not clear
 
 
 @pytest.mark.parametrize(
-    ("label_w", "meta_w", "action_w"),
-    [(60, 30, 28), (88, 0, 0), (60, 45, 36), (130, 0, 49), (300, 120, 49)],
+    "state",
+    [
+        {"kind": "handsfree"},
+        {"kind": "done", "detail": "→ Mail", "action": "undo_paste"},
+        {"kind": "error", "message": "Allow", "action": "open_permissions"},
+        {"kind": "info", "message": "Zoom call", "action": "record_meeting"},
+    ],
 )
-def test_label_always_starts_after_the_fixed_indicator_slot(
-    label_w: float, meta_w: float, action_w: float
-) -> None:
-    layout = mo.pill_layout(label_w, meta_w, action_w)
-
-    assert layout.slot_x == mo.PAD_LEFT
-    assert layout.label_x == mo.PAD_LEFT + mo.SLOT + mo.GAP == 42
-    assert layout.width >= mo.MIN_WIDTH
-
-
-def test_short_content_keeps_minimum_width_and_label_takes_the_slack() -> None:
-    layout = mo.pill_layout(60, 30, 28)
-
-    assert layout.width == mo.MIN_WIDTH
-    assert layout.action_x == mo.MIN_WIDTH - mo.PAD_RIGHT_ACTION - 28
-    assert layout.meta_x + 30 + mo.GAP == layout.action_x
-
-
-def test_right_padding_depends_on_the_action_button() -> None:
-    with_action = mo.pill_layout(200, 0, 28)
-    plain = mo.pill_layout(200, 0, 0)
-
-    assert with_action.width == 42 + 200 + mo.GAP + 28 + mo.PAD_RIGHT_ACTION
-    assert plain.width == 42 + 200 + mo.PAD_RIGHT_PLAIN
-
-
-# ---- views (offscreen: render() never orders the panel front) -----------------------------
-
-
-@pytest.fixture(scope="module")
-def controller() -> mo.OverlayController:
-    controller = mo.OverlayController(queue.Queue())
-    controller.reduce_motion = True
-    return controller
-
-
-@pytest.mark.parametrize("state", SPEC_STATES, ids=[s["kind"] for s in SPEC_STATES])
-def test_every_state_lines_up_and_centres(controller: mo.OverlayController, state) -> None:
-    model = mo.pill_model(state)
-    width = controller.render(model)
-
-    label = controller.label.frame()
-    assert label.origin.x + mo.TEXT_INSET == 42
-    assert label.origin.y + label.size.height / 2 == pytest.approx(mo.HEIGHT / 2, abs=0.5)
-    assert controller.slot.frame().origin.x == mo.PAD_LEFT
-    assert width >= mo.MIN_WIDTH
-    assert controller.body.frame().size.width == width
-    assert controller.button.isHidden() == (not state["action"])
-    if state["action"]:
-        button = controller.button.frame()
-        assert button.size.height == mo.BUTTON_H
-        assert button.origin.y + button.size.height / 2 == mo.HEIGHT / 2
-        assert button.origin.x + button.size.width == width - mo.PAD_RIGHT_ACTION
-    glow = state["kind"] in mo.LIVE_KINDS
-    assert controller.glow.isHidden() is not glow
-    assert controller.ring.isHidden() is not glow
-
-
-def test_live_meta_is_the_clock(controller: mo.OverlayController) -> None:
-    controller.kind = ""
-    controller.live_started = None
-    controller.render(mo.pill_model(SPEC_STATES[0]))
-
-    assert controller.meta.stringValue() == "0:00"
-
-
-def test_done_meta_is_the_detail(controller: mo.OverlayController) -> None:
-    controller.render(mo.pill_model(SPEC_STATES[3]))
-
-    assert controller.meta.stringValue() == "→ Mail"
-    assert not controller.check.isHidden()
-
-
-@pytest.mark.parametrize("action", sorted(mo.ACTIONS))
-def test_action_button_puts_its_action_on_the_queue(action: str) -> None:
+def test_the_control_puts_its_action_on_the_queue(state: dict) -> None:
     actions: queue.Queue[str] = queue.Queue()
-    controller = mo.OverlayController(actions)
-    controller.render(mo.pill_model({"status": "ready", "kind": "info", "action": action}))
+    controller = mo.OverlayController(actions, reduce_motion=True)
+    controller.render(pill_content(state), state)
 
     controller.button.performClick_(None)
 
-    assert actions.get_nowait() == action
+    assert actions.get_nowait() == pill_content(state).action
     assert controller.button.acceptsFirstMouse_(None)
 
 
@@ -210,3 +195,9 @@ def test_legacy_cancel_selector_still_cancels() -> None:
     target.cancel_(None)
 
     assert actions.get_nowait() == "cancel"
+
+
+def _alpha(colour) -> float:
+    import Quartz
+
+    return float(Quartz.CGColorGetAlpha(colour))

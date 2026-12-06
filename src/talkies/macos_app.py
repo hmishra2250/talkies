@@ -125,18 +125,20 @@ MENU_BAR_GLYPH_CARET = (
     (12, 2.5, 4, 1.5, 0.75),
     (12, 14, 4, 1.5, 0.75),
 )
-# (first menu line, menu bar tooltip). {key} is the hold key, e.g. "fn".
+# (first menu line, menu bar tooltip). {key} is the hold key, e.g. "fn". The first line is a
+# plain statement, as in docs/design-system/v2 ("Talkies is ready", "Listening in Slack"); a
+# recording's elapsed time follows it, quieter.
 MENU_TEXT: dict[str, tuple[str, str]] = {
-    "ready": ("Ready to Dictate", "Talkies is ready. Hold {key} to dictate."),
-    "recording": ("Listening…", "Listening…"),
-    "hands_free": ("Listening…", "Listening hands-free. Press {key} to finish."),
-    "note": ("Recording a Voice Note…", "Recording a voice note…"),
-    "meeting": ("Recording a Meeting…", "Recording a meeting…"),
-    "transcribing": ("Transcribing…", "Transcribing…"),
-    "loading": ("Loading the Speech Model…", "Loading the speech model…"),
-    "permission": ("Permission Needed", "Talkies needs permission. Open the menu."),
-    "starting": ("Starting Talkies…", "Starting Talkies…"),
-    "stopped": ("Talkies Isn't Running", "Talkies isn't running."),
+    "ready": ("Talkies is ready", "Talkies is ready. Hold {key} to dictate."),
+    "recording": ("Listening", "Listening…"),
+    "hands_free": ("Listening hands-free", "Listening hands-free. Press {key} to finish."),
+    "note": ("Recording a voice note", "Recording a voice note…"),
+    "meeting": ("Recording a meeting", "Recording a meeting…"),
+    "transcribing": ("Transcribing", "Transcribing…"),
+    "loading": ("Loading the speech model", "Loading the speech model…"),
+    "permission": ("Talkies needs permission", "Talkies needs permission. Open the menu."),
+    "starting": ("Starting Talkies", "Starting Talkies…"),
+    "stopped": ("Talkies isn't running", "Talkies isn't running."),
 }
 WINDOW_METRICS = {
     "default_size": (960, 680),
@@ -161,6 +163,7 @@ class MenuState:
     available: bool = False  # the daemon answers requests
     mode: str | None = None
     needs_permission: bool = False
+    elapsed: str = ""  # m:ss since the recording began, shown after the title
 
     @property
     def icon(self) -> str:
@@ -172,15 +175,12 @@ class MenuState:
 
 
 def _state(
-    kind: str, text_key: str | None = None, *, key: str = "fn", suffix: str = "", **fields: Any
+    kind: str, text_key: str | None = None, *, key: str = "fn", app: str = "", **fields: Any
 ) -> MenuState:
     title, tooltip = MENU_TEXT[text_key or kind]
-    return MenuState(
-        kind,
-        f"{title} {suffix}".strip(),
-        tooltip=tooltip.format(key=key),
-        **fields,
-    )
+    if app and (text_key or kind) in {"recording", "hands_free"}:
+        title = f"{title} in {app}"
+    return MenuState(kind, title, tooltip=tooltip.format(key=key), **fields)
 
 
 def missing_permissions(status: dict[str, Any], microphone: str = "unknown") -> list[str]:
@@ -228,7 +228,8 @@ def menu_state(
             kind,
             text,
             key=key,
-            suffix=elapsed_label(status.get("started_at"), now),
+            app=str(status.get("app") or status.get("app_name") or ""),
+            elapsed=elapsed_label(status.get("started_at"), now),
             recording=True,
             available=True,
             mode=mode,
@@ -628,6 +629,253 @@ ASSISTANT_MENU = (("claude", "Claude"), ("chatgpt", "ChatGPT"))
 ASK_PRESETS = ("catch_up", "reply", "explain", "decisions", "follow_up")
 
 
+# --- the menu-bar menu, as data -----------------------------------------------------------------
+#
+# docs/design-system/v2/index.html, "The menu-bar menu": the system NSMenu, set in Atkinson
+# Hyperlegible Next (NSMenu.font), with exactly today's items in today's order, at rest and while
+# recording. menu_items() decides the items; render_menu() turns them into NSMenuItems.
+
+MENU_FONT_WEIGHT = 400
+MENU_HEADER_WEIGHT = 650  # the spec's --ui-strong for Atkinson Hyperlegible Next
+
+
+@dataclass(frozen=True, slots=True)
+class MenuItem:
+    title: str = ""
+    action: str | None = None  # selector on the controller
+    key: str = ""
+    modifiers: str = "cmd"  # "cmd", "ctrl+cmd" or "none"
+    enabled: bool = True
+    checked: bool | None = None
+    represented: str | None = None
+    header: bool = False  # the first line: the status, in the strong weight
+    trailing: str = ""  # quieter text after the title: a recording's elapsed time
+    tooltip: str = ""
+    indent: int = 0
+    submenu: tuple[MenuItem, ...] = ()
+    separator: bool = False
+
+
+SEPARATOR = MenuItem(separator=True)
+
+
+def ask_submenu() -> tuple[MenuItem, ...]:
+    """Ask About … Meeting: each assistant, then its questions."""
+
+    items: list[MenuItem] = []
+    for assistant, name in ASSISTANT_MENU:
+        items.append(MenuItem(name, enabled=False))
+        for preset in ASK_PRESETS:
+            items.append(
+                MenuItem(
+                    PRESETS[preset][0],
+                    "askAssistant:",
+                    represented=f"{assistant}:{preset}",
+                    indent=1,
+                )
+            )
+    return tuple(items)
+
+
+def menu_items(
+    state: MenuState,
+    status: dict[str, Any],
+    *,
+    microphone: str = "unknown",
+    last_error: str | None = None,
+    login_enabled: bool | None = None,
+) -> list[MenuItem]:
+    """The status menu's items for the current state, top to bottom.
+
+    ``login_enabled`` is None when Talkies is not running from its app bundle (no Open at Login).
+    """
+
+    items: list[MenuItem] = []
+
+    def add(title: str, action: str | None = None, **fields: Any) -> None:
+        if action is None:
+            fields["enabled"] = False
+        else:
+            fields.setdefault("enabled", True)
+        items.append(MenuItem(title, action, **fields))
+
+    add(
+        state.title,
+        header=True,
+        trailing=state.elapsed,
+        tooltip=f"Last error: {last_error}" if last_error else "",
+    )
+    if state.available and not state.recording and not state.busy:
+        add(hold_hint(status.get("hold_key")))
+    if last_error:
+        add(f"Last Error: {last_error[:80]}")
+    items.append(SEPARATOR)
+    usable = state.available and not state.busy
+    if state.recording:
+        verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
+        add(verb, "primary:", enabled=usable)
+        add("Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable)
+    else:
+        add("Start Dictation", "primary:", enabled=usable)
+    note = state.recording and state.mode == "note"
+    meeting = state.recording and state.mode == "meeting"
+    add(
+        "Stop Voice Note" if note else "Record Voice Note",
+        "toggleNote:",
+        enabled=usable and (note or not state.recording),
+    )
+    detected = status.get("meeting_detected")
+    add(
+        "Stop Meeting Recording"
+        if meeting
+        else f"Record {detected} Meeting"
+        if detected
+        else "Record Meeting",
+        "toggleMeeting:",
+        enabled=usable and (meeting or not state.recording),
+    )
+    live = state.recording and state.mode in {"meeting", "note"}
+    if live or (usable and not state.recording):
+        # Mid-meeting (or just after one): bring the conversation to an assistant.
+        items.append(SEPARATOR)
+        add(
+            "Paste Meeting So Far" if live else "Paste Last Meeting",
+            "pasteContext:",
+            key="m",
+            modifiers="ctrl+cmd",
+            enabled=state.available,
+        )
+        items.append(
+            MenuItem(
+                "Ask About This Meeting" if live else "Ask About Last Meeting",
+                enabled=state.available,
+                submenu=ask_submenu(),
+            )
+        )
+    items.append(SEPARATOR)
+    idle = usable and not state.recording
+    add("Paste Last Transcript", "pasteLast:", key="v", modifiers="ctrl+cmd", enabled=idle)
+    add("Copy Last Transcript", "copyLast:", key="c", modifiers="ctrl+cmd", enabled=idle)
+    items.append(SEPARATOR)
+    add("Open Talkies…", "openWindow:", key=",")
+    add("Shortcuts…", "openShortcuts:")
+    if "permissions" in status:
+        items.append(SEPARATOR)
+        granted = dict(status.get("permissions") or {})
+        granted["microphone"] = microphone == "granted"
+        names = ("microphone", "accessibility", "input_monitoring")
+        if all(granted.get(name) for name in names):
+            add("Permissions: All Allowed", "noop:", checked=True, enabled=False)
+        else:
+            add("Permissions")
+            for name in names:
+                label = PERMISSION_LABELS[name]
+                if granted.get(name):
+                    add(label, "noop:", checked=True, enabled=False)
+                else:
+                    add(f"{label} — Allow…", "openPermission:", represented=name)
+    items.append(SEPARATOR)
+    if login_enabled is not None:
+        add("Open at Login", "toggleLogin:", checked=login_enabled)
+    # quit:, not terminate: — AppKit gives a terminate: item an icon, which the spec's menu has
+    # not, and which pushes Open at Login's check out of the check column.
+    add("Quit Talkies", "quit:", key="q")
+    return items
+
+
+def menu_font(weight: float = MENU_FONT_WEIGHT) -> Any:
+    """Atkinson Hyperlegible Next at the system menu size (AppKit; macOS only)."""
+
+    from AppKit import NSFont
+
+    from . import macos_fonts
+
+    return macos_fonts.ui_font(float(NSFont.menuFontOfSize_(0).pointSize()), weight)
+
+
+def header_title(item: MenuItem) -> Any:
+    """The first line as an attributed string: the strong weight, then the time, quieter."""
+
+    from AppKit import (
+        NSColor,
+        NSFontAttributeName,
+        NSForegroundColorAttributeName,
+        NSMutableAttributedString,
+    )
+
+    from . import macos_fonts
+
+    size = float(menu_font().pointSize())
+    text = NSMutableAttributedString.alloc().initWithString_attributes_(
+        item.title,
+        {
+            NSFontAttributeName: menu_font(MENU_HEADER_WEIGHT),
+            NSForegroundColorAttributeName: NSColor.disabledControlTextColor(),
+        },
+    )
+    if item.trailing:
+        time_text = NSMutableAttributedString.alloc().initWithString_attributes_(
+            f"  {item.trailing}",
+            {
+                NSFontAttributeName: macos_fonts.ui_font(size, MENU_FONT_WEIGHT, tabular=True),
+                NSForegroundColorAttributeName: NSColor.tertiaryLabelColor(),
+            },
+        )
+        text.appendAttributedString_(time_text)
+    return text
+
+
+def render_menu(menu: Any, items: list[MenuItem], target: Any) -> Any:
+    """Fill an NSMenu with items, in the Talkies face; returns the header NSMenuItem, if any."""
+
+    from AppKit import (
+        NSControlStateValueOff,
+        NSControlStateValueOn,
+        NSEventModifierFlagCommand,
+        NSEventModifierFlagControl,
+        NSMenu,
+        NSMenuItem,
+    )
+
+    masks = {
+        "cmd": NSEventModifierFlagCommand,
+        "ctrl+cmd": NSEventModifierFlagControl | NSEventModifierFlagCommand,
+        "none": 0,
+    }
+    menu.setFont_(menu_font())
+    header = None
+    for spec in items:
+        if spec.separator:
+            menu.addItem_(NSMenuItem.separatorItem())
+            continue
+        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            spec.title, spec.action, spec.key
+        )
+        if spec.key:
+            item.setKeyEquivalentModifierMask_(masks[spec.modifiers])
+        if spec.action:
+            item.setTarget_(target)
+        item.setEnabled_(spec.enabled and (spec.action is not None or bool(spec.submenu)))
+        if spec.checked is not None:
+            item.setState_(NSControlStateValueOn if spec.checked else NSControlStateValueOff)
+        if spec.represented is not None:
+            item.setRepresentedObject_(spec.represented)
+        if spec.indent:
+            item.setIndentationLevel_(spec.indent)
+        if spec.tooltip:
+            item.setToolTip_(spec.tooltip)
+        if spec.header:
+            item.setAttributedTitle_(header_title(spec))
+            header = item
+        if spec.submenu:
+            submenu = NSMenu.alloc().init()
+            submenu.setAutoenablesItems_(False)
+            render_menu(submenu, list(spec.submenu), target)
+            item.setSubmenu_(submenu)
+        menu.addItem_(item)
+    return header
+
+
 # --- single instance and cross-process signalling -----------------------------------------------
 
 
@@ -805,10 +1053,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSBackingStoreBuffered,
         NSBezierPath,
         NSColor,
-        NSControlStateValueOff,
-        NSControlStateValueOn,
         NSEventModifierFlagCommand,
-        NSEventModifierFlagControl,
         NSEventModifierFlagShift,
         NSImage,
         NSMakeRect,
@@ -1033,7 +1278,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             try:
                 state = self.refreshIcon()
                 if self.header_item is not None:
-                    self.header_item.setTitle_(state.title)
+                    # The elapsed time keeps counting while the menu is open.
+                    self.header_item.setAttributedTitle_(
+                        header_title(MenuItem(state.title, header=True, trailing=state.elapsed))
+                    )
                 if self.window is not None and self.window.isVisible() and self.needs_load:
                     self.loadDashboard()
                 status = self.core.last_good_status
@@ -1073,115 +1321,25 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def menuNeedsUpdate_(self, menu):  # noqa: N802
             self.refreshMicrophone()
             menu.removeAllItems()
-            state = self.core.state()
-            status = self.core.last_good_status
-
-            def add(title, action=None, *, key="", mask=None, enabled=True, checked=None, obj=None):
-                item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key)
-                if mask is not None:
-                    item.setKeyEquivalentModifierMask_(mask)
-                if action:
-                    item.setTarget_(self)
-                item.setEnabled_(enabled and action is not None)
-                if checked is not None:
-                    item.setState_(NSControlStateValueOn if checked else NSControlStateValueOff)
-                if obj is not None:
-                    item.setRepresentedObject_(obj)
-                menu.addItem_(item)
-                return item
-
-            def separator():
-                menu.addItem_(NSMenuItem.separatorItem())
-
-            header = add(state.title)
-            if self.core.last_error:
-                header.setToolTip_(f"Last error: {self.core.last_error}")
-            self.header_item = header
-            if state.available and not state.recording and not state.busy:
-                add(hold_hint(status.get("hold_key")))
-            if self.core.last_error:
-                add(f"Last Error: {self.core.last_error[:80]}")
-            separator()
-            usable = state.available and not state.busy
-            if state.recording:
-                verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
-                add(verb, "primary:", enabled=usable)
-                add("Cancel Recording", "cancelRecording:", key="\x1b", mask=0, enabled=usable)
-            else:
-                add("Start Dictation", "primary:", enabled=usable)
-            note = state.recording and state.mode == "note"
-            meeting = state.recording and state.mode == "meeting"
-            add(
-                "Stop Voice Note" if note else "Record Voice Note",
-                "toggleNote:",
-                enabled=usable and (note or not state.recording),
-            )
-            detected = status.get("meeting_detected")
-            add(
-                "Stop Meeting Recording"
-                if meeting
-                else f"Record {detected} Meeting"
-                if detected
-                else "Record Meeting",
-                "toggleMeeting:",
-                enabled=usable and (meeting or not state.recording),
-            )
-            shortcut = NSEventModifierFlagControl | NSEventModifierFlagCommand
-            live = state.recording and state.mode in {"meeting", "note"}
-            if live or (usable and not state.recording):
-                # Mid-meeting (or just after one): bring the conversation to an assistant.
-                separator()
-                title = "Paste Meeting So Far" if live else "Paste Last Meeting"
-                add(title, "pasteContext:", key="m", mask=shortcut, enabled=state.available)
-                ask = add("Ask About This Meeting" if live else "Ask About Last Meeting")
-                ask.setEnabled_(state.available)
-                submenu = NSMenu.alloc().init()
-                for assistant, assistant_name in ASSISTANT_MENU:
-                    heading = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        assistant_name, None, ""
-                    )
-                    heading.setEnabled_(False)
-                    submenu.addItem_(heading)
-                    for preset in ASK_PRESETS:
-                        item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                            PRESETS[preset][0], "askAssistant:", ""
-                        )
-                        item.setTarget_(self)
-                        item.setIndentationLevel_(1)
-                        item.setRepresentedObject_(f"{assistant}:{preset}")
-                        submenu.addItem_(item)
-                ask.setSubmenu_(submenu)
-            separator()
-            idle = usable and not state.recording
-            add("Paste Last Transcript", "pasteLast:", key="v", mask=shortcut, enabled=idle)
-            add("Copy Last Transcript", "copyLast:", key="c", mask=shortcut, enabled=idle)
-            separator()
-            add("Open Talkies…", "openWindow:", key=",")
-            add("Shortcuts…", "openShortcuts:")
-            if "permissions" in status:
-                separator()
-                granted = dict(status.get("permissions") or {})
-                granted["microphone"] = self.mic == "granted"
-                names = ("microphone", "accessibility", "input_monitoring")
-                if all(granted.get(name) for name in names):
-                    add("Permissions: All Allowed", "noop:", checked=True, enabled=False)
-                else:
-                    add("Permissions")
-                    for name in names:
-                        label = PERMISSION_LABELS[name]
-                        if granted.get(name):
-                            add(label, "noop:", checked=True, enabled=False)
-                        else:
-                            add(f"{label} — Allow…", "openPermission:", obj=name)
-            separator()
+            login = None
             if bundle_path:
                 from .install import login_agent_enabled
 
-                add("Open at Login", "toggleLogin:", checked=login_agent_enabled())
-            add("Quit Talkies", "terminate:", key="q").setTarget_(nsapp())
+                login = login_agent_enabled()
+            items = menu_items(
+                self.core.state(),
+                self.core.last_good_status,
+                microphone=self.mic,
+                last_error=self.core.last_error,
+                login_enabled=login,
+            )
+            self.header_item = render_menu(menu, items, self)
 
         def noop_(self, _sender):
             pass
+
+        def quit_(self, sender):
+            nsapp().terminate_(sender)
 
         def primary_(self, _sender):
             self.core.dispatch(primary_request(self.core.state()))

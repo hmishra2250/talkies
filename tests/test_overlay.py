@@ -285,3 +285,180 @@ def test_osd_clock_and_level_animation() -> None:
     assert overlay._osd_level(0.0) == overlay._osd_level(1.0) == 0.22
     assert overlay._osd_level(0.8) == 0.92
     assert all(0.2 <= overlay._osd_level(step / 50) <= 0.93 for step in range(50))
+
+
+# ---- the pill's content (docs/design-system/v2, "The pill") ------------------------------------
+
+
+def _content(state: dict[str, Any], **options: Any) -> overlay.PillContent:
+    content = overlay.pill_content(state, **options)
+    assert content is not None
+    return content
+
+
+def test_listening_is_symbols_only_and_esc_cancels() -> None:
+    content = _content({"kind": "live", "message": "Listening", "action": "cancel"})
+
+    assert (content.shape, content.text, content.clock) == ("listening", "", False)
+    # No ✕ on the pill: Esc cancels and the talk key stops.
+    assert (content.action, content.control) == ("", "")
+    assert content.spoken == "Listening"
+
+
+def test_listening_with_labels_is_the_optional_variant() -> None:
+    content = _content({"kind": "live"}, labels=True)
+
+    assert (content.shape, content.text) == ("listening", "Listening")
+
+
+def test_voice_note_and_meeting_keep_their_words_and_the_clock() -> None:
+    content = _content({"kind": "live", "message": "Voice note", "started_at": 5.0})
+
+    assert (content.shape, content.text, content.clock) == ("listening", "Voice note", True)
+
+
+def test_hands_free_has_the_clock_and_a_stop_button() -> None:
+    content = _content({"kind": "handsfree", "message": "Hands-free"})
+
+    assert (content.shape, content.text, content.clock) == ("listening", "", True)
+    assert (content.action, content.control, content.control_name) == ("stop", "stop", "Stop")
+    assert content.spoken == "Listening hands-free"
+
+
+def test_working_is_three_dots_without_the_default_word() -> None:
+    plain = _content({"kind": "work", "message": "Transcribing", "detail": "small.en"})
+    named = _content({"kind": "work", "message": "Working on it", "detail": "llama3"})
+
+    assert (plain.shape, plain.text, plain.detail, plain.spoken) == ("working", "", "", "Working")
+    assert (named.shape, named.text, named.detail) == ("working", "Working on it", "")
+
+
+def test_pasted_says_where_and_offers_undo() -> None:
+    content = _content(
+        {"kind": "done", "message": "42 words", "detail": "→ Mail", "action": "undo_paste"}
+    )
+
+    assert (content.shape, content.text, content.detail) == ("pasted", "Pasted in Mail", "")
+    assert (content.control, content.control_text, content.action) == ("hint", "⌘Z", "undo_paste")
+    assert content.spoken == "Pasted in Mail"
+    assert _content({"kind": "done", "detail": "", "action": "undo_paste"}).text == "Pasted"
+
+
+def test_copied_is_a_clipboard() -> None:
+    copied = _content({"kind": "done", "message": "42 words", "detail": "Copied"})
+    meeting = _content({"kind": "done", "message": "Meeting copied", "detail": "12 lines"})
+
+    assert (copied.shape, copied.text, copied.detail) == ("copied", "Copied", "")
+    assert (meeting.shape, meeting.text, meeting.detail) == ("copied", "Meeting copied", "12 lines")
+
+
+def test_other_results_are_a_check_and_their_words() -> None:
+    content = _content({"kind": "done", "message": "Note saved", "detail": "42 words"})
+
+    assert (content.shape, content.text, content.detail, content.control) == (
+        "check",
+        "Note saved",
+        "42 words",
+        "",
+    )
+
+
+def test_misses_and_errors_are_a_coral_dot() -> None:
+    miss = _content({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
+    silent = _content({"kind": "quiet", "message": "Microphone is silent", "detail": "Check"})
+    error = _content(
+        {
+            "kind": "error",
+            "message": "Allow Accessibility",
+            "detail": "Text is on the clipboard",
+            "action": "open_permissions",
+        }
+    )
+
+    assert (miss.shape, miss.text, miss.detail) == ("error", "Didn’t catch that", "")
+    assert silent.shape == "error"
+    assert (error.shape, error.text, error.detail) == (
+        "error",
+        "Allow Accessibility",
+        "Text is on the clipboard",
+    )
+    assert (error.control, error.control_text) == ("chip", "Open")
+
+
+def test_quiet_and_info_states_are_plain_words() -> None:
+    cancelled = _content({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
+    offer = _content(
+        {
+            "kind": "info",
+            "message": "Zoom call",
+            "detail": "Record this meeting?",
+            "action": "record_meeting",
+        }
+    )
+
+    assert (cancelled.shape, cancelled.text, cancelled.detail) == (
+        "plain",
+        "Cancelled",
+        "Saved in history",
+    )
+    assert (offer.shape, offer.control, offer.control_text) == ("plain", "chip", "Record")
+    assert offer.control_name == "Record this meeting"
+
+
+def test_hidden_state_has_no_pill_content() -> None:
+    assert overlay.pill_content({"status": "hidden"}) is None
+
+
+def test_every_kind_maps_to_a_known_shape_and_control() -> None:
+    for kind in overlay.KINDS:
+        for action in overlay.ACTIONS:
+            content = _content({"kind": kind, "action": action})
+            assert content.shape in overlay.PILL_SHAPES
+            assert content.control in overlay.PILL_CONTROLS
+            assert bool(content.control) == bool(content.action)
+            assert content.spoken
+
+
+def test_pill_row_matches_the_drawn_widths() -> None:
+    # Listening: microphone 12 + bars 18; Working: dots 18 (centred at the 44 minimum).
+    assert overlay.pill_row([12, 18]).width == 56
+    working = overlay.pill_row([18])
+    assert working.width == overlay.PILL_MIN_WIDTH == 44
+    assert working.xs == (13,)
+    # Hands-free: the stop button sits 5 pt nearer the end.
+    hands_free = overlay.pill_row([12, 18, 24.5, 18], tight_end=True)
+    assert hands_free.width == 10 + 12 + 6 + 18 + 6 + 24.5 + 6 + 18 - 5 + 10
+    assert hands_free.xs == (10, 28, 52, 82.5)
+
+
+def test_pill_goes_above_the_dock_unless_the_caret_is_low_or_unknown() -> None:
+    visible = (0.0, 80.0, 1440.0, 800.0)  # the Dock takes the bottom 80
+
+    assert overlay.pill_origin(visible, 56, (300.0, 500.0, 2.0, 16.0)) == (692, 90)
+    assert overlay.pill_origin(visible, 56, None) == (692, 80 + 800 - 10 - 26)
+    assert overlay.pill_origin(visible, 56, (300.0, 120.0, 2.0, 16.0))[1] == 844
+
+
+def test_linux_font_registration_uses_fontconfig_and_never_raises() -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    class FakeFontconfig:
+        class _Fn:
+            def __init__(self, name: str, result: Any) -> None:
+                self.name, self.result = name, result
+
+            def __call__(self, *args: Any) -> Any:
+                calls.append((self.name, *args))
+                return self.result
+
+        FcConfigGetCurrent = _Fn("current", 1234)
+        FcConfigAppFontAddFile = _Fn("add", 1)
+
+    assert overlay._register_bundled_fonts(lambda _name: FakeFontconfig()) is True
+    assert calls[0] == ("current",)
+    assert calls[1][0] == "add" and calls[1][2].endswith(b"AtkinsonHyperlegibleNext.ttf")
+
+    def missing(_name: str) -> Any:
+        raise OSError("no fontconfig")
+
+    assert overlay._register_bundled_fonts(missing) is False

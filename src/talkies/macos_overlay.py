@@ -1,13 +1,14 @@
-"""Native macOS status overlay: the recording pill at the bottom centre of the screen.
+"""Native macOS status overlay: the pill.
 
 Runs in its own spawned process (see overlay.py). It uses a non-activating NSPanel, so showing
-it, or clicking its action button, never takes keyboard focus from the app the user is dictating
-into, and the accessory activation policy keeps it out of the Dock and the app switcher.
+it, or clicking its control, never takes keyboard focus from the app the user is dictating into,
+and the accessory activation policy keeps it out of the Dock and the app switcher.
 
-Design: docs/design-system/index.html (Foundations and the macOS tab). The pill has one fixed
-anatomy, ``[indicator 24][label][meta][action 28]``, so every state's label starts at the same
-x. Aqua Splash appears only while the microphone is live (the level bars, the hands-free lock and
-the glow ring); everything else is Cloud Dancer and mist on dark glass.
+Design: docs/design-system/v2/index.html, "The pill". 26 pt tall and only as wide as its state:
+a microphone and bars while listening, three dots while working, a check and where the words
+went once pasted, a clipboard when copied, a coral dot for an error. Regular Liquid Glass with
+a frosted fill over it, opaque Cloud Dancer or #1C2729 with Reduce Transparency, the type in
+Atkinson Hyperlegible Next. What each state shows is decided in overlay.pill_content.
 """
 
 from __future__ import annotations
@@ -16,7 +17,6 @@ import math
 import queue
 import random
 import time
-from dataclasses import dataclass
 from typing import Any
 
 import objc
@@ -24,25 +24,20 @@ import Quartz
 from AppKit import (
     NSAnimationContext,
     NSAppearance,
+    NSAppearanceNameAqua,
     NSAppearanceNameDarkAqua,
     NSApplication,
     NSApplicationActivationPolicyAccessory,
-    NSAttributedString,
     NSBackingStoreBuffered,
     NSButton,
     NSColor,
     NSEvent,
-    NSFont,
-    NSFontAttributeName,
-    NSFontWeightBold,
-    NSFontWeightMedium,
-    NSFontWeightSemibold,
-    NSForegroundColorAttributeName,
     NSImage,
     NSImageView,
     NSMakeRect,
     NSPanel,
     NSPointInRect,
+    NSRunningApplication,
     NSScreen,
     NSStatusWindowLevel,
     NSTextField,
@@ -57,173 +52,91 @@ from AppKit import (
     NSWindowStyleMaskNonactivatingPanel,
     NSWorkspace,
 )
-from Foundation import NSObject, NSValue
+from Foundation import NSObject
 
-from .overlay import _STOP, _normalise_state
+from . import macos_fonts
+from .overlay import (
+    _STOP,
+    PILL_HEIGHT,
+    PILL_MAX_WIDTH,
+    PillContent,
+    _normalise_state,
+    pill_content,
+    pill_origin,
+    pill_row,
+)
 
-# ---- tokens (docs/design-system/index.html) -------------------------------------------------
+# ---- tokens (docs/design-system/v2/index.html, .gp) -------------------------------------------
 
-AQUA = "#85CED1"  # Aqua Splash: the microphone is live, and nothing else
-CLOUD = "#F0EEE9"  # Cloud Dancer: label text and the done check
-GLASS_TINT = "#10181B"  # rgba(16, 24, 27, .74) over the blur
-GLASS_ALPHA = 0.74
-META = "#AEBCBE"
-WORK_GREY = "#C9D3D4"
-SHIMMER_BASE = "#9AA9AB"
-QUIET = "#8FA0A3"
-ERROR = "#FF9B88"
-INFO = "#AEBCBE"
+# (colour, alpha) pairs; light and dark follow the system appearance.
+PALETTE: dict[str, dict[str, Any]] = {
+    "light": {
+        "ink": "#132224",
+        "mic": "#0F7377",
+        "bars": "#0F7377",
+        "ok": "#21704C",
+        "fill_top": ("#FCFCFA", 0.82),
+        "fill_bottom": ("#F4F5F3", 0.74),
+        "opaque": "#F0EEE9",  # Cloud Dancer
+        "rim": ("#FFFFFF", 0.8),
+        "highlight": ("#FFFFFF", 0.95),
+        "edge": ("#000000", 0.12),
+        "edge_contrast": ("#000000", 0.5),
+        "shadow": 0.3,
+    },
+    "dark": {
+        "ink": "#F4F2EE",
+        "mic": "#9DDDDD",
+        "bars": "#85CED1",
+        "ok": "#7FD6AA",
+        "fill_top": ("#3A4446", 0.62),
+        "fill_bottom": ("#283032", 0.56),
+        "opaque": "#1C2729",
+        "rim": ("#FFFFFF", 0.22),
+        "highlight": ("#FFFFFF", 0.3),
+        "edge": ("#000000", 0.4),
+        "edge_contrast": ("#FFFFFF", 0.5),
+        "shadow": 0.6,
+    },
+}
+CORAL = "#E0574A"
+CONTROL_FILL = ("#7F7F7F", 0.25)  # the stop button and chips: rgba(127,127,127,.25)
 
-HEIGHT = 40.0
+HEIGHT = PILL_HEIGHT
 RADIUS = HEIGHT / 2
-MIN_WIDTH = 188.0
-PAD_LEFT = 10.0
-PAD_RIGHT_ACTION = 6.0
-PAD_RIGHT_PLAIN = 16.0
-GAP = 8.0
-SLOT = 24.0
-BUTTON_H = 28.0
-BUTTON_MIN_W = 28.0
-BUTTON_PAD = 8.0
-LABEL_PT = 14.0
-BUTTON_PT = 12.5
-LABEL_MAX_W = 300.0
-META_MAX_W = 200.0
+TEXT_PT = 11.5
+TEXT_WEIGHT = 600
+QUIET_WEIGHT = 500  # the clock, ⌘Z and details
+QUIET_ALPHA = 0.75
+DOT_ALPHA = 0.6
+GLYPH = 12.0  # the microphone, check and clipboard box
+ERROR_DOT = 6.0
+BARS = 5
+BAR_W = 2.0
+BAR_GAP = 2.0
+BARS_W = BARS * BAR_W + (BARS - 1) * BAR_GAP  # 18
+BAR_MAX_H = 12.0
+BAR_MIN_H = 2.0
+BAR_STILL = (4, 9, 12, 8, 4)  # the drawing's bars, also shown with Reduce Motion
+DOTS = 3
+DOT = 4.0
+DOT_GAP = 3.0
+DOTS_W = DOTS * DOT + (DOTS - 1) * DOT_GAP  # 18
+STOP = 18.0  # drawn
+STOP_SQUARE = 6.0
+HIT = 28.0  # the stop button's and other controls' hit area
+CHIP_H = 18.0
+CHIP_PAD = 8.0
 TEXT_INSET = 2.0  # NSTextField labels draw their text 2 pt in from each side of the frame
-MARGIN = 32.0  # transparent room around the capsule for its shadow and the live glow
-BOTTOM_OFFSET = 64.0
+MARGIN = 24.0  # transparent room around the capsule for its shadow and the controls' hit area
 SLIDE = 6.0
 
-BARS = 5
-BAR_W = 2.5
-BAR_GAP = 2.0
-BAR_MAX_H = 16.0
-BAR_MIN = 0.3
-LIVE_ENVELOPE = (0.55, 0.82, 1.0, 0.82, 0.55)
-LIVE_STILL = (0.45, 0.75, 1.0, 0.75, 0.45)
-WORK_HEIGHTS = (0.35, 0.65, 0.95, 0.65, 0.35)
-
 FRAME_INTERVAL = 1 / 30
-APPEAR_S = 0.09  # "Ack 90 ms": visible within 100 ms of the key
-STATE_S = 0.16
-HIDE_S = 0.24
-SWEEP_S = 1.2
-SWEEP_STAGGER = 0.1
-SHIMMER_S = 1.6
+APPEAR_S = 0.09  # press 90 ms: visible within 100 ms of the key
+HIDE_S = 0.22  # pane 220 ms
 
-KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info")
-LIVE_KINDS = ("live", "handsfree")
-_KIND_FROM_STATUS = {
-    "recording": "live",
-    "transcribing": "work",
-    "ready": "info",
-    "cancelled": "quiet",
-}
-_DEFAULT_LABELS = {
-    "live": "Listening",
-    "handsfree": "Hands-free",
-    "work": "Transcribing",
-    "done": "Done",
-    "quiet": "Cancelled",
-    "error": "Something went wrong",
-    "info": "Ready",
-}
-# action -> (SF Symbol or None, text, tooltip)
-ACTIONS: dict[str, tuple[str | None, str, str]] = {
-    "cancel": ("xmark", "✕", "Cancel (esc)"),
-    "stop": ("stop.fill", "■", "Stop"),
-    "undo_paste": (None, "⌘Z", "Undo paste"),
-    "open_permissions": (None, "Open", "Open System Settings"),
-    "record_meeting": (None, "Record", "Record this meeting"),
-}
-
-
-# ---- model (pure, testable without a window) -----------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class PillModel:
-    kind: str
-    label: str
-    meta: str
-    action: str
-    auto_hide_ms: int
-    level: float | None = None
-
-    @property
-    def live(self) -> bool:
-        return self.kind in LIVE_KINDS
-
-
-def pill_model(state: dict[str, Any]) -> PillModel | None:
-    """The pill's content for a normalised overlay state; None when it should be hidden.
-
-    Reads every key defensively so it works with both the legacy state (status, message, detail,
-    show_cancel, auto_hide_ms) and the design-system one (kind, action).
-    """
-
-    status = str(state.get("status") or "ready").casefold()
-    if status == "hidden":
-        return None
-    detail = str(state.get("detail") or "")
-    kind = str(state.get("kind") or "").casefold()
-    if kind not in KINDS:
-        kind = _KIND_FROM_STATUS.get(status, "info")
-        if kind == "live" and detail.casefold().replace("-", "").replace(" ", "") == "handsfree":
-            kind = "handsfree"
-    raw_action = state.get("action")
-    if raw_action is None:
-        show_cancel = state.get("show_cancel", status == "recording")
-        action = "cancel" if show_cancel else ""
-    else:
-        action = str(raw_action) if str(raw_action) in ACTIONS else ""
-    level = state.get("level")
-    try:
-        level = None if level is None else max(0.0, min(float(level), 1.0))
-    except (TypeError, ValueError):
-        level = None
-    try:
-        auto_hide_ms = max(0, int(state.get("auto_hide_ms") or 0))
-    except (TypeError, ValueError):
-        auto_hide_ms = 0
-    return PillModel(
-        kind=kind,
-        label=str(state.get("message") or _DEFAULT_LABELS[kind]),
-        # Live states show the pill's own m:ss clock in the meta slot instead of the detail.
-        meta="" if kind in LIVE_KINDS else detail,
-        action=action,
-        auto_hide_ms=auto_hide_ms,
-        level=level,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class PillLayout:
-    width: float
-    slot_x: float
-    label_x: float
-    label_w: float
-    meta_x: float
-    action_x: float
-
-
-def pill_layout(label_w: float, meta_w: float = 0.0, action_w: float = 0.0) -> PillLayout:
-    """Capsule geometry for text and button widths (0 means absent).
-
-    The label flexes (CSS ``flex: 1 0 auto``): when the content is narrower than the minimum
-    width, the label takes the slack, so meta and action sit at the right.
-    """
-
-    label_x = PAD_LEFT + SLOT + GAP
-    content = label_x + label_w
-    if meta_w:
-        content += GAP + meta_w
-    content += GAP + action_w + PAD_RIGHT_ACTION if action_w else PAD_RIGHT_PLAIN
-    width = float(max(MIN_WIDTH, math.ceil(content)))
-    label_w += width - content
-    meta_x = label_x + label_w + GAP
-    action_x = width - PAD_RIGHT_ACTION - action_w
-    return PillLayout(width, PAD_LEFT, label_x, label_w, meta_x, action_x)
+# action -> accessible name, for the one control a state can have
+ACTIONS = ("cancel", "stop", "undo_paste", "open_permissions", "record_meeting")
 
 
 def format_elapsed(seconds: float) -> str:
@@ -234,19 +147,21 @@ def format_elapsed(seconds: float) -> str:
 # ---- AppKit helpers -------------------------------------------------------------------------
 
 
-def _colour(hex_value: str, alpha: float = 1.0) -> NSColor:
-    value = hex_value.lstrip("#")
-    red, green, blue = (int(value[i : i + 2], 16) / 255 for i in (0, 2, 4))
+def _colour(value: str | tuple[str, float], alpha: float = 1.0) -> NSColor:
+    if isinstance(value, tuple):
+        value, alpha = value
+    hex_value = value.lstrip("#")
+    red, green, blue = (int(hex_value[i : i + 2], 16) / 255 for i in (0, 2, 4))
     return NSColor.colorWithSRGBRed_green_blue_alpha_(red, green, blue, alpha)
 
 
-def _cg(hex_value: str, alpha: float = 1.0) -> Any:
-    return _colour(hex_value, alpha).CGColor()
+def _cg(value: str | tuple[str, float], alpha: float = 1.0) -> Any:
+    return _colour(value, alpha).CGColor()
 
 
-def _reduce_motion() -> bool:
+def _workspace_flag(name: str) -> bool:
     try:
-        return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
+        return bool(getattr(NSWorkspace.sharedWorkspace(), name)())
     except Exception:
         return False
 
@@ -258,24 +173,28 @@ def _backing_scale() -> float:
         return 2.0
 
 
-def _symbol(
-    name: str, point_size: float, weight: float, colour: NSColor, inner: NSColor | None = None
-) -> NSImage | None:
-    """An SF Symbol; with ``inner``, two-layer symbols draw their glyph in it over ``colour``."""
+def _symbol(names: tuple[str, ...], point_size: float, colour: NSColor) -> NSImage | None:
+    """The first SF Symbol that exists, at a size, medium weight, in one colour."""
 
-    image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(name, None)
-    if image is None:
+    for name in names:
+        image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(name, None)
+        if image is not None:
+            break
+    else:
         return None
     try:
         from AppKit import NSImageSymbolConfiguration
 
-        config = NSImageSymbolConfiguration.configurationWithPointSize_weight_(point_size, weight)
-        colours = [inner, colour] if inner is not None else [colour]
-        palette = NSImageSymbolConfiguration.configurationWithPaletteColors_(colours)
-        combined = config.configurationByApplyingConfiguration_(palette)
-        image = image.imageWithSymbolConfiguration_(combined) or image
+        config = NSImageSymbolConfiguration.configurationWithPointSize_weight_(point_size, 0.23)
+        palette = NSImageSymbolConfiguration.configurationWithPaletteColors_([colour])
+        image = (
+            image.imageWithSymbolConfiguration_(
+                config.configurationByApplyingConfiguration_(palette)
+            )
+            or image
+        )
     except Exception:
-        pass  # macOS 11: plain symbol
+        pass
     return image
 
 
@@ -283,6 +202,12 @@ def _capsule_path(rect: Any) -> Any:
     (x, y), (w, h) = rect
     radius = min(w, h) / 2
     return Quartz.CGPathCreateWithRoundedRect(((x, y), (w, h)), radius, radius, None)
+
+
+def _layer_view(frame: Any) -> NSView:
+    view = NSView.alloc().initWithFrame_(frame)
+    view.setWantsLayer_(True)
+    return view
 
 
 def _hosting_view(frame: Any, layer: Any) -> NSView:
@@ -294,17 +219,18 @@ def _hosting_view(frame: Any, layer: Any) -> NSView:
     return view
 
 
-def _label(font: NSFont, colour: NSColor) -> NSTextField:
+def _label(font: Any) -> NSTextField:
     field = NSTextField.labelWithString_("")
     field.setFont_(font)
-    field.setTextColor_(colour)
     field.setLineBreakMode_(4)  # NSLineBreakByTruncatingTail
     field.setWantsLayer_(True)
     return field
 
 
 def _text_width(field: NSTextField) -> float:
-    return float(field.fittingSize().width) - 2 * TEXT_INSET
+    """The text's width, rounded up to a half point so every edge lands on a device pixel."""
+
+    return math.ceil((float(field.fittingSize().width) - 2 * TEXT_INSET) * 2) / 2
 
 
 def _no_actions() -> None:
@@ -320,19 +246,21 @@ def _ease_out() -> Any:
 
 
 class _ActionButton(NSButton):
+    """An invisible hit area over the drawn control (28 pt even where the drawing is 18)."""
+
     def acceptsFirstMouse_(self, _event):  # noqa: N802 - click works without activating
         return True
 
 
 class _ActionTarget(NSObject):
-    """Puts the pill's current action (cancel, stop, undo_paste, ...) on the action queue."""
+    """Puts the pill's current action (stop, undo_paste, ...) on the action queue."""
 
     def initWithQueue_(self, action_queue: Any):  # noqa: N802 - Objective-C selector
         self = objc.super(_ActionTarget, self).init()
         if self is None:
             return None
         self.action_queue = action_queue
-        self.pending = "cancel"
+        self.pending = ""
         return self
 
     def act_(self, _sender) -> None:
@@ -346,16 +274,26 @@ class _ActionTarget(NSObject):
 _CancelTarget = _ActionTarget  # the old name
 
 
+class _RootView(NSView):
+    """The panel's content view; restyles the pill when the system appearance changes."""
+
+    controller = None
+
+    def viewDidChangeEffectiveAppearance(self):  # noqa: N802
+        controller = self.controller
+        if controller is not None:
+            controller.restyle()
+
+
 class _Bars:
-    """Five rounded bars in the indicator slot: live level bars, or the frozen work bars."""
+    """Five 2 pt bars, 12 pt at most: the microphone's level."""
 
     def __init__(self, scale: float) -> None:
         self.root = Quartz.CALayer.layer()
-        self.root.setFrame_(((0, 0), (SLOT, SLOT)))
+        self.root.setFrame_(((0, 0), (BARS_W, HEIGHT)))
         self.root.setContentsScale_(scale)
         self.bars = []
-        total = BARS * BAR_W + (BARS - 1) * BAR_GAP
-        x = round((SLOT - total) / 2 * 2) / 2
+        x = 0.0
         for _ in range(BARS):
             bar = Quartz.CALayer.layer()
             bar.setContentsScale_(scale)
@@ -364,12 +302,12 @@ class _Bars:
             self.root.addSublayer_(bar)
             self.bars.append(bar)
             x += BAR_W + BAR_GAP
-        self.levels = list(LIVE_STILL)
-        self.targets = list(LIVE_STILL)
+        self.levels = [h / BAR_MAX_H for h in BAR_STILL]
+        self.targets = list(self.levels)
         self.next_target_at = 0.0
+        self.set_heights(self.levels)
 
-    def set_colour(self, hex_value: str) -> None:
-        colour = _cg(hex_value)
+    def set_colour(self, colour: Any) -> None:
         _no_actions()
         for bar in self.bars:
             bar.setBackgroundColor_(colour)
@@ -378,72 +316,80 @@ class _Bars:
     def set_heights(self, fractions: Any) -> None:
         _no_actions()
         for bar, fraction in zip(self.bars, fractions, strict=True):
-            height = max(BAR_W, BAR_MAX_H * max(0.0, min(float(fraction), 1.0)))
+            height = max(BAR_MIN_H, BAR_MAX_H * max(0.0, min(float(fraction), 1.0)))
             height = round(height * 2) / 2
             (x, _), _ = bar.frame()
-            bar.setFrame_(((x, (SLOT - height) / 2), (BAR_W, height)))
+            bar.setFrame_(((x, (HEIGHT - height) / 2), (BAR_W, height)))
         Quartz.CATransaction.commit()
 
-    def tick_live(self, level: float | None, reduce_motion: bool) -> None:
-        if reduce_motion:
-            self.set_heights(LIVE_STILL)
-            return
+    def still(self) -> None:
+        self.levels = [h / BAR_MAX_H for h in BAR_STILL]
+        self.set_heights(self.levels)
+
+    def tick(self, level: float | None) -> None:
         now = time.monotonic()
         if now >= self.next_target_at:
-            if level is None:  # no level in the state: a speech-like activity animation
-                spread = [random.uniform(0.25, 1.0) for _ in range(BARS)]
+            envelope = [h / BAR_MAX_H for h in BAR_STILL]
+            if level is None:  # no level in the state: a speech-like activity
+                spread = [random.uniform(0.3, 1.0) for _ in range(BARS)]
             else:
-                spread = [(0.12 + 0.88 * level) * random.uniform(0.75, 1.0) for _ in range(BARS)]
-            self.targets = [max(BAR_MIN, LIVE_ENVELOPE[i] * spread[i]) for i in range(BARS)]
+                spread = [(0.15 + 0.85 * level) * random.uniform(0.75, 1.0) for _ in range(BARS)]
+            self.targets = [max(0.2, envelope[i] * spread[i]) for i in range(BARS)]
             self.next_target_at = now + random.uniform(0.09, 0.16)
         self.levels = [
-            level_ + (target - level_) * 0.32
-            for level_, target in zip(self.levels, self.targets, strict=True)
+            value + (target - value) * 0.32
+            for value, target in zip(self.levels, self.targets, strict=True)
         ]
         self.set_heights(self.levels)
 
-    def start_sweep(self) -> None:
-        """Work: opacity sweeps left to right (1.2 s loop, 0.1 s stagger)."""
-
-        now = Quartz.CACurrentMediaTime()
-        for index, bar in enumerate(self.bars):
-            sweep = Quartz.CAKeyframeAnimation.animationWithKeyPath_("opacity")
-            sweep.setValues_([0.35, 1.0, 0.35])
-            sweep.setKeyTimes_([0.0, 0.5, 1.0])
-            sweep.setDuration_(SWEEP_S)
-            sweep.setRepeatCount_(float("inf"))
-            sweep.setTimingFunction_(
-                Quartz.CAMediaTimingFunction.functionWithName_(
-                    Quartz.kCAMediaTimingFunctionEaseInEaseOut
-                )
-            )
-            sweep.setBeginTime_(bar.convertTime_fromLayer_(now, None) + index * SWEEP_STAGGER)
-            sweep.setFillMode_(Quartz.kCAFillModeBackwards)
-            bar.addAnimation_forKey_(sweep, "sweep")
-
-    def stop_sweep(self) -> None:
-        for bar in self.bars:
-            bar.removeAnimationForKey_("sweep")
-
 
 class OverlayController:
-    """Builds the pill and applies normalised overlay states to it (main thread only)."""
+    """Builds the pill and applies normalised overlay states to it (main thread only).
 
-    def __init__(self, action_queue: Any) -> None:
-        self.reduce_motion = _reduce_motion()
+    ``appearance`` ("light" or "dark"), ``reduce_transparency``, ``increase_contrast`` and
+    ``reduce_motion`` override the system settings; None follows them.
+    """
+
+    def __init__(
+        self,
+        action_queue: Any,
+        *,
+        appearance: str | None = None,
+        reduce_transparency: bool | None = None,
+        increase_contrast: bool | None = None,
+        reduce_motion: bool | None = None,
+        labels: bool = False,
+    ) -> None:
+        macos_fonts.register_fonts()
+        self.forced_appearance = appearance
+        self.forced_transparency = reduce_transparency
+        self.forced_contrast = increase_contrast
+        self.reduce_motion = (
+            _workspace_flag("accessibilityDisplayShouldReduceMotion")
+            if reduce_motion is None
+            else reduce_motion
+        )
+        self.labels = labels
         self.scale = _backing_scale()
         self.visible = False
-        self.model: PillModel | None = None
-        self.kind = ""
-        self.live_started: float | None = None
+        self.content: PillContent | None = None
+        self.state: dict[str, Any] = {}
+        self.level: float | None = None
+        self.started: float | None = None  # epoch seconds the recording began
         self.hide_timer: Any = None
         self.frame_timer: Any = None
         self.generation = 0
-        self.width = MIN_WIDTH
-        self.layout_: PillLayout | None = None
+        self.width = HEIGHT
+        self.anchor: tuple[Any, float] | None = None  # (visible frame, y) while shown
+        self.spoken = ""
+        self.undo_monitors: list[Any] = []
+        self.dark = False
+        self.opaque = False
+        self.contrast = False
 
+        rect = self._panel_rect(0, 0, self.width)
         panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-            self._panel_rect(0, 0, MIN_WIDTH),
+            rect,
             NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel,
             NSBackingStoreBuffered,
             False,
@@ -451,12 +397,14 @@ class OverlayController:
         panel.setLevel_(NSStatusWindowLevel)
         panel.setOpaque_(False)
         panel.setBackgroundColor_(NSColor.clearColor())
-        panel.setHasShadow_(False)  # the pill draws its own shadow and glow in the margin
+        panel.setHasShadow_(False)  # the pill draws its own shadow in the margin
         panel.setHidesOnDeactivate_(False)
         panel.setBecomesKeyOnlyIfNeeded_(True)
         panel.setMovable_(False)
         panel.setAlphaValue_(0.0)
-        panel.setAppearance_(NSAppearance.appearanceNamed_(NSAppearanceNameDarkAqua))
+        if appearance is not None:
+            name = NSAppearanceNameDarkAqua if appearance == "dark" else NSAppearanceNameAqua
+            panel.setAppearance_(NSAppearance.appearanceNamed_(name))
         panel.setCollectionBehavior_(
             NSWindowCollectionBehaviorCanJoinAllSpaces
             | NSWindowCollectionBehaviorStationary
@@ -466,17 +414,19 @@ class OverlayController:
         panel.setTitle_("Talkies")
         self.panel = panel
 
-        root = NSView.alloc().initWithFrame_(self._panel_rect(0, 0, MIN_WIDTH))
+        root = _RootView.alloc().initWithFrame_(rect)
         root.setWantsLayer_(True)
         root.setAutoresizesSubviews_(False)
         panel.setContentView_(root)
         self.root = root
 
-        # The glass goes first: it samples whatever is behind it, and the halo is masked out of
-        # the capsule anyway, so the glow never shows (or refracts) through the glass.
-        self._build_glass()
+        self.font = macos_fonts.ui_font(TEXT_PT, TEXT_WEIGHT)
+        self.quiet_font = macos_fonts.ui_font(TEXT_PT, QUIET_WEIGHT, tabular=True)
         self._build_halo()
+        self._build_glass()
         self._build_body(action_queue)
+        root.controller = self
+        self.restyle()
 
     # ---- construction -----------------------------------------------------------------------
 
@@ -485,46 +435,39 @@ class OverlayController:
         return NSMakeRect(x - MARGIN, y - MARGIN, width + 2 * MARGIN, HEIGHT + 2 * MARGIN)
 
     def _build_halo(self) -> None:
-        """Drop shadow and live glow, masked out of the capsule (CSS box-shadow never shows
-        through a translucent element)."""
+        """The drop shadow and the 0.5 pt outer edge, masked out of the capsule (the fill is
+        translucent, and CSS box-shadow never shows through the element)."""
 
         halo = Quartz.CALayer.layer()
         self.shadow = Quartz.CALayer.layer()
         self.shadow.setShadowColor_(_cg("#000000"))
-        self.shadow.setShadowOpacity_(0.55)
-        self.shadow.setShadowRadius_(15)  # CSS 0 12px 30px -10px
-        self.shadow.setShadowOffset_((0, -12))
-        self.glow = Quartz.CALayer.layer()
-        self.glow.setShadowColor_(_cg(AQUA))
-        self.glow.setShadowOpacity_(0.38)
-        self.glow.setShadowRadius_(11)  # CSS 0 0 22px
-        self.glow.setShadowOffset_((0, 0))
-        self.ring = Quartz.CALayer.layer()
-        self.ring.setBorderColor_(_cg(AQUA, 0.55))
-        self.ring.setBorderWidth_(1.0)
-        self.ring.setContentsScale_(self.scale)
+        self.shadow.setShadowRadius_(8)  # CSS 0 6px 16px -6px
+        self.shadow.setShadowOffset_((0, -6))
+        self.edge = Quartz.CALayer.layer()
+        self.edge.setContentsScale_(self.scale)
         self.halo_mask = Quartz.CAShapeLayer.layer()
         self.halo_mask.setFillRule_(Quartz.kCAFillRuleEvenOdd)
         self.halo_mask.setContentsScale_(self.scale)
-        for layer in (self.shadow, self.glow, self.ring):
-            halo.addSublayer_(layer)
+        halo.addSublayer_(self.shadow)
+        halo.addSublayer_(self.edge)
         halo.setMask_(self.halo_mask)
-        self.halo_view = _hosting_view(self._panel_rect(MARGIN, MARGIN, MIN_WIDTH), halo)
+        self.halo_view = _hosting_view(self.root.bounds(), halo)
         self.root.addSubview_(self.halo_view)
 
     def _build_glass(self) -> None:
-        frame = NSMakeRect(MARGIN, MARGIN, MIN_WIDTH, HEIGHT)
+        frame = NSMakeRect(MARGIN, MARGIN, self.width, HEIGHT)
         glass = None
         glass_class = _glass_class()
         if glass_class is not None:
-            try:  # macOS 26+: Liquid Glass supplies the blur; our tint sits above it
+            try:  # macOS 26+: regular Liquid Glass, no tint
                 glass = glass_class.alloc().initWithFrame_(frame)
+                glass.setStyle_(0)  # NSGlassEffectViewStyleRegular
                 glass.setCornerRadius_(RADIUS)
             except Exception:
                 glass = None
         if glass is None:
             glass = NSVisualEffectView.alloc().initWithFrame_(frame)
-            glass.setMaterial_(13)  # NSVisualEffectMaterialHUDWindow
+            glass.setMaterial_(6)  # NSVisualEffectMaterialPopover: follows light and dark
             glass.setBlendingMode_(0)  # behind window
             glass.setState_(1)  # always active, even though the panel is never key
             glass.setWantsLayer_(True)
@@ -534,77 +477,149 @@ class OverlayController:
         self.root.addSubview_(glass)
 
     def _build_body(self, action_queue: Any) -> None:
-        body = NSView.alloc().initWithFrame_(NSMakeRect(MARGIN, MARGIN, MIN_WIDTH, HEIGHT))
-        body.setWantsLayer_(True)
+        body = _layer_view(NSMakeRect(MARGIN, MARGIN, self.width, HEIGHT))
         body.setAutoresizesSubviews_(False)
-        body.layer().setBackgroundColor_(_cg(GLASS_TINT, GLASS_ALPHA))
-        body.layer().setCornerRadius_(RADIUS)
-        body.layer().setBorderWidth_(0.5)  # hairline inner border
-        body.layer().setBorderColor_(_cg("#FFFFFF", 0.2))
+        layer = body.layer()
+        layer.setCornerRadius_(RADIUS)
+        layer.setMasksToBounds_(True)
+        layer.setBorderWidth_(0.5)  # inset 0 0 0 .5px: the rim
         self.body = body
         self.root.addSubview_(body)
 
-        # inset 0 1px 0 rgba(255,255,255,.12): a one-point highlight along the top inner edge
-        self.highlight_layer = Quartz.CAShapeLayer.layer()
-        self.highlight_layer.setFillRule_(Quartz.kCAFillRuleEvenOdd)
-        self.highlight_layer.setFillColor_(_cg("#FFFFFF", 0.12))
-        self.highlight_layer.setContentsScale_(self.scale)
-        self.highlight_mask = Quartz.CAShapeLayer.layer()
-        self.highlight_mask.setContentsScale_(self.scale)
-        self.highlight_layer.setMask_(self.highlight_mask)
-        self.highlight = _hosting_view(NSMakeRect(0, 0, MIN_WIDTH, HEIGHT), self.highlight_layer)
-        body.addSubview_(self.highlight)
+        self.fill = Quartz.CAGradientLayer.layer()
+        self.fill.setStartPoint_((0.5, 1.0))  # top
+        self.fill.setEndPoint_((0.5, 0.0))
+        layer.addSublayer_(self.fill)
+        # inset 0 1px 0: a one-point highlight along the top inner edge
+        self.highlight = Quartz.CAShapeLayer.layer()
+        self.highlight.setFillRule_(Quartz.kCAFillRuleEvenOdd)
+        self.highlight.setContentsScale_(self.scale)
+        layer.addSublayer_(self.highlight)
 
-        # indicator slot: fixed 24 x 24 so every label starts at the same x
-        slot = NSView.alloc().initWithFrame_(NSMakeRect(PAD_LEFT, (HEIGHT - SLOT) / 2, SLOT, SLOT))
-        slot.setWantsLayer_(True)
-        self.slot = slot
+        self.mic = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, GLYPH, HEIGHT))
+        self.mic.setImageScaling_(2)  # NSImageScaleNone: the symbol's own point size
+        self.glyph = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, GLYPH, HEIGHT))
+        self.glyph.setImageScaling_(2)
         self.bars = _Bars(self.scale)
-        self.bars_view = _hosting_view(NSMakeRect(0, 0, SLOT, SLOT), self.bars.root)
-        self.symbol = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, SLOT, SLOT))
-        self.symbol.setImageScaling_(2)  # NSImageScaleNone: the symbol's own point size
-        self.check = NSView.alloc().initWithFrame_(NSMakeRect(2, 2, 20, 20))
-        self.check.setWantsLayer_(True)
-        self.check.layer().setBackgroundColor_(_cg(CLOUD, 0.16))
-        self.check.layer().setCornerRadius_(10)
-        check_mark = NSImageView.alloc().initWithFrame_(NSMakeRect(0, 0, 20, 20))
-        check_mark.setImageScaling_(2)
-        check_mark.setImage_(_symbol("checkmark", 9.5, NSFontWeightBold, _colour(CLOUD)))
-        self.check.addSubview_(check_mark)
-        for view in (self.bars_view, self.symbol, self.check):
-            slot.addSubview_(view)
-        body.addSubview_(slot)
+        self.bars_view = _hosting_view(NSMakeRect(0, 0, BARS_W, HEIGHT), self.bars.root)
+        self.dots_view = _layer_view(NSMakeRect(0, 0, DOTS_W, HEIGHT))
+        self.dots = []
+        for index in range(DOTS):
+            dot = Quartz.CALayer.layer()
+            dot.setFrame_(((index * (DOT + DOT_GAP), (HEIGHT - DOT) / 2), (DOT, DOT)))
+            dot.setCornerRadius_(DOT / 2)
+            self.dots_view.layer().addSublayer_(dot)
+            self.dots.append(dot)
+        self.error_dot = _layer_view(NSMakeRect(0, (HEIGHT - ERROR_DOT) / 2, ERROR_DOT, ERROR_DOT))
+        self.error_dot.layer().setCornerRadius_(ERROR_DOT / 2)
+        self.error_dot.layer().setBackgroundColor_(_cg(CORAL))
 
-        label_font = NSFont.systemFontOfSize_weight_(LABEL_PT, NSFontWeightSemibold)
-        self.label = _label(label_font, _colour(CLOUD))
-        # Transcribing shimmer: a white copy of the label, revealed by a moving gradient mask.
-        self.shine = _label(label_font, NSColor.whiteColor())
-        self.shine_mask = Quartz.CAGradientLayer.layer()
-        self.shine_mask.setColors_([_cg("#FFFFFF", 0.0), _cg("#FFFFFF", 1.0), _cg("#FFFFFF", 0.0)])
-        self.shine_mask.setLocations_([0.0, 0.5, 1.0])
-        self.shine_mask.setStartPoint_((0.0, 0.5))
-        self.shine_mask.setEndPoint_((1.0, 0.5))
-        self.shine.layer().setMask_(self.shine_mask)
-        self.meta = _label(
-            NSFont.monospacedDigitSystemFontOfSize_weight_(LABEL_PT, NSFontWeightMedium),
-            _colour(META),
+        self.label = _label(self.font)
+        self.quiet = _label(self.quiet_font)  # the clock, ⌘Z or a detail
+
+        self.stop_view = _layer_view(NSMakeRect(0, (HEIGHT - STOP) / 2, STOP, STOP))
+        self.stop_view.layer().setCornerRadius_(STOP / 2)
+        self.stop_square = Quartz.CALayer.layer()
+        offset = (STOP - STOP_SQUARE) / 2
+        self.stop_square.setFrame_(((offset, offset), (STOP_SQUARE, STOP_SQUARE)))
+        self.stop_square.setCornerRadius_(1.5)
+        self.stop_view.layer().addSublayer_(self.stop_square)
+        self.chip = _layer_view(NSMakeRect(0, (HEIGHT - CHIP_H) / 2, CHIP_H, CHIP_H))
+        self.chip.layer().setCornerRadius_(CHIP_H / 2)
+        self.chip_label = _label(self.font)
+        self.chip.addSubview_(self.chip_label)
+
+        self.parts = (
+            self.mic,
+            self.glyph,
+            self.bars_view,
+            self.dots_view,
+            self.error_dot,
+            self.label,
+            self.quiet,
+            self.stop_view,
+            self.chip,
         )
-        for view in (self.label, self.shine, self.meta):
+        for view in self.parts:
+            view.setHidden_(True)
             body.addSubview_(view)
 
+        # The hit area sits on the root view: 28 pt is taller than the 26 pt capsule.
         self.target = _ActionTarget.alloc().initWithQueue_(action_queue)
-        button = _ActionButton.alloc().initWithFrame_(
-            NSMakeRect(0, (HEIGHT - BUTTON_H) / 2, BUTTON_MIN_W, BUTTON_H)
-        )
+        button = _ActionButton.alloc().initWithFrame_(NSMakeRect(0, 0, HIT, HIT))
         button.setBordered_(False)
         button.setTitle_("")
+        button.setTransparent_(True)
         button.setTarget_(self.target)
         button.setAction_("act:")
-        button.setWantsLayer_(True)
-        button.layer().setCornerRadius_(BUTTON_H / 2)
-        button.layer().setBackgroundColor_(_cg("#FFFFFF", 0.13))
+        button.setHidden_(True)
         self.button = button
-        body.addSubview_(button)
+        self.root.addSubview_(button)
+
+    # ---- appearance -------------------------------------------------------------------------
+
+    def _is_dark(self) -> bool:
+        if self.forced_appearance is not None:
+            return self.forced_appearance == "dark"
+        best = self.root.effectiveAppearance().bestMatchFromAppearancesWithNames_(
+            [NSAppearanceNameAqua, NSAppearanceNameDarkAqua]
+        )
+        return best == NSAppearanceNameDarkAqua
+
+    def restyle(self) -> None:
+        """Apply light or dark, opaque or glass, from the appearance and accessibility settings."""
+
+        self.dark = self._is_dark()
+        self.contrast = (
+            _workspace_flag("accessibilityDisplayShouldIncreaseContrast")
+            if self.forced_contrast is None
+            else self.forced_contrast
+        )
+        reduce = (
+            _workspace_flag("accessibilityDisplayShouldReduceTransparency")
+            if self.forced_transparency is None
+            else self.forced_transparency
+        )
+        self.opaque = reduce or self.contrast
+        tokens = PALETTE["dark" if self.dark else "light"]
+        self.tokens = tokens
+        self.glass.setHidden_(self.opaque)
+        _no_actions()
+        if self.opaque:
+            opaque = _cg(tokens["opaque"])
+            self.fill.setColors_([opaque, opaque])
+        else:
+            self.fill.setColors_([_cg(tokens["fill_top"]), _cg(tokens["fill_bottom"])])
+        self.body.layer().setBorderColor_(_cg(tokens["rim"]))
+        self.highlight.setFillColor_(_cg(tokens["highlight"]))
+        self.highlight.setHidden_(self.opaque)
+        edge = tokens["edge_contrast"] if self.contrast else tokens["edge"]
+        self.edge.setBorderColor_(_cg(edge))
+        self.edge.setBorderWidth_(1.0 if self.contrast else 0.5)
+        self.shadow.setShadowOpacity_(tokens["shadow"])
+        ink = _cg(tokens["ink"])
+        for dot in self.dots:
+            dot.setBackgroundColor_(_cg(tokens["ink"], DOT_ALPHA))
+        self.stop_view.layer().setBackgroundColor_(_cg(CONTROL_FILL))
+        self.stop_square.setBackgroundColor_(ink)
+        self.chip.layer().setBackgroundColor_(_cg(CONTROL_FILL))
+        Quartz.CATransaction.commit()
+        self.bars.set_colour(_cg(tokens["bars"]))
+        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
+        self.label.setTextColor_(_colour(tokens["ink"]))
+        self.chip_label.setTextColor_(_colour(tokens["ink"]))
+        self.quiet.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
+        if self.content is not None:
+            self._apply_glyph(self.content)
+
+    def _apply_glyph(self, content: PillContent) -> None:
+        tokens = self.tokens
+        image = None
+        if content.shape in {"pasted", "check"}:
+            image = _symbol(("checkmark",), 10.0, _colour(tokens["ok"]))
+        elif content.shape == "copied":
+            image = _symbol(("clipboard", "doc.on.clipboard"), 10.5, _colour(tokens["ink"]))
+        self.glyph.setImage_(image)
 
     # ---- state ------------------------------------------------------------------------------
 
@@ -612,165 +627,152 @@ class OverlayController:
         if self.hide_timer is not None:
             self.hide_timer.invalidate()
             self.hide_timer = None
-        model = pill_model(state)
-        if model is None:
-            self.model = None
-            self.kind = ""
+        content = pill_content(state, labels=self.labels)
+        if content is None:
             self.hide()
             return
-        self.render(model)
+        self.restyle()
+        self.render(content, state)
         self.place(self.width)
-        if model.live and not self.reduce_motion:
+        self._announce(content.spoken)
+        self._watch_undo(content.control == "hint")
+        if content.live:
             self.start_frames()
-        elif model.live:
-            self.start_clock_only()
         else:
             self.stop_frames()
-        if model.auto_hide_ms > 0:
+        if content.auto_hide_ms > 0:
             self.hide_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
-                model.auto_hide_ms / 1000, False, lambda _timer: self.hide()
+                content.auto_hide_ms / 1000, False, lambda _timer: self.hide()
             )
 
-    def render(self, model: PillModel) -> float:
-        """Apply a model to the views (no window ordering); returns the capsule width."""
+    def render(self, content: PillContent, state: dict[str, Any] | None = None) -> float:
+        """Apply content to the views (no window ordering); returns the capsule width."""
 
-        previous = self.kind
-        if model.live and self.live_started is None:
-            self.live_started = time.monotonic()
-        elif not model.live:
-            self.live_started = None
-        self.model = model
-        self.kind = model.kind
-
-        if model.kind != previous:
-            self._apply_indicator(model.kind, animate=bool(previous) and not self.reduce_motion)
-
-        work = model.kind == "work"
-        self.label.setStringValue_(model.label)
-        self.label.setTextColor_(
-            _colour(SHIMMER_BASE) if work and not self.reduce_motion else _colour(CLOUD)
-        )
-        self.shine.setStringValue_(model.label)
-        self.shine.setHidden_(not work or self.reduce_motion)
-
-        self.meta.setStringValue_(self._meta_text(model))
-        self.meta.setHidden_(not self.meta.stringValue())
-
-        self._apply_action(model.action)
-        self.relayout()
-        if work and not self.reduce_motion:
-            if model.kind != previous or self.shine_mask.animationForKey_("shine") is None:
-                self._start_shimmer()
+        state = state or {}
+        if content.live:
+            started = float(state.get("started_at") or 0.0)
+            if started > 0:
+                self.started = started
+            elif self.started is None or not (self.content and self.content.live):
+                self.started = time.time()
         else:
-            self.shine_mask.removeAnimationForKey_("shine")
+            self.started = None
+        level = state.get("level")
+        try:
+            self.level = None if level is None else max(0.0, min(float(level), 1.0))
+        except (TypeError, ValueError):
+            self.level = None
+        self.content = content
+        self.state = dict(state)
+        self._apply_glyph(content)
+        self.label.setStringValue_(content.text)
+        self.quiet.setStringValue_(self._quiet_text(content))
+        self.chip_label.setStringValue_(content.control_text if content.control == "chip" else "")
+        if content.live:
+            self.bars.still()
+        self.target.pending = content.action
+        self.button.setToolTip_(content.control_name or None)
+        self.button.setAccessibilityLabel_(content.control_name or None)
+        self.relayout()
         return self.width
 
-    def _meta_text(self, model: PillModel) -> str:
-        if model.live:
-            started = self.live_started or time.monotonic()
-            return format_elapsed(time.monotonic() - started)
-        return model.meta
+    def _quiet_text(self, content: PillContent) -> str:
+        if content.clock:
+            return format_elapsed(time.time() - (self.started or time.time()))
+        if content.control == "hint":
+            return content.control_text
+        return content.detail
 
-    def _apply_indicator(self, kind: str, *, animate: bool) -> None:
-        if animate:
-            fade = Quartz.CATransition.animation()
-            fade.setType_(Quartz.kCATransitionFade)
-            fade.setDuration_(STATE_S)
-            self.slot.layer().addAnimation_forKey_(fade, "state")
-        self.bars.stop_sweep()
-        self.bars_view.setHidden_(kind not in {"live", "work"})
-        self.check.setHidden_(kind != "done")
-        symbol = {
-            "handsfree": ("lock.fill", 13.0, AQUA, None),
-            "quiet": ("mic.slash", 13.0, QUIET, None),
-            "error": ("exclamationmark.triangle.fill", 13.0, ERROR, "#202024"),
-            "info": ("info.circle", 13.0, INFO, None),
-        }.get(kind)
-        self.symbol.setHidden_(symbol is None)
-        if symbol is not None:
-            name, size, colour, inner = symbol
-            self.symbol.setImage_(
-                _symbol(
-                    name,
-                    size,
-                    NSFontWeightSemibold,
-                    _colour(colour),
-                    _colour(inner) if inner else None,
-                )
-            )
-        if kind == "live":
-            self.bars.set_colour(AQUA)
-            self.bars.set_heights(LIVE_STILL)
-        elif kind == "work":
-            self.bars.set_colour(WORK_GREY)
-            self.bars.set_heights(WORK_HEIGHTS)
-            if not self.reduce_motion:
-                self.bars.start_sweep()
-        live = kind in LIVE_KINDS
-        self.glow.setHidden_(not live)
-        self.ring.setHidden_(not live)
+    def _row(self, content: PillContent, *, detail: bool) -> list[tuple[NSView, float]]:
+        """The parts this content shows, left to right, with their widths."""
 
-    def _apply_action(self, action: str) -> None:
-        self.target.pending = action
-        self.button.setHidden_(not action)
-        if not action:
-            return
-        symbol_name, text, tooltip = ACTIONS[action]
-        image = None
-        if symbol_name is not None:
-            size = 11.0 if symbol_name == "xmark" else 10.0
-            image = _symbol(symbol_name, size, NSFontWeightSemibold, NSColor.whiteColor())
-        if image is not None:
-            self.button.setImage_(image)
-            self.button.setImagePosition_(1)  # NSImageOnly
-            self.button.setImageScaling_(2)  # NSImageScaleNone
-            self.button.setAttributedTitle_(NSAttributedString.alloc().initWithString_(""))
-            width = BUTTON_MIN_W
-        else:
-            self.button.setImage_(None)
-            self.button.setImagePosition_(0)  # NSNoImage
-            title = NSAttributedString.alloc().initWithString_attributes_(
-                text,
-                {
-                    NSFontAttributeName: NSFont.systemFontOfSize_weight_(
-                        BUTTON_PT, NSFontWeightSemibold
-                    ),
-                    NSForegroundColorAttributeName: NSColor.whiteColor(),
-                },
-            )
-            self.button.setAttributedTitle_(title)
-            width = max(BUTTON_MIN_W, math.ceil(title.size().width + 2 * BUTTON_PAD))
-        self.button.setToolTip_(tooltip)
-        self.button.setAccessibilityLabel_(tooltip)
-        self.button.setFrameSize_((width, BUTTON_H))
+        parts: list[tuple[NSView, float]] = []
+        if content.shape == "listening":
+            parts += [(self.mic, GLYPH), (self.bars_view, BARS_W)]
+        elif content.shape == "working":
+            parts.append((self.dots_view, DOTS_W))
+        elif content.shape in {"pasted", "copied", "check"}:
+            parts.append((self.glyph, GLYPH))
+        elif content.shape == "error":
+            parts.append((self.error_dot, ERROR_DOT))
+        if content.text:
+            parts.append((self.label, _text_width(self.label)))
+        quiet = self.quiet.stringValue()
+        if quiet and (detail or content.clock or content.control == "hint"):
+            parts.append((self.quiet, _text_width(self.quiet)))
+        if content.control == "stop":
+            parts.append((self.stop_view, STOP))
+        elif content.control == "chip":
+            parts.append((self.chip, _text_width(self.chip_label) + 2 * CHIP_PAD))
+        return parts
 
     def relayout(self) -> None:
-        label_w = min(_text_width(self.label), LABEL_MAX_W)
-        meta_w = 0.0 if self.meta.isHidden() else min(_text_width(self.meta), META_MAX_W)
-        action_w = 0.0 if self.button.isHidden() else float(self.button.frame().size.width)
-        layout = pill_layout(label_w, meta_w, action_w)
-        self.layout_ = layout
-        self.width = layout.width
+        content = self.content
+        if content is None:
+            return
+        tight = content.control == "stop"
+        parts = self._row(content, detail=True)
+        row = pill_row([w for _, w in parts], tight_end=tight)
+        if row.width > PILL_MAX_WIDTH and content.detail and not content.clock:
+            parts = self._row(content, detail=False)  # the detail goes first
+            row = pill_row([w for _, w in parts], tight_end=tight)
+        if row.width > PILL_MAX_WIDTH and any(view is self.label for view, _ in parts):
+            # Then the label is cut short, with an ellipsis.
+            over = row.width - PILL_MAX_WIDTH
+            parts = [
+                (view, max(24.0, width - over) if view is self.label else width)
+                for view, width in parts
+            ]
+            row = pill_row([w for _, w in parts], tight_end=tight)
+        self.width = float(row.width)
+
+        shown = {id(view) for view, _ in parts}
+        for view in self.parts:
+            view.setHidden_(id(view) not in shown)
         text_h = float(self.label.fittingSize().height)
         text_y = round((HEIGHT - text_h) / 2 * 2) / 2
+        control_frame = None
+        for (view, width), x in zip(parts, row.xs, strict=True):
+            if view is self.label or view is self.quiet:
+                view.setFrame_(NSMakeRect(x - TEXT_INSET, text_y, width + 2 * TEXT_INSET, text_h))
+                if view is self.quiet and content.control == "hint":
+                    control_frame = (x, width)
+            elif view is self.stop_view:
+                view.setFrame_(NSMakeRect(x, (HEIGHT - STOP) / 2, STOP, STOP))
+                control_frame = (x, STOP)
+            elif view is self.chip:
+                view.setFrame_(NSMakeRect(x, (HEIGHT - CHIP_H) / 2, width, CHIP_H))
+                chip_h = float(self.chip_label.fittingSize().height)
+                self.chip_label.setFrame_(
+                    NSMakeRect(
+                        CHIP_PAD - TEXT_INSET,
+                        round((CHIP_H - chip_h) / 2 * 2) / 2,
+                        width - 2 * CHIP_PAD + 2 * TEXT_INSET,
+                        chip_h,
+                    )
+                )
+                control_frame = (x, width)
+            else:
+                frame = view.frame()
+                view.setFrameOrigin_((x, frame.origin.y))
+        if control_frame is None:
+            self.button.setHidden_(True)
+        else:
+            x, width = control_frame
+            hit_w = max(HIT, width + 8)
+            self.button.setFrame_(
+                NSMakeRect(
+                    MARGIN + x + width / 2 - hit_w / 2, MARGIN + (HEIGHT - HIT) / 2, hit_w, HIT
+                )
+            )
+            self.button.setHidden_(False)
 
-        def text_frame(x: float, width: float) -> Any:
-            return NSMakeRect(x - TEXT_INSET, text_y, width + 2 * TEXT_INSET, text_h)
-
-        self.label.setFrame_(text_frame(layout.label_x, min(label_w, layout.label_w)))
-        self.shine.setFrame_(self.label.frame())
-        if meta_w:
-            self.meta.setFrame_(text_frame(layout.meta_x, meta_w))
-        if action_w:
-            self.button.setFrameOrigin_((layout.action_x, (HEIGHT - BUTTON_H) / 2))
-
-        capsule = NSMakeRect(MARGIN, MARGIN, layout.width, HEIGHT)
-        self.root.setFrame_(self._panel_rect(MARGIN, MARGIN, layout.width))
+        capsule = NSMakeRect(MARGIN, MARGIN, self.width, HEIGHT)
+        self.root.setFrameSize_((self.width + 2 * MARGIN, HEIGHT + 2 * MARGIN))
         self.halo_view.setFrame_(self.root.bounds())
         self.glass.setFrame_(capsule)
         self.body.setFrame_(capsule)
-        self.highlight.setFrame_(NSMakeRect(0, 0, layout.width, HEIGHT))
-        self._layout_layers(layout.width)
+        self._layout_layers(self.width)
 
     def _layout_layers(self, width: float) -> None:
         _no_actions()
@@ -781,49 +783,119 @@ class OverlayController:
         Quartz.CGPathAddPath(mask, None, _capsule_path(capsule))
         self.halo_mask.setFrame_(bounds)
         self.halo_mask.setPath_(mask)
-        for layer in (self.shadow, self.glow):
-            layer.setFrame_(capsule)
-        self.shadow.setShadowPath_(_capsule_path(((10, 10), (width - 20, HEIGHT - 20))))
-        self.glow.setShadowPath_(_capsule_path(((0, 0), (width, HEIGHT))))
-        self.ring.setFrame_(((MARGIN - 1, MARGIN - 1), (width + 2, HEIGHT + 2)))
-        self.ring.setCornerRadius_(RADIUS + 1)
-
+        self.shadow.setFrame_(capsule)
+        # spread -6px: the shadow's shape is the capsule inset by 6
+        self.shadow.setShadowPath_(_capsule_path(((6, 6), (width - 12, HEIGHT - 12))))
+        grow = self.edge.borderWidth()
+        self.edge.setFrame_(((MARGIN - grow, MARGIN - grow), (width + 2 * grow, HEIGHT + 2 * grow)))
+        self.edge.setCornerRadius_(RADIUS + grow)
         local = ((0, 0), (width, HEIGHT))
+        self.fill.setFrame_(local)
         crescent = Quartz.CGPathCreateMutable()
         Quartz.CGPathAddPath(crescent, None, _capsule_path(local))
         Quartz.CGPathAddPath(crescent, None, _capsule_path(((0, -1), (width, HEIGHT))))
-        self.highlight_layer.setFrame_(local)
-        self.highlight_layer.setPath_(crescent)
-        self.highlight_mask.setFrame_(local)
-        self.highlight_mask.setPath_(_capsule_path(local))
-
-        label_w = float(self.label.frame().size.width)
-        label_h = float(self.label.frame().size.height)
-        self.shine_mask.setBounds_(((0, 0), (2 * label_w, label_h)))
-        self.shine_mask.setPosition_((label_w / 2, label_h / 2))
+        self.highlight.setFrame_(local)
+        self.highlight.setPath_(crescent)
         Quartz.CATransaction.commit()
 
-    def _start_shimmer(self) -> None:
-        """A highlight crossing the label left to right, 1.6 s loop."""
+    # ---- undo while it is safe --------------------------------------------------------------
 
-        label_w = float(self.label.frame().size.width)
-        label_h = float(self.label.frame().size.height)
-        shine = Quartz.CABasicAnimation.animationWithKeyPath_("position")
-        shine.setFromValue_(NSValue.valueWithPoint_((-0.5 * label_w, label_h / 2)))
-        shine.setToValue_(NSValue.valueWithPoint_((1.5 * label_w, label_h / 2)))
-        shine.setDuration_(SHIMMER_S)
-        shine.setRepeatCount_(float("inf"))
-        shine.setTimingFunction_(
-            Quartz.CAMediaTimingFunction.functionWithName_(Quartz.kCAMediaTimingFunctionLinear)
-        )
-        self.shine_mask.addAnimation_forKey_(shine, "shine")
+    def _watch_undo(self, watch: bool) -> None:
+        """⌘Z goes when the person types, clicks (moves the caret) or switches apps."""
+
+        self._unwatch_undo()
+        if not watch:
+            return
+        try:
+            mask = (1 << 10) | (1 << 1)  # NSEventMaskKeyDown | NSEventMaskLeftMouseDown
+            monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+                mask, lambda _event: self._drop_undo()
+            )
+            if monitor is not None:
+                self.undo_monitors.append(("event", monitor))
+            workspace = NSWorkspace.sharedWorkspace()
+            front = workspace.frontmostApplication()
+            pasted_into = front.processIdentifier() if front is not None else None
+            own = NSRunningApplication.currentApplication().processIdentifier()
+
+            def activated(note) -> None:
+                app = (note.userInfo() or {}).get("NSWorkspaceApplicationKey")
+                pid = app.processIdentifier() if app is not None else None
+                if pid not in {pasted_into, own}:  # another app came to the front
+                    self._drop_undo()
+
+            token = workspace.notificationCenter().addObserverForName_object_queue_usingBlock_(
+                "NSWorkspaceDidActivateApplicationNotification", None, None, activated
+            )
+            self.undo_monitors.append(("workspace", token))
+        except Exception:
+            pass
+
+    def _unwatch_undo(self) -> None:
+        for kind, token in self.undo_monitors:
+            try:
+                if kind == "event":
+                    NSEvent.removeMonitor_(token)
+                else:
+                    NSWorkspace.sharedWorkspace().notificationCenter().removeObserver_(token)
+            except Exception:
+                pass
+        self.undo_monitors = []
+
+    def _drop_undo(self) -> None:
+        content = self.content
+        self._unwatch_undo()
+        if content is None or content.control != "hint":
+            return
+        from dataclasses import replace
+
+        self.render(replace(content, action="", control="", control_text="", control_name=""))
+        if self.visible:
+            self.place(self.width)
+
+    # ---- speech -----------------------------------------------------------------------------
+
+    def _announce(self, text: str) -> None:
+        """VoiceOver hears each change once."""
+
+        if not text or text == self.spoken:
+            return
+        self.spoken = text
+        try:
+            from AppKit import (
+                NSAccessibilityAnnouncementKey,
+                NSAccessibilityAnnouncementRequestedNotification,
+                NSAccessibilityPostNotificationWithUserInfo,
+                NSAccessibilityPriorityKey,
+            )
+
+            NSAccessibilityPostNotificationWithUserInfo(
+                NSApplication.sharedApplication(),
+                NSAccessibilityAnnouncementRequestedNotification,
+                {NSAccessibilityAnnouncementKey: text, NSAccessibilityPriorityKey: 90},
+            )
+        except Exception:
+            pass
 
     # ---- window -----------------------------------------------------------------------------
 
     def place(self, width: float) -> None:
-        visible = _target_screen().visibleFrame()
-        x = round(visible.origin.x + (visible.size.width - width) / 2)
-        y = round(visible.origin.y + BOTTOM_OFFSET)
+        if self.visible and self.anchor is not None:
+            visible, y = self.anchor
+            x = round(visible.origin.x + (visible.size.width - width) / 2)
+        else:
+            caret = _caret_rect()
+            screen = _target_screen(caret)
+            visible = screen.visibleFrame()
+            caret_on_screen = None
+            if caret is not None and NSPointInRect((caret[0], caret[1]), screen.frame()):
+                caret_on_screen = caret
+            x, y = pill_origin(
+                (visible.origin.x, visible.origin.y, visible.size.width, visible.size.height),
+                width,
+                caret_on_screen,
+            )
+            self.anchor = (visible, y)
         final = self._panel_rect(x, y, width)
         self.generation += 1
         if not self.visible:
@@ -840,8 +912,7 @@ class OverlayController:
 
             NSAnimationContext.runAnimationGroup_completionHandler_(appear, None)
             return
-        # Between states the capsule's geometry changes at once (it is centred, so it grows
-        # symmetrically); the indicator cross-fades.
+        # Between states the capsule's width changes at once; it stays centred.
         self.panel.setFrame_display_(final, True)
         if self.panel.alphaValue() < 1.0:
 
@@ -853,13 +924,14 @@ class OverlayController:
 
     def hide(self) -> None:
         self.stop_frames()
-        self.bars.stop_sweep()
-        self.shine_mask.removeAnimationForKey_("shine")
-        self.live_started = None
-        self.kind = ""
+        self._unwatch_undo()
+        self.started = None
+        self.content = None
+        self.spoken = ""
         if not self.visible:
             return
         self.visible = False
+        self.anchor = None
         generation = self.generation
         frame = self.panel.frame()
 
@@ -887,16 +959,12 @@ class OverlayController:
     # ---- animation frames -------------------------------------------------------------------
 
     def start_frames(self) -> None:
-        self.stop_frames()
-        self.frame_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
-            FRAME_INTERVAL, True, lambda _timer: self.frame()
-        )
+        """The listening bars are the only thing that moves on its own (not with Reduce Motion)."""
 
-    def start_clock_only(self) -> None:
         self.stop_frames()
-        self.bars.set_heights(LIVE_STILL)
+        interval = 0.25 if self.reduce_motion else FRAME_INTERVAL
         self.frame_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
-            0.25, True, lambda _timer: self.update_clock()
+            interval, True, lambda _timer: self.frame()
         )
 
     def stop_frames(self) -> None:
@@ -905,19 +973,23 @@ class OverlayController:
             self.frame_timer = None
 
     def frame(self) -> None:
-        model = self.model
-        if model is not None and model.kind == "live":
-            self.bars.tick_live(model.level, self.reduce_motion)
-        self.update_clock()
+        content = self.content
+        if content is None or not content.live:
+            return
+        if not self.reduce_motion:
+            self.bars.tick(self.level)
+        if content.clock:
+            self.update_clock()
 
     def update_clock(self) -> None:
-        if self.model is None or not self.model.live:
+        content = self.content
+        if content is None or not content.clock:
             return
-        text = self._meta_text(self.model)
-        if text == self.meta.stringValue():
+        text = self._quiet_text(content)
+        if text == self.quiet.stringValue():
             return
-        old_length = len(self.meta.stringValue())
-        self.meta.setStringValue_(text)
+        old_length = len(self.quiet.stringValue())
+        self.quiet.setStringValue_(text)
         if len(text) != old_length:  # 9:59 -> 10:00 widens the pill
             self.relayout()
             if self.visible:
@@ -933,12 +1005,46 @@ def _glass_class() -> Any:
         return None
 
 
-def _target_screen() -> NSScreen:
-    """The screen under the pointer: where the user is working."""
+def _caret_rect() -> tuple[float, float, float, float] | None:
+    """The focused text caret in screen points (bottom-left origin), or None when unknown."""
 
-    mouse = NSEvent.mouseLocation()
+    try:
+        import ApplicationServices as ax
+
+        if not ax.AXIsProcessTrusted():
+            return None
+        system = ax.AXUIElementCreateSystemWide()
+        ax.AXUIElementSetMessagingTimeout(system, 0.15)
+        error, focused = ax.AXUIElementCopyAttributeValue(system, "AXFocusedUIElement", None)
+        if error or focused is None:
+            return None
+        error, selection = ax.AXUIElementCopyAttributeValue(focused, "AXSelectedTextRange", None)
+        if error or selection is None:
+            return None
+        error, bounds = ax.AXUIElementCopyParameterizedAttributeValue(
+            focused, "AXBoundsForRange", selection, None
+        )
+        if error or bounds is None:
+            return None
+        ok, rect = ax.AXValueGetValue(bounds, ax.kAXValueCGRectType, None)
+        if not ok:
+            return None
+        (x, y), (w, h) = rect
+        if w <= 0 and h <= 0:  # apps that cannot say where the caret is answer with nothing
+            return None
+        primary = NSScreen.screens()[0].frame()
+        # Accessibility counts y down from the top of the primary screen.
+        return (float(x), float(primary.size.height - y - h), float(w), float(h))
+    except Exception:
+        return None
+
+
+def _target_screen(caret: tuple[float, float, float, float] | None = None) -> NSScreen:
+    """The screen with the text field, else the one under the pointer."""
+
+    point = (caret[0], caret[1]) if caret is not None else NSEvent.mouseLocation()
     for screen in NSScreen.screens() or []:
-        if NSPointInRect(mouse, screen.frame()):
+        if NSPointInRect(point, screen.frame()):
             return screen
     return NSScreen.mainScreen() or NSScreen.screens()[0]
 

@@ -266,6 +266,176 @@ def _default_message(status: str) -> str:
     }.get(status, status.capitalize())
 
 
+# ---- the pill's content (docs/design-system/v2/index.html, "The pill") -------------------------
+#
+# What the pill shows for a normalised state, kept free of any toolkit so it is tested on every
+# host. The pill is symbols first: Listening is a microphone and bars, Working three dots, Pasted
+# a check with where the words went, Copied a clipboard, an error a coral dot and plain words.
+# Text appears only when it says something the symbol cannot ("Voice note", "Zoom call").
+
+PILL_SHAPES = ("listening", "working", "pasted", "copied", "check", "error", "plain")
+# How the pill's one control is drawn: a round stop button, a quiet key hint (⌘Z), a small
+# capsule with a word in it, or nothing.
+PILL_CONTROLS = ("", "stop", "hint", "chip")
+PILL_MAX_WIDTH = 200  # results are at most this wide; listening and working are far narrower
+_PILL_DEFAULT_TEXT = {"live": "Listening", "handsfree": "Hands-free", "work": "Transcribing"}
+_PILL_SPOKEN = {"live": "Listening", "handsfree": "Listening hands-free", "work": "Working"}
+# Plain misses read as errors in the spec ("Didn't catch that": a coral dot and plain words).
+_PILL_MISSES = ("didn’t catch that", "didn't catch that", "microphone is silent")
+_PILL_CONTROL_TEXT = {
+    "undo_paste": "⌘Z",
+    "open_permissions": "Open",
+    "record_meeting": "Record",
+    "cancel": "Cancel",
+}
+_PILL_CONTROL_NAMES = {
+    "stop": "Stop",
+    "cancel": "Cancel",
+    "undo_paste": "Undo paste",
+    "open_permissions": "Open System Settings",
+    "record_meeting": "Record this meeting",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PillContent:
+    shape: str  # one of PILL_SHAPES: the symbol at the left
+    text: str  # the label; "" for a symbol-only pill
+    detail: str  # quieter text after the label, dropped first when the pill runs out of room
+    clock: bool  # show the recording's m:ss after the bars
+    action: str  # what a click on the control sends back ("" for none)
+    control: str  # one of PILL_CONTROLS
+    control_text: str  # the chip's or hint's word
+    control_name: str  # the control's accessible name
+    spoken: str  # said once by VoiceOver when the pill changes
+    auto_hide_ms: int
+
+    @property
+    def live(self) -> bool:
+        return self.shape == "listening"
+
+
+def pill_content(state: dict[str, Any], *, labels: bool = False) -> PillContent | None:
+    """What the pill shows for a normalised overlay state; None when it is hidden.
+
+    ``labels`` is the spec's optional "With labels" variant: words beside the listening bars.
+    """
+
+    state = _normalise_state(state)
+    if state["status"] == "hidden":
+        return None
+    kind, message, detail = state["kind"], state["message"].strip(), state["detail"].strip()
+    action = state["action"]
+    text, shape, clock = message, "plain", False
+    if kind in LIVE_KINDS:
+        shape = "listening"
+        custom = message != _PILL_DEFAULT_TEXT[kind]
+        # A voice note, a meeting or a warning keeps its words; plain dictation is symbols only.
+        text = message if custom or labels else ""
+        if labels and not custom:
+            text = "Listening"
+        clock = kind == "handsfree" or custom
+        detail = ""
+        # Esc cancels a dictation and the talk key stops it; the pill only offers Stop when
+        # there is no key held down to let go of (hands-free).
+        action = "stop" if kind == "handsfree" else ""
+    elif kind == "work":
+        shape = "working"
+        text = "" if message == _PILL_DEFAULT_TEXT["work"] else message
+        detail = ""
+    elif kind == "done":
+        if action == "undo_paste" or detail.startswith("→"):
+            shape = "pasted"
+            app = detail.lstrip("→").strip()
+            text = f"Pasted in {app}" if app else "Pasted"
+            detail = ""
+        elif detail.casefold() == "copied":
+            shape, text, detail = "copied", "Copied", ""
+        elif message.casefold().endswith("copied"):
+            shape = "copied"
+        else:
+            shape = "check"
+    elif kind == "error" or message.casefold() in _PILL_MISSES:
+        shape = "error"
+        if kind != "error":
+            detail = ""  # "Didn't catch that" says it all
+    control = ""
+    if action == "stop":
+        control = "stop"
+    elif action == "undo_paste":
+        control = "hint"
+    elif action:
+        control = "chip"
+    return PillContent(
+        shape=shape,
+        text=text,
+        detail=detail,
+        clock=clock,
+        action=action,
+        control=control,
+        control_text=_PILL_CONTROL_TEXT.get(action, ""),
+        control_name=_PILL_CONTROL_NAMES.get(action, ""),
+        spoken=text or _PILL_SPOKEN.get(kind, ""),
+        auto_hide_ms=state["auto_hide_ms"],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PillRow:
+    width: float
+    xs: tuple[float, ...]  # each part's left edge, in the order given
+
+
+# The pill's geometry, in points: 26 tall, 10 in from each end, 6 between parts, at least 44
+# wide (Working). Its parts are centred when they need less than the minimum.
+PILL_HEIGHT = 26.0
+PILL_PAD = 10.0
+PILL_GAP = 6.0
+PILL_MIN_WIDTH = 44.0
+PILL_STOP_OVERHANG = 5.0  # the stop button sits 5 pt closer to the end (CSS margin-right:-5px)
+
+
+def pill_row(widths: list[float], *, tight_end: bool = False) -> PillRow:
+    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last."""
+
+    content = sum(widths) + PILL_GAP * max(0, len(widths) - 1)
+    if tight_end:
+        content -= PILL_STOP_OVERHANG
+    natural = PILL_PAD * 2 + content
+    width = max(PILL_MIN_WIDTH, natural)
+    x = PILL_PAD + (width - natural) / 2
+    xs = []
+    for part in widths:
+        xs.append(x)
+        x += part + PILL_GAP
+    return PillRow(width=width, xs=tuple(xs))
+
+
+PILL_DOCK_GAP = 10.0  # above the Dock
+PILL_CARET_CLEARANCE = 80.0  # a caret this close to the bottom would sit under the pill
+
+
+def pill_origin(
+    visible: tuple[float, float, float, float],
+    width: float,
+    caret: tuple[float, float, float, float] | None,
+) -> tuple[float, float]:
+    """Where the pill goes on a screen, in bottom-left-origin points.
+
+    ``visible`` is the screen's visible frame (x, y, w, h: the Dock and menu bar left out) and
+    ``caret`` the text caret's rectangle on that screen, or None when it is not known. The pill
+    is centred 10 pt above the Dock, or 10 pt under the menu bar when the caret is in the bottom
+    80 pt or unknown.
+    """
+
+    x, y, w, h = visible
+    left = round(x + (w - width) / 2)
+    bottom = y + PILL_DOCK_GAP
+    if caret is None or caret[1] < y + PILL_CARET_CLEARANCE:
+        return left, round(y + h - PILL_DOCK_GAP - PILL_HEIGHT)
+    return left, round(bottom)
+
+
 # Linux overlay: the GNOME on-screen display from docs/design-system (Linux tab), drawn with Tk.
 # Anatomy, left to right, with one left edge for the label in every state:
 #   [16 pad][20 indicator][12][label, takes the slack][12][84 level][12][meta][12][32 button][8 pad]
@@ -284,21 +454,26 @@ _OSD_BUTTON_PAD = 10
 _OSD_BOTTOM_MARGIN = 48
 _OSD_FRAME_MS = 40
 
-# The spec's rgba colours, pre-blended onto the capsule because Tk has no per-item alpha.
-_OSD_BG = "#202024"  # rgba(32, 32, 36, .92)
-_OSD_EDGE = "#2c2c30"  # white at 6 %: the resting hairline
-_OSD_TEXT = "#ffffff"
-_OSD_META = "#bcbcbd"  # white at 70 %
-_OSD_MUTED = "#a6a6a7"  # white at 60 %
-_OSD_MUTED_DIM = "#6a6a6c"  # the muted glyph at 55 %
-_OSD_TRACK = "#48484b"  # white at 18 %
-_OSD_SPIN_TRACK = "#515154"  # white at 22 %
-_OSD_BUTTON_BG = "#3b3b3e"  # white at 12 %
-_OSD_BUTTON_HOVER = "#4d4d50"  # white at 20 %
+# docs/design-system/v2, "The pill" (GNOME): a #1C2729 capsule with the Mac pill's rim, since GTK
+# can't blur. The spec's capsule is 78% opaque; Tk can only fade a whole window, text included, so
+# it is drawn opaque. The rgba colours are pre-blended onto it because Tk has no per-item alpha.
+_OSD_BG = "#1c2729"
+_OSD_EDGE = "#4e5658"  # white at 22 %: the rim
+_OSD_TEXT = "#f4f2ee"  # the pill's dark-mode ink
+_OSD_META = "#bebfbd"  # ink at 75 %
+_OSD_MUTED = "#9ea19f"  # ink at 60 %
+_OSD_MUTED_DIM = "#636a6a"
+_OSD_TRACK = "#454e50"  # white at 18 %
+_OSD_SPIN_TRACK = "#4e5658"  # white at 22 %
+_OSD_BUTTON_BG = "#353d3e"  # rgba(127, 127, 127, .25), as the Mac pill's stop button
+_OSD_BUTTON_HOVER = "#444a4b"  # the same at 40 %
 _OSD_AQUA = "#85ced1"  # Aqua Splash: the microphone is live, nothing else
-_OSD_WARN = "#ffbe6f"
+_OSD_OK = "#7fd6aa"  # the done check
+_OSD_ERROR = "#e0574a"  # coral: the error dot
 
-_OSD_FONT_FAMILIES = ("Adwaita Sans", "Cantarell", "Inter")
+# Atkinson Hyperlegible Next ships with Talkies (src/talkies/web/fonts); it is added to
+# fontconfig for this process only, so Tk can use it without installing anything.
+_OSD_FONT_FAMILIES = ("Atkinson Hyperlegible Next", "Adwaita Sans", "Cantarell", "Inter")
 _OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open", "record_meeting": "Record"}
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
@@ -508,6 +683,33 @@ class _XShape:
         self.x11.XFlush(self.display)
 
 
+def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> bool:
+    """Add the bundled UI face to fontconfig for this process; False if that is not possible."""
+
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
+    if not path.is_file():
+        return False
+    try:
+        import ctypes
+        import ctypes.util
+
+        if loader is None:
+            name = ctypes.util.find_library("fontconfig") or "libfontconfig.so.1"
+            loader = ctypes.CDLL
+        else:
+            name = "fontconfig"
+        fontconfig = loader(name)
+        fontconfig.FcConfigGetCurrent.restype = ctypes.c_void_p
+        fontconfig.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        config = fontconfig.FcConfigGetCurrent()
+        return bool(fontconfig.FcConfigAppFontAddFile(config, str(path).encode()))
+    except Exception:
+        LOG.debug("Could not add the bundled font to fontconfig", exc_info=True)
+        return False
+
+
 def _osd_font_family(font_module: Any, root: Any) -> str:
     available = set(font_module.families(root))
     for family in _OSD_FONT_FAMILIES:
@@ -523,6 +725,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     except Exception:
         return
 
+    _register_bundled_fonts()  # before Tk lists the font families
     try:
         root = tk.Tk()
     except Exception:
@@ -632,16 +835,14 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                 *p(3.5, 8.4),
                 *p(6.5, 11.4),
                 *p(12.5, 4.9),
-                fill=_OSD_TEXT,
+                fill=_OSD_OK,
                 width=2.5,
                 capstyle="round",
                 joinstyle="round",
             )
         elif kind == "error":
-            canvas.create_polygon(*p(8, 1.8), *p(15, 14), *p(1, 14), fill=_OSD_WARN, outline="")
-            canvas.create_line(*p(8, 6), *p(8, 9.6), fill=_OSD_BG, width=2, capstyle="round")
-            cx, cy = p(8, 11.8)
-            canvas.create_oval(cx - 1.2, cy - 1.2, cx + 1.2, cy + 1.2, fill=_OSD_BG, outline="")
+            cx, cy, r = x + _OSD_INDICATOR / 2, mid, 4
+            canvas.create_oval(cx - r, cy - r, cx + r, cy + r, fill=_OSD_ERROR, outline="")
         elif kind == "quiet":
             draw_mic(ox, oy, _OSD_MUTED, _OSD_MUTED_DIM)
             canvas.create_line(*p(2, 2), *p(14, 14), fill=_OSD_MUTED, width=2, capstyle="round")
@@ -721,9 +922,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if shaper is None:
             # Without window shaping, draw the capsule on a plain dark rectangle.
             canvas.configure(bg=_OSD_BG)
-        ring = _OSD_AQUA if live else _OSD_EDGE
         for x, y, w, h in _capsule_ring(width, _OSD_HEIGHT):
-            canvas.create_rectangle(x, y, x + w, y + h, fill=ring, outline="", width=0)
+            canvas.create_rectangle(x, y, x + w, y + h, fill=_OSD_EDGE, outline="", width=0)
         draw_indicator(kind, layout.indicator_x)
         canvas.create_text(
             layout.label_x, mid, anchor="w", text=state["message"], font=label_font, fill=_OSD_TEXT

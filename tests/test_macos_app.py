@@ -189,7 +189,7 @@ def test_menu_state_for_each_daemon_state() -> None:
     )
     assert (idle.kind, idle.title, idle.available, idle.recording) == (
         "ready",
-        "Ready to Dictate",
+        "Talkies is ready",
         True,
         False,
     )
@@ -205,11 +205,11 @@ def test_menu_state_for_each_daemon_state() -> None:
         now=datetime(2026, 12, 5, 10, 1, 5, tzinfo=UTC),
     )
     assert recording.kind == "recording" and recording.recording and recording.mode == "note"
-    assert recording.title == "Recording a Voice Note… 1:05"
+    assert (recording.title, recording.elapsed) == ("Recording a voice note", "1:05")
     hands_free = macos_app.menu_state(
         {"ok": True, "state": "recording", "mode": "dictation", "hands_free": True}
     )
-    assert hands_free.kind == "hands_free" and hands_free.title == "Listening…"
+    assert hands_free.kind == "hands_free" and hands_free.title == "Listening hands-free"
     transcribing = macos_app.menu_state({"ok": True, "state": "idle", "busy": True})
     assert transcribing.kind == "transcribing" and transcribing.busy
     stopping = macos_app.menu_state({"ok": True, "state": "idle"}, pending="stop")
@@ -219,7 +219,7 @@ def test_menu_state_for_each_daemon_state() -> None:
     slow = macos_app.menu_state({"ok": False, "timeout": True})
     assert slow.busy and slow.available
     starting = macos_app.menu_state({"ok": False, "unreachable": True}, starting=True)
-    assert starting.kind == "starting" and starting.title == "Starting Talkies…"
+    assert starting.kind == "starting" and starting.title == "Starting Talkies"
     stopped = macos_app.menu_state(None)
     assert stopped.kind == "stopped" and not stopped.available
     blocked = macos_app.menu_state(
@@ -243,6 +243,189 @@ def test_every_state_has_a_symbol_and_text() -> None:
     for kind in ("starting", "stopped"):
         assert kind in macos_app.MENU_BAR_SYMBOLS and kind in macos_app.MENU_TEXT
     assert all(len(pair) == 2 and all(pair) for pair in macos_app.MENU_BAR_SYMBOLS.values())
+
+
+GRANTED = {"accessibility": True, "input_monitoring": True}
+
+
+def _titles(items) -> list[str]:
+    return ["—" if item.separator else item.title for item in items]
+
+
+def test_menu_at_rest_is_the_shipping_menu_in_the_spec_order() -> None:
+    status = {"ok": True, "state": "idle", "hold_key": "Fn", "permissions": GRANTED}
+    state = macos_app.menu_state(status, microphone="granted")
+
+    items = macos_app.menu_items(state, status, microphone="granted", login_enabled=True)
+
+    assert _titles(items) == [
+        "Talkies is ready",
+        "Hold fn to dictate, fn + Space for hands-free",
+        "—",
+        "Start Dictation",
+        "Record Voice Note",
+        "Record Meeting",
+        "—",
+        "Paste Last Meeting",
+        "Ask About Last Meeting",
+        "—",
+        "Paste Last Transcript",
+        "Copy Last Transcript",
+        "—",
+        "Open Talkies…",
+        "Shortcuts…",
+        "—",
+        "Permissions: All Allowed",
+        "—",
+        "Open at Login",
+        "Quit Talkies",
+    ]
+    by_title = {item.title: item for item in items}
+    assert by_title["Talkies is ready"].header and not by_title["Talkies is ready"].enabled
+    assert not by_title["Hold fn to dictate, fn + Space for hands-free"].enabled
+    assert (by_title["Paste Last Meeting"].key, by_title["Paste Last Meeting"].modifiers) == (
+        "m",
+        "ctrl+cmd",
+    )
+    assert by_title["Paste Last Transcript"].key == "v"
+    assert by_title["Copy Last Transcript"].key == "c"
+    assert (by_title["Open Talkies…"].key, by_title["Open Talkies…"].modifiers) == (",", "cmd")
+    assert by_title["Quit Talkies"].key == "q" and by_title["Quit Talkies"].action == "quit:"
+    assert by_title["Open at Login"].checked is True
+    permissions = by_title["Permissions: All Allowed"]
+    assert permissions.checked is True and not permissions.enabled
+    ask = by_title["Ask About Last Meeting"]
+    assert ask.enabled and ask.action is None
+    assert [item.title for item in ask.submenu if not item.enabled] == ["Claude", "ChatGPT"]
+    questions = [item for item in ask.submenu if item.enabled]
+    assert len(questions) == 2 * len(macos_app.ASK_PRESETS)
+    assert {item.represented for item in questions} == {
+        f"{assistant}:{preset}"
+        for assistant, _ in macos_app.ASSISTANT_MENU
+        for preset in macos_app.ASK_PRESETS
+    }
+    assert all(item.indent == 1 and item.action == "askAssistant:" for item in questions)
+
+
+def test_menu_while_dictating_matches_the_spec() -> None:
+    status = {
+        "ok": True,
+        "state": "recording",
+        "mode": "dictation",
+        "app": "Slack",
+        "started_at": "2026-12-05T10:00:00+00:00",
+        "permissions": GRANTED,
+    }
+    state = macos_app.menu_state(
+        status, microphone="granted", now=datetime(2026, 12, 5, 10, 0, 12, tzinfo=UTC)
+    )
+
+    items = macos_app.menu_items(state, status, microphone="granted", login_enabled=False)
+
+    assert _titles(items) == [
+        "Listening in Slack",
+        "—",
+        "Stop and Paste",
+        "Cancel Recording",
+        "Record Voice Note",
+        "Record Meeting",
+        "—",
+        "Paste Last Transcript",
+        "Copy Last Transcript",
+        "—",
+        "Open Talkies…",
+        "Shortcuts…",
+        "—",
+        "Permissions: All Allowed",
+        "—",
+        "Open at Login",
+        "Quit Talkies",
+    ]
+    by_title = {item.title: item for item in items}
+    assert by_title["Listening in Slack"].trailing == "0:12"
+    assert by_title["Stop and Paste"].enabled and by_title["Stop and Paste"].action == "primary:"
+    cancel = by_title["Cancel Recording"]
+    assert (cancel.key, cancel.modifiers, cancel.enabled) == ("\x1b", "none", True)
+    for title in ("Record Voice Note", "Record Meeting", "Paste Last Transcript"):
+        assert not by_title[title].enabled
+    assert by_title["Open at Login"].checked is False
+
+
+def test_menu_while_recording_a_meeting_offers_the_meeting_so_far() -> None:
+    status = {"ok": True, "state": "recording", "mode": "meeting", "permissions": GRANTED}
+    state = macos_app.menu_state(status, microphone="granted")
+
+    items = macos_app.menu_items(state, status, microphone="granted")
+    titles = _titles(items)
+
+    assert titles[0] == "Recording a meeting"
+    assert "Stop and Save" in titles and "Stop Meeting Recording" in titles
+    assert "Paste Meeting So Far" in titles and "Ask About This Meeting" in titles
+    assert "Open at Login" not in titles  # not running from the app bundle
+
+
+def test_menu_lists_missing_permissions_and_errors() -> None:
+    status = {"ok": True, "state": "idle", "permissions": {"accessibility": False}}
+    state = macos_app.menu_state(status, microphone="granted")
+
+    items = macos_app.menu_items(state, status, microphone="granted", last_error="boom")
+    by_title = {item.title: item for item in items}
+
+    assert items[0].title == "Talkies needs permission"
+    assert items[0].tooltip == "Last error: boom"
+    assert "Last Error: boom" in by_title
+    assert by_title["Microphone"].checked is True
+    allow = by_title["Accessibility (paste) — Allow…"]
+    assert (allow.action, allow.represented, allow.enabled) == (
+        "openPermission:",
+        "accessibility",
+        True,
+    )
+    assert by_title["Input Monitoring (hold key) — Allow…"].represented == "input_monitoring"
+
+
+def test_menu_while_busy_or_stopped_disables_commands() -> None:
+    for status in ({"ok": True, "state": "idle", "busy": True}, None):
+        state = macos_app.menu_state(status)
+        items = macos_app.menu_items(state, status or {})
+        by_title = {item.title: item for item in items}
+        assert not by_title["Start Dictation"].enabled
+        assert "Paste Last Meeting" not in by_title
+        assert by_title["Open Talkies…"].enabled and by_title["Quit Talkies"].enabled
+
+
+def test_detected_meeting_names_the_app() -> None:
+    status = {"ok": True, "state": "idle", "meeting_detected": "Zoom"}
+    items = macos_app.menu_items(macos_app.menu_state(status), status)
+
+    assert "Record Zoom Meeting" in _titles(items)
+
+
+@pytest.mark.skipif(not ON_MAC, reason="needs AppKit")
+def test_rendered_menu_uses_the_talkies_face() -> None:
+    pytest.importorskip("AppKit")
+    from AppKit import NSFont, NSMenu
+    from Foundation import NSObject
+
+    from talkies import macos_fonts
+
+    status = {"ok": True, "state": "idle", "hold_key": "Fn", "permissions": GRANTED}
+    state = macos_app.menu_state(status, microphone="granted")
+    items = macos_app.menu_items(state, status, microphone="granted", login_enabled=True)
+    menu = NSMenu.alloc().init()
+    menu.setAutoenablesItems_(False)
+
+    header = macos_app.render_menu(menu, items, NSObject.alloc().init())
+
+    assert menu.font().familyName() == macos_fonts.UI_FAMILY
+    assert menu.font().pointSize() == NSFont.menuFontOfSize_(0).pointSize()
+    assert menu.numberOfItems() == len(items)
+    assert header is menu.itemAtIndex_(0)
+    assert str(header.attributedTitle().string()) == "Talkies is ready"
+    ask = menu.itemWithTitle_("Ask About Last Meeting").submenu()
+    assert ask.font().familyName() == macos_fonts.UI_FAMILY
+    quit_item = menu.itemWithTitle_("Quit Talkies")
+    assert quit_item.image() is None  # no automatic icon pushing the check column over
 
 
 def test_elapsed_label() -> None:
@@ -442,7 +625,7 @@ def test_core_polls_status_and_only_a_refused_daemon_counts_as_gone(tmp_path) ->
     assert all(call["autostart"] is False for call in calls)
     assert calls[0]["timeout"] == macos_app.STATUS_TIMEOUT_SECONDS
     assert core.last_good_status["dashboard_url"] == "http://127.0.0.1:8765/"
-    assert core.state().title == "Ready to Dictate"
+    assert core.state().title == "Talkies is ready"
 
 
 def test_core_dispatches_slow_requests_off_the_calling_thread() -> None:
