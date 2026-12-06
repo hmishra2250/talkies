@@ -108,8 +108,9 @@ class BehaviorConfig:
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
-    # Mute the speakers while dictating or recording a note (not a meeting), then unmute.
-    mute_while_dictating: bool = True
+    # Mute the speakers while dictating or recording a note (not a meeting), then unmute. Off
+    # by default: a call or music shouldn't cut out each time someone dictates.
+    mute_while_dictating: bool = False
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
@@ -199,7 +200,7 @@ remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
-mute_while_dictating = true
+mute_while_dictating = false
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
 # Dictations stop and are transcribed after this many minutes (0: no limit).

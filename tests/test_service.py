@@ -1207,6 +1207,8 @@ def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypat
 
 def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    assert instance.config.behavior.mute_while_dictating is False  # off unless chosen
+    instance.config.behavior.mute_while_dictating = True
     calls: list[str] = []
     instance.speakers.mute = lambda: calls.append("mute")
     instance.speakers.restore = lambda: calls.append("restore")
@@ -1224,6 +1226,7 @@ def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monke
 
 def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.mute_while_dictating = True
     calls: list[str] = []
     instance.speakers.play = lambda cue: calls.append(cue)
     instance.speakers.mute = lambda: calls.append("mute")
