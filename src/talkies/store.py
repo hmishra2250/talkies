@@ -238,11 +238,20 @@ class TranscriptStore:
         return self.get(transcript_id) if result.rowcount else None
 
     def update_metadata(
-        self, transcript_id: int, changes: dict[str, object]
+        self,
+        transcript_id: int,
+        changes: dict[str, object],
+        *,
+        drop: tuple[str, ...] = (),
     ) -> dict[str, object] | None:
-        """Merge changes into a transcript's metadata (a meeting's write-up, say)."""
+        """Merge changes into a transcript's metadata (a meeting's write-up, say).
+
+        Read and written in one write transaction: another writer (Private switched on while
+        the voices are told apart, say) cannot slip in between and have its change undone.
+        """
 
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
             ).fetchone()
@@ -250,6 +259,8 @@ class TranscriptStore:
                 return None
             metadata = json.loads(row[0] or "{}")
             metadata.update(changes)
+            for key in drop:
+                metadata.pop(key, None)
             connection.execute(
                 "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
                 (json.dumps(metadata, sort_keys=True), transcript_id),
@@ -333,10 +344,23 @@ class TranscriptStore:
         metadata: dict[str, object],
         status: str,
         note_path: Path | None,
+        keep: tuple[str, ...] = (),
     ) -> dict[str, object] | None:
+        """A new transcription of a recording. ``keep``: metadata the user made (notes,
+        Private...), taken from the row as it is now, not as it was when transcribing began."""
+
         if status not in {"saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            current = json.loads(row[0] or "{}")
+            metadata = {key: value for key, value in metadata.items() if key not in keep}
+            metadata.update({key: current[key] for key in keep if key in current})
             result = connection.execute(
                 """UPDATE transcripts
                    SET text = ?, raw_text = ?, metadata_json = ?, status = ?,
@@ -358,7 +382,8 @@ class TranscriptStore:
 
         A crash or restart during transcription leaves the WAV on disk with no row,
         which hides it from the dashboard. Recovered rows are marked failed so they
-        can be retried.
+        can be retried. What the user set while recording (Private, typed notes) comes from
+        the recording's sidecar; a meeting or note without a readable one is kept private.
         """
         if not recordings.is_dir():
             return []
@@ -366,7 +391,10 @@ class TranscriptStore:
             known = {
                 row[0]
                 for row in connection.execute(
-                    "SELECT audio_path FROM transcripts WHERE audio_path IS NOT NULL"
+                    """SELECT audio_path FROM transcripts WHERE audio_path IS NOT NULL
+                       UNION SELECT json_extract(metadata_json, '$.voices_audio')
+                       FROM transcripts WHERE json_valid(metadata_json)
+                         AND json_extract(metadata_json, '$.voices_audio') IS NOT NULL"""
                 )
             }
         recovered: list[int] = []
@@ -374,18 +402,31 @@ class TranscriptStore:
             if str(path) in known or path.stat().st_size <= EMPTY_WAV_BYTES:
                 continue
             created_at, mode = _recording_identity(path)
+            metadata: dict[str, object] = {
+                "error": "Transcription was interrupted; audio recovered"
+            }
+            if mode in {"note", "meeting"}:
+                kept = read_sidecar(path)
+                notes = str(kept.get("notes") or "").strip() if kept else ""
+                if notes:
+                    metadata["notes"] = notes
+                # Fail closed: unknown means private, until the user says otherwise.
+                metadata["private"] = kept.get("private") is not False if kept else True
             recovered.append(
                 self.save(
                     mode=mode,
                     text="",
                     audio_path=path,
                     note_path=None,
-                    metadata={"error": "Transcription was interrupted; audio recovered"},
+                    metadata=metadata,
                     status="failed",
                     duration_seconds=_wav_seconds(path),
                     created_at=created_at,
                 )
             )
+        for sidecar in recordings.glob("*.json"):
+            # Its recording is in history now (or gone): nothing left to recover it for.
+            sidecar.unlink(missing_ok=True)
         return recovered
 
     def stats(self) -> dict[str, object]:
@@ -693,6 +734,27 @@ def replace_note_transcript(path: Path, text: str) -> None:
     end = note.find("\n## ", start)
     after = note[end + 1 :] if end >= 0 else ""
     path.write_text(note[:start] + text + "\n" + ("\n" + after if after else ""), encoding="utf-8")
+
+
+def recording_sidecar(audio: Path) -> Path:
+    """Beside a recording: what its history row needs if Talkies quits before saving it."""
+
+    return audio.with_suffix(".json")
+
+
+def write_sidecar(audio: Path, *, private: bool, notes: str) -> None:
+    path = recording_sidecar(audio)
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps({"private": private, "notes": notes}), encoding="utf-8")
+    temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
+
+
+def read_sidecar(audio: Path) -> dict[str, Any] | None:
+    try:
+        kept = json.loads(recording_sidecar(audio).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return kept if isinstance(kept, dict) else None
 
 
 def is_private(row: dict[str, object] | None) -> bool:

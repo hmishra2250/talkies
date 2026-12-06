@@ -131,3 +131,16 @@ def test_quit_running_app_leaves_a_recording_alone(monkeypatch) -> None:
     assert install.quit_running_app() == "busy"
     monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: False)
     assert install.quit_running_app() == "none"
+
+
+def test_quit_running_app_waits_for_voices_and_for_a_daemon_that_does_not_answer(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: True)
+    answers = [
+        {"ok": True, "state": "idle", "separating": [7]},  # telling a meeting's voices apart
+        {"ok": False, "error": "did not answer", "timeout": True},  # a long transcription
+        {"ok": False, "error": "Could not reach Talkies daemon: broken pipe"},
+    ]
+    monkeypatch.setattr("talkies.cli.send_request", lambda request, **_: answers.pop(0))
+    assert [install.quit_running_app() for _ in range(3)] == ["busy", "busy", "busy"]

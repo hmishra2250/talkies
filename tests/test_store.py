@@ -1,7 +1,15 @@
+import json
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from talkies.store import TranscriptStore, replace_note_transcript, write_note
+from talkies.store import (
+    TranscriptStore,
+    is_private,
+    replace_note_transcript,
+    write_note,
+    write_sidecar,
+)
 
 
 def test_store_round_trip(tmp_path: Path) -> None:
@@ -212,6 +220,99 @@ def test_recover_orphaned_audio_skips_known_and_empty_recordings(tmp_path: Path)
     assert item["created_at"].startswith("2026-08-28T18:07:02")
     assert store.recover_orphaned_audio(recordings) == []
     assert store.recover_orphaned_audio(tmp_path / "missing") == []
+
+
+def test_recovered_recordings_keep_private_and_notes_and_fail_closed(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    recordings = tmp_path / "recordings"
+    recordings.mkdir()
+    shared = recordings / "2026-09-30_10-00-00-000000-meeting.wav"
+    private = recordings / "2026-09-30_11-00-00-000000-meeting.wav"
+    unknown = recordings / "2026-09-30_12-00-00-000000-note.wav"
+    dictation = recordings / "2026-09-30_13-00-00-000000-dictation.wav"
+    for path in (shared, private, unknown, dictation):
+        path.write_bytes(b"RIFF" + b"0" * 100)
+    write_sidecar(shared, private=False, notes="")
+    write_sidecar(private, private=True, notes="- the offer")
+    # Audio a saved meeting kept only to tell its voices apart: not a recording to recover.
+    separating = recordings / "2026-09-30_14-00-00-000000-meeting.wav"
+    separating.write_bytes(b"RIFF" + b"0" * 100)
+    store.save(
+        mode="meeting",
+        text="hi",
+        audio_path=None,
+        note_path=None,
+        metadata={"voices_audio": str(separating), "private": True},
+    )
+
+    rows = {
+        store.get(i)["audio_path"]: store.get(i) for i in store.recover_orphaned_audio(recordings)
+    }
+
+    assert set(rows) == {str(shared), str(private), str(unknown), str(dictation)}
+    assert not is_private(rows[str(shared)])
+    assert is_private(rows[str(private)])
+    assert json.loads(rows[str(private)]["metadata_json"])["notes"] == "- the offer"
+    assert is_private(rows[str(unknown)])  # no sidecar: kept from assistants
+    assert "private" not in json.loads(rows[str(dictation)]["metadata_json"])
+    assert not list(recordings.glob("*.json"))
+
+
+def test_metadata_updates_never_undo_each_other(tmp_path: Path) -> None:
+    """Private switched on while another writer (voices, a write-up) is mid-update stays on."""
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    other = TranscriptStore(tmp_path / "history.sqlite3")
+    meeting = store.save(mode="meeting", text="hi", audio_path=None, note_path=None, metadata={})
+    real_connect = store._connect
+    racing: list[threading.Thread] = []
+
+    def connect():
+        connection = real_connect()
+
+        def trace(statement: str) -> None:
+            if statement.startswith("UPDATE transcripts SET metadata_json") and not racing:
+                # Between this writer's read and its write, the user makes it private.
+                racing.append(
+                    threading.Thread(
+                        target=other.update_metadata, args=(meeting, {"private": True})
+                    )
+                )
+                racing[0].start()
+                racing[0].join(0.5)
+
+        connection.set_trace_callback(trace)
+        return connection
+
+    store._connect = connect
+    store.update_metadata(meeting, {"summary": "notes"})
+    racing[0].join(10)
+    metadata = json.loads(store.get(meeting)["metadata_json"])
+    assert metadata == {"private": True, "summary": "notes"}
+
+    store.update_metadata(meeting, {"voices_audio": "/tmp/x.wav"})
+    store.update_metadata(meeting, {}, drop=("voices_audio",))
+    assert "voices_audio" not in json.loads(store.get(meeting)["metadata_json"])
+
+
+def test_a_new_transcription_keeps_what_the_user_changed_meanwhile(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    meeting = store.save(
+        mode="meeting", text="old", audio_path=None, note_path=None, metadata={"notes": "a"}
+    )
+    snapshot = {"notes": "a"}  # read when the new transcription began
+    store.update_metadata(meeting, {"private": True})  # then the user made it private
+    store.update_transcription(
+        meeting,
+        text="new",
+        raw_text="new",
+        metadata={"model": "m", **snapshot},
+        status="saved",
+        note_path=None,
+        keep=("notes", "private"),
+    )
+    metadata = json.loads(store.get(meeting)["metadata_json"])
+    assert metadata == {"model": "m", "notes": "a", "private": True}
 
 
 def test_insights_cover_range_series_apps_and_hours(tmp_path: Path) -> None:

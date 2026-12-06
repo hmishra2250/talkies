@@ -42,12 +42,19 @@ from .config import (
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
-from .live import LiveTranscript, format_segments, speaker_label
+from .live import LiveTranscript, format_segments, speaker_label, wav_data_offset
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
-from .store import TranscriptStore, is_private, replace_note_transcript, write_note
+from .store import (
+    TranscriptStore,
+    is_private,
+    recording_sidecar,
+    replace_note_transcript,
+    write_note,
+    write_sidecar,
+)
 from .text import (
     CATEGORIES,
     STYLES,
@@ -95,6 +102,11 @@ KEPT_ON_RETRY = (
     "summary_model",
     "summary_partial",
     "private",
+    # A new transcription has no names for the voices: the ones given stay (and go back on
+    # the lines, when the new transcript is labelled by speaker too).
+    "voices",
+    "voices_status",
+    "voices_error",
 )
 PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
@@ -200,6 +212,70 @@ class LastPaste:
     at: float
     target: str | None
     transcript_id: int
+
+
+def _transcribe_again(
+    transcriber: Any, path: Path, item: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """A saved recording through ``transcriber`` again.
+
+    A meeting whose lines were labelled by speaker is labelled again, the way it was while it
+    recorded (each line by the side heard louder), so the voices named on its lines can go back
+    on them. Anything else, or audio that can't be read that way, is transcribed as one text.
+    """
+
+    previous = json.loads(str(item.get("metadata_json") or "{}"))
+    words = getattr(transcriber, "transcribe_words", None)
+    samples = getattr(transcriber, "transcribe_samples", None)
+    if item.get("mode") == "meeting" and previous.get("segments") and (words or samples):
+        try:
+            with path.open("rb") as handle:
+                found = wav_data_offset(handle.read(4096))
+            if found is not None and found[2] == 16000:  # what transcribe_samples takes
+                live = LiveTranscript(path, words or samples)
+                segments = live.finish()  # the whole file as one piece: no step() first
+                if segments:
+                    offset, channels, rate = found
+                    frames = (path.stat().st_size - offset) / (2 * channels)
+                    config = getattr(transcriber, "config", None)
+                    return " ".join(segment.text for segment in segments).strip(), {
+                        "language": getattr(config, "language", None),
+                        "duration": round(frames / rate, 2),
+                        "model": getattr(config, "model", None),
+                        "backend": transcriber.backend,
+                        "segments": [segment.as_dict() for segment in segments],
+                    }
+        except Exception as exc:  # noqa: BLE001 - the whole file as one text still works
+            LOG.warning("Couldn't transcribe the meeting by speaker again: %s", exc)
+    return transcriber.transcribe(path)
+
+
+def _carry_voices(
+    segments: list[dict[str, Any]], previous: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """The voices on an earlier transcript's lines, on a new transcript's lines of the same
+    recording: each line takes the voice heard longest while it was said, on its own side."""
+
+    out = []
+    for segment in segments:
+        item = {key: value for key, value in segment.items() if key != "voice"}
+        heard: dict[str, float] = {}
+        for old in previous or []:
+            if (
+                not old.get("voice")
+                or not item.get("speaker")
+                or old.get("speaker") != item["speaker"]
+            ):
+                continue
+            overlap = min(float(item["end"]), float(old["end"])) - max(
+                float(item["start"]), float(old["start"])
+            )
+            if overlap > 0:
+                heard[str(old["voice"])] = heard.get(str(old["voice"]), 0.0) + overlap
+        if heard:
+            item["voice"] = max(heard, key=lambda key: heard[key])
+        out.append(item)
+    return out
 
 
 def _strip_fences(text: str) -> str:
@@ -360,6 +436,8 @@ class TalkiesService:
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
             "writing_up": sorted(self._writing_up),
+            # Telling voices apart after a meeting: a quit now would lose it (an update waits).
+            "separating": sorted(self._separating),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
         }
 
@@ -414,6 +492,7 @@ class TalkiesService:
             live=live,
             context=seen,
         )
+        self._write_sidecar(self.active)
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             try:
@@ -706,6 +785,7 @@ class TalkiesService:
                 self.active = None
                 if active.path.exists() and active.path.stat().st_size <= 44:
                     active.path.unlink()
+                    recording_sidecar(active.path).unlink(missing_ok=True)
                 publish(
                     {"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"}
                 )
@@ -730,11 +810,16 @@ class TalkiesService:
                 text="",
                 audio_path=path,
                 note_path=None,
-                metadata={"error": str(exc), **({"notes": notes} if notes else {})},
+                metadata={
+                    "error": str(exc),
+                    **({"notes": notes} if notes else {}),
+                    **({"private": True} if active.private else {}),
+                },
                 status="failed",
                 duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
                 app_name=active.app_name,
             )
+            recording_sidecar(path).unlink(missing_ok=True)  # the row has what it held
             message = f"{exc}. Raw audio was kept at {path}"
             notify("Transcription failed; audio kept", str(path), urgency="critical")
             publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
@@ -788,6 +873,8 @@ class TalkiesService:
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
+            # The recording's sidecar (Private, notes, for recovery) is done with either way.
+            recording_sidecar(path).unlink(missing_ok=True)
             retracted = normalize_text(
                 raw_text, fillers=self.config.behavior.remove_fillers, spoken_commands=False
             )
@@ -854,12 +941,19 @@ class TalkiesService:
             note_path = write_note(
                 active.mode, labelled or text, saved_audio, active.started_at, notes=active.notes
             )
+        # Voices on the call are told apart after the meeting is saved; the audio stays until
+        # that is done, even when the user keeps no meeting audio. The row names that audio, so
+        # a restart meanwhile doesn't take it for a recording never saved (a second copy).
+        separating = active.mode == "meeting" and self._can_separate_voices(
+            metadata.get("segments") or []
+        )
+        temporary = {"voices_audio": str(path)} if separating and not keep_audio else {}
         transcript_id = self.store.save(
             mode=active.mode,
             text=text,
             audio_path=saved_audio,
             note_path=note_path,
-            metadata=metadata,
+            metadata={**metadata, **temporary},
             status="cancelled" if cancelled else "saved" if text else "failed",
             raw_text=raw_text,
             duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
@@ -908,17 +1002,12 @@ class TalkiesService:
                     f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"
                 ),
             )
-        # Voices on the call are told apart after the meeting is saved; the audio stays until
-        # that is done, even when the user keeps no meeting audio.
-        separating = (
-            active.mode == "meeting"
-            and transcript_id is not None
-            and self._can_separate_voices(metadata.get("segments") or [])
-        )
         if separating:
             self._separate_voices_later(transcript_id, path, delete_audio=not keep_audio)
         elif not keep_audio:
             path.unlink(missing_ok=True)
+        # Last, so a quit before here still finds what the recording was set to.
+        recording_sidecar(path).unlink(missing_ok=True)
         words = _words(len(text.split()))
         if not text:
             notify("No speech detected", "Try again and speak closer to the microphone")
@@ -996,11 +1085,11 @@ class TalkiesService:
         if compared is not None:
             raw_text, metadata = compared
         elif model and model != self._model_name:
-            raw_text, metadata = self._transcribe_with(model, path)
+            raw_text, metadata = self._transcribe_with(model, path, item)
         else:
             publish({"kind": "work", "message": "Transcribing"})
             try:
-                raw_text, metadata = self.transcriber.transcribe(path)
+                raw_text, metadata = _transcribe_again(self.transcriber, path, item)
             except Exception:
                 publish(
                     {"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"}
@@ -1043,18 +1132,21 @@ class TalkiesService:
     ) -> dict[str, Any]:
         transcript_id = int(item["id"])
         mode = str(item["mode"])
-        # What the user added survives a new transcription: their notes and any write-up.
-        previous = json.loads(str(item.get("metadata_json") or "{}"))
+        # What the user added survives a new transcription: their notes, any write-up, Private,
+        # the names of the voices. Read again now: they may have changed while this ran (the
+        # store keeps them from the row as it is when saving, too).
+        current = self.store.get(transcript_id) or item
+        previous = json.loads(str(current.get("metadata_json") or "{}"))
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
             segments = self._kept_segments(mode, raw_text, metadata["segments"])
-            metadata = {**metadata, "segments": segments}
+            metadata = {**metadata, "segments": _carry_voices(segments, previous.get("segments"))}
             if not segments:
                 del metadata["segments"]
         note_path = None
         if mode in {"note", "meeting"} and text:
             started_at = datetime.fromisoformat(str(item["created_at"]))
-            labelled = format_segments(metadata.get("segments") or [])
+            labelled = format_segments(metadata.get("segments") or [], kept.get("voices"))
             note_path = write_note(
                 mode, labelled or text, path, started_at, notes=str(kept.get("notes") or "")
             )
@@ -1067,6 +1159,7 @@ class TalkiesService:
             metadata={**metadata, **kept, "retried": True},
             status="saved" if text else "failed",
             note_path=note_path,
+            keep=KEPT_ON_RETRY,
         )
         if text:
             publish({"kind": "done", "message": _words(len(text.split())), "detail": "Transcribed"})
@@ -1078,22 +1171,36 @@ class TalkiesService:
 
     def recover_interrupted_voices(self) -> int:
         """Meetings left "telling voices apart" by a quit or a crash: failed, so they can be
-        told apart again (or, if the user doesn't keep meeting audio, their audio goes)."""
+        told apart again. Audio kept only for that (the user keeps no meeting audio) goes;
+        audio the meeting kept stays, whatever the setting is now."""
 
         count = 0
         for row in self.store.search(limit=500, mode="meeting"):
             metadata = json.loads(str(row.get("metadata_json") or "{}"))
-            if metadata.get("voices_status") != "working":
+            temporary = metadata.get("voices_audio")
+            if metadata.get("voices_status") != "working" and not temporary:
                 continue
             count += 1
-            audio = Path(str(row["audio_path"])) if row.get("audio_path") else None
-            if audio and not self.config.behavior.keep_meeting_audio:
-                audio.unlink(missing_ok=True)
+            if temporary:
+                Path(str(temporary)).unlink(missing_ok=True)
             self.store.update_metadata(
                 int(row["id"]),
                 {"voices_status": "failed", "voices_error": "Talkies quit before it finished"},
+                drop=("voices_audio",),
             )
         return count
+
+    @staticmethod
+    def _write_sidecar(recording: ActiveRecording) -> None:
+        """Private and the typed notes beside a meeting or note being recorded, so a quit or a
+        crash before it is saved doesn't recover it without them."""
+
+        if recording.mode not in {"note", "meeting"}:
+            return
+        try:
+            write_sidecar(recording.path, private=recording.private, notes=recording.notes)
+        except OSError as exc:  # recovered without one, it is kept private
+            LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
         sides = {segment.get("speaker") for segment in segments}
@@ -1155,9 +1262,12 @@ class TalkiesService:
             try:
                 self._separate_voices(transcript_id, path)
             finally:
-                self._separating.discard(transcript_id)
-                if delete_audio:
-                    path.unlink(missing_ok=True)
+                try:
+                    if delete_audio:
+                        path.unlink(missing_ok=True)
+                        self.store.update_metadata(transcript_id, {}, drop=("voices_audio",))
+                finally:
+                    self._separating.discard(transcript_id)
 
         threading.Thread(target=work, name="talkies-voices", daemon=True).start()
 
@@ -1607,7 +1717,7 @@ class TalkiesService:
         if model == self._model_name:
             raise ValueError(f"{model} is the model already in use")
         started = time.perf_counter()
-        raw_text, metadata = self._transcribe_with(model, path)
+        raw_text, metadata = self._transcribe_with(model, path, item)
         seconds = time.perf_counter() - started
         self._compared[(transcript_id, model)] = (raw_text, metadata)
         while len(self._compared) > 8:
@@ -1621,7 +1731,9 @@ class TalkiesService:
             "loaded": bool(metadata.pop("_loaded_now", False)),
         }
 
-    def _transcribe_with(self, model: str, path: Path) -> tuple[str, dict[str, Any]]:
+    def _transcribe_with(
+        self, model: str, path: Path, item: dict[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
         from dataclasses import replace
 
         from .transcriber import installed_models
@@ -1637,7 +1749,7 @@ class TalkiesService:
                 loaded_now = True
             self._alternate_used = time.monotonic()
             try:
-                raw_text, metadata = self._alternate[1].transcribe(path)
+                raw_text, metadata = _transcribe_again(self._alternate[1], path, item)
             finally:
                 self._alternate_used = time.monotonic()
         return raw_text, {**metadata, "model": model, "_loaded_now": loaded_now}
@@ -1925,6 +2037,7 @@ class TalkiesService:
             if target is None or target.mode == "dictation":
                 raise ValueError("Nothing is being recorded: name the meeting to mark")
             target.private = private
+            self._write_sidecar(target)
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
         if not row or row["mode"] not in {"meeting", "note"}:
@@ -2233,6 +2346,7 @@ class TalkiesService:
                     "these were not saved",
                 }
             target.notes = text
+            self._write_sidecar(target)
             return {"ok": True, "chars": len(target.notes)}
         if command in {
             "notes_model",

@@ -155,7 +155,8 @@ def quit_running_app(*, timeout: float = 15.0) -> str:
 
     ``open -a`` only brings a running copy forward: without this an update reached the page
     but never the app itself (its window, pill and menu), until the next login. Returns "none"
-    (nothing running), "quit", "busy" (recording or writing up: left alone) or "stuck".
+    (nothing running), "quit", "busy" (recording, transcribing, writing up or telling voices
+    apart, or not answering: left alone) or "stuck".
     """
 
     from .macos_app import app_lock_path, app_running
@@ -166,8 +167,15 @@ def quit_running_app(*, timeout: float = 15.0) -> str:
 
     status = send_request({"command": "status"}, autostart=False, timeout=5)
     if status.get("ok") and (
-        status.get("state") == "recording" or status.get("busy") or status.get("writing_up")
+        status.get("state") == "recording"
+        or status.get("busy")
+        or status.get("writing_up")
+        or status.get("separating")
     ):
+        return "busy"
+    if not status.get("ok") and not status.get("unreachable"):
+        # Running but not answering (a long transcription holds it): busy, not idle. Quitting
+        # it now could lose a meeting before it is saved.
         return "busy"
     try:
         pid = int(app_lock_path().read_text().split()[0])
@@ -212,7 +220,7 @@ def install_app(
     if launch:
         outcome = (quit_old or quit_running_app)()
         if outcome == "busy":
-            print("Talkies is recording: quit and reopen it afterwards to use this version.")
+            print("Talkies is busy: quit and reopen it afterwards to use this version.")
         elif outcome == "stuck":
             print("The running Talkies did not quit: quit and reopen it to use this version.")
         run(["/usr/bin/open", "-a", str(app), "--args", "--show-window"], check=False)

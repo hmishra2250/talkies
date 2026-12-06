@@ -1843,6 +1843,7 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
     assert instance.should_recycle_model(now=10_000.0)
     instance._separate_voices_later(1, tmp_path / "a.wav", delete_audio=False)
     assert not instance.should_recycle_model(now=10_000.0)  # "Tell Apart Again" is running
+    assert instance.status()["separating"] == [1]  # so an update doesn't quit Talkies now
     release.set()
     for _ in range(100):
         if instance.should_recycle_model(now=10_000.0):
@@ -1850,7 +1851,8 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
         time.sleep(0.01)
     assert instance.should_recycle_model(now=10_000.0)
 
-    # A run cut short by a quit: failed, so it can be told apart again; unkept audio goes.
+    # A run cut short by a quit: failed, so it can be told apart again. Audio the meeting kept
+    # stays, even with meeting audio no longer kept; audio kept only for the voices goes.
     audio = tmp_path / "meeting.wav"
     audio.write_bytes(b"RIFF")
     stale = instance.store.save(
@@ -1860,11 +1862,22 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
         note_path=None,
         metadata={"voices_status": "working"},
     )
+    temporary = tmp_path / "temporary.wav"
+    temporary.write_bytes(b"RIFF")
+    unkept = instance.store.save(
+        mode="meeting",
+        text="hi",
+        audio_path=None,
+        note_path=None,
+        metadata={"voices_status": "working", "voices_audio": str(temporary)},
+    )
     instance.config.behavior.keep_meeting_audio = False
-    assert instance.recover_interrupted_voices() == 1
-    metadata = json.loads(instance.store.get(stale)["metadata_json"])
-    assert metadata["voices_status"] == "failed" and "quit" in metadata["voices_error"]
-    assert not audio.exists()
+    assert instance.recover_interrupted_voices() == 2
+    for meeting in (stale, unkept):
+        metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+        assert metadata["voices_status"] == "failed" and "quit" in metadata["voices_error"]
+        assert "voices_audio" not in metadata
+    assert audio.exists() and not temporary.exists()
     assert instance.recover_interrupted_voices() == 0
 
 
@@ -2204,3 +2217,138 @@ def test_command_mode_refuses_an_ollama_cloud_model(tmp_path: Path, monkeypatch)
     _saved(instance, "meeting", "a private client call")
     refused = instance.handle({"command": "write_up"})  # "on this computer"
     assert refused["ok"] is False and "cloud" in refused["error"]
+
+
+def test_failed_transcription_keeps_a_meeting_private(tmp_path: Path, monkeypatch) -> None:
+    from talkies.store import is_private
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.handle({"command": "set_private", "private": True})
+    instance.handle({"command": "meeting_notes", "text": "the offer"})
+    instance.transcriber = FailingTranscriber()
+    assert instance.handle({"command": "stop"})["ok"] is False
+    row = instance.store.search(limit=1)[0]
+    assert is_private(row) and json.loads(row["metadata_json"])["notes"] == "the offer"
+    assert not list((tmp_path / "data" / "talkies" / "recordings").glob("*.json"))
+
+
+def test_a_meeting_cut_off_by_a_quit_comes_back_private_with_its_notes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies.store import is_private
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.handle({"command": "set_private", "private": True})
+    instance.handle({"command": "meeting_notes", "text": "- salary"})
+    instance.recorder.stop()  # Talkies quits: the WAV is closed, nothing is saved
+    instance.active = None
+
+    again = service(tmp_path, monkeypatch)
+    [row] = again.store.search(status="failed")
+    assert row["mode"] == "meeting" and is_private(row)
+    assert json.loads(row["metadata_json"])["notes"] == "- salary"
+
+
+def test_a_retry_keeps_private_switched_on_while_it_ran(tmp_path: Path, monkeypatch) -> None:
+    from talkies.store import is_private
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.keep_meeting_audio = True
+    instance.handle({"command": "start", "mode": "meeting"})
+    meeting = instance.handle({"command": "stop"})["transcript_id"]
+
+    class SlowTranscriber(FakeTranscriber):
+        def transcribe(self, path):
+            instance.handle({"command": "set_private", "transcript_id": meeting})
+            return super().transcribe(path)
+
+    instance.transcriber = SlowTranscriber()
+    assert instance.handle({"command": "retry_transcript", "transcript_id": meeting})["ok"]
+    assert is_private(instance.store.get(meeting))
+
+
+class TurnsTranscriber(FakeTranscriber):
+    """Says "hello" for each stretch of sound, wherever it is (a whole file or a chunk)."""
+
+    def transcribe_samples(self, mono):
+        import numpy as np
+
+        loud = np.abs(mono) > 0.1
+        out, start = [], None
+        for index in range(0, len(mono), 1600):  # tenths of a second
+            heard = bool(loud[index : index + 1600].any())
+            if heard and start is None:
+                start = index / 16000
+            elif not heard and start is not None:
+                out.append((start, index / 16000, "hello"))
+                start = None
+        if start is not None:
+            out.append((start, len(mono) / 16000, "hello"))
+        return out
+
+
+def test_transcribing_a_meeting_again_keeps_the_names_of_its_voices(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    instance.transcriber = TurnsTranscriber()
+    finished = instance.handle({"command": "stop"})
+    meeting = finished["transcript_id"]
+    instance.handle({"command": "name_voice", "voice": "them", "name": "Sam"})
+    instance.handle({"command": "set_private", "transcript_id": meeting})
+
+    retried = instance.handle({"command": "retry_transcript", "transcript_id": meeting})
+
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["voices"]["them-1"]["name"] == "Sam" and metadata["private"] is True
+    assert [(s["speaker"], s.get("voice")) for s in metadata["segments"]] == [
+        ("you", None),
+        ("them", "them-1"),
+    ]
+    assert "Sam: hello" in Path(retried["item"]["note_path"]).read_text()
+
+
+def test_a_plain_retry_still_keeps_the_names_given(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    meeting = finished["transcript_id"]
+    instance.handle({"command": "name_voice", "voice": "them", "name": "Sam"})
+    instance.transcriber = FakeTranscriber()  # can't label lines: the text comes back whole
+    instance.handle({"command": "retry_transcript", "transcript_id": meeting})
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["voices"]["them-1"]["name"] == "Sam"
+
+
+def test_a_quit_while_voices_are_told_apart_recovers_no_second_copy(tmp_path, monkeypatch) -> None:
+    from talkies.store import is_private
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    instance.config.behavior.keep_meeting_audio = False
+    instance.handle({"command": "set_private", "private": True})
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    running, release = threading.Event(), threading.Event()
+
+    def separate(_path, *, channel):
+        running.set()
+        release.wait(10)  # Talkies quits before this ends
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    finished = instance.handle({"command": "stop"})
+    assert running.wait(5)
+    recordings = tmp_path / "data" / "talkies" / "recordings"
+    [audio] = recordings.glob("*.wav")
+    try:
+        again = TalkiesService(Config())  # the next start
+        assert [row["id"] for row in again.store.search()] == [finished["transcript_id"]]
+        assert is_private(again.store.get(finished["transcript_id"]))
+        assert again.recover_interrupted_voices() == 1
+        assert not audio.exists()  # the user keeps no meeting audio
+    finally:
+        release.set()
