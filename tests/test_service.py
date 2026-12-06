@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from pathlib import Path
 from threading import Event
@@ -1700,3 +1701,40 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
     assert instance.handle({"command": "people"})["people"] == [
         {"name": "Sam", "meetings": 1, "seconds": 30.0}
     ]
+
+
+def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transcription.model_idle_timeout_seconds = 1
+    instance._last_model_activity = 0.0
+    release = threading.Event()
+    monkeypatch.setattr(instance, "_separate_voices", lambda _tid, _path: release.wait(5))
+    assert instance.should_recycle_model(now=10_000.0)
+    instance._separate_voices_later(1, tmp_path / "a.wav", delete_audio=False)
+    assert not instance.should_recycle_model(now=10_000.0)  # "Tell Apart Again" is running
+    release.set()
+    for _ in range(100):
+        if instance.should_recycle_model(now=10_000.0):
+            break
+        time.sleep(0.01)
+    assert instance.should_recycle_model(now=10_000.0)
+
+    # A run cut short by a quit: failed, so it can be told apart again; unkept audio goes.
+    audio = tmp_path / "meeting.wav"
+    audio.write_bytes(b"RIFF")
+    stale = instance.store.save(
+        mode="meeting",
+        text="hi",
+        audio_path=audio,
+        note_path=None,
+        metadata={"voices_status": "working"},
+    )
+    instance.config.behavior.keep_meeting_audio = False
+    assert instance.recover_interrupted_voices() == 1
+    metadata = json.loads(instance.store.get(stale)["metadata_json"])
+    assert metadata["voices_status"] == "failed" and "quit" in metadata["voices_error"]
+    assert not audio.exists()
+    assert instance.recover_interrupted_voices() == 0

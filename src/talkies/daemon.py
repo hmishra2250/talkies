@@ -268,6 +268,7 @@ class TalkiesService:
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings a local model is writing up now
+        self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._writing_lock = threading.Lock()
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
@@ -311,6 +312,8 @@ class TalkiesService:
             return False  # a restart would forget the call and offer to record it again
         if self._writing_up:
             return False  # a restart would kill the write-up before it is saved
+        if self._separating:
+            return False  # or "Telling the voices apart…" would never finish
         # stop() clears self.active before transcribing, so an in-flight request is
         # the only signal that recycling now would kill a transcription mid-way.
         if self._operation_lock.locked():
@@ -988,6 +991,25 @@ class TalkiesService:
 
     # ---- Command Mode ----------------------------------------------------------------------
 
+    def recover_interrupted_voices(self) -> int:
+        """Meetings left "telling voices apart" by a quit or a crash: failed, so they can be
+        told apart again (or, if the user doesn't keep meeting audio, their audio goes)."""
+
+        count = 0
+        for row in self.store.search(limit=500, mode="meeting"):
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            if metadata.get("voices_status") != "working":
+                continue
+            count += 1
+            audio = Path(str(row["audio_path"])) if row.get("audio_path") else None
+            if audio and not self.config.behavior.keep_meeting_audio:
+                audio.unlink(missing_ok=True)
+            self.store.update_metadata(
+                int(row["id"]),
+                {"voices_status": "failed", "voices_error": "Talkies quit before it finished"},
+            )
+        return count
+
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
         return (
             self.config.behavior.separate_speakers
@@ -996,10 +1018,13 @@ class TalkiesService:
         )
 
     def _separate_voices_later(self, transcript_id: int, path: Path, *, delete_audio: bool) -> None:
+        self._separating.add(transcript_id)  # before the thread starts: no recycle between
+
         def work() -> None:
             try:
                 self._separate_voices(transcript_id, path)
             finally:
+                self._separating.discard(transcript_id)
                 if delete_audio:
                     path.unlink(missing_ok=True)
 
@@ -2248,6 +2273,11 @@ class Daemon:
             LOG.exception("Could not start the local dashboard")
         # A mute left behind by a crash or a forced quit.
         self.service.speakers.restore()
+        try:  # and voices it was still telling apart
+            if stale := self.service.recover_interrupted_voices():
+                LOG.info("%d meeting(s) left telling voices apart: marked failed", stale)
+        except Exception:
+            LOG.exception("Checking for interrupted voice separation failed")
         if self.service.config.behavior.sound_cues:
             self.service.speakers.prepare()
         LOG.info("Talkies listening at %s", path)
