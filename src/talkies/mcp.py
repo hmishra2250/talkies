@@ -14,6 +14,7 @@ import sqlite3
 import sys
 from collections.abc import Callable
 from datetime import datetime
+from pathlib import Path
 from typing import IO, Any
 
 from .companion import PRESETS
@@ -214,10 +215,22 @@ def _daemon_request(payload: dict[str, Any]) -> dict[str, Any]:
     return send_request(payload, autostart=False, timeout=DAEMON_TIMEOUT_SECONDS)
 
 
+class ReadOnlyStore(TranscriptStore):
+    """The history opened read-only. TranscriptStore() brings an older database's tables up to
+    date as it opens it; this server only reads, so it leaves that to Talkies itself, and a
+    database Talkies has not updated yet is reported as unreadable rather than changed."""
+
+    def __init__(self, database: Path) -> None:
+        self.database = database  # no schema set-up: that writes
+
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(f"{self.database.resolve().as_uri()}?mode=ro", uri=True)
+
+
 def _default_store() -> TranscriptStore | None:
     database = state_dir() / "history.sqlite3"
     # TranscriptStore() would create an empty database; there is simply no history yet.
-    return TranscriptStore(database) if database.exists() else None
+    return ReadOnlyStore(database) if database.exists() else None
 
 
 class Server:
@@ -393,8 +406,11 @@ class Server:
             )
         elapsed = _float(response.get("elapsed"))
         pending = _float(response.get("pending_seconds"))
+        # Word times are of no use to an assistant (and an older daemon still sends them).
         segments = [
-            segment for segment in response.get("segments") or [] if isinstance(segment, dict)
+            {key: value for key, value in segment.items() if key != "words"}
+            for segment in response.get("segments") or []
+            if isinstance(segment, dict)
         ]
         if minutes is not None:
             cutoff = elapsed - minutes * 60
@@ -461,6 +477,10 @@ class Server:
         metadata = _metadata(row.get("metadata_json"))
         if row.get("edited_at"):
             metadata.pop("segments", None)  # as first heard; the user has edited the text since
+        if row["mode"] == "note":
+            # A voice note's text is the whole of it; its timed lines are as first heard, and
+            # can hold words the speaker took back ("scratch that") that the text leaves out.
+            metadata.pop("segments", None)
         # Voiceprints stay on this machine: an assistant gets the names, not the voices.
         voices = {
             key: {k: v for k, v in value.items() if k != "embedding"}

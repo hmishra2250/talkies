@@ -440,3 +440,51 @@ def test_a_saved_meeting_reads_by_speaker_without_voiceprints(store: TranscriptS
         "them-2": {"name": None, "seconds": 2.0},
     }
     assert "embedding" not in json.dumps(result)
+
+
+def test_live_meeting_leaves_out_word_times() -> None:
+    timed = live(segments=[{"start": 1.0, "end": 2.0, "text": "Hi.", "words": [1.0, 1.5]}])
+    result = call("live_meeting", request=lambda payload: timed)
+    assert result["structuredContent"]["segments"] == [{"start": 1.0, "end": 2.0, "text": "Hi."}]
+
+
+def test_a_voice_note_is_handed_over_as_its_cleaned_text(store: TranscriptStore) -> None:
+    transcript_id = store.save(
+        mode="note",
+        text="Call me.",
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": [{"start": 0, "end": 2, "text": "The PIN is 1234. Scratch that."}]},
+        raw_text="The PIN is 1234. Scratch that. Call me.",
+    )
+    result = call("get_transcript", {"id": transcript_id}, store=store)
+    assert "1234" not in json.dumps(result)
+    assert result["content"][0]["text"].endswith("Call me.")
+
+
+def test_reading_history_never_changes_an_older_database(tmp_path: Path) -> None:
+    import sqlite3
+
+    state = tmp_path / "state" / "talkies"
+    state.mkdir(parents=True)
+    database = state / "history.sqlite3"
+    with sqlite3.connect(database) as connection:  # as an early Talkies left it
+        connection.execute(
+            "CREATE TABLE transcripts (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, "
+            "mode TEXT NOT NULL, text TEXT NOT NULL, audio_path TEXT, note_path TEXT, "
+            "metadata_json TEXT NOT NULL)"
+        )
+    before = database.read_bytes()
+    result = call("list_meetings")
+    assert result["isError"] is True  # Talkies itself brings it up to date, not this server
+    assert database.read_bytes() == before
+    with sqlite3.connect(database) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}
+    assert "status" not in columns
+
+
+def test_history_is_read_from_the_default_database(tmp_path: Path) -> None:
+    database = tmp_path / "state" / "talkies" / "history.sqlite3"
+    save(TranscriptStore(database), "meeting", "Pricing review.")
+    result = call("list_meetings")
+    assert result["isError"] is False and "Pricing review." in result["content"][0]["text"]

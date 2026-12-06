@@ -88,3 +88,13 @@ def test_context_names_the_voices_on_the_call() -> None:
     )
     assert "told apart by voice" in context.text
     assert "Priya: Ship it." in context.text and "Speaker 2: Not yet." in context.text
+
+
+def test_untimed_text_is_not_passed_off_as_the_last_minutes() -> None:
+    with pytest.raises(ValueError, match="last 5 minutes"):
+        companion.build_context(
+            [], started_at=STARTED, live=False, plain_text="The whole edited meeting.", minutes=5
+        )
+    # Nothing transcribed yet: nothing to over-share either.
+    context = companion.build_context([], started_at=STARTED, minutes=5)
+    assert "(nothing transcribed yet)" in context.text

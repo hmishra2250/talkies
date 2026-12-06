@@ -578,3 +578,17 @@ def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_upda
     app = (dashboard.WEB_ROOT / "app.js").read_text()
     assert "response.build !== S.build" in app and "window.location.reload()" in app
     assert "S.hist.stale = true" in app  # new dictations reach History when it next opens
+
+
+def test_long_meeting_notes_reach_the_service(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0)
+    try:
+        notes = "é agenda line\n" * 7000  # past the general 64 KB body limit
+        result = _send_json(f"{handle.url}api/meeting/notes", "POST", {"text": notes})
+        assert result["ok"] is True and service.requests[-1]["text"] == notes
+        with pytest.raises(HTTPError) as error:  # other requests keep the small limit
+            _send_json(f"{handle.url}api/meeting/ask", "POST", {"preset": notes})
+        assert error.value.code == 400
+    finally:
+        handle.shutdown()

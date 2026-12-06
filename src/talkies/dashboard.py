@@ -32,6 +32,9 @@ def _web_build() -> str:
 
 WEB_BUILD = _web_build()
 MAX_BODY_BYTES = 64_000
+# A meeting's notes may be long (the daemon takes up to 100,000 characters, refusing more):
+# room for that many, even written as JSON escapes.
+MAX_NOTES_BODY_BYTES = 700_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
 # The Meeting page's actions: POST path -> daemon command.
@@ -525,7 +528,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path in MEETING_COMMANDS:
-                payload = self._read_json()
+                payload = self._read_json(
+                    MAX_NOTES_BODY_BYTES if parsed.path == "/api/meeting/notes" else MAX_BODY_BYTES
+                )
                 request = {"command": MEETING_COMMANDS[parsed.path]}
                 for key in (
                     "text",
@@ -734,12 +739,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
-    def _read_json(self) -> dict[str, object]:
+    def _read_json(self, limit: int = MAX_BODY_BYTES) -> dict[str, object]:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as exc:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Invalid content length") from exc
-        if length <= 0 or length > MAX_BODY_BYTES:
+        if length <= 0 or length > limit:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Invalid request body")
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))

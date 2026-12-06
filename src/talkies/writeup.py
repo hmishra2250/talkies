@@ -94,6 +94,21 @@ def is_loopback(url: str) -> bool:
         return False
 
 
+# Ollama serves its cloud models through the same local server and API as the ones it runs
+# here ("gpt-oss:120b-cloud", "gemma4:cloud"): the address alone does not say where the text goes.
+CLOUD_MODEL_REFUSAL = (
+    "{model} is an Ollama cloud model: Ollama sends what it is given to its servers, so it "
+    "can't write notes or edit text on this computer. Choose a model that runs locally"
+)
+
+
+def is_cloud_model(model: str) -> bool:
+    """Whether Ollama runs this model on its own servers rather than on this computer."""
+
+    name = model.strip().lower()
+    return name.endswith(("-cloud", ":cloud"))
+
+
 Fetch = Callable[[Request, float], Any]
 
 
@@ -122,6 +137,8 @@ def find_model(
 
     if url and not is_loopback(url):
         raise ValueError("The notes model must run on this computer (localhost or 127.0.0.1)")
+    if model and is_cloud_model(model):
+        raise ValueError(CLOUD_MODEL_REFUSAL.format(model=model))
     servers = [("Custom", url.rstrip("/"))] if url else list(LOCAL_SERVERS)
     for name, base in servers:
         try:
@@ -131,8 +148,9 @@ def find_model(
         except (OSError, ValueError):
             continue
         ids = [str(item.get("id")) for item in (listing or {}).get("data", []) if item.get("id")]
-        # Embedding models can't write; skip them when choosing for the user.
-        usable = [item for item in ids if "embed" not in item.lower()]
+        # Embedding models can't write, and cloud models don't run here; skip them when
+        # choosing for the user.
+        usable = [item for item in ids if "embed" not in item.lower() and not is_cloud_model(item)]
         chosen = model or (usable[0] if usable else "")
         if chosen:
             return LocalModel(name, base, chosen)
@@ -176,6 +194,8 @@ def chat(
 
     if not is_loopback(local.url):
         raise ValueError("The notes model must run on this computer")
+    if is_cloud_model(local.model):
+        raise ValueError(CLOUD_MODEL_REFUSAL.format(model=local.model))
     body = {
         "model": local.model,
         "messages": [
@@ -203,7 +223,7 @@ def chat(
     return text
 
 
-_SUMMARY = re.compile(r"^## Summary\n.*?(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+_SECTION = re.compile(r"^## ", re.MULTILINE)
 
 
 def add_to_note(path: Path, summary: str) -> None:
@@ -213,12 +233,14 @@ def add_to_note(path: Path, summary: str) -> None:
     # Headings in the write-up go below ## Summary (# -> ###), so a later write-up replaces it all.
     body = re.sub(r"^(#{1,4}) ", r"##\1 ", summary.strip(), flags=re.MULTILINE)
     section = f"## Summary\n\n{body}\n\n"
-    if _SUMMARY.search(text):
-        text = _SUMMARY.sub(lambda _match: section, text, count=1)
-    else:
-        first = re.search(r"^## ", text, re.MULTILINE)
-        at = first.start() if first else len(text)
-        text = text[:at] + section + text[at:]
+    first = _SECTION.search(text)
+    start = end = first.start() if first else len(text)
+    # A write-up always goes first, so only a Summary that is the note's first section is an
+    # earlier one to replace; a "## Summary" further down is the user's own, in My notes.
+    if text.startswith("## Summary\n", start):
+        following = _SECTION.search(text, start + 1)
+        end = following.start() if following else len(text)
+    text = text[:start] + section + text[end:]
     # Write beside it and swap, so an interrupted write never leaves half a note.
     partial = path.with_name(path.name + ".partial")
     partial.write_text(text, encoding="utf-8")

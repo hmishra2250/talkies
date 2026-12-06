@@ -102,11 +102,19 @@ def build_context(
 ) -> MeetingContext:
     """The text to hand to an assistant. plain_text is used when there are no segments.
 
-    question replaces the preset's request (a write-up template's, say)."""
+    question replaces the preset's request (a write-up template's, say). minutes with only
+    plain_text is refused (ValueError): untimed text cannot be cut to the last few minutes."""
 
     if preset not in PRESETS:
         raise ValueError(f"Unknown preset: {preset}")
     items = _segments(segments)
+    if minutes is not None and not items and plain_text.strip():
+        # Without timed lines there is no way to cut the last few minutes, and handing over
+        # the whole text as "the last N minutes" would share more than the user asked for.
+        raise ValueError(
+            f"This transcript has no times to take the last {minutes:g} minutes from (it was "
+            "edited, or transcribed without them): ask about the whole meeting instead"
+        )
     if minutes is not None and items:
         horizon = max(item.end for item in items) - minutes * 60
         items = [item for item in items if item.end >= horizon]

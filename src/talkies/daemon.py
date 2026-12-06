@@ -51,6 +51,7 @@ from .store import TranscriptStore, is_private, replace_note_transcript, write_n
 from .text import (
     CATEGORIES,
     STYLES,
+    apply_backtrack,
     apply_snippets,
     context_terms,
     normalize_text,
@@ -73,6 +74,8 @@ from .writeup import (
 
 LOG = logging.getLogger(__name__)
 VALID_MODES = {"dictation", "note", "meeting", "command"}
+# Recordings that can be shown in the window or handed to an assistant while they happen.
+SHAREABLE_MODES = {"meeting", "note"}
 # Command Mode hands a local model at most this much selected text (a small model's context).
 COMMAND_SELECTION_CHARS = 12_000
 # "Ask about this meeting" right after it ends still finds it, for this long.
@@ -98,6 +101,8 @@ PRIVATE_REFUSAL = (
     "Turn Private off to share it."
 )
 WRITE_UP_HANDOFF_CHARS = 120_000
+# The most a meeting's typed notes may hold (the window's notes box stops there too).
+MEETING_NOTES_CHARS = 100_000
 
 
 def _meeting_id(request: dict[str, Any]) -> int | None:
@@ -108,9 +113,12 @@ def _context_options(
     request: dict[str, Any], *, default_preset: str = DEFAULT_PRESET
 ) -> dict[str, Any]:
     minutes = request.get("minutes")
+    transcript_id = request.get("transcript_id")
     return {
         "minutes": float(minutes) if minutes not in (None, "") else None,
         "preset": str(request.get("preset") or default_preset),
+        # The meeting the window shows, so a newer note or meeting is not handed over instead.
+        "transcript_id": int(transcript_id) if transcript_id not in (None, "") else None,
     }
 
 
@@ -460,8 +468,9 @@ class TalkiesService:
         active = self.active
         live = active.live if active else None
         detected = self.meeting_watcher.current.app if self.meeting_watcher.current else None
-        # A dictation in progress is not a meeting to show or hand over.
-        if active is None or live is None or active.mode == "dictation":
+        # Only a meeting or voice note is shown or handed over: a dictation or a spoken
+        # Command Mode instruction is the user's own input, not something to share.
+        if active is None or live is None or active.mode not in SHAREABLE_MODES:
             return {
                 "ok": True,
                 "active": False,
@@ -472,8 +481,12 @@ class TalkiesService:
                 "segments": [],
                 "pending_seconds": 0.0,
             }
-        # As the saved transcript will read: dictionary applied, fillers dropped.
-        segments = self._clean_segments(live.segments(since_seconds))
+        # As the saved transcript will read: dictionary applied, fillers dropped. Word times
+        # are of no use to the window or an assistant, and are left out as when saved.
+        segments = [
+            {key: value for key, value in segment.items() if key != "words"}
+            for segment in self._clean_segments(live.segments(since_seconds))
+        ]
         return {
             "ok": True,
             "active": True,
@@ -763,7 +776,10 @@ class TalkiesService:
             }[active.mode]
         )
         if metadata.get("segments"):
-            metadata = {**metadata, "segments": self._clean_segments(metadata["segments"])}
+            segments = self._kept_segments(active.mode, raw_text, metadata["segments"])
+            metadata = {**metadata, "segments": segments}
+            if not segments:
+                del metadata["segments"]
         self._finishing = None
         if active.notes.strip():
             metadata = {**metadata, "notes": active.notes.strip()}
@@ -1031,7 +1047,10 @@ class TalkiesService:
         previous = json.loads(str(item.get("metadata_json") or "{}"))
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
-            metadata = {**metadata, "segments": self._clean_segments(metadata["segments"])}
+            segments = self._kept_segments(mode, raw_text, metadata["segments"])
+            metadata = {**metadata, "segments": segments}
+            if not segments:
+                del metadata["segments"]
         note_path = None
         if mode in {"note", "meeting"} and text:
             started_at = datetime.fromisoformat(str(item["created_at"]))
@@ -1490,7 +1509,13 @@ class TalkiesService:
             publish({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {**empty, "ok": False, "error": message}
         behavior = self.config.behavior
-        local = find_model(behavior.notes_model_url, behavior.notes_model)
+        try:
+            local = find_model(behavior.notes_model_url, behavior.notes_model)
+        except ValueError as exc:
+            # A model that would not run on this computer (an Ollama cloud model, say).
+            notify("Command Mode needs a local model", str(exc), urgency="critical")
+            publish({"kind": "error", "message": "Not a local model", "detail": str(exc)[:60]})
+            return {**empty, "ok": False, "error": str(exc)}
         if local is None:
             notify(
                 "Command Mode needs a local model",
@@ -1703,11 +1728,31 @@ class TalkiesService:
                 cleaned.append(item)
         return cleaned
 
+    def _kept_segments(self, mode: str, raw_text: str, segments: list[Any]) -> list[dict[str, Any]]:
+        """The timed lines to keep with a transcript, cleaned; none for a voice note in which
+        the speaker took words back ("scratch that"), as only its cleaned text leaves them out.
+        (A meeting's words are never taken back: there they are what someone said.)"""
+
+        if mode == "note" and segments:
+            heard = normalize_text(
+                raw_text,
+                spoken_commands=False,
+                fillers=self.config.behavior.remove_fillers,
+                tics=self.config.behavior.remove_verbal_tics,
+            )
+            if apply_backtrack(heard) != heard:
+                return []
+        return self._clean_segments(segments)
+
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         # A transcript the user edited is handed over as they left it, not as first heard.
         segments = (
-            [] if row.get("edited_at") else self._clean_segments(metadata.get("segments") or [])
+            []
+            if row.get("edited_at")
+            else self._kept_segments(
+                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
+            )
         )
         return build_context(
             segments,
@@ -1743,19 +1788,28 @@ class TalkiesService:
                 question=question,
                 **sizing,
             )
-        active = self.active
-        if active is not None and active.live is not None and active.mode != "dictation":
-            if active.private:
+        # The meeting or note being recorded (or just stopped and still being saved) is the
+        # one meant, even with nothing transcribed yet: never an earlier one in its place.
+        recording = next(
+            (
+                target
+                for target in (self.active, self._finishing)
+                if target is not None and target.mode in SHAREABLE_MODES
+            ),
+            None,
+        )
+        if recording is not None:
+            if recording.private:
                 raise ValueError(PRIVATE_REFUSAL)
             return build_context(
-                self._clean_segments(active.live.segments()),
-                started_at=active.started_at,
-                mode=active.mode,
-                live=True,
+                self._clean_segments(recording.live.segments()) if recording.live else [],
+                started_at=recording.started_at,
+                mode=recording.mode,
+                live=recording is self.active,
                 minutes=minutes,
                 preset=preset,
                 question=question,
-                notes=active.notes,
+                notes=recording.notes,
                 **sizing,
             )
         horizon = datetime.now().astimezone() - RECENT_MEETING
@@ -1777,24 +1831,33 @@ class TalkiesService:
         minutes: float | None = None,
         preset: str = DEFAULT_PRESET,
         template: str | None = None,
+        transcript_id: int | None = None,
     ) -> dict[str, Any]:
         """The meeting as a prompt; with a write-up template, asking for the write-up."""
 
         context = self._meeting_context(
             minutes=minutes,
             preset=preset,
+            transcript_id=transcript_id,
             question=instructions(template) if template else None,
             max_chars=WRITE_UP_HANDOFF_CHARS if template else None,
         )
         return {"ok": True, **asdict(context), "chars": len(context.text)}
 
     def paste_meeting_context(
-        self, *, minutes: float | None = None, preset: str = DEFAULT_PRESET, paste: bool = True
+        self,
+        *,
+        minutes: float | None = None,
+        preset: str = DEFAULT_PRESET,
+        paste: bool = True,
+        transcript_id: int | None = None,
     ) -> dict[str, Any]:
         """Paste the meeting so far into the focused app (an assistant's chat box, say)."""
 
         try:
-            context = self._meeting_context(minutes=minutes, preset=preset)
+            context = self._meeting_context(
+                minutes=minutes, preset=preset, transcript_id=transcript_id
+            )
         except ValueError as exc:
             private = str(exc) == PRIVATE_REFUSAL
             publish(
@@ -2161,7 +2224,15 @@ class TalkiesService:
             target = self.active or self._finishing
             if target is None or target.mode == "dictation":
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
-            target.notes = str(request.get("text") or "")[:20000]
+            text = str(request.get("text") or "")
+            if len(text) > MEETING_NOTES_CHARS:
+                # Refused, not cut: a cut would drop the newest lines while reporting success.
+                return {
+                    "ok": False,
+                    "error": f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; "
+                    "these were not saved",
+                }
+            target.notes = text
             return {"ok": True, "chars": len(target.notes)}
         if command in {
             "notes_model",

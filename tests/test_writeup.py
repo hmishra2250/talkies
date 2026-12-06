@@ -141,3 +141,40 @@ def test_chat_sends_the_command_prompt_to_the_local_model() -> None:
     assert command_prompt("write a haiku", None) == "Instruction: write a haiku"
     with pytest.raises(ValueError):
         chat(LocalModel("Custom", "http://example.com/v1", "x"), "s", "p", fetch=fetch)
+
+
+def test_ollama_cloud_models_never_count_as_on_this_computer() -> None:
+    from talkies.writeup import chat, is_cloud_model
+
+    assert is_cloud_model("gpt-oss:120b-cloud") and is_cloud_model("gemma4:cloud")
+    assert not is_cloud_model("llama3.2") and not is_cloud_model("qwen3:8b")
+    listing = {"data": [{"id": "gpt-oss:120b-cloud"}, {"id": "llama3.2"}]}
+    with pytest.raises(ValueError, match="cloud"):
+        find_model("", "gemma4:cloud", fetch=lambda r, t: listing)
+    # Chosen for the user: the first model that runs here, never a cloud one.
+    assert find_model(fetch=lambda r, t: listing).model == "llama3.2"
+    only_cloud = {"data": [{"id": "gpt-oss:120b-cloud"}]}
+    assert find_model(fetch=lambda r, t: only_cloud) is None
+    sent: list[Request] = []
+    with pytest.raises(ValueError, match="cloud"):
+        chat(
+            LocalModel("Ollama", "http://127.0.0.1:11434/v1", "gemma4:cloud"),
+            "system",
+            "a private transcript",
+            fetch=lambda request, timeout: sent.append(request),
+        )
+    assert sent == []
+
+
+def test_a_write_up_leaves_a_summary_heading_in_my_notes_alone(tmp_path) -> None:
+    note = tmp_path / "m.md"
+    note.write_text(
+        "# Meeting transcript\n\n- Recorded: x\n\n## My notes\n\nagenda\n\n## Summary\n\n"
+        "my own summary\n\n## Transcript\n\nhi\n"
+    )
+    add_to_note(note, "the write-up")
+    add_to_note(note, "a newer write-up")
+    text = note.read_text()
+    assert text.index("## Summary\n\na newer write-up") < text.index("## My notes")
+    assert "the write-up" not in text.replace("a newer write-up", "")
+    assert "## My notes\n\nagenda\n\n## Summary\n\nmy own summary\n\n## Transcript\n\nhi" in text

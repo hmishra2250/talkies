@@ -2048,3 +2048,159 @@ def test_a_meeting_with_nobody_on_the_call_is_told_apart_in_the_room(tmp_path, m
     assert instance._can_separate_voices(room_only)
     instance.config.behavior.separate_speakers = False
     assert not instance._can_separate_voices(room_only)
+
+
+def test_command_mode_speech_is_never_shared_as_a_meeting(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = StereoMeetingRecorder()
+    instance.transcriber = LiveTranscriber()
+    instance.injector.copy_selection = lambda: "draft text"
+    instance.handle({"command": "start", "mode": "command"})
+    live = instance.active.live
+    live.cancel()
+    live.chunk_seconds = 4
+    live.step()
+    assert live.segments()  # the instruction was heard, live
+    during = instance.handle({"command": "live_transcript"})
+    assert during["active"] is False and during["segments"] == []
+    context = instance.handle({"command": "meeting_context"})
+    assert context["ok"] is False and "No meeting" in context["error"]
+    instance.handle({"command": "cancel"})
+
+
+def _saved(instance: TalkiesService, mode: str, text: str, **metadata) -> int:
+    return instance.store.save(
+        mode=mode,
+        text=text,
+        audio_path=None,
+        note_path=None,
+        metadata=metadata,
+        raw_text=text,
+    )
+
+
+def test_context_without_live_transcription_is_the_meeting_being_recorded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.live_transcription = False
+    _saved(instance, "meeting", "the previous client's numbers")
+    instance.handle({"command": "start", "mode": "meeting"})
+    assert instance.active.live is None
+    instance.handle({"command": "meeting_notes", "text": "- agenda"})
+    context = instance.handle({"command": "meeting_context"})
+    assert context["ok"] and context["live"] and context["segments"] == 0
+    assert "previous client" not in context["text"] and "- agenda" in context["text"]
+    instance.handle({"command": "set_private", "private": True})
+    for request in ({"command": "meeting_context"}, {"command": "copy_context"}):
+        refused = instance.handle(request)
+        assert refused["ok"] is False and "private" in refused["error"], request
+    assert "previous client" not in instance.injector.value
+
+
+def test_ask_and_copy_hand_over_the_meeting_the_window_shows(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    monkeypatch.setattr(
+        "talkies.daemon.assistant_target", lambda name, text: (f"{name}://open", False)
+    )
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved(instance, "meeting", "the meeting about pricing")
+    _saved(instance, "note", "a newer voice note about the dentist")
+    copied = instance.handle({"command": "copy_context", "transcript_id": meeting})
+    assert copied["ok"] and "pricing" in instance.injector.value
+    assert "dentist" not in instance.injector.value
+    instance.injector.value = ""
+    asked = instance.handle({"command": "ask", "assistant": "claude", "transcript_id": meeting})
+    assert asked["ok"] and opened == ["claude://open"]
+    assert "pricing" in instance.injector.value and "dentist" not in instance.injector.value
+
+
+def test_the_last_minutes_of_an_untimed_transcript_are_refused(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    instance.store.update_text(finished["transcript_id"], "opening chat, then the decision")
+    refused = instance.handle({"command": "meeting_context", "minutes": 5})
+    assert refused["ok"] is False and "last 5 minutes" in refused["error"]
+    whole = instance.handle({"command": "meeting_context"})
+    assert whole["ok"] and "opening chat" in whole["text"] and "last" not in whole["text"]
+
+
+def test_long_meeting_notes_are_refused_not_cut(tmp_path: Path, monkeypatch) -> None:
+    from talkies.daemon import MEETING_NOTES_CHARS
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "note"})
+    long_notes = "agenda line\n" * 3000 + "the final decision"
+    assert len(long_notes) > 20_000
+    assert instance.handle({"command": "meeting_notes", "text": long_notes})["ok"] is True
+    too_long = "x" * (MEETING_NOTES_CHARS + 1)
+    refused = instance.handle({"command": "meeting_notes", "text": too_long})
+    assert refused["ok"] is False and "not saved" in refused["error"]
+    finished = instance.handle({"command": "stop"})
+    assert finished["metadata"]["notes"].endswith("the final decision")
+
+
+def test_live_transcript_leaves_out_word_times(tmp_path: Path, monkeypatch) -> None:
+    from talkies.live import Segment
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    timed = [Segment(0.0, 1.0, "hello there", "you", None, (0.0, 0.5))]
+    instance.active.live.segments = lambda _since=None: timed
+    response = instance.handle({"command": "live_transcript"})
+    assert response["segments"] == [
+        {"start": 0.0, "end": 1.0, "text": "hello there", "speaker": "you", "voice": None}
+    ]
+
+
+def test_a_voice_note_hands_over_only_what_the_speaker_kept(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    said = "The PIN is 1234. Scratch that. Call me."
+    timed = [
+        {"start": 0.0, "end": 2.0, "text": "The PIN is 1234."},
+        {"start": 2.0, "end": 4.0, "text": "Scratch that. Call me."},
+    ]
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake", "segments": timed})
+    instance.handle({"command": "start", "mode": "note"})
+    finished = instance.handle({"command": "stop"})
+    assert finished["text"] == "Call me."
+    assert "segments" not in finished["metadata"]
+    note = Path(finished["note_path"]).read_text()
+    assert "Call me." in note and "1234" not in note
+    context = instance.handle({"command": "meeting_context"})
+    assert context["ok"] and "Call me." in context["text"] and "1234" not in context["text"]
+    # A note saved before this was fixed still has its timed lines: they are not handed over.
+    older = instance.store.save(
+        mode="note",
+        text="Call me.",
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": timed},
+        raw_text=said,
+    )
+    context = instance.handle({"command": "meeting_context", "transcript_id": older})
+    assert "1234" not in context["text"]
+
+
+def test_command_mode_refuses_an_ollama_cloud_model(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.notes_model = "gpt-oss:120b-cloud"
+    instance.injector.copy_selection = lambda: "private text"
+    instance.transcriber.transcribe = lambda _path: ("Make this shorter.", {})
+    sent = []
+    monkeypatch.setattr("talkies.daemon.chat", lambda *args, **kwargs: sent.append(args))
+    instance.handle({"command": "start", "mode": "command"})
+    done = instance.handle({"command": "stop"})
+    assert done["ok"] is False and "cloud" in done["error"]
+    assert sent == [] and instance.injector.value == ""
+    _saved(instance, "meeting", "a private client call")
+    refused = instance.handle({"command": "write_up"})  # "on this computer"
+    assert refused["ok"] is False and "cloud" in refused["error"]

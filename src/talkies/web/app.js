@@ -944,6 +944,8 @@ const ASK = [
   ["follow_up", "Draft follow-up"],
 ];
 const RECENT_MEETING_MS = 3 * 3600 * 1000;
+// As MEETING_NOTES_CHARS in daemon.py, which refuses longer notes rather than cut them.
+const NOTES_MAX_CHARS = 100000;
 
 function meetingShape() {
   if (S.live?.active) return "live";
@@ -964,13 +966,15 @@ function askPanel(title) {
       <p class="cap" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${S.notesModel && !live ? " You can still write up notes on this computer." : ""}</p>
       ${!live && S.notesModel ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
   }
+  // After the meeting, Ask and Copy name the meeting shown, not "the newest recording".
+  const which = !live && last ? ` data-id="${last.id}"` : "";
   const seg = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" data-action="ask-with" data-with="${key}" aria-pressed="${S.askWith === key}">${label}</button>`)
     .join("");
   return `<div class="panel"><h2>${title}<span class="acts">${privateSwitch(false, live ? null : last?.id)}<span class="seg" data-region="ask-with">${seg}</span></span></h2>
-    <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}">${label}</button>`).join("")}</div>
+    <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}"${which}>${label}</button>`).join("")}</div>
     ${writeUpRow(S.live?.active ? null : S.meetings?.[0]?.id ?? null, { live: Boolean(S.live?.active) })}
-    <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy">${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
+    <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy"${which}>${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
     <p class="cap" style="margin:10px 0 0">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
 }
 
@@ -984,7 +988,7 @@ function mountMeetings() {
       <div class="mtg">
         <div class="panel mtg-tx"><h2><span data-region="mtg-title"></span><span class="cap" data-region="mtg-clock"></span></h2><div class="lines" data-region="mtg-lines"></div></div>
         <div class="mtg-side">${askPanel("Ask about this meeting")}
-          <div class="panel"><h2>My notes</h2><textarea class="field notes" data-input="mtg-notes" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea></div>
+          <div class="panel"><h2>My notes</h2><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea></div>
         </div>
       </div>${past}`;
     const box = nodes.page.querySelector('[data-input="mtg-notes"]');
@@ -1159,6 +1163,10 @@ const saveMeetingNotes = debounce(async (text) => {
     showToast(error.message, "error");
   }
 }, 600);
+
+function meetingId(target) {
+  return target.dataset.id ? { transcript_id: Number(target.dataset.id) } : {};
+}
 
 async function meetingCommand(path, body, done) {
   try {
@@ -1495,10 +1503,10 @@ async function onClick(event) {
     }
       break;
     case "mtg-ask":
-      await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset });
+      await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset, ...meetingId(target) });
       break;
     case "mtg-copy":
-      await meetingCommand("copy", {}, "Transcript copied");
+      await meetingCommand("copy", meetingId(target), "Transcript copied");
       break;
     case "ask-with":
       S.askWith = target.dataset.with;
