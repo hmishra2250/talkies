@@ -90,7 +90,12 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   `talkies undo` pastes the most recent cancelled transcript, or a specific cancelled transcript id.
 - **Dashboard:** the daemon starts `http://127.0.0.1:8765/` with stats, history search, status
   filters, retained audio playback, correction editing, clipboard delivery, hotkey capture and
-  settings, and an editable dictionary.
+  settings, and an editable dictionary. Every `/api/` request carries a key made at each
+  launch (`X-Talkies-Token`), which the daemon writes 0600 to `~/.local/state/talkies/dashboard-token`.
+  The windows read it and give it to the page in the address's fragment (`#t=…`), never sent to
+  a server; writes also need the page's own Origin and a JSON body. The unauthenticated
+  `/api/health` says only the build and, for a window's nonce, an HMAC of it under the key, so a
+  window shows only this user's Talkies. The Unix socket refuses any peer that isn't its owner.
 - **History:** `TranscriptStore` stores transcript text, raw text, status, duration, app name,
   retained audio path, note path, and edit timestamp in SQLite.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected

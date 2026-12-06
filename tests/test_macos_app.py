@@ -449,6 +449,30 @@ def test_window_url_marks_the_native_shell() -> None:
     )
 
 
+def test_the_web_view_window_gives_the_page_the_dashboard_key() -> None:
+    assert (
+        macos_app.window_url("http://127.0.0.1:9/", view="home", token="k" * 43)
+        == "http://127.0.0.1:9/?shell=mac#t=" + "k" * 43 + "&page=home"
+    )
+    assert macos_app.window_url("http://127.0.0.1:9/", token="k" * 43).endswith("#t=" + "k" * 43)
+
+
+def test_the_web_view_window_opens_only_web_mail_and_settings_links() -> None:
+    assert macos_app.opens_outside("https://example.org/")
+    assert macos_app.opens_outside("mailto:a@example.org")
+    assert macos_app.opens_outside("x-apple.systempreferences:com.apple.preference.security")
+    for url in ("file:///etc/passwd", "ssh://host", "javascript:alert(1)", "", None):
+        assert not macos_app.opens_outside(url)
+
+
+def test_the_launcher_isolates_only_the_bundled_python() -> None:
+    # A development build's launcher stays as it was (test_a_development_launcher_is_unchanged).
+    dev = macos_bundle.launcher_source("/a/b/python")
+    assert '"-IB"' not in dev and "@PYTHON_FLAGS@" not in dev
+    bundled = macos_bundle.launcher_source("python/bin/python3", in_bundle=True)
+    assert 'args[n++] = (char *)PYTHON;\n    args[n++] = "-IB";\n    args[n++] = "-m";' in bundled
+
+
 def test_window_metrics_follow_the_design_spec() -> None:
     metrics = macos_app.WINDOW_METRICS
     assert metrics["default_size"] == (960, 680)
@@ -506,6 +530,7 @@ def test_daemon_environment_finds_homebrew_ffmpeg() -> None:
     assert env["PYTHONUNBUFFERED"] == "1"
     assert macos_app.daemon_command("/venv/bin/python") == [
         "/venv/bin/python",
+        "-IB" if sys.flags.dont_write_bytecode else "-I",
         "-m",
         "talkies",
         "daemon",

@@ -8,6 +8,10 @@
    a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
    it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
 
+   HARNESS_HASH is the address's fragment at load (the windows pass the dashboard key there:
+   "#t=<key>&page=<page>"); H.storage is the tab's sessionStorage, and each request records its
+   headers. H.status(path) answers a route with that HTTP status instead of 200 or 400.
+
    HARNESS_SEARCH (the environment) is the page's query string, e.g. "?shell=native" for the
    SwiftUI window, whose message handler records what the page posts in H.posted. H.narrow makes
    the window phone-width (the page's matchMedia); H.resize(narrow) crosses that width as a
@@ -96,6 +100,8 @@ const H = {
   routes: {},
   reloads: 0,
   posted: [],
+  storage: new Map(),
+  statuses: {},
   narrow: false,
   mediaListeners: [],
   resize(narrow) {
@@ -141,8 +147,9 @@ const document = {
 };
 
 const windowListeners = {};
-let hash = "";
+let hash = process.env.HARNESS_HASH || "";
 const location = {
+  pathname: "/",
   search: process.env.HARNESS_SEARCH || "",
   get hash() {
     return hash;
@@ -173,10 +180,11 @@ async function fetch(url, options = {}) {
   const [path, query = ""] = String(url).split("?");
   const method = options.method || "GET";
   const body = options.body ? JSON.parse(options.body) : null;
-  H.requests.push({ path, query, method, body });
+  H.requests.push({ path, query, method, body, headers: options.headers || {} });
   const handler = H.routes[path] || DEFAULTS[path] || (() => ({ ok: true }));
   const payload = await handler({ path, query: new URLSearchParams(query), method, body });
-  return { ok: payload.ok !== false, status: payload.ok === false ? 400 : 200, json: async () => payload };
+  const status = H.statuses[path] || (payload.ok === false ? 400 : 200);
+  return { ok: status < 300, status, json: async () => payload };
 }
 
 const sandbox = {
@@ -193,6 +201,17 @@ const sandbox = {
   H,
   window: {
     location,
+    sessionStorage: {
+      getItem: (key) => (H.storage.has(key) ? H.storage.get(key) : null),
+      setItem: (key, value) => H.storage.set(key, String(value)),
+    },
+    history: {
+      replaceState(_state, _title, url) {
+        const fragment = String(url).split("#")[1];
+        hash = fragment ? `#${fragment}` : "";
+        H.replaced = String(url);
+      },
+    },
     webkit: { messageHandlers: { talkies: { postMessage: (message) => H.posted.push(message) } } },
     matchMedia: () => ({
       get matches() {

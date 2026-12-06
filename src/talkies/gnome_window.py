@@ -38,9 +38,12 @@ import colorsys
 import contextlib
 import ctypes
 import ctypes.util
+import hashlib
+import hmac
 import http.client
 import json
 import random
+import secrets
 import shutil
 import signal
 import struct
@@ -110,44 +113,69 @@ def local_dashboard(url: str | None) -> str | None:
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
 
 
+def token_path(env: dict[str, str] | None = None) -> Path:
+    """The dashboard's key for this launch of Talkies, which the daemon writes for its owner
+    alone (config.dashboard_token_path, which this file can't import)."""
+
+    env = os.environ if env is None else env
+    root = Path(env.get("XDG_STATE_HOME") or Path.home() / ".local/state").expanduser()
+    return root / "talkies" / "dashboard-token"
+
+
+def read_token(env: dict[str, str] | None = None) -> str | None:
+    try:
+        token = token_path(env).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    allowed = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+    return token if 32 <= len(token) <= 128 and set(token) <= allowed else None
+
+
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None  # a redirect is an answer from somewhere else: not the dashboard
 
 
-def is_dashboard(base: str, timeout: float = 3.0) -> bool:
-    """Whether ``base`` answers as Talkies' dashboard: its health check, with the build of the
-    window's files and the service's state.
+def is_dashboard(base: str, token: str | None = None, timeout: float = 3.0) -> bool:
+    """Whether ``base`` answers as this user's Talkies: its health check proves it holds the
+    dashboard key (``token``, read from its file when None) by the HMAC of a fresh nonce.
 
     A local address passing local_dashboard() may still be another program's: a port Talkies
-    used before can be reused once it stops. The window asks before it shows the address, and
-    shows Talkies as not responding in place of a page that isn't Talkies'.
+    used before can be taken by another program, or another user's, once it stops. The window
+    asks before it shows the address, and shows Talkies as not responding in place of a page
+    that isn't Talkies'.
     """
 
+    token = token or read_token()
+    if not token:
+        return False  # no key: the daemon hasn't started, or this isn't its owner
+    nonce = secrets.token_urlsafe(24)
     # Straight to this computer: no proxy from the environment, and no redirects.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)
     try:
-        with opener.open(urljoin(base, "api/health"), timeout=timeout) as response:
+        url = urljoin(base, "api/health") + "?" + urlencode({"nonce": nonce})
+        with opener.open(url, timeout=timeout) as response:
             if response.status != 200:
                 return False
             body = json.loads(response.read(65536))
     except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
         return False  # not HTTP at all, or not answering: not the dashboard
-    return (
-        isinstance(body, dict)
-        and body.get("ok") is True
-        and isinstance(body.get("build"), str)
-        and bool(body["build"])
-        and isinstance(body.get("service"), dict)
-    )
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return False
+    proof = body.get("proof")
+    expected = hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    return isinstance(proof, str) and hmac.compare_digest(proof.encode(), expected.encode())
 
 
-def page_url(base: str, page: str) -> str:
-    """The address the window loads: the page without its own sidebar, in the GNOME skin."""
+def page_url(base: str, page: str, token: str | None = None) -> str:
+    """The address the window loads: the page without its own sidebar, in the GNOME skin,
+    with the dashboard key in the fragment (``#t=…&page=…``), which app.js keeps and takes
+    out of the address."""
 
     parts = urlsplit(base)
     query = urlencode({"shell": "native", "skin": "gnome"})
-    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, page))
+    fragment = urlencode({"t": token, "page": page}) if token else page
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, fragment))
 
 
 def same_origin(url: str, base: str) -> bool:
@@ -159,10 +187,13 @@ def same_origin(url: str, base: str) -> bool:
 
 
 def opens_outside(url: str) -> bool:
-    """Whether a link the page can't show may go to the default browser or app."""
+    """Whether a link the page can't show may go to the default browser or mail app: web
+    pages and mail only, never another app's scheme or a file."""
 
-    scheme = urlsplit(url).scheme.lower()
-    return bool(scheme) and scheme not in {"file", "javascript", "data", "blob", "about"}
+    try:
+        return urlsplit(url).scheme.lower() in {"http", "https", "mailto"}
+    except ValueError:
+        return False
 
 
 def section(key: str | None) -> str | None:
@@ -371,6 +402,7 @@ class Bridge:
     run: Callable[[str], None]
     changed: Callable[[], None] = lambda: None
     check: Callable[[str, Callable[[bool], None]], None] | None = None
+    key: Callable[[], str | None] = read_token
     page: str = "home"
     counts: dict[str, str] = field(default_factory=dict)
     status: Status = field(default_factory=Status)
@@ -411,7 +443,7 @@ class Bridge:
         self.pending = None
         self.loads += 1
         if self.check is None:
-            self.load_url(page_url(self.base, self.page))
+            self.load_url(page_url(self.base, self.page, self.key()))
             return
         attempt = self.loads
 
@@ -419,7 +451,8 @@ class Bridge:
             if attempt != self.loads:
                 return  # a newer load (another address, a retry) took over
             if ok:
-                self.load_url(page_url(self.base, self.page))
+                # The key read now: a daemon started since the last load has a new one.
+                self.load_url(page_url(self.base, self.page, self.key()))
             else:
                 self.failed()
 
@@ -443,6 +476,11 @@ class Bridge:
         ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast)."""
 
         if not isinstance(body, dict):
+            return
+        # The service refused the page's key (Talkies restarted since it loaded): load the
+        # page again with the key the new daemon wrote.
+        if body.get("reload") is True:
+            self.load()
             return
         # A toast arrives on its own ({toast}, as window.swift reads it): it says nothing about
         # the page, so its absent title and back must not reset the sub-page's heading.
@@ -921,7 +959,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.connect("close-request", self.on_close_request)
             for name, keys, handler in (
                 ("close", ["<Control>w", "<Control>q"], lambda *_: self.close()),
-                ("open-in-browser", [], lambda *_: self.launch(self.bridge.base)),
+                ("open-in-browser", [], lambda *_: self.open_in_browser()),
             ):
                 action = Gio.SimpleAction.new(name, None)
                 action.connect("activate", handler)
@@ -1073,11 +1111,17 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 return False
             # Nothing but the dashboard is shown in the window: links out of it (docs, other
             # apps) open in their own apps.
+            # Only a link the user clicked: a page can't open other apps by itself.
             clicked = action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED
-            if (clicked or new_window) and opens_outside(uri):
+            if clicked and opens_outside(uri):
                 self.launch(uri)
             decision.ignore()
             return True
+
+        def open_in_browser(self) -> None:
+            # The browser is given the key in the fragment, as `talkies dashboard` does.
+            token = self.bridge.key()
+            self.launch(f"{self.bridge.base}#t={token}" if token else self.bridge.base)
 
         def launch(self, uri: str) -> None:
             def done(launcher, result) -> None:

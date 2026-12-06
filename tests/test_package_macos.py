@@ -107,6 +107,35 @@ def test_the_window_in_the_bundle_comes_first(monkeypatch, tmp_path) -> None:
     assert macos_window.build(force=True) == window
 
 
+def test_the_notification_helper_in_the_bundle_comes_first(monkeypatch, tmp_path) -> None:
+    from conftest import REAL_NOTIFY_APP_PATH
+
+    from talkies import macos_notify
+
+    app, python = _fake_bundle(tmp_path)
+    monkeypatch.setattr(macos_notify, "app_path", REAL_NOTIFY_APP_PATH)
+    monkeypatch.setattr(macos_notify, "IS_MACOS", True)
+    monkeypatch.setattr(macos_notify, "data_dir", lambda: tmp_path / "data")
+    _run_python_from(monkeypatch, python)
+    assert macos_notify.app_path() == tmp_path / "data/bin" / macos_notify.APP_NAME
+    # Packaged: the copy signed inside the app, never the data folder's (the user's to write).
+    helper = app / "Contents/Helpers" / macos_notify.APP_NAME
+    (helper / "Contents/MacOS").mkdir(parents=True)
+    (helper / "Contents/MacOS" / macos_notify.EXECUTABLE).write_text("")
+    assert macos_notify.app_path() == helper
+    assert macos_notify.executable_path() == helper / "Contents/MacOS" / macos_notify.EXECUTABLE
+    _no_builds(monkeypatch)
+    assert macos_notify.build(force=True) == helper
+
+
+def test_a_developer_id_build_keeps_library_validation() -> None:
+    script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
+    assert 'if [[ "$SIGN_ID" == - ]]; then\n  LIBRARY_VALIDATION=' in script
+    assert "\nLIBRARY_VALIDATION=''" not in script and "  LIBRARY_VALIDATION=''" in script
+    assert "$LIBRARY_VALIDATION" in script
+    assert 'Helpers/Talkies Notifications.app"' in script
+
+
 def test_the_meeting_helper_in_the_bundle_comes_first(monkeypatch, tmp_path) -> None:
     app, python = _fake_bundle(tmp_path)
     monkeypatch.setattr(systap, "supported", lambda version=None: True)
@@ -170,7 +199,7 @@ def test_the_assembled_launcher_runs_the_python_inside_the_app(tmp_path) -> None
     lines = report.read_text().splitlines()
     real = Path(os.path.realpath(app))
     assert lines[0] == str(real / BUNDLED)
-    assert lines[1] == "-m talkies app --background"
+    assert lines[1] == "-IB -m talkies app --background"  # isolated, no bytecode written
     assert lines[2] == f"{real}/Contents/Helpers:/usr/bin:/bin"
     assert lines[3] == "1"
     assert lines[4] == "unset"

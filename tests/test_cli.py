@@ -171,3 +171,21 @@ def test_setup_downloads_the_models_before_starting_the_service(monkeypatch, tmp
     monkeypatch.setattr(cli, "_download_model", lambda model: order.append(model) or 1)
     assert cli.setup(models=False) == 0
     assert order == ["<Control><Super>space", "marked"]
+
+
+def test_talkies_dashboard_gives_a_browser_the_key_in_the_fragment(monkeypatch, tmp_path) -> None:
+    from talkies import config
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert cli.with_dashboard_key("http://127.0.0.1:8765/") == "http://127.0.0.1:8765/"
+    config.write_dashboard_token("k" * 43)
+    assert cli.with_dashboard_key("http://127.0.0.1:8765/#home") == (
+        "http://127.0.0.1:8765/#t=" + "k" * 43
+    )
+    opened: list[str] = []
+    monkeypatch.setattr(cli.gnome_window, "show", lambda url, page=None, log=None: False)
+    monkeypatch.setattr(cli, "_default_browser", lambda: "firefox")
+    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
+    assert cli.open_dashboard("http://127.0.0.1:8765/")
+    assert opened == ["http://127.0.0.1:8765/#t=" + "k" * 43]

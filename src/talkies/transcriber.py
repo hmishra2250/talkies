@@ -16,6 +16,37 @@ LOG = logging.getLogger(__name__)
 
 
 WHISPER_FALLBACK = "small.en"
+# The Whisper repositories pinned to the commit Talkies was tested with (see parakeet.REVISIONS);
+# the others faster-whisper knows fetch their main branch.
+WHISPER_REVISIONS: dict[str, str] = {
+    "Systran/faster-whisper-small.en": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+    "Systran/faster-distil-whisper-large-v3": "c3058b475261292e64a0412df1d2681c06260fab",
+    "mobiuslabsgmbh/faster-whisper-large-v3-turbo": "0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf",
+}
+
+
+def whisper_repo(name: str) -> str:
+    from faster_whisper.utils import _MODELS
+
+    return name if "/" in name else _MODELS.get(name, name)
+
+
+def whisper_path(name: str, *, offline: bool = True) -> str:
+    """The Whisper model's local folder, downloading it (at its pinned commit) unless
+    ``offline``. Offline, a copy downloaded before the pin, from another commit, still loads."""
+
+    from faster_whisper.utils import download_model
+
+    if os.path.isdir(name):
+        return name
+    revision = WHISPER_REVISIONS.get(whisper_repo(name))
+    if revision:
+        try:
+            return download_model(name, local_files_only=offline, revision=revision)
+        except Exception:
+            if not offline:
+                raise
+    return download_model(name, local_files_only=offline)
 
 
 def whisper_stand_in(config: TranscriptionConfig) -> str:
@@ -128,7 +159,12 @@ def whisper_installed(name: str) -> bool:
     except ImportError:
         return False
     repo = _MODELS.get(name)
-    return bool(repo) and isinstance(try_to_load_from_cache(repo, "model.bin"), str)
+    if not repo:
+        return False
+    revision = WHISPER_REVISIONS.get(repo)
+    if revision and isinstance(try_to_load_from_cache(repo, "model.bin", revision=revision), str):
+        return True
+    return isinstance(try_to_load_from_cache(repo, "model.bin"), str)
 
 
 class ParakeetOrWhisper:
@@ -270,9 +306,11 @@ class Transcriber:
                     "faster-whisper is not installed; run the Talkies installer again"
                 ) from exc
             device, compute_type = self._preferred_backend()
+            # The folder, found (or fetched, when not offline) at the pinned commit.
+            source = whisper_path(self.config.model, offline=self.config.offline)
             try:
                 self._model = WhisperModel(
-                    self.config.model,
+                    source,
                     device=device,
                     compute_type=compute_type,
                     cpu_threads=cpu_threads(self.config.cpu_threads),
@@ -284,7 +322,7 @@ class Transcriber:
                     raise
                 LOG.exception("CUDA model load failed; falling back to CPU")
                 self._model = WhisperModel(
-                    self.config.model,
+                    source,
                     device="cpu",
                     compute_type="int8",
                     cpu_threads=cpu_threads(self.config.cpu_threads),

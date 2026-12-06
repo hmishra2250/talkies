@@ -186,7 +186,7 @@ int main(int argc, char *argv[]) {@BUNDLED_SETUP@
     char **args = calloc((size_t)argc + 5, sizeof(char *));
     if (args == NULL) return 70;
     int n = 0;
-    args[n++] = (char *)PYTHON;
+    args[n++] = (char *)PYTHON;@PYTHON_FLAGS@
     args[n++] = "-m";
     args[n++] = "talkies";
     args[n++] = "app";
@@ -293,6 +293,13 @@ static int use_bundled_python(void) {
     setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     return 1;
 }"""
+# The bundled Python starts isolated (-I: the working directory, PYTHON* variables and the user's
+# site-packages can't put other code ahead of Talkies' own under its permissions) and writes no
+# bytecode into the signed bundle (-B; -I drops PYTHONDONTWRITEBYTECODE). One argument, so the
+# launcher's argument array keeps its size. A development build's launcher is left as it was:
+# changing it would re-sign the installed app, and macOS would ask for its permissions again.
+_BUNDLED_FLAGS = """
+    args[n++] = "-IB";"""
 _BUNDLED_SETUP = r"""
     if (!use_bundled_python()) {
         fprintf(stderr, "Talkies: cannot find the Python inside the app\n");
@@ -313,11 +320,14 @@ def launcher_source(python: str, *, in_bundle: bool = False) -> str:
             raise ValueError(f"the bundled Python must be relative to the app: {python}")
         declaration = _BUNDLED_DECL.replace("@PYTHON@", _c_string(python))
         setup = _BUNDLED_SETUP
+        flags = _BUNDLED_FLAGS
     else:
         declaration = f"static const char *PYTHON = {_c_string(python)};"
-        setup = ""
-    return _LAUNCHER_TEMPLATE.replace("@PYTHON_DECL@", declaration).replace(
-        "@BUNDLED_SETUP@", setup
+        setup = flags = ""
+    return (
+        _LAUNCHER_TEMPLATE.replace("@PYTHON_DECL@", declaration)
+        .replace("@BUNDLED_SETUP@", setup)
+        .replace("@PYTHON_FLAGS@", flags)
     )
 
 

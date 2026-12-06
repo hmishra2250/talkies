@@ -46,7 +46,13 @@ POST_WAIT = 30
 
 
 def app_path() -> Path:
-    return data_dir() / "bin" / APP_NAME
+    """The relocatable Talkies.app carries the helper signed in its Contents/Helpers, and that
+    copy is the one used: the data folder's copy is the user's to write, so any process of
+    theirs could replace what Talkies runs. A development install builds it there."""
+
+    from .macos_bundle import bundled_helper
+
+    return bundled_helper(APP_NAME) or data_dir() / "bin" / APP_NAME
 
 
 def executable_path(app: Path | None = None) -> Path:
@@ -81,12 +87,15 @@ def build(*, force: bool = False) -> Path | None:
     """Compile and bundle the helper if missing or changed; None when it can't be built."""
 
     from . import __version__
-    from .macos_bundle import icon_source, write_icns
     from .macos_window import LSREGISTER, _publish
     from .systap import _developer_tools
 
     if not IS_MACOS:
         return None
+    from .macos_bundle import bundled_helper
+
+    if (bundled := bundled_helper(APP_NAME)) is not None:
+        return bundled  # signed with Talkies.app: never rebuilt in place
     app = app_path()
     source = _source()
     plist = info_plist(__version__)
@@ -105,10 +114,40 @@ def build(*, force: bool = False) -> Path | None:
     # Staged per process, like the window: the installer and the daemon may build at once.
     staging = app.with_name(f"{app.name}.building-{os.getpid()}")
     shutil.rmtree(staging, ignore_errors=True)
+    error = _assemble(staging, swiftc, source, plist, app.parent)
+    if error is not None:
+        LOG.warning("Could not build Talkies notifications: %s", error[-2000:])
+        shutil.rmtree(staging, ignore_errors=True)
+        failed.write_text(digest + "\n")
+        return None
+    # Signed (ad hoc) as a whole bundle under its own identifier, so macOS ties the user's
+    # notification setting to this bundle and keeps it across rebuilds.
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(staging)],
+        capture_output=True,
+        check=False,
+    )
+    _publish(staging, app)
+    if Path(LSREGISTER).exists():
+        subprocess.run([LSREGISTER, "-f", str(app)], capture_output=True, check=False)
+    stamp.write_text(digest + "\n")
+    failed.unlink(missing_ok=True)
+    LOG.info("Built %s", app)
+    return app
+
+
+def _assemble(
+    staging: Path, swiftc: str, source: bytes, plist: dict[str, object], scratch: Path
+) -> str | None:
+    """Compile the helper into the bundle at ``staging``, unsigned; the compiler's error if it
+    fails."""
+
+    from .macos_bundle import icon_source, write_icns
+
     (staging / "Contents" / "MacOS").mkdir(parents=True)
     resources_dir = staging / "Contents" / "Resources"
     resources_dir.mkdir()
-    source_path = app.parent / f"notify-{os.getpid()}.swift"
+    source_path = scratch / f"notify-{os.getpid()}.swift"
     source_path.write_bytes(source)
     arch = platform.machine() or "arm64"
     result = subprocess.run(
@@ -131,30 +170,33 @@ def build(*, force: bool = False) -> Path | None:
     )
     source_path.unlink(missing_ok=True)
     if result.returncode != 0:
-        LOG.warning("Could not build Talkies notifications: %s", result.stderr.strip()[-2000:])
-        shutil.rmtree(staging, ignore_errors=True)
-        failed.write_text(digest + "\n")
-        return None
+        return result.stderr.strip() or "swiftc failed"
     try:
         write_icns(resources_dir / "Talkies.icns", icon_source())
     except Exception as exc:  # noqa: BLE001 - the icon is cosmetic
         LOG.info("Talkies notifications without the icon: %s", exc)
     with (staging / "Contents" / "Info.plist").open("wb") as handle:
         plistlib.dump(plist, handle)
-    # Signed (ad hoc) as a whole bundle under its own identifier, so macOS ties the user's
-    # notification setting to this bundle and keeps it across rebuilds.
-    subprocess.run(
-        ["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(staging)],
-        capture_output=True,
-        check=False,
-    )
-    _publish(staging, app)
-    if Path(LSREGISTER).exists():
-        subprocess.run([LSREGISTER, "-f", str(app)], capture_output=True, check=False)
-    stamp.write_text(digest + "\n")
-    failed.unlink(missing_ok=True)
-    LOG.info("Built %s", app)
-    return app
+    return None
+
+
+def build_into(destination: Path) -> Path:
+    """Build the helper, unsigned, at ``destination`` (inside the relocatable Talkies.app,
+    which the packaging script signs as a whole)."""
+
+    from . import __version__
+    from .systap import _developer_tools
+
+    swiftc = shutil.which("swiftc")
+    if swiftc is None or not _developer_tools():
+        raise RuntimeError("Building Talkies notifications needs the Xcode Command Line Tools")
+    if destination.exists():
+        raise FileExistsError(destination)
+    error = _assemble(destination, swiftc, _source(), info_plist(__version__), destination.parent)
+    if error is not None:
+        shutil.rmtree(destination, ignore_errors=True)
+        raise RuntimeError(f"Could not build Talkies notifications: {error}")
+    return destination
 
 
 def available(*, retry: bool = False) -> Path | None:

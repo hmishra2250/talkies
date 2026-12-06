@@ -102,7 +102,10 @@ def test_the_window_loads_only_the_local_dashboard() -> None:
     assert "Self.localDashboard(newBase)" in source
     # Nor can any navigation away from it, clicked or not.
     assert "decisionHandler(.cancel)" in source
-    assert "if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }" in source
+    # Only a click opens a link outside, and only a web page, mail or System Settings.
+    assert "if action.navigationType == .linkActivated,\n" in source
+    schemes = '["http", "https", "mailto", "x-apple.systempreferences"]'
+    assert f"externalSchemes: Set<String> = {schemes}" in source
 
 
 def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
@@ -111,7 +114,10 @@ def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
     source = macos_window._source().decode()
     assert "let ok = await Self.isDashboard(base)" in source
     assert 'base.appendingPathComponent("api/health")' in source
-    assert 'body["ok"] as? Bool == true && !build.isEmpty && body["service"] is' in source
+    # It must prove it holds this launch's key: the HMAC of a fresh nonce, no redirects.
+    assert "HMAC<SHA256>.isValidAuthenticationCode(" in source
+    assert "completionHandler(nil)" in source and "delegate: refuse" in source
+    assert 'appendingPathComponent("talkies/dashboard-token")' in source
     assert "guard ok else {\n                self.offline()" in source
     # A page queued for an earlier load isn't replayed over this one.
     assert "pending = nil  // this load shows `page`" in source

@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -406,9 +407,11 @@ class _HungUpConnection:
         raise BrokenPipeError(32, "Broken pipe")
 
 
-def test_daemon_survives_a_client_that_hangs_up_before_the_reply() -> None:
+def test_daemon_survives_a_client_that_hangs_up_before_the_reply(monkeypatch) -> None:
+    from talkies import daemon as daemon_module
     from talkies.daemon import Daemon
 
+    monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid())
     daemon = Daemon.__new__(Daemon)
     daemon.service = SimpleNamespace(handle=lambda request: {"ok": True, "state": "idle"})
     assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}
@@ -2573,3 +2576,48 @@ def test_split_lines_keeps_whole_lines_within_the_size() -> None:
     assert "\n".join(parts) == body
     assert all(len(part) <= 50 for part in parts)
     assert split_lines("x" * 120, 50) == ["x" * 50, "x" * 50, "x" * 20]  # carried over, kept
+
+
+def test_peer_uid_names_the_user_at_the_other_end_of_the_socket() -> None:
+
+    import socket
+
+    from talkies.daemon import peer_uid
+
+    left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    with left, right:
+        assert peer_uid(left) == os.getuid()
+
+
+def test_the_socket_refuses_another_user(monkeypatch) -> None:
+
+    from talkies import daemon as daemon_module
+    from talkies.daemon import Daemon
+
+    handled: list[object] = []
+    sent: list[bytes] = []
+    monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid() + 1)
+    daemon = Daemon.__new__(Daemon)
+    daemon.service = SimpleNamespace(handle=handled.append)
+    connection = SimpleNamespace(
+        recv=lambda size: b'{"command": "paste_last"}\n', sendall=sent.append
+    )
+    assert daemon._serve_connection(connection) == {}
+    assert handled == []
+    assert b"Not Talkies" in sent[0]
+    monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: None)  # unknown: refused
+    assert daemon._serve_connection(connection) == {} and handled == []
+
+
+def test_notify_send_reads_a_message_starting_with_a_dash_as_text(monkeypatch) -> None:
+    from talkies import daemon as daemon_module
+
+    commands: list[list[str]] = []
+
+    def run(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(daemon_module.subprocess, "run", run)
+    daemon_module._notify_linux("--help", "-u critical", "normal")
+    assert commands[0][-3:] == ["--", "--help", "-u critical"]

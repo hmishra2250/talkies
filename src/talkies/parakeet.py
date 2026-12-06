@@ -56,6 +56,15 @@ LANGUAGES: dict[str, frozenset[str]] = {
 }
 # The files onnx-asr reads for the int8 model; the float32 weights (2.4 GB) are not needed.
 ONNX_FILES = ["config.json", "vocab.txt", "*.int8.onnx"]
+# Each repository pinned to the commit Talkies was tested with, as diarize.py pins its models:
+# a download fetches exactly that, whatever the repository's main branch holds since. Without
+# a pin (the v3 ONNX model, never downloaded where these were taken), main is fetched.
+REVISIONS: dict[str, str] = {
+    "mlx-community/parakeet-tdt-0.6b-v2": "8ae155301e23d820d82aa60d24817c900e69e487",
+    "mlx-community/parakeet-tdt-0.6b-v3": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+    "istupakov/parakeet-tdt-0.6b-v2-onnx": "0bbb45a3365852604aef28b538a8f066f4ccaa85",
+    "istupakov/parakeet-tdt-0.6b-v3-onnx": "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+}
 
 
 def is_parakeet(model: str) -> bool:
@@ -88,8 +97,23 @@ def model_path(model: str, *, offline: bool = True) -> Path:
 
     from huggingface_hub import snapshot_download
 
+    name = repo(model)
     patterns = None if use_mlx() else ONNX_FILES
-    return Path(snapshot_download(repo(model), allow_patterns=patterns, local_files_only=offline))
+    revision = REVISIONS.get(name)
+    if offline and revision:
+        try:
+            return Path(
+                snapshot_download(
+                    name, revision=revision, allow_patterns=patterns, local_files_only=True
+                )
+            )
+        except Exception:  # noqa: BLE001 - a copy downloaded before the pin: still this model
+            revision = None
+    return Path(
+        snapshot_download(
+            name, revision=revision, allow_patterns=patterns, local_files_only=offline
+        )
+    )
 
 
 def available(model: str) -> bool:

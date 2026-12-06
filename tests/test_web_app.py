@@ -22,7 +22,7 @@ HARNESS = Path(__file__).with_name("web_harness.js")
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
 
-def run_page(tmp_path: Path, scenario: str, search: str = "") -> object:
+def run_page(tmp_path: Path, scenario: str, search: str = "", hash: str = "") -> object:
     script = tmp_path / "scenario.js"
     script.write_text(scenario)
     done = subprocess.run(
@@ -31,7 +31,7 @@ def run_page(tmp_path: Path, scenario: str, search: str = "") -> object:
         text=True,
         timeout=60,
         check=False,
-        env={**os.environ, "HARNESS_SEARCH": search},
+        env={**os.environ, "HARNESS_SEARCH": search, "HARNESS_HASH": hash},
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -871,3 +871,43 @@ return step();
 """,
     )
     assert result == ""
+
+
+def test_the_page_takes_the_key_from_the_fragment_and_sends_it(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+        await sendJson("/api/options", "POST", { key: "paste", value: true });
+        return {
+          stored: H.storage.get("talkies.key"),
+          address: H.replaced,
+          hash: window.location.hash,
+          page: S.page,
+          keyed: H.requests.every((r) => r.headers["X-Talkies-Token"] === "abc_DEF-123"),
+          count: H.requests.length,
+        };
+        """,
+        search="?shell=native",
+        hash="#t=abc_DEF-123&page=history",
+    )
+    assert result["stored"] == "abc_DEF-123"
+    # Taken out of the address at once: only the page is left in the fragment.
+    assert result["address"] == "/?shell=native#history" and "abc" not in result["address"]
+    assert result["hash"] == "#history" and result["page"] == "history"
+    assert result["keyed"] is True and result["count"] > 3
+
+
+def test_a_refused_key_asks_the_window_to_load_the_page_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+        H.routes["/api/stats"] = () => ({ ok: false, error: "out of date", auth: "wrong" });
+        H.statuses["/api/stats"] = 403;
+        await getJson("/api/stats").catch(() => {});
+        await getJson("/api/stats").catch(() => {});  // within 15 s: asked once
+        return H.posted.filter((message) => message.reload === true).length;
+        """,
+        search="?shell=native",
+        hash="#t=old-key",
+    )
+    assert result == 1

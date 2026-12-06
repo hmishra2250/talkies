@@ -121,7 +121,9 @@ def test_run_uses_a_process_of_its_own(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(diarize.subprocess, "run", fake)
     assert diarize.run(tmp_path / "a.wav") == {"turns": [], "voices": {}}
-    assert seen[0][1:4] == ["-m", "talkies.diarize", str(tmp_path / "a.wav")]
+    # Isolated (-I): the working directory can't put other code ahead of Talkies'.
+    assert seen[0][1].startswith("-I")
+    assert seen[0][2:5] == ["-m", "talkies.diarize", str(tmp_path / "a.wav")]
     with pytest.raises(RuntimeError, match="segment too short"):
         diarize.run(tmp_path / "a.wav", num_speakers=3)
 
@@ -285,7 +287,8 @@ def test_learning_a_voice_runs_in_a_process_of_its_own(tmp_path: Path, monkeypat
         "seconds": 42.0,
         "embedding": [1.0],
     }
-    assert seen[0][1:4] == ["-m", "talkies.diarize", "--enroll"] and seen[0][-1].endswith("b.wav")
+    assert seen[0][1].startswith("-I")
+    assert seen[0][2:5] == ["-m", "talkies.diarize", "--enroll"] and seen[0][-1].endswith("b.wav")
 
 
 @pytest.mark.skipif(not diarize.available(), reason="voice models not downloaded")

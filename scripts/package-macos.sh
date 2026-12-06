@@ -126,13 +126,21 @@ assemble_bundled_app(Path(sys.argv[1]), sys.argv[2], version=sys.argv[3], min_ma
 mv "$BUILD/python" "$APP/$PYREL"
 PY="$APP/$PYBIN"
 
-step "Talkies Window.app and talkies-systap, in Contents/Helpers"
+step "Talkies Window.app, Talkies Notifications.app and talkies-systap, in Contents/Helpers"
 "$PY" -I -B -c '
 import sys
 from pathlib import Path
 from talkies.macos_window import build_into
 build_into(Path(sys.argv[1]))
 ' "$APP/Contents/Helpers/Talkies Window.app"
+# Signed with the app, so Talkies never runs a copy in the data folder that the user's other
+# processes could replace (macos_notify.app_path).
+"$PY" -I -B -c '
+import sys
+from pathlib import Path
+from talkies.macos_notify import build_into
+build_into(Path(sys.argv[1]))
+' "$APP/Contents/Helpers/Talkies Notifications.app"
 mkdir -p "$BUILD/systap"
 cp src/talkies/native/systap.swift "$BUILD/systap/systap.swift"
 "$PY" -I -B -c '
@@ -208,15 +216,25 @@ fi
 
 step "Signing from the inside out ($([[ "$SIGN_ID" == - ]] && echo "ad hoc" || echo "$SIGN_ID"))"
 ENTITLEMENTS="$BUILD/Talkies.entitlements"
-cat >"$ENTITLEMENTS" <<'PLIST'
+# Library validation lets a process load only code signed by its own team. An ad hoc signature
+# has no team, so an ad hoc build can't load even the dylibs this script signs: it keeps
+# disable-library-validation. A Developer ID build re-signs every dylib and extension module
+# below with its own identity, so it loads them with validation on, and drops the entitlement:
+# a library planted where Talkies looks for one is then refused (docs/distribution.md).
+if [[ "$SIGN_ID" == - ]]; then
+  LIBRARY_VALIDATION='  <!-- ad hoc: no team ID for library validation to match (see above) -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>'
+else
+  LIBRARY_VALIDATION=''
+fi
+cat >"$ENTITLEMENTS" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <!-- ctypes and PyObjC build libffi closures at run time -->
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
-  <!-- the wheels' own dylibs (onnxruntime, MLX, PyAV) are signed by their builders, not us -->
-  <key>com.apple.security.cs.disable-library-validation</key><true/>
+$LIBRARY_VALIDATION
   <!-- the hardened runtime blocks the microphone without it -->
   <key>com.apple.security.device.audio-input</key><true/>
   <!-- osascript: mute the output while dictating -->
@@ -237,8 +255,10 @@ from pathlib import Path
 
 app, executables, libraries = Path(sys.argv[1]), [], []
 for path in sorted(app.rglob("*")):
-    if path.is_symlink() or not path.is_file() or "Talkies Window.app" in path.parts:
+    if path.is_symlink() or not path.is_file():
         continue
+    if "Talkies Window.app" in path.parts or "Talkies Notifications.app" in path.parts:
+        continue  # nested apps, each signed as a whole below
     if path.parent == app / "Contents/MacOS":
         continue  # the launcher is the bundle's main executable, signed with the bundle
     with path.open("rb") as handle:
@@ -258,6 +278,7 @@ xargs -0 -n 64 -P 8 "${SIGN[@]}" <"$BUILD/libraries" 2>&1 | grep -v ': replacing
 xargs -0 -n 1 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" <"$BUILD/executables" 2>&1 |
   grep -v ': replacing existing signature$' || true
 "${SIGN[@]}" --identifier dev.talkies.window "$APP/Contents/Helpers/Talkies Window.app"
+"${SIGN[@]}" --identifier dev.talkies.notifications "$APP/Contents/Helpers/Talkies Notifications.app"
 "${SIGN[@]}" --identifier dev.talkies.app --entitlements "$ENTITLEMENTS" "$APP"
 
 step "Verifying the signature"

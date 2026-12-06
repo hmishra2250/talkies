@@ -100,14 +100,40 @@ The script does the following:
 1. It signs every library and executable from the inside out, with the hardened runtime and a
    secure timestamp. The entitlements are:
    - `allow-unsigned-executable-memory`;
-   - `disable-library-validation`;
    - `device.audio-input`;
-   - `automation.apple-events`.
+   - `automation.apple-events`;
+   - `disable-library-validation`, in an ad hoc build only (see below).
 2. It submits the app with `xcrun notarytool submit --keychain-profile … --wait`, then runs
    `xcrun stapler staple`.
 3. It builds the disk image, signs it, and notarizes and staples that too.
 
 Check the result with `spctl -a -vv dist/…/Talkies.app`; it should say "Notarized Developer ID".
+
+#### Library validation
+
+With library validation on, the hardened runtime lets Talkies load only code signed by Talkies'
+own team (or by Apple). That stops a library planted where Talkies looks for one from running
+with Talkies' Microphone, Accessibility and Input Monitoring permissions.
+
+- **Developer ID build:** the entitlement that turns validation off is dropped. The script
+  re-signs every dylib and Python extension module in the bundle (the wheels' onnxruntime, MLX,
+  PyAV and the rest) with your identity, so all of them carry your team ID and load. Everything
+  else Talkies loads comes from the system, which validation always allows; ffmpeg and the
+  helpers run as processes of their own, not as libraries.
+- **Ad hoc build:** it keeps `disable-library-validation`. An ad hoc signature has no team ID,
+  so with validation on the app could not load even the libraries the script just signed.
+
+This could not be tested with a real Developer ID certificate. After the first signed build,
+check it before sending it: open Talkies.app, dictate once, record a short meeting, and open
+the window. A library that failed validation shows in Console as a "library load disallowed by
+system policy" or "different Team IDs" error for Talkies, and the step that needed it fails. If
+that happens, find the library that isn't signed by your team with
+`codesign -dv --verbose=2 <path>` and make sure the signing step covers it, rather than putting
+the entitlement back.
+
+The bundle's Python starts isolated (`-I`), so the working directory and `PYTHON*` variables
+can't put other code ahead of Talkies' own, and it reads its notification helper only from the
+signed copy in `Contents/Helpers`.
 
 ### The Mac App Store
 

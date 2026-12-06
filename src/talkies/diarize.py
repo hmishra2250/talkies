@@ -26,6 +26,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from .platform import python_command
+
 LOG = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
@@ -854,7 +856,7 @@ def enroll(paths: list[Path], *, offline: bool = True, threads: int = 2) -> dict
 def run_enroll(paths: list[Path], *, timeout: float = 300) -> dict[str, Any] | None:
     """``enroll`` in a process of its own (as ``run``)."""
 
-    command = [sys.executable, "-m", "talkies.diarize", "--enroll", *map(str, paths)]
+    command = python_command("talkies.diarize", "--enroll", *map(str, paths))
     done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
     if done.returncode != 0:
         detail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
@@ -872,7 +874,7 @@ def run(
 ) -> dict[str, Any]:
     """``separate`` on one channel of a recording, in a process of its own."""
 
-    command = [sys.executable, "-m", "talkies.diarize", str(path), "--channel", str(channel)]
+    command = python_command("talkies.diarize", str(path), "--channel", str(channel))
     if num_speakers:
         command += ["--speakers", str(num_speakers)]
     if not offline:

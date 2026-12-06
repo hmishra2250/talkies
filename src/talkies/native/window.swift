@@ -19,6 +19,7 @@
 // Opened by the menu bar app as `open -a "Talkies Window.app" "talkies-window://open?page=..."`.
 
 import CoreText
+import CryptoKit
 import SwiftUI
 import WebKit
 
@@ -216,28 +217,65 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                 }
                 return
             }
+            // The dashboard's key goes in the fragment, which is never sent to a server; the
+            // page keeps it for its requests and takes it out of the address (app.js).
             var parts = URLComponents(url: self.base, resolvingAgainstBaseURL: false)!
             parts.queryItems = [URLQueryItem(name: "shell", value: "native")]
-            parts.fragment = self.page
+            if let token = Self.token() {
+                var fragment = URLComponents()
+                fragment.queryItems = [
+                    URLQueryItem(name: "t", value: token), URLQueryItem(name: "page", value: self.page),
+                ]
+                parts.percentEncodedFragment = fragment.percentEncodedQuery
+            } else {
+                parts.fragment = self.page
+            }
             self.web.load(URLRequest(url: parts.url!))
         }
     }
 
-    // Talkies' health check: the build of the window's files and the service's state, straight
-    // from this Mac (no proxy, no redirect).
+    // The dashboard's key for this launch of Talkies, which the daemon writes for its owner alone
+    // (config.dashboard_token_path): $XDG_STATE_HOME/talkies, else ~/.local/state/talkies.
+    nonisolated static func token() -> String? {
+        let environment = ProcessInfo.processInfo.environment
+        let state = environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? (NSHomeDirectory() as NSString).appendingPathComponent(".local/state")
+        let path = (state as NSString).appendingPathComponent("talkies/dashboard-token")
+        guard let text = try? String(contentsOfFile: path, encoding: .ascii) else { return nil }
+        let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowed = CharacterSet(charactersIn:
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        guard (32...128).contains(token.count),
+            token.unicodeScalars.allSatisfy({ allowed.contains($0) })
+        else { return nil }
+        return token
+    }
+
+    // Talkies' health check, straight from this Mac (no proxy, no redirect): the answer must
+    // carry the HMAC of a fresh nonce under the dashboard key. A program that took Talkies'
+    // port, another user's included, can't make it, so its page never shows in this window.
     nonisolated static func isDashboard(_ base: URL) async -> Bool {
-        let url = base.appendingPathComponent("api/health")
+        guard let token = token() else { return false }
+        let nonce = UUID().uuidString + UUID().uuidString
+        var parts = URLComponents(
+            url: base.appendingPathComponent("api/health"), resolvingAgainstBaseURL: false)!
+        parts.queryItems = [URLQueryItem(name: "nonce", value: nonce)]
+        guard let url = parts.url else { return false }
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [:]
         config.timeoutIntervalForRequest = 3
-        let session = URLSession(configuration: config)
+        let refuse = RefuseRedirects()
+        let session = URLSession(configuration: config, delegate: refuse, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         guard let (data, response) = try? await session.data(from: url),
             let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
-            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            body["ok"] as? Bool == true, let proof = body["proof"] as? String
         else { return false }
-        let build = body["build"] as? String ?? ""
-        return body["ok"] as? Bool == true && !build.isEmpty && body["service"] is [String: Any]
+        // Checked as a MAC, in constant time.
+        guard let given = Data(hexString: proof) else { return false }
+        return HMAC<SHA256>.isValidAuthenticationCode(
+            given, authenticating: Data(nonce.utf8), using: SymmetricKey(data: Data(token.utf8)))
     }
 
     func go(_ key: String) {
@@ -254,6 +292,12 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any] else { return }
+        // The service refused the page's key (Talkies restarted since it loaded): load the page
+        // again with the key the new daemon wrote.
+        if body["reload"] as? Bool == true {
+            load()
+            return
+        }
         // A toast arrives on its own: the page leaves the drawing to the window.
         if let toast = body["toast"] {
             let text = (toast as? [String: Any])?["text"] as? String ?? toast as? String ?? ""
@@ -351,8 +395,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         status = Status(state: "offline", title: "Not running", detail: "Talkies isn’t responding")
     }
 
-    // Links out of the page (docs, System Settings) open in their own apps; nothing but the
-    // dashboard itself is shown in the window.
+    // Links out of the page open in their own apps, only when clicked, and only web pages, mail
+    // and System Settings' panes (the page's "Open Settings" for a missing permission); nothing
+    // but the dashboard itself is shown in the window.
+    static let externalSchemes: Set<String> = ["http", "https", "mailto", "x-apple.systempreferences"]
+
     func webView(
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
@@ -360,11 +407,42 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         if let url = action.request.url,
             url.scheme != base.scheme || url.host != base.host || url.port != base.port
         {
-            if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
+            if action.navigationType == .linkActivated,
+                Self.externalSchemes.contains(url.scheme?.lowercased() ?? "")
+            {
+                NSWorkspace.shared.open(url)
+            }
             decisionHandler(.cancel)
             return
         }
         decisionHandler(.allow)
+    }
+}
+
+// The health check follows no redirect: an answer from elsewhere is not Talkies'.
+final class RefuseRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+extension Data {
+    init?(hexString: String) {
+        guard hexString.count % 2 == 0 else { return nil }
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(hexString.count / 2)
+        var index = hexString.startIndex
+        while index < hexString.endIndex {
+            let next = hexString.index(index, offsetBy: 2)
+            guard let byte = UInt8(hexString[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        self.init(bytes)
     }
 }
 

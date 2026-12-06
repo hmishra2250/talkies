@@ -12,6 +12,10 @@ import pytest
 from talkies.dashboard import start_dashboard
 from talkies.store import TranscriptStore
 
+# The dashboard's key for these tests: every /api/ request carries it, as the page's do.
+TOKEN = "test-key-0123456789abcdefghijklmnopqrstuv"
+KEY = {"X-Talkies-Token": TOKEN}
+
 
 class FakeTranscriptionConfig:
     model = "fake-model"
@@ -96,7 +100,7 @@ def test_dashboard_serves_static_app_and_history_api(tmp_path: Path) -> None:
         status="pasted",
         duration_seconds=6.0,
     )
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         html = _read_text(handle.url)
         assert "Talkies" in html
@@ -125,7 +129,7 @@ def test_dashboard_history_pages_by_cursor(tmp_path: Path) -> None:
         )
         for index in range(3)
     ]
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         first = _read_json(f"{handle.url}api/history?limit=2")
         assert [item["id"] for item in first["items"]] == ids[:0:-1]
@@ -149,7 +153,7 @@ def test_dashboard_serves_retained_audio_by_transcript_id(tmp_path: Path) -> Non
         metadata={},
         status="saved",
     )
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         audio = _read_bytes(f"{handle.url}api/transcripts/{transcript_id}/audio")
         assert audio == b"RIFFfake-audio"
@@ -167,7 +171,7 @@ def test_dashboard_updates_text_and_status_through_store(tmp_path: Path) -> None
         metadata={},
         status="saved",
     )
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         updated = _send_json(
             f"{handle.url}api/transcripts/{transcript_id}",
@@ -208,7 +212,7 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
         status="cancelled",
     )
     service = FakeService(store)
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         settings = _read_json(f"{handle.url}api/settings")["settings"]
         assert settings["model"] == "fake-model"
@@ -263,13 +267,13 @@ def test_dashboard_rejects_cross_origin_write(tmp_path: Path) -> None:
         note_path=None,
         metadata={},
     )
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         request = Request(
             f"{handle.url}api/transcripts/{transcript_id}",
             data=json.dumps({"text": "blocked"}).encode("utf-8"),
             method="PATCH",
-            headers={"Content-Type": "application/json", "Origin": "https://example.com"},
+            headers={"Content-Type": "application/json", "Origin": "https://example.com", **KEY},
         )
         try:
             urlopen(request, timeout=2)
@@ -284,7 +288,7 @@ def test_dashboard_rejects_cross_origin_write(tmp_path: Path) -> None:
 
 def test_dashboard_can_capture_and_update_hotkey(tmp_path: Path) -> None:
     service = FakeHotkeyService(TranscriptStore(tmp_path / "history.sqlite3"))
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         assert _read_json(f"{handle.url}api/hotkey")["hotkey"]["binding"] == "Control_R"
         started = _send_json(f"{handle.url}api/hotkey/capture", "POST", {})
@@ -300,9 +304,9 @@ def test_dashboard_can_capture_and_update_hotkey(tmp_path: Path) -> None:
 
 def test_dashboard_rejects_non_localhost_host_reads(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
-        request = Request(f"{handle.url}api/history", headers={"Host": "attacker.example"})
+        request = Request(f"{handle.url}api/history", headers={"Host": "attacker.example", **KEY})
         try:
             urlopen(request, timeout=2)
         except HTTPError as exc:
@@ -314,7 +318,7 @@ def test_dashboard_rejects_non_localhost_host_reads(tmp_path: Path) -> None:
 
 
 def _read_text(url: str) -> str:
-    with urlopen(url, timeout=2) as response:
+    with urlopen(Request(url, headers=KEY), timeout=2) as response:
         return response.read().decode("utf-8")
 
 
@@ -323,7 +327,7 @@ def _read_json(url: str) -> dict[str, object]:
 
 
 def _read_bytes(url: str) -> bytes:
-    with urlopen(url, timeout=2) as response:
+    with urlopen(Request(url, headers=KEY), timeout=2) as response:
         return response.read()
 
 
@@ -341,6 +345,9 @@ def _send_json(
         headers={
             "Content-Type": "application/json",
             "Host": parsed.netloc,
+            # As the page sends it: a write from anywhere else is refused.
+            "Origin": f"http://{parsed.netloc}",
+            **KEY,
             **(headers or {}),
         },
     )
@@ -359,7 +366,7 @@ def test_dashboard_retry_routes_to_service_and_returns_item(tmp_path: Path) -> N
         status="failed",
     )
     service = FakeService(store)
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         response = _send_json(f"{handle.url}api/transcripts/{transcript_id}/retry", "POST", {})
         assert response["ok"] is True
@@ -371,7 +378,7 @@ def test_dashboard_retry_routes_to_service_and_returns_item(tmp_path: Path) -> N
 
 def test_dashboard_script_targets_exist_in_markup(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         html = _read_text(handle.url)
         script = _read_text(f"{handle.url}app.js")
@@ -410,7 +417,7 @@ def test_dashboard_serves_insights_and_filters_history_by_mode(tmp_path: Path) -
         metadata={},
     )
     service = FakeService(store)
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         insights = _read_json(f"{handle.url}api/insights?days=30")["insights"]
         assert insights["words"] == 7
@@ -437,7 +444,7 @@ def test_dashboard_serves_insights_and_filters_history_by_mode(tmp_path: Path) -
 
 def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
     service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         assert _read_json(f"{handle.url}api/live")["command"] == "live_transcript"
         assert _read_json(f"{handle.url}api/notes-model")["command"] == "notes_model"
@@ -481,7 +488,7 @@ def test_a_failed_meeting_command_is_a_400(tmp_path: Path) -> None:
         def handle(self, request):
             return {"ok": False, "error": "No meeting to share yet"}
 
-    handle = start_dashboard(Refusing(TranscriptStore(tmp_path / "h.sqlite3")), port=0)
+    handle = start_dashboard(Refusing(TranscriptStore(tmp_path / "h.sqlite3")), port=0, token=TOKEN)
     try:
         with pytest.raises(HTTPError) as error:
             _send_json(f"{handle.url}api/meeting/copy", "POST", {})
@@ -500,7 +507,7 @@ def test_fixing_a_word_suggests_a_dictionary_entry(tmp_path: Path) -> None:
         metadata={},
         status="saved",
     )
-    handle = start_dashboard(FakeService(store), port=0)
+    handle = start_dashboard(FakeService(store), port=0, token=TOKEN)
     try:
         response = _send_json(
             f"{handle.url}api/transcripts/{transcript_id}",
@@ -520,7 +527,7 @@ def test_naming_a_voice_goes_to_the_service_and_returns_the_meeting(tmp_path: Pa
         mode="meeting", text="hi", audio_path=None, note_path=None, metadata={"voices": {}}
     )
     service = FakeService(store)
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         url = f"{handle.url}api/transcripts/{meeting}/voices"
         named = _send_json(url, "POST", {"voice": "them-2", "name": "Priya"})
@@ -536,10 +543,10 @@ def test_naming_a_voice_goes_to_the_service_and_returns_the_meeting(tmp_path: Pa
 
 def test_the_people_known_by_voice_can_be_listed_and_forgotten(tmp_path: Path) -> None:
     service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         _send_json(f"{handle.url}api/people/forget", "POST", {"name": "Priya"})
-        with urlopen(f"{handle.url}api/people", timeout=5) as response:
+        with urlopen(Request(f"{handle.url}api/people", headers=KEY), timeout=5) as response:
             assert response.status == 200
         assert service.requests[-2:] == [
             {"command": "forget_person", "name": "Priya"},
@@ -572,7 +579,7 @@ def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_upda
 ) -> None:
     from talkies import dashboard
 
-    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0)
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0, token=TOKEN)
     try:
         health = _read_json(f"{handle.url}api/health")
         assert health["build"] == dashboard.WEB_BUILD
@@ -586,7 +593,7 @@ def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_upda
 
 def test_long_meeting_notes_reach_the_service(tmp_path: Path) -> None:
     service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         notes = "é agenda line\n" * 7000  # past the general 64 KB body limit
         result = _send_json(f"{handle.url}api/meeting/notes", "POST", {"text": notes})
@@ -606,7 +613,7 @@ def test_the_window_background_is_a_setting_saved_to_the_config(
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
     service.config = Config()
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         assert _read_json(f"{handle.url}api/settings")["settings"]["background"] == "rich"
         result = _send_json(f"{handle.url}api/appearance", "POST", {"background": "subtle"})
@@ -623,7 +630,7 @@ def test_the_window_background_is_a_setting_saved_to_the_config(
 
 
 def test_a_store_alone_reports_the_default_background(tmp_path: Path) -> None:
-    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0)
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0, token=TOKEN)
     try:
         assert _read_json(f"{handle.url}api/settings")["settings"]["background"] == "rich"
         with pytest.raises(HTTPError) as error:
@@ -634,7 +641,7 @@ def test_a_store_alone_reports_the_default_background(tmp_path: Path) -> None:
 
 
 def test_the_bundled_fonts_are_served_to_the_window(tmp_path: Path) -> None:
-    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0)
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0, token=TOKEN)
     try:
         css = _read_text(f"{handle.url}app.css")
         for name in ("AtkinsonHyperlegibleNext.ttf", "FunnelDisplay.ttf"):
@@ -657,7 +664,7 @@ def test_stats_count_notes_and_meetings_for_the_sidebar(tmp_path: Path) -> None:
         ("meeting", "another"),
     ]:
         store.save(mode=mode, text=text, audio_path=None, note_path=None, metadata={})
-    handle = start_dashboard(store, port=0)
+    handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         stats = _read_json(f"{handle.url}api/stats")["stats"]
         assert stats["by_mode"] == {"dictation": 1, "note": 1, "meeting": 2}
@@ -668,7 +675,7 @@ def test_stats_count_notes_and_meetings_for_the_sidebar(tmp_path: Path) -> None:
 
 def test_the_voice_notes_page_starts_and_stops_a_note(tmp_path: Path) -> None:
     service = FakeService(TranscriptStore(tmp_path / "h.sqlite3"))
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         assert _send_json(f"{handle.url}api/note/start", "POST", {})["ok"] is True
         assert service.requests[-1] == {"command": "record_note"}
@@ -681,10 +688,158 @@ def test_the_voice_notes_page_starts_and_stops_a_note(tmp_path: Path) -> None:
 def test_dashboard_download_button_asks_the_service_for_the_model(tmp_path: Path) -> None:
     store = TranscriptStore(tmp_path / "history.sqlite3")
     service = FakeService(store)
-    handle = start_dashboard(service, port=0)
+    handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         response = _send_json(f"{handle.url}api/model/download", "POST", {})
     finally:
         handle.shutdown()
     assert response["ok"] is True
     assert service.requests == [{"command": "download_model"}]
+
+
+def _status(request: Request) -> tuple[int, dict[str, object], dict[str, str]]:
+    try:
+        with urlopen(request, timeout=2) as response:
+            return response.status, json.loads(response.read()), dict(response.headers)
+    except HTTPError as exc:
+        return exc.code, json.loads(exc.read()), dict(exc.headers)
+
+
+def test_every_api_request_needs_the_dashboard_key(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"RIFF....WAVE")
+    transcript_id = store.save(
+        mode="note", text="private words", audio_path=audio, note_path=None, metadata={}
+    )
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        for path in ("api/history", "api/live", f"api/transcripts/{transcript_id}/audio"):
+            code, body, _ = _status(Request(f"{handle.url}{path}"))
+            assert (code, body["auth"]) == (403, "missing")
+            assert "private words" not in json.dumps(body)
+            wrong = {"X-Talkies-Token": TOKEN[:-1] + "x"}
+            code, body, _ = _status(Request(f"{handle.url}{path}", headers=wrong))
+            assert (code, body["auth"]) == (403, "wrong")
+        code, body, _ = _status(
+            Request(
+                f"{handle.url}api/meeting/start",
+                data=b"{}",
+                method="POST",
+                headers={"Content-Type": "application/json", "Origin": handle.url.rstrip("/")},
+            )
+        )
+        assert code == 403 and body["auth"] == "missing"
+        assert service.requests == []
+        # The page itself (no key yet: the fragment brings it) loads without one.
+        assert "<html" in _read_text(handle.url).lower()
+    finally:
+        handle.shutdown()
+
+
+def test_writes_need_the_page_origin_and_a_json_body(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    url = f"{handle.url}api/meeting/start"
+    origin = handle.url.rstrip("/")
+    try:
+        cases = [
+            ({"Content-Type": "application/json", **KEY}, 403),  # no Origin
+            ({"Content-Type": "application/json", "Origin": "null", **KEY}, 403),
+            ({"Content-Type": "text/plain", "Origin": origin, **KEY}, 415),
+            ({"Content-Type": "application/x-www-form-urlencoded", "Origin": origin, **KEY}, 415),
+        ]
+        for headers, expected in cases:
+            request = Request(url, data=b"{}", method="POST", headers=headers)
+            assert _status(request)[0] == expected, headers
+        assert service.requests == []
+        request = Request(
+            url,
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json; charset=utf-8", "Origin": origin, **KEY},
+        )
+        assert _status(request)[0] == 200
+        assert service.requests == [{"command": "record_meeting"}]
+    finally:
+        handle.shutdown()
+
+
+def test_health_says_nothing_private_without_the_key_and_proves_it_holds_it(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+    import hmac
+
+    handle = start_dashboard(
+        FakeService(TranscriptStore(tmp_path / "history.sqlite3")), port=0, token=TOKEN
+    )
+    try:
+        code, public, _ = _status(Request(f"{handle.url}api/health?nonce=abc123"))
+        assert code == 200
+        assert set(public) == {"ok", "build", "proof"}
+        expected = hmac.new(TOKEN.encode(), b"abc123", hashlib.sha256).hexdigest()
+        assert public["proof"] == expected
+        code, keyed, _ = _status(Request(f"{handle.url}api/health", headers=KEY))
+        assert keyed["service"]["state"] == "idle" and "proof" not in keyed
+        wrong = {"X-Talkies-Token": "nope"}
+        assert _status(Request(f"{handle.url}api/health", headers=wrong))[1]["auth"] == "wrong"
+    finally:
+        handle.shutdown()
+
+
+def test_the_host_header_must_name_this_server_exactly(tmp_path: Path) -> None:
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0, token=TOKEN)
+    port = handle.server.server_address[1]
+    try:
+        for host in (
+            f"localhost:1@evil.com:{port}",
+            f"[::1]evil.com:{port}",
+            "localhost:1",
+            f"127.0.0.1:{port}.evil.com",
+            "localhost",
+        ):
+            request = Request(f"{handle.url}api/stats", headers={"Host": host, **KEY})
+            assert _status(request)[0] == 403, host
+        for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"):
+            request = Request(f"{handle.url}api/stats", headers={"Host": host, **KEY})
+            assert _status(request)[0] == 200, host
+    finally:
+        handle.shutdown()
+
+
+def test_every_answer_refuses_framing_sniffing_and_other_origins(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    audio = tmp_path / "a.wav"
+    audio.write_bytes(b"RIFF....WAVE")
+    transcript_id = store.save(mode="note", text="x", audio_path=audio, note_path=None, metadata={})
+    handle = start_dashboard(store, port=0, token=TOKEN)
+    try:
+        answers = [
+            urlopen(Request(handle.url), timeout=2).headers,
+            urlopen(
+                Request(f"{handle.url}api/transcripts/{transcript_id}/audio", headers=KEY),
+                timeout=2,
+            ).headers,
+            _status(Request(f"{handle.url}api/history"))[2],
+        ]
+        for headers in answers:
+            assert headers["X-Content-Type-Options"] == "nosniff"
+            assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
+            assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+            assert headers["X-Frame-Options"] == "DENY"
+    finally:
+        handle.shutdown()
+
+
+def test_the_page_keeps_the_key_from_the_fragment_and_sends_it() -> None:
+    from talkies import dashboard
+
+    app = (dashboard.WEB_ROOT / "app.js").read_text()
+    assert 'hash.startsWith("t=")' in app and "window.history.replaceState" in app
+    assert "sessionStorage.setItem(KEY_ITEM" in app
+    assert '"X-Talkies-Token": key' in app
+    # Recordings are fetched with the key and played from memory, never by a keyed address.
+    assert "URL.createObjectURL(blob)" in app
+    assert "nodes.player.src = audioUrl" not in app

@@ -35,6 +35,10 @@ def no_real_window(monkeypatch):
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: False)
 
 
+# The real one, for the test that checks which copy of the helper a packaged app runs.
+REAL_NOTIFY_APP_PATH = macos_notify.app_path
+
+
 @pytest.fixture(autouse=True)
 def no_real_notifications(monkeypatch, tmp_path):
     """Never build Talkies' notification bundle, nor post a notification, from a test run."""

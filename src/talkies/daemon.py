@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
+import secrets
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -31,15 +34,19 @@ from .companion import (
 )
 from .config import (
     Config,
+    dashboard_token_path,
     data_dir,
     ensure_user_dirs,
     load_config,
+    read_dashboard_token,
     runtime_dir,
     save_hold_key,
     save_replacements,
     save_setting,
     save_snippets,
+    secure_user_dirs,
     state_dir,
+    write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -48,7 +55,7 @@ from .live import LiveTranscript, format_segments, speaker_label, wav_data_offse
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import LEVEL_KIND, mic_level, overlay_running, publish, start_overlay, stop_overlay
-from .platform import IS_MACOS
+from .platform import IS_MACOS, python_command
 from .store import (
     TranscriptStore,
     is_private,
@@ -165,6 +172,28 @@ def socket_path() -> Path:
     return runtime_dir() / "talkies.sock"
 
 
+# macOS <sys/un.h>: getsockopt(SOL_LOCAL, LOCAL_PEERCRED) answers a struct xucred, whose
+# cr_uid follows its 32-bit cr_version.
+_SOL_LOCAL, _LOCAL_PEERCRED, _XUCRED_SIZE = 0, 0x001, 76
+
+
+def peer_uid(connection: socket.socket) -> int | None:
+    """The user id of the process at the other end of a Unix socket, None when unknown."""
+
+    try:
+        if sys.platform.startswith("linux"):
+            raw = connection.getsockopt(
+                socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+            )
+            return struct.unpack("3i", raw)[1]  # pid, uid, gid
+        if sys.platform == "darwin":
+            raw = connection.getsockopt(_SOL_LOCAL, _LOCAL_PEERCRED, _XUCRED_SIZE)
+            return struct.unpack_from("=II", raw)[1]
+    except (OSError, struct.error):
+        return None
+    return None
+
+
 def notify(summary: str, body: str = "", *, urgency: str = "normal") -> None:
     global _NOTIFICATION_ID
     if IS_MACOS:
@@ -196,7 +225,9 @@ def _notify_linux(summary: str, body: str, urgency: str) -> None:
         ]
         if _NOTIFICATION_ID:
             command.append(f"--replace-id={_NOTIFICATION_ID}")
-        command.append(summary)
+        # "--" ends the options: a summary or body starting with "-" (an error's text) is
+        # shown, not read as one of notify-send's options.
+        command += ["--", summary]
         if body:
             command.append(body)
         try:
@@ -2931,6 +2962,15 @@ class Daemon:
 
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
         """Answer one request. A client that hangs up early must not take the daemon down."""
+        # The socket is 0600 in a 0700 folder, so only its owner can connect. Ask the kernel
+        # as well, refusing anyone else (and anyone it can't name): a request can start the
+        # microphone or paste into the frontmost app.
+        uid = peer_uid(connection)
+        if uid != os.getuid():
+            LOG.warning("Refused a request on the socket from user %s", uid)
+            with contextlib.suppress(OSError):
+                connection.sendall(b'{"ok": false, "error": "Not Talkies\' owner"}\n')
+            return {}
         try:
             payload = b""
             while not payload.endswith(b"\n") and len(payload) < 1_048_576:
@@ -2954,8 +2994,12 @@ class Daemon:
         return response
 
     def serve(self) -> None:
+        # Everything the daemon writes from here (history, recordings, notes, voiceprints,
+        # logs) is the owner's alone, and what an older Talkies left readable is repaired.
+        os.umask(0o077)
+        secure_user_dirs()
         path = socket_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         path.unlink(missing_ok=True)
         signal.signal(signal.SIGTERM, self._signal)
         signal.signal(signal.SIGINT, self._signal)
@@ -2990,7 +3034,9 @@ class Daemon:
             self.service.hotkeys = self.hotkeys
             self.hotkeys.start()
         try:
-            self.dashboard = start_dashboard(self.service, background=True)
+            token = self._dashboard_token()
+            write_dashboard_token(token)
+            self.dashboard = start_dashboard(self.service, background=True, token=token)
             self.service.dashboard_url = self.dashboard.url
         except OSError:
             LOG.exception("Could not start the local dashboard")
@@ -3028,7 +3074,7 @@ class Daemon:
                     self.server.close()
                     path.unlink(missing_ok=True)
                     os.environ["TALKIES_RECYCLED"] = "1"
-                    os.execv(sys.executable, [sys.executable, "-m", "talkies", "daemon"])
+                    os.execv(sys.executable, python_command("talkies", "daemon"))
                 try:
                     connection, _ = self.server.accept()
                 except TimeoutError:
@@ -3046,6 +3092,16 @@ class Daemon:
             self._stop_companions()
             self.service.speakers.restore().result(timeout=10)
             path.unlink(missing_ok=True)
+            dashboard_token_path().unlink(missing_ok=True)
+
+    @staticmethod
+    def _dashboard_token() -> str:
+        """A new key each launch. An idle recycle (the same Talkies, re-executed to release
+        the model) keeps the one the open window's page holds."""
+
+        if os.environ.get("TALKIES_RECYCLED") and (kept := read_dashboard_token()):
+            return kept
+        return secrets.token_urlsafe(32)
 
 
 _PERMISSIONS_CACHE: tuple[float, dict[str, bool]] | None = None

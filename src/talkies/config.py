@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -292,12 +293,86 @@ def load_config(path: Path | None = None) -> Config:
     )
 
 
+def user_dirs() -> tuple[Path, ...]:
+    return (config_dir(), state_dir(), data_dir(), runtime_dir())
+
+
 def ensure_user_dirs() -> None:
-    for path in (config_dir(), state_dir(), data_dir(), runtime_dir()):
-        path.mkdir(parents=True, exist_ok=True)
+    # Talkies' folders hold history, recordings, notes and voiceprints: the owner's alone, so
+    # another account on the computer can't read them whatever the home folder's mode is.
+    for path in user_dirs():
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _make_private(path)
     config_path = config_dir() / "config.toml"
     if not config_path.exists():
-        config_path.write_text(DEFAULT_CONFIG, encoding="utf-8")
+        with contextlib.suppress(FileExistsError):
+            fd = os.open(config_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(DEFAULT_CONFIG)
+
+
+def _make_private(path: Path) -> None:
+    """Take group and other access off ``path`` (never following a link), keeping the owner's."""
+
+    try:
+        mode = path.lstat().st_mode
+    except OSError:
+        return
+    if stat.S_ISLNK(mode) or not mode & 0o077:
+        return
+    with contextlib.suppress(OSError):
+        path.chmod(stat.S_IMODE(mode) & 0o700)
+
+
+def secure_user_dirs(extra: tuple[Path, ...] = ()) -> None:
+    """Repair what an older Talkies left readable to others (it ran under umask 022): its
+    folders become 0700 and the files in them 0600, keeping the owner's execute bit. Only
+    Talkies' own folders, without following links out of them; the helper apps it builds in
+    data/bin are left alone (they hold nothing private, and they are signed as they are)."""
+
+    skip = data_dir() / "bin"
+    for root in (*user_dirs(), *extra):
+        if not root.is_dir() or root.is_symlink():
+            continue
+        for folder, folders, files in os.walk(root):
+            here = Path(folder)
+            _make_private(here)
+            folders[:] = [name for name in folders if here / name != skip]
+            for name in files:
+                _make_private(here / name)
+
+
+def dashboard_token_path() -> Path:
+    """The dashboard's key for this launch of the daemon (see dashboard.py): only the owner
+    can read it, and the Talkies windows read it to open the page."""
+
+    return state_dir() / "dashboard-token"
+
+
+def write_dashboard_token(token: str) -> Path:
+    """Write the token, created 0600 from the start (never readable to anyone else, not even
+    for a moment), and put in place whole."""
+
+    path = dashboard_token_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    temporary.unlink(missing_ok=True)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(token + "\n")
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def read_dashboard_token() -> str | None:
+    try:
+        token = dashboard_token_path().read_text(encoding="ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return token if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token) else None
 
 
 def _atomic_write_toml(path: Path, content: str) -> None:

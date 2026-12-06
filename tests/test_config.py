@@ -154,3 +154,65 @@ def test_the_default_config_names_the_background() -> None:
     from talkies.config import DEFAULT_CONFIG
 
     assert tomllib.loads(DEFAULT_CONFIG)["window"] == {"background": "rich"}
+
+
+def test_talkies_folders_and_files_become_the_owners_alone(tmp_path, monkeypatch) -> None:
+    import stat
+
+    from talkies import config
+
+    for name, folder in (
+        ("XDG_CONFIG_HOME", "config"),
+        ("XDG_STATE_HOME", "state"),
+        ("XDG_DATA_HOME", "data"),
+        ("XDG_RUNTIME_DIR", "run"),
+    ):
+        monkeypatch.setenv(name, str(tmp_path / folder))
+    # What an older Talkies left under umask 022.
+    recordings = tmp_path / "data/talkies/recordings"
+    recordings.mkdir(parents=True, mode=0o755)
+    (tmp_path / "data/talkies").chmod(0o755)
+    wav = recordings / "a.wav"
+    wav.write_bytes(b"x")
+    wav.chmod(0o644)
+    tool = tmp_path / "data/talkies/bin/helper"
+    tool.parent.mkdir()
+    tool.write_bytes(b"x")
+    tool.chmod(0o755)
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_text("x")
+    elsewhere.chmod(0o644)
+    (recordings / "link").symlink_to(elsewhere)
+
+    config.ensure_user_dirs()
+    config.secure_user_dirs()
+
+    def mode(path):
+        return stat.S_IMODE(path.lstat().st_mode)
+
+    for folder in config.user_dirs():
+        assert mode(folder) == 0o700, folder
+    assert mode(recordings) == 0o700
+    assert mode(wav) == 0o600
+    assert mode(config.config_dir() / "config.toml") == 0o600
+    assert mode(tool) == 0o755  # the helper apps Talkies builds are left as they are
+    assert mode(elsewhere) == 0o644  # a link out of Talkies' folders is not followed
+
+
+def test_the_dashboard_key_is_written_for_the_owner_alone(tmp_path, monkeypatch) -> None:
+    import os
+    import stat
+
+    from talkies import config
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    previous = os.umask(0o022)
+    try:
+        path = config.write_dashboard_token("a" * 43)
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert config.read_dashboard_token() == "a" * 43
+    path.write_text("short\n")
+    assert config.read_dashboard_token() is None
+    assert [p.name for p in path.parent.iterdir()] == ["dashboard-token"]  # no temporary left

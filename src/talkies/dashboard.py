@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import mimetypes
 import os
+import secrets
 import threading
 import webbrowser
 from dataclasses import dataclass
@@ -52,13 +55,34 @@ MEETING_COMMANDS = {
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
 }
-LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
+# Every /api/ request carries the dashboard's key for this launch of the daemon in this header
+# (the health check's public answer aside). Loopback TCP has no per-user boundary: without it,
+# any process or any other account on the computer could read the history, start the
+# microphone or change what Talkies types. The daemon writes the key to a file only its owner
+# can read (config.write_dashboard_token); the Talkies windows read it and hand it to the page
+# in the address's fragment, which never reaches a server.
+TOKEN_HEADER = "X-Talkies-Token"
+# On every answer: never framed by another site (clickjacking the Record button), never
+# sniffed as another type, never embedded by another origin (an <audio> on another site would
+# learn whether a recording exists and how long it is).
+SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+)
 
 
 @dataclass(frozen=True, slots=True)
 class DashboardHandle:
     server: ThreadingHTTPServer
     thread: threading.Thread | None = None
+
+    @property
+    def token(self) -> str:
+        return self.server.token  # type: ignore[attr-defined]
 
     @property
     def url(self) -> str:
@@ -77,6 +101,27 @@ class DashboardError(Exception):
         self.status = status
         self.message = message
         super().__init__(message)
+
+
+class _TokenRefused(DashboardError):
+    """A request without this launch's key. The page tells a stale key (the daemon restarted
+    since it loaded) by ``auth`` in the answer, and asks its window to load it again."""
+
+    def __init__(self, state: str) -> None:
+        message = (
+            "This request needs the Talkies dashboard key (X-Talkies-Token): open Talkies "
+            "from its window or with `talkies dashboard`"
+            if state == "missing"
+            else "The Talkies dashboard key is wrong or out of date (Talkies restarted)"
+        )
+        super().__init__(HTTPStatus.FORBIDDEN, message)
+        self.state = state
+
+
+def health_proof(token: str, nonce: str) -> str:
+    """HMAC-SHA256 of the window's nonce under the dashboard key, in hex."""
+
+    return hmac.new(token.encode("utf-8"), nonce.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 DEFAULT_PORT = 8765
@@ -102,19 +147,23 @@ def start_dashboard(
     port: int | None = None,
     open_browser: bool = False,
     background: bool = True,
+    token: str | None = None,
 ) -> DashboardHandle:
     """Start the local dashboard for a service or TranscriptStore.
 
     The integration contract is intentionally small: pass either a TalkiesService-like
     object with ``.store`` and optional ``.status()``/``.config``, or pass a
     TranscriptStore-like object directly. The server binds to loopback by default.
+    ``token`` is the key every API request must carry (a new random one when None).
     """
 
     if host not in {"127.0.0.1", "localhost", "::1"}:
         raise ValueError("Talkies dashboard only binds to localhost")
     context = _DashboardContext.from_target(target)
     port = dashboard_port() if port is None else port
-    server = _DashboardServer((host, port), _DashboardRequestHandler, context)
+    server = _DashboardServer(
+        (host, port), _DashboardRequestHandler, context, token or secrets.token_urlsafe(32)
+    )
     thread = None
     if background:
         thread = threading.Thread(
@@ -125,9 +174,10 @@ def start_dashboard(
         thread.start()
     if open_browser:
         url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
-        # On Linux the Talkies window when it can be shown (gnome_window.py), else a browser.
+        # On Linux the Talkies window when it can be shown (gnome_window.py), else a browser,
+        # given the key in the fragment (app.js keeps it and takes it out of the address).
         if not gnome_window.show(url):
-            webbrowser.open(url)
+            webbrowser.open(f"{url}#t={server.token}")
     return DashboardHandle(server=server, thread=thread)
 
 
@@ -492,9 +542,11 @@ class _DashboardServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         handler: type[BaseHTTPRequestHandler],
         context: _DashboardContext,
+        token: str,
     ):
         super().__init__(server_address, handler)
         self.context = context
+        self.token = token
 
 
 class _DashboardRequestHandler(BaseHTTPRequestHandler):
@@ -504,12 +556,16 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         try:
             self._require_local_host()
             parsed = urlparse(self.path)
+            if parsed.path == "/api/health":
+                self._health(parse_qs(parsed.query))
+                return
             if parsed.path.startswith("/api/"):
+                self._require_token()
                 self._handle_api_get(parsed.path, parse_qs(parsed.query))
                 return
             self._serve_static(parsed.path)
         except DashboardError as exc:
-            self._send_json({"ok": False, "error": exc.message}, status=exc.status)
+            self._send_error(exc)
         except Exception as exc:
             self._send_json(
                 {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
@@ -526,7 +582,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             learned = self.server.context.learned(before, text)
             self._send_json({"ok": True, "item": item, "learned": learned})
         except DashboardError as exc:
-            self._send_json({"ok": False, "error": exc.message}, status=exc.status)
+            self._send_error(exc)
         except Exception as exc:
             self._send_json(
                 {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
@@ -660,7 +716,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             raise DashboardError(HTTPStatus.NOT_FOUND, "Not found")
         except DashboardError as exc:
-            self._send_json({"ok": False, "error": exc.message}, status=exc.status)
+            self._send_error(exc)
         except Exception as exc:
             self._send_json(
                 {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
@@ -676,7 +732,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "Binding must be a string")
             self._send_json({"ok": True, "hotkey": self.server.context.update_hotkey(binding)})
         except DashboardError as exc:
-            self._send_json({"ok": False, "error": exc.message}, status=exc.status)
+            self._send_error(exc)
         except Exception as exc:
             self._send_json(
                 {"ok": False, "error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR
@@ -685,17 +741,68 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, _format: str, *_args: object) -> None:
         return
 
+    def end_headers(self) -> None:
+        for name, value in SECURITY_HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
+
     def _require_local_write(self) -> None:
+        """A write comes from the dashboard's own page: the key, the page's own origin (a
+        browser always sends it on a write), and a JSON body, which no plain HTML form can
+        send. The last two refuse even a process that has the key but forgot the header."""
+
         host = self._require_local_host()
+        self._require_token()
         origin = self.headers.get("Origin")
-        if origin and not _origin_matches_host(origin, host):
+        if not origin or not _origin_matches_host(origin, host):
             raise DashboardError(HTTPStatus.FORBIDDEN, "Writes require a same-origin request")
+        content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/json":
+            raise DashboardError(
+                HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Writes must be sent as application/json"
+            )
 
     def _require_local_host(self) -> str:
         host = self.headers.get("Host", "")
-        if not _is_local_host(host):
+        if not _is_local_host(host, self.server.server_address[1]):
             raise DashboardError(HTTPStatus.FORBIDDEN, "Requests require a localhost host")
         return host
+
+    def _token_state(self) -> str:
+        """ "valid", "missing" or "wrong": the request's key against this launch's."""
+
+        given = self.headers.get(TOKEN_HEADER)
+        if not given:
+            return "missing"
+        # Constant time: the answer's timing must not tell how much of a guess was right.
+        if hmac.compare_digest(given.encode("utf-8"), self.server.token.encode("utf-8")):
+            return "valid"
+        return "wrong"
+
+    def _require_token(self) -> None:
+        state = self._token_state()
+        if state != "valid":
+            raise _TokenRefused(state)
+
+    def _health(self, query: dict[str, list[str]]) -> None:
+        """Whether Talkies answers here, for the windows' check before they load the page.
+        Without the key it says nothing private: only that it is up, its build, and, for the
+        nonce a window sends, an HMAC of it under the key. A program that took Talkies' port
+        can't make that proof, so a window that reads the key shows only Talkies' own page.
+        With the key (the page's own poll) it adds the service's state."""
+
+        body: dict[str, object] = {"ok": True, "build": WEB_BUILD}
+        nonce = _first(query, "nonce") or ""
+        if nonce:
+            if len(nonce) > 256:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "The nonce is too long")
+            body["proof"] = health_proof(self.server.token, nonce)
+        state = self._token_state()
+        if state == "wrong":
+            raise _TokenRefused(state)
+        if state == "valid":
+            body["service"] = self.server.context.service_status()
+        self._send_json(body)
 
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
@@ -710,9 +817,6 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/models":
             self._send_json(context.service_call({"command": "models"}))
-            return
-        if path == "/api/health":
-            self._send_json({"ok": True, "build": WEB_BUILD, "service": context.service_status()})
             return
         if path == "/api/history":
             limit = _bounded_int(_first(query, "limit") or "50", default=50, lower=1, upper=200)
@@ -781,6 +885,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         with path.open("rb") as audio:
             while chunk := audio.read(64 * 1024):
                 self.wfile.write(chunk)
+
+    def _send_error(self, exc: DashboardError) -> None:
+        payload: dict[str, object] = {"ok": False, "error": exc.message}
+        if isinstance(exc, _TokenRefused):
+            payload["auth"] = exc.state
+        self._send_json(payload, status=exc.status)
 
     def _send_json(self, payload: dict[str, object], *, status: HTTPStatus = HTTPStatus.OK) -> None:
         data = json.dumps(payload, sort_keys=True).encode("utf-8")
@@ -916,11 +1026,15 @@ def _word_count(text: str) -> int:
     return len([word for word in text.split() if word.strip()])
 
 
-def _is_local_host(value: str) -> bool:
-    host = value.split("]", 1)[0] + "]" if value.startswith("[") else value.split(":", 1)[0]
-    return host in LOCAL_HOSTS
+def _is_local_host(value: str, port: int) -> bool:
+    """The Host header names this server exactly: a loopback name and the port it is bound
+    to (no user part, no trailing text: ``localhost:1@evil.com`` and ``[::1]evil.com`` fail)."""
+
+    allowed = {f"{name}:{port}" for name in LOCAL_HOSTS}
+    if port == 80:
+        allowed.update(LOCAL_HOSTS)
+    return value.lower() in allowed
 
 
 def _origin_matches_host(value: str, host: str) -> bool:
-    parsed = urlparse(value)
-    return parsed.scheme == "http" and parsed.netloc == host and _is_local_host(parsed.netloc)
+    return value.lower() == f"http://{host.lower()}"

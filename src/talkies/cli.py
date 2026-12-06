@@ -16,7 +16,13 @@ from typing import Any
 
 from . import __version__, gnome_window
 from .companion import ASSISTANTS, PRESETS
-from .config import ensure_user_dirs, load_config, runtime_dir, state_dir
+from .config import (
+    ensure_user_dirs,
+    load_config,
+    read_dashboard_token,
+    runtime_dir,
+    state_dir,
+)
 from .daemon import Daemon, socket_path
 from .install import (
     HOTKEY,
@@ -29,7 +35,7 @@ from .install import (
     talkies_command,
     user_setup_needed,
 )
-from .platform import IS_MACOS
+from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES
 
@@ -82,7 +88,7 @@ def _start_daemon() -> None:
         log_path = runtime_dir() / "daemon.log"
         with log_path.open("ab") as log:
             subprocess.Popen(
-                [sys.executable, "-m", "talkies", "daemon"],
+                python_command("talkies", "daemon"),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,
@@ -136,6 +142,13 @@ def _window_log() -> Path | None:
         return None
 
 
+def with_dashboard_key(url: str) -> str:
+    """``url`` with this launch's dashboard key in its fragment (``#t=``), when it can be read."""
+
+    token = read_dashboard_token()
+    return f"{url.split('#', 1)[0]}#t={token}" if token else url
+
+
 def open_dashboard(url: str) -> bool:
     """Open the dashboard on Linux in the Talkies window, else in a window of its own, else in
     the default browser.
@@ -145,10 +158,15 @@ def open_dashboard(url: str) -> bool:
     is always raised: a new tab may land in a browser window hidden behind others.
     """
 
+    # The Talkies window reads the dashboard's key itself; a browser is given it in the
+    # address's fragment, which it never sends to a server (app.js keeps it for the tab and
+    # takes it out of the address). It is on the browser's command line while that starts.
+    keyed = with_dashboard_key(url)
     if IS_MACOS:
-        return webbrowser.open(url)
+        return webbrowser.open(keyed)
     if gnome_window.show(url, log=_window_log()):
         return True
+    url = keyed
     default = _default_browser()
     if any(name in default for name in ("chrom", "brave", "edge")):
         for name in CHROMIUM_BROWSERS:
@@ -929,6 +947,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         return setup(open_window=args.open, hotkey=args.hotkey)
     if args.command == "daemon":
+        # Before the service opens its history or makes a folder: all of it the owner's alone.
+        os.umask(0o077)
         logging.basicConfig(
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",

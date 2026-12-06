@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 from . import macos_window
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
+from .platform import python_command
 
 LOG = logging.getLogger("talkies.app")
 
@@ -259,13 +260,16 @@ def moved_window_base(guessed: bool, status: dict[str, Any]) -> str | None:
     return str(url)
 
 
-def window_url(base: str, *, view: str | None = None, vibrancy: bool | str = False) -> str:
+def window_url(
+    base: str, *, view: str | None = None, vibrancy: bool | str = False, token: str | None = None
+) -> str:
     """The dashboard URL for the Talkies window.
 
     ``shell=mac`` (also signalled by the "TalkiesMac" user agent) turns on the page's native-shell
     layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``;
     ``vibrancy`` says the window draws the sidebar material behind the page, which then leaves
-    its sidebar see-through.
+    its sidebar see-through. ``token``, the dashboard's key, goes in the fragment with the page
+    (``#t=…&page=…``), which app.js reads and takes out of the address.
     """
 
     parsed = urlparse(base)
@@ -275,7 +279,18 @@ def window_url(base: str, *, view: str | None = None, vibrancy: bool | str = Fal
     if vibrancy and not any(part.startswith("vibrancy=") for part in query):
         query.append(f"vibrancy={'1' if vibrancy is True else vibrancy}")
     fragment = view.lstrip("#") if view else parsed.fragment
+    if token:
+        fragment = f"t={token}" + (f"&page={fragment}" if fragment else "")
     return parsed._replace(query="&".join(query), fragment=fragment).geturl()
+
+
+# What a link in the window may open outside it, and only when it is clicked: web pages, mail,
+# and System Settings' panes (the page's "Open Settings" for a missing permission).
+EXTERNAL_SCHEMES = {"http", "https", "mailto", "x-apple.systempreferences"}
+
+
+def opens_outside(url: str | None) -> bool:
+    return bool(url) and urlparse(url).scheme.lower() in EXTERNAL_SCHEMES
 
 
 def double_click_action(preference: str | None) -> str:
@@ -349,7 +364,7 @@ def log_dir() -> Path:
 
 
 def daemon_command(python: str | None = None) -> list[str]:
-    return [python or sys.executable, "-m", "talkies", "daemon"]
+    return python_command("talkies", "daemon", python=python)
 
 
 def daemon_environment(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -1042,7 +1057,7 @@ def _configure_logging() -> None:
         handlers.append(logging.StreamHandler())
     else:
         path = log_dir() / "app.log"
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         _rotate(path)
         handlers.append(logging.FileHandler(path))
     logging.basicConfig(
@@ -1061,9 +1076,13 @@ def run_app(show_window: bool = False, background: bool = False) -> int:
         if not background:
             post_show_window()
         return 0
-    _configure_logging()
-    from .config import ensure_user_dirs
+    # The logs (they name meetings' files and errors) and everything else this app and its
+    # daemon write are the owner's alone; what an older Talkies left readable is repaired.
+    os.umask(0o077)
+    from .config import ensure_user_dirs, secure_user_dirs
 
+    secure_user_dirs(extra=(log_dir(),))
+    _configure_logging()
     ensure_user_dirs()
     supervisor = DaemonSupervisor(
         daemon_command(),
@@ -1129,6 +1148,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSImageSymbolConfiguration = None  # noqa: N806
 
     wk_allow, wk_cancel = 1, 0  # WKNavigationActionPolicyAllow / Cancel
+    wk_link_activated = 0  # WKNavigationTypeLinkActivated: the user clicked a link
     suspension_immediately = 4  # NSNotificationSuspensionBehaviorDeliverImmediately
     sizable, min_y_margin = 18, 8  # NSAutoresizingMaskOptions
     bundle_path = os.environ.get("TALKIES_APP_BUNDLE")
@@ -1643,7 +1663,11 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     self.loaded_url = "placeholder"
                 self.needs_load = True
                 return
-            target = window_url(url, view=self.pending_view, vibrancy=self.vibrancy)
+            from .config import read_dashboard_token
+
+            target = window_url(
+                url, view=self.pending_view, vibrancy=self.vibrancy, token=read_dashboard_token()
+            )
             self.pending_view = None
             self.needs_load = False
             self.loaded_url = target
@@ -1676,7 +1700,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 handler(wk_allow)
                 return
             try:
-                open_url(target)
+                if action.navigationType() == wk_link_activated and opens_outside(target):
+                    open_url(target)
             finally:
                 handler(wk_cancel)
 
@@ -1684,8 +1709,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self, _webview, _config, action, _features
         ):
             url = action.request().URL()
-            if url is not None:
-                open_url(url.absoluteString())
+            target = url.absoluteString() if url is not None else None
+            if action.navigationType() == wk_link_activated and opens_outside(target):
+                open_url(target)
             return None
 
         def webView_didFinishNavigation_(self, webview, _navigation):  # noqa: N802
@@ -1696,7 +1722,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 webview.setValue_forKey_(True, "drawsBackground")
             LOG.info(
                 "Window loaded %s (%s)",
-                url.absoluteString() if url is not None else "page",
+                # Without the fragment: it can carry the dashboard key.
+                str(url.absoluteString()).split("#", 1)[0] if url is not None else "page",
                 webview.title(),
             )
             if url is not None and url.scheme() in {"http", "https"}:

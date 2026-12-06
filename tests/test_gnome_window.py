@@ -59,6 +59,39 @@ def test_same_origin_and_links_out() -> None:
     assert gnome_window.opens_outside("mailto:a@example.org")
     assert not gnome_window.opens_outside("javascript:alert(1)")
     assert not gnome_window.opens_outside("file:///etc/passwd")
+    # Only web pages and mail: never another app's scheme, which a page could abuse.
+    assert not gnome_window.opens_outside("steam://run/1")
+    assert not gnome_window.opens_outside("ssh://host")
+    assert not gnome_window.opens_outside("x-scheme-handler:foo")
+
+
+def test_the_page_is_given_the_dashboard_key_in_its_fragment(tmp_path) -> None:
+    token = "abc-_" * 9
+    assert gnome_window.page_url(URL, "history", token) == (
+        f"http://127.0.0.1:8765/?shell=native&skin=gnome#t={token}&page=history"
+    )
+    key = tmp_path / "talkies" / "dashboard-token"
+    key.parent.mkdir()
+    key.write_text(token + "\n")
+    env = {"XDG_STATE_HOME": str(tmp_path)}
+    assert gnome_window.token_path(env) == key
+    assert gnome_window.read_token(env) == token
+    key.write_text("not a key")
+    assert gnome_window.read_token(env) is None
+    # Read at each load: a daemon started since has a new key.
+    keys = iter(["k" * 40, "n" * 40])
+    loads: list[str] = []
+    bridge = Bridge(load_url=loads.append, run=lambda s: None, key=lambda: next(keys))
+    bridge.open(URL, "home")
+    assert loads[-1].endswith("#t=" + "k" * 40 + "&page=home")
+    # The page says its key was refused (Talkies restarted): the window loads it again.
+    bridge.receive({"reload": True})
+    assert loads[-1].endswith("#t=" + "n" * 40 + "&page=home")
+
+
+def test_only_a_clicked_link_opens_outside_the_window() -> None:
+    source = Path(gnome_window.__file__).read_text()
+    assert "if clicked and opens_outside(uri):" in source
 
 
 # -- command line
@@ -324,7 +357,8 @@ def test_bundled_fonts_are_where_the_window_looks() -> None:
 def make_bridge() -> tuple[Bridge, list[str], list[str]]:
     loads: list[str] = []
     scripts: list[str] = []
-    return Bridge(load_url=loads.append, run=scripts.append), loads, scripts
+    bridge = Bridge(load_url=loads.append, run=scripts.append, key=lambda: None)
+    return bridge, loads, scripts
 
 
 def test_first_open_loads_the_page_asked_for() -> None:
@@ -405,7 +439,10 @@ def test_the_page_loads_only_once_the_address_answers_as_talkies() -> None:
     asked: list[tuple[str, object]] = []
     loads: list[str] = []
     bridge = Bridge(
-        load_url=loads.append, run=lambda s: None, check=lambda b, then: asked.append((b, then))
+        load_url=loads.append,
+        run=lambda s: None,
+        check=lambda b, then: asked.append((b, then)),
+        key=lambda: None,
     )
     bridge.open(URL, "history")
     assert loads == [] and asked[0][0] == URL
@@ -428,11 +465,17 @@ def test_is_dashboard_knows_talkies_from_another_local_server() -> None:
     import http.server
     import threading
 
-    talkies = dashboard.start_dashboard(object(), port=0)
+    token = "k" * 43
+    talkies = dashboard.start_dashboard(object(), port=0, token=token)
 
     class Other(http.server.BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            body = b'{"ok": true}' if self.path == "/api/health" else b"<html>other</html>"
+            # An impostor that answers as Talkies' old health check did.
+            body = (
+                b'{"ok": true, "build": "x", "service": {}, "proof": "00"}'
+                if self.path.startswith("/api/health")
+                else b"<html>other</html>"
+            )
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -444,14 +487,15 @@ def test_is_dashboard_knows_talkies_from_another_local_server() -> None:
     other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
     threading.Thread(target=other.serve_forever, daemon=True).start()
     try:
-        assert gnome_window.is_dashboard(talkies.url)
-        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{other.server_address[1]}/")
+        assert gnome_window.is_dashboard(talkies.url, token)
+        assert not gnome_window.is_dashboard(talkies.url, "w" * 43)  # another launch's key
+        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{other.server_address[1]}/", token)
     finally:
         talkies.shutdown()
         other.shutdown()
         other.server_close()
     port = other.server_address[1]
-    assert not gnome_window.is_dashboard(f"http://127.0.0.1:{port}/", timeout=1)  # nothing
+    assert not gnome_window.is_dashboard(f"http://127.0.0.1:{port}/", token, timeout=1)
 
     # Something on the port that doesn't speak HTTP.
     import socket
@@ -466,7 +510,7 @@ def test_is_dashboard_knows_talkies_from_another_local_server() -> None:
 
     threading.Thread(target=babble, daemon=True).start()
     try:
-        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{raw.getsockname()[1]}/")
+        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{raw.getsockname()[1]}/", token)
     finally:
         raw.close()
 

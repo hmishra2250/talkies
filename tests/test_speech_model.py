@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeRecorder, FakeTranscriber, service
 
-from talkies import daemon, parakeet, speech_model
+from talkies import daemon, parakeet, speech_model, transcriber
 from talkies.config import Config, TranscriptionConfig
 from talkies.speech_model import on_disk as real_on_disk
 
@@ -523,3 +523,51 @@ def test_v3_downloaded_in_a_terminal_replaces_v2_between_dictations(
     assert old.closed and warmed == ["warm"]  # v3 loads now, as v2 was loaded
     instance.switch_to_downloaded_model(now=20.0 + daemon.MODEL_CHECK_SECONDS)
     assert warmed == ["warm"]  # once
+
+
+def test_downloads_are_pinned_to_a_commit(monkeypatch, tmp_path: Path) -> None:
+    import huggingface_hub
+
+    asked: list[dict[str, object]] = []
+
+    def snapshot(repo, **kwargs):
+        asked.append({"repo": repo, **kwargs})
+        if kwargs.get("local_files_only") and kwargs.get("revision"):
+            raise OSError("only an older copy, from before the pin")
+        return str(tmp_path)
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot)
+    pin = parakeet.REVISIONS[f"mlx-community/{PARAKEET}"]
+    parakeet.model_path(PARAKEET, offline=False)
+    assert asked[-1]["revision"] == pin and asked[-1]["local_files_only"] is False
+    # Offline, the pinned copy first, then one downloaded before the pin.
+    asked.clear()
+    assert parakeet.model_path(PARAKEET, offline=True) == tmp_path
+    assert [a["revision"] for a in asked] == [pin, None]
+    assert speech_model.revision("Systran/faster-whisper-small.en") == (
+        "d1d751a5f8271d482d14ca55d9e2deeebbae577f"
+    )
+    for sha in [*parakeet.REVISIONS.values(), *transcriber.WHISPER_REVISIONS.values()]:
+        assert len(sha) == 40 and int(sha, 16) >= 0
+
+
+def test_whisper_is_found_at_its_pinned_commit(monkeypatch) -> None:
+    import faster_whisper.utils
+
+    asked: list[tuple[str, object, object]] = []
+
+    def download_model(name, local_files_only=False, revision=None):
+        asked.append((name, local_files_only, revision))
+        if revision is None:
+            return "/cache/main"
+        raise OSError("not at that commit")
+
+    monkeypatch.setattr(faster_whisper.utils, "download_model", download_model)
+    pin = transcriber.WHISPER_REVISIONS["Systran/faster-whisper-small.en"]
+    assert transcriber.whisper_path("small.en", offline=True) == "/cache/main"
+    assert asked == [("small.en", True, pin), ("small.en", True, None)]
+    asked.clear()
+    with pytest.raises(OSError):  # online, never the unpinned main branch instead
+        transcriber.whisper_path("small.en", offline=False)
+    assert asked == [("small.en", False, pin)]

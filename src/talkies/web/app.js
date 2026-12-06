@@ -56,6 +56,35 @@ function svg(name, style = "", cls = "") {
 
 /* ---------- platform ---------- */
 
+/* The dashboard's key for this launch of Talkies: every /api/ request carries it (X-Talkies-Token),
+   and the service refuses any request without it. The window (or `talkies dashboard`) passes it
+   in the address's fragment, #t=<key> or #t=<key>&page=<page>, which is never sent to a server;
+   the page keeps it for this tab only and takes it out of the address at once, so it is not left
+   in the history or shown to anyone looking at the address. */
+const KEY_ITEM = "talkies.key";
+(function takeKey() {
+  const hash = window.location.hash.slice(1);
+  if (!hash.startsWith("t=")) return;
+  const given = new URLSearchParams(hash);
+  try {
+    if (given.get("t")) window.sessionStorage.setItem(KEY_ITEM, given.get("t"));
+  } catch {
+    /* no storage: the requests are refused, and the page says why */
+  }
+  const page = given.get("page") || "";
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${page ? `#${page}` : ""}`);
+})();
+
+function keyHeaders(headers = {}) {
+  let key = "";
+  try {
+    key = window.sessionStorage.getItem(KEY_ITEM) || "";
+  } catch {
+    key = "";
+  }
+  return key ? { ...headers, "X-Talkies-Token": key } : headers;
+}
+
 const params = new URLSearchParams(window.location.search);
 // shell=native: the SwiftUI window (native/window.swift) draws the sidebar and toolbar itself;
 // the page shows only its content and posts its state to the window (nativeSync).
@@ -2471,22 +2500,53 @@ function audioUrl(item) {
   return `/api/transcripts/${item.id}/audio`;
 }
 
-function togglePlay(item) {
+/* A recording is fetched with the dashboard's key like any other request and played from memory:
+   an <audio> element can't send a header, and a key in its address would be one more place for
+   it to leak (the service sends the whole file in either case). One recording at a time. */
+async function fetchAudio(item) {
+  const response = await fetch(audioUrl(item), { headers: keyHeaders() });
+  if (!response.ok) await readResponse(response); // throws the service's reason
+  return response.blob();
+}
+
+async function loadPlayer(item) {
+  if (S.playerFor === item.id) return;
+  const blob = await fetchAudio(item);
+  if (S.playerFor === item.id) return; // a second click loaded it meanwhile
+  if (S.playerUrl) URL.revokeObjectURL(S.playerUrl);
+  S.playerUrl = URL.createObjectURL(blob);
+  S.playerFor = item.id;
+  nodes.player.src = S.playerUrl;
+}
+
+async function togglePlay(item) {
   if (S.playing === item.id) {
     nodes.player.pause();
     S.playing = null;
-  } else {
-    if (!nodes.player.src.endsWith(audioUrl(item))) nodes.player.src = audioUrl(item);
-    nodes.player.play().catch((error) => showToast(`Can’t play this recording: ${error.message}`, "error"));
-    S.playing = item.id;
+    paintPlayer();
+    return;
   }
+  S.playing = item.id;
   paintPlayer();
+  try {
+    await loadPlayer(item);
+    if (S.playing === item.id) await nodes.player.play();
+  } catch (error) {
+    showToast(`Can’t play this recording: ${error.message}`, "error");
+    if (S.playing === item.id) S.playing = null;
+    paintPlayer();
+  }
 }
 
-function seek(item, event, bar) {
+async function seek(item, event, bar) {
   const rect = bar.getBoundingClientRect();
   const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-  if (!nodes.player.src.endsWith(audioUrl(item))) nodes.player.src = audioUrl(item);
+  try {
+    await loadPlayer(item);
+  } catch (error) {
+    showToast(`Can’t play this recording: ${error.message}`, "error");
+    return;
+  }
   const apply = () => {
     if (Number.isFinite(nodes.player.duration)) nodes.player.currentTime = fraction * nodes.player.duration;
     paintProgress();
@@ -2523,7 +2583,7 @@ async function loadPeaks(item) {
   S.peaks.set(item.id, null);
   try {
     const Context = window.AudioContext || window.webkitAudioContext;
-    const buffer = await (await fetch(audioUrl(item))).arrayBuffer();
+    const buffer = await (await fetchAudio(item)).arrayBuffer();
     const context = new Context();
     const audio = await context.decodeAudioData(buffer);
     context.close?.();
@@ -2690,14 +2750,14 @@ function showToast(text, tone = "ok") {
 }
 
 async function getJson(path) {
-  return readResponse(await fetch(path, { headers: { Accept: "application/json" } }));
+  return readResponse(await fetch(path, { headers: keyHeaders({ Accept: "application/json" }) }));
 }
 
 async function sendJson(path, method, body) {
   return readResponse(
     await fetch(path, {
       method,
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers: keyHeaders({ Accept: "application/json", "Content-Type": "application/json" }),
       body: JSON.stringify(body),
     }),
   );
@@ -2710,8 +2770,26 @@ async function readResponse(response) {
   } catch {
     throw new Error(`Talkies returned an unexpected response (HTTP ${response.status})`);
   }
+  if (response.status === 403 && payload.auth) keyRefused();
   if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
   return payload;
+}
+
+/* The service refused this tab's key: Talkies restarted since the page loaded, with a new one.
+   The window that hosts the page reads the new key and loads the page again, unless the page
+   holds typing that isn't saved (the user can copy it first; the next refusal asks again).
+   Asked at most every 15 seconds; a browser tab can only be opened again with `talkies dashboard`. */
+function keyRefused() {
+  if (hasUnsavedWork()) return;
+  let last = 0;
+  try {
+    last = Number(window.sessionStorage.getItem("talkies.reload") || 0);
+    if (Date.now() - last < 15000) return;
+    window.sessionStorage.setItem("talkies.reload", String(Date.now()));
+  } catch {
+    return;
+  }
+  nativePost({ reload: true });
 }
 
 /* ---------- formatting ---------- */

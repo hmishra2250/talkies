@@ -18,7 +18,13 @@ from typing import Any
 
 from . import parakeet
 from .config import TranscriptionConfig
-from .transcriber import candidates, whisper_installed, whisper_stand_in
+from .transcriber import (
+    WHISPER_REVISIONS,
+    candidates,
+    whisper_installed,
+    whisper_path,
+    whisper_stand_in,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -106,6 +112,12 @@ def source(name: str) -> tuple[str, list[str] | None]:
     return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
 
 
+def revision(repo: str) -> str | None:
+    """The commit a download of ``repo`` is pinned to, if it is."""
+
+    return parakeet.REVISIONS.get(repo) or WHISPER_REVISIONS.get(repo)
+
+
 def approximate_size(name: str) -> int | None:
     """The download's size in bytes, before asking the hub; None when it isn't known."""
 
@@ -141,7 +153,7 @@ def plan(name: str) -> tuple[int | None, str | None]:
     try:
         from huggingface_hub import snapshot_download
 
-        found = snapshot_download(repo, allow_patterns=files, dry_run=True)
+        found = snapshot_download(repo, revision=revision(repo), allow_patterns=files, dry_run=True)
         pending = [item for item in found if item.will_download]
     except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
         LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
@@ -177,9 +189,7 @@ def local_path(name: str) -> Path | None:
     try:
         if parakeet.is_parakeet(name):
             return parakeet.model_path(name, offline=True)
-        from faster_whisper.utils import download_model
-
-        return Path(download_model(name, local_files_only=True))
+        return Path(whisper_path(name, offline=True))
     except Exception:  # noqa: BLE001 - not in the cache
         return None
 
@@ -226,7 +236,7 @@ def fetch(
                 from tqdm.auto import tqdm
 
                 stack.enter_context(mock.patch.object(whisper_utils, "disabled_tqdm", tqdm))
-            return Path(whisper_utils.download_model(name))
+            return Path(whisper_utils.download_model(name, revision=revision(repo)))
     finally:
         stop.set()
         if watcher is not None:

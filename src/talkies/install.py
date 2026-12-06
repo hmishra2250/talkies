@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import package
 from .config import ensure_user_dirs, state_dir
-from .platform import IS_MACOS
+from .platform import IS_MACOS, python_command
 
 LAUNCH_AGENT_LABEL = "dev.talkies.daemon"
 KEYBINDING_PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies/"
@@ -44,7 +44,7 @@ def talkies_command() -> list[str]:
     if packaged and packaged.get("command"):
         return [packaged["command"]]
     command_path = Path(sys.executable).parent / "talkies"
-    return [str(command_path)] if command_path.exists() else [sys.executable, "-m", "talkies"]
+    return [str(command_path)] if command_path.exists() else python_command("talkies")
 
 
 def service_text(command: list[str] | None = None) -> str:
@@ -53,7 +53,7 @@ def service_text(command: list[str] | None = None) -> str:
     scripts/package-linux.sh writes the packaged copy with ``/usr/bin/talkies``.
     """
 
-    command = command or [sys.executable, "-m", "talkies"]
+    command = command or python_command("talkies")
     executable = " ".join(shlex.quote(part) for part in [*command, "daemon"])
     # Start with the desktop session rather than default.target: by the time
     # graphical-session.target is reached, GNOME has imported DISPLAY and
@@ -117,7 +117,7 @@ def _launch_agent(log_path: Path) -> dict[str, object]:
     path_entries += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin"]
     return {
         "Label": LAUNCH_AGENT_LABEL,
-        "ProgramArguments": [sys.executable, "-m", "talkies", "daemon"],
+        "ProgramArguments": python_command("talkies", "daemon"),
         "RunAtLoad": True,
         # Restart after a crash, but not after a clean `launchctl bootout` or shutdown request.
         "KeepAlive": {"SuccessfulExit": False},
