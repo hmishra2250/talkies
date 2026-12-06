@@ -1240,3 +1240,26 @@ def test_spoken_lists_are_pasted_as_lists_but_not_in_meetings(tmp_path: Path, mo
     instance.handle({"command": "set_option", "key": "spoken_lists", "value": False})
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said
+
+
+def test_dictation_style_follows_the_app(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = "Sounds good. See you at 3."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    app = {"name": "Slack"}
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _window: app["name"])
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "Sounds good. See you at 3"
+    app["name"] = "Terminal"
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == said
+    assert instance.handle({"command": "set_style", "category": "code", "style": "lowercase"})["ok"]
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "sounds good. see you at 3"
+    assert load_config(config_dir() / "config.toml").styles["code"] == "lowercase"
+    assert not instance.handle({"command": "set_style", "category": "code", "style": "shouty"})[
+        "ok"
+    ]
+    # Notes aren't typed into an app, so they keep what was said.
+    instance.handle({"command": "start", "mode": "note"})
+    assert instance.handle({"command": "stop"})["text"] == said

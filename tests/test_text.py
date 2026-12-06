@@ -272,3 +272,34 @@ def test_lists_need_the_switch_and_keep_the_dictionary() -> None:
     assert normalize_text(said, lists=True, replacements={"cube control": "kubectl"}) == (
         "1. Call kubectl\n2. Deploy"
     )
+
+
+def test_styles_per_app() -> None:
+    from talkies.text import DEFAULT_STYLES, apply_style, style_for
+
+    assert style_for("Slack", DEFAULT_STYLES) == "casual"
+    assert style_for("slack", DEFAULT_STYLES) == "casual"  # an X11 window class
+    assert style_for("Terminal", DEFAULT_STYLES) == "as-said"  # code is left alone
+    assert style_for("Safari", DEFAULT_STYLES) == "as-said"
+    assert style_for(None, DEFAULT_STYLES) == "as-said"
+    assert style_for("Slack", {**DEFAULT_STYLES, "Slack": "lowercase"}) == "lowercase"
+    assert style_for("Mail", {**DEFAULT_STYLES, "email": "formal"}) == "formal"
+
+    said = "Sounds good. See you at 3."
+    assert apply_style(said, "as-said") == said
+    assert apply_style(said, "casual") == "Sounds good. See you at 3"
+    assert apply_style(said, "lowercase") == "sounds good. see you at 3"
+    assert apply_style("sure thing", "formal") == "Sure thing."
+    for kept in ("Can you send it?", "Wait...", "Shopping:\n1. Milk\n2. Eggs"):
+        assert apply_style(kept, "casual") == kept
+        assert apply_style(kept, "formal") == kept
+    assert apply_style("I think NASA and iOS are fine. PostgreSQL too.", "lowercase") == (
+        "I think NASA and iOS are fine. PostgreSQL too"
+    )
+
+
+def test_snippets_keep_their_case_in_lowercase_style() -> None:
+    assert (
+        normalize_text("Thanks. Sign off.", snippets={"sign off": "Best,\nSam"}, style="lowercase")
+        == "thanks. Best,\nSam"
+    )

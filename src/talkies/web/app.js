@@ -1139,6 +1139,18 @@ function settingsPage() {
     return `<div class="r sw-row"><span class="tx">${esc(label)}<span class="sub">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
   });
   if (toggles.length) groups.push(["While you dictate", toggles]);
+  const styles = settings.styles || {};
+  if (Object.keys(styles).length) {
+    groups.push([
+      "Style by app",
+      STYLE_KINDS.map(([kind, label, detail]) => {
+        const options = STYLE_CHOICES.map(
+          ([value, name]) => `<option value="${value}"${styles[kind] === value ? " selected" : ""}>${name}</option>`,
+        ).join("");
+        return `<div class="r sw-row"><span class="tx">${esc(label)}<span class="sub">${esc(detail)}</span></span><select class="field sel" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${options}</select></div>`;
+      }),
+    ]);
+  }
   if (service.permissions) {
     groups.push([
       "Permissions",
@@ -1159,6 +1171,28 @@ function settingsPage() {
   return `<div class="t1">${esc(pageLabel("settings"))}</div>
     ${groups.map(([title, rows]) => `<div class="grp-l">${title}</div><div class="rows set">${rows.join("")}</div>`).join("")}
     <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
+}
+
+const STYLE_KINDS = [
+  ["messages", "Messages", "Slack, WhatsApp, Messages, Discord, Teams"],
+  ["email", "Email", "Mail, Outlook, Spark, Superhuman, Thunderbird"],
+  ["code", "Code", "Terminals and editors"],
+  ["other", "Everything else", "Browsers, documents and other apps"],
+];
+const STYLE_CHOICES = [
+  ["as-said", "As said"],
+  ["formal", "Formal"],
+  ["casual", "Casual: no final full stop"],
+  ["lowercase", "lowercase, no final full stop"],
+];
+
+async function setStyle(select) {
+  try {
+    const response = await sendJson("/api/styles", "POST", { category: select.dataset.kind, style: select.value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 const SWITCHES = [
@@ -1327,6 +1361,10 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (event.target.dataset.input === "style") {
+    setStyle(event.target);
+    return;
+  }
   if (event.target.dataset.input === "wu-template") {
     S.template = event.target.value;
     nodes.page.querySelectorAll('[data-input="wu-template"]').forEach((select) => {

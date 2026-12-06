@@ -47,7 +47,7 @@ from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, is_private, write_note
-from .text import normalize_text, take_submit_command
+from .text import CATEGORIES, STYLES, normalize_text, style_for, take_submit_command
 from .transcriber import make_transcriber
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
 
@@ -651,6 +651,9 @@ class TalkiesService:
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
             snippets=self.config.snippets if active.mode != "meeting" else None,
             lists=self.config.behavior.spoken_lists and active.mode != "meeting",
+            style=style_for(active.app_name, self.config.styles)
+            if active.mode == "dictation"
+            else None,
         )
         submit = False
         if active.mode == "dictation" and self.config.behavior.press_enter_command:
@@ -849,6 +852,9 @@ class TalkiesService:
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
             snippets=self.config.snippets if item["mode"] != "meeting" else None,
             lists=self.config.behavior.spoken_lists and item["mode"] != "meeting",
+            style=style_for(item.get("app_name"), self.config.styles)
+            if item["mode"] == "dictation"
+            else None,
         )
         if item["mode"] == "dictation" and self.config.behavior.press_enter_command:
             text, _submit = take_submit_command(text)  # a retry never presses keys
@@ -1223,6 +1229,17 @@ class TalkiesService:
         self.config.replacements = values
         return {"ok": True, "replacements": values}
 
+    def set_style(self, category: str, style: str) -> dict[str, Any]:
+        """How dictations read in one kind of app, now and in config.toml."""
+
+        if category not in CATEGORIES:
+            raise ValueError(f"Not a kind of app: {category}")
+        if style not in STYLES:
+            raise ValueError(f"Not a style: {style}")
+        save_setting("styles", category, style)
+        self.config.styles = {**self.config.styles, category: style}
+        return {"ok": True, "styles": self.config.styles}
+
     def set_option(self, key: str, value: object) -> dict[str, Any]:
         """Turn one of the behaviour switches on or off, now and in config.toml."""
 
@@ -1430,6 +1447,10 @@ class TalkiesService:
                 )
             if command == "remove_replacement":
                 return self.update_replacement(str(request.get("phrase", "")), None)
+            if command == "set_style":
+                return self.set_style(
+                    str(request.get("category", "")), str(request.get("style", ""))
+                )
             if command == "set_option":
                 return self.set_option(str(request.get("key", "")), request.get("value"))
             if command == "set_snippet":

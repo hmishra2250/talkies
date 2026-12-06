@@ -34,6 +34,7 @@ class FakeService:
         self.config = FakeConfig()
         self.config.replacements = dict(self.config.replacements)
         self.config.snippets = {}
+        self.config.styles = {"messages": "casual", "email": "as-said"}
         self.config.behavior = FakeBehaviorConfig()  # switches change it
         self.requests: list[dict[str, object]] = []
 
@@ -46,6 +47,8 @@ class FakeService:
             self.config.replacements[str(request["phrase"])] = str(request["replacement"])
         if request["command"] == "remove_replacement":
             self.config.replacements.pop(str(request["phrase"]), None)
+        if request["command"] == "set_style":
+            self.config.styles[str(request["category"])] = str(request["style"])
         if request["command"] == "set_option":
             setattr(self.config.behavior, str(request["key"]), request["value"])
         if request["command"] == "set_snippet":
@@ -233,6 +236,10 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
         assert {"phrase": "linux", "replacement": "Linux", "used": 0} not in (
             removed["settings"]["replacements"]
         )
+        styled = _send_json(
+            f"{handle.url}api/styles", "POST", {"category": "email", "style": "formal"}
+        )
+        assert styled["settings"]["styles"] == {"messages": "casual", "email": "formal"}
         switched = _send_json(f"{handle.url}api/options", "POST", {"key": "paste", "value": False})
         assert switched["settings"]["switches"]["paste"] is False
         assert service.requests[-1] == {"command": "set_option", "key": "paste", "value": False}

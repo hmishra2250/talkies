@@ -510,6 +510,122 @@ def format_lists(text: str) -> str:
     return result + ("\n\n" + format_lists(rest) if rest else "")
 
 
+# ---- styles per app (Wispr Flow's Styles, Aqua's casual messaging) ------------------------------
+
+STYLES = ("as-said", "formal", "casual", "lowercase")
+CATEGORIES = ("messages", "email", "code", "other")
+DEFAULT_STYLES = {"messages": "casual", "email": "as-said", "code": "as-said", "other": "as-said"}
+# App names as macOS reports them and as X11 window classes (compared without case).
+APP_CATEGORIES = {
+    "messages": {
+        "slack",
+        "messages",
+        "whatsapp",
+        "discord",
+        "telegram",
+        "telegramdesktop",
+        "signal",
+        "microsoft teams",
+        "teams",
+        "messenger",
+        "element",
+        "wechat",
+        "line",
+        "zulip",
+        "mattermost",
+        "skype",
+        "beeper",
+        "texts",
+        "facebook messenger",
+        "whatsapp-for-linux",
+    },
+    "email": {
+        "mail",
+        "microsoft outlook",
+        "outlook",
+        "spark",
+        "spark desktop",
+        "superhuman",
+        "mimestream",
+        "airmail",
+        "thunderbird",
+        "evolution",
+        "geary",
+        "canary mail",
+        "proton mail",
+        "hey",
+        "missive",
+    },
+    "code": {
+        "terminal",
+        "iterm2",
+        "iterm",
+        "warp",
+        "ghostty",
+        "kitty",
+        "alacritty",
+        "wezterm",
+        "code",
+        "visual studio code",
+        "cursor",
+        "zed",
+        "xcode",
+        "sublime text",
+        "pycharm",
+        "intellij idea",
+        "webstorm",
+        "gnome-terminal-server",
+        "konsole",
+        "tilix",
+        "xterm",
+        "codex",
+        "claude",
+        "windsurf",
+        "org.gnome.console",
+        "terminator",
+    },
+}
+_KEEP_CASE = re.compile(r"I(?:'(?:m|ll|ve|d))?|[A-Z][A-Za-z]*[A-Z0-9][A-Za-z0-9]*")
+
+
+def style_for(app: str | None, styles: dict[str, str]) -> str:
+    """The style for dictating into ``app``: its own entry, else its category's."""
+
+    name = (app or "").strip().casefold()
+    for key, style in styles.items():
+        if key.casefold() == name and key not in CATEGORIES:
+            return style
+    category = next((kind for kind, apps in APP_CATEGORIES.items() if name in apps), "other")
+    return styles.get(category, DEFAULT_STYLES[category])
+
+
+def apply_style(text: str, style: str) -> str:
+    """Formal: capitalised, ending in a full stop. Casual: no full stop at the end, as people
+    write in chat. Lowercase: also starts its sentences in lower case ("I", "iOS", "NASA" and
+    other words with capitals inside stay). As said: unchanged."""
+
+    if not text or style not in ("formal", "casual", "lowercase"):
+        return text
+    if style == "formal":
+        text = text[:1].upper() + text[1:]
+        last = text.rstrip().split("\n")[-1]
+        list_item = re.match(r"(?:\d+\.|-) ", last)
+        if not list_item and not re.search(r"[.!?:…]$", text.rstrip()):
+            text = text.rstrip() + "."
+        return text
+    if re.search(r"(?<!\.)\.$", text):
+        text = text[:-1]
+    if style == "lowercase":
+
+        def lower(match: re.Match[str]) -> str:
+            word = match.group(2)
+            kept = _KEEP_CASE.fullmatch(word) or word.isupper() and len(word) > 1
+            return match.group(1) + (word if kept else word[:1].lower() + word[1:])
+
+        text = re.sub(r"(^|[.!?]\s+|\n)([A-Za-z][A-Za-z']*)", lower, text)
+    return text
+
+
 _TRIGGER_GAP = r"[\s,.;:!?\-\u2013\u2014]+"
 
 
@@ -555,6 +671,7 @@ def normalize_text(
     backtrack: bool = False,
     snippets: dict[str, str] | None = None,
     lists: bool = False,
+    style: str | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
@@ -577,5 +694,7 @@ def normalize_text(
     value = re.sub(r" *\n *", "\n", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
     value = value.strip()
+    if style:
+        value = apply_style(value, style)
     # Last, so an expansion keeps its own spacing, line breaks and punctuation.
     return apply_snippets(value, snippets) if snippets else value

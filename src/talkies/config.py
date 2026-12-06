@@ -21,6 +21,10 @@ def _xdg_path(variable: str, fallback: str) -> Path:
     return Path(configured or Path.home() / fallback).expanduser()
 
 
+# Kept in step with text.DEFAULT_STYLES (config does not import the text module).
+_DEFAULT_STYLES = {"messages": "casual", "email": "as-said", "code": "as-said", "other": "as-said"}
+
+
 def config_dir() -> Path:
     return _xdg_path("XDG_CONFIG_HOME", ".config") / "talkies"
 
@@ -111,6 +115,9 @@ class Config:
     replacements: dict[str, str] = field(default_factory=dict)
     # Spoken trigger -> saved text, pasted in its place ("my calendar link" -> a URL).
     snippets: dict[str, str] = field(default_factory=dict)
+    # How dictations read per kind of app (messages, email, code, other) or per app by name:
+    # "as-said", "formal", "casual" (no final full stop) or "lowercase".
+    styles: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_STYLES))
 
 
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
@@ -169,6 +176,14 @@ hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 
 # Exact, case-insensitive phrase substitutions applied after transcription.
+[styles]
+# How dictations read in each kind of app: "as-said", "formal", "casual" (no final full stop)
+# or "lowercase". Give one app its own by name, for example: "Slack" = "lowercase"
+messages = "casual"
+email = "as-said"
+code = "as-said"
+other = "as-said"
+
 [replacements]
 "talkies" = "Talkies"
 """
@@ -204,6 +219,7 @@ def load_config(path: Path | None = None) -> Config:
     behavior = _section(raw, "behavior")
     replacements = _section(raw, "replacements")
     snippets = _section(raw, "snippets")
+    styles = {**_DEFAULT_STYLES, **{str(k): str(v) for k, v in _section(raw, "styles").items()}}
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -218,6 +234,7 @@ def load_config(path: Path | None = None) -> Config:
         ),
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
+        styles=styles,
     )
 
 

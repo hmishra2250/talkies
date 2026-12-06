@@ -218,6 +218,7 @@ class _DashboardContext:
             "paste": getattr(behavior, "paste", None),
             "keep_dictation_audio": getattr(behavior, "keep_dictation_audio", None),
             "hold_key": getattr(behavior, "hold_key", None),
+            "styles": dict(getattr(config, "styles", {}) or {}),
             "switches": {
                 key: getattr(behavior, key)
                 for key in (
@@ -341,6 +342,16 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def set_style(self, category: str, style: str) -> dict[str, object]:
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        response = self.target.handle(
+            {"command": "set_style", "category": category, "style": style}
+        )
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
     def set_option(self, key: str, value: object) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
@@ -438,6 +449,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 if replacement is not None:
                     replacement = str(replacement)
                 settings = self.server.context.update_replacement(phrase, replacement)
+                self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/styles":
+                payload = self._read_json()
+                settings = self.server.context.set_style(
+                    str(payload.get("category", "")), str(payload.get("style", ""))
+                )
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path == "/api/options":
