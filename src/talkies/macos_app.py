@@ -141,7 +141,6 @@ WINDOW_METRICS = {
     "default_size": (960, 680),
     "min_size": (760, 520),
     "drag_strip_height": 28,  # transparent title bar strip that moves the window
-    "sidebar_width": 224,  # the page's sidebar column on the Mac (app.css)
 }
 # The page's --canvas colour, shown before the page paints (no white flash in dark mode).
 WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
@@ -233,17 +232,6 @@ def menu_state(
     if missing_permissions(status, microphone):
         return _state("permission", key=key, available=True, needs_permission=True)
     return _state("ready", key=key, available=True)
-
-
-def _glass_effect_class() -> Any:
-    """NSGlassEffectView on macOS 26 and later, else None."""
-
-    try:
-        import objc
-
-        return objc.lookUpClass("NSGlassEffectView")
-    except Exception:
-        return None
 
 
 def window_url(base: str, *, view: str | None = None, vibrancy: bool | str = False) -> str:
@@ -1315,18 +1303,6 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             window.setTitle_("Talkies")
             window.setTitleVisibility_(NSWindowTitleHidden)
             window.setTitlebarAppearsTransparent_(True)
-            # An empty unified toolbar makes the title bar as tall as the page's toolbar (52 pt),
-            # so macOS centres the traffic lights in it, inside the floating sidebar and level
-            # with the page title, as Finder and Notes draw them.
-            try:
-                from AppKit import NSToolbar
-
-                toolbar = NSToolbar.alloc().initWithIdentifier_("TalkiesWindow")
-                toolbar.setShowsBaselineSeparator_(False)
-                window.setToolbar_(toolbar)
-                window.setToolbarStyle_(3)  # NSWindowToolbarStyleUnified
-            except Exception:
-                LOG.exception("No window toolbar: the traffic lights stay in the short title bar")
             window.setTabbingMode_(NSWindowTabbingModeDisallowed)
             window.setContentMinSize_(WINDOW_METRICS["min_size"])
             window.setBackgroundColor_(canvas)
@@ -1358,19 +1334,6 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 material.setState_(0)  # follows whether the window is active
                 container.addSubview_(material)
                 self.vibrancy = "1"
-                # macOS 26: a Liquid Glass slab where the page draws its floating sidebar (the
-                # page's grid: 224 pt column, inset 8 pt, 16 pt corners), over the material.
-                glass_class = _glass_effect_class()
-                if glass_class is not None:
-                    inset, column = 8.0, float(WINDOW_METRICS["sidebar_width"])
-                    slab = glass_class.alloc().initWithFrame_(
-                        NSMakeRect(inset, inset, column - inset, bounds.size.height - 2 * inset)
-                    )
-                    slab.setAutoresizingMask_(16 | 4)  # taller with the window, pinned left
-                    if slab.respondsToSelector_(b"setCornerRadius:"):
-                        slab.setCornerRadius_(16.0)
-                    container.addSubview_(slab)
-                    self.vibrancy = "glass"
             except Exception:
                 LOG.exception("No sidebar material: the sidebar stays solid")
             width, height = bounds.size.width, bounds.size.height
@@ -1402,9 +1365,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "Window created: %s, min %s, full-size content, transparent title bar, %s",
                 tuple(int(v) for v in window.frame().size),
                 tuple(int(v) for v in window.contentMinSize()),
-                {"glass": "Liquid Glass sidebar", "1": "sidebar material"}.get(
-                    self.vibrancy, "solid sidebar"
-                ),
+                "glass sidebar" if self.vibrancy else "solid sidebar",
             )
 
         @objc.python_method
