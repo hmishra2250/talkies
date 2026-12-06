@@ -82,6 +82,8 @@ class BehaviorConfig:
     # "Scratch that", "never mind" and "2, actually 3" take back what was just said (not in
     # meetings, where someone else may say it).
     backtrack: bool = True
+    # Ending a dictation with "press enter" pastes it and then presses Return.
+    press_enter_command: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
@@ -135,6 +137,8 @@ spoken_commands = true
 remove_fillers = true
 # "Scratch that", "never mind" and "at 2, actually 3" take back what you just said.
 backtrack = true
+# End a dictation with "press enter" to paste it and press Return (to send a chat message).
+press_enter_command = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 

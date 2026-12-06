@@ -159,3 +159,14 @@ def test_spoken_punctuation_becomes_marks() -> None:
     for kept in AS_WORDS:
         assert normalize_text(kept) == kept, kept
     assert normalize_text("a comma b", spoken_commands=False) == "a comma b"
+
+
+def test_a_closing_press_enter_is_taken_off() -> None:
+    from talkies.text import take_submit_command
+
+    assert take_submit_command("Thanks. Press enter.") == ("Thanks.", True)
+    assert take_submit_command("on my way press enter") == ("on my way", True)
+    assert take_submit_command("Ship it, hit return") == ("Ship it", True)
+    assert take_submit_command("Press Enter") == ("", True)
+    assert take_submit_command("Review it and send it.") == ("Review it and send it.", False)
+    assert take_submit_command("Press enter to continue.") == ("Press enter to continue.", False)

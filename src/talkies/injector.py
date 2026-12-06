@@ -12,6 +12,25 @@ from .platform import IS_MACOS
 LOG = logging.getLogger(__name__)
 
 
+# Long enough for the app to take the paste before Return arrives (chat boxes would otherwise
+# send what was there before).
+SUBMIT_DELAY_SECONDS = 0.15
+_RETURN_KEYCODE = 36  # kVK_Return
+
+
+def _press_mac_key(keycode: int) -> None:
+    """Post a key with no modifiers: a still-held hold key must not turn Return into fn+Return."""
+
+    import Quartz
+
+    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(source, keycode, down)
+        Quartz.CGEventSetFlags(event, 0)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.01)
+
+
 class InjectionError(RuntimeError):
     pass
 
@@ -107,11 +126,14 @@ class TextInjector:
         *,
         paste: bool = True,
         target_window_id: str | None = None,
+        submit: bool = False,
     ) -> None:
+        """Paste the text (or only copy it), then press Return if ``submit``."""
+
         if not text:
             return
         if IS_MACOS:
-            self._inject_macos(text, paste=paste, target_app_id=target_window_id)
+            self._inject_macos(text, paste=paste, target_app_id=target_window_id, submit=submit)
             return
         if not shutil.which("xclip"):
             raise InjectionError("xclip is required for clipboard injection")
@@ -155,10 +177,29 @@ class TextInjector:
                 if result.returncode != 0:
                     message = result.stderr.strip() or "Could not paste into the active window"
                     raise InjectionError(message)
+                if submit:
+                    self.press_return()
         finally:
             if self.restore_clipboard and clipboard_changed and paste:
                 time.sleep(self.restore_delay_ms / 1000)
                 _run(["xclip", "-selection", "clipboard", "-in"], input_text=previous)
+
+    def press_return(self) -> None:
+        """Press Return in the focused app, once a paste has had time to land."""
+
+        time.sleep(SUBMIT_DELAY_SECONDS)
+        if IS_MACOS:
+            from . import macos
+
+            if not macos.permissions()["accessibility"]:
+                raise AccessibilityRequired("Pressing Return needs Accessibility permission")
+            _press_mac_key(_RETURN_KEYCODE)
+            return
+        if not shutil.which("xdotool"):
+            raise InjectionError("xdotool is required to press Return")
+        result = _run(["xdotool", "key", "--clearmodifiers", "Return"])
+        if result.returncode != 0:
+            raise InjectionError(result.stderr.strip() or "Could not press Return")
 
     def undo(self) -> None:
         """Send the platform undo keystroke to the focused app (Command+Z or Ctrl+Z)."""
@@ -182,7 +223,9 @@ class TextInjector:
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not undo in the active window")
 
-    def _inject_macos(self, text: str, *, paste: bool, target_app_id: str | None) -> None:
+    def _inject_macos(
+        self, text: str, *, paste: bool, target_app_id: str | None, submit: bool = False
+    ) -> None:
         from . import macos
 
         if paste and not macos.permissions()["accessibility"]:
@@ -204,6 +247,8 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active app instead"
                 )
             macos.send_paste()
+            if submit:
+                self.press_return()
         finally:
             # pbpaste returns "" for images and other non-text content; leave the dictated
             # text in place then rather than wiping the clipboard.

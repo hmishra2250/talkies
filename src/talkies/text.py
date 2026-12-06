@@ -273,6 +273,29 @@ def apply_backtrack(text: str) -> str:
     return _correct(_scratch(text)).strip()
 
 
+# Said at the very end of a dictation: paste, then press Return (Wispr Flow's "press enter").
+# "Send it" is left out on purpose: "review the doc and send it" is ordinary dictation.
+_SUBMIT = re.compile(
+    r"(?:^|[\s,.;:!?…]+)(?:press|hit|and press|then press) (?:enter|return)[\s.!,]*$",
+    re.IGNORECASE,
+)
+
+
+def take_submit_command(text: str) -> tuple[str, bool]:
+    """The text without a closing "press enter", and whether it was there."""
+
+    match = _SUBMIT.search(text)
+    if not match:
+        return text, False
+    kept = text[: match.start()]
+    # Keep the sentence's own full stop: "Thanks. Press enter." -> "Thanks."
+    trailing = match.group(0)
+    lead = re.match(r"[\s,;:]*([.!?…])?", trailing)
+    if lead and lead.group(1):
+        kept += lead.group(1)
+    return kept.rstrip(" ,;:"), True
+
+
 def normalize_text(
     text: str,
     *,

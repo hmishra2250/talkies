@@ -89,3 +89,28 @@ def test_linux_undo_needs_xdotool(monkeypatch) -> None:
     monkeypatch.setattr(injector.shutil, "which", lambda _name: None)
     with pytest.raises(injector.InjectionError, match="xdotool"):
         injector.TextInjector().undo()
+
+
+def test_linux_submit_presses_return_after_the_paste_and_before_restoring(monkeypatch) -> None:
+    events = []
+
+    def run(command, *, input_text=None):
+        if command[-1] == "-o":
+            return result("previous")
+        if command[-1] == "getactivewindow":
+            return result("10")
+        if command[0] == "xprop":
+            return result('WM_CLASS(STRING) = "slack", "Slack"\n')
+        if command[:2] == ["xdotool", "key"]:
+            events.append(command[-1])
+        elif input_text is not None:
+            events.append(f"clipboard:{input_text}")
+        return result()
+
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector.shutil, "which", lambda _name: "/bin/tool")
+    monkeypatch.setattr(injector, "SUBMIT_DELAY_SECONDS", 0)
+    injector.TextInjector(restore_delay_ms=0).inject(
+        "on my way", target_window_id="10", submit=True
+    )
+    assert events == ["clipboard:on my way", "ctrl+v", "Return", "clipboard:previous"]

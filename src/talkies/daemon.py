@@ -42,7 +42,7 @@ from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, is_private, write_note
-from .text import normalize_text
+from .text import normalize_text, take_submit_command
 from .transcriber import Transcriber
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
 
@@ -538,6 +538,12 @@ class TalkiesService:
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
         )
+        submit = False
+        if active.mode == "dictation" and self.config.behavior.press_enter_command:
+            text, submit = take_submit_command(text)
+            submit = submit and self.config.behavior.paste and not cancelled
+            if submit:
+                metadata = {**metadata, "submitted": True}
         keep_audio = (
             cancelled
             or {
@@ -560,7 +566,14 @@ class TalkiesService:
             retracted = normalize_text(
                 raw_text, fillers=self.config.behavior.remove_fillers, spoken_commands=False
             )
-            if retracted:
+            if submit:
+                # Only "press enter": the user is sending what they typed themselves.
+                try:
+                    self.injector.press_return()
+                    publish({"kind": "quiet", "message": "Pressed Return"})
+                except InjectionError as exc:
+                    notify("Couldn’t press Return", str(exc), urgency="critical")
+            elif retracted:
                 # Heard, then taken back ("... never mind"): nothing to paste, nothing wrong.
                 publish({"kind": "quiet", "message": "Taken back", "detail": "Nothing pasted"})
             else:
@@ -604,6 +617,7 @@ class TalkiesService:
                     text,
                     paste=self.config.behavior.paste,
                     target_window_id=target_window_id,
+                    submit=submit,
                 )
                 if self.config.behavior.paste:
                     self.store.set_status(transcript_id, "pasted")
@@ -703,6 +717,8 @@ class TalkiesService:
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
         )
+        if item["mode"] == "dictation" and self.config.behavior.press_enter_command:
+            text, _submit = take_submit_command(text)  # a retry never presses keys
         mode = str(item["mode"])
         # What the user added survives a new transcription: their notes and any write-up.
         previous = json.loads(str(item.get("metadata_json") or "{}"))

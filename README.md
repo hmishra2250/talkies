@@ -257,6 +257,7 @@ Useful defaults:
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text) |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
+| `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
@@ -267,7 +268,9 @@ Useful defaults:
 Set names and product vocabulary in `[replacements]`. Say "new line" or "new paragraph" to control
 layout, and punctuation by name where you want it: "comma", "period" (or "full stop"), "question
 mark", "exclamation point", "colon", "semicolon", "open quote" / "close quote", "open paren" /
-"close paren", "dot dot dot". "The trial period" and "a comma splice" stay words. Say "scratch that" to take back the sentence you just said, or correct yourself as you
+"close paren", "dot dot dot". "The trial period" and "a comma splice" stay words. End a dictation
+with "press enter" (or "hit return") to paste it and press Return, for example to send a chat
+message. Say "scratch that" to take back the sentence you just said, or correct yourself as you
 go: "meet Tuesday, no, Wednesday" is written "meet Wednesday". Set `behavior.paste = false` for clipboard-only operation.
 
 To try another model, download it once and then change `transcription.model`:

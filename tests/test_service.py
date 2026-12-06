@@ -70,9 +70,23 @@ class FakeInjector:
     def capture_target(self) -> str:
         return "42"
 
-    def inject(self, text: str, *, paste: bool = True, target_window_id: str | None = None) -> None:
+    submitted = 0
+    returns = 0
+
+    def inject(
+        self,
+        text: str,
+        *,
+        paste: bool = True,
+        target_window_id: str | None = None,
+        submit: bool = False,
+    ) -> None:
         self.value = text
         self.target = target_window_id
+        self.submitted += submit
+
+    def press_return(self) -> None:
+        self.returns += 1
 
     undos = 0
 
@@ -397,7 +411,7 @@ class RefusingInjector(FakeInjector):
         super().__init__()
         self.error = error
 
-    def inject(self, text: str, *, paste: bool = True, target_window_id: str | None = None) -> None:
+    def inject(self, text: str, *, paste: bool = True, **_kwargs) -> None:
         raise self.error
 
 
@@ -1038,3 +1052,25 @@ def test_dictation_takes_back_what_was_retracted(tmp_path: Path, monkeypatch) ->
     instance.handle({"command": "start", "mode": "dictation"})
     finished = instance.handle({"command": "stop"})
     assert finished["status"] == "empty" and instance.injector.value == "Lunch at one."
+
+
+def test_press_enter_at_the_end_pastes_then_presses_return(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = {"text": "Sounds good, see you at 3. Press enter."}
+    instance.transcriber.transcribe = lambda _path: (said["text"], {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    assert finished["text"] == "Sounds good, see you at 3."
+    assert instance.injector.value == "Sounds good, see you at 3."
+    assert instance.injector.submitted == 1
+    # Alone, it only presses Return.
+    said["text"] = "Press enter."
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["status"] == "empty"
+    assert instance.injector.returns == 1
+    # Not in notes, and not when turned off.
+    instance.config.behavior.press_enter_command = False
+    said["text"] = "Done, press enter"
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "Done, press enter"
+    assert instance.injector.submitted == 1
