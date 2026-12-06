@@ -309,6 +309,7 @@ def _app_label(name: str | None) -> str:
 
 
 SILENCE_CHECK_SECONDS = 2.5
+UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
 LEVEL_WINDOW_SECONDS = 0.1
 LEVEL_INTERVAL_SECONDS = 0.08
@@ -376,6 +377,7 @@ class TalkiesService:
         self._writing_lock = threading.Lock()
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
+        self._held_until = 0.0  # monotonic: no new recording before this (an update's quit)
         self._auto_stop_pending = False  # the call ended but the auto-stop couldn't run yet
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
         self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
@@ -2424,6 +2426,24 @@ class TalkiesService:
             ends_recording = command in {"stop", "cancel"} or (command == "toggle" and self.active)
             if ends_recording and request.get("source") != "hotkey":
                 self._release_hotkey()
+            if command == "hold_for_update":
+                # The installer is about to quit Talkies: agree only when nothing is under way,
+                # and from then on refuse new recordings, so none starts in the gap between
+                # this answer and the quit (one did, and was cut off).
+                if self.active or self._writing_up or self._separating:
+                    return {"ok": True, "held": False}
+                self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
+                return {"ok": True, "held": True}
+            starts = command in {"start", "toggle", "record_meeting"} and not self.active
+            if starts and time.monotonic() < self._held_until:
+                publish(
+                    {
+                        "kind": "error",
+                        "message": "Updating Talkies",
+                        "detail": "Try again in a moment",
+                    }
+                )
+                return {"ok": False, "error": "Talkies is restarting for an update"}
             if command == "start":
                 return self.start(
                     str(request.get("mode", "dictation")),

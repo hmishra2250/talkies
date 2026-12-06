@@ -165,12 +165,19 @@ def quit_running_app(*, timeout: float = 15.0) -> str:
         return "none"
     from .cli import send_request
 
+    held = send_request({"command": "hold_for_update"}, autostart=False, timeout=5)
+    if held.get("ok") and held.get("held") is False:
+        return "busy"
     status = send_request({"command": "status"}, autostart=False, timeout=5)
-    if status.get("ok") and (
-        status.get("state") == "recording"
-        or status.get("busy")
-        or status.get("writing_up")
-        or status.get("separating")
+    if (
+        status.get("ok")
+        and not held.get("held")
+        and (
+            status.get("state") == "recording"
+            or status.get("busy")
+            or status.get("writing_up")
+            or status.get("separating")
+        )
     ):
         return "busy"
     if not status.get("ok") and not status.get("unreachable"):

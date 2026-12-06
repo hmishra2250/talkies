@@ -2401,3 +2401,19 @@ def test_the_pill_gets_the_microphone_level_while_recording(tmp_path: Path, monk
     count = len([p for p in published if p.get("kind") == "level"])
     _time.sleep(0.05)
     assert len([p for p in published if p.get("kind") == "level"]) == count  # stopped with it
+
+
+def test_an_update_holds_new_recordings_only_when_nothing_is_under_way(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "hold_for_update"}) == {"ok": True, "held": False}
+    instance.handle({"command": "cancel"})
+    assert instance.handle({"command": "hold_for_update"}) == {"ok": True, "held": True}
+    # Between that answer and the quit, the talk key starts nothing (it was cut off before).
+    refused = instance.handle({"command": "start", "mode": "dictation"})
+    assert refused["ok"] is False and "update" in refused["error"]
+    assert instance.active is None
+    assert instance.handle({"command": "toggle"})["ok"] is False

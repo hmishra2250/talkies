@@ -148,8 +148,27 @@ def test_quit_running_app_waits_for_voices_and_for_a_daemon_that_does_not_answer
         {"ok": False, "error": "did not answer", "timeout": True},  # a long transcription
         {"ok": False, "error": "Could not reach Talkies daemon: broken pipe"},
     ]
-    monkeypatch.setattr("talkies.cli.send_request", lambda request, **_: answers.pop(0))
+
+    def send(request, **_):
+        if request["command"] == "hold_for_update":
+            return {"ok": False, "error": "Unknown command"}  # a Talkies from before holds
+        return answers.pop(0)
+
+    monkeypatch.setattr("talkies.cli.send_request", send)
     assert [install.quit_running_app() for _ in range(3)] == ["busy", "busy", "busy"]
+
+
+def test_quit_running_app_leaves_talkies_alone_when_it_will_not_hold(monkeypatch) -> None:
+    monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: True)
+    asked: list[str] = []
+
+    def send(request, **_):
+        asked.append(request["command"])
+        return {"ok": True, "held": False}  # recording, or a write-up under way
+
+    monkeypatch.setattr("talkies.cli.send_request", send)
+    assert install.quit_running_app() == "busy"
+    assert asked == ["hold_for_update"]
 
 
 @pytest.mark.macos
