@@ -1761,3 +1761,34 @@ def test_the_call_and_the_room_are_told_apart_at_once(tmp_path, monkeypatch) -> 
         mode="meeting", text="hello", audio_path=None, note_path=None, metadata={}
     )
     assert instance._separate_voices(tid, tmp_path / "unused.wav")["ok"]
+
+
+def test_dictation_spells_names_shown_in_the_window(tmp_path: Path, monkeypatch) -> None:
+    from concurrent.futures import Future
+
+    instance = service(tmp_path, monkeypatch)
+    shown: Future[list[str]] = Future()
+    shown.set_result(["Thanks Priya, see GitHub."])
+    seen = []
+    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid: seen.append(pid) or shown)
+    said = "Ask Kriya about it."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "Ask Priya about it."
+    instance.handle({"command": "start", "mode": "note"})  # notes aren't typed into a window
+    assert instance.handle({"command": "stop"})["text"] == said and len(seen) == 1
+    instance.handle({"command": "set_option", "key": "context_awareness", "value": False})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == said and len(seen) == 1
+    slow: Future[list[str]] = Future()  # not read in time: no context, no waiting
+    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid: slow)
+    instance.handle({"command": "set_option", "key": "context_awareness", "value": True})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == said
+
+
+def test_context_is_read_only_on_macos_with_permission(monkeypatch) -> None:
+    from talkies import context
+
+    monkeypatch.setattr(context, "IS_MACOS", False)
+    assert context.read("123") == [] and context.capture(None).result(timeout=5) == []

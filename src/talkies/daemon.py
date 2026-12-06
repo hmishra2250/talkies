@@ -10,14 +10,14 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import diarize, systap
+from . import context, diarize, systap
 from .audio import AudioRecorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -51,6 +51,7 @@ from .store import TranscriptStore, is_private, replace_note_transcript, write_n
 from .text import (
     CATEGORIES,
     STYLES,
+    context_terms,
     normalize_text,
     style_for,
     take_submit_command,
@@ -181,6 +182,7 @@ class ActiveRecording:
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown
     selection: str | None = None  # Command Mode: the text selected when it started
+    context: Future[list[str]] | None = None  # dictation: what the window showed at the start
 
 
 @dataclass(slots=True)
@@ -234,6 +236,7 @@ SWITCHES = (
     "press_enter_command",
     "spoken_lists",
     "spell_vocabulary",
+    "context_awareness",
     "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
@@ -378,6 +381,11 @@ class TalkiesService:
             live.start()
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None
+        seen = (
+            context.capture(target_window_id)
+            if mode == "dictation" and self.config.behavior.context_awareness
+            else None
+        )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
         self.active = ActiveRecording(
@@ -393,6 +401,7 @@ class TalkiesService:
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode not in {"dictation", "command"},
             live=live,
+            context=seen,
         )
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
@@ -713,6 +722,7 @@ class TalkiesService:
             lists=self.config.behavior.spoken_lists and active.mode != "meeting",
             tics=self.config.behavior.remove_verbal_tics and active.mode != "meeting",
             vocabulary=self._vocabulary(),
+            context=self._context_terms(active),
             style=style_for(active.app_name, self.config.styles)
             if active.mode == "dictation"
             else None,
@@ -1016,6 +1026,27 @@ class TalkiesService:
             and any(segment.get("speaker") == "them" for segment in segments)
             and diarize.available()
         )
+
+    @staticmethod
+    def _context_terms(active: ActiveRecording) -> list[str]:
+        """Names and terms the window showed when the dictation started, if read in time."""
+
+        if active.context is None or not active.context.done():
+            return []  # a slow app gives no context rather than a slower dictation
+        return context_terms(active.context.result())
+
+    def probe_context(self) -> dict[str, Any]:
+        """What a dictation would read from the app in front, as counts only (never the text)."""
+
+        clock = time.perf_counter()
+        parts = context.read(self.injector.capture_target())
+        return {
+            "ok": True,
+            "parts": len(parts),
+            "characters": sum(map(len, parts)),
+            "terms": len(context_terms(parts)),
+            "ms": round((time.perf_counter() - clock) * 1000, 1),
+        }
 
     def _separate_voices_later(self, transcript_id: int, path: Path, *, delete_audio: bool) -> None:
         self._separating.add(transcript_id)  # before the thread starts: no recycle between
@@ -1988,6 +2019,8 @@ class TalkiesService:
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         command = request.get("command")
+        if command == "context":
+            return self.probe_context()
         if command == "status":
             return self.status()
         if command == "open_permissions":

@@ -273,6 +273,7 @@ class _DashboardContext:
                     "press_enter_command",
                     "spoken_lists",
                     "spell_vocabulary",
+                    "context_awareness",
                     "mute_while_dictating",
                     "sound_cues",
                     "keep_dictation_audio",

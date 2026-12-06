@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any
 
 SPOKEN_COMMANDS = (
@@ -714,6 +715,156 @@ def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) 
     return best if score >= 0.8 else None
 
 
+# ---- words on screen -----------------------------------------------------------------------------
+
+CONTEXT_TERMS = 48  # the most names and terms taken from the window dictated into
+CONTEXT_SIMILARITY = 0.8  # as the dictionary's names ("Kriya" for Priya)
+CONTEXT_MARGIN = 0.1  # and clearly nearer than the next name on screen
+_CONTEXT_WORD = re.compile(r"[^\W\d_][\w'’.+#-]*[\w+#]|[^\W\d_]", re.UNICODE)
+_COMMON: set[str] | None = None
+
+
+def common_word(word: str) -> bool:
+    """A word of the language (lowercase in the system word list), so never someone's name.
+
+    macOS ships /usr/share/dict/words, with names capitalised and ordinary words in lowercase;
+    without it (most Linux systems) nothing counts as common and the other checks still hold.
+    """
+
+    global _COMMON
+    if _COMMON is None:
+        try:
+            listed = Path("/usr/share/dict/words").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            listed = ""
+        _COMMON = {line for line in listed.split() if line.islower()}
+    return word.casefold() in _COMMON
+
+
+def context_terms(parts: list[str], *, limit: int = CONTEXT_TERMS) -> list[str]:
+    """Names and terms in the text around the cursor and in the window, nearest first.
+
+    A name is a capitalised word that doesn't start a sentence or a label (so "Settings" and
+    "Hello" don't count) and isn't an ordinary word; a term is a word with capitals or digits
+    inside ("GitHub", "useEffect", "PostgreSQL", "gpt4o"). ``parts`` come nearest first: the
+    text around the cursor, then the window's title, then what the window shows.
+    """
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        for match in _CONTEXT_WORD.finditer(part or ""):
+            word = re.sub(r"['’]s$", "", match.group().strip(".'’-"))
+            # Shouted labels ("SETTINGS"), constants and snake_case aren't said as such.
+            if len(word) < 2 or word.casefold() in seen or word.isupper() or "_" in word:
+                continue
+            inside = word[1:]
+            term = any(c.isupper() for c in inside) or (
+                any(c.isdigit() for c in word) and any(c.isalpha() for c in word)
+            )
+            starts = re.search(r"(?:^|[.!?:•|\n]\s*)$", part[: match.start()]) is not None
+            name = (
+                word[:1].isupper()
+                and inside.islower()
+                and word.isalpha()
+                and len(word) >= 4
+                and not starts
+                and not common_word(word)
+            )
+            if term or name:
+                seen.add(word.casefold())
+                found.append(word)
+                if len(found) >= limit:
+                    return found
+    return found
+
+
+def apply_context(text: str, terms: list[str], *, vocabulary: list[str] | None = None) -> str:
+    """Spell names and terms as the window being dictated into shows them.
+
+    Stricter than the user's own dictionary, since nobody chose these words: a term with
+    capitals inside is matched only when its letters are all there ("git hub" -> GitHub); a
+    name replaces a capitalised word in mid-sentence only when it is at least 0.8 alike, about
+    as long, and clearly nearer than any other name on screen, and the word heard isn't an
+    ordinary word, a dictionary word, or itself on screen. Lowercase words are never changed.
+    """
+
+    from difflib import SequenceMatcher
+
+    if not text or not terms:
+        return text
+    common_word("")  # loads the word list
+    mine = {word.casefold() for word in vocabulary or []}
+    shown = {word.casefold() for word in terms}
+    exact = [
+        t for t in terms if t.casefold() not in mine and not (t[:1].isupper() and t[1:].islower())
+    ]
+    if exact:
+        text = _squashed_only(text, exact)
+    names = [t for t in terms if t.isalpha() and t[:1].isupper() and t[1:].islower()]
+    if not names:
+        return text
+
+    def better(match: re.Match[str]) -> str:
+        heard = match.group()
+        key = heard.casefold()
+        if key in shown or key in mine or common_word(heard):
+            return heard
+        starts = re.search(r"(?:^|[.!?:]\s+|\n)$", text[: match.start()]) is not None
+        if starts and not _COMMON:
+            return heard  # a capital starting a sentence says nothing without the word list
+        scored = sorted(
+            (
+                (SequenceMatcher(None, key, name.casefold()).ratio(), name)
+                for name in names
+                if abs(len(name) - len(heard)) <= 1
+            ),
+            reverse=True,
+        )
+        if not scored or scored[0][0] < CONTEXT_SIMILARITY:
+            return heard
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < CONTEXT_MARGIN:
+            return heard  # two names on screen sound alike: don't guess
+        return scored[0][1]
+
+    return re.sub(r"(?<![\w'’-])[A-Z][a-z]{4,}(?![\w'’-])", better, text)
+
+
+def _squashed_only(text: str, terms: list[str]) -> str:
+    """Words said apart that spell a term on screen ("git hub" -> GitHub, "use effect").
+
+    Only joins: a single word's case is left as heard. Over 2,423 dictations with the screen
+    as Wispr Flow saw it, recasing single words ("Youtube" -> YouTube) and joining capitalised
+    pairs disagreed with the final text every time.
+    """
+
+    squashed = {_squash(term): term for term in terms if len(_squash(term)) >= 4}
+    if not squashed:
+        return text
+    tokens = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9'+#.-]*[A-Za-z0-9+#]|[A-Za-z0-9]", text))
+    out: list[str] = []
+    position = index = 0
+    while index < len(tokens):
+        for size in (3, 2):
+            group = tokens[index : index + size]
+            if len(group) < size:
+                continue
+            gaps = [text[a.end() : b.start()] for a, b in zip(group, group[1:], strict=False)]
+            if any(not re.fullmatch(r"[ -]", gap) for gap in gaps):
+                continue
+            heard = text[group[0].start() : group[-1].end()]
+            target = squashed.get(_squash(heard))
+            if target is None or all(t.group()[:1].isupper() for t in group):
+                continue
+            out.append(text[position : group[0].start()] + target)
+            position = group[-1].end()
+            index += size
+            break
+        else:
+            index += 1
+    return "".join(out) + text[position:]
+
+
 # ---- learning from corrections -----------------------------------------------------------------
 
 # Words a dictation changes on purpose ("Tuesday, no, Wednesday"): editing one is a change of
@@ -1006,6 +1157,7 @@ def normalize_text(
     style: str | None = None,
     vocabulary: list[str] | None = None,
     tics: bool = False,
+    context: list[str] | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
@@ -1032,6 +1184,8 @@ def normalize_text(
     value = value.strip()
     if vocabulary:
         value = apply_vocabulary(value, vocabulary)
+    if context:  # after the user's own words, which win
+        value = apply_context(value, context, vocabulary=vocabulary)
     if style:
         value = apply_style(value, style)
     # Last, so an expansion keeps its own spacing, line breaks and punctuation.

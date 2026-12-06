@@ -1,0 +1,137 @@
+"""What the window being dictated into shows: text around the cursor, its title, its labels.
+
+Wispr Flow, Superwhisper and Aqua read the screen so names come out spelled as they appear
+there. Talkies reads it through Accessibility when a dictation starts, in a thread of its own
+while the microphone records, and keeps only the names and terms in it (``text.context_terms``)
+for that one dictation: nothing is stored, logged or sent anywhere. Password fields are never
+read. macOS only for now; elsewhere, and without Accessibility permission, there is no context.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from concurrent.futures import Future
+from typing import Any
+
+from .platform import IS_MACOS
+
+LOG = logging.getLogger(__name__)
+
+AROUND_CURSOR = 512  # characters each side of the cursor
+VALUE_LIMIT = 200_000  # a longer field (a whole document) is read around the cursor only
+LABELS = 60  # visible text elements at most
+LABEL_CHARACTERS = 4000
+AREA_CHARACTERS = 1500  # of one text area: its end
+TEXT_ROLES = ("AXStaticText", "AXTextArea", "AXTextField")
+MAIN_ROLES = ("AXWebArea", "AXScrollArea", "AXTextArea", "AXGroup")
+NODES = 400  # elements visited at most
+DEADLINE = 0.25  # seconds: a slow app gives less context, never a slower dictation
+AX_TIMEOUT = 0.05  # per Accessibility call
+
+
+def capture(pid: str | None) -> Future[list[str]]:
+    """Start reading the app's context in the background; the future holds its text parts."""
+
+    future: Future[list[str]] = Future()
+
+    def work() -> None:
+        try:
+            future.set_result(read(pid))
+        except Exception as exc:  # noqa: BLE001 - context is optional
+            LOG.debug("No context: %s", exc)
+            future.set_result([])
+
+    threading.Thread(target=work, name="talkies-context", daemon=True).start()
+    return future
+
+
+def read(pid: str | None, *, deadline: float = DEADLINE) -> list[str]:
+    """Text near the cursor, the window's title, then text the window shows, nearest first."""
+
+    if not IS_MACOS or not pid:
+        return []
+    import ApplicationServices as AX
+
+    if not AX.AXIsProcessTrusted():
+        return []
+    until = time.monotonic() + deadline
+    app = AX.AXUIElementCreateApplication(int(pid))
+    AX.AXUIElementSetMessagingTimeout(app, AX_TIMEOUT)
+    parts: list[str] = []
+    focused = _get(app, AX.kAXFocusedUIElementAttribute)
+    if focused is not None and not _secure(focused):
+        parts.append(_around_cursor(focused))
+    window = _get(app, AX.kAXFocusedWindowAttribute)
+    if window is None:
+        return [p for p in parts if p]
+    parts.append(str(_get(window, AX.kAXTitleAttribute) or ""))
+    parts.extend(_labels(window, until))
+    return [p for p in parts if p]
+
+
+def _get(element: Any, attribute: str) -> Any:
+    import ApplicationServices as AX
+
+    error, value = AX.AXUIElementCopyAttributeValue(element, attribute, None)
+    return value if error == AX.kAXErrorSuccess else None
+
+
+def _secure(element: Any) -> bool:
+    import ApplicationServices as AX
+
+    roles = (_get(element, AX.kAXRoleAttribute), _get(element, AX.kAXSubroleAttribute))
+    return any(str(role or "") == "AXSecureTextField" for role in roles)
+
+
+def _around_cursor(element: Any) -> str:
+    import ApplicationServices as AX
+
+    value = _get(element, AX.kAXValueAttribute)
+    if not isinstance(value, str) or not value:
+        return ""
+    cursor = len(value)
+    selected = _get(element, AX.kAXSelectedTextRangeAttribute)
+    if selected is not None:
+        ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
+        if ok:
+            cursor = min(int(span.location), len(value))
+    if len(value) > VALUE_LIMIT or len(value) > 2 * AROUND_CURSOR:
+        return value[max(0, cursor - AROUND_CURSOR) : cursor + AROUND_CURSOR]
+    return value
+
+
+def _labels(window: Any, until: float) -> list[str]:
+    """Visible text, breadth first, page and text areas before toolbars and sidebars."""
+
+    import ApplicationServices as AX
+
+    found: list[str] = []
+    characters = visited = 0
+    queue = [window]
+    while queue and time.monotonic() < until and visited < NODES:
+        element = queue.pop(0)
+        visited += 1
+        role = str(_get(element, AX.kAXRoleAttribute) or "")
+        if role in TEXT_ROLES:
+            text = _get(element, AX.kAXValueAttribute)
+            if isinstance(text, str) and text.strip():
+                # A terminal's or editor's text: the end is what was written last.
+                piece = text.strip()[-AREA_CHARACTERS:] if role != "AXStaticText" else text
+                found.append(piece.strip()[:AREA_CHARACTERS])
+                characters += len(found[-1])
+                if len(found) >= LABELS or characters >= LABEL_CHARACTERS:
+                    break
+            continue
+        if role in ("AXSecureTextField", "AXMenuBar", "AXMenu"):
+            continue
+        children = list(
+            _get(element, AX.kAXVisibleChildrenAttribute)
+            or _get(element, AX.kAXChildrenAttribute)
+            or ()
+        )
+        first = [c for c in children if str(_get(c, AX.kAXRoleAttribute) or "") in MAIN_ROLES]
+        queue[:0] = first  # the page itself before what's around it
+        queue.extend(c for c in children if c not in first)
+    return found

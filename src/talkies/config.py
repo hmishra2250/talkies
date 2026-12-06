@@ -103,6 +103,8 @@ class BehaviorConfig:
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
     # and notes (meetings stay verbatim); see text.remove_verbal_tics.
     remove_verbal_tics: bool = True
+    # Spell names and terms as the window dictated into shows them (read locally, not kept).
+    context_awareness: bool = True
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True

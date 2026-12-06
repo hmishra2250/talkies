@@ -449,3 +449,42 @@ def test_verbal_tics_keep_meaningful_words(kept: str) -> None:
 
 def test_verbal_tics_are_off_unless_asked() -> None:
     assert normalize_text("It was, you know, fine.") == "It was, you know, fine."
+
+
+def test_context_terms_are_names_and_terms_not_labels_or_words() -> None:
+    from talkies.text import context_terms
+
+    parts = [
+        "Thanks Priya, I pushed the fix to GitHub and pinged Anita's team about useEffect.",
+        "Re: Launch plan - Priya Raman",
+        "Settings",
+        "Hello everyone. Motion carried, see SETTINGS and MAX_RETRIES",
+    ]
+    assert context_terms(parts) == ["Priya", "GitHub", "Anita", "useEffect", "Raman"]
+
+
+def test_apply_context_spells_names_and_terms_from_the_screen() -> None:
+    from talkies.text import apply_context
+
+    terms = ["Priya", "GitHub", "Anita", "useEffect"]
+    assert apply_context("I told Kriya the hook uses use effect.", terms) == (
+        "I told Priya the hook uses useEffect."
+    )
+    assert apply_context("It's on git hub, ask Anika.", terms) == "It's on GitHub, ask Anita."
+    # Ordinary words, words already on screen and single words' case are left alone.
+    assert apply_context("the motion passed, and Notion is open", ["Notion"]) == (
+        "the motion passed, and Notion is open"
+    )
+    assert apply_context("Watch it on Youtube.", ["YouTube"]) == "Watch it on Youtube."
+    assert apply_context("Ask Priya and Anita.", terms) == "Ask Priya and Anita."
+    # Two names on screen that sound alike: no guess.
+    assert apply_context("Ask Kriya.", ["Priya", "Kriyo"]) == "Ask Kriya."
+
+
+def test_the_users_own_words_win_over_the_screen() -> None:
+    from talkies.text import normalize_text
+
+    text = normalize_text(
+        "Ask Kriya about it.", vocabulary=["Kriya"], context=["Priya"], spoken_commands=False
+    )
+    assert text == "Ask Kriya about it."

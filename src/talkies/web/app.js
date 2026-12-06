@@ -1408,6 +1408,7 @@ const SWITCHES = [
   ["press_enter_command", "“Press enter”", "Saying it at the end pastes, then presses Return"],
   ["spoken_lists", "Spoken lists", "“First… second…” and “bullet point” become lists"],
   ["spell_vocabulary", "Spell your words", "Dictionary words come out as you write them, even when misheard a little"],
+  ["context_awareness", "Names on screen", "Names in the app you dictate into come out spelled as shown; read on this Mac, not kept"],
   ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
   ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
   ["separate_speakers", "Tell speakers apart", "After a meeting, each person on the call gets their own label"],
