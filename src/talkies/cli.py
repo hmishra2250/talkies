@@ -261,6 +261,75 @@ def _write_up_line(config: Any) -> str:
     return f"Meeting write-ups: on this computer with {local.model} ({local.server})"
 
 
+def _transcribe_files(args: argparse.Namespace) -> int:
+    """talkies transcribe: files in, text or subtitles out, with the local model."""
+
+    from dataclasses import replace
+
+    from .subtitles import FORMATS, render, transcribe_file
+    from .text import normalize_text, vocabulary_terms
+    from .transcriber import make_transcriber
+
+    if args.output and len(args.files) > 1:
+        print("talkies: --output takes one input file", file=sys.stderr)
+        return 2
+    fmt = args.format
+    if fmt is None:
+        suffix = args.output.suffix.lstrip(".").lower() if args.output else ""
+        fmt = suffix if suffix in FORMATS else "txt"
+    config = load_config()
+    transcription = config.transcription
+    if args.model:
+        transcription = replace(transcription, model=args.model)
+    transcriber = make_transcriber(transcription)
+    behavior = config.behavior
+    vocabulary = (
+        vocabulary_terms(transcription.initial_prompt, config.replacements)
+        if behavior.spell_vocabulary
+        else None
+    )
+
+    def clean(text: str) -> str:
+        # As a meeting is cleaned: what was said, spelled the user's way, nothing reformatted.
+        return normalize_text(
+            text,
+            replacements=config.replacements,
+            spoken_commands=False,
+            fillers=behavior.remove_fillers,
+            vocabulary=vocabulary,
+        )
+
+    failed = 0
+    for path in args.files:
+        started = time.perf_counter()
+        try:
+            segments = transcribe_file(path, transcriber, clean)
+        except Exception as exc:  # a file ffmpeg can't read, a model that can't load
+            print(f"talkies: {path}: {exc}", file=sys.stderr)
+            failed += 1
+            continue
+        output = render(segments, fmt)
+        seconds = segments[-1][1] if segments else 0.0
+        took = time.perf_counter() - started
+        if args.output or len(args.files) > 1:
+            target = args.output or path.with_suffix(f".{fmt}")
+            target.write_text(output, encoding="utf-8")
+            print(f"{target} ({_clock(seconds)} of speech in {took:.1f} s)", file=sys.stderr)
+        else:
+            sys.stdout.write(output)
+            print(f"({_clock(seconds)} of speech in {took:.1f} s)", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _clock(seconds: float) -> str:
+    minutes, secs = divmod(round(seconds), 60)
+    return (
+        f"{minutes // 60}:{minutes % 60:02d}:{secs:02d}"
+        if minutes >= 60
+        else f"{minutes}:{secs:02d}"
+    )
+
+
 def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches Parakeet where it runs and Whisper
     small.en, which stands in for it if Parakeet ever cannot load."""
@@ -418,6 +487,24 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark.add_argument("--language")
     benchmark.add_argument("--beam-size", type=int)
     benchmark.add_argument("--online", action="store_true", help="allow model download")
+    transcribe = subparsers.add_parser(
+        "transcribe", help="transcribe audio or video files, as text or SRT/VTT subtitles"
+    )
+    transcribe.add_argument("files", type=Path, nargs="+")
+    transcribe.add_argument(
+        "-f",
+        "--format",
+        choices=("txt", "srt", "vtt", "json"),
+        default=None,
+        help="default: from --output's extension, else txt",
+    )
+    transcribe.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="file to write (one input); default: print one file, write FILE.<format> for several",
+    )
+    transcribe.add_argument("--model", help="a speech model other than the configured one")
     export = subparsers.add_parser(
         "export-benchmark", help="write a manifest of corrected transcripts with retained audio"
     )
@@ -582,6 +669,8 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_open:
             webbrowser.open(str(url))
         return 0
+    if args.command == "transcribe":
+        return _transcribe_files(args)
     if args.command == "benchmark":
         from .benchmark import (
             BenchmarkOptions,

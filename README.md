@@ -187,6 +187,25 @@ Voice notes are written to `~/.local/share/talkies/notes/`. Meeting transcripts 
 `~/.local/share/talkies/meetings/`. History is stored at
 `~/.local/state/talkies/history.sqlite3`.
 
+## Transcribe files
+
+`talkies transcribe` turns audio or video files (WAV, MP3, M4A, MP4, MOV, MKV, WebM: anything
+ffmpeg reads) into text or subtitles with the same local model, without the network:
+
+```bash
+talkies transcribe interview.m4a                 # text on stdout
+talkies transcribe talk.mp4 -o talk.srt          # SRT subtitles (or .vtt, .json, .txt)
+talkies transcribe *.mp3 -f vtt                  # several: writes each FILE.vtt beside it
+talkies transcribe call.wav --model whisper:small.en
+```
+
+Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
+84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
+Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.
+On a 10-core Apple Silicon Mac with Parakeet, 30 minutes of speech took 32 s and at most 2.9 GB;
+in a 3-minute test every cue fell inside the sentence it belongs to, starting within 0.2 s of it.
+It runs in its own process, so dictation keeps working while a long file is transcribed.
+
 ## Cancel, undo, and corrections
 
 `talkies cancel` stops the active recording, transcribes it, marks the item as `cancelled`, and

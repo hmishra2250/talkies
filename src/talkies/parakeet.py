@@ -178,10 +178,15 @@ class ParakeetTranscriber:
 
     def _recognise_all(self, samples: Any) -> list[tuple[float, float, str]]:
         segments = []
-        for offset, stretch in _stretches(samples):
+        stretches = _stretches(samples)
+        for index, (offset, stretch) in enumerate(stretches):
             for start, end, text in self._recognise(stretch):
                 if text.strip():
                     segments.append((offset + start, offset + end, text.strip()))
+            # A long file goes in many stretches; without this MLX kept every stretch's buffers
+            # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
+            if index < len(stretches) - 1:
+                _release_memory()
         return segments
 
     def _recognise(self, samples: Any) -> list[tuple[float, float, str]]:
