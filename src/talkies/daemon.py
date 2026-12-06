@@ -246,6 +246,10 @@ class TalkiesService:
         self._finishing: ActiveRecording | None = None
         self._auto_stop_pending = False  # the call ended but the auto-stop couldn't run yet
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
+        self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
+        self._alternate_used = 0.0
+        self._compare_lock = threading.Lock()
+        self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
 
     @property
     def _model_name(self) -> str:
@@ -840,21 +844,39 @@ class TalkiesService:
             ),
         }
 
-    def retry_transcript(self, transcript_id: int) -> dict[str, Any]:
+    def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
+        """Transcribe a saved recording again, with the configured model or ``model``.
+
+        With ``model``, a comparison already made with it is used as it is (no second wait).
+        """
+
         item = self.store.get(transcript_id)
         if not item:
             raise RuntimeError("Transcript not found")
         path = Path(str(item["audio_path"])) if item.get("audio_path") else None
         if path is None or not path.is_file():
             raise RuntimeError("The audio for this transcript is no longer available")
-        publish({"kind": "work", "message": "Transcribing"})
-        try:
-            raw_text, metadata = self.transcriber.transcribe(path)
-        except Exception:
-            publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
-            raise
-        finally:
-            self._last_model_activity = time.monotonic()
+        compared = self._compared.pop((transcript_id, model), None) if model else None
+        if compared is not None:
+            raw_text, metadata = compared
+        elif model and model != self._model_name:
+            raw_text, metadata = self._transcribe_with(model, path)
+        else:
+            publish({"kind": "work", "message": "Transcribing"})
+            try:
+                raw_text, metadata = self.transcriber.transcribe(path)
+            except Exception:
+                publish(
+                    {"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"}
+                )
+                raise
+            finally:
+                self._last_model_activity = time.monotonic()
+        metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
+        text = self._clean_retranscription(item, raw_text)
+        return self._save_retranscription(item, path, raw_text, text, metadata)
+
+    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
         text = normalize_text(
             raw_text,
             replacements=self.config.replacements,
@@ -871,6 +893,17 @@ class TalkiesService:
         )
         if item["mode"] == "dictation" and self.config.behavior.press_enter_command:
             text, _submit = take_submit_command(text)  # a retry never presses keys
+        return text
+
+    def _save_retranscription(
+        self,
+        item: dict[str, Any],
+        path: Path,
+        raw_text: str,
+        text: str,
+        metadata: dict[str, Any],
+    ) -> dict[str, Any]:
+        transcript_id = int(item["id"])
         mode = str(item["mode"])
         # What the user added survives a new transcription: their notes and any write-up.
         previous = json.loads(str(item.get("metadata_json") or "{}"))
@@ -899,6 +932,84 @@ class TalkiesService:
         else:
             publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
         return {"ok": True, "transcript_id": transcript_id, "text": text, "item": updated}
+
+    # ---- comparing models ---------------------------------------------------------------------
+
+    ALTERNATE_IDLE_SECONDS = 90.0  # a second model costs 0.7-2 GB: let it go soon after use
+
+    def compare_transcript(self, transcript_id: int, model: str) -> dict[str, Any]:
+        """Transcribe a saved recording with another installed model, without saving it.
+
+        VoiceInk and Superwhisper let you run a recording through another model. Talkies
+        loads the other model beside the configured one, on its own thread (dictation keeps
+        working), and lets it go when it has been idle for a minute and a half.
+        """
+
+        item = self.store.get(transcript_id)
+        if not item:
+            raise RuntimeError("Transcript not found")
+        path = Path(str(item["audio_path"])) if item.get("audio_path") else None
+        if path is None or not path.is_file():
+            raise RuntimeError("The audio for this transcript is no longer available")
+        if model == self._model_name:
+            raise ValueError(f"{model} is the model already in use")
+        started = time.perf_counter()
+        raw_text, metadata = self._transcribe_with(model, path)
+        seconds = time.perf_counter() - started
+        self._compared[(transcript_id, model)] = (raw_text, metadata)
+        while len(self._compared) > 8:
+            self._compared.pop(next(iter(self._compared)))
+        return {
+            "ok": True,
+            "transcript_id": transcript_id,
+            "model": model,
+            "text": self._clean_retranscription(item, raw_text),
+            "seconds": round(seconds, 2),
+            "loaded": bool(metadata.pop("_loaded_now", False)),
+        }
+
+    def _transcribe_with(self, model: str, path: Path) -> tuple[str, dict[str, Any]]:
+        from dataclasses import replace
+
+        from .transcriber import installed_models
+
+        if model not in installed_models():
+            raise ValueError(f"{model} is not installed; run talkies download-model {model}")
+        with self._compare_lock:
+            loaded_now = False
+            if self._alternate is None or self._alternate[0] != model:
+                self._release_alternate()
+                config = replace(self.config.transcription, model=model)
+                self._alternate = (model, make_transcriber(config))
+                loaded_now = True
+            self._alternate_used = time.monotonic()
+            try:
+                raw_text, metadata = self._alternate[1].transcribe(path)
+            finally:
+                self._alternate_used = time.monotonic()
+        return raw_text, {**metadata, "model": model, "_loaded_now": loaded_now}
+
+    def _release_alternate(self) -> None:
+        alternate, self._alternate = self._alternate, None
+        if alternate is not None:
+            try:
+                alternate[1].close()
+            except Exception:
+                LOG.warning("Could not release %s", alternate[0], exc_info=True)
+            LOG.info("Released %s", alternate[0])
+
+    def release_alternate_if_idle(self, now: float | None = None) -> None:
+        if self._alternate is None or self._compare_lock.locked():
+            return
+        current = now if now is not None else time.monotonic()
+        if current - self._alternate_used >= self.ALTERNATE_IDLE_SECONDS:
+            with self._compare_lock:
+                self._release_alternate()
+
+    def models(self) -> dict[str, Any]:
+        from .transcriber import installed_models
+
+        return {"ok": True, "current": self._model_name, "installed": installed_models()}
 
     def undo_cancel(self, transcript_id: int | None = None) -> dict[str, Any]:
         if transcript_id is None:
@@ -1364,6 +1475,12 @@ class TalkiesService:
         return {"ok": True, "binding": binding}
 
     def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
+        if command == "models":
+            return self.models()
+        if command == "compare_transcript":
+            return self.compare_transcript(
+                int(request["transcript_id"]), str(request.get("model") or "")
+            )
         if command == "notes_model":
             return self.notes_model()
         if command == "write_up":
@@ -1401,7 +1518,9 @@ class TalkiesService:
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
             target.notes = str(request.get("text") or "")[:20000]
             return {"ok": True, "chars": len(target.notes)}
-        if command in {"notes_model", "write_up", "meeting_context", "set_private"}:
+        if command in {"notes_model", "write_up", "meeting_context", "set_private", "models"} or (
+            command == "compare_transcript"
+        ):
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.
             try:
@@ -1459,7 +1578,10 @@ class TalkiesService:
             if command == "copy_last":
                 return self.paste_last(paste=False)
             if command == "retry_transcript":
-                return self.retry_transcript(int(request["transcript_id"]))
+                return self.retry_transcript(
+                    int(request["transcript_id"]),
+                    str(request["model"]) if request.get("model") else None,
+                )
             if command == "paste_transcript":
                 return self.copy_transcript(int(request["transcript_id"]))
             if command == "set_replacement":
@@ -1672,6 +1794,7 @@ class Daemon:
         try:
             while self.running:
                 self.service.prune_audio_if_due()
+                self.service.release_alternate_if_idle()
                 try:
                     self.service.check_recording()
                 except Exception:

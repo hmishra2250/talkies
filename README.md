@@ -240,6 +240,12 @@ The dashboard's **Copy for paste** action puts saved text on the clipboard; past
 desired application. **Mark cancelled** and **Restore** change an item's history status. The
 `talkies undo` command directly pastes the most recent cancelled dictation into the focused app.
 
+**Compare Models** in History runs a kept recording through another installed speech model
+(Parakeet v3, Whisper small.en, large-v3-turbo... whatever `talkies download-model` has fetched)
+and shows its text beside what was written, differences marked. **Use This Version** saves it;
+otherwise nothing changes. The second model loads beside the first, on its own thread, so
+dictation keeps working, and it is let go after a minute and a half unused.
+
 Corrected transcripts with retained audio can become benchmark pairs:
 
 ```bash

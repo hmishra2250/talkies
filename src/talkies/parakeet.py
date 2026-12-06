@@ -176,6 +176,17 @@ class ParakeetTranscriber:
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
         return [(segment.start, segment.end, segment.text) for segment in heard]
 
+    def close(self) -> None:
+        """Let go of the model and the worker thread, so the memory is freed."""
+
+        def drop() -> None:
+            self._model = None
+            _release_memory()
+
+        with self._lock:
+            self._worker.submit(drop).result()
+            self._worker.shutdown(wait=True)
+
     def _recognise_all(self, samples: Any) -> list[tuple[float, float, str]]:
         segments = []
         stretches = _stretches(samples)

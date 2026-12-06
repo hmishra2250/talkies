@@ -1291,3 +1291,65 @@ def test_verbal_tics_go_from_dictations_not_meetings(tmp_path: Path, monkeypatch
     instance.handle({"command": "set_option", "key": "remove_verbal_tics", "value": False})
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said
+
+
+def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> None:
+    from talkies import transcriber as transcriber_module
+
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    transcript_id = finished["transcript_id"]
+
+    made: list[str] = []
+
+    class Other:
+        closed = False
+
+        def __init__(self, config) -> None:
+            made.append(config.model)
+            self.calls = 0
+
+        def transcribe(self, _path):
+            self.calls += 1
+            return "um, hello there world", {"model": "ignored"}
+
+        def close(self) -> None:
+            Other.closed = True
+
+    monkeypatch.setattr("talkies.daemon.make_transcriber", Other)
+    monkeypatch.setattr(transcriber_module, "installed_models", lambda: ["whisper:small.en"])
+    assert instance.handle({"command": "models"})["installed"] == ["whisper:small.en"]
+
+    compared = instance.handle(
+        {
+            "command": "compare_transcript",
+            "transcript_id": transcript_id,
+            "model": "whisper:small.en",
+        }
+    )
+    assert compared["ok"] and compared["text"] == "Hello there world"  # cleaned as a dictation
+    assert compared["loaded"] is True and made == ["whisper:small.en"]
+    assert instance.store.get(transcript_id)["text"] == finished["text"]  # nothing saved yet
+
+    # Using it saves what the comparison heard, without transcribing a second time.
+    used = instance.handle(
+        {"command": "retry_transcript", "transcript_id": transcript_id, "model": "whisper:small.en"}
+    )
+    assert used["text"] == "Hello there world"
+    row = instance.store.get(transcript_id)
+    assert row["text"] == "Hello there world"
+    assert json.loads(row["metadata_json"])["model"] == "whisper:small.en"
+    assert "_loaded_now" not in row["metadata_json"]
+    assert instance._alternate[1].calls == 1
+
+    # Idle for long enough, the second model is let go.
+    instance.release_alternate_if_idle(now=time.monotonic() + 10)
+    assert instance._alternate is not None
+    instance.release_alternate_if_idle(now=time.monotonic() + 1000)
+    assert instance._alternate is None and Other.closed
+
+    refused = instance.handle(
+        {"command": "compare_transcript", "transcript_id": transcript_id, "model": "large-v9"}
+    )
+    assert refused["ok"] is False and "not installed" in refused["error"]

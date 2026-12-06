@@ -94,6 +94,8 @@ const S = {
   sel: null,
   editing: false,
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
+  models: null, // { current, installed } speech models, loaded when first comparing
+  compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
   notes: null,
   dictQuery: "",
@@ -706,9 +708,49 @@ function detailCard(item) {
   return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
-    ${player(item)}
+    ${player(item)}${compareCard(item)}
     <div class="meta"><span><b>${fmt(item.words)}</b>${plural(item.words, "Word")}</span><span><b>${pace && pace < 400 ? `${pace} wpm` : "–"}</b>Pace</span><span><b>${seconds ? fmtDur(seconds) : "–"}</b>Length</span><span><b title="${esc(model)}">${esc(model)}</b>Model</span></div>
-    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${statusButton(item)}</div></div>`;
+    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${item.audio_path ? '<button type="button" class="btn" data-action="compare-open">Compare Models</button>' : ""}${statusButton(item)}</div></div>`;
+}
+
+/* Run the recording through another installed model, beside what was written */
+function compareCard(item) {
+  const c = S.compare;
+  if (!c || c.id !== item.id) return "";
+  const current = item.metadata?.model || S.models?.current || "";
+  const options = (S.models?.installed || []).filter((m) => m !== current && m !== S.models?.current);
+  if (!S.models) return `<div class="learn"><div class="cap">Finding your models…</div></div>`;
+  if (!options.length) {
+    return `<div class="learn"><div class="cap">No other speech model is installed. Add one with <code>talkies download-model small.en</code>.</div><button type="button" class="btn sm" data-action="compare-close">Close</button></div>`;
+  }
+  const select = `<select class="field sel" data-input="compare-model" aria-label="Model to compare with">${options
+    .map((m) => `<option value="${esc(m)}"${m === c.model ? " selected" : ""}>${esc(m)}</option>`)
+    .join("")}</select>`;
+  let result = "";
+  if (c.error) result = `<div class="cap">${esc(c.error)}</div>`;
+  else if (c.text !== undefined && c.text !== null) {
+    const diff = c.text ? wordDiff(item.text || "", c.text) : null;
+    const same = diff && !diff.pairs.length;
+    result = `<div class="cap">${esc(c.model)} · ${c.seconds.toFixed(1)} s${c.loaded ? " (with loading)" : ""}${same ? " · the same words" : ""}</div>
+      <div class="txt">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="cap">No speech</span>'}</div>
+      ${c.text && !same ? '<button type="button" class="btn sm pri" data-action="compare-use">Use This Version</button>' : ""}`;
+  }
+  return `<div class="learn"><div class="cap">Transcribe this recording with another model, to compare. Nothing changes unless you choose it.</div>
+    <div class="writeup">${select}<button type="button" class="btn sm pri" data-action="compare-run"${c.busy ? " disabled" : ""}>${c.busy ? "Transcribing…" : "Transcribe"}</button><button type="button" class="btn sm" data-action="compare-close">Close</button></div>${result}</div>`;
+}
+
+async function runCompare(item) {
+  const select = nodes.page.querySelector('[data-input="compare-model"]');
+  const model = select ? select.value : S.compare.model;
+  S.compare = { id: item.id, model, busy: true };
+  updateHistory();
+  try {
+    const response = await sendJson(`/api/transcripts/${item.id}/compare`, "POST", { model });
+    S.compare = { id: item.id, model, busy: false, text: response.text, seconds: response.seconds, loaded: response.loaded };
+  } catch (error) {
+    S.compare = { id: item.id, model, busy: false, error: error.message };
+  }
+  updateHistory();
 }
 
 function learnedCard(item) {
@@ -1335,6 +1377,39 @@ async function onClick(event) {
       updateHistory();
       break;
     }
+    case "compare-open":
+      if (!item) break;
+      S.compare = { id: item.id, model: null, busy: false };
+      updateHistory();
+      if (!S.models) {
+        try {
+          S.models = await getJson("/api/models");
+        } catch (error) {
+          S.compare.error = error.message;
+          S.models = { current: "", installed: [] };
+        }
+        updateHistory();
+      }
+      break;
+    case "compare-run":
+      if (item && S.compare && !S.compare.busy) await runCompare(item);
+      break;
+    case "compare-close":
+      S.compare = null;
+      updateHistory();
+      break;
+    case "compare-use":
+      if (item && S.compare?.model) {
+        const model = S.compare.model;
+        await withBusy(item, async () => {
+          const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { model });
+          replaceItem(response.item);
+          S.compare = null;
+          S.insights.clear();
+          showToast(`Now using what ${model} heard`);
+        });
+      }
+      break;
     case "learn-dismiss":
       S.learned = null;
       updateHistory();

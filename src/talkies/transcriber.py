@@ -52,6 +52,28 @@ def make_transcriber(config: TranscriptionConfig) -> Any:
     return Transcriber(resolved)
 
 
+# Whisper models worth offering to compare with, in order; others still work by name.
+COMPARE_WHISPER = ("small.en", "small", "distil-large-v3", "large-v3-turbo", "medium.en")
+
+
+def installed_models() -> list[str]:
+    """Speech models that load without the network: Parakeet's, then Whisper's."""
+
+    from . import parakeet
+
+    names = [name for name in parakeet.MODELS if parakeet.available(name)]
+    try:
+        from faster_whisper.utils import _MODELS
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return names
+    for name in COMPARE_WHISPER:
+        repo = _MODELS.get(name)
+        if repo and isinstance(try_to_load_from_cache(repo, "model.bin"), str):
+            names.append(f"whisper:{name}")
+    return names
+
+
 def cpu_threads(configured: int = 0) -> int:
     """Threads for CPU inference. CTranslate2 uses 4 by default; on a machine with more cores,
     up to 8 is faster (measured on a 10-core Apple Silicon Mac: 0.97 -> 0.86 s for 4 s of
@@ -144,6 +166,12 @@ class Transcriber:
                 return self._transcribe(audio_path)
             except Exception as retry_exc:
                 raise TranscriptionError(f"Transcription failed: {retry_exc}") from retry_exc
+
+    def close(self) -> None:
+        """Let go of the model, so its memory can be freed."""
+
+        with self._inference_lock:
+            self._model = None
 
     def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
         """Transcribe mono float32 samples at 16 kHz into (start, end, text) segments.

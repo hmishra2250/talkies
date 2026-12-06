@@ -158,6 +158,17 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return self.get(transcript_id)
 
+    def service_call(self, request: dict[str, object]) -> dict[str, object]:
+        """A command for the service, its error as a 400."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        response = self.target.handle(request)
+        if not isinstance(response, dict) or not response.get("ok"):
+            error = response.get("error") if isinstance(response, dict) else None
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(error or "The service refused"))
+        return response
+
     def learned(self, before: str, after: str) -> list[dict[str, str]]:
         """Dictionary entries an edit suggests (see text.learn_corrections)."""
 
@@ -324,12 +335,13 @@ class _DashboardContext:
             )
         return response
 
-    def retry(self, transcript_id: int) -> dict[str, object]:
+    def retry(self, transcript_id: int, model: str | None = None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Retry requires the Talkies service")
-        response = self.target.handle(
-            {"command": "retry_transcript", "transcript_id": transcript_id}
-        )
+        request: dict[str, object] = {"command": "retry_transcript", "transcript_id": transcript_id}
+        if model:
+            request["model"] = model
+        response = self.target.handle(request)
         if not isinstance(response, dict):
             raise DashboardError(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -510,7 +522,22 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path.endswith("/retry"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
-                self._send_json({"ok": True, "item": self.server.context.retry(transcript_id)})
+                model = self._read_json().get("model") if self._has_body() else None
+                item = self.server.context.retry(transcript_id, str(model) if model else None)
+                self._send_json({"ok": True, "item": item})
+                return
+            if parsed.path.endswith("/compare"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/compare"))
+                model = str(self._read_json().get("model") or "")
+                self._send_json(
+                    self.server.context.service_call(
+                        {
+                            "command": "compare_transcript",
+                            "transcript_id": transcript_id,
+                            "model": model,
+                        }
+                    )
+                )
                 return
             if parsed.path.endswith("/paste"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
@@ -568,6 +595,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
+            return
+        if path == "/api/models":
+            self._send_json(context.service_call({"command": "models"}))
             return
         if path == "/api/health":
             self._send_json({"ok": True, "service": context.service_status()})
@@ -648,6 +678,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+    def _has_body(self) -> bool:
+        try:
+            return int(self.headers.get("Content-Length", "0")) > 0
+        except ValueError:
+            return False
 
     def _read_json(self) -> dict[str, object]:
         try:
