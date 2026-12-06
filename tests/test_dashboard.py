@@ -479,6 +479,10 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
         ):
             assert _send_json(f"{handle.url}api/meeting/{path}", "POST", payload)["ok"] is True
             assert service.requests[-1] == expected
+        # Ask about your meetings: the question, and whether only to find the meetings.
+        asked = {"question": "When do we launch?", "preview": True}
+        assert _send_json(f"{handle.url}api/meetings/ask", "POST", asked)["ok"] is True
+        assert service.requests[-1] == {"command": "ask_meetings", **asked}
     finally:
         handle.shutdown()
 

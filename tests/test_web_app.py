@@ -1276,3 +1276,128 @@ return { pickers: page().includes('data-input="speech-language"'),
 """,
     )
     assert result == {"pickers": False, "text": True}
+
+
+ASK_MEETINGS = """
+const askBox = () => nodes.page.querySelector('[data-input="ask-meetings"]');
+const typeQuestion = (value) => {
+  askBox().value = value;
+  return onInput({ target: { dataset: { input: "ask-meetings" }, value } });
+};
+const submitQuestion = () => onSubmit({
+  preventDefault() {},
+  target: { closest: (sel) => (sel === '[data-form="ask-meetings"]' ? {} : null) },
+});
+const answerText = () => nodes.page.querySelector('[data-region="ask-answer"]').innerHTML;
+const goText = () => nodes.page.querySelector('[data-region="ask-go"]').innerHTML;
+const source = (ref, id, extra = {}) => ({ ref, id, created_at: new Date().toISOString(),
+  app_name: "Zoom", duration_seconds: 1800, text: `meeting ${id}`, ...extra });
+H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: { provider: "claude-cli",
+  server: "Claude Code", model: "Claude", cloud: true, destination: "Anthropic" } });
+"""
+
+
+def test_asking_about_meetings_shows_where_it_goes_then_cites_them(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+const consent = "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask.";
+const sources = [source("M1", 11), source("M2", 12)];
+let answer;
+H.routes["/api/meetings/ask"] = ({ body }) => body.preview
+  ? { ok: true, preview: true, answer: null, sources, consent,
+      model: { model: "Claude", cloud: true } }
+  : new Promise((resolve) => { answer = resolve; });
+H.routes["/api/transcripts/12"] = () => ({ ok: true, item: meeting(12) });
+go("meetings");
+await H.advance(0);
+const before = answerText();
+typeQuestion("What did we decide about the launch date?");
+const asking = submitQuestion();
+await H.advance(0);
+const during = { text: answerText(), go: goText() };
+answer({ ok: true, answer: "It moved to 17 March [M2], from 3 March [M1] and [M7].", sources,
+  cited: ["M2", "M1"], consent, model: { model: "Claude", cloud: true } });
+await asking;
+const done = answerText();
+const cites = [...done.matchAll(/class="cite" data-action="open-item" data-id="(\\d+)"/g)]
+  .map((m) => m[1]);
+const after = goText();
+// A citation opens its meeting.
+await click({ action: "open-item", id: "12" });
+await H.advance(0);
+return { before, during, done, cites, go: after, page: S.page, sel: S.sel,
+  posts: H.sent("/api/meetings/ask").map((r) => r.body) };
+""",
+    )
+    consent = "Excerpts from the matching meetings are sent to Anthropic (Claude) when you ask."
+    assert consent in result["before"] and "Private meetings are never searched" in result["before"]
+    assert "Asking Claude about 2 meetings" in result["during"]["text"]
+    assert consent in result["during"]["text"]
+    assert result["during"]["text"].count('data-action="open-item"') == 2
+    assert "disabled" in result["during"]["go"] and "Asking" in result["during"]["go"]
+    assert result["cites"] == ["12", "11"]
+    assert "[M7]" in result["done"]  # no such meeting: not a link
+    assert "Answered by Claude from 2 meetings." in result["done"]
+    assert "disabled" not in result["go"]
+    assert result["posts"] == [
+        {"question": "What did we decide about the launch date?", "preview": True},
+        {"question": "What did we decide about the launch date?"},
+    ]
+    assert result["page"] == "history" and result["sel"] == 12
+    # Sentence case and no middle dots or arrows, as the design system has it.
+    for text in (result["before"], result["during"]["text"], result["done"]):
+        assert "·" not in text and "→" not in text
+
+
+def test_asking_with_no_match_or_no_model_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: null });
+H.routes["/api/meetings/ask"] = () => ({ ok: false,
+  error: "No local model is running. Start Ollama or LM Studio to ask about your meetings" });
+go("meetings");
+await H.advance(0);
+const idle = answerText();
+typeQuestion("launch date");
+await submitQuestion();
+const missing = answerText();
+H.routes["/api/meetings/ask"] = () => ({ ok: true, no_match: true, answer: null, sources: [],
+  message: "No past meeting mentions launch or date. Try words someone would have said in it." });
+await submitQuestion();
+const none = answerText();
+return { idle, missing, none, asks: H.sent("/api/meetings/ask").length };
+""",
+    )
+    assert "run Ollama or LM Studio" in result["idle"]
+    assert "No local model is running" in result["missing"] and "err" in result["missing"]
+    assert "No past meeting mentions launch or date." in result["none"]
+    # No match is known from the first request: nothing is asked of a model.
+    assert result["asks"] == 2
+
+
+def test_the_question_survives_the_page_being_drawn_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + ASK_MEETINGS
+        + """
+go("meetings");
+await H.advance(0);
+typeQuestion("launch date");
+askBox().dataset.input = "ask-meetings"; // the harness's elements don't read their markup
+askBox().focus();
+// A meeting starts: the page is drawn afresh.
+H.routes["/api/live"] = () => live("A");
+await loadLive();
+updateMeetings();
+return { value: askBox().value, focused: document.activeElement === askBox(),
+  unsaved: hasUnsavedWork() };
+""",
+    )
+    assert result == {"value": "launch date", "focused": True, "unsaved": False}

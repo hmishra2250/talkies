@@ -709,6 +709,19 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 
 /* ---------- Meetings ---------- */
 
+/* Ask about your meetings: the question on one line with its button; the answer reads as notes
+   do, each citation a small button that opens its meeting. */
+.askq { display: flex; gap: 8px; align-items: center; }
+.askq .field { flex: 1; min-width: 0; }
+.askq .btn { flex: none; }
+.note.err { color: var(--danger); }
+.answer { margin: 12px 0 0; }
+.answer > :first-child { margin-top: 0; }
+.cite { display: inline-block; height: 18px; padding: 0 6px; margin: 0 1px; border: 0; border-radius: 9px; font-size: 11px; line-height: 18px; font-weight: 600; font-variant-numeric: tabular-nums; vertical-align: 1px; background: var(--hover); color: var(--accInk); }
+.cite:hover { background: var(--sel); }
+.srcs { margin-top: 12px; background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.srcs .ref { margin-right: 8px; font-size: 12px; font-weight: var(--ui-strong); color: var(--accInk); font-variant-numeric: tabular-nums; }
+
 .mtg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(260px, 1fr); gap: 0 20px; align-items: start; }
 .lines { max-height: min(62vh, 560px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
 .ln { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 12px; }
