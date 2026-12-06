@@ -274,6 +274,50 @@ def install_hotkey(
     _run(["gsettings", "set", target, "binding", binding])
 
 
+DESKTOP_ID = "dev.talkies.Window"  # the GNOME window's app id, so its window groups under it
+
+
+def _desktop_exec(argument: str) -> str:
+    """One Exec= argument, quoted as the desktop entry spec asks when it needs to be."""
+
+    if not any(char in argument for char in ' \t"`$\\'):
+        return argument
+    escaped = "".join("\\" + char if char in '"`$\\' else char for char in argument)
+    return f'"{escaped}"'
+
+
+def install_desktop_entry(command: list[str], *, home: Path | None = None) -> Path:
+    """Put Talkies in the app grid (Activities, the dock's app list): it opens the window.
+
+    Linux only. The entry runs ``command`` + ``dashboard``; the icon is the app's own.
+    """
+
+    home = home or Path.home()
+    icon = home / ".local/share/icons/hicolor/scalable/apps" / f"{DESKTOP_ID}.svg"
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes((Path(__file__).parent / "assets/icon.svg").read_bytes())
+    entry = home / ".local/share/applications" / f"{DESKTOP_ID}.desktop"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    exec_line = " ".join(_desktop_exec(part) for part in [*command, "dashboard"])
+    entry.write_text(
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        "Name=Talkies\n"
+        "Comment=Dictation, voice notes and meetings, transcribed on this computer\n"
+        f"Exec={exec_line}\n"
+        f"Icon={DESKTOP_ID}\n"
+        "Terminal=false\n"
+        "Categories=Utility;AudioVideo;Audio;\n"
+        "Keywords=dictation;speech;transcribe;voice;meeting;notes;\n"
+        f"StartupWMClass={DESKTOP_ID}\n"
+        "StartupNotify=true\n",
+        encoding="utf-8",
+    )
+    if shutil.which("update-desktop-database"):
+        _run(["update-desktop-database", str(entry.parent)], check=False)
+    return entry
+
+
 def install(binding: str) -> tuple[Path, str | None]:
     if IS_MACOS:
         # There is no GNOME-style custom shortcut to register; the hold key is the trigger.
@@ -294,6 +338,9 @@ def install(binding: str) -> tuple[Path, str | None]:
     else:
         talkies = shlex.quote(str(command_path))
     command = f"{talkies} toggle"
+    install_desktop_entry(
+        [str(command_path)] if command_path.exists() else [sys.executable, "-m", "talkies"]
+    )
     install_hotkey(binding, command)
     install_hotkey(
         CONTEXT_BINDING,

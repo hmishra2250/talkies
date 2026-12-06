@@ -296,6 +296,11 @@ html[data-shell="native"] .sidebar, html[data-shell="native"] .toolbar { display
 html[data-skin="mac"] .scroller { -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px); mask-image: linear-gradient(180deg, transparent 0, #000 12px); }
 .page { padding: 12px 28px 28px; }
 html[data-skin="gnome"] .page { padding: 12px 32px 24px; max-width: 824px; margin: 0 auto; }
+/* A wide or full-screen window uses its width: pages grow in steps, and a list with its
+   reading pane takes almost all of it. Reading text keeps its own measure (.txt, .lead). */
+@media (min-width: 1280px) { html[data-skin="gnome"] .page { max-width: 1040px; } }
+@media (min-width: 1680px) { html[data-skin="gnome"] .page { max-width: 1200px; } }
+html[data-skin="gnome"] .page[data-layout="split"] { max-width: 1600px; }
 
 /* ---------- type ---------- */
 
@@ -600,11 +605,11 @@ html[data-skin="gnome"] .two > div > .sh:first-child { margin-top: 24px; }
 /* ---------- History: the list, and a reading pane the height of the whole list ---------- */
 
 .scroller[data-fill] { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
-.page[data-layout="split"] { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 380px; column-gap: 20px; }
+.page[data-layout="split"] { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) clamp(380px, 36%, 620px); column-gap: 20px; }
 .page[data-layout="split"] > .list { overflow-y: auto; min-height: 0; padding-bottom: 1px; scrollbar-width: thin; }
 .page[data-layout="split"] > .reading { min-height: 0; }
 html[data-skin="gnome"] .page[data-layout="split"] { display: flex; flex-direction: column; }
-html[data-skin="gnome"] .page[data-layout="split"] > .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 330px; column-gap: 20px; }
+html[data-skin="gnome"] .page[data-layout="split"] > .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 36%, 620px); column-gap: 20px; }
 html[data-skin="gnome"] .page[data-layout="split"] .list { overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 
 /* A day: its own header, its own group, 24 apart. */

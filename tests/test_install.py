@@ -115,7 +115,10 @@ def test_gnome_gets_the_talk_key_and_the_paste_meeting_shortcut(monkeypatch, tmp
     monkeypatch.setattr(install, "IS_MACOS", False)
     monkeypatch.setattr(install, "_run", run)
     monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
+    entries: list[list[str]] = []
+    monkeypatch.setattr(install, "install_desktop_entry", lambda command: entries.append(command))
     install.install("<Control>space")
+    assert len(entries) == 1  # Talkies is put in the app grid
     assert eval(state["custom-keybindings"]) == [  # noqa: S307 - the gsettings list we wrote
         install.KEYBINDING_PATH,
         install.CONTEXT_KEYBINDING_PATH,
@@ -178,3 +181,19 @@ def test_install_builds_the_window_before_talkies_opens_it(monkeypatch, tmp_path
     install.install("Fn")
     # Built first: Talkies opens this version's window, and its daemon finds nothing to build.
     assert order.index("window") < order.index("app")
+
+
+def test_linux_gets_an_app_grid_entry_that_opens_the_window(tmp_path, monkeypatch) -> None:
+    from talkies import install
+
+    monkeypatch.setattr(install.shutil, "which", lambda _name: None)
+    entry = install.install_desktop_entry(["/home/me/.local/bin/talkies"], home=tmp_path)
+    assert entry == tmp_path / ".local/share/applications/dev.talkies.Window.desktop"
+    text = entry.read_text()
+    assert "Name=Talkies\n" in text
+    assert "Exec=/home/me/.local/bin/talkies dashboard\n" in text
+    assert "Icon=dev.talkies.Window\n" in text and "StartupWMClass=dev.talkies.Window\n" in text
+    icon = tmp_path / ".local/share/icons/hicolor/scalable/apps/dev.talkies.Window.svg"
+    assert icon.read_bytes().lstrip().startswith(b"<")
+    spaced = install.install_desktop_entry(["/opt/my apps/python", "-m", "talkies"], home=tmp_path)
+    assert 'Exec="/opt/my apps/python" -m talkies dashboard\n' in spaced.read_text()
