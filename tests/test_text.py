@@ -1,3 +1,5 @@
+import pytest
+
 from talkies.text import normalize_text
 
 
@@ -170,3 +172,29 @@ def test_a_closing_press_enter_is_taken_off() -> None:
     assert take_submit_command("Press Enter") == ("", True)
     assert take_submit_command("Review it and send it.") == ("Review it and send it.", False)
     assert take_submit_command("Press enter to continue.") == ("Press enter to continue.", False)
+
+
+SNIPPETS = {
+    "my calendar link": "https://cal.example/me",
+    "my calendar": "CAL",
+    "sign off": "Best,\nSam",
+    "loop": "say loop again",
+}
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("My calendar link.", "https://cal.example/me"),
+        ("Sign-off", "Best,\nSam"),
+        ("Book a time: my calendar link, thanks.", "Book a time: https://cal.example/me, thanks."),
+        ("Grab a slot: my calendar link.", "Grab a slot: https://cal.example/me"),
+        ("Thanks for the help. Sign off.", "Thanks for the help. Best,\nSam"),
+        ("Is it on my calendar?", "Is it on CAL?"),
+        ("my calendar link and my calendar", "https://cal.example/me and CAL"),
+        ("A loop here", "A say loop again here"),
+        ("Loopholes and calendars stay.", "Loopholes and calendars stay."),
+    ],
+)
+def test_snippets(said: str, written: str) -> None:
+    assert normalize_text(said, snippets=SNIPPETS) == written

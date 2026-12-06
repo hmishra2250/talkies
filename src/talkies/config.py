@@ -100,6 +100,8 @@ class Config:
     transcription: TranscriptionConfig = field(default_factory=TranscriptionConfig)
     behavior: BehaviorConfig = field(default_factory=BehaviorConfig)
     replacements: dict[str, str] = field(default_factory=dict)
+    # Spoken trigger -> saved text, pasted in its place ("my calendar link" -> a URL).
+    snippets: dict[str, str] = field(default_factory=dict)
 
 
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
@@ -184,6 +186,7 @@ def load_config(path: Path | None = None) -> Config:
     transcription = _section(raw, "transcription")
     behavior = _section(raw, "behavior")
     replacements = _section(raw, "replacements")
+    snippets = _section(raw, "snippets")
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -197,6 +200,7 @@ def load_config(path: Path | None = None) -> Config:
             **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
         ),
         replacements={str(k): str(v) for k, v in replacements.items()},
+        snippets={str(k): str(v) for k, v in snippets.items()},
     )
 
 
@@ -224,20 +228,31 @@ def _atomic_write_toml(path: Path, content: str) -> None:
 
 
 def save_replacements(replacements: dict[str, str], path: Path | None = None) -> None:
+    _save_table("replacements", replacements, path)
+
+
+def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
+    _save_table("snippets", snippets, path)
+
+
+def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
+    """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
+
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
-    section = re.search(r"(?m)^\[replacements\][ \t]*$", original)
+    section = re.search(rf"(?m)^\[{name}\][ \t]*$", original)
+    # JSON strings are valid TOML basic strings, line breaks (\n) included.
     lines = "".join(
-        f"{json.dumps(source)} = {json.dumps(target)}\n"
-        for source, target in sorted(replacements.items(), key=lambda pair: pair[0].casefold())
+        f"{json.dumps(source, ensure_ascii=False)} = {json.dumps(target, ensure_ascii=False)}\n"
+        for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
     )
     if section:
         next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
         updated = original[: section.end()] + "\n" + lines + original[end:]
     else:
-        updated = original.rstrip() + "\n\n[replacements]\n" + lines
+        updated = original.rstrip() + f"\n\n[{name}]\n" + lines
     _atomic_write_toml(path, updated)
 
 

@@ -34,6 +34,7 @@ from .config import (
     runtime_dir,
     save_hold_key,
     save_replacements,
+    save_snippets,
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -562,6 +563,7 @@ class TalkiesService:
             spoken_commands=self.config.behavior.spoken_commands and active.mode != "meeting",
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
+            snippets=self.config.snippets if active.mode != "meeting" else None,
         )
         submit = False
         if active.mode == "dictation" and self.config.behavior.press_enter_command:
@@ -756,6 +758,7 @@ class TalkiesService:
             spoken_commands=self.config.behavior.spoken_commands and item["mode"] != "meeting",
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
+            snippets=self.config.snippets if item["mode"] != "meeting" else None,
         )
         if item["mode"] == "dictation" and self.config.behavior.press_enter_command:
             text, _submit = take_submit_command(text)  # a retry never presses keys
@@ -1130,6 +1133,25 @@ class TalkiesService:
         self.config.replacements = values
         return {"ok": True, "replacements": values}
 
+    def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, Any]:
+        """Add, change (same trigger, any case) or remove a snippet, and save it."""
+
+        trigger = " ".join(trigger.split())
+        if len(trigger) < 2 or len(trigger) > 60:
+            raise ValueError("Say-this must be 2–60 characters")
+        if expansion is not None and (not expansion.strip() or len(expansion) > 4000):
+            raise ValueError("The text must be 1–4,000 characters")
+        values = {
+            existing: text
+            for existing, text in self.config.snippets.items()
+            if existing.casefold() != trigger.casefold()
+        }
+        if expansion is not None:
+            values[trigger] = expansion.strip("\n")
+        save_snippets(values)
+        self.config.snippets = values
+        return {"ok": True, "snippets": values}
+
     def hotkey_info(self) -> dict[str, Any]:
         listener = self.hotkeys
         recommendation = listener.recommendation() if listener else None
@@ -1303,6 +1325,12 @@ class TalkiesService:
                 )
             if command == "remove_replacement":
                 return self.update_replacement(str(request.get("phrase", "")), None)
+            if command == "set_snippet":
+                return self.update_snippet(
+                    str(request.get("trigger", "")), str(request.get("expansion", ""))
+                )
+            if command == "remove_snippet":
+                return self.update_snippet(str(request.get("trigger", "")), None)
             if command == "toggle":
                 mode = str(request.get("mode", "dictation"))
                 # A toggled recording runs until the next toggle: hands-free.

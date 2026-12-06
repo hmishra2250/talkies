@@ -5,7 +5,7 @@ from threading import Event
 from types import SimpleNamespace
 
 from talkies.audio import AudioError
-from talkies.config import Config
+from talkies.config import Config, config_dir, load_config
 from talkies.daemon import TalkiesService
 
 
@@ -1084,3 +1084,33 @@ def test_dictation_timing_is_kept_with_the_item(tmp_path: Path, monkeypatch) -> 
     timing = json.loads(timing["metadata_json"])["timing"]
     assert set(timing) == {"audio", "transcribe", "paste", "total"}
     assert timing["total"] >= timing["transcribe"] >= 0
+
+
+def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    added = instance.handle(
+        {
+            "command": "set_snippet",
+            "trigger": " My   Calendar link ",
+            "expansion": "https://cal.example/me",
+        }
+    )
+    assert added["ok"] is True and instance.config.snippets == {
+        "My Calendar link": "https://cal.example/me"
+    }
+    said = {"text": "Grab a time: my calendar link."}
+    instance.transcriber.transcribe = lambda _path: (said["text"], {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "Grab a time: https://cal.example/me"
+    assert instance.injector.value == "Grab a time: https://cal.example/me"
+    instance.handle({"command": "start", "mode": "meeting"})
+    assert instance.handle({"command": "stop"})["text"] == "Grab a time: my calendar link."
+    # The same trigger in another case replaces it; removing takes it out of the saved file.
+    instance.handle({"command": "set_snippet", "trigger": "my calendar link", "expansion": "X"})
+    assert instance.config.snippets == {"my calendar link": "X"}
+    instance.handle({"command": "remove_snippet", "trigger": "MY CALENDAR LINK"})
+    assert instance.config.snippets == {}
+    assert load_config(config_dir() / "config.toml").snippets == {}
+    assert (
+        instance.handle({"command": "set_snippet", "trigger": "x", "expansion": "y"})["ok"] is False
+    )

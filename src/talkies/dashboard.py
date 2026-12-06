@@ -203,6 +203,7 @@ class _DashboardContext:
                 "paste": None,
                 "keep_dictation_audio": None,
                 "replacements": [],
+                "snippets": [],
             }
         transcription = getattr(config, "transcription", None)
         behavior = getattr(config, "behavior", None)
@@ -220,6 +221,13 @@ class _DashboardContext:
             "replacements": [
                 {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
                 for phrase, replacement in sorted(replacements.items())
+            ],
+            "snippets": [
+                {"trigger": trigger, "expansion": expansion}
+                for trigger, expansion in sorted(
+                    (getattr(config, "snippets", {}) or {}).items(),
+                    key=lambda pair: pair[0].casefold(),
+                )
             ],
         }
 
@@ -319,6 +327,20 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, object]:
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Snippets require the service")
+        response = self.target.handle(
+            {
+                "command": "remove_snippet" if expansion is None else "set_snippet",
+                "trigger": trigger,
+                "expansion": expansion,
+            }
+        )
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
     def audio_path(self, transcript_id: int) -> Path:
         item = self.get(transcript_id)
         value = item.get("audio_path")
@@ -394,6 +416,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 if replacement is not None:
                     replacement = str(replacement)
                 settings = self.server.context.update_replacement(phrase, replacement)
+                self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/snippets":
+                payload = self._read_json()
+                expansion = payload.get("expansion")
+                settings = self.server.context.update_snippet(
+                    str(payload.get("trigger", "")),
+                    None if expansion is None else str(expansion),
+                )
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path in MEETING_COMMANDS:

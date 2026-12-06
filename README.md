@@ -279,6 +279,18 @@ with "press enter" (or "hit return") to paste it and press Return, for example t
 message. Say "scratch that" to take back the sentence you just said, or correct yourself as you
 go: "meet Tuesday, no, Wednesday" is written "meet Wednesday". Set `behavior.paste = false` for clipboard-only operation.
 
+Snippets write saved text when you say a phrase: "my calendar link" becomes the link, "sign off"
+your signature, line breaks included. Add them on the Dictionary page or in `[snippets]`:
+
+```toml
+[snippets]
+"my calendar link" = "https://cal.com/you"
+"sign off" = "Best,\nSam"
+```
+
+Case and punctuation in what you say don't matter, the longest phrase wins, and a dictation that
+is only the phrase becomes only the text. Snippets apply to dictations and notes, not meetings.
+
 To try another model, download it once and then change `transcription.model`:
 
 ```bash

@@ -33,6 +33,7 @@ class FakeService:
         self.store = store
         self.config = FakeConfig()
         self.config.replacements = dict(self.config.replacements)
+        self.config.snippets = {}
         self.requests: list[dict[str, object]] = []
 
     def status(self) -> dict[str, object]:
@@ -44,6 +45,10 @@ class FakeService:
             self.config.replacements[str(request["phrase"])] = str(request["replacement"])
         if request["command"] == "remove_replacement":
             self.config.replacements.pop(str(request["phrase"]), None)
+        if request["command"] == "set_snippet":
+            self.config.snippets[str(request["trigger"])] = str(request["expansion"])
+        if request["command"] == "remove_snippet":
+            self.config.snippets.pop(str(request["trigger"]), None)
         return {"ok": True, "command": request["command"]}
 
 
@@ -225,6 +230,13 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
         assert {"phrase": "linux", "replacement": "Linux", "used": 0} not in (
             removed["settings"]["replacements"]
         )
+        snippet = {"trigger": "my address", "expansion": "1 Main St\nSpringfield"}
+        added = _send_json(f"{handle.url}api/snippets", "POST", snippet)
+        assert added["settings"]["snippets"] == [snippet]
+        removed = _send_json(
+            f"{handle.url}api/snippets", "POST", {"trigger": "my address", "expansion": None}
+        )
+        assert removed["settings"]["snippets"] == []
     finally:
         handle.shutdown()
 

@@ -87,3 +87,17 @@ def test_cpu_threads_leave_two_cores_free_between_four_and_eight(monkeypatch) ->
         monkeypatch.setattr(transcriber.os, "cpu_count", lambda cores=cores: cores)
         assert transcriber.cpu_threads() == threads
     assert transcriber.cpu_threads(3) == 3
+
+
+def test_snippets_keep_line_breaks_and_other_settings(tmp_path: Path) -> None:
+    from talkies.config import save_snippets
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[behavior]\npaste = false\n\n[replacements]\n"acme" = "ACME"\n', encoding="utf-8"
+    )
+    snippets = {"sign off": "Best,\nSam — “Talkies”", "my link": 'https://x.example/?a="1"'}
+    save_snippets(snippets, path)
+    config = load_config(path)
+    assert config.snippets == snippets
+    assert config.replacements == {"acme": "ACME"} and config.behavior.paste is False

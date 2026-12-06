@@ -412,7 +412,16 @@ function mountPage() {
         mac()
           ? "Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over. "
           : ""
-      }Fixing a transcript in History teaches you which words to add here.</p>`;
+      }Fixing a transcript in History teaches you which words to add here.</p>
+      <div class="grp-l">Snippets</div>
+      <p class="cap">Say a phrase, and Talkies writes your saved text in its place: a link, an address, a sign-off.</p>
+      <form class="form snip" data-form="snip">
+        <label>When you say<input class="field" name="trigger" maxlength="60" required placeholder="my calendar link" autocomplete="off" spellcheck="false"></label>
+        <label>Write<textarea class="field" name="expansion" maxlength="4000" required rows="1" placeholder="https://cal.com/you" spellcheck="false"></textarea></label>
+        <button type="submit" class="btn pri" style="height:36px">Add Snippet</button>
+      </form>
+      <p class="form-state" data-region="snip-state" role="status"></p>
+      <div data-region="snips"></div>`;
   } else if (S.page === "shortcuts") {
     nodes.page.innerHTML = `<div data-region="keys"></div><div data-region="talk-key"></div>`;
   } else if (S.page === "meetings") {
@@ -431,7 +440,10 @@ function updatePage() {
   else if (page === "notes") nodes.page.innerHTML = notesPage();
   else if (page === "settings") nodes.page.innerHTML = settingsPage();
   else if (page === "history") updateHistory();
-  else if (page === "dictionary") updateDictionary();
+  else if (page === "dictionary") {
+    updateDictionary();
+    updateSnippets();
+  }
   else if (page === "shortcuts") updateShortcuts();
   else if (page === "meetings") updateMeetings();
 }
@@ -991,6 +1003,36 @@ function updateDictionary() {
     .join("")}</div>`;
 }
 
+function updateSnippets() {
+  const list = region("snips");
+  if (!list) return;
+  const all = S.settings?.snippets || [];
+  if (!all.length) {
+    list.innerHTML = `<div class="empty">No snippets yet. Works in dictations and notes, not meetings.</div>`;
+    return;
+  }
+  list.innerHTML = `<div class="rows dict snips"><div class="r hdr"><span>When you say</span><span>Talkies writes</span><span></span></div>${all
+    .map(
+      (s) =>
+        `<div class="r"><span class="w">“${esc(s.trigger)}”</span><span class="h x">${esc(s.expansion)}</span><button type="button" class="icon-btn" data-action="snip-remove" data-trigger="${esc(s.trigger)}" aria-label="Remove ${esc(s.trigger)}" title="Remove">${svg("x")}</button></div>`,
+    )
+    .join("")}</div>`;
+}
+
+async function updateSnippet(trigger, expansion) {
+  const state = region("snip-state");
+  try {
+    const response = await sendJson("/api/snippets", "POST", { trigger, expansion });
+    S.settings = response.settings || S.settings;
+    if (state) state.textContent = expansion ? `Saying “${trigger}” now writes it` : "Removed";
+    updateSnippets();
+    return true;
+  } catch (error) {
+    if (state) state.textContent = error.message;
+    return false;
+  }
+}
+
 /* Shortcuts */
 
 function updateShortcuts() {
@@ -1220,6 +1262,9 @@ async function onClick(event) {
     case "dict-remove":
       await updateReplacement(target.dataset.phrase, null);
       break;
+    case "snip-remove":
+      await updateSnippet(target.dataset.trigger, null);
+      break;
     case "capture":
       await startCapture(target);
       break;
@@ -1265,6 +1310,15 @@ function onChange(event) {
 }
 
 async function onSubmit(event) {
+  const snip = event.target.closest('[data-form="snip"]');
+  if (snip) {
+    event.preventDefault();
+    const data = new FormData(snip);
+    const trigger = String(data.get("trigger") || "").trim();
+    const expansion = String(data.get("expansion") || "").replace(/^\n+|\s+$/g, "");
+    if (trigger && expansion && (await updateSnippet(trigger, expansion))) snip.reset();
+    return;
+  }
   const form = event.target.closest('[data-form="dict"]');
   if (!form) return;
   event.preventDefault();

@@ -296,6 +296,42 @@ def take_submit_command(text: str) -> tuple[str, bool]:
     return kept.rstrip(" ,;:"), True
 
 
+_TRIGGER_GAP = r"[\s,.;:!?\-\u2013\u2014]+"
+
+
+def apply_snippets(text: str, snippets: dict[str, str]) -> str:
+    """Replace each spoken trigger with its saved text (Wispr Flow's Snippets).
+
+    Case and punctuation in the trigger are ignored ("My calendar link." matches "my calendar
+    link"), the longest trigger wins, and the expansion goes in exactly as written. A dictation
+    that is only the trigger becomes only the expansion, without the transcriber's full stop.
+    """
+
+    triggers = {
+        tuple(re.findall(r"[\w']+", trigger.lower())): expansion
+        for trigger, expansion in snippets.items()
+    }
+    triggers.pop((), None)
+    if not triggers or not text:
+        return text
+    ordered = sorted(triggers, key=lambda words: (-len(" ".join(words)), words))
+    alternatives = "|".join(
+        "(" + r"(?<![\w'])" + _TRIGGER_GAP.join(map(re.escape, words)) + r"(?![\w'])" + ")"
+        for words in ordered
+    )
+    whole = re.fullmatch(f"(?:{alternatives})[.!?,;:… ]*", text.strip(), re.IGNORECASE)
+    if whole:
+        return triggers[ordered[_which(whole, len(ordered))]]
+    # One pass, so an expansion is never expanded again. A full stop the transcriber put after
+    # a closing snippet would end a URL or a signature, so it goes; ? and ! are the speaker's.
+    combined = re.compile(f"(?:{alternatives})(?P<stop>\\.$)?", re.IGNORECASE)
+    return combined.sub(lambda match: triggers[ordered[_which(match, len(ordered))]], text)
+
+
+def _which(match: re.Match[str], count: int) -> int:
+    return next(index for index in range(count) if match.group(index + 1) is not None)
+
+
 def normalize_text(
     text: str,
     *,
@@ -303,6 +339,7 @@ def normalize_text(
     spoken_commands: bool = True,
     fillers: bool = False,
     backtrack: bool = False,
+    snippets: dict[str, str] | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
@@ -322,4 +359,6 @@ def normalize_text(
         )
     value = re.sub(r" *\n *", "\n", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
-    return value.strip()
+    value = value.strip()
+    # Last, so an expansion keeps its own spacing, line breaks and punctuation.
+    return apply_snippets(value, snippets) if snippets else value
