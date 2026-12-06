@@ -1303,6 +1303,18 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             window.setTitle_("Talkies")
             window.setTitleVisibility_(NSWindowTitleHidden)
             window.setTitlebarAppearsTransparent_(True)
+            # An empty unified toolbar makes the title bar as tall as the page's toolbar (52 pt),
+            # so macOS centres the traffic lights in it, inside the floating sidebar and level
+            # with the page title, as Finder and Notes draw them.
+            try:
+                from AppKit import NSToolbar
+
+                toolbar = NSToolbar.alloc().initWithIdentifier_("TalkiesWindow")
+                toolbar.setShowsBaselineSeparator_(False)
+                window.setToolbar_(toolbar)
+                window.setToolbarStyle_(3)  # NSWindowToolbarStyleUnified
+            except Exception:
+                LOG.exception("No window toolbar: the traffic lights stay in the short title bar")
             window.setTabbingMode_(NSWindowTabbingModeDisallowed)
             window.setContentMinSize_(WINDOW_METRICS["min_size"])
             window.setBackgroundColor_(canvas)
@@ -1426,7 +1438,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def webView_didFinishNavigation_(self, webview, _navigation):  # noqa: N802
             url = webview.URL()
-            if url is not None and url.scheme() in {"http", "https"}:
+            if url is not None and url.scheme() in {"http", "https"} and not self.vibrancy:
+                # Opaque once the page has painted, unless the window draws the sidebar's
+                # material behind the page: an opaque web view would cover the glass.
                 webview.setValue_forKey_(True, "drawsBackground")
             LOG.info(
                 "Window loaded %s (%s)",
