@@ -248,7 +248,7 @@ class TalkiesService:
         ensure_user_dirs()
         self.config = config or load_config()
         self.recorder = AudioRecorder(self.config.audio)
-        self.transcriber = make_transcriber(self.config.transcription)
+        self.transcriber = make_transcriber(self.config.transcription, fallback=True)
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
@@ -1379,7 +1379,16 @@ class TalkiesService:
                 }
             )
             return empty
-        selection = (active.selection or "")[:COMMAND_SELECTION_CHARS]
+        selection = active.selection or ""
+        if len(selection) > COMMAND_SELECTION_CHARS:
+            # Cutting it would let the reply replace text the model never saw: refuse instead.
+            message = (
+                f"The selection is {len(selection):,} characters; Command Mode takes up to "
+                f"{COMMAND_SELECTION_CHARS:,}. Select less and try again"
+            )
+            notify("Selection too long", message, urgency="critical")
+            publish({"kind": "error", "message": "Selection too long", "detail": "Select less"})
+            return {**empty, "ok": False, "error": message}
         behavior = self.config.behavior
         local = find_model(behavior.notes_model_url, behavior.notes_model)
         if local is None:
@@ -1422,9 +1431,15 @@ class TalkiesService:
         )
         error = None
         try:
-            # With the selection still selected, pasting replaces it.
+            # With the selection still selected, pasting replaces it. The model may take a
+            # while: if another app came to the front meanwhile, the paste would replace
+            # whatever is selected there, so the injector stops and leaves the result on the
+            # clipboard (and it is in History).
             self.injector.inject(
-                result, paste=self.config.behavior.paste, target_window_id=active.target_window_id
+                result,
+                paste=self.config.behavior.paste,
+                target_window_id=active.target_window_id,
+                same_target=True,
             )
             if self.config.behavior.paste:
                 self.store.set_status(transcript_id, "pasted")
@@ -1543,10 +1558,10 @@ class TalkiesService:
         return {"ok": True, "transcript_id": item["id"], "text": text}
 
     def _last_dictation(self) -> dict[str, Any]:
-        for item in self.store.recent(limit=50):
-            if item["mode"] == "dictation" and str(item["text"] or "").strip():
-                return item
-        raise ValueError("No dictation to paste yet")
+        item = self.store.last_dictation()
+        if item is None:
+            raise ValueError("No dictation to paste yet")
+        return item
 
     def paste_last(self, *, paste: bool = True) -> dict[str, Any]:
         """Deliver the most recent non-empty dictation, cancelled or not, to the focused app."""

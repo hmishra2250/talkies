@@ -163,6 +163,24 @@ class TranscriptStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def last_dictation(self) -> dict[str, object] | None:
+        """The newest non-empty dictation made in Talkies, cancelled or not.
+
+        Rows imported from another app (Wispr Flow) are left out: an import adds old
+        dictations with newer ids, and Paste Last must still paste what was said last here.
+        """
+
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                """SELECT * FROM transcripts
+                   WHERE mode = 'dictation' AND trim(coalesce(text, '')) != ''
+                     AND NOT (json_valid(metadata_json)
+                              AND json_extract(metadata_json, '$.source') IS NOT NULL)
+                   ORDER BY id DESC LIMIT 1"""
+            ).fetchone()
+        return dict(row) if row else None
+
     def get(self, transcript_id: int) -> dict[str, object] | None:
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row

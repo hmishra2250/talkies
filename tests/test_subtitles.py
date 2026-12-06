@@ -72,7 +72,7 @@ def test_cli_writes_subtitles_with_the_local_model(tmp_path: Path, monkeypatch, 
     first, second = tmp_path / "a.wav", tmp_path / "b.wav"
     _wav(first, 1.0)
     _wav(second, 1.0)
-    monkeypatch.setattr(transcriber, "make_transcriber", lambda _config: FakeTranscriber())
+    monkeypatch.setattr(transcriber, "make_transcriber", lambda *_a, **_k: FakeTranscriber())
     assert cli.main(["transcribe", str(first), "-o", str(tmp_path / "a.srt")]) == 0
     assert (tmp_path / "a.srt").read_text().startswith("1\n00:00:00,000 --> 00:00:01,000\nHello")
     assert cli.main(["transcribe", str(first), str(second), "-f", "vtt"]) == 0
@@ -80,3 +80,26 @@ def test_cli_writes_subtitles_with_the_local_model(tmp_path: Path, monkeypatch, 
     assert cli.main(["transcribe", str(first)]) == 0
     assert capsys.readouterr().out == "Hello\n"  # um removed, as configured
     assert cli.main(["transcribe", str(tmp_path / "missing.wav")]) == 1
+
+
+def test_cli_never_writes_over_an_input_or_one_output_twice(tmp_path: Path, monkeypatch) -> None:
+    from talkies import cli, transcriber
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(transcriber, "make_transcriber", lambda *_a, **_k: FakeTranscriber())
+    source = tmp_path / "interview.wav"
+    _wav(source, 1.0)
+    audio = source.read_bytes()
+    assert cli.main(["transcribe", str(source), "-o", str(source)]) == 2
+    assert source.read_bytes() == audio  # the recording is untouched
+    # Two recordings with one name would both be written to interview.txt.
+    other = tmp_path / "interview.mp3"
+    other.write_bytes(audio)
+    assert cli.main(["transcribe", str(source), str(other)]) == 2
+    assert not (tmp_path / "interview.txt").exists()
+    # A transcript named like its input (notes.txt in, txt out) would replace it.
+    notes = tmp_path / "notes.txt"
+    notes.write_bytes(audio)
+    assert cli.main(["transcribe", str(notes), str(source), "-f", "txt"]) == 2
+    assert notes.read_bytes() == audio
+    assert cli.main(["transcribe", str(source), "-o", str(tmp_path / "out.txt")]) == 0

@@ -40,6 +40,16 @@ class AccessibilityRequired(InjectionError):
     """Pasting is blocked until Talkies is allowed to control the computer (macOS)."""
 
 
+class FocusChanged(InjectionError):
+    """Another app came to the front, so the text was left on the clipboard, not pasted."""
+
+
+FOCUS_CHANGED = (
+    "Another app came to the front, so the result was not pasted there. "
+    "It is on the clipboard and in History"
+)
+
+
 TERMINAL_WINDOW_CLASSES = {
     "alacritty",
     "gnome-terminal",
@@ -72,6 +82,90 @@ def _run(command: list[str], *, input_text: str | None = None) -> subprocess.Com
         capture_output=True,
         check=False,
     )
+
+
+def _run_bytes(command: list[str], *, data: bytes | None = None) -> bytes | None:
+    """Run a clipboard tool on raw bytes (an image); its output, or None when it failed."""
+
+    if data is not None:
+        # As in _run: xclip's selection-owning child must not hold a captured pipe.
+        result = subprocess.run(
+            command, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
+        )
+        return b"" if result.returncode == 0 else None
+    result = subprocess.run(command, capture_output=True, check=False)
+    return result.stdout if result.returncode == 0 else None
+
+
+_X11_CLIPBOARD = ["xclip", "-selection", "clipboard"]
+
+
+def _x11_clipboard() -> tuple[str, str | bytes] | None:
+    """What the X11 clipboard holds, to put back later: ("text", its text), or (a MIME type,
+    its bytes) when it holds no text (a copied image); None when it is empty."""
+
+    text = _run([*_X11_CLIPBOARD, "-o"])
+    if text.returncode == 0:
+        return ("text", text.stdout)
+    targets = _run([*_X11_CLIPBOARD, "-t", "TARGETS", "-o"])
+    if targets.returncode != 0:
+        return None
+    for target in targets.stdout.split():
+        if "/" not in target:
+            continue  # TARGETS, TIMESTAMP, MULTIPLE: about the selection, not data
+        data = _run_bytes([*_X11_CLIPBOARD, "-t", target, "-o"])
+        if data:
+            return (target, data)
+    return None
+
+
+def _x11_restore(saved: tuple[str, str | bytes] | None) -> None:
+    if saved is not None and saved[0] != "text":
+        _run_bytes([*_X11_CLIPBOARD, "-t", saved[0], "-in"], data=bytes(saved[1]))
+        return
+    _run([*_X11_CLIPBOARD, "-in"], input_text=str(saved[1]) if saved else "")
+
+
+def _mac_pasteboard_items(board) -> list[dict[str, object]]:
+    """Every item on the pasteboard with the data of each of its types (text, an image, a
+    file), so it can be put back exactly; pbpaste would see only the text."""
+
+    saved = []
+    for item in board.pasteboardItems() or ():
+        kinds = {}
+        for kind in item.types() or ():
+            data = item.dataForType_(kind)
+            if data is not None:
+                kinds[str(kind)] = data
+        if kinds:
+            saved.append(kinds)
+    return saved
+
+
+def _mac_restore_pasteboard(board, saved: list[dict[str, object]]) -> None:
+    from AppKit import NSPasteboardItem
+
+    board.clearContents()
+    items = []
+    for kinds in saved:
+        item = NSPasteboardItem.alloc().init()
+        for kind, data in kinds.items():
+            item.setData_forType_(data, kind)
+        items.append(item)
+    if items:
+        board.writeObjects_(items)
+
+
+def _post_mac_copy() -> None:
+    import Quartz
+
+    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+    for down in (True, False):
+        event = Quartz.CGEventCreateKeyboardEvent(source, _C_KEYCODE, down)
+        # Command alone: a modifier still held for the shortcut must not join in.
+        Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+        time.sleep(0.01)
 
 
 def active_window_id() -> str | None:
@@ -128,21 +222,29 @@ class TextInjector:
         paste: bool = True,
         target_window_id: str | None = None,
         submit: bool = False,
+        same_target: bool = False,
     ) -> None:
-        """Paste the text (or only copy it), then press Return if ``submit``."""
+        """Paste the text (or only copy it), then press Return if ``submit``.
+
+        A dictation follows the focus to whichever app is in front. With ``same_target`` (a
+        command, which replaces a selection) a different app in front raises FocusChanged
+        instead, with the text left on the clipboard.
+        """
 
         if not text:
             return
         if IS_MACOS:
-            self._inject_macos(text, paste=paste, target_app_id=target_window_id, submit=submit)
+            self._inject_macos(
+                text,
+                paste=paste,
+                target_app_id=target_window_id,
+                submit=submit,
+                same_target=same_target,
+            )
             return
         if not shutil.which("xclip"):
             raise InjectionError("xclip is required for clipboard injection")
-        previous = ""
-        if self.restore_clipboard:
-            result = _run(["xclip", "-selection", "clipboard", "-o"])
-            if result.returncode == 0:
-                previous = result.stdout
+        previous = _x11_clipboard() if self.restore_clipboard else None
         clipboard_changed = False
         try:
             result = _run(["xclip", "-selection", "clipboard", "-in"], input_text=text)
@@ -159,6 +261,9 @@ class TextInjector:
                 if not target:
                     raise InjectionError("Could not identify the target window")
                 current = active_window_id()
+                if current != target and same_target:
+                    clipboard_changed = False  # the text stays there for the user to paste
+                    raise FocusChanged(FOCUS_CHANGED)
                 if current != target:
                     LOG.warning(
                         "Focus changed during transcription; pasting into the new active "
@@ -183,7 +288,7 @@ class TextInjector:
         finally:
             if self.restore_clipboard and clipboard_changed and paste:
                 time.sleep(self.restore_delay_ms / 1000)
-                _run(["xclip", "-selection", "clipboard", "-in"], input_text=previous)
+                _x11_restore(previous)
 
     def press_return(self) -> None:
         """Press Return in the focused app, once a paste has had time to land."""
@@ -215,7 +320,8 @@ class TextInjector:
             return None
         target = active_window_id()
         shortcut = "ctrl+shift+c" if active_window_paste_shortcut(target) != "ctrl+v" else "ctrl+c"
-        previous = _run(["xclip", "-selection", "clipboard", "-o"])
+        # Text or not (a copied image): what is there is put back afterwards.
+        previous = _x11_clipboard()
         marker = f"talkies-selection-{time.monotonic_ns()}"
         if _run(["xclip", "-selection", "clipboard", "-in"], input_text=marker).returncode != 0:
             return None
@@ -228,13 +334,9 @@ class TextInjector:
                     return copied.stdout or None
             return None
         finally:
-            _run(
-                ["xclip", "-selection", "clipboard", "-in"],
-                input_text=previous.stdout if previous.returncode == 0 else "",
-            )
+            _x11_restore(previous)
 
     def _copy_selection_macos(self) -> str | None:
-        import Quartz
         from AppKit import NSPasteboard, NSPasteboardTypeString
 
         from . import macos
@@ -243,20 +345,14 @@ class TextInjector:
             raise AccessibilityRequired("Reading the selection needs Accessibility permission")
         board = NSPasteboard.generalPasteboard()
         before = board.changeCount()
-        previous = macos.read_clipboard()
-        source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
-        for down in (True, False):
-            event = Quartz.CGEventCreateKeyboardEvent(source, _C_KEYCODE, down)
-            # Command alone: a modifier still held for the shortcut must not join in.
-            Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
-            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-            time.sleep(0.01)
+        # Every type, not only text: a copied screenshot must survive reading the selection.
+        previous = _mac_pasteboard_items(board)
+        _post_mac_copy()
         for _ in range(15):
             time.sleep(0.02)
             if board.changeCount() != before:
                 text = board.stringForType_(NSPasteboardTypeString)
-                if previous:
-                    macos.write_clipboard(previous)
+                _mac_restore_pasteboard(board, previous)
                 return str(text) if text else None
         return None  # nothing selected: the clipboard never changed
 
@@ -283,7 +379,13 @@ class TextInjector:
             raise InjectionError(result.stderr.strip() or "Could not undo in the active window")
 
     def _inject_macos(
-        self, text: str, *, paste: bool, target_app_id: str | None, submit: bool = False
+        self,
+        text: str,
+        *,
+        paste: bool,
+        target_app_id: str | None,
+        submit: bool = False,
+        same_target: bool = False,
     ) -> None:
         from . import macos
 
@@ -295,12 +397,21 @@ class TextInjector:
                 else "Pasting needs Accessibility permission"
             )
         previous = macos.read_clipboard() if self.restore_clipboard else None
+        board = image = None
+        if self.restore_clipboard and not previous:
+            # pbpaste sees only text; a copied image is read whole from the pasteboard instead.
+            from AppKit import NSPasteboard
+
+            board = NSPasteboard.generalPasteboard()
+            image = _mac_pasteboard_items(board)
         if not macos.write_clipboard(text):
             raise InjectionError("Could not update the clipboard")
         if not paste:
             return
+        current, _name = macos.frontmost_app()
+        if same_target and target_app_id and current != target_app_id:
+            raise FocusChanged(FOCUS_CHANGED)  # the text stays on the clipboard
         try:
-            current, _name = macos.frontmost_app()
             if target_app_id and current != target_app_id:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active app instead"
@@ -309,8 +420,10 @@ class TextInjector:
             if submit:
                 self.press_return()
         finally:
-            # pbpaste returns "" for images and other non-text content; leave the dictated
-            # text in place then rather than wiping the clipboard.
+            # An empty clipboard is left holding the dictated text rather than wiped.
             if previous:
                 time.sleep(self.restore_delay_ms / 1000)
                 macos.write_clipboard(previous)
+            elif image:
+                time.sleep(self.restore_delay_ms / 1000)
+                _mac_restore_pasteboard(board, image)

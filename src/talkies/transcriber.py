@@ -41,15 +41,109 @@ def resolve_model(config: TranscriptionConfig) -> str:
     return wanted
 
 
-def make_transcriber(config: TranscriptionConfig) -> Any:
-    """A transcriber for the configured model: Parakeet or Whisper."""
+def make_transcriber(config: TranscriptionConfig, *, fallback: bool = False) -> Any:
+    """A transcriber for the configured model: Parakeet or Whisper.
+
+    With ``fallback``, a Parakeet that fails to load (Metal unavailable, a broken runtime)
+    hands over to an installed Whisper. A model asked for by name, to compare or benchmark,
+    goes without, so its results are never another model's under its name.
+    """
 
     from . import parakeet
 
     resolved = replace(config, model=resolve_model(config))
     if parakeet.is_parakeet(resolved.model):
-        return parakeet.ParakeetTranscriber(resolved)
+        engine = parakeet.ParakeetTranscriber(resolved)
+        if not fallback:
+            return engine
+        english = (config.language or "").lower().startswith("en")
+        whisper = replace(resolved, model=WHISPER_FALLBACK if english else "small")
+        return ParakeetOrWhisper(engine, whisper)
     return Transcriber(resolved)
+
+
+def whisper_installed(name: str) -> bool:
+    """A Whisper model already downloaded, so it loads without the network."""
+
+    try:
+        from faster_whisper.utils import _MODELS
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return False
+    repo = _MODELS.get(name)
+    return bool(repo) and isinstance(try_to_load_from_cache(repo, "model.bin"), str)
+
+
+class ParakeetOrWhisper:
+    """Parakeet, with Whisper standing in once Parakeet fails to load.
+
+    resolve_model picks Parakeet before it has loaded, so a failure that only shows on loading
+    is caught here; without it every dictation would retry the same failing load.
+    """
+
+    def __init__(self, parakeet: Any, whisper: TranscriptionConfig) -> None:
+        self._engine = parakeet
+        self._whisper = whisper
+        self._lock = Lock()
+
+    @property
+    def engine(self) -> Any:
+        return self._engine
+
+    @property
+    def config(self) -> Any:
+        return self._engine.config
+
+    @property
+    def loaded(self) -> bool:
+        return bool(self._engine.loaded)
+
+    @property
+    def backend(self) -> str:
+        return str(self._engine.backend)
+
+    def load(self) -> None:
+        engine = self._engine
+        try:
+            engine.load()
+            return
+        except Exception:
+            if isinstance(engine, Transcriber) or not whisper_installed(self._whisper.model):
+                raise
+            LOG.exception(
+                "%s could not load; using Whisper %s instead",
+                engine.config.model,
+                self._whisper.model,
+            )
+        with self._lock:
+            if self._engine is engine:
+                self._engine = Transcriber(self._whisper)
+                try:
+                    engine.close()
+                except Exception:  # noqa: BLE001 - only letting go of what never loaded
+                    LOG.debug("Closing the failed Parakeet", exc_info=True)
+        self._engine.load()
+
+    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+        try:
+            self.load()
+        except Exception as exc:
+            raise TranscriptionError(f"Transcription failed: {exc}") from exc
+        return self._engine.transcribe(audio_path)
+
+    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+        self.load()
+        return self._engine.transcribe_samples(samples)
+
+    def transcribe_words(self, samples: Any) -> list[tuple[Any, ...]]:
+        """Parakeet's segments with word times; Whisper's, without, once it stands in."""
+
+        self.load()
+        words = getattr(self._engine, "transcribe_words", None)
+        return words(samples) if words else self._engine.transcribe_samples(samples)
+
+    def close(self) -> None:
+        self._engine.close()
 
 
 # Whisper models worth offering to compare with, in order; others still work by name.
@@ -62,16 +156,7 @@ def installed_models() -> list[str]:
     from . import parakeet
 
     names = [name for name in parakeet.MODELS if parakeet.available(name)]
-    try:
-        from faster_whisper.utils import _MODELS
-        from huggingface_hub import try_to_load_from_cache
-    except ImportError:
-        return names
-    for name in COMPARE_WHISPER:
-        repo = _MODELS.get(name)
-        if repo and isinstance(try_to_load_from_cache(repo, "model.bin"), str):
-            names.append(f"whisper:{name}")
-    return names
+    return names + [f"whisper:{name}" for name in COMPARE_WHISPER if whisper_installed(name)]
 
 
 def cpu_threads(configured: int = 0) -> int:

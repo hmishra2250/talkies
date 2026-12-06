@@ -255,6 +255,21 @@ def test_history_import_adds_only_what_is_new(database: Path, tmp_path: Path) ->
     assert insights["dictations"] == 5
 
 
+def test_imported_history_does_not_change_what_paste_last_pastes(
+    database: Path, tmp_path: Path
+) -> None:
+    from talkies.store import TranscriptStore
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    assert store.last_dictation() is None
+    saved = {"audio_path": None, "note_path": None, "metadata": {}}
+    today = store.save(mode="dictation", text="said in Talkies today", status="pasted", **saved)
+    # Old Wispr dictations arrive afterwards, with newer ids.
+    assert wispr.import_history(store, database) == (5, 0)
+    assert store.recent(limit=1)[0]["id"] > today
+    assert store.last_dictation()["id"] == today
+
+
 def test_app_names_from_bundle_identifiers() -> None:
     assert wispr.app_name("com.tinyspeck.slackmacgap") == "Slack"
     assert wispr.app_name("com.apple.Terminal") == "Terminal"

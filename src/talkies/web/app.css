@@ -388,6 +388,7 @@ kbd, .kk {
   resize: vertical;
 }
 mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(--wa); border-radius: 3px; padding: 0 2px; }
+del.fix { color: var(--wd); text-decoration: line-through; }
 .fixnote { font-size: 13.5px; color: var(--wd); background: var(--wb); border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; box-shadow: 0 0 0 1px var(--wl); }
 .wave { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; font-size: 13px; color: var(--wd); font-variant-numeric: tabular-nums; }
 .wave .play { width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--wi); color: var(--wb); display: grid; place-items: center; flex: none; }

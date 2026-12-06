@@ -777,8 +777,9 @@ function compareCard(item) {
   let result = "";
   if (c.error) result = `<div class="cap">${esc(c.error)}</div>`;
   else if (c.text !== undefined && c.text !== null) {
-    const diff = c.text ? wordDiff(item.text || "", c.text) : null;
-    const same = diff && !diff.pairs.length;
+    // Words only added or only left out count too: "Do not approve" against "Approve".
+    const diff = c.text ? wordDiff(item.text || "", c.text, { removed: true }) : null;
+    const same = diff && !diff.changed;
     result = `<div class="cap">${esc(c.model)} · ${c.seconds.toFixed(1)} s${c.loaded ? " (with loading)" : ""}${same ? " · the same words" : ""}</div>
       <div class="txt">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="cap">No speech</span>'}</div>
       ${c.text && !same ? '<button type="button" class="btn sm pri" data-action="compare-use">Use This Version</button>' : ""}`;
@@ -2045,8 +2046,10 @@ function caps(binding, literal = false) {
   return parts.map((part) => `<kbd>${esc(literal ? part : keyLabel(part))}</kbd>`).join("");
 }
 
-/* Word-level diff of what was heard against what was written; highlights the changed words. */
-function wordDiff(raw, text) {
+/* Word-level diff of what was heard against what was written; highlights the changed words.
+   pairs holds the replaced words (for the dictionary); changed is true for any difference,
+   additions and removals alone included. With removed, left-out words show struck through. */
+function wordDiff(raw, text, { removed: showRemoved = false } = {}) {
   const a = raw.split(/\s+/).filter(Boolean);
   const b = text.split(/\s+/).filter(Boolean);
   if (!a.length || !b.length || a.length * b.length > 200000) return null;
@@ -2061,9 +2064,12 @@ function wordDiff(raw, text) {
   }
   const out = [];
   const pairs = [];
+  let changed = false;
   let removed = [];
   let added = [];
   const flush = () => {
+    if (added.length || removed.length) changed = true;
+    if (showRemoved && removed.length) out.push(`<del class="fix">${esc(removed.join(" "))}</del>`);
     if (added.length) out.push(`<mark class="fix">${esc(added.join(" "))}</mark>`);
     if (added.length && removed.length) pairs.push([added.join(" "), removed.join(" ")]);
     removed = [];
@@ -2086,7 +2092,7 @@ function wordDiff(raw, text) {
     }
   }
   flush();
-  return { html: out.join(" "), pairs };
+  return { html: out.join(" "), pairs, changed };
 }
 
 /* ---------- keys ---------- */

@@ -290,11 +290,34 @@ def _transcribe_files(args: argparse.Namespace) -> int:
     if fmt is None:
         suffix = args.output.suffix.lstrip(".").lower() if args.output else ""
         fmt = suffix if suffix in FORMATS else "txt"
+    to_files = bool(args.output) or len(args.files) > 1
+    if to_files:
+        # Checked before anything is written: an output that is one of the inputs would
+        # truncate that recording, and two inputs writing one output would keep only the last.
+        targets = [args.output or path.with_suffix(f".{fmt}") for path in args.files]
+        inputs = {path.resolve() for path in args.files}
+        seen: set[Path] = set()
+        for target in targets:
+            resolved = target.resolve()
+            # samefile also catches a hard link, or other letter case on a Mac's disk.
+            if resolved in inputs or (
+                target.exists() and any(_same_file(target, path) for path in args.files)
+            ):
+                print(f"talkies: {target} is an input file; choose another output", file=sys.stderr)
+                return 2
+            if resolved in seen:
+                print(
+                    f"talkies: two inputs would both be written to {target}; "
+                    "transcribe them separately with --output",
+                    file=sys.stderr,
+                )
+                return 2
+            seen.add(resolved)
     config = load_config()
     transcription = config.transcription
     if args.model:
         transcription = replace(transcription, model=args.model)
-    transcriber = make_transcriber(transcription)
+    transcriber = make_transcriber(transcription, fallback=True)
     behavior = config.behavior
     vocabulary = (
         vocabulary_terms(transcription.initial_prompt, config.replacements)
@@ -324,7 +347,7 @@ def _transcribe_files(args: argparse.Namespace) -> int:
         output = render(segments, fmt)
         seconds = segments[-1][1] if segments else 0.0
         took = time.perf_counter() - started
-        if args.output or len(args.files) > 1:
+        if to_files:
             target = args.output or path.with_suffix(f".{fmt}")
             target.write_text(output, encoding="utf-8")
             print(f"{target} ({_clock(seconds)} of speech in {took:.1f} s)", file=sys.stderr)
@@ -332,6 +355,13 @@ def _transcribe_files(args: argparse.Namespace) -> int:
             sys.stdout.write(output)
             print(f"({_clock(seconds)} of speech in {took:.1f} s)", file=sys.stderr)
     return 1 if failed else 0
+
+
+def _same_file(first: Path, second: Path) -> bool:
+    try:
+        return first.samefile(second)
+    except OSError:
+        return False
 
 
 def _clock(seconds: float) -> str:

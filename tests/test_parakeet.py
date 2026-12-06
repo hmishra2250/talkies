@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import numpy as np
+import pytest
 
 from talkies import parakeet
 from talkies.config import TranscriptionConfig
@@ -21,6 +24,52 @@ def test_whisper_stands_in_when_parakeet_is_missing(monkeypatch) -> None:
     assert resolve_model(TranscriptionConfig(model="parakeet-tdt-0.6b-v2")) == "small.en"
     transcriber = make_transcriber(TranscriptionConfig())
     assert isinstance(transcriber, Transcriber) and transcriber.config.model == "small.en"
+
+
+class _BrokenParakeet:
+    def __init__(self) -> None:
+        self.config = TranscriptionConfig(model="parakeet-tdt-0.6b-v2")
+        self.loaded = False
+        self.closed = False
+        self.loads = 0
+
+    def load(self) -> None:
+        self.loads += 1
+        raise RuntimeError("Metal is not available")
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_an_installed_whisper_stands_in_when_parakeet_fails_to_load(monkeypatch) -> None:
+    from talkies import transcriber as module
+
+    monkeypatch.setattr(parakeet, "available", lambda _model: True)
+    wrapped = make_transcriber(TranscriptionConfig(), fallback=True)
+    assert isinstance(wrapped, module.ParakeetOrWhisper)
+    assert wrapped.config.model == "parakeet-tdt-0.6b-v2"
+
+    broken = _BrokenParakeet()
+    whisper_loads = []
+    monkeypatch.setattr(Transcriber, "load", lambda self: whisper_loads.append(self.config.model))
+    monkeypatch.setattr(module, "whisper_installed", lambda name: name == "small.en")
+    wrapped = module.ParakeetOrWhisper(broken, TranscriptionConfig(model="small.en"))
+    wrapped.load()
+    assert broken.closed and whisper_loads == ["small.en"]
+    assert isinstance(wrapped.engine, Transcriber) and wrapped.config.model == "small.en"
+    wrapped.load()
+    assert broken.loads == 1  # the next dictation does not try Parakeet again
+
+    # Without Whisper downloaded, the failure is reported as it was: nothing is fetched.
+    monkeypatch.setattr(module, "whisper_installed", lambda _name: False)
+    broken = _BrokenParakeet()
+    wrapped = module.ParakeetOrWhisper(broken, TranscriptionConfig(model="small.en"))
+    with pytest.raises(module.TranscriptionError, match="Metal"):
+        wrapped.transcribe(Path("missing.wav"))
+    assert wrapped.engine is broken
+
+    # A model asked for by name (to compare or benchmark) is that model or nothing.
+    assert isinstance(make_transcriber(TranscriptionConfig()), parakeet.ParakeetTranscriber)
 
 
 def test_the_installer_written_small_en_reads_as_auto(tmp_path) -> None:

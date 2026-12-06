@@ -81,10 +81,12 @@ class FakeInjector:
         paste: bool = True,
         target_window_id: str | None = None,
         submit: bool = False,
+        same_target: bool = False,
     ) -> None:
         self.value = text
         self.target = target_window_id
         self.submitted += submit
+        self.same_target = same_target
 
     def press_return(self) -> None:
         self.returns += 1
@@ -1389,6 +1391,69 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert row["mode"] == "command" and row["status"] == "pasted"
     metadata = json.loads(row["metadata_json"])
     assert metadata["instruction"] == "Make this more formal." and metadata["selection_chars"] == 22
+
+
+def _command_model(monkeypatch) -> list[str]:
+    from talkies.writeup import LocalModel
+
+    asked: list[str] = []
+    monkeypatch.setattr(
+        "talkies.daemon.find_model",
+        lambda *_a: LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3"),
+    )
+    monkeypatch.setattr(
+        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or "UP"
+    )
+    return asked
+
+
+def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies.daemon import COMMAND_SELECTION_CHARS
+
+    instance = service(tmp_path, monkeypatch)
+    instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS + "the tail"
+    instance.transcriber.transcribe = lambda _path: ("Make this uppercase.", {})
+    asked = _command_model(monkeypatch)
+    instance.handle({"command": "start", "mode": "command"})
+    done = instance.handle({"command": "stop"})
+    # Cutting the selection would let the reply replace the tail the model never saw.
+    assert done["ok"] is False and "Select less" in done["error"]
+    assert asked == [] and instance.injector.value == ""
+    assert instance.active is None
+
+    # At the limit exactly, the whole selection goes to the model.
+    instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS
+    instance.handle({"command": "start", "mode": "command"})
+    assert instance.handle({"command": "stop"})["ok"]
+    assert asked[0].endswith("a" * COMMAND_SELECTION_CHARS)
+
+
+def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies.injector import FOCUS_CHANGED, FocusChanged
+
+    instance = service(tmp_path, monkeypatch)
+    instance.injector = RefusingInjector(FocusChanged(FOCUS_CHANGED))
+    instance.injector.copy_selection = lambda: "hey can u send the doc"
+    instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
+    _command_model(monkeypatch)
+    instance.handle({"command": "start", "mode": "command"})
+    done = instance.handle({"command": "stop"})
+    assert done["ok"] is False and "clipboard" in done["error"]
+    assert done["status"] == "saved" and done["text"] == "UP"
+    row = instance.store.get(done["transcript_id"])  # the result is kept in History
+    assert row["text"] == "UP" and row["status"] == "saved"
+
+    # The real paste asks the injector to keep to the app the command started in.
+    instance = service(tmp_path, monkeypatch)
+    instance.injector.copy_selection = lambda: "hey can u send the doc"
+    instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
+    instance.handle({"command": "start", "mode": "command"})
+    instance.handle({"command": "stop"})
+    assert instance.injector.same_target is True and instance.injector.target == "42"
 
 
 def test_command_mode_without_a_local_model_says_so(tmp_path: Path, monkeypatch) -> None:
