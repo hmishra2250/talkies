@@ -543,5 +543,5 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 html[data-skin="mac"][data-vibrancy],
 html[data-skin="mac"][data-vibrancy] body,
 html[data-skin="mac"][data-vibrancy] .app { background: transparent; }
-html[data-skin="mac"][data-vibrancy] .sidebar { background: color-mix(in srgb, var(--side) 72%, transparent); }
+html[data-skin="mac"][data-vibrancy] .sidebar { background: color-mix(in srgb, var(--side) 30%, transparent); }
 .side-foot[data-state="ready"] .dot { background: var(--wa); }
