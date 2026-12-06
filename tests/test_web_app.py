@@ -436,3 +436,30 @@ return { opened: { page: opened.page, back: opened.back }, went, page: S.page,
         "back": False,
         "again": False,
     }
+
+
+def test_keys_and_apps_are_named_as_people_know_them(tmp_path: Path) -> None:
+    # Linux laptops send the Copilot key as Super + Shift + a spare XF86 keysym; Talkies' own
+    # window reports its app id as its class.
+    result = run_page(
+        tmp_path,
+        """
+return {
+  copilot: describeBinding("Super_L+Shift_L+XF86TouchpadOff"),
+  f23: describeBinding("Shift_L+Super_L+F23"),
+  plain: describeBinding("Control_R"),
+  xf86: describeBinding("XF86Tools"),
+  app: appName({ mode: "dictation", app_name: "dev.talkies.Window" }),
+  other: appName({ mode: "dictation", app_name: "Slack" }),
+};
+""",
+        search="?skin=gnome",
+    )
+    assert result == {
+        "copilot": "the Copilot key",
+        "f23": "the Copilot key",
+        "plain": "Right Ctrl",
+        "xf86": "Tools",
+        "app": "Talkies",
+        "other": "Slack",
+    }

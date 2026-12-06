@@ -25,6 +25,12 @@ def test_window_app_name_uses_x11_class(monkeypatch) -> None:
         injector, "_run", lambda _command: result('WM_CLASS(STRING) = "code", "Code"\n')
     )
     assert injector.window_app_name("10") == "Code"
+    monkeypatch.setattr(
+        injector,
+        "_run",
+        lambda _command: result('WM_CLASS(STRING) = "dev.talkies.Window", "dev.talkies.Window"\n'),
+    )
+    assert injector.window_app_name("10") == "Talkies"
 
 
 def test_paste_failure_restores_clipboard(monkeypatch) -> None:

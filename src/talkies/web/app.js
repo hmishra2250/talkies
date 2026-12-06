@@ -2396,8 +2396,13 @@ function spark(values, from, to) {
 function appName(item) {
   if (item.mode === "note") return "Voice note";
   if (item.mode === "meeting") return "Meeting";
-  if (item.mode === "command") return item.app_name ? `Command in ${item.app_name}` : "Command";
-  return item.app_name || "Dictation";
+  if (item.mode === "command") return item.app_name ? `Command in ${appLabel(item.app_name)}` : "Command";
+  return appLabel(item.app_name) || "Dictation";
+}
+
+/* Talkies' own windows report their app id (dev.talkies.Window) as the window class. */
+function appLabel(name) {
+  return name && name.startsWith("dev.talkies") ? "Talkies" : name;
 }
 
 function caps(binding, literal = false) {
@@ -2469,11 +2474,21 @@ const LINUX_KEYS = {
 
 function keyLabel(part) {
   const table = mac() ? MAC_KEYS : LINUX_KEYS;
-  return table[part] || part.replace(/_/g, " ");
+  return table[part] || part.replace(/^XF86/, "").replace(/_/g, " ");
 }
 
+/* The Copilot key on Linux laptops arrives as Super + Shift + a spare XF86 keysym (most
+   often XF86TouchpadOff, sometimes F23); it is one key, so it is named as one. */
+const COPILOT_PARTS = new Set(["XF86TouchpadOff", "F23", "XF86Copilot", "XF86Assistant"]);
+
 function describeBinding(binding) {
-  return String(binding || "").split("+").filter(Boolean).map(keyLabel).join(" + ");
+  const parts = String(binding || "").split("+").filter(Boolean);
+  const last = parts[parts.length - 1];
+  const rest = parts.slice(0, -1).map((part) => part.replace(/_[LR]$/, ""));
+  if (COPILOT_PARTS.has(last) && rest.every((part) => part === "Super" || part === "Shift")) {
+    return "the Copilot key";
+  }
+  return parts.map(keyLabel).join(" + ");
 }
 
 /* ---------- toast and HTTP ---------- */

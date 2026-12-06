@@ -186,6 +186,8 @@ def window_app_name(window_id: str | None) -> str | None:
     if result.returncode != 0:
         return None
     names = re.findall(r'"([^"]+)"', result.stdout)
+    if names and names[-1].startswith("dev.talkies"):
+        return "Talkies"  # its own window, whose class is its app id
     return names[-1] if names else None
 
 
