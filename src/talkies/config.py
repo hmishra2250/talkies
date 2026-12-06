@@ -55,7 +55,10 @@ class TranscriptionConfig:
     vad_filter: bool = True
     initial_prompt: str = ""
     offline: bool = True
-    model_idle_timeout_seconds: int = 60
+    # Keep the model loaded this long after the last use; releasing it restarts the service.
+    model_idle_timeout_seconds: int = 1800
+    # CPU threads for transcription; 0 picks the fastest for this machine.
+    cpu_threads: int = 0
 
 
 @dataclass(slots=True)
@@ -113,9 +116,9 @@ beam_size = 1
 vad_filter = true
 initial_prompt = ""
 offline = true
-# Release all model, CUDA, and VAD memory after this many idle seconds.
-# Set to 0 to keep the model warm indefinitely.
-model_idle_timeout_seconds = 60
+# Release the model's memory (about 1 GB) after this many idle seconds; the next dictation then
+# waits for it to load again. Set to 0 to keep the model warm indefinitely.
+model_idle_timeout_seconds = 1800
 
 [behavior]
 paste = true
@@ -153,6 +156,19 @@ def _section(source: dict[str, Any], name: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+# Installer-written values of an old default, replaced by the current default when read. Releasing
+# the model after 60 s idle meant most dictations started with a cold model (and a restart).
+_OLD_DEFAULTS = {"model_idle_timeout_seconds": 60}
+
+
+def _upgraded(section: dict[str, Any]) -> dict[str, Any]:
+    fresh = TranscriptionConfig()
+    return {
+        key: getattr(fresh, key) if _OLD_DEFAULTS.get(key) == value else value
+        for key, value in section.items()
+    }
+
+
 def load_config(path: Path | None = None) -> Config:
     path = path or config_dir() / "config.toml"
     if not path.exists():
@@ -166,7 +182,11 @@ def load_config(path: Path | None = None) -> Config:
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
-            **{k: v for k, v in transcription.items() if k in TranscriptionConfig.__annotations__}
+            **{
+                k: v
+                for k, v in _upgraded(transcription).items()
+                if k in TranscriptionConfig.__annotations__
+            }
         ),
         behavior=BehaviorConfig(
             **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}

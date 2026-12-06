@@ -22,7 +22,7 @@ paste = false
     assert config.transcription.model == "distil-large-v3"
     assert config.transcription.beam_size == 1
     assert config.transcription.offline is True
-    assert config.transcription.model_idle_timeout_seconds == 60
+    assert config.transcription.model_idle_timeout_seconds == 1800
     assert config.behavior.paste is False
     assert config.behavior.restore_clipboard is True
     assert config.replacements == {"acme": "ACME"}
@@ -68,3 +68,22 @@ def test_default_hold_key_is_fn_on_macos_and_right_control_on_linux() -> None:
     expected = "Fn" if IS_MACOS else "Control_R"
     assert expected == DEFAULT_HOLD_KEY
     assert f'hold_key = "{DEFAULT_HOLD_KEY}"' in DEFAULT_CONFIG
+
+
+def test_the_old_idle_default_is_upgraded_but_other_values_are_kept(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text("[transcription]\nmodel_idle_timeout_seconds = 60\n", encoding="utf-8")
+    assert load_config(path).transcription.model_idle_timeout_seconds == 1800
+    path.write_text("[transcription]\nmodel_idle_timeout_seconds = 300\n", encoding="utf-8")
+    assert load_config(path).transcription.model_idle_timeout_seconds == 300
+    path.write_text("[transcription]\nmodel_idle_timeout_seconds = 0\n", encoding="utf-8")
+    assert load_config(path).transcription.model_idle_timeout_seconds == 0
+
+
+def test_cpu_threads_leave_two_cores_free_between_four_and_eight(monkeypatch) -> None:
+    from talkies import transcriber
+
+    for cores, threads in ((4, 4), (8, 6), (10, 8), (32, 8)):
+        monkeypatch.setattr(transcriber.os, "cpu_count", lambda cores=cores: cores)
+        assert transcriber.cpu_threads() == threads
+    assert transcriber.cpu_threads(3) == 3

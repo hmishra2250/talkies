@@ -264,6 +264,8 @@ Useful defaults:
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
 | `transcription.model` | `"small.en"` | Local faster-whisper model |
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
+| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
+| `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
 
 Set names and product vocabulary in `[replacements]`. Say "new line" or "new paragraph" to control
 layout, and punctuation by name where you want it: "comma", "period" (or "full stop"), "question
@@ -313,7 +315,8 @@ Talkies is built for a computer that only you log in to. Three things to know:
   session.
 - GNOME custom shortcuts do not expose key-up events; use **Ctrl+Super+Space** as a toggle
   fallback rather than a hold shortcut.
-- Dictation is transcribed after recording stops. True partial streaming is not implemented.
+- Dictation is transcribed in pause-aligned chunks while you speak, so a long dictation is ready
+  about a second after you stop; text is not shown word by word as you talk.
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
 - Speaker labels are "You" and "Them" (the louder channel); Talkies doesn't tell individual people
   on the call apart. FaceTime calls aren't detected yet; record them from the menu bar.

@@ -1074,3 +1074,13 @@ def test_press_enter_at_the_end_pastes_then_presses_return(tmp_path: Path, monke
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == "Done, press enter"
     assert instance.injector.submitted == 1
+
+
+def test_dictation_timing_is_kept_with_the_item(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    timing = instance.store.get(finished["transcript_id"])
+    timing = json.loads(timing["metadata_json"])["timing"]
+    assert set(timing) == {"audio", "transcribe", "paste", "total"}
+    assert timing["total"] >= timing["transcribe"] >= 0

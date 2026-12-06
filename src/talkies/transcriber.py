@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 from pathlib import Path
 from threading import Lock
@@ -10,6 +11,16 @@ from .config import TranscriptionConfig
 from .text import collapse_repeats, is_hallucination
 
 LOG = logging.getLogger(__name__)
+
+
+def cpu_threads(configured: int = 0) -> int:
+    """Threads for CPU inference. CTranslate2 uses 4 by default; on a machine with more cores,
+    up to 8 is faster (measured on a 10-core Apple Silicon Mac: 0.97 -> 0.86 s for 4 s of
+    speech), and leaving two cores free keeps the rest of the computer responsive."""
+
+    if configured > 0:
+        return configured
+    return max(4, min(8, (os.cpu_count() or 4) - 2))
 
 
 class TranscriptionError(RuntimeError):
@@ -61,6 +72,7 @@ class Transcriber:
                     self.config.model,
                     device=device,
                     compute_type=compute_type,
+                    cpu_threads=cpu_threads(self.config.cpu_threads),
                     local_files_only=self.config.offline,
                 )
                 self._device, self._compute_type = device, compute_type
@@ -72,6 +84,7 @@ class Transcriber:
                     self.config.model,
                     device="cpu",
                     compute_type="int8",
+                    cpu_threads=cpu_threads(self.config.cpu_threads),
                     local_files_only=self.config.offline,
                 )
                 self._device, self._compute_type = "cpu", "int8"
@@ -132,6 +145,8 @@ class Transcriber:
             initial_prompt=self.config.initial_prompt or None,
             condition_on_previous_text=False,
             word_timestamps=False,
+            # Not without_timestamps=True: it is faster, but on audio over 30 s Whisper then
+            # skips ahead a whole window at a time and drops words (116 of 208 in a test minute).
         )
         heard, dropped = keep_heard(list(segments))
         text = " ".join(segment.text.strip() for segment in heard)

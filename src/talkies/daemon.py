@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -105,6 +106,16 @@ def notify(summary: str, body: str = "", *, urgency: str = "normal") -> None:
 
             mac_notify(summary, body)
         return
+    # notify-send can take tens of milliseconds, and "Transcribing…" is sent between the key
+    # release and the transcription: one worker sends them in order, off the critical path.
+    _NOTIFIER.submit(_notify_linux, summary, body, urgency)
+
+
+_NOTIFIER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-notify")
+
+
+def _notify_linux(summary: str, body: str, urgency: str) -> None:
+    global _NOTIFICATION_ID
     with _NOTIFICATION_LOCK:
         command = [
             "notify-send",
@@ -268,9 +279,10 @@ class TalkiesService:
         live = None
         transcribe_samples = getattr(self.transcriber, "transcribe_samples", None)
         # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
+        # Dictations too: a long one is mostly transcribed by the time the key is released, so
+        # only its last few seconds are left to wait for (a minute took 38 s, now about 1 s).
         if (
-            mode != "dictation"
-            and self.config.behavior.live_transcription
+            self.config.behavior.live_transcription
             and transcribe_samples
             and self.config.audio.sample_rate == 16000
         ):
@@ -331,7 +343,8 @@ class TalkiesService:
         active = self.active
         live = active.live if active else None
         detected = self.meeting_watcher.current.app if self.meeting_watcher.current else None
-        if active is None or live is None:
+        # A dictation in progress is not a meeting to show or hand over.
+        if active is None or live is None or active.mode == "dictation":
             return {
                 "ok": True,
                 "active": False,
@@ -488,6 +501,9 @@ class TalkiesService:
             raise RuntimeError("Nothing is being recorded")
         active = self.active
         target_window_id = active.target_window_id
+        clock = time.perf_counter()
+        recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
+        timing: dict[str, float] = {}
         try:
             path = self.recorder.stop()
         except Exception:
@@ -503,6 +519,7 @@ class TalkiesService:
             raise
         self.active = None
         self._finishing = active
+        timing["audio"] = time.perf_counter() - clock
         notify("Transcribing locally…", self.config.transcription.model, urgency="low")
         publish({"kind": "work", "message": "Transcribing"})
         try:
@@ -511,6 +528,7 @@ class TalkiesService:
                 raw_text, metadata = live_result
             else:
                 raw_text, metadata = self.transcriber.transcribe(path)
+            timing["transcribe"] = time.perf_counter() - clock - timing["audio"]
         except Exception as exc:
             self._finishing = None
             notes = active.notes.strip()
@@ -632,6 +650,21 @@ class TalkiesService:
                 self.store.set_status(transcript_id, "failed")
                 LOG.warning("Injection failed: %s", injection_error)
                 notify("Dictation not pasted", injection_error, urgency="critical")
+            timing["paste"] = time.perf_counter() - clock - timing["audio"] - timing["transcribe"]
+        if timing.get("transcribe") is not None and transcript_id is not None:
+            # Where the wait went, from key release: kept with the item and in the log.
+            timing = {key: round(value, 3) for key, value in timing.items()}
+            timing["total"] = round(time.perf_counter() - clock, 3)
+            self.store.update_metadata(transcript_id, {"timing": timing})
+            LOG.info(
+                "%s of %.1f s ready in %.2f s (%s)",
+                active.mode.capitalize(),
+                recorded,
+                timing["total"],
+                ", ".join(
+                    f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"
+                ),
+            )
         if not keep_audio:
             path.unlink(missing_ok=True)
         words = _words(len(text.split()))
@@ -851,7 +884,7 @@ class TalkiesService:
                 **sizing,
             )
         active = self.active
-        if active is not None and active.live is not None:
+        if active is not None and active.live is not None and active.mode != "dictation":
             if active.private:
                 raise ValueError(PRIVATE_REFUSAL)
             return build_context(
