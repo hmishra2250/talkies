@@ -543,7 +543,8 @@ def test_the_month_chart_dates_every_day_like_a_calendar(tmp_path: Path) -> None
 const days = [];
 for (let i = 0; i < 30; i += 1) {
   const d = new Date(2026, 10, 8 + i);  // 8 November to 7 December
-  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const pad = (n) => String(n).padStart(2, "0");
+  const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   days.push({ date: iso, words: i * 10 });
 }
 const html = chart(days, 23);
