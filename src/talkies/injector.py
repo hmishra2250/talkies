@@ -223,29 +223,31 @@ class TextInjector:
         target_window_id: str | None = None,
         submit: bool = False,
         same_target: bool = False,
-    ) -> None:
+    ) -> bool:
         """Paste the text (or only copy it), then press Return if ``submit``.
 
-        A dictation follows the focus to whichever app is in front. With ``same_target`` (a
-        command, which replaces a selection) a different app in front raises FocusChanged
-        instead, with the text left on the clipboard.
+        True when Return was pressed. It is not when focus left the window dictated into:
+        Return there would send whatever draft that other window holds. A dictation follows
+        the focus to whichever app is in front; with ``same_target`` (a command, which
+        replaces a selection) a different app in front raises FocusChanged instead, with the
+        text left on the clipboard.
         """
 
         if not text:
-            return
+            return False
         if IS_MACOS:
-            self._inject_macos(
+            return self._inject_macos(
                 text,
                 paste=paste,
                 target_app_id=target_window_id,
                 submit=submit,
                 same_target=same_target,
             )
-            return
         if not shutil.which("xclip"):
             raise InjectionError("xclip is required for clipboard injection")
         previous = _x11_clipboard() if self.restore_clipboard else None
         clipboard_changed = False
+        pressed = False
         try:
             result = _run(["xclip", "-selection", "clipboard", "-in"], input_text=text)
             if result.returncode != 0:
@@ -264,7 +266,8 @@ class TextInjector:
                 if current != target and same_target:
                     clipboard_changed = False  # the text stays there for the user to paste
                     raise FocusChanged(FOCUS_CHANGED)
-                if current != target:
+                moved = current != target
+                if moved:
                     LOG.warning(
                         "Focus changed during transcription; pasting into the new active "
                         "window instead"
@@ -283,29 +286,40 @@ class TextInjector:
                 if result.returncode != 0:
                     message = result.stderr.strip() or "Could not paste into the active window"
                     raise InjectionError(message)
-                if submit:
-                    self.press_return()
+                if submit and moved:
+                    LOG.warning("Not pressing Return: the text went to another window")
+                elif submit:
+                    pressed = self.press_return(target)
         finally:
             if self.restore_clipboard and clipboard_changed and paste:
                 time.sleep(self.restore_delay_ms / 1000)
                 _x11_restore(previous)
+        return pressed
 
-    def press_return(self) -> None:
-        """Press Return in the focused app, once a paste has had time to land."""
+    def press_return(self, target: str | None = None) -> bool:
+        """Press Return in the focused app, once a paste has had time to land.
+
+        With a ``target`` (from capture_target), only if that window (on macOS, that app) is
+        still the one in front: otherwise False, and nothing is pressed.
+        """
 
         time.sleep(SUBMIT_DELAY_SECONDS)
+        if target is not None and self.capture_target() != target:
+            LOG.warning("Not pressing Return: focus moved to another window")
+            return False
         if IS_MACOS:
             from . import macos
 
             if not macos.permissions()["accessibility"]:
                 raise AccessibilityRequired("Pressing Return needs Accessibility permission")
             _press_mac_key(_RETURN_KEYCODE)
-            return
+            return True
         if not shutil.which("xdotool"):
             raise InjectionError("xdotool is required to press Return")
         result = _run(["xdotool", "key", "--clearmodifiers", "Return"])
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not press Return")
+        return True
 
     def copy_selection(self) -> str | None:
         """The text selected in the focused app, or None; the clipboard is left as it was.
@@ -386,7 +400,7 @@ class TextInjector:
         target_app_id: str | None,
         submit: bool = False,
         same_target: bool = False,
-    ) -> None:
+    ) -> bool:
         from . import macos
 
         if paste and not macos.permissions()["accessibility"]:
@@ -407,18 +421,23 @@ class TextInjector:
         if not macos.write_clipboard(text):
             raise InjectionError("Could not update the clipboard")
         if not paste:
-            return
+            return False
         current, _name = macos.frontmost_app()
         if same_target and target_app_id and current != target_app_id:
             raise FocusChanged(FOCUS_CHANGED)  # the text stays on the clipboard
         try:
-            if target_app_id and current != target_app_id:
+            moved = bool(target_app_id) and current != target_app_id
+            if moved:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active app instead"
                 )
             macos.send_paste()
-            if submit:
-                self.press_return()
+            if submit and moved:
+                LOG.warning("Not pressing Return: the text went to another app")
+                return False
+            # macOS posts Return to whatever is in front, so the app must still be the one
+            # pasted into (another window of the same app can't be told apart here).
+            return self.press_return(current) if submit else False
         finally:
             # An empty clipboard is left holding the dictated text rather than wiped.
             if previous:

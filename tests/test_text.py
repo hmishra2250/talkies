@@ -488,3 +488,53 @@ def test_the_users_own_words_win_over_the_screen() -> None:
         "Ask Kriya about it.", vocabulary=["Kriya"], context=["Priya"], spoken_commands=False
     )
     assert text == "Ask Kriya about it."
+
+
+def test_a_sentence_mentioning_amara_org_is_not_credits() -> None:
+    from talkies.text import is_hallucination
+
+    assert not is_hallucination("Please use amara.org to caption the interview.")
+    assert is_hallucination("Sottotitoli creati dalla comunità Amara.org")
+    assert is_hallucination("Untertitel der Amara.org-Community")
+    # Doubted speech that names the site is still dropped.
+    assert is_hallucination("Amara.org", no_speech_prob=0.5)
+
+
+def test_a_negated_retraction_is_kept() -> None:
+    from talkies.text import apply_backtrack
+
+    assert apply_backtrack("Do not forget that.") == "Do not forget that."
+    assert apply_backtrack("Don't cancel that. Lunch at noon. Scratch that. Lunch at one.") == (
+        "Don't cancel that. Lunch at one."
+    )
+
+
+def test_i_mean_corrects_a_name_with_tics_removed_too() -> None:
+    said = "Send it to John, I mean Jane."
+    assert normalize_text(said, backtrack=True, tics=True, fillers=True) == "Send it to Jane."
+
+
+def test_a_correction_stays_in_its_own_sentence() -> None:
+    from talkies.text import apply_backtrack
+
+    said = "The budget is 5. Actually 3 people are coming."
+    assert apply_backtrack(said) == said
+    said = "Meet at 2. Tom is coming, actually 3"
+    assert apply_backtrack(said) == said
+    assert apply_backtrack("Meet at 2, actually 3.") == "Meet at 3."
+
+
+def test_press_enter_said_about_the_key_is_not_a_command() -> None:
+    from talkies.text import take_submit_command
+
+    for said in ("Please do not press Enter.", "Don't hit return", "Remember to press enter."):
+        assert take_submit_command(said) == (said, False)
+    assert take_submit_command("I want it. Press enter.") == ("I want it.", True)
+    assert take_submit_command("Do not. Press enter.") == ("Do not.", True)
+
+
+def test_vocabulary_leaves_accented_names_as_written() -> None:
+    from talkies.text import apply_vocabulary
+
+    assert apply_vocabulary("Meet José and Zoë.", ["José", "Zoë"]) == "Meet José and Zoë."
+    assert apply_vocabulary("Meet Jose and Zoe.", ["José", "Zoë"]) == "Meet José and Zoë."

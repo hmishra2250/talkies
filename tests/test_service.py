@@ -73,6 +73,7 @@ class FakeInjector:
 
     submitted = 0
     returns = 0
+    focus_moved = False
 
     def inject(
         self,
@@ -82,14 +83,21 @@ class FakeInjector:
         target_window_id: str | None = None,
         submit: bool = False,
         same_target: bool = False,
-    ) -> None:
+    ) -> bool:
         self.value = text
         self.target = target_window_id
+        if submit and self.focus_moved:
+            return False
         self.submitted += submit
         self.same_target = same_target
+        return submit
 
-    def press_return(self) -> None:
+    def press_return(self, target: str | None = None) -> bool:
+        self.return_target = target
+        if self.focus_moved:
+            return False
         self.returns += 1
+        return True
 
     undos = 0
 
@@ -1079,6 +1087,60 @@ def test_press_enter_at_the_end_pastes_then_presses_return(tmp_path: Path, monke
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == "Done, press enter"
     assert instance.injector.submitted == 1
+
+
+def test_return_is_not_pressed_once_focus_moves(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.injector.focus_moved = True
+    said = {"text": "See you at 3. Press enter."}
+    instance.transcriber.transcribe = lambda _path: (said["text"], {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    assert instance.injector.value == "See you at 3." and instance.injector.submitted == 0
+    item = instance.store.get(finished["transcript_id"])
+    assert json.loads(item["metadata_json"])["submitted"] is False
+    # Alone, Return goes only to the window dictated into.
+    said["text"] = "Press enter."
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert instance.injector.return_target == "42" and instance.injector.returns == 0
+
+
+def test_a_snippet_saying_press_enter_never_submits(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.snippets = {"login tip": "To finish, press enter"}
+    instance.transcriber.transcribe = lambda _path: ("Login tip.", {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    assert finished["text"] == "To finish, press enter"
+    assert instance.injector.value == "To finish, press enter"
+    assert instance.injector.submitted == 0
+    # Said after the trigger, the command still works, and the snippet still expands.
+    instance.transcriber.transcribe = lambda _path: ("Login tip. Press enter.", {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "To finish, press enter"
+    assert instance.injector.submitted == 1
+
+
+def test_kept_dictation_audio_survives_cleanup_taking_every_word(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber.transcribe = lambda _path: ("Lunch at noon. Never mind.", {"model": "x"})
+    instance.config.behavior.keep_dictation_audio = True
+    instance.handle({"command": "start", "mode": "dictation"})
+    path = instance.active.path
+    finished = instance.handle({"command": "stop"})
+    assert finished["status"] == "empty" and finished["text"] == ""
+    item = instance.store.get(finished["transcript_id"])
+    assert item["status"] == "cancelled" and item["audio_path"] and path.exists()
+    assert item["raw_text"] == "Lunch at noon. Never mind."
+    # Without retention it goes, as before.
+    instance.config.behavior.keep_dictation_audio = False
+    instance.handle({"command": "start", "mode": "dictation"})
+    path = instance.active.path
+    finished = instance.handle({"command": "stop"})
+    assert finished["transcript_id"] is None and not path.exists()
 
 
 def test_dictation_timing_is_kept_with_the_item(tmp_path: Path, monkeypatch) -> None:

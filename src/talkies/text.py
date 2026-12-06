@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -236,7 +237,11 @@ _NEVER_SPOKEN = re.compile(
     r"(?:thanks?(?: you)?(?: so much| very much)? for watching(?: and listening)?"
     r"|(?:please |don'?t forget to )?(?:like (?:and|&) )?subscribe(?: to (?:my|the|our) channel)?"
     r"|(?:subtitles?|captions?|transcription|translation)s? (?:by|created by|provided by|from) .*"
-    r"|.*\bamara\.org\b.*"
+    # Amara.org's credit line, as Whisper writes it in several languages ("Subtitles by the
+    # Amara.org community", "Sottotitoli creati dalla comunità Amara.org"). A sentence that
+    # only mentions the site is ordinary speech, so it must also read as credits.
+    r"|.*\b(?:subtit\w*|untertitel\w*|sottotitol\w*|sous titres?|legendas?|comunit\w*"
+    r"|communaut\w*|comunidad\w*|community)\b.*\bamara\.org(?: community)?"
     r"|(?:i'?ll )?see you (?:in the next video|next video)"
     r"|blank audio|silence|no speech|inaudible)",
 )
@@ -261,6 +266,9 @@ def is_hallucination(text: str, *, no_speech_prob: float = 0.0, avg_logprob: flo
         return True
     doubtful = no_speech_prob >= 0.4 or avg_logprob < -1.0
     if doubtful and words in _QUIET_PHRASES:
+        return True
+    # Credits in a language not listed above: dropped only when Whisper doubted the speech.
+    if doubtful and re.search(r"\bamara\.org\b", words):
         return True
     # Whisper's own test for a segment with no speech in it.
     return no_speech_prob > 0.6 and avg_logprob < -1.0
@@ -290,6 +298,12 @@ _SCRATCH = re.compile(
     re.IGNORECASE,
 )
 _BOUNDARY = re.compile(r"[.!?]\s+|\n")
+# "Do not forget that", "don't cancel that": an instruction, not a retraction.
+_NEGATED = re.compile(
+    r"\b(?:not|never|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot"
+    r"|shouldn['’]?t|mustn['’]?t)\s+$",
+    re.IGNORECASE,
+)
 _MARKER = re.compile(
     r",?\s+(?:actually|sorry|i mean|or rather|make (?:that|it)|wait)[,:]?\s+"
     r"|,\s+no,?\s+",
@@ -330,7 +344,11 @@ def _kind(word: str) -> str | None:
 
 
 def _scratch(value: str) -> str:
-    while match := _SCRATCH.search(value):
+    position = 0
+    while match := _SCRATCH.search(value, position):
+        if _NEGATED.search(value[: match.start()]):
+            position = match.end()
+            continue
         before = value[: match.start()].rstrip(" ,")
         after = value[match.end() :].lstrip(" ,")
         if before and before[-1] in ".!?\n":
@@ -343,6 +361,7 @@ def _scratch(value: str) -> str:
         if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?" or kept.endswith("\n")):
             after = after[0].upper() + after[1:]
         value = (kept + after).strip() if kept.strip() else after
+        position = 0
     return value
 
 
@@ -354,6 +373,10 @@ def _correct(value: str) -> str:
         position = match.start() + 1
         before = value[: match.start()]
         tail = value[match.end() :]
+        # "The budget is 5. Actually 3 people are coming.": a marker that starts a new
+        # sentence begins new words, it doesn't correct the finished sentence.
+        if before.rstrip()[-1:] in ".!?" and match.group(0).lstrip(" ,")[:1].isupper():
+            continue
         restated = re.match(r"[^.,!?;\n]+", tail)
         if not restated:
             continue
@@ -366,6 +389,9 @@ def _correct(value: str) -> str:
         for back in range(1, min(4, len(old_words)) + 1):
             index = len(old_words) - back
             word = old_words[index]
+            # Never reach back past a full stop into an earlier sentence ("p.m. on" is fine).
+            if back > 1 and word[-1:] in ".!?" and old_words[index + 1][:1].isupper():
+                break
             first_of_sentence = index == 0 or old_words[index - 1][-1:] in ".!?"
             if kind and _kind(word) == kind and not (kind == "name" and first_of_sentence):
                 kept = " ".join(old_words[:index])
@@ -398,6 +424,13 @@ def take_submit_command(text: str) -> tuple[str, bool]:
     if not match:
         return text, False
     kept = text[: match.start()]
+    # "Please do not press enter", "remember to press enter": words about the key, said
+    # straight on, not the command.
+    said_straight_on = not re.match(r"[\s,.;:!?…]*", match.group(0)).group(0).strip()
+    if said_straight_on and re.search(
+        r"(?:\b(?:not|never|to|dont|didnt|doesnt|wont|cant|shouldnt)|n['’]t)$", kept, re.I
+    ):
+        return text, False
     # Keep the sentence's own full stop: "Thanks. Press enter." -> "Thanks."
     trailing = match.group(0)
     lead = re.match(r"[\s,;:]*([.!?…])?", trailing)
@@ -623,8 +656,15 @@ def format_lists(text: str) -> str:
 # ---- vocabulary ------------------------------------------------------------------------------
 
 
+# A word as the dictionary spells it: letters of any alphabet ("José", "Zoë"), digits, and
+# the joins in terms such as C++, C#, node.js and o'clock.
+_VOCABULARY_TOKEN = re.compile(r"[^\W_](?:[^\W_]|['+#.-])*(?:[^\W_]|[+#])|[^\W_]")
+
+
 def _squash(text: str) -> str:
-    return re.sub(r"[^0-9a-z]", "", text.casefold())
+    # Accents go too, so "José" heard as "Jose" is still the dictionary's José.
+    plain = unicodedata.normalize("NFKD", text.casefold())
+    return re.sub(r"[\W_]", "", "".join(c for c in plain if not unicodedata.combining(c)))
 
 
 def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
@@ -650,7 +690,7 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
     if not words or not text:
         return text
     squashed = {_squash(word): word for word in words}
-    tokens = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9'+#.-]*[A-Za-z0-9+#]|[A-Za-z0-9]", text))
+    tokens = list(_VOCABULARY_TOKEN.finditer(text))
     out: list[str] = []
     position = 0
     index = 0
@@ -841,7 +881,7 @@ def _squashed_only(text: str, terms: list[str]) -> str:
     squashed = {_squash(term): term for term in terms if len(_squash(term)) >= 4}
     if not squashed:
         return text
-    tokens = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9'+#.-]*[A-Za-z0-9+#]|[A-Za-z0-9]", text))
+    tokens = list(_VOCABULARY_TOKEN.finditer(text))
     out: list[str] = []
     position = index = 0
     while index < len(tokens):
@@ -1162,10 +1202,11 @@ def normalize_text(
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
         value = remove_fillers(value)
-    if tics:
-        value = remove_verbal_tics(value)
+    # Corrections before tics: "John, I mean Jane" needs its "I mean" to replace John.
     if backtrack:
         value = apply_backtrack(value)
+    if tics:
+        value = remove_verbal_tics(value)
     if spoken_commands:
         value = spoken_punctuation(value)
         for pattern, replacement in SPOKEN_COMMANDS:

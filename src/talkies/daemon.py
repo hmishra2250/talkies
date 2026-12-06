@@ -51,6 +51,7 @@ from .store import TranscriptStore, is_private, replace_note_transcript, write_n
 from .text import (
     CATEGORIES,
     STYLES,
+    apply_snippets,
     context_terms,
     normalize_text,
     style_for,
@@ -734,7 +735,6 @@ class TalkiesService:
             spoken_commands=self.config.behavior.spoken_commands and active.mode != "meeting",
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
-            snippets=self.config.snippets if active.mode != "meeting" else None,
             lists=self.config.behavior.spoken_lists and active.mode != "meeting",
             tics=self.config.behavior.remove_verbal_tics and active.mode != "meeting",
             vocabulary=self._vocabulary(),
@@ -745,10 +745,15 @@ class TalkiesService:
         )
         submit = False
         if active.mode == "dictation" and self.config.behavior.press_enter_command:
+            # On what was said, before snippets expand: a saved text that mentions "press
+            # enter" never sends a message by itself.
             text, submit = take_submit_command(text)
             submit = submit and self.config.behavior.paste and not cancelled
             if submit:
                 metadata = {**metadata, "submitted": True}
+        if active.mode != "meeting" and self.config.snippets:
+            # normalize_text's last step, here after the command is taken off.
+            text = apply_snippets(text, self.config.snippets)
         keep_audio = (
             cancelled
             or {
@@ -767,15 +772,43 @@ class TalkiesService:
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
-            path.unlink(missing_ok=True)
             retracted = normalize_text(
                 raw_text, fillers=self.config.behavior.remove_fillers, spoken_commands=False
             )
+            kept_id = None
+            if active.mode == "dictation" and keep_audio and retracted and not submit:
+                # Words were heard and then taken back ("... never mind"): the user keeps
+                # dictation audio, so it stays in history, as a cancelled dictation would. A
+                # dictation that was only "press enter" was a keypress, not something to keep.
+                kept_id = self.store.save(
+                    mode=active.mode,
+                    text="",
+                    audio_path=path,
+                    note_path=None,
+                    metadata=metadata,
+                    status="cancelled",
+                    raw_text=raw_text,
+                    duration_seconds=(
+                        datetime.now().astimezone() - active.started_at
+                    ).total_seconds(),
+                    app_name=active.app_name,
+                )
+            else:
+                path.unlink(missing_ok=True)
             if submit:
-                # Only "press enter": the user is sending what they typed themselves.
+                # Only "press enter": the user is sending what they typed themselves, in the
+                # window they dictated into, never one focus moved to meanwhile.
                 try:
-                    self.injector.press_return()
-                    publish({"kind": "quiet", "message": "Pressed Return"})
+                    if self.injector.press_return(target_window_id) is False:
+                        publish(
+                            {
+                                "kind": "quiet",
+                                "message": "Return not pressed",
+                                "detail": "Focus moved",
+                            }
+                        )
+                    else:
+                        publish({"kind": "quiet", "message": "Pressed Return"})
                 except InjectionError as exc:
                     notify("Couldn’t press Return", str(exc), urgency="critical")
             elif retracted:
@@ -791,8 +824,8 @@ class TalkiesService:
                 "state": "idle",
                 "mode": active.mode,
                 "text": "",
-                "transcript_id": None,
-                "audio_path": None,
+                "transcript_id": kept_id,
+                "audio_path": str(path) if kept_id is not None else None,
                 "note_path": None,
                 "metadata": metadata,
                 "error": None,
@@ -820,12 +853,17 @@ class TalkiesService:
         needs_accessibility = False
         if active.mode == "dictation" and text and not cancelled:
             try:
-                self.injector.inject(
+                pressed = self.injector.inject(
                     text,
                     paste=self.config.behavior.paste,
                     target_window_id=target_window_id,
                     submit=submit,
                 )
+                if submit and pressed is False:
+                    # Focus moved away before Return: pasted, but nothing was sent.
+                    metadata = {**metadata, "submitted": False}
+                    self.store.update_metadata(transcript_id, {"submitted": False})
+                    notify("Return not pressed", "Focus moved to another window", urgency="low")
                 if self.config.behavior.paste:
                     self.store.set_status(transcript_id, "pasted")
                     self._last_paste = LastPaste(
@@ -965,7 +1003,6 @@ class TalkiesService:
             spoken_commands=self.config.behavior.spoken_commands and item["mode"] != "meeting",
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
-            snippets=self.config.snippets if item["mode"] != "meeting" else None,
             lists=self.config.behavior.spoken_lists and item["mode"] != "meeting",
             tics=self.config.behavior.remove_verbal_tics and item["mode"] != "meeting",
             vocabulary=self._vocabulary(),
@@ -975,6 +1012,9 @@ class TalkiesService:
         )
         if item["mode"] == "dictation" and self.config.behavior.press_enter_command:
             text, _submit = take_submit_command(text)  # a retry never presses keys
+        if item["mode"] != "meeting" and self.config.snippets:
+            # After the command, as in a dictation: a snippet's own words stay as saved.
+            text = apply_snippets(text, self.config.snippets)
         return text
 
     def _save_retranscription(

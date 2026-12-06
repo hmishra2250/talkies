@@ -289,20 +289,29 @@ def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
 
 
+def _header(name: str) -> str:
+    """A table's header line, which TOML lets carry spaces and a comment ("[a] # note")."""
+    return rf"(?m)^[ \t]*\[[ \t]*{name}[ \t]*\][ \t]*(?:#[^\n]*)?$"
+
+
+# Any header, the next table's or an array of tables' ("[[servers]]").
+_ANY_SECTION = _header(r"\[?[^\n\]]+\]?")
+
+
 def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> None:
     """Rewrite one [name] table of string pairs, leaving the rest of the file as it was."""
 
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
-    section = re.search(rf"(?m)^\[{name}\][ \t]*$", original)
+    section = re.search(_header(re.escape(name)), original)
     # JSON strings are valid TOML basic strings, line breaks (\n) included.
     lines = "".join(
         f"{json.dumps(source, ensure_ascii=False)} = {json.dumps(target, ensure_ascii=False)}\n"
         for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
     )
     if section:
-        next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end() :])
+        next_section = re.search(_ANY_SECTION, original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
         updated = original[: section.end()] + "\n" + lines + original[end:]
     else:
@@ -315,10 +324,10 @@ def save_setting(section_name: str, key: str, value: str | bool, path: Path | No
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
-    section = re.search(rf"(?m)^\[{re.escape(section_name)}\][ \t]*$", original)
+    section = re.search(_header(re.escape(section_name)), original)
     setting = f"{key} = {json.dumps(value, ensure_ascii=False)}\n"
     if section:
-        next_section = re.search(r"(?m)^\[[^\n]+\][ \t]*$", original[section.end() :])
+        next_section = re.search(_ANY_SECTION, original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
         body = original[section.end() : end]
         match = re.search(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=[^\n]*(?:\n|$)", body)

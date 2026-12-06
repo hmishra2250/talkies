@@ -314,3 +314,45 @@ def test_mac_pasteboard_snapshot_keeps_every_type() -> None:
         assert board.stringForType_(appkit.NSPasteboardTypeString) is None
     finally:
         board.releaseGlobally()
+
+
+def _x11(monkeypatch, windows: list[str]) -> list[list[str]]:
+    """X11 tools faked: each getactivewindow answers the next of ``windows``."""
+
+    commands: list[list[str]] = []
+    answers = iter(windows)
+
+    def run(command, *, input_text=None):
+        commands.append(command)
+        if command[-1] == "getactivewindow":
+            return result(next(answers))
+        return result()
+
+    monkeypatch.setattr(injector, "IS_MACOS", False)
+    monkeypatch.setattr(injector, "SUBMIT_DELAY_SECONDS", 0)
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector.shutil, "which", lambda _name: "/bin/tool")
+    return commands
+
+
+def test_return_follows_the_paste_in_the_same_window(monkeypatch) -> None:
+    commands = _x11(monkeypatch, ["10", "10"])
+    instance = injector.TextInjector(restore_delay_ms=0)
+    assert instance.inject("hi", target_window_id="10", submit=True) is True
+    assert ["xdotool", "key", "--clearmodifiers", "Return"] in commands
+
+
+def test_return_is_not_pressed_when_focus_moves_after_the_paste(monkeypatch) -> None:
+    # Pasted into chat A; by the time Return was due chat B was in front with its own draft.
+    commands = _x11(monkeypatch, ["10", "20"])
+    instance = injector.TextInjector(restore_delay_ms=0)
+    assert instance.inject("hi", target_window_id="10", submit=True) is False
+    assert ["xdotool", "key", "--clearmodifiers", "Return"] not in commands
+
+
+def test_return_is_not_pressed_when_the_paste_went_to_another_window(monkeypatch) -> None:
+    commands = _x11(monkeypatch, ["20", "20"])
+    instance = injector.TextInjector(restore_delay_ms=0)
+    assert instance.inject("hi", target_window_id="10", submit=True) is False
+    assert ["xdotool", "key", "--clearmodifiers", "Return"] not in commands
+    assert injector.TextInjector().press_return("10") is False

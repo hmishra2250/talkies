@@ -101,3 +101,20 @@ def test_snippets_keep_line_breaks_and_other_settings(tmp_path: Path) -> None:
     config = load_config(path)
     assert config.snippets == snippets
     assert config.replacements == {"acme": "ACME"} and config.behavior.paste is False
+
+
+def test_saving_snippets_keeps_a_table_whose_header_has_a_comment(tmp_path: Path) -> None:
+    from talkies.config import save_setting, save_snippets
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[snippets]\n"a" = "b"\n\n[replacements] # user dictionary\n"acme" = "ACME"\n'
+        "\n[behavior]  # mine\npaste = false\n",
+        encoding="utf-8",
+    )
+    save_snippets({"my link": "https://x.example"}, path)
+    save_setting("behavior", "paste", True, path)
+    config = load_config(path)
+    assert config.snippets == {"my link": "https://x.example"}
+    assert config.replacements == {"acme": "ACME"} and config.behavior.paste is True
+    assert "# user dictionary" in path.read_text(encoding="utf-8")

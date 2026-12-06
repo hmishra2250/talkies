@@ -127,6 +127,9 @@ def _labels(window: Any, until: float) -> list[str]:
         visited += 1
         role = str(_get(element, AX.kAXRoleAttribute) or "")
         if role in TEXT_ROLES:
+            # A password field is an AXTextField with the AXSecureTextField subrole.
+            if role != "AXStaticText" and _secure(element):
+                continue
             text = _get(element, AX.kAXValueAttribute)
             if isinstance(text, str) and text.strip():
                 # A terminal's or editor's text: the end is what was written last.
