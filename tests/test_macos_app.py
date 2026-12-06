@@ -139,6 +139,7 @@ def test_build_app_signs_and_skips_unchanged_rebuilds(tmp_path) -> None:
     build = {"bundle_id": "dev.talkies.app.test", "register": False}
     app = macos_bundle.build_app(tmp_path / "Talkies.app", python="/usr/bin/false", **build)
     assert (app / "Contents/MacOS/Talkies").exists()
+    assert app.stat().st_mode & 0o777 == 0o755  # readable, so app search can list it
     verify = subprocess.run(["codesign", "--verify", "--strict", str(app)], capture_output=True)
     assert verify.returncode == 0, verify.stderr
     details = subprocess.run(["codesign", "-dv", str(app)], capture_output=True, text=True)

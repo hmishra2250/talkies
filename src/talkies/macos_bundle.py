@@ -299,6 +299,9 @@ def build_app(
 
     app.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".Talkies-", suffix=".app", dir=app.parent))
+    # mkdtemp makes the folder private (0700), and it becomes the app itself: an app folder
+    # other processes can't list is missed by app search (Spotlight, Launchpad).
+    staging.chmod(0o755)
     try:
         contents = staging / "Contents"
         (contents / "MacOS").mkdir(parents=True)
