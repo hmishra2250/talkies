@@ -438,6 +438,77 @@ return { opened: { page: opened.page, back: opened.back }, went, page: S.page,
     }
 
 
+# A History item being corrected: the textarea is rebuilt from the page's state on each redraw,
+# so what is typed lives in that state, keyed by the transcript.
+CORRECTING = """
+const item = { id: 7, mode: "dictation", status: "pasted", text: "heard text", words: 2,
+  created_at: new Date().toISOString(), metadata: {} };
+H.routes["/api/history"] = () => ({ ok: true, items: [item] });
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+const typeDraft = (value) => {
+  const box = nodes.page.querySelector('[data-input="draft"]');
+  if (box) box.value = value;
+  onInput({ target: { dataset: { input: "draft" }, value } });
+};
+const drawn = () => region("detail").innerHTML;
+go("history");
+await H.advance(0);
+S.sel = 7;
+"""
+
+
+def test_a_correction_survives_resizing_across_the_narrow_width(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        CORRECTING
+        + """
+await click({ action: "edit" });
+typeDraft("written text");
+H.resize(true);
+const narrowed = drawn();
+H.resize(false);
+const widened = drawn();
+await click({ action: "edit-cancel" });
+await click({ action: "edit" });
+return { narrowed: narrowed.includes("written text"), widened: widened.includes("written text"),
+  fresh: drawn().includes("heard text") && !drawn().includes("written text") };
+""",
+    )
+    assert result == {"narrowed": True, "widened": True, "fresh": True}
+
+
+def test_back_keeps_a_correction_that_is_not_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        CORRECTING
+        + """
+H.narrow = true;
+await click({ action: "select", id: "7" });
+await click({ action: "edit" });
+typeDraft("written text");
+const went = goBack();
+const kept = { went, editing: S.editing, reading: S.reading, unsaved: hasUnsavedWork(),
+  draft: nodes.page.querySelector('[data-input="draft"]').value === "written text",
+  toast: H.posted.at(-1)?.toast?.text || "" };
+// Unchanged, Back leaves as before.
+typeDraft("heard text");
+const after = goBack();
+return { kept, after, editing: S.editing, reading: S.reading };
+""",
+        search="?shell=native",
+    )
+    assert result["kept"] == {
+        "went": True,
+        "editing": True,
+        "reading": True,
+        "unsaved": True,
+        "draft": True,
+        "toast": "Save or cancel the correction first",
+    }
+    assert result["after"] is True and not result["editing"] and not result["reading"]
+
+
 def test_keys_and_apps_are_named_as_people_know_them(tmp_path: Path) -> None:
     # Linux laptops send the Copilot key as Super + Shift + a spare XF86 keysym; Talkies' own
     # window reports its app id as its class.

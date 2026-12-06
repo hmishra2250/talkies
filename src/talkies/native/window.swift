@@ -195,15 +195,50 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         }
     }
 
+    private var pending: String?
+    private var loads = 0
+
+    // The page is loaded only once the address answers as Talkies' dashboard: a port Talkies
+    // used before can be another program's once it stops, and must not show under this window.
     func load() {
-        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)!
-        parts.queryItems = [URLQueryItem(name: "shell", value: "native")]
-        parts.fragment = page
         ready = false
-        web.load(URLRequest(url: parts.url!))
+        pending = nil  // this load shows `page`, the last one asked for
+        loads += 1
+        let attempt = loads
+        let base = base
+        Task { @MainActor [weak self] in
+            let ok = await Self.isDashboard(base)
+            guard let self, attempt == self.loads else { return }  // a newer load took over
+            guard ok else {
+                self.offline()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                    if self?.ready == false { self?.load() }
+                }
+                return
+            }
+            var parts = URLComponents(url: self.base, resolvingAgainstBaseURL: false)!
+            parts.queryItems = [URLQueryItem(name: "shell", value: "native")]
+            parts.fragment = self.page
+            self.web.load(URLRequest(url: parts.url!))
+        }
     }
 
-    private var pending: String?
+    // Talkies' health check: the build of the window's files and the service's state, straight
+    // from this Mac (no proxy, no redirect).
+    nonisolated static func isDashboard(_ base: URL) async -> Bool {
+        let url = base.appendingPathComponent("api/health")
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 3
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        guard let (data, response) = try? await session.data(from: url),
+            let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
+            let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return false }
+        let build = body["build"] as? String ?? ""
+        return body["ok"] as? Bool == true && !build.isEmpty && body["service"] is [String: Any]
+    }
 
     func go(_ key: String) {
         page = key

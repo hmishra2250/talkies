@@ -284,6 +284,103 @@ def test_a_new_dashboard_address_reloads_and_others_are_ignored() -> None:
     assert len(loads) == 2 and bridge.base == "http://127.0.0.1:9000/"
 
 
+def test_a_new_dashboard_drops_the_page_queued_for_the_old_one() -> None:
+    # History asked for while the first load ran, then the window reopened on a new dashboard
+    # for Notes: Notes is what the new load shows, and its first message must not replay History.
+    bridge, loads, scripts = make_bridge()
+    bridge.open(URL, None)
+    bridge.go("history")
+    bridge.open("http://127.0.0.1:9000/", "notes")
+    bridge.receive({"page": "notes"})
+    assert loads[-1] == "http://127.0.0.1:9000/?shell=native&skin=gnome#notes"
+    assert scripts == [] and bridge.page == "notes" and bridge.pending is None
+
+
+def test_a_toast_on_its_own_keeps_the_sub_page_and_its_back_button() -> None:
+    # The page posts a toast as its own message ({toast}), as it does from a narrow transcript.
+    bridge, _, scripts = make_bridge()
+    bridge.receive({"page": "history", "title": "Slack", "subtitle": "Today", "back": True})
+    bridge.receive({"toast": {"text": "Copied", "tone": "ok"}})
+    assert bridge.back and bridge.heading() == ("Slack", "Today")
+    assert bridge.page == "history" and bridge.toasts == ["Copied"]
+    # Nor is a toast the page saying it is ready for a page asked for while it loads.
+    waiting, _, scripts = make_bridge()
+    waiting.open(URL, None)
+    waiting.go("notes")
+    waiting.receive({"toast": "Copied"})
+    assert scripts == [] and waiting.pending == "notes" and not waiting.ready
+
+
+def test_the_page_loads_only_once_the_address_answers_as_talkies() -> None:
+    asked: list[tuple[str, object]] = []
+    loads: list[str] = []
+    bridge = Bridge(
+        load_url=loads.append, run=lambda s: None, check=lambda b, then: asked.append((b, then))
+    )
+    bridge.open(URL, "history")
+    assert loads == [] and asked[0][0] == URL
+    asked[0][1](True)
+    assert loads == ["http://127.0.0.1:8765/?shell=native&skin=gnome#history"]
+    # Another program on the port: nothing is loaded, and Talkies shows as not responding.
+    bridge.open("http://127.0.0.1:9000/", None)
+    asked[1][1](False)
+    assert len(loads) == 1 and bridge.status.state == "offline"
+    # An answer for an address since replaced is ignored.
+    bridge.open("http://127.0.0.1:9001/", None)
+    bridge.open("http://127.0.0.1:9002/", None)
+    asked[2][1](True)
+    assert len(loads) == 1
+    asked[3][1](True)
+    assert loads[-1] == "http://127.0.0.1:9002/?shell=native&skin=gnome#history"
+
+
+def test_is_dashboard_knows_talkies_from_another_local_server() -> None:
+    import http.server
+    import threading
+
+    talkies = dashboard.start_dashboard(object(), port=0)
+
+    class Other(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b'{"ok": true}' if self.path == "/api/health" else b"<html>other</html>"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    other = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+    try:
+        assert gnome_window.is_dashboard(talkies.url)
+        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{other.server_address[1]}/")
+    finally:
+        talkies.shutdown()
+        other.shutdown()
+        other.server_close()
+    port = other.server_address[1]
+    assert not gnome_window.is_dashboard(f"http://127.0.0.1:{port}/", timeout=1)  # nothing
+
+    # Something on the port that doesn't speak HTTP.
+    import socket
+
+    raw = socket.create_server(("127.0.0.1", 0))
+
+    def babble() -> None:
+        conn, _ = raw.accept()
+        with conn:
+            conn.recv(1024)
+            conn.sendall(b"SSH-2.0-OpenSSH_9.6\r\n")
+
+    threading.Thread(target=babble, daemon=True).start()
+    try:
+        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{raw.getsockname()[1]}/")
+    finally:
+        raw.close()
+
+
 def test_receive_takes_counts_status_and_the_optional_fields() -> None:
     bridge, _, _ = make_bridge()
     changes: list[bool] = []
@@ -297,9 +394,9 @@ def test_receive_takes_counts_status_and_the_optional_fields() -> None:
             "subtitle": "Today at 21:12",
             "back": True,
             "gradient": "subtle",
-            "toast": {"text": "Copied"},
         }
     )
+    bridge.receive({"toast": {"text": "Copied"}})
     assert bridge.page == "history" and bridge.ready and changes
     assert bridge.counts == {"history": "1,899", "dictionary": "18"}
     assert bridge.status == Status("recording", "Listening", "Let go to paste")
@@ -450,3 +547,47 @@ def test_without_a_sandbox_the_window_is_opt_in(monkeypatch) -> None:
     assert "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" not in gnome_window.os.environ
     monkeypatch.setenv(gnome_window.UNSANDBOXED_ENV, "1")
     assert gnome_window.sandbox_allowed(blocked)
+
+
+def test_an_inherited_webkit_sandbox_switch_is_cleared(monkeypatch) -> None:
+    # Set by whatever started Talkies, WebKit would honour it on its own: the window runs
+    # unsandboxed only on the user's opt-in, and only where the sandbox can't start.
+    monkeypatch.delenv(gnome_window.UNSANDBOXED_ENV, raising=False)
+    env = {gnome_window.WEBKIT_NO_SANDBOX: "1"}
+    monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: True)
+    assert gnome_window.settle_sandbox(env) and env == {}
+    env = {gnome_window.WEBKIT_NO_SANDBOX: "1", gnome_window.UNSANDBOXED_ENV: "1"}
+    assert gnome_window.settle_sandbox(env)
+    assert gnome_window.WEBKIT_NO_SANDBOX not in env  # the sandbox works: keep it
+    monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: False)
+    env = {gnome_window.WEBKIT_NO_SANDBOX: "1"}
+    assert not gnome_window.settle_sandbox(env) and env == {}
+    env = {gnome_window.UNSANDBOXED_ENV: "1"}
+    assert gnome_window.settle_sandbox(env) and env[gnome_window.WEBKIT_NO_SANDBOX] == "1"
+    # main() refuses before WebKit loads, with the inherited switch gone.
+    monkeypatch.setenv(gnome_window.WEBKIT_NO_SANDBOX, "1")
+    monkeypatch.setattr(gnome_window, "register_fonts", lambda: None)
+    assert gnome_window.main([]) == 3
+    assert gnome_window.WEBKIT_NO_SANDBOX not in gnome_window.os.environ
+
+
+def test_the_check_wants_the_apis_the_window_uses() -> None:
+    def lib(**names):
+        return SimpleNamespace(**names)
+
+    gtk = lib(CssProvider=lib(load_from_string=object()), UriLauncher=object())
+    adw = lib(
+        AlertDialog=object(),
+        NavigationSplitView=object(),
+        ToolbarView=object(),
+        Breakpoint=object(),
+    )
+    webkit = lib(NetworkSession=lib(new_ephemeral=object()))
+    assert gnome_window.missing_apis(gtk, adw, webkit) == []
+    # GTK 4.10 and libadwaita 1.4: the browser instead.
+    old_gtk = lib(CssProvider=lib(load_from_data=object()), UriLauncher=object())
+    old_adw = lib(NavigationSplitView=object(), ToolbarView=object(), Breakpoint=object())
+    assert gnome_window.missing_apis(old_gtk, old_adw, webkit) == [
+        "Gtk.CssProvider.load_from_string",
+        "Adw.AlertDialog",
+    ]

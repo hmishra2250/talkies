@@ -109,6 +109,7 @@ const S = {
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   editing: false,
+  draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
@@ -1005,7 +1006,7 @@ function detailCard(item) {
   const busy = S.busy.has(item.id);
   if (S.editing) {
     return `<div class="det">${head}
-      <textarea class="field" data-input="draft" aria-label="Transcript text">${esc(item.text)}</textarea>
+      <textarea class="field" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>
       <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div></div>`;
   }
   if (failed) {
@@ -1894,6 +1895,7 @@ async function onClick(event) {
       break;
     case "edit":
       S.editing = true;
+      S.draft = null;
       updateHistory();
       region("detail")?.querySelector("textarea")?.focus();
       break;
@@ -2016,6 +2018,9 @@ function onInput(event) {
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
+  } else if (kind === "draft") {
+    // Redraws (crossing the phone width, a failed save) rebuild the textarea from this.
+    S.draft = { id: S.sel, text: event.target.value };
   }
 }
 
@@ -2116,7 +2121,14 @@ async function openItem(id) {
 
 // Back, from a detail page in a narrow window: the shell's Back button and the page's own.
 function goBack() {
-  if (!reading()) return false;
+  const item = reading();
+  if (!item) return false;
+  // Leaving would drop a correction not yet saved, and neither shell can show the page's
+  // confirm(): it stays, with what was typed, until it is saved or cancelled.
+  if (S.editing && S.draft?.id === item.id && S.draft.text !== item.text) {
+    showToast("Save or cancel the correction first");
+    return true;
+  }
   if (S.backTo) {
     go(S.backTo);
     return true;

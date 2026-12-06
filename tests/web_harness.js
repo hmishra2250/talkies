@@ -10,7 +10,8 @@
 
    HARNESS_SEARCH (the environment) is the page's query string, e.g. "?shell=native" for the
    SwiftUI window, whose message handler records what the page posts in H.posted. H.narrow makes
-   the window phone-width (the page's matchMedia). */
+   the window phone-width (the page's matchMedia); H.resize(narrow) crosses that width as a
+   window being resized does, telling the page's listeners. */
 
 const fs = require("fs");
 const vm = require("vm");
@@ -96,6 +97,11 @@ const H = {
   reloads: 0,
   posted: [],
   narrow: false,
+  mediaListeners: [],
+  resize(narrow) {
+    H.narrow = narrow;
+    H.mediaListeners.forEach((callback) => callback({ matches: narrow }));
+  },
   El,
   async settle() {
     for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -192,7 +198,9 @@ const sandbox = {
       get matches() {
         return H.narrow;
       },
-      addEventListener() {},
+      addEventListener(type, callback) {
+        if (type === "change") H.mediaListeners.push(callback);
+      },
     }),
     addEventListener(type, callback) {
       (windowListeners[type] ||= []).push(callback);

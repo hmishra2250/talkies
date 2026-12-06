@@ -33,18 +33,22 @@ import colorsys
 import contextlib
 import ctypes
 import ctypes.util
+import http.client
 import json
 import random
 import shutil
 import signal
 import struct
 import subprocess
+import threading
 import time
+import urllib.error
+import urllib.request
 import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
 APP_ID = "dev.talkies.Window"
 DEFAULT_BASE = "http://127.0.0.1:8765/"
@@ -96,6 +100,38 @@ def local_dashboard(url: str | None) -> str | None:
     if port is None or parts.username is not None or parts.password is not None:
         return None
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is an answer from somewhere else: not the dashboard
+
+
+def is_dashboard(base: str, timeout: float = 3.0) -> bool:
+    """Whether ``base`` answers as Talkies' dashboard: its health check, with the build of the
+    window's files and the service's state.
+
+    A local address passing local_dashboard() may still be another program's: a port Talkies
+    used before can be reused once it stops. The window asks before it shows the address, and
+    shows Talkies as not responding in place of a page that isn't Talkies'.
+    """
+
+    # Straight to this computer: no proxy from the environment, and no redirects.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)
+    try:
+        with opener.open(urljoin(base, "api/health"), timeout=timeout) as response:
+            if response.status != 200:
+                return False
+            body = json.loads(response.read(65536))
+    except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException):
+        return False  # not HTTP at all, or not answering: not the dashboard
+    return (
+        isinstance(body, dict)
+        and body.get("ok") is True
+        and isinstance(body.get("build"), str)
+        and bool(body["build"])
+        and isinstance(body.get("service"), dict)
+    )
 
 
 def page_url(base: str, page: str) -> str:
@@ -277,11 +313,14 @@ class Bridge:
     """The window's state and its conversation with the page.
 
     ``load(url)`` and ``run(script)`` act on the web view; ``changed()`` redraws the chrome.
+    ``check(base, then)``, when given, asks whether ``base`` is Talkies' dashboard and calls
+    ``then(answer)``; the page is loaded only after a yes (see is_dashboard()).
     """
 
     load_url: Callable[[str], None]
     run: Callable[[str], None]
     changed: Callable[[], None] = lambda: None
+    check: Callable[[str, Callable[[bool], None]], None] | None = None
     page: str = "home"
     counts: dict[str, str] = field(default_factory=dict)
     status: Status = field(default_factory=Status)
@@ -295,6 +334,7 @@ class Bridge:
     ready: bool = False
     pending: str | None = None
     toasts: list[str] = field(default_factory=list)
+    loads: int = 0
 
     def open(self, base: str | None, page: str | None) -> None:
         wanted = section(page)
@@ -316,7 +356,24 @@ class Bridge:
     def load(self) -> None:
         self.started = True
         self.ready = False
-        self.load_url(page_url(self.base, self.page))
+        # This load shows self.page, the last page asked for: a page queued for an earlier
+        # load must not be replayed over it once the new page says it's ready.
+        self.pending = None
+        self.loads += 1
+        if self.check is None:
+            self.load_url(page_url(self.base, self.page))
+            return
+        attempt = self.loads
+
+        def answered(ok: bool) -> None:
+            if attempt != self.loads:
+                return  # a newer load (another address, a retry) took over
+            if ok:
+                self.load_url(page_url(self.base, self.page))
+            else:
+                self.failed()
+
+        self.check(self.base, answered)
 
     def go(self, key: str) -> None:
         if not section(key):
@@ -336,6 +393,16 @@ class Bridge:
         ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast)."""
 
         if not isinstance(body, dict):
+            return
+        # A toast arrives on its own ({toast}, as window.swift reads it): it says nothing about
+        # the page, so its absent title and back must not reset the sub-page's heading.
+        if "toast" in body:
+            toast = body.get("toast")
+            if isinstance(toast, dict):
+                toast = toast.get("text")
+            if _text(toast):
+                self.toasts.append(str(toast))
+                self.changed()
             return
         self.ready = True
         if self.pending:
@@ -361,11 +428,6 @@ class Bridge:
         self.back = body.get("back") is True
         if body.get("gradient") in {"rich", "subtle", "off"}:
             self.gradient = body["gradient"]
-        toast = body.get("toast")
-        if isinstance(toast, dict):
-            toast = toast.get("text")
-        if _text(toast):
-            self.toasts.append(str(toast))
         self.changed()
 
     def failed(self) -> None:
@@ -628,6 +690,51 @@ def sandbox_allowed(run: Callable[..., subprocess.CompletedProcess] | None = Non
     return os.environ.get(UNSANDBOXED_ENV) == "1" or sandbox_works(run)
 
 
+# WebKit reads this itself: inherited from whatever started Talkies, it would run the page
+# unsandboxed without the user's choice.
+WEBKIT_NO_SANDBOX = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"
+
+
+def settle_sandbox(env: dict[str, str] | None = None) -> bool:
+    """Set WebKit's sandbox for the window before WebKit loads; False when it can't start
+    sandboxed and the user hasn't chosen to go without (TALKIES_WINDOW_WITHOUT_SANDBOX=1)."""
+
+    env = os.environ if env is None else env
+    env.pop(WEBKIT_NO_SANDBOX, None)
+    if sandbox_works():
+        return True
+    if env.get(UNSANDBOXED_ENV) != "1":
+        return False
+    # The user's choice. The window shows only Talkies' dashboard on this computer and sends
+    # every other address to the browser, so the page it runs unsandboxed is Talkies' own.
+    env[WEBKIT_NO_SANDBOX] = "1"
+    return True
+
+
+def missing_apis(gtk, adw, webkit) -> list[str]:
+    """What the window uses that these libraries lack. GTK 4 and libadwaita 1 alone aren't
+    enough: an older desktop (GTK before 4.12, libadwaita before 1.5) must get the browser,
+    not a window that fails as it starts or can't ask before it closes."""
+
+    wanted = (
+        (gtk, "Gtk", "CssProvider.load_from_string"),  # GTK 4.12
+        (gtk, "Gtk", "UriLauncher"),  # GTK 4.10
+        (adw, "Adw", "AlertDialog"),  # libadwaita 1.5
+        (adw, "Adw", "NavigationSplitView"),  # libadwaita 1.4
+        (adw, "Adw", "ToolbarView"),
+        (adw, "Adw", "Breakpoint"),
+        (webkit, "WebKit", "NetworkSession.new_ephemeral"),
+    )
+    missing = []
+    for library, prefix, path in wanted:
+        value = library
+        for name in path.split("."):
+            value = getattr(value, name, None)
+        if value is None:
+            missing.append(f"{prefix}.{path}")
+    return missing
+
+
 def _check() -> int:
     try:
         import gi
@@ -635,8 +742,12 @@ def _check() -> int:
         gi.require_version("Gtk", "4.0")
         gi.require_version("Adw", "1")
         gi.require_version("WebKit", "6.0")
-        from gi.repository import Adw, Gtk, WebKit  # noqa: F401
+        from gi.repository import Adw, Gtk, WebKit
     except (ImportError, ValueError):
+        return 1
+    missing = missing_apis(Gtk, Adw, WebKit)
+    if missing:
+        print("This desktop's GTK is too old for the window: no " + ", ".join(missing))
         return 1
     return 0 if Gtk.init_check() else 1
 
@@ -646,18 +757,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if parse_args(argv).check:
         return _check()
     register_fonts()
-    if not sandbox_works():
-        if os.environ.get(UNSANDBOXED_ENV) != "1":
-            print(
-                "WebKit's sandbox can't start here; open the dashboard in a browser, or set "
-                f"{UNSANDBOXED_ENV}=1 to use this window without it",
-                file=sys.stderr,
-            )
-            return 3
-        # The user's choice. The window shows only Talkies' dashboard on this computer and
-        # sends every other address to the browser, so the page it runs unsandboxed is
-        # Talkies' own.
-        os.environ["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
+    if not settle_sandbox():
+        print(
+            "WebKit's sandbox can't start here; open the dashboard in a browser, or set "
+            f"{UNSANDBOXED_ENV}=1 to use this window without it",
+            file=sys.stderr,
+        )
+        return 3
     import gi
 
     gi.require_version("Gtk", "4.0")
@@ -712,6 +818,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
                     script, -1, None, None, None, None, None
                 ),
                 changed=self.refresh,
+                check=self.check_dashboard,
             )
 
             self.toasts = Adw.ToastOverlay()
@@ -915,6 +1022,22 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 self.bridge.load()
             return False
 
+        def check_dashboard(self, base: str, then: Callable[[bool], None]) -> None:
+            """Ask, off the main loop, whether ``base`` is Talkies' dashboard (is_dashboard());
+            when it isn't, the sidebar says Talkies isn't responding and it asks again."""
+
+            attempt = self.bridge.loads
+
+            def answered(ok: bool) -> bool:
+                then(ok)
+                if not ok and attempt == self.bridge.loads:
+                    GLib.timeout_add_seconds(2, self.retry)
+                return False
+
+            threading.Thread(
+                target=lambda: GLib.idle_add(answered, is_dashboard(base)), daemon=True
+            ).start()
+
         def ask_unsaved(self, then: Callable[[bool], None]) -> None:
             def answered(web, result) -> None:
                 try:
@@ -936,8 +1059,18 @@ def _application():  # noqa: C901 - the window is one piece of UI
 
         def close_or_confirm(self, unsaved: bool) -> None:
             if not unsaved:
+                self.asking = False
                 self.close_now()
                 return
+            try:
+                self.confirm_discard()
+            except Exception:
+                # No way to ask: keep the window and its typing, and let the next close ask again.
+                self.asking = False
+                self.toasts.add_toast(Adw.Toast(title="Not closed: changes aren’t saved"))
+                raise
+
+        def confirm_discard(self) -> None:
             dialog = Adw.AlertDialog(
                 heading="Discard Unsaved Changes?",
                 body="A correction or note on this page hasn’t been saved yet.",

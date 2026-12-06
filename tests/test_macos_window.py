@@ -105,6 +105,18 @@ def test_the_window_loads_only_the_local_dashboard() -> None:
     assert "if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }" in source
 
 
+def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
+    # A port Talkies used before may be another program's now: the window asks the address's
+    # health check first, and shows Talkies as not responding when the answer isn't Talkies'.
+    source = macos_window._source().decode()
+    assert "let ok = await Self.isDashboard(base)" in source
+    assert 'base.appendingPathComponent("api/health")' in source
+    assert 'body["ok"] as? Bool == true && !build.isEmpty && body["service"] is' in source
+    assert "guard ok else {\n                self.offline()" in source
+    # A page queued for an earlier load isn't replayed over this one.
+    assert "pending = nil  // this load shows `page`" in source
+
+
 def test_bringing_the_window_forward_does_not_route_the_page_again() -> None:
     source = macos_window._source().decode()
     assert "} else if let wanted, wanted != page {" in source
