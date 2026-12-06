@@ -25,11 +25,13 @@ when one is available and the CPU otherwise.
 - **Ubuntu or Debian with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the other
   system packages it needs with `apt`.
 - **Python 3.11 or newer.** The installer uses `uv`, which downloads a suitable Python if needed.
-- **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet and Whisper
+- **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet v3 and Whisper
   `small.en`, the fallback).
 - **GPU (optional).** Talkies works on the CPU without any extra setup. To use an NVIDIA GPU you also
   need the CUDA 12 libraries that `faster-whisper` uses (cuBLAS for CUDA 12 and cuDNN 9). The
-  installer does not add them. If they are missing, Talkies falls back to the CPU on its own.
+  installer does not add them. If they are missing, Talkies falls back to the CPU on its own. With
+  a working GPU, English dictation uses Whisper `small.en` on it: faster than Parakeet on the CPU,
+  with as few mistakes (see [Speech models](#speech-models)).
 
 The main dictation flow is press-and-hold with a configurable key:
 
@@ -81,8 +83,8 @@ adds a menu bar icon and a window that shows the dashboard, so nothing opens in 
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's small
   launcher with `clang`.
 - **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
-- **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet and Whisper
-  `small.en`, the fallback).
+- **About 1.5 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB, and
+  Whisper `small.en`, the fallback).
 
 ### Install
 
@@ -351,7 +353,7 @@ Useful defaults:
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
-| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v2 for English where it is installed, otherwise Whisper `small.en`; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v3"` for 25 European languages |
+| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
@@ -404,33 +406,53 @@ talkies download-model distil-large-v3
 
 ### Speech models
 
-Measured on a 10-core Apple Silicon Mac with 48 dictation-style clips in four English accents
-with background noise: word error rate, time per clip after the key is released, the memory
-the model holds while idle (and at its peak), and the CPU time each clip costs. Each engine ran
-in a fresh process; memory is the physical footprint Activity Monitor shows, which includes
-MLX's GPU memory.
+The default is the fastest model with the fewest mistakes on each kind of computer, measured on
+36 of the author's own dictations (20 minutes, median 24 s; the references are Wispr Flow's
+transcripts) and on synthesized clips of 5, 15 and 60 seconds. Word errors are counted after
+fillers ("um", "uh") are taken out, as Talkies does by default. Each model ran in a fresh process.
 
-| Model | Word errors | Time | Memory idle (peak) | CPU per clip | Threads |
-| --- | --- | --- | --- | --- | --- |
-| Parakeet TDT 0.6B v2, GPU (MLX): default on Apple Silicon | 6.8% | 0.12 s | 1.3 GB (2.2 GB) | 0.05 s + GPU | 11 |
-| Parakeet TDT 0.6B v2, CPU (ONNX int8): default on Linux | 7.6% | 0.28 s | 0.8 GB (0.9 GB) on Linux | 0.55 s | 32–62 |
-| Whisper large-v3-turbo, CPU (int8) | 8.0% | 3.3 s | 1.4 GB (2.0 GB) | 26 s | 34 |
-| Whisper small.en, CPU (int8): the previous default | 9.3% | 0.75 s | 0.7 GB (0.9 GB) | 5.8 s | 34 |
+On an Apple Silicon Mac (M5, 16 GB):
 
-Whisper keeps about eight cores busy while it transcribes; Parakeet on the CPU about two. The
-ONNX memory is from Linux (Docker, glibc); macOS counts its freed heap and shows about 3.8 GB.
-Each runs in the Talkies process (the recording pill is a second, 40 MB process), and none uses
-the CPU while idle.
+| Model | Word errors | Time, dictation under 15 s | Median dictation | Load |
+| --- | --- | --- | --- | --- |
+| Parakeet TDT 0.6B v3, GPU (MLX): **default** | **7.1%** | 0.16 s | 0.36 s | 1.2 s |
+| Parakeet TDT 0.6B v2, GPU (MLX): the default before | 9.3% | 0.14 s | 0.31 s | 0.7 s |
+| Whisper small.en, CPU (int8) | 9.8% | 0.98 s | 1.33 s | 0.6 s |
+
+v2 also cut one 23-second dictation to 8 of its 53 words, and writes numbers in words ("forty-eight")
+where v3 writes digits. v3 knows 25 European languages; v2 only English.
+
+On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 s clips:
+
+| Model | Word errors | 5 s | 15 s | 60 s |
+| --- | --- | --- | --- | --- |
+| Whisper small.en, GPU (CUDA): **default for English with a GPU** | 9.8% | 0.17 s | 0.31 s | 1.06 s |
+| Whisper large-v3-turbo, GPU (CUDA) | 9.0% | 0.36 s | 0.45 s | 1.46 s |
+| Parakeet TDT 0.6B v3, CPU (ONNX int8): **default without a GPU** | 9.9% | 0.34 s | 0.83 s | 3.53 s |
+| Whisper small.en, CPU (int8) | 10.5% | 1.22 s | 1.43 s | 3.53 s |
+
+Parakeet runs on the CPU on Linux (ONNX Runtime's CPU build), in 8-bit weights, which cost it
+accuracy: the same v3 made 7.1% word errors on the Mac. Other European languages use v3 with or
+without a GPU, and other languages (or `language = ""`, any language) use Whisper `small`.
+
+Whisper on the CPU keeps about eight cores busy while it transcribes; Parakeet on the CPU about
+two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8) about
+1 GB. Each runs in the Talkies process (the recording pill is a second, 40 MB process), and none
+uses the CPU while idle.
 
 Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: the words in your
 dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
 as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
 "use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
 all in lowercase, which may be a command. A name close to one of yours ("Jithub", "Kriya") is
-fixed only when it is written as a name mid-sentence. On the benchmark this took Parakeet's word
-errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11 transcripts, all for the
-better. If Parakeet is not installed or not downloaded, Talkies uses Whisper `small.en`. Set
-`transcription.model = "whisper:small.en"` to use Whisper anyway.
+fixed only when it is written as a name mid-sentence. On a benchmark of 48 synthesized clips this
+took Parakeet v2's word errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11
+transcripts, all for the better. If Parakeet is not installed or not downloaded, Talkies uses
+Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whisper anyway.
+
+An install from before v3 keeps dictating with v2 until v3 is downloaded: the Home page and the
+menu bar offer **Download the better speech model**, and Talkies moves to v3 once it is on disk
+(from the window or `talkies download-model`), between dictations and without a restart.
 
 ## Privacy and files
 

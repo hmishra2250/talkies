@@ -8,22 +8,81 @@ from talkies.config import TranscriptionConfig
 from talkies.transcriber import Transcriber, make_transcriber, resolve_model
 
 
-def test_auto_picks_parakeet_for_english_when_it_can_load(monkeypatch) -> None:
+def test_auto_picks_parakeet_v3_when_it_can_load(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "available", lambda _model: True)
-    assert resolve_model(TranscriptionConfig()) == "parakeet-tdt-0.6b-v2"
+    assert parakeet.DEFAULT == "parakeet-tdt-0.6b-v3"
+    assert resolve_model(TranscriptionConfig()) == "parakeet-tdt-0.6b-v3"
     assert isinstance(make_transcriber(TranscriptionConfig()), parakeet.ParakeetTranscriber)
-    # Other languages, and Whisper by choice, stay on Whisper.
-    assert resolve_model(TranscriptionConfig(language="fr")) == "small"
+    # v3 knows 25 European languages: they get it too, however the code is written.
+    for language in ("fr", "de-AT", "pt_BR", "UK"):
+        assert resolve_model(TranscriptionConfig(language=language)) == "parakeet-tdt-0.6b-v3"
+    # Other languages, any language, and Whisper by choice, stay on Whisper.
+    assert resolve_model(TranscriptionConfig(language="ja")) == "small"
+    assert resolve_model(TranscriptionConfig(language=None)) == "small"
+    assert resolve_model(TranscriptionConfig(language="")) == "small"
     assert resolve_model(TranscriptionConfig(model="whisper:small.en")) == "small.en"
     assert resolve_model(TranscriptionConfig(model="large-v3-turbo")) == "large-v3-turbo"
+    # v2 by name stays v2.
+    assert resolve_model(TranscriptionConfig(model="parakeet-tdt-0.6b-v2")) == (
+        "parakeet-tdt-0.6b-v2"
+    )
+
+
+def test_v2_from_before_stands_in_for_english_until_v3_is_downloaded(monkeypatch) -> None:
+    monkeypatch.setattr(parakeet, "available", lambda model: model == "parakeet-tdt-0.6b-v2")
+    assert resolve_model(TranscriptionConfig()) == "parakeet-tdt-0.6b-v2"
+    assert make_transcriber(TranscriptionConfig()).config.model == "parakeet-tdt-0.6b-v2"
+    # v2 is English only: German waits for v3 with Whisper.
+    assert resolve_model(TranscriptionConfig(language="de")) == "small"
+    # v3 by name is that model or Whisper, never v2 in its place.
+    assert resolve_model(TranscriptionConfig(model="parakeet-tdt-0.6b-v3")) == "small.en"
+
+
+def test_an_nvidia_gpu_puts_whisper_small_en_first_for_english(monkeypatch) -> None:
+    from talkies import transcriber
+
+    monkeypatch.setattr(transcriber.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(transcriber, "_cuda_runs", lambda: True)
+    monkeypatch.setattr(parakeet, "available", lambda _model: True)
+    monkeypatch.setattr(transcriber, "whisper_installed", lambda name: name == "small.en")
+    english = TranscriptionConfig()
+    assert transcriber.candidates(english) == [
+        "small.en",
+        "parakeet-tdt-0.6b-v3",
+        "parakeet-tdt-0.6b-v2",
+    ]
+    assert resolve_model(english) == "small.en"
+    # Without small.en downloaded, a Parakeet that is here still dictates.
+    monkeypatch.setattr(transcriber, "whisper_installed", lambda _name: False)
+    assert resolve_model(english) == "parakeet-tdt-0.6b-v3"
+    # Other European languages keep v3 (Whisper small is far weaker there); a CPU setting too.
+    assert transcriber.candidates(TranscriptionConfig(language="fr"))[0] == "parakeet-tdt-0.6b-v3"
+    cpu = TranscriptionConfig(device="cpu")
+    assert transcriber.candidates(cpu)[0] == "parakeet-tdt-0.6b-v3"
+    monkeypatch.setattr(transcriber, "_cuda_runs", lambda: False)  # the driver, no CUDA
+    assert transcriber.candidates(english)[0] == "parakeet-tdt-0.6b-v3"
+    monkeypatch.setattr(transcriber.shutil, "which", lambda name: None)
+    assert transcriber.candidates(english)[0] == "parakeet-tdt-0.6b-v3"
+    assert transcriber.candidates(TranscriptionConfig(device="cuda"))[0] == "small.en"
 
 
 def test_whisper_stands_in_when_parakeet_is_missing(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "available", lambda _model: False)
     assert resolve_model(TranscriptionConfig()) == "small.en"
+    assert resolve_model(TranscriptionConfig(language="fr")) == "small"
     assert resolve_model(TranscriptionConfig(model="parakeet-tdt-0.6b-v2")) == "small.en"
     transcriber = make_transcriber(TranscriptionConfig())
     assert isinstance(transcriber, Transcriber) and transcriber.config.model == "small.en"
+
+
+def test_parakeet_languages() -> None:
+    assert parakeet.speaks("parakeet-tdt-0.6b-v3", "en-GB")
+    assert parakeet.speaks("parakeet-tdt-0.6b-v3", "sv")
+    assert not parakeet.speaks("parakeet-tdt-0.6b-v3", "zh")
+    assert not parakeet.speaks("parakeet-tdt-0.6b-v2", "de")
+    assert not parakeet.speaks("parakeet-tdt-0.6b-v3", None)
+    assert len(parakeet.LANGUAGES["parakeet-tdt-0.6b-v3"]) == 25
+    assert set(parakeet.LANGUAGES) == set(parakeet.MODELS)
 
 
 class _BrokenParakeet:
@@ -47,7 +106,7 @@ def test_an_installed_whisper_stands_in_when_parakeet_fails_to_load(monkeypatch)
     monkeypatch.setattr(parakeet, "available", lambda _model: True)
     wrapped = make_transcriber(TranscriptionConfig(), fallback=True)
     assert isinstance(wrapped, module.ParakeetOrWhisper)
-    assert wrapped.config.model == "parakeet-tdt-0.6b-v2"
+    assert wrapped.config.model == "parakeet-tdt-0.6b-v3"
 
     broken = _BrokenParakeet()
     whisper_loads = []

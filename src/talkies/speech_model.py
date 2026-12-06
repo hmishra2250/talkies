@@ -18,7 +18,7 @@ from typing import Any
 
 from . import parakeet
 from .config import TranscriptionConfig
-from .transcriber import WHISPER_FALLBACK, whisper_installed
+from .transcriber import candidates, whisper_installed, whisper_stand_in
 
 LOG = logging.getLogger(__name__)
 
@@ -29,6 +29,7 @@ SIZES: dict[str, int] = {
     "mlx-community/parakeet-tdt-0.6b-v2": 2_471_596_080,
     "mlx-community/parakeet-tdt-0.6b-v3": 2_508_532_829,
     "istupakov/parakeet-tdt-0.6b-v2-onnx": 661_191_781,
+    "istupakov/parakeet-tdt-0.6b-v3-onnx": 670_480_039,
     "Systran/faster-whisper-small.en": 486_098_798,
     "Systran/faster-distil-whisper-large-v3": 1_516_479_628,
     "mobiuslabsgmbh/faster-whisper-large-v3-turbo": 1_621_665_983,
@@ -44,28 +45,23 @@ WHISPER_FILES = [
 POLL_SECONDS = 0.5
 
 
-def _english(config: TranscriptionConfig) -> bool:
-    return (config.language or "").lower().startswith("en")
+def runnable(config: TranscriptionConfig) -> list[str]:
+    """The candidates for the settings that can run here, best first (Parakeet needs its
+    runtime: parakeet-mlx on Apple Silicon, onnx-asr elsewhere)."""
 
-
-def whisper_stand_in(config: TranscriptionConfig) -> str:
-    """The Whisper model that stands in where Parakeet can't run (as resolve_model picks it)."""
-
-    return WHISPER_FALLBACK if _english(config) else "small"
+    names = [
+        name
+        for name in candidates(config)
+        if not parakeet.is_parakeet(name) or parakeet.runtime_installed()
+    ]
+    return names or [whisper_stand_in(config)]
 
 
 def wanted(config: TranscriptionConfig) -> str:
     """The model dictation should have for ``transcription.model``: "auto" resolved as
     resolve_model resolves it once everything is downloaded."""
 
-    name = config.model
-    if name.startswith("whisper:"):
-        return name.removeprefix("whisper:")
-    if name == "auto":
-        name = parakeet.DEFAULT if _english(config) else "small"
-    if parakeet.is_parakeet(name) and not parakeet.runtime_installed():
-        return whisper_stand_in(config)  # Parakeet can't run here: Whisper is what loads
-    return name
+    return runnable(config)[0]
 
 
 def on_disk(name: str) -> bool:
@@ -76,14 +72,28 @@ def on_disk(name: str) -> bool:
     return whisper_installed(name)
 
 
+def stand_ins(config: TranscriptionConfig) -> list[str]:
+    """What resolve_model hands dictation to while the wanted model is missing, in order: for
+    "auto", Parakeet v2 (the default before v3) where it knows the language, then Whisper."""
+
+    return runnable(config)[1:]
+
+
 def ready(config: TranscriptionConfig) -> bool:
-    """Whether dictation can transcribe now: the wanted model is here, or, for Parakeet, the
-    Whisper model that resolve_model hands dictation to while Parakeet is missing."""
+    """Whether dictation can transcribe now: the wanted model is here, or one that stands in
+    for it while it is missing."""
+
+    return on_disk(wanted(config)) or any(on_disk(name) for name in stand_ins(config))
+
+
+def upgrade(config: TranscriptionConfig) -> str | None:
+    """The wanted model, when dictation works without it (another model stands in) and it is
+    not downloaded yet: offered as a download, never fetched on its own."""
 
     name = wanted(config)
-    if on_disk(name):
-        return True
-    return parakeet.is_parakeet(name) and on_disk(whisper_stand_in(config))
+    if on_disk(name) or not any(on_disk(other) for other in stand_ins(config)):
+        return None
+    return name
 
 
 def source(name: str) -> tuple[str, list[str] | None]:

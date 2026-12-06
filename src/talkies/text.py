@@ -9,6 +9,10 @@ SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
     (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
 )
+# Parakeet v3 sometimes writes the spoken "new line" as one word ("stand-up, Newline, um,
+# thanks"). Read as the command only on its own between pauses, before fillers take the
+# commas away: "the newline character" is left alone.
+_NEWLINE_WORD = re.compile(r"(?:^|(?<=[,.;:!?] ))newline(?=[,.;:!?]|\s*$)", re.IGNORECASE)
 
 # Spoken punctuation, as Wispr Flow and Dragon take it. Whisper often punctuates around the
 # spoken word itself ("Hello, comma, how are you? Question mark."), so that is absorbed.
@@ -1200,6 +1204,8 @@ def normalize_text(
     context: list[str] | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
+    if spoken_commands:
+        value = _NEWLINE_WORD.sub("new line", value)
     if fillers:
         value = remove_fillers(value)
     # Corrections before tics: "John, I mean Jane" needs its "I mean" to replace John.

@@ -119,6 +119,32 @@ def test_after_an_upgrade_the_service_restarts_on_the_new_version(monkeypatch) -
     assert calls == [["systemctl", "--user", "try-restart", "talkies.service"], "marked"]
 
 
+def test_download_model_auto_fetches_the_default_and_its_stand_in(monkeypatch, tmp_path) -> None:
+    from talkies import cli, diarize, parakeet, speech_model
+    from talkies.config import Config, TranscriptionConfig
+
+    fetched: list[str] = []
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    monkeypatch.setattr(diarize, "runtime_installed", lambda: False)
+    monkeypatch.setattr(speech_model, "local_path", lambda name: None)
+    monkeypatch.setattr(
+        speech_model, "fetch", lambda name, **_: fetched.append(name) or tmp_path / name
+    )
+    monkeypatch.setattr(cli, "load_config", lambda: Config())
+    assert cli._download_model("auto") == 0
+    assert fetched == ["parakeet-tdt-0.6b-v3", "small.en"]
+    fetched.clear()
+    german = Config(transcription=TranscriptionConfig(language="de"))
+    monkeypatch.setattr(cli, "load_config", lambda: german)
+    assert cli._download_model("auto") == 0
+    assert fetched == ["parakeet-tdt-0.6b-v3", "small"]
+    fetched.clear()
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: False)  # Whisper only
+    monkeypatch.setattr(cli, "load_config", lambda: Config())
+    assert cli._download_model("auto") == 0
+    assert fetched == ["small.en"]
+
+
 def test_setup_downloads_the_models_before_starting_the_service(monkeypatch, tmp_path) -> None:
     from talkies import cli
 

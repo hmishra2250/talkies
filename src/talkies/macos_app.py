@@ -689,7 +689,8 @@ def size_label(size: object) -> str:
 
 
 def add_model_item(add: Callable[..., None], status: dict[str, Any]) -> None:
-    """The speech model is missing: the item that downloads it, or how far its download is."""
+    """The speech model is missing, or a better default is offered while another stands in:
+    the item that downloads it, or how far its download is."""
 
     download = status.get("model_download") or {}
     if download.get("state") == "downloading":
@@ -700,7 +701,8 @@ def add_model_item(add: Callable[..., None], status: dict[str, Any]) -> None:
     else:
         size = size_label(download.get("total") or status.get("model_size"))
         verb = "Retry Speech Model Download" if download.get("state") == "failed" else None
-        title = verb or (f"Download Speech Model ({size})" if size else "Download Speech Model")
+        noun = "Better Speech Model" if status.get("model_ready") else "Speech Model"
+        title = verb or (f"Download {noun} ({size})" if size else f"Download {noun}")
         add(f"{title}…", "downloadModel:")
 
 
@@ -736,7 +738,10 @@ def menu_items(
         add(hold_hint(status.get("hold_key")))
     if last_error:
         add(f"Last Error: {last_error[:80]}")
-    if state.available and status.get("model_ready") is False:
+    downloading = (status.get("model_download") or {}).get("state") in {"downloading", "loading"}
+    if state.available and (
+        status.get("model_ready") is False or status.get("model_upgrade") or downloading
+    ):
         add_model_item(add, status)
     items.append(SEPARATOR)
     usable = state.available and not state.busy

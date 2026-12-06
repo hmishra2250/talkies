@@ -474,15 +474,20 @@ def _clock(seconds: float) -> str:
 
 
 def _download_model(model: str) -> int:
-    """Download a model for offline use. "auto" fetches Parakeet where it runs and Whisper
-    small.en, which stands in for it if Parakeet ever cannot load."""
+    """Download a model for offline use. "auto" fetches the default for the configured
+    language (Parakeet v3 where it runs) and the Whisper model that stands in for it if
+    Parakeet ever cannot load (small.en for English)."""
 
     from . import diarize, parakeet
 
     if model == "auto":
-        wanted = ["small.en"]
-        if parakeet.runtime_installed():
-            wanted.insert(0, parakeet.DEFAULT)
+        from . import speech_model
+        from .transcriber import whisper_stand_in
+
+        transcription = load_config().transcription
+        wanted = list(
+            dict.fromkeys([speech_model.wanted(transcription), whisper_stand_in(transcription)])
+        )
         if diarize.runtime_installed():
             wanted.append("voices")
         return max(_download_model(name) for name in wanted)

@@ -54,9 +54,10 @@ class AudioConfig:
 
 @dataclass(slots=True)
 class TranscriptionConfig:
-    # "auto": Parakeet for English where it is installed (faster, more accurate), else Whisper
-    # small.en. Or a Whisper model ("whisper:small.en", "large-v3-turbo") or a Parakeet one
-    # ("parakeet-tdt-0.6b-v2", or "parakeet-tdt-0.6b-v3" for 25 European languages).
+    # "auto": Parakeet v3 for English and 24 other European languages where it is installed
+    # (faster, more accurate), Whisper small.en for English on a working NVIDIA GPU, else
+    # Whisper (see transcriber.candidates). Or a Whisper model ("whisper:small.en",
+    # "large-v3-turbo") or a Parakeet one ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
     model: str = "auto"
     device: str = "auto"
     compute_type: str = "auto"
@@ -163,7 +164,8 @@ channels = 1
 
 [transcription]
 # Benchmark other models on corrected recordings before changing the default.
-# "auto" uses Parakeet for English when installed (faster and more accurate), else Whisper.
+# "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
+# languages), Whisper small.en for English on an NVIDIA GPU, else Whisper.
 model = "auto"
 device = "auto"
 compute_type = "auto"

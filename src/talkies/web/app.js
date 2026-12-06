@@ -246,7 +246,7 @@ async function loadHealth() {
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions,
-    S.service?.model_ready, download?.state, download?.done, download?.error,
+    S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error,
   ]);
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
@@ -872,8 +872,11 @@ function modelMissing() {
 function setupPanel() {
   const service = S.service || {};
   const steps = [];
-  // First: nothing is transcribed until the speech model is on this computer.
-  if (service.model_ready !== undefined && !S.offline) steps.push(["model", Boolean(service.model_ready), null]);
+  // First: nothing is transcribed until the speech model is on this computer. A better default
+  // (Parakeet v3 where v2 or Whisper stands in) is offered the same way; dictation works meanwhile.
+  const fetching = ["downloading", "loading"].includes(service.model_download?.state);
+  const modelDone = Boolean(service.model_ready) && !service.model_upgrade && !fetching;
+  if (service.model_ready !== undefined && !S.offline) steps.push(["model", modelDone, null]);
   if (service.permissions) {
     const ok = Object.values(service.permissions).every(Boolean);
     steps.push(["Allow Accessibility and Input Monitoring", ok, "settings"]);
@@ -900,7 +903,10 @@ function modelStep(service, ok) {
   const download = service.model_download || {};
   const name = modelName(download.model || service.model_needed);
   const size = sizeLabel(download.total || service.model_size);
-  let detail = `${name}${size ? `, ${size}` : ""}. It stays on ${where()}, and transcribing never needs the internet.`;
+  const better = Boolean(service.model_ready && service.model_upgrade);
+  let detail = better
+    ? `${name}${size ? `, ${size}` : ""}: fewer mistakes than ${modelName(service.model)}, which you dictate with until it’s here.`
+    : `${name}${size ? `, ${size}` : ""}. It stays on ${where()}, and transcribing never needs the internet.`;
   let extra = "";
   let action = "<span></span>";
   if (ok) {
@@ -920,7 +926,7 @@ function modelStep(service, ok) {
     action = `<button type="button" class="btn pri" data-action="model-download"${S.modelAsked ? " disabled" : ""}>Download</button>`;
   }
   const tone = download.state === "failed" && !ok ? " err" : "";
-  return `<div class="row model-step" data-region="model-step"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span class="step"><span>Download the speech model</span><span class="s${tone}" aria-live="polite">${esc(detail)}</span>${extra}</span>${action}</div>`;
+  return `<div class="row model-step" data-region="model-step"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span class="step"><span>${better ? "Download the better speech model" : "Download the speech model"}</span><span class="s${tone}" aria-live="polite">${esc(detail)}</span>${extra}</span>${action}</div>`;
 }
 
 function megabytes(bytes) {
@@ -2803,10 +2809,13 @@ function fmtSeconds(seconds) {
   return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
 
-// A model's short name for the pane: "parakeet-tdt-0.6b-v2" reads as "Parakeet".
+// A model's short name for the pane: "parakeet-tdt-0.6b-v3" reads as "Parakeet v3".
 function modelName(model) {
   const value = String(model || "");
-  if (/^parakeet/i.test(value)) return "Parakeet";
+  if (/^parakeet/i.test(value)) {
+    const version = value.match(/-v(\d+)$/i);
+    return version ? `Parakeet v${version[1]}` : "Parakeet";
+  }
   if (/whisper|small|medium|large|base|tiny/i.test(value)) return `Whisper ${value.replace(/^whisper:/i, "")}`;
   return value;
 }

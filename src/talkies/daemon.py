@@ -68,7 +68,7 @@ from .text import (
     take_submit_command,
     vocabulary_terms,
 )
-from .transcriber import make_transcriber
+from .transcriber import make_transcriber, resolve_model
 from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
@@ -358,6 +358,9 @@ class TalkiesService:
         ensure_user_dirs()
         self.config = config or load_config()
         self.recorder = make_recorder(self.config.audio)
+        # The model "auto" resolved to when the transcriber was made (before any fallback to
+        # Whisper on loading), so a better one arriving on disk is noticed once.
+        self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
@@ -395,8 +398,12 @@ class TalkiesService:
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
         self._model_ready: bool | None = None
+        self._model_upgrade: str | None = None  # the default, offered while another stands in
         self._model_checked = float("-inf")
         self._model_lock = threading.Lock()  # the window and the menu ask at once
+        self._switch_checked = float("-inf")
+        # Transcribers replaced by a newly downloaded model, closed once nothing uses them.
+        self._retired: list[Any] = []
 
     @property
     def _model_name(self) -> str:
@@ -412,30 +419,69 @@ class TalkiesService:
         is put to use at once, without a restart.
         """
 
-        if self.transcriber.loaded:
-            return True
         current = time.monotonic() if now is None else now
         with self._model_lock:
             if self._model_ready is None or current - self._model_checked >= MODEL_CHECK_SECONDS:
-                ready = speech_model.ready(self.config.transcription)
+                ready = self.transcriber.loaded or speech_model.ready(self.config.transcription)
+                # Dictation works with v2 (or Whisper) while the default isn't here: offer it.
+                upgrade = speech_model.upgrade(self.config.transcription) if ready else None
                 self._model_checked = current
                 if ready and self._model_ready is False and not self.download.running:
                     self._use_new_model()
-                self._model_ready = ready
+                self._model_ready, self._model_upgrade = ready, upgrade
             return bool(self._model_ready)
 
     def _use_new_model(self) -> None:
         """Build the transcriber again for the model just downloaded: the one built at start
-        stood in for it (Whisper small.en for a missing Parakeet) or can't load at all."""
+        stood in for it (Parakeet v2 or Whisper for a missing Parakeet v3) or can't load at all."""
 
         old = self.transcriber
+        self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
         LOG.info("Speech model downloaded: using %s", self._model_name)
-        if self.active is None and not old.loaded:
+        self._retired.append(old)
+        self._close_retired()
+
+    def _model_idle(self) -> bool:
+        """Nothing is transcribing, or about to: a recording's live transcription holds on to
+        the transcriber it started with, and a stop or retry holds the operation lock."""
+
+        warming = self._warming_thread is not None and self._warming_thread.is_alive()
+        return self.active is None and not self._operation_lock.locked() and not warming
+
+    def _close_retired(self) -> None:
+        """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle."""
+
+        if not self._retired or not self._model_idle():
+            return
+        retired, self._retired = self._retired, []
+        for old in retired:
             try:
                 old.close()
-            except Exception:  # noqa: BLE001 - letting go of what never loaded
-                LOG.debug("Closing the transcriber built before the download", exc_info=True)
+            except Exception:  # noqa: BLE001 - only letting go of it
+                LOG.debug("Closing the transcriber replaced by the new model", exc_info=True)
+
+    def switch_to_downloaded_model(self, now: float | None = None) -> None:
+        """Move to the default model once it is on disk (from ``talkies download-model`` in a
+        terminal, say) while another stood in for it and was loaded: between dictations, and
+        warm again at once if the old one was."""
+
+        self._close_retired()
+        current = time.monotonic() if now is None else now
+        if current - self._switch_checked < MODEL_CHECK_SECONDS:
+            return
+        self._switch_checked = current
+        if self.download.running or not self._model_idle():
+            return  # a download in the window switches when it finishes
+        resolved = resolve_model(self.config.transcription)
+        if resolved == self._resolved_model or not speech_model.on_disk(resolved):
+            return
+        was_loaded = self.transcriber.loaded
+        self._use_new_model()
+        with self._model_lock:
+            self._model_ready = None  # look again: the offer to download it is over
+        if was_loaded:
+            self.warm_model_in_background()
 
     def download_model(self) -> dict[str, Any]:
         """Download the speech model in the background (the one network use Talkies makes for
@@ -456,6 +502,7 @@ class TalkiesService:
 
         self._use_new_model()
         self._model_ready, self._model_checked = True, time.monotonic()
+        self._model_upgrade = None  # it is here now: the window stops offering it
         self.transcriber.load()
         self._last_model_activity = time.monotonic()
         LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
@@ -549,6 +596,8 @@ class TalkiesService:
             "model_ready": self.model_ready(),
             "model_needed": (needed := speech_model.wanted(self.config.transcription)),
             "model_size": speech_model.approximate_size(needed),
+            # The default model while another stands in for it (dictation works meanwhile).
+            "model_upgrade": self._model_upgrade,
             "model_download": self.download.snapshot(),
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
@@ -2965,6 +3014,10 @@ class Daemon:
             while self.running:
                 self.service.prune_audio_if_due()
                 self.service.release_alternate_if_idle()
+                try:
+                    self.service.switch_to_downloaded_model()
+                except Exception:
+                    LOG.exception("Switching to the downloaded speech model failed")
                 try:
                     self.service.check_recording()
                 except Exception:

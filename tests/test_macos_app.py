@@ -795,6 +795,20 @@ def test_menu_shows_the_speech_model_download_and_a_retry() -> None:
     assert item.title == "Retry Speech Model Download…" and item.action == "downloadModel:"
 
 
+def test_menu_offers_the_better_model_while_v2_dictates() -> None:
+    offered = {"model_ready": True, "model_upgrade": "parakeet-tdt-0.6b-v3"}
+    (item,) = _model_menu({**offered, "model_size": 2_508_532_829})
+    assert item.title == "Download Better Speech Model (2.5 GB)…"
+    assert item.action == "downloadModel:" and item.enabled
+    downloading = {"state": "downloading", "percent": 7}
+    (item,) = _model_menu({**offered, "model_download": downloading})
+    assert item.title == "Downloading Speech Model, 7%"
+    # Its download goes on showing once it is here and loading.
+    (item,) = _model_menu({"model_ready": True, "model_download": {"state": "loading"}})
+    assert item.title == "Loading Speech Model"
+    assert _model_menu({"model_ready": True, "model_download": {"state": "done"}}) == []
+
+
 def test_a_dictation_refused_for_the_model_is_not_a_menu_error() -> None:
     def request(payload, *, autostart=True, timeout=900):
         return {"ok": False, "error": "Download the speech model first", "model_ready": False}

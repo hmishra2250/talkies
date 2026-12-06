@@ -1,14 +1,16 @@
-"""NVIDIA Parakeet TDT: faster and more accurate than Whisper small for English dictation.
+"""NVIDIA Parakeet TDT: faster and more accurate than Whisper for dictation.
 
-Measured on a 10-core Apple Silicon Mac (48 clips of dictation-style speech in four English
-accents, with background noise): Parakeet TDT 0.6B v2 made 6.8% word errors against Whisper
-small.en's 9.3%, and took 0.11 s per clip against 0.73 s. On Apple Silicon it runs on the GPU
-with MLX (parakeet-mlx); elsewhere on the CPU with ONNX Runtime (onnx-asr, int8: 7.6% and
-0.30 s on the same Mac's CPU). Unlike Whisper it does not pad audio to 30 seconds, so a short
-dictation costs little, and it writes nothing for silence.
+Measured on an M5 Mac with 16 GB on 36 of the owner's own dictations (median 24 s): Parakeet
+TDT 0.6B v3 made 8.5% word errors against v2's 10.7% and Whisper small.en's 9.8%, and took
+0.16 s for a clip under 15 s against v2's 0.14 s and small.en's 0.98 s. v2 also cut one 23 s
+dictation to 8 of its 53 words, and v3 writes numbers as digits. v3 knows 25 European
+languages; v2 only English. On Apple Silicon it runs on the GPU with MLX (parakeet-mlx);
+elsewhere on the CPU with ONNX Runtime (onnx-asr, int8). Unlike Whisper it does not pad audio
+to 30 seconds, so a short dictation costs little, and it writes nothing for silence.
 
 Parakeet takes no prompt, so ``initial_prompt`` does not apply; the dictionary's replacements
-still do. Recordings longer than a stretch of speech are split where the speaker pauses.
+still do. Nor does it take a language: v3 hears which of its languages is spoken. Recordings
+longer than a stretch of speech are split where the speaker pauses.
 """
 
 from __future__ import annotations
@@ -42,13 +44,30 @@ MODELS: dict[str, tuple[str, str]] = {
         "istupakov/parakeet-tdt-0.6b-v3-onnx",
     ),
 }
-DEFAULT = "parakeet-tdt-0.6b-v2"
+DEFAULT = "parakeet-tdt-0.6b-v3"
+# The default before v3 (English only). An install that has it and not v3 keeps dictating with
+# it until v3 is downloaded.
+PREVIOUS = "parakeet-tdt-0.6b-v2"
+# The languages each model transcribes (ISO 639-1), from NVIDIA's model cards.
+_EUROPEAN = "bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk"
+LANGUAGES: dict[str, frozenset[str]] = {
+    "parakeet-tdt-0.6b-v2": frozenset({"en"}),
+    "parakeet-tdt-0.6b-v3": frozenset(_EUROPEAN.split()),
+}
 # The files onnx-asr reads for the int8 model; the float32 weights (2.4 GB) are not needed.
 ONNX_FILES = ["config.json", "vocab.txt", "*.int8.onnx"]
 
 
 def is_parakeet(model: str) -> bool:
     return model in MODELS
+
+
+def speaks(model: str, language: str | None) -> bool:
+    """Whether ``model`` transcribes ``language`` ("en", "de-AT", "pt_BR"). An empty language
+    means any language, which only Whisper covers."""
+
+    code = (language or "").lower().replace("_", "-").split("-")[0]
+    return bool(code) and code in LANGUAGES.get(model, frozenset())
 
 
 def use_mlx() -> bool:
@@ -131,9 +150,7 @@ class ParakeetTranscriber:
             except ImportError:
                 pass
             self._model = onnx_asr.load_model(
-                "nemo-parakeet-tdt-0.6b-v3"
-                if self.config.model.endswith("v3")
-                else "nemo-parakeet-tdt-0.6b-v2",
+                f"nemo-{self.config.model}",
                 str(path),
                 quantization="int8",
                 sess_options=options,

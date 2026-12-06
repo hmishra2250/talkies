@@ -34,11 +34,13 @@ macOS or later.
    The menu shows which permissions are missing and opens the right pane in System Settings.
    After allowing Accessibility or Input Monitoring, quit Talkies and open it again.
 5. **The speech model.** It is not in the app. The first time, Talkies' Home page shows
-   **Download the speech model** with its size (Parakeet on Apple Silicon, about 2.5 GB) and a
+   **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 2.5 GB) and a
    Download button, and the menu bar has **Download Speech Model…**. The download shows its
    progress, and Talkies uses the model as soon as it is in, without a restart. A dictation
    before then says "Download the speech model first" and opens the window at that step. It is
-   cached in `~/.cache/huggingface`. Terminal users can still run:
+   cached in `~/.cache/huggingface`. An install from before v3 keeps dictating with Parakeet v2;
+   Home and the menu offer **Download the better speech model** (v3), and Talkies moves to it
+   once it is in, between dictations. Terminal users can still run:
 
    ```sh
    /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies download-model auto
@@ -197,11 +199,13 @@ itself up for you:
 2. It adds the GNOME shortcuts: Ctrl+Super+Space to dictate (press, speak, press again),
    Ctrl+Super+N for a voice note and Ctrl+Super+M to paste the meeting so far.
 3. The speech model. From the app grid, Talkies opens its window, whose Home page shows
-   **Download the speech model** with its size (Parakeet, about 660 MB) and a Download button,
-   then the download's progress. Talkies uses the model as soon as it is in, without a restart.
-   From a terminal, `talkies` downloads the speech models there instead (about 1.2 GB: Parakeet,
-   Whisper small.en as a fallback, and the models that tell meeting speakers apart), showing
-   their progress, then opens the window. After this, transcription runs offline.
+   **Download the speech model** with its size and a Download button: Parakeet v3, about
+   670 MB, or Whisper small.en, about 490 MB, where English dictation runs on an NVIDIA GPU
+   (faster there, with as few mistakes; see the README's Speech models). Then the download's
+   progress. Talkies uses the model as soon as it is in, without a restart. From a terminal,
+   `talkies` downloads the speech models there instead (up to about 1.2 GB: that model, Whisper
+   small.en as a fallback, and the models that tell meeting speakers apart), showing their
+   progress, then opens the window. After this, transcription runs offline.
 
 If a download fails, for example when you're offline, press Retry in the window, or run
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
@@ -232,7 +236,8 @@ It grants nothing then: it applies only to `/opt/talkies/bin/talkies-window`, wh
 Each user's own files stay until that user deletes them. Transcripts and recordings are in
 `~/.local/share/talkies`, settings are in `~/.config/talkies`, and state is in
 `~/.local/state/talkies`. The models are in `~/.cache/huggingface/hub`:
-`models--istupakov--parakeet-tdt-0.6b-v2-onnx`, `models--Systran--faster-whisper-small.en`,
+`models--istupakov--parakeet-tdt-0.6b-v3-onnx` (and `-v2-onnx` from before),
+`models--Systran--faster-whisper-small.en`,
 `models--csukuangfj--sherpa-onnx-pyannote-segmentation-3-0` and
 `models--csukuangfj--speaker-embedding-models`. The shortcuts are in Settings > Keyboard >
 Custom Shortcuts.

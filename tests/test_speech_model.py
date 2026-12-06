@@ -16,6 +16,7 @@ from talkies.config import Config, TranscriptionConfig
 from talkies.speech_model import on_disk as real_on_disk
 
 PARAKEET = parakeet.DEFAULT
+V2 = parakeet.PREVIOUS
 
 
 def _have(monkeypatch, *names: str, runtime: bool = True) -> None:
@@ -30,10 +31,14 @@ def _have(monkeypatch, *names: str, runtime: bool = True) -> None:
 
 def test_the_wanted_model_follows_the_setting(monkeypatch) -> None:
     _have(monkeypatch)
+    assert PARAKEET == "parakeet-tdt-0.6b-v3"  # the first run downloads v3
     assert speech_model.wanted(TranscriptionConfig()) == PARAKEET
     assert speech_model.wanted(TranscriptionConfig(model="whisper:small.en")) == "small.en"
     assert speech_model.wanted(TranscriptionConfig(model="large-v3-turbo")) == "large-v3-turbo"
-    assert speech_model.wanted(TranscriptionConfig(language="de")) == "small"
+    assert speech_model.wanted(TranscriptionConfig(model=V2)) == V2
+    assert speech_model.wanted(TranscriptionConfig(language="de")) == PARAKEET
+    assert speech_model.wanted(TranscriptionConfig(language="ja")) == "small"
+    assert speech_model.wanted(TranscriptionConfig(language=None)) == "small"
     _have(monkeypatch, runtime=False)  # no Parakeet runtime: Whisper is what loads
     assert speech_model.wanted(TranscriptionConfig()) == "small.en"
     assert speech_model.wanted(TranscriptionConfig(model="parakeet-tdt-0.6b-v3")) == "small.en"
@@ -49,22 +54,76 @@ def test_ready_when_the_model_or_its_whisper_stand_in_is_here(monkeypatch) -> No
     assert speech_model.ready(config)
     _have(monkeypatch, "small.en")
     assert not speech_model.ready(TranscriptionConfig(model="whisper:medium.en"))
+    _have(monkeypatch, V2)  # an install from before v3: v2 keeps dictating in English
+    assert speech_model.ready(config)
+    assert not speech_model.ready(TranscriptionConfig(language="de"))  # v2 knows no German
+    assert not speech_model.ready(TranscriptionConfig(model=PARAKEET))  # v3 by name: not v2
+
+
+@pytest.mark.parametrize("gpu", [False, True])
+def test_stand_ins_follow_resolve_model(monkeypatch, gpu: bool) -> None:
+    from talkies import transcriber
+    from talkies.transcriber import resolve_model, whisper_stand_in
+
+    _have(monkeypatch)
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: gpu)
+    configs = [
+        TranscriptionConfig(),
+        TranscriptionConfig(language="de"),
+        TranscriptionConfig(language="ja"),
+        TranscriptionConfig(model=PARAKEET),
+        TranscriptionConfig(model=V2),
+    ]
+    for here in [(), (V2,), (PARAKEET,), ("small.en",), (V2, "small.en"), ("small",)]:
+        monkeypatch.setattr(parakeet, "available", lambda name, here=here: name in here)
+        monkeypatch.setattr(transcriber, "whisper_installed", lambda name, here=here: name in here)
+        for config in configs:
+            # Dictation loads the wanted model or its first stand-in that is here, else Whisper.
+            choices = [speech_model.wanted(config), *speech_model.stand_ins(config)]
+            found = [name for name in choices if name in here]
+            expected = found[0] if found else whisper_stand_in(config)
+            assert resolve_model(config) == expected, (config, here)
+
+
+def test_the_default_is_offered_while_another_model_stands_in(monkeypatch) -> None:
+    config = TranscriptionConfig()
+    _have(monkeypatch)
+    assert speech_model.upgrade(config) is None  # nothing works yet: the first-run step instead
+    _have(monkeypatch, V2)
+    assert speech_model.upgrade(config) == PARAKEET
+    _have(monkeypatch, "small.en")  # Linux, which ran Whisper while Parakeet was missing
+    assert speech_model.upgrade(config) == PARAKEET
+    _have(monkeypatch, V2, PARAKEET)
+    assert speech_model.upgrade(config) is None
+    _have(monkeypatch, "small.en")
+    assert speech_model.upgrade(TranscriptionConfig(model="whisper:small.en")) is None
+    # With an NVIDIA GPU small.en is the English default: nothing to offer once it is here.
+    from talkies import transcriber
+
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: True)
+    assert speech_model.wanted(config) == "small.en"
+    assert speech_model.stand_ins(config) == [PARAKEET, V2]
+    assert speech_model.upgrade(config) is None
+    _have(monkeypatch, V2)
+    assert speech_model.ready(config) and speech_model.upgrade(config) == "small.en"
 
 
 def test_on_disk_asks_the_cache_without_the_network(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "available", lambda name: name == PARAKEET)
     monkeypatch.setattr(speech_model, "whisper_installed", lambda name: name == "small.en")
     assert real_on_disk(PARAKEET)
-    assert not real_on_disk("parakeet-tdt-0.6b-v3")
+    assert not real_on_disk(V2)
     assert real_on_disk("small.en")
     assert not real_on_disk("medium.en")
 
 
 def test_sizes_are_known_before_the_download(monkeypatch) -> None:
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
-    assert speech_model.approximate_size(PARAKEET) == 2_471_596_080
+    assert speech_model.approximate_size(PARAKEET) == 2_508_532_829
+    assert speech_model.approximate_size(V2) == 2_471_596_080
     monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
-    assert speech_model.approximate_size(PARAKEET) == 661_191_781
+    assert speech_model.approximate_size(PARAKEET) == 670_480_039
+    assert speech_model.approximate_size(V2) == 661_191_781
     assert speech_model.approximate_size("small.en") == 486_098_798
     assert speech_model.approximate_size("tiny") is None
 
@@ -247,8 +306,9 @@ def test_status_says_the_model_is_missing_and_its_size(tmp_path: Path, monkeypat
     status = instance.handle({"command": "status"})
     assert status["model_ready"] is False
     assert status["model_needed"] == PARAKEET
-    assert status["model_size"] == 2_471_596_080
+    assert status["model_size"] == 2_508_532_829
     assert status["model_download"] is None
+    assert status["model_upgrade"] is None  # missing, not an upgrade: the first-run step
 
 
 def test_dictating_before_the_model_asks_for_it_on_the_pill(tmp_path: Path, monkeypatch) -> None:
@@ -366,3 +426,100 @@ def test_the_service_built_fresh_reports_what_the_disk_says(
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     instance = daemon.TalkiesService(Config())
     assert instance.status()["model_ready"] is ready
+
+
+# --- moving from v2 to v3 -------------------------------------------------------------------------
+
+
+class LoadedV2(FakeTranscriber):
+    """Parakeet v2, loaded: what an install from before v3 dictates with."""
+
+    def __init__(self) -> None:
+        self.config = SimpleNamespace(model=V2)
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _with_v2(tmp_path: Path, monkeypatch):
+    _have(monkeypatch, V2)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(daemon, "publish", lambda _event: None)
+    resolved = [V2]
+    monkeypatch.setattr(daemon, "resolve_model", lambda config: resolved[0])
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = LoadedV2()
+    instance._resolved_model = V2
+    return instance, resolved
+
+
+def test_v2_keeps_dictating_and_v3_is_offered(tmp_path: Path, monkeypatch) -> None:
+    instance, _resolved = _with_v2(tmp_path, monkeypatch)
+    status = instance.handle({"command": "status"})
+    assert status["model_ready"] is True and status["model"] == V2
+    assert status["model_upgrade"] == PARAKEET and status["model_needed"] == PARAKEET
+    assert status["model_size"] == 2_508_532_829
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+
+
+def test_downloading_v3_from_the_window_replaces_v2(tmp_path: Path, monkeypatch) -> None:
+    instance, resolved = _with_v2(tmp_path, monkeypatch)
+    old = instance.transcriber
+    halfway, go = _fake_download(monkeypatch)
+    assert instance.handle({"command": "download_model"})["started"] is True
+    assert halfway.wait(5)
+    assert instance.download.model == PARAKEET
+    assert instance.handle({"command": "status"})["model_ready"] is True  # v2 dictates meanwhile
+    _have(monkeypatch, V2, PARAKEET)
+    resolved[0] = PARAKEET
+    go.set()
+    instance.download.wait(5)
+    assert isinstance(instance.transcriber, NewTranscriber) and instance.transcriber.loaded
+    assert old.closed  # v2's memory is let go
+    assert instance._resolved_model == PARAKEET
+    assert instance.handle({"command": "status"})["model_upgrade"] is None
+
+
+def test_v2_in_use_is_let_go_only_once_the_dictation_ends(tmp_path: Path, monkeypatch) -> None:
+    instance, resolved = _with_v2(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+    halfway, go = _fake_download(monkeypatch)
+    instance.handle({"command": "download_model"})
+    resolved[0] = PARAKEET
+    go.set()
+    instance.download.wait(5)
+    assert isinstance(instance.transcriber, NewTranscriber)
+    assert not old.closed  # the recording's live transcription may still use it
+    instance.active = None
+    instance.switch_to_downloaded_model(now=0.0)
+    assert old.closed
+
+
+def test_v3_downloaded_in_a_terminal_replaces_v2_between_dictations(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, resolved = _with_v2(tmp_path, monkeypatch)
+    old = instance.transcriber
+    warmed: list[str] = []
+    monkeypatch.setattr(instance, "warm_model_in_background", lambda: warmed.append("warm"))
+    instance.switch_to_downloaded_model(now=0.0)
+    assert instance.transcriber is old  # v3 isn't here yet
+
+    _have(monkeypatch, V2, PARAKEET)  # `talkies download-model`
+    resolved[0] = PARAKEET
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+    instance.switch_to_downloaded_model(now=10.0)
+    assert instance.transcriber is old  # not in the middle of a dictation
+    instance.handle({"command": "cancel"})
+    assert instance.active is None
+    warmed.clear()  # recording warms the model too
+    instance.switch_to_downloaded_model(now=11.0)
+    assert instance.transcriber is old  # looked at again only every few seconds
+    instance.switch_to_downloaded_model(now=10.0 + daemon.MODEL_CHECK_SECONDS)
+    assert isinstance(instance.transcriber, NewTranscriber)
+    assert old.closed and warmed == ["warm"]  # v3 loads now, as v2 was loaded
+    instance.switch_to_downloaded_model(now=20.0 + daemon.MODEL_CHECK_SECONDS)
+    assert warmed == ["warm"]  # once

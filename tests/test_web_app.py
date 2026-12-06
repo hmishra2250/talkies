@@ -716,8 +716,8 @@ return { moved, off: nodes.page.innerHTML };
 # --- the speech model on first run ---------------------------------------------------------------
 
 MODEL = """
-let service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v2",
-  model_size: 2471596080, model_download: null };
+let service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_size: 2508532829, model_download: null };
 H.routes["/api/health"] = () => ({ ok: true, service, build: "b1" });
 H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
 S.insights.clear(); // boot asked before these routes were set
@@ -747,7 +747,7 @@ return {
 """,
     )
     assert "Download the speech model" in result["step"]
-    assert "Parakeet, 2.5 GB. It stays on this Mac" in result["step"]
+    assert "Parakeet v3, 2.5 GB. It stays on this Mac" in result["step"]
     assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
     assert result["first"]  # before Try it: nothing is transcribed without it
     assert result["status"] == {
@@ -763,7 +763,7 @@ def test_download_shows_progress_in_megabytes_and_percent(tmp_path: Path) -> Non
         MODEL
         + """
 H.routes["/api/model/download"] = () => {
-  service = { ...service, model_download: { state: "downloading", model: "parakeet-tdt-0.6b-v2",
+  service = { ...service, model_download: { state: "downloading", model: "parakeet-tdt-0.6b-v3",
     done: 0, total: 2471596080, percent: 0, file: "model.safetensors", error: null } };
   return { ok: true, started: true, ...service };
 };
@@ -820,7 +820,7 @@ def test_the_step_is_ticked_once_the_model_is_ready(tmp_path: Path) -> None:
 await refreshAll();
 await H.advance(0);
 service = { ...service, model_ready: true, model_download: { state: "done", done: 2471596080,
-  total: 2471596080, percent: 100, model: "parakeet-tdt-0.6b-v2" } };
+  total: 2471596080, percent: 100, model: "parakeet-tdt-0.6b-v3" } };
 await loadHealth();
 const html = nodes.page.innerHTML;
 return { step: step(), last: html.indexOf("model-step") > html.indexOf("Try it"),
@@ -828,9 +828,35 @@ return { step: step(), last: html.indexOf("model-step") > html.indexOf("Try it")
 """,
     )
     assert 'class="tick done"' in result["step"]
-    assert "Parakeet is on this Mac." in result["step"]
+    assert "Parakeet v3 is on this Mac." in result["step"]
     assert result["last"]  # back in its place under Try it, done
     assert result["status"] == "Ready"
+
+
+def test_a_better_model_is_offered_while_v2_dictates(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODEL
+        + """
+service = { ...service, model_ready: true, model: "parakeet-tdt-0.6b-v2",
+  model_upgrade: "parakeet-tdt-0.6b-v3" };
+await refreshAll();
+await H.advance(0);
+const offered = step();
+const status = S.status.title;
+service = { ...service, model_upgrade: null };
+await loadHealth();
+return { offered, status, after: step() };
+""",
+    )
+    assert "Download the better speech model" in result["offered"]
+    assert (
+        "Parakeet v3, 2.5 GB: fewer mistakes than Parakeet v2, which you dictate with until "
+        "it’s here." in result["offered"]
+    )
+    assert ">Download<" in result["offered"] and 'class="tick"' in result["offered"]
+    assert result["status"] == "Ready"  # dictation works meanwhile
+    assert 'class="tick done"' in result["after"]
 
 
 def test_an_older_service_shows_no_model_step(tmp_path: Path) -> None:

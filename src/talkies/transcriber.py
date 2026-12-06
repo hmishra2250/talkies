@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 from dataclasses import replace
+from functools import cache
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -17,28 +18,86 @@ LOG = logging.getLogger(__name__)
 WHISPER_FALLBACK = "small.en"
 
 
-def resolve_model(config: TranscriptionConfig) -> str:
-    """The model to load for ``transcription.model``.
+def whisper_stand_in(config: TranscriptionConfig) -> str:
+    """The Whisper model used where Parakeet can't run: small.en for English, else small."""
 
-    "auto" is Parakeet for English when it is installed and downloaded (faster and more
-    accurate), and Whisper otherwise. A Parakeet model that cannot load falls back to Whisper.
+    english = (config.language or "").lower().startswith("en")
+    return WHISPER_FALLBACK if english else "small"
+
+
+def nvidia_gpu(config: TranscriptionConfig) -> bool:
+    """Whisper would run on an NVIDIA GPU: asked for, or found with what it needs."""
+
+    if config.device == "cuda":
+        return True
+    return config.device == "auto" and shutil.which("nvidia-smi") is not None and _cuda_runs()
+
+
+@cache
+def _cuda_runs() -> bool:
+    """CTranslate2 sees a GPU and CUDA 12's cuBLAS loads. With only the driver installed,
+    Whisper would load on the CPU instead (Transcriber falls back), slower than Parakeet there.
+    Asked once: about 0.1 s."""
+
+    try:
+        import ctypes
+
+        import ctranslate2
+
+        if ctranslate2.get_cuda_device_count() < 1:
+            return False
+        ctypes.CDLL("libcublas.so.12")
+    except (ImportError, OSError, RuntimeError):
+        return False
+    return True
+
+
+def candidates(config: TranscriptionConfig) -> list[str]:
+    """The models dictation may use for ``transcription.model``, best first.
+
+    "auto" is Parakeet v3 for its 25 languages, then v2 (the default before v3, English only)
+    for an install that has it, then Whisper. With an NVIDIA GPU, English goes to Whisper
+    small.en first: measured on an RTX 4070 laptop against v3 int8 on the CPU (ONNX Runtime
+    has no GPU there), it made as few mistakes on 36 dictations (9.8% against 9.9%, fillers
+    left out) in half the time or less (0.17 s against 0.34 s for 5 s of speech, 1.1 s
+    against 3.5 s for a minute). A Parakeet model by name has Whisper behind it.
     """
 
     from . import parakeet
 
-    english = (config.language or "").lower().startswith("en")
-    wanted = config.model
-    if wanted.startswith("whisper:"):
-        return wanted.removeprefix("whisper:")  # Whisper by choice, even where Parakeet runs
-    if wanted == "auto":
-        wanted = parakeet.DEFAULT if english else "small"
-    if parakeet.is_parakeet(wanted):
-        if parakeet.available(wanted):
-            return wanted
-        if config.model != "auto":
-            LOG.warning("%s is not installed or downloaded; using Whisper", wanted)
-        return WHISPER_FALLBACK if english else "small"
-    return wanted
+    model = config.model
+    whisper = whisper_stand_in(config)
+    if model.startswith("whisper:"):
+        return [model.removeprefix("whisper:")]
+    if model != "auto":
+        return [model, whisper] if parakeet.is_parakeet(model) else [model]
+    if not parakeet.speaks(parakeet.DEFAULT, config.language):
+        return [whisper]  # a language Parakeet doesn't know, or any language
+    names = [parakeet.DEFAULT]
+    if parakeet.speaks(parakeet.PREVIOUS, config.language):
+        names.append(parakeet.PREVIOUS)
+    english = whisper == WHISPER_FALLBACK
+    return [whisper, *names] if english and nvidia_gpu(config) else [*names, whisper]
+
+
+def resolve_model(config: TranscriptionConfig) -> str:
+    """The model to load for ``transcription.model``: the first of its candidates that is
+    installed and downloaded, else the Whisper model that stands in (which may need fetching).
+    A Whisper model by name is used as it is.
+    """
+
+    from . import parakeet
+
+    names = candidates(config)
+    if config.model != "auto" and not parakeet.is_parakeet(config.model):
+        return names[0]  # Whisper by choice, even where Parakeet runs
+    for name in names:
+        here = parakeet.available(name) if parakeet.is_parakeet(name) else whisper_installed(name)
+        if here:
+            return name
+    if config.model != "auto":
+        LOG.warning("%s is not installed or downloaded; using Whisper", config.model)
+    return whisper_stand_in(config)
 
 
 def make_transcriber(config: TranscriptionConfig, *, fallback: bool = False) -> Any:
@@ -56,9 +115,7 @@ def make_transcriber(config: TranscriptionConfig, *, fallback: bool = False) -> 
         engine = parakeet.ParakeetTranscriber(resolved)
         if not fallback:
             return engine
-        english = (config.language or "").lower().startswith("en")
-        whisper = replace(resolved, model=WHISPER_FALLBACK if english else "small")
-        return ParakeetOrWhisper(engine, whisper)
+        return ParakeetOrWhisper(engine, replace(resolved, model=whisper_stand_in(config)))
     return Transcriber(resolved)
 
 

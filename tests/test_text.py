@@ -538,3 +538,15 @@ def test_vocabulary_leaves_accented_names_as_written() -> None:
 
     assert apply_vocabulary("Meet José and Zoë.", ["José", "Zoë"]) == "Meet José and Zoë."
     assert apply_vocabulary("Meet Jose and Zoe.", ["José", "Zoë"]) == "Meet José and Zoë."
+
+
+def test_newline_written_as_one_word_is_the_spoken_command() -> None:
+    # Parakeet v3 heard "new line" as "Newline" between pauses.
+    heard = "Ask Sam to update the dashboard, Newline, UM, thanks a lot."
+    assert normalize_text(heard, fillers=True) == "Ask Sam to update the dashboard,\nthanks a lot."
+    for heard in ("First line. Newline. Second line", "Hi Sam, newline"):
+        assert normalize_text(heard) == normalize_text(heard.replace("ewline", "ew line"))
+    assert normalize_text("Hi Sam, Newline, the build is green") == "Hi Sam,\nthe build is green"
+    # The word inside a sentence is a word.
+    assert normalize_text("Strip the newline character.") == "Strip the newline character."
+    assert normalize_text("a newline, b", spoken_commands=False) == "a newline, b"
