@@ -606,6 +606,134 @@ def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) 
     return best if score >= 0.8 else None
 
 
+# ---- learning from corrections -----------------------------------------------------------------
+
+# Words a dictation changes on purpose ("Tuesday, no, Wednesday"): editing one is a change of
+# mind, not a word the model keeps mishearing.
+_NOT_LEARNED = frozenset(
+    {
+        *("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"),
+        *("today", "tomorrow", "yesterday", "january", "february", "march", "april", "may"),
+        *("june", "july", "august", "september", "october", "november", "december"),
+    }
+)
+_EDGE_PUNCTUATION = ".,;:!?\"'“”‘’()[]{}…"
+
+
+def learn_corrections(
+    before: str,
+    after: str,
+    replacements: dict[str, str] | None = None,
+    vocabulary: list[str] | None = None,
+    *,
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """Dictionary entries an edit suggests: words the user fixed by hand.
+
+    VoiceInk's AutoLearn and Wispr Flow add a word to the dictionary when the user corrects it.
+    Here an edit only suggests: each suggestion is a short phrase replaced by a name or term
+    that sounds about the same ("Kriya" -> Priya, "cube control" -> kubectl, "github" ->
+    GitHub). Ordinary word fixes ("their" -> "there"), rewrites, dates and days, and words the
+    dictionary already has are left out. ``{"heard", "written"}``; heard equals written when
+    the word alone is enough (its spacing or case was wrong, and apply_vocabulary fixes that).
+    """
+
+    from difflib import SequenceMatcher
+
+    old, new = before.split(), after.split()
+    if not old or not new or len(old) * len(new) > 400_000:
+        return []
+
+    def bare(word: str) -> str:
+        return word.strip(_EDGE_PUNCTUATION)
+
+    matcher = SequenceMatcher(None, [bare(w) for w in old], [bare(w) for w in new], autojunk=False)
+    # A rewrite, not a fix: too much changed to say which word was misheard.
+    kept = sum(block.size for block in matcher.get_matching_blocks())
+    if len(old) - kept > max(3, 0.4 * len(old)):
+        return []
+    known_heard = {phrase.casefold() for phrase in replacements or {}}
+    found: list[dict[str, str]] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "replace" or i2 - i1 > 3 or j2 - j1 > 3:
+            continue
+        heard, written = _closest_span(
+            [bare(word) for word in old[i1:i2]], [bare(word) for word in new[j1:j2]]
+        )
+        j1 += _written_offset(new[j1:j2], written, bare)
+        if not heard or not written:
+            continue
+        # Markup, or numbers: "$45,000" -> "45,000 dollars" is formatting, not a misheard word.
+        if re.search(r"[<>$€£\d]", heard) or re.search(r"[<>]|^\d", written):
+            continue
+        if heard.casefold() in known_heard or written.casefold() in _NOT_LEARNED:
+            continue
+        sentence_start = j1 == 0 or new[j1 - 1].rstrip("\"')”’").endswith((".", "!", "?", ":"))
+        if heard.casefold() == written.casefold() and (
+            heard[1:] == written[1:] or written.islower()
+        ):
+            continue  # only the first letter's case (a sentence start), or lower-cased
+        if not _looks_like_a_term(written, sentence_start):
+            continue
+        # Already fixed next time: the dictionary spells it this way from what was heard.
+        if vocabulary and apply_vocabulary(f"so {heard}", vocabulary)[3:] == written:
+            continue
+        similar = SequenceMatcher(None, _squash(heard), _squash(written)).ratio()
+        if similar < 0.5:
+            continue
+        # Spacing or case alone: the word on its own is enough, unless it was heard all in
+        # lowercase, which apply_vocabulary leaves alone (it may be a command).
+        alone = _squash(heard) == _squash(written) and not heard.islower()
+        entry = {"heard": written if alone else heard, "written": written}
+        if entry not in found:
+            found.append(entry)
+    return found[:limit]
+
+
+def _closest_span(heard: list[str], written: list[str]) -> tuple[str, str]:
+    """The parts of a changed stretch that correspond: "and use effect" -> "in useEffect"
+    gives ("use effect", "useEffect"), leaving out the small word changed beside it."""
+
+    from difflib import SequenceMatcher
+
+    best = (" ".join(heard), " ".join(written))
+    score = -1.0
+    for a in range(len(heard)):
+        for b in range(a + 1, len(heard) + 1):
+            for c in range(len(written)):
+                for d in range(c + 1, len(written) + 1):
+                    one, two = " ".join(heard[a:b]), " ".join(written[c:d])
+                    ratio = SequenceMatcher(None, _squash(one), _squash(two)).ratio()
+                    # Prefer the longer span when it is as alike, so nothing is cut off.
+                    ratio += 0.001 * (b - a + d - c)
+                    if ratio > score:
+                        best, score = (one, two), ratio
+    return best
+
+
+def _written_offset(words: list[str], written: str, bare: Any) -> int:
+    """How many words into the changed stretch the chosen written span starts."""
+
+    first = written.split()[0] if written.split() else ""
+    for index, word in enumerate(words):
+        if bare(word) == first:
+            return index
+    return 0
+
+
+def _looks_like_a_term(written: str, sentence_start: bool) -> bool:
+    """A name, acronym or technical term rather than an everyday word."""
+
+    words = written.split()
+    if any(re.search(r"\d|[+#]|.[A-Z]|[a-z]\.[a-z]", word) for word in words):
+        return True  # v1, C++, C#, GitHub, NASA, next.js
+    capitalised = [word for word in words if word[:1].isupper()]
+    if not capitalised:
+        return False
+    # A capital mid-sentence marks a name; at the start of a sentence it says nothing.
+    return not sentence_start or len(capitalised) > 1
+
+
 # ---- styles per app (Wispr Flow's Styles, Aqua's casual messaging) ------------------------------
 
 STYLES = ("as-said", "formal", "casual", "lowercase")

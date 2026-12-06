@@ -510,3 +510,7 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 .sw[aria-checked="true"] span { transform: translateX(16px); }
 .sw:focus-visible { outline: 2px solid var(--wa); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .sw, .sw span { transition: none; } }
+
+/* Dictionary suggestions after a word is fixed by hand */
+.learn { font-size: 13.5px; background: var(--ws); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; display: grid; gap: 8px; justify-items: start; }
+.learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }

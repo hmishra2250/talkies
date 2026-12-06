@@ -484,3 +484,27 @@ def test_a_failed_meeting_command_is_a_400(tmp_path: Path) -> None:
         assert error.value.code == 400
     finally:
         handle.shutdown()
+
+
+def test_fixing_a_word_suggests_a_dictionary_entry(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    transcript_id = store.save(
+        mode="dictation",
+        text="I pushed the fix to Jithub and wispr.",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        status="saved",
+    )
+    handle = start_dashboard(FakeService(store), port=0)
+    try:
+        response = _send_json(
+            f"{handle.url}api/transcripts/{transcript_id}",
+            "PATCH",
+            {"text": "I pushed the fix to GitHub and Wispr."},
+        )
+        assert response["item"]["text"] == "I pushed the fix to GitHub and Wispr."
+        # wispr -> Wispr is in the dictionary already.
+        assert response["learned"] == [{"heard": "Jithub", "written": "GitHub"}]
+    finally:
+        handle.shutdown()

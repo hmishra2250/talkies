@@ -93,6 +93,7 @@ const S = {
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, error: "" },
   sel: null,
   editing: false,
+  learned: null, // dictionary suggestions from the last edit: { id, pairs }
   busy: new Set(),
   notes: null,
   dictQuery: "",
@@ -700,12 +701,25 @@ function detailCard(item) {
   const summary = long && item.metadata?.summary
     ? `<div class="summary"><div class="grp-l">Notes<span class="cap"> · ${esc(item.metadata.summary_model || "written up")}</span></div>${markdown(item.metadata.summary)}</div>`
     : "";
-  return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}
+  return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${player(item)}
     <div class="meta"><span><b>${fmt(item.words)}</b>${plural(item.words, "Word")}</span><span><b>${pace && pace < 400 ? `${pace} wpm` : "–"}</b>Pace</span><span><b>${seconds ? fmtDur(seconds) : "–"}</b>Length</span><span><b title="${esc(model)}">${esc(model)}</b>Model</span></div>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${statusButton(item)}</div></div>`;
+}
+
+function learnedCard(item) {
+  if (!S.learned || S.learned.id !== item.id || !S.learned.pairs.length) return "";
+  const rows = S.learned.pairs
+    .map((p, i) => {
+      const what = p.heard === p.written
+        ? `Always spell it <b>${esc(p.written)}</b>`
+        : `When it hears “${esc(p.heard)}”, write <b>${esc(p.written)}</b>`;
+      return `<div class="learn-row"><span>${what}</span><button type="button" class="btn sm pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
+    })
+    .join("");
+  return `<div class="learn"><div class="cap">Add to your dictionary, so it’s right next time?</div>${rows}<button type="button" class="btn sm" data-action="learn-dismiss">Not now</button></div>`;
 }
 
 function statusButton(item) {
@@ -1309,6 +1323,19 @@ async function onClick(event) {
     case "edit-save":
       if (item) await saveEdit(item);
       break;
+    case "learn-add": {
+      const pair = S.learned?.pairs[Number(target.dataset.index)];
+      if (pair && (await updateReplacement(pair.heard, pair.written))) {
+        S.learned.pairs = S.learned.pairs.filter((p) => p !== pair);
+        showToast(`Added ${pair.written} to your dictionary`);
+      }
+      updateHistory();
+      break;
+    }
+    case "learn-dismiss":
+      S.learned = null;
+      updateHistory();
+      break;
     case "discard":
     case "restore":
       if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
@@ -1468,6 +1495,8 @@ async function saveEdit(item) {
   await withBusy(item, async () => {
     const response = await sendJson(`/api/transcripts/${item.id}`, "PATCH", { text });
     replaceItem(response.item);
+    // Words fixed by hand that the dictionary could get right next time.
+    S.learned = response.learned?.length ? { id: item.id, pairs: response.learned } : null;
     S.editing = false;
     S.insights.clear();
     showToast("Saved");

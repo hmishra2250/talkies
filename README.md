@@ -193,8 +193,13 @@ Voice notes are written to `~/.local/share/talkies/notes/`. Meeting transcripts 
 does not paste it. `talkies undo` restores the last cancelled dictation by pasting it into the
 current target.
 
-Corrections are made in the dashboard: select a history item, edit the text, and save the
-correction.
+Corrections are made in the dashboard: select a history item, choose **Fix a Word**, and save.
+When you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect"
+to useEffect, "github" to GitHub), Talkies offers to add it to the dictionary, so it comes out
+right next time. Nothing is added without a click. Everyday words ("their" to "they're"),
+days and dates, numbers, case and punctuation, rewrites, and words the dictionary already fixes
+are not suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over
+the benchmark's misheard terms it suggested only the right words.
 
 The dashboard's **Copy for paste** action puts saved text on the clipboard; paste it into the
 desired application. **Mark cancelled** and **Restore** change an item's history status. The

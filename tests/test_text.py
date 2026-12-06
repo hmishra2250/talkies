@@ -349,3 +349,59 @@ def test_vocabulary_comes_from_the_glossary_and_the_dictionary() -> None:
     )
     assert terms == ["TypeScript", "Talkies", "GraphQL", "kubectl"]
     assert vocabulary_terms("Please spell names carefully.", {}) == []
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "learned"),
+    [
+        # Benchmark transcripts fixed by hand.
+        ("Hi Kriya, can you review it?", "Hi Priya, can you review it?", [("Kriya", "Priya")]),
+        (
+            "It wraps the call and use effect today.",
+            "It wraps the call in useEffect today.",
+            [("use effect", "useEffect")],
+        ),
+        ("I pushed it to github.", "I pushed it to GitHub.", [("github", "GitHub")]),
+        ("The PostgresQL table.", "The PostgreSQL table.", [("PostgreSQL", "PostgreSQL")]),
+        ("Run cube control apply.", "Run kubectl apply.", []),  # lowercase: an everyday word?
+        (
+            "Scale it with kubanetes now.",
+            "Scale it with Kubernetes now.",
+            [("kubanetes", "Kubernetes")],
+        ),
+    ],
+)
+def test_an_edit_suggests_dictionary_entries(before, after, learned) -> None:
+    from talkies.text import learn_corrections
+
+    got = learn_corrections(before, after)
+    assert [(entry["heard"], entry["written"]) for entry in got] == learned
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("I think their right.", "I think they're right."),  # an everyday word
+        ("Can you check it?", "can you check it"),  # case and punctuation (a style)
+        ("Meet on Tuesday.", "Meet on Wednesday."),  # a change of mind
+        ("The budget is $45,000.", "The budget is 45,000 dollars."),  # number formatting
+        ("Ship it on the 12 please.", "Ship it on the 12th please."),
+        ("We should go now.", "Honestly, let's leave this for Monday and talk to Sam then."),
+        ("<ol> <li>The repo.</li></ol>", "1. The repo."),
+    ],
+)
+def test_an_edit_suggests_nothing_for_ordinary_changes(before, after) -> None:
+    from talkies.text import learn_corrections
+
+    assert learn_corrections(before, after) == []
+
+
+def test_an_edit_suggests_nothing_the_dictionary_already_fixes() -> None:
+    from talkies.text import learn_corrections
+
+    before, after = "Hi Kriya, the PostgresQL one.", "Hi Priya, the PostgreSQL one."
+    assert learn_corrections(before, after, {}, ["Priya", "PostgreSQL"]) == []
+    assert learn_corrections("Ask Freya.", "Ask Priya.", {}, ["Priya"]) == [
+        {"heard": "Freya", "written": "Priya"}  # a new mishearing of a known name
+    ]
+    assert learn_corrections("Ask Kriya.", "Ask Priya.", {"kriya": "Priya"}) == []

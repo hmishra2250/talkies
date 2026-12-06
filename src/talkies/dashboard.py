@@ -158,6 +158,20 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
         return self.get(transcript_id)
 
+    def learned(self, before: str, after: str) -> list[dict[str, str]]:
+        """Dictionary entries an edit suggests (see text.learn_corrections)."""
+
+        from .text import learn_corrections, vocabulary_terms
+
+        config = getattr(self.target, "config", None)
+        if config is None or not before:
+            return []
+        replacements = dict(getattr(config, "replacements", {}) or {})
+        prompt = getattr(getattr(config, "transcription", None), "initial_prompt", "") or ""
+        return learn_corrections(
+            before, after, replacements, vocabulary_terms(prompt, replacements)
+        )
+
     def set_status(self, transcript_id: int, status: str) -> dict[str, object]:
         if status not in VALID_STATUSES:
             raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unsupported status: {status}")
@@ -423,8 +437,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             transcript_id = self._transcript_id(self.path)
             payload = self._read_json()
             text = str(payload.get("text", ""))
+            before = str(self.server.context.get(transcript_id).get("text") or "")
             item = self.server.context.update_text(transcript_id, text)
-            self._send_json({"ok": True, "item": item})
+            learned = self.server.context.learned(before, text)
+            self._send_json({"ok": True, "item": item, "learned": learned})
         except DashboardError as exc:
             self._send_json({"ok": False, "error": exc.message}, status=exc.status)
         except Exception as exc:
