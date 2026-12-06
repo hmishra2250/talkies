@@ -1,0 +1,147 @@
+# Distributing Talkies
+
+## macOS: one Talkies.app in a disk image
+
+`scripts/package-macos.sh` builds `dist/Talkies-<version>-arm64.dmg`. The app inside carries
+everything it runs:
+
+- its own Python 3.12, in `Contents/Resources/python`;
+- the Talkies window and the meeting audio helper, in `Contents/Helpers`.
+
+A Mac needs nothing else installed, with two exceptions:
+
+- ffmpeg, unless you package one (see below);
+- the speech model, which is not bundled (see below).
+
+The script downloads nothing. It uses uv's managed CPython and uv's package cache, pinned by
+`uv.lock`. It installs the wheels built for the oldest macOS it supports (`--min-macos`,
+default 14.2, which meetings' system audio needs). If a wheel for that macOS isn't cached, the
+script stops and names it. Rerun with `--online` to let uv fetch it. Or pass
+`--min-macos <this Mac's version>` to package what is cached; that app then only runs on this
+macOS or later.
+
+### Sending it to a teammate
+
+1. Run `scripts/package-macos.sh` and send them `dist/Talkies-<version>-arm64.dmg`.
+2. They open the disk image and drag Talkies to Applications.
+3. The build is signed ad hoc, not by a registered developer, so macOS blocks the first open.
+   They click Done, then go to System Settings → Privacy & Security and click "Open Anyway".
+4. Talkies appears in the menu bar. macOS asks for three permissions, each for "Talkies":
+   - **Microphone**: asked on the first recording.
+   - **Accessibility**: for pasting, and for keeping fn and Esc to Talkies while dictating.
+   - **Input Monitoring**: for hearing the hold key.
+
+   The menu shows which permissions are missing and opens the right pane in System Settings.
+   After allowing Accessibility or Input Monitoring, quit Talkies and open it again.
+5. **The speech model.** It is not in the app, and Talkies does not download it on its own yet
+   (the transcription `offline` setting is on by default). Until it is downloaded, every
+   dictation fails with a "Talkies model error". Download it once in Terminal, then quit and
+   reopen Talkies:
+
+   ```sh
+   /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies download-model auto
+   ```
+
+   That is Parakeet on Apple Silicon, about 2.3 GB, cached in `~/.cache/huggingface`. For
+   telling speakers apart in meetings, also run the same command with `voices` instead of
+   `auto`.
+
+### ffmpeg
+
+Talkies records through an `ffmpeg` process:
+
+- the microphone through AVFoundation;
+- for meetings, the speaker side from `talkies-systap`.
+
+Transcribing files does not use it; PyAV decodes those with its own LGPL libraries.
+
+The launcher puts `Contents/Helpers` first on `PATH`, so an ffmpeg packaged there is the one
+Talkies uses. Pass a self-contained build with `--ffmpeg /path/to/ffmpeg`. The script refuses:
+
+- a build that loads libraries from outside the system, as Homebrew's does;
+- a build made with `--enable-nonfree`, which cannot be redistributed.
+
+An LGPL build (configured without `--enable-gpl`) is the easy one to ship: include its licence
+and say where its source is. A GPL build also obliges you to offer its source.
+
+Homebrew's ffmpeg is not suitable for any Mac but this one:
+
+- it is GPL (`--enable-gpl`, x264, x265);
+- it loads 27 dylibs from `/opt/homebrew`;
+- it is built for the macOS it was installed on.
+
+Without a packaged ffmpeg, the app falls back to one on `PATH` (`brew install ffmpeg`).
+
+### Developer ID and notarization
+
+An ad hoc app shows Gatekeeper's warning on every Mac that downloads it. To avoid that you need:
+
+- a paid [Apple Developer Program](https://developer.apple.com/programs/) membership;
+- a "Developer ID Application" certificate in your login keychain, created in Xcode → Settings
+  → Accounts → Manage Certificates, or on developer.apple.com.
+
+Then store notarization credentials once. This step prompts for an app-specific password, which
+you create at account.apple.com; the script never sees it:
+
+```sh
+xcrun notarytool store-credentials talkies-notary --apple-id you@example.com --team-id TEAMID
+```
+
+and package:
+
+```sh
+scripts/package-macos.sh --sign "Developer ID Application: Your Name (TEAMID)" --notarize talkies-notary
+```
+
+The script does the following:
+
+1. It signs every library and executable from the inside out, with the hardened runtime and a
+   secure timestamp. The entitlements are:
+   - `allow-unsigned-executable-memory`;
+   - `disable-library-validation`;
+   - `device.audio-input`;
+   - `automation.apple-events`.
+2. It submits the app with `xcrun notarytool submit --keychain-profile … --wait`, then runs
+   `xcrun stapler staple`.
+3. It builds the disk image, signs it, and notarizes and staples that too.
+
+Check the result with `spctl -a -vv dist/…/Talkies.app`; it should say "Notarized Developer ID".
+
+### The Mac App Store
+
+The Mac App Store is not realistic for Talkies as it is. Every Mac App Store app must use the
+App Sandbox, and App Review would block what makes Talkies useful.
+
+- **Paste into any app.** Talkies posts ⌘V with `CGEventPost`. Apple's DTS says posting events
+  is compatible with the sandbox, but App Review has rejected clipboard tools for it under
+  guideline 2.4.5 ("Accessibility features should not be used for non-accessibility purposes").
+  See [forum thread 820594](https://developer.apple.com/forums/thread/820594) and the
+  [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/).
+- **Reading the focused field.** Talkies reads it through the Accessibility API (`AXUIElement`)
+  for context. The sandbox forbids "use of accessibility APIs in assistive apps"
+  ([Protecting user data with App Sandbox](https://developer.apple.com/documentation/security/protecting-user-data-with-app-sandbox)),
+  and DTS confirms a sandboxed app cannot use the Accessibility privilege
+  ([thread 780626](https://developer.apple.com/forums/thread/780626)). This feature breaks.
+- **The hold key.** A listen-only event tap works in the sandbox with Input Monitoring
+  ([thread 707680](https://developer.apple.com/forums/thread/707680)). Talkies' active tap,
+  which swallows fn and Esc while dictating, is not documented either way.
+- **System audio for meetings.** Core Audio process taps document only the
+  `NSAudioCaptureUsageDescription` prompt
+  ([Capturing system audio](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps)).
+  Nothing says whether they work inside the sandbox. This would need testing.
+- **Helpers and Python.** These can stay, but every helper must be embedded and signed with
+  `app-sandbox` plus `inherit` only
+  ([Embedding a helper tool in a sandboxed app](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app)).
+  The localhost dashboard needs `network.server`. osascript to mute the output would need
+  replacing with Core Audio. Downloading models is data, not code, which is likely acceptable
+  under 2.4.5(iv).
+- **Precedent.** MacWhisper's App Store edition leaves out "dictation into any text field"
+  ([MacWhisper docs](https://docs.macwhisper.com/article/40-macwhisper-whisper-transcription-difference)).
+  Superwhisper and Wispr Flow ship their Mac apps outside the store.
+
+A store edition would be a reduced Talkies: dictate to the clipboard, no auto-paste, no
+context. Developer ID with notarization is the route for the real app.
+
+## Linux
+
+The lead is writing the `.deb`; this section is a placeholder until then.

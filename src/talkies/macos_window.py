@@ -7,6 +7,8 @@ installed SDK, like the system audio helper (systap.py). It lives in Talkies' da
 outside Talkies.app: the app's code signature, and with it the user's Accessibility, Input
 Monitoring and Microphone permissions, never change because of it. It needs no permissions:
 it shows the dashboard the daemon serves on localhost, with a native glass sidebar and toolbar.
+The relocatable Talkies.app (scripts/package-macos.sh) is built on the packager's Mac and carries
+a signed copy in its Contents/Helpers, which is used first.
 
 Without the developer tools (or with TALKIES_WEB_WINDOW=1) the menu bar app keeps its own
 web-view window.
@@ -45,7 +47,18 @@ LSREGISTER = (
 
 
 def app_path() -> Path:
-    return data_dir() / "bin" / APP_NAME
+    """The relocatable Talkies.app carries the window in its Contents/Helpers, built and signed
+    with it; a development install builds it into the data folder."""
+
+    from .macos_bundle import bundled_helper
+
+    return bundled_helper(APP_NAME) or data_dir() / "bin" / APP_NAME
+
+
+def _bundled() -> Path | None:
+    from .macos_bundle import bundled_helper
+
+    return bundled_helper(APP_NAME)
 
 
 def _source() -> bytes:
@@ -99,10 +112,12 @@ def build(*, force: bool = False) -> Path | None:
     """Compile and bundle the window if missing or changed; None when it can't be built."""
 
     from . import __version__
-    from .macos_bundle import icon_source, write_icns
 
     if not wanted():
         return None
+    bundled = _bundled()
+    if bundled is not None:
+        return bundled  # signed with Talkies.app: never rebuilt in place
     app = app_path()
     source = _source()
     plist = info_plist(__version__)
@@ -126,10 +141,43 @@ def build(*, force: bool = False) -> Path | None:
     # build at once, and must not delete each other's work.
     staging = app.with_name(f"{app.name}.building-{os.getpid()}")
     shutil.rmtree(staging, ignore_errors=True)
+    error = _assemble(staging, swiftc, source, plist, fonts, app.parent)
+    if error is not None:
+        LOG.warning("Could not build the Talkies window: %s", error[-2000:])
+        shutil.rmtree(staging, ignore_errors=True)
+        failed.write_text(digest + "\n")
+        return None
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(staging)],
+        capture_output=True,
+        check=False,
+    )
+    _publish(staging, app)
+    if Path(LSREGISTER).exists():
+        subprocess.run([LSREGISTER, "-f", str(app)], capture_output=True, check=False)
+    stamp.write_text(digest + "\n")
+    failed.unlink(missing_ok=True)
+    LOG.info("Built %s", app)
+    return app
+
+
+def _assemble(
+    staging: Path,
+    swiftc: str,
+    source: bytes,
+    plist: dict[str, object],
+    fonts: dict[str, bytes],
+    scratch: Path,
+) -> str | None:
+    """Compile the window into the bundle at ``staging``, unsigned; the compiler's error if it
+    fails."""
+
+    from .macos_bundle import icon_source, write_icns
+
     (staging / "Contents" / "MacOS").mkdir(parents=True)
     resources_dir = staging / "Contents" / "Resources"
     resources_dir.mkdir()
-    source_path = app.parent / f"window-{os.getpid()}.swift"
+    source_path = scratch / f"window-{os.getpid()}.swift"
     source_path.write_bytes(source)
     arch = platform.machine() or "arm64"
     result = subprocess.run(
@@ -152,10 +200,7 @@ def build(*, force: bool = False) -> Path | None:
     )
     source_path.unlink(missing_ok=True)
     if result.returncode != 0:
-        LOG.warning("Could not build the Talkies window: %s", result.stderr.strip()[-2000:])
-        shutil.rmtree(staging, ignore_errors=True)
-        failed.write_text(digest + "\n")
-        return None
+        return result.stderr.strip() or "swiftc failed"
     if fonts:
         (resources_dir / "Fonts").mkdir()
         for name, data in fonts.items():
@@ -166,18 +211,27 @@ def build(*, force: bool = False) -> Path | None:
         LOG.info("Talkies window without its icon: %s", exc)
     with (staging / "Contents" / "Info.plist").open("wb") as handle:
         plistlib.dump(plist, handle)
-    subprocess.run(
-        ["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(staging)],
-        capture_output=True,
-        check=False,
+    return None
+
+
+def build_into(destination: Path) -> Path:
+    """Build the window, unsigned, at ``destination`` (inside the relocatable Talkies.app,
+    which the packaging script signs as a whole)."""
+
+    from . import __version__
+
+    swiftc = shutil.which("swiftc")
+    if swiftc is None or not _developer_tools():
+        raise RuntimeError("Building the Talkies window needs the Xcode Command Line Tools")
+    if destination.exists():
+        raise FileExistsError(destination)
+    error = _assemble(
+        destination, swiftc, _source(), info_plist(__version__), _fonts(), destination.parent
     )
-    _publish(staging, app)
-    if Path(LSREGISTER).exists():
-        subprocess.run([LSREGISTER, "-f", str(app)], capture_output=True, check=False)
-    stamp.write_text(digest + "\n")
-    failed.unlink(missing_ok=True)
-    LOG.info("Built %s", app)
-    return app
+    if error is not None:
+        shutil.rmtree(destination, ignore_errors=True)
+        raise RuntimeError(f"Could not build the Talkies window: {error}")
+    return destination
 
 
 def _publish(staging: Path, app: Path) -> None:

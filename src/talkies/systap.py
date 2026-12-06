@@ -5,7 +5,8 @@ tap (macOS 14.2+) and streams it as 16 kHz mono PCM on stdout. It is compiled on
 with swiftc (Xcode Command Line Tools) into Talkies' data folder, outside Talkies.app: the app
 bundle's code signature never changes because of it, so the user's Accessibility and Input
 Monitoring permissions are kept. Launched by the daemon, it is attributed to Talkies, so the
-"System Audio Recording" permission prompt names Talkies.
+"System Audio Recording" permission prompt names Talkies. The relocatable Talkies.app
+(scripts/package-macos.sh) carries a signed copy in its Contents/Helpers, which is used first.
 """
 
 from __future__ import annotations
@@ -30,7 +31,9 @@ PERMISSION_URL = "x-apple.systempreferences:com.apple.preference.security?Privac
 
 
 def helper_path() -> Path:
-    return data_dir() / "bin" / HELPER_NAME
+    from .macos_bundle import bundled_helper
+
+    return bundled_helper(HELPER_NAME) or data_dir() / "bin" / HELPER_NAME
 
 
 def _source() -> bytes:
@@ -64,6 +67,15 @@ def _developer_tools() -> bool:
     return found.returncode == 0 and Path(found.stdout.strip()).is_dir()
 
 
+def compile_command(
+    swiftc: str, source: Path, output: Path, *, target: str | None = None
+) -> list[str]:
+    """swiftc's arguments. ``target`` (e.g. arm64-apple-macos14.2) is for the relocatable app,
+    which must run on older Macs than the one it is built on."""
+
+    return [swiftc, "-O", *(["-target", target] if target else []), str(source), "-o", str(output)]
+
+
 def build(*, force: bool = False) -> Path | None:
     """Compile the helper if it is missing or its source changed; None when it can't be.
 
@@ -72,6 +84,11 @@ def build(*, force: bool = False) -> Path | None:
 
     if not supported():
         return None
+    from .macos_bundle import bundled_helper
+
+    bundled = bundled_helper(HELPER_NAME)
+    if bundled is not None:
+        return bundled  # signed with Talkies.app: never rebuilt in place
     path = helper_path()
     source = _source()
     digest = hashlib.sha256(source).hexdigest()
@@ -90,7 +107,7 @@ def build(*, force: bool = False) -> Path | None:
     source_path.write_bytes(source)
     building = path.with_name(path.name + ".building")
     result = subprocess.run(
-        [swiftc, "-O", str(source_path), "-o", str(building)],
+        compile_command(swiftc, source_path, building),
         capture_output=True,
         text=True,
         timeout=300,

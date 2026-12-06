@@ -1,0 +1,289 @@
+#!/usr/bin/env bash
+# Build dist/Talkies-<version>-arm64.dmg: one self-contained Talkies.app, with its own Python,
+# the Talkies window and the meeting audio helper inside, for a Mac with nothing else installed.
+#
+#   scripts/package-macos.sh                        ad hoc signed (for a teammate; see docs)
+#   scripts/package-macos.sh --sign "Developer ID Application: Name (TEAMID)" \
+#                            --notarize talkies-notary
+#   scripts/package-macos.sh --ffmpeg /path/to/static/ffmpeg
+#
+# Nothing is downloaded unless --online: the Python is uv's managed CPython 3.12
+# (python-build-standalone, which is relocatable) and the packages come from uv's cache, pinned by
+# uv.lock, in the builds for the oldest macOS the app supports (--min-macos, default 14.2).
+# --notarize uses a notarytool keychain profile the owner stored with
+# `xcrun notarytool store-credentials`.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+SIGN_ID="-"
+NOTARY_PROFILE=""
+FFMPEG=""
+PYTHON_HOME=""
+# Meetings' system audio tap needs macOS 14.2; the window needs 14.0.
+MIN_MACOS="14.2"
+OFFLINE=(--offline)
+
+usage() {
+  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  printf '\nOptions:\n'
+  printf '  --sign IDENTITY      codesign identity (default "-": ad hoc)\n'
+  printf '  --notarize PROFILE   notarize and staple with this notarytool keychain profile\n'
+  printf '  --ffmpeg PATH        bundle this self-contained (static) ffmpeg\n'
+  printf '  --python DIR         the relocatable CPython 3.12 to embed\n'
+  printf '  --min-macos VERSION  oldest macOS to support (default 14.2): picks the wheels\n'
+  printf '  --online             let uv download wheels missing from its cache\n'
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --sign) SIGN_ID="${2:?--sign needs an identity}"; shift 2 ;;
+    --notarize) NOTARY_PROFILE="${2:?--notarize needs a keychain profile}"; shift 2 ;;
+    --ffmpeg) FFMPEG="${2:?--ffmpeg needs a path}"; shift 2 ;;
+    --python) PYTHON_HOME="${2:?--python needs a directory}"; shift 2 ;;
+    --min-macos) MIN_MACOS="${2:?--min-macos needs a version}"; shift 2 ;;
+    --online) OFFLINE=(); shift ;;
+    -h | --help) usage; exit 0 ;;
+    *) printf 'Unknown option: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+die() { printf 'package-macos: %s\n' "$*" >&2; exit 1; }
+step() { printf '\n==> %s\n' "$*"; }
+
+[[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || die "build on an Apple Silicon Mac"
+if [[ -n "$NOTARY_PROFILE" && "$SIGN_ID" == "-" ]]; then
+  die "--notarize needs --sign \"Developer ID Application: …\": Apple notarizes no ad hoc code"
+fi
+for tool in uv codesign hdiutil xcrun ditto; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
+done
+xcode-select -p >/dev/null 2>&1 || die "the Xcode Command Line Tools are required (xcode-select --install)"
+
+# The Python to embed: uv's managed CPython 3.12, the one `uv tool install` uses for Talkies.
+if [[ -z "$PYTHON_HOME" ]]; then
+  found="$(uv python find --offline --managed-python --no-project 3.12 2>/dev/null || true)"
+  [[ -n "$found" ]] || die "no uv-managed CPython 3.12 here; pass --python DIR (downloads are off)"
+  PYTHON_HOME="$(cd "$(dirname "$found")/.." && pwd -P)"
+fi
+PY_VERSION="$("$PYTHON_HOME/bin/python3" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+[[ "$PY_VERSION" == 3.12 ]] || die "$PYTHON_HOME is Python $PY_VERSION; Talkies' wheels pin 3.12"
+
+VERSION="$("$PYTHON_HOME/bin/python3" -I -c '
+import tomllib
+print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+BUILD="$REPO_ROOT/build/package-macos"
+DIST="$REPO_ROOT/dist"
+STAGE="$BUILD/dmg"
+APP="$STAGE/Talkies.app"
+DMG="$DIST/Talkies-$VERSION-arm64.dmg"
+PYREL="Contents/Resources/python"
+PYBIN="$PYREL/bin/python$PY_VERSION"
+
+rm -rf "$BUILD"
+mkdir -p "$BUILD" "$STAGE" "$DIST"
+
+step "Talkies $VERSION: wheel and locked requirements (offline)"
+uv build --wheel "${OFFLINE[@]}" --quiet --out-dir "$BUILD/wheel"
+uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements.txt \
+  --quiet -o "$BUILD/requirements.txt"
+
+step "Python $PY_VERSION from $PYTHON_HOME"
+cp -a "$PYTHON_HOME" "$BUILD/python"
+PY="$BUILD/python/bin/python$PY_VERSION"
+
+step "Packages for macOS $MIN_MACOS and later, from uv's cache"
+# --no-deps: uv.lock already names every package for this platform. --python-platform with
+# MACOSX_DEPLOYMENT_TARGET picks the wheels built for the oldest supported macOS, not for this
+# Mac (MLX publishes a separate build per macOS release). --link-mode=copy: the bundle must own
+# its files rather than share them with the cache.
+if ! MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" uv pip install "${OFFLINE[@]}" --python "$PY" \
+  --python-platform aarch64-apple-darwin --break-system-packages --no-deps --link-mode=copy \
+  --quiet -r "$BUILD/requirements.txt" "$BUILD/wheel"/talkies_local-*.whl; then
+  die "a wheel for macOS $MIN_MACOS is not in uv's cache (named above). Rerun with --online to
+  let uv fetch it, or with --min-macos set to this Mac's version to package what is cached."
+fi
+
+step "Trimming what Talkies never runs"
+site="$BUILD/python/lib/python$PY_VERSION"
+rm -rf "$BUILD/python/include" "$BUILD/python/share" \
+  "$BUILD/python/lib"/{tcl,tk,itcl,thread,libtcl,libtk}* "$BUILD/python/lib/pkgconfig" \
+  "$site"/{idlelib,tkinter,turtledemo,ensurepip,lib2to3} "$site"/lib-dynload/_tkinter* \
+  "$site"/site-packages/pip "$site"/site-packages/pip-*.dist-info
+find "$BUILD/python/bin" -mindepth 1 ! -name "python*" -delete
+find "$BUILD/python/bin" -name "*-config" -delete
+
+step "Talkies.app (relocatable launcher)"
+"$PY" -I -B -c '
+import sys
+from pathlib import Path
+from talkies.macos_bundle import assemble_bundled_app
+assemble_bundled_app(Path(sys.argv[1]), sys.argv[2], version=sys.argv[3], min_macos=sys.argv[4])
+' "$APP" "$PYBIN" "$VERSION" "$MIN_MACOS"
+mv "$BUILD/python" "$APP/$PYREL"
+PY="$APP/$PYBIN"
+
+step "Talkies Window.app and talkies-systap, in Contents/Helpers"
+"$PY" -I -B -c '
+import sys
+from pathlib import Path
+from talkies.macos_window import build_into
+build_into(Path(sys.argv[1]))
+' "$APP/Contents/Helpers/Talkies Window.app"
+mkdir -p "$BUILD/systap"
+cp src/talkies/native/systap.swift "$BUILD/systap/systap.swift"
+"$PY" -I -B -c '
+import subprocess, sys
+from pathlib import Path
+from talkies.systap import compile_command
+subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
+                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
+' "$BUILD/systap/systap.swift" "$APP/Contents/Helpers/talkies-systap" "$MIN_MACOS"
+
+step "ffmpeg"
+if [[ -n "$FFMPEG" ]]; then
+  [[ -x "$FFMPEG" ]] || die "$FFMPEG is not an executable"
+  FFMPEG="$(cd "$(dirname "$FFMPEG")" && pwd -P)/$(basename "$FFMPEG")"
+  FFMPEG="$(readlink -f "$FFMPEG")"
+  # Only a self-contained build can travel: a Homebrew ffmpeg loads a dozen dylibs from
+  # /opt/homebrew that the teammate's Mac does not have.
+  foreign="$(otool -L "$FFMPEG" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/|/System/)' || true)"
+  [[ -z "$foreign" ]] || die "$FFMPEG is not self-contained; it loads:
+$foreign"
+  config="$("$FFMPEG" -hide_banner -version 2>&1 || true)"
+  if grep -q -- '--enable-nonfree' <<<"$config"; then
+    die "$FFMPEG was built with --enable-nonfree and cannot be redistributed"
+  fi
+  if grep -q -- '--enable-gpl' <<<"$config"; then
+    printf 'Note: this ffmpeg is GPL. Shipping it means offering its source with the app.\n'
+  else
+    printf 'Note: this ffmpeg is LGPL. Ship its licence and say where its source is.\n'
+  fi
+  cp "$FFMPEG" "$APP/Contents/Helpers/ffmpeg"
+  chmod 755 "$APP/Contents/Helpers/ffmpeg"
+else
+  printf 'WARNING: no ffmpeg bundled (pass --ffmpeg). Recording then needs one on PATH\n'
+  printf '(brew install ffmpeg); transcribing files works without it. See docs/distribution.md.\n'
+fi
+
+step "Bytecode, compiled once (the signed bundle is never written to)"
+"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$APP/$PYREL/lib" >/dev/null ||
+  printf 'compileall skipped some files (they are compiled when imported instead)\n'
+
+step "The oldest macOS every binary runs on"
+binaries_min="$("$PY" -I -B - "$APP" <<'PYTHON'
+import struct, subprocess, sys
+from pathlib import Path
+
+MAGIC = {b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"}
+highest = (0, 0)
+for path in Path(sys.argv[1]).rglob("*"):
+    if path.is_symlink() or not path.is_file():
+        continue
+    with path.open("rb") as handle:
+        if handle.read(4) not in MAGIC:
+            continue
+    out = subprocess.run(["vtool", "-arch", "arm64", "-show-build", str(path)],
+                         capture_output=True, text=True).stdout.split()
+    for word, value in zip(out, out[1:]):
+        if word == "minos":
+            version = tuple(int(part) for part in value.split(".")[:2])
+            highest = max(highest, version)
+print("%d.%d" % highest)
+PYTHON
+)"
+printf 'Binaries need macOS %s or later (Info.plist says %s)\n' "$binaries_min" "$MIN_MACOS"
+if "$PY" -I -c 'import sys; a, b = (tuple(map(int, v.split("."))) for v in sys.argv[1:]); sys.exit(a > b)' \
+  "$binaries_min" "$MIN_MACOS"; then
+  :
+else
+  printf 'WARNING: raising the minimum macOS to %s for the binaries above\n' "$binaries_min"
+  /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $binaries_min" "$APP/Contents/Info.plist"
+  MIN_MACOS="$binaries_min"
+fi
+
+step "Signing from the inside out ($([[ "$SIGN_ID" == - ]] && echo "ad hoc" || echo "$SIGN_ID"))"
+ENTITLEMENTS="$BUILD/Talkies.entitlements"
+cat >"$ENTITLEMENTS" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- ctypes and PyObjC build libffi closures at run time -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+  <!-- the wheels' own dylibs (onnxruntime, MLX, PyAV) are signed by their builders, not us -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+  <!-- the hardened runtime blocks the microphone without it -->
+  <key>com.apple.security.device.audio-input</key><true/>
+  <!-- osascript: mute the output while dictating -->
+  <key>com.apple.security.automation.apple-events</key><true/>
+</dict>
+</plist>
+PLIST
+if [[ "$SIGN_ID" == - ]]; then
+  SIGN=(codesign --force --sign - --timestamp=none --options runtime)
+else
+  SIGN=(codesign --force --sign "$SIGN_ID" --timestamp --options runtime)
+fi
+# Every Mach-O file outside the nested window app: executables get the entitlements, libraries
+# (and Python extension modules) only the signature.
+"$PY" -I -B - "$APP" "$BUILD/executables" "$BUILD/libraries" <<'PYTHON'
+import os, sys
+from pathlib import Path
+
+app, executables, libraries = Path(sys.argv[1]), [], []
+for path in sorted(app.rglob("*")):
+    if path.is_symlink() or not path.is_file() or "Talkies Window.app" in path.parts:
+        continue
+    if path.parent == app / "Contents/MacOS":
+        continue  # the launcher is the bundle's main executable, signed with the bundle
+    with path.open("rb") as handle:
+        header = handle.read(16)
+    if header[:4] == b"\xcf\xfa\xed\xfe":
+        is_executable = int.from_bytes(header[12:16], "little") == 2  # MH_EXECUTE
+    elif header[:4] == b"\xca\xfe\xba\xbe":
+        is_executable = os.access(path, os.X_OK) and path.suffix not in {".so", ".dylib"}
+    else:
+        continue
+    (executables if is_executable else libraries).append(str(path))
+Path(sys.argv[2]).write_text("\0".join(executables))
+Path(sys.argv[3]).write_text("\0".join(libraries))
+print(f"{len(executables)} executables, {len(libraries)} libraries")
+PYTHON
+xargs -0 -n 64 -P 8 "${SIGN[@]}" <"$BUILD/libraries" 2>&1 | grep -v ': replacing existing signature$' || true
+xargs -0 -n 1 "${SIGN[@]}" --entitlements "$ENTITLEMENTS" <"$BUILD/executables" 2>&1 |
+  grep -v ': replacing existing signature$' || true
+"${SIGN[@]}" --identifier dev.talkies.window "$APP/Contents/Helpers/Talkies Window.app"
+"${SIGN[@]}" --identifier dev.talkies.app --entitlements "$ENTITLEMENTS" "$APP"
+
+step "Verifying the signature"
+codesign --verify --strict --deep --verbose=2 "$APP"
+spctl -a -vv -t exec "$APP" 2>&1 || printf '(Gatekeeper rejects ad hoc signatures; expected unless notarized)\n'
+
+if [[ -n "$NOTARY_PROFILE" ]]; then
+  step "Notarizing Talkies.app"
+  ditto -c -k --keepParent "$APP" "$BUILD/Talkies.zip"
+  xcrun notarytool submit "$BUILD/Talkies.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$APP"
+fi
+
+step "Disk image"
+ln -s /Applications "$STAGE/Applications"
+rm -f "$DMG"
+hdiutil create -quiet -volname "Talkies $VERSION" -srcfolder "$STAGE" -fs HFS+ \
+  -format UDZO -imagekey zlib-level=9 -ov "$DMG"
+if [[ "$SIGN_ID" != - ]]; then
+  codesign --force --sign "$SIGN_ID" --timestamp "$DMG"
+fi
+if [[ -n "$NOTARY_PROFILE" ]]; then
+  step "Notarizing the disk image"
+  xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$DMG"
+  spctl -a -vv -t open --context context:primary-signature "$DMG" || true
+fi
+
+step "Done"
+printf 'App:  %s (%s)\n' "$APP" "$(du -sh "$APP" | cut -f1)"
+printf 'DMG:  %s (%s)\n' "$DMG" "$(du -h "$DMG" | cut -f1)"
+printf 'Runs on macOS %s or later, Apple Silicon.\n' "$MIN_MACOS"
