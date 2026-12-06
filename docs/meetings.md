@@ -158,8 +158,10 @@ word times are untested against real speech (the tests use onnx-asr's documented
 without them a line is a whole chunk of up to 25 s, as before. People in the room are told
 apart only once the user's voice is known (below).
 
-People in the room: the microphone is told apart too, after the call, once the user's voice is
-known. It is learned once from up to a minute of their kept dictation audio (`python -m
+People in the room: the microphone is told apart too, once the user's voice is known: beside the
+call's channel, in a second process, on computers with 12 GB of memory or more (each pass peaks
+at about 0.4 GB plus 13 MB a minute; a 17-minute call took 52 s instead of 71 s one after the
+other), else after it. It is learned once from up to a minute of their kept dictation audio (`python -m
 talkies.diarize --enroll`, in its own process) and kept as a `you` sample. The microphone's
 voice heard in the user's lines that matches it at 0.5 or more is the user and keeps "You";
 another voice heard for 20 s of the user's lines, unlike the user and unlike the print, becomes

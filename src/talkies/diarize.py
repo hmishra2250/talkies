@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -66,6 +67,10 @@ MIN_SPEECH_OFF = 0.5
 VOICEPRINT_SECONDS = 30.0  # the clearest speech averaged into a voice's print
 VOICEPRINT_MIN_TURN = 1.0  # turns shorter than this are too short to say much
 TIMEOUT_SECONDS = 1800
+# Both channels of a meeting are told apart at once when memory allows: each pass is its own
+# process at about 0.4 GB plus 13 MB a minute (1.2 GB for an hour), and two at once took a
+# 17-minute call from 71 s to 52 s.
+SIDE_BY_SIDE_MEMORY = 12 * 1024**3
 # Remembering voices across meetings. Measured on two AMI series (the same four people in three
 # meetings each, one series all women): with a minute of speech or more on both sides, the
 # same person matched across meetings at 0.81-0.95 and different people at 0.44 at most; with
@@ -97,6 +102,16 @@ class Turn:
     start: float
     end: float
     voice: int  # 1, 2, 3 ... in order of first speaking
+
+
+def side_by_side() -> bool:
+    """Room enough to separate the call's voices and the room's in two processes at once."""
+
+    try:
+        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, OSError, ValueError):
+        return False
+    return memory >= SIDE_BY_SIDE_MEMORY
 
 
 def runtime_installed() -> bool:

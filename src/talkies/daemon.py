@@ -1245,17 +1245,21 @@ class TalkiesService:
     def _separate_voices(self, transcript_id: int, path: Path) -> dict[str, Any]:
         self.store.update_metadata(transcript_id, {"voices_status": "working"})
         clock = time.perf_counter()
-        room = you = None
+        room = None
         try:
-            result = diarize.run(path, channel=1)
             # People in the room share the microphone: told apart only once the user's own
             # voice is known (from dictations), so the user is never mistaken for one of them.
             you = self._your_voice()
-            if you is not None:
-                try:
-                    room = diarize.run(path, channel=0)
-                except Exception as exc:  # noqa: BLE001 - the call's voices still count
-                    LOG.warning("Voices in the room for %s: %s", transcript_id, exc)
+            workers = 2 if you is not None and diarize.side_by_side() else 1
+            with ThreadPoolExecutor(workers, thread_name_prefix="talkies-voices") as pool:
+                call = pool.submit(diarize.run, path, channel=1)
+                in_room = pool.submit(diarize.run, path, channel=0) if you is not None else None
+                result = call.result()
+                if in_room is not None:
+                    try:
+                        room = in_room.result()
+                    except Exception as exc:  # noqa: BLE001 - the call's voices still count
+                        LOG.warning("Voices in the room for %s: %s", transcript_id, exc)
         except Exception as exc:
             LOG.warning("Telling voices apart failed for %s: %s", transcript_id, exc)
             self.store.update_metadata(

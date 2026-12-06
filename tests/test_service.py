@@ -1686,7 +1686,8 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
     channels.clear()
     instance._separate_voices(tid, tmp_path / "unused.wav")
     instance._separate_voices(tid, tmp_path / "unused.wav")
-    assert channels == [1, 0, 1, 0] and learned == [[audio]]  # learned the first time only
+    # Both channels each time (at once when memory allows, so in either order).
+    assert sorted(channels) == [0, 0, 1, 1] and learned == [[audio]]  # learned once only
     metadata = json.loads(instance.store.get(tid)["metadata_json"])
     assert [s.get("voice") for s in metadata["segments"] if s["speaker"] == "you"] == [
         None,
@@ -1738,3 +1739,25 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
     assert metadata["voices_status"] == "failed" and "quit" in metadata["voices_error"]
     assert not audio.exists()
     assert instance.recover_interrupted_voices() == 0
+
+
+def test_the_call_and_the_room_are_told_apart_at_once(tmp_path, monkeypatch) -> None:
+    """With the user's voice known and memory to spare, both channels run side by side."""
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.side_by_side", lambda: True)
+    monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0, 0.0])
+    both = threading.Barrier(2, timeout=5)  # breaks unless the two passes overlap
+    found = {"turns": [[0.0, 2.0, 1]], "voices": {"1": {"seconds": 2.0, "embedding": None}}}
+
+    def separate(_path, *, channel):
+        both.wait()
+        return found
+
+    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    tid = instance.store.save(
+        mode="meeting", text="hello", audio_path=None, note_path=None, metadata={}
+    )
+    assert instance._separate_voices(tid, tmp_path / "unused.wav")["ok"]
