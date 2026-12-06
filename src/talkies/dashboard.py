@@ -230,7 +230,23 @@ class _DashboardContext:
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 "Store stats returned invalid data",
             )
+        if "by_mode" not in stats:
+            stats = {**stats, "by_mode": self._counts_by_mode()}
         return stats
+
+    def _counts_by_mode(self) -> dict[str, int]:
+        """How many dictations, voice notes and meetings, for the sidebar's counts: counted as
+        stats() counts them (an empty dictation is not one). Empty for a store without SQLite."""
+
+        connect = getattr(self.store, "_connect", None)
+        not_empty = getattr(self.store, "_NOT_EMPTY", None)
+        if connect is None or not isinstance(not_empty, str):
+            return {}
+        with connect() as connection:
+            rows = connection.execute(
+                "SELECT mode, COUNT(*) FROM transcripts WHERE " + not_empty + " GROUP BY mode"
+            ).fetchall()
+        return {str(mode): int(count) for mode, count in rows}
 
     def insights(self, days: int) -> dict[str, object]:
         if not hasattr(self.store, "insights"):
@@ -254,6 +270,7 @@ class _DashboardContext:
                 "keep_dictation_audio": None,
                 "replacements": [],
                 "snippets": [],
+                "background": "rich",
             }
         transcription = getattr(config, "transcription", None)
         behavior = getattr(config, "behavior", None)
@@ -269,6 +286,7 @@ class _DashboardContext:
             "keep_dictation_audio": getattr(behavior, "keep_dictation_audio", None),
             "hold_key": getattr(behavior, "hold_key", None),
             "styles": dict(getattr(config, "styles", {}) or {}),
+            "background": getattr(getattr(config, "window", None), "background", "rich"),
             "switches": {
                 key: getattr(behavior, key)
                 for key in (
@@ -416,6 +434,28 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def set_background(self, background: str) -> dict[str, object]:
+        """The window's background (Settings, Window): saved to config.toml, and to the running
+        service's config so the next page load shows it."""
+
+        from .config import BACKGROUNDS, WindowConfig, save_background
+
+        config = getattr(self.target, "config", None)
+        if config is None:
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        if background not in BACKGROUNDS:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, f"Not a background: {background}")
+        save_background(background)
+        window = getattr(config, "window", None)
+        if window is None:
+            window = WindowConfig()
+            try:
+                config.window = window
+            except AttributeError:
+                return self.settings()
+        window.background = background
+        return self.settings()
+
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Snippets require the service")
@@ -521,6 +561,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 settings = self.server.context.set_option(
                     str(payload.get("key", "")), payload.get("value")
                 )
+                self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/appearance":
+                payload = self._read_json()
+                settings = self.server.context.set_background(str(payload.get("background", "")))
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path == "/api/snippets":

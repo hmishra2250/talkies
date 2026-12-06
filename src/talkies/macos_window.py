@@ -52,6 +52,20 @@ def _source() -> bytes:
     return resources.files("talkies").joinpath("native/window.swift").read_bytes()
 
 
+def _fonts() -> dict[str, bytes]:
+    """The window's typefaces and their licences, the files the dashboard serves to the page:
+    copied into the app's Resources/Fonts, where window.swift registers them with CoreText."""
+
+    folder = resources.files("talkies").joinpath("web/fonts")
+    if not folder.is_dir():
+        return {}
+    return {
+        item.name: item.read_bytes()
+        for item in sorted(folder.iterdir(), key=lambda entry: entry.name)
+        if item.is_file() and item.name.endswith((".ttf", ".otf", ".txt"))
+    }
+
+
 def info_plist(version: str) -> dict[str, object]:
     return {
         "CFBundleDevelopmentRegion": "en",
@@ -92,7 +106,11 @@ def build(*, force: bool = False) -> Path | None:
     app = app_path()
     source = _source()
     plist = info_plist(__version__)
-    digest = hashlib.sha256(source + json.dumps(plist, sort_keys=True).encode()).hexdigest()
+    fonts = _fonts()
+    digest = hashlib.sha256(source + json.dumps(plist, sort_keys=True).encode())
+    for name, data in fonts.items():
+        digest.update(name.encode() + hashlib.sha256(data).digest())
+    digest = digest.hexdigest()
     stamp = app.with_suffix(".sha256")
     failed = app.with_suffix(".failed")
     executable = app / "Contents" / "MacOS" / EXECUTABLE
@@ -138,6 +156,10 @@ def build(*, force: bool = False) -> Path | None:
         shutil.rmtree(staging, ignore_errors=True)
         failed.write_text(digest + "\n")
         return None
+    if fonts:
+        (resources_dir / "Fonts").mkdir()
+        for name, data in fonts.items():
+            (resources_dir / "Fonts" / name).write_bytes(data)
     try:
         write_icns(resources_dir / "Talkies.icns", icon_source())
     except Exception as exc:  # noqa: BLE001 - the icon is cosmetic

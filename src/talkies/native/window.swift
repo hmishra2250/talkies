@@ -1,13 +1,24 @@
 // Talkies window for macOS 26: native SwiftUI chrome around the shared web pages.
 //
-// The design system's Mac build: full-size content, transparent title bar, glass sidebar, the
-// pages themselves the shared web view (user agent "TalkiesMac"). Built with swiftc against the
-// macOS 26 SDK, so AppKit gives it Liquid Glass: the floating sidebar, the toolbar and its
-// items. The page keeps all the logic: it posts its page, counts and status here
-// (window.webkit.messageHandlers.talkies), and this window drives it with go(page).
+// Design system v2 (docs/design-system/v2/index.html), the Mac build: one shoreline gradient
+// under the whole window, Liquid Glass only where you steer (the floating sidebar, the toolbar
+// and its controls), and the pages themselves the shared web view (user agent "TalkiesMac"),
+// transparent over the gradient. Built with swiftc against the macOS 26 SDK, so AppKit gives it
+// Liquid Glass. The page keeps all the logic: it posts its page, title, counts, status, toolbar
+// controls and background here (window.webkit.messageHandlers.talkies), and this window drives
+// it with go(page) and talkiesTool(action, value).
+//
+// Keylines (window coordinates): sidebar 8..222; K1 = 250 (the toolbar title, then the page's
+// headers and groups, 28 in from the sidebar); KR = width - 28 (the last toolbar control and the
+// content's right edge); T1 = 64 (the first sidebar row and the page's first header); B1 =
+// height - 28 (the sidebar's last line, and the page's list and reading pane).
+//
+// Type: Atkinson Hyperlegible Next, registered from the app's Resources/Fonts with CoreText at
+// startup (the same files the dashboard serves to the page).
 //
 // Opened by the menu bar app as `open -a "Talkies Window.app" "talkies-window://open?page=..."`.
 
+import CoreText
 import SwiftUI
 import WebKit
 
@@ -17,24 +28,80 @@ struct Section: Identifiable, Hashable {
     let symbol: String
 }
 
+// SF Symbols in outline, as the design system draws Talkies' own controls.
 let mainSections = [
-    Section(id: "home", title: "Home", symbol: "house.fill"),
+    Section(id: "home", title: "Home", symbol: "house"),
     Section(id: "history", title: "History", symbol: "clock"),
-    Section(id: "insights", title: "Insights", symbol: "chart.bar.fill"),
+    Section(id: "insights", title: "Insights", symbol: "chart.bar.xaxis"),
     Section(id: "dictionary", title: "Dictionary", symbol: "book"),
     Section(id: "notes", title: "Voice notes", symbol: "doc.text"),
-    Section(id: "meetings", title: "Meetings", symbol: "person.2.fill"),
+    Section(id: "meetings", title: "Meetings", symbol: "person.2"),
     Section(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
 ]
-let settingsSection = Section(id: "settings", title: "Settings", symbol: "sun.max")
+let settingsSection = Section(id: "settings", title: "Settings", symbol: "gearshape")
 let allSections = mainSections + [settingsSection]
 
-// The design system's accent: deep aqua in light mode, its lighter tint in dark mode.
-let accent = Color(nsColor: NSColor(name: nil) { appearance in
-    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        ? NSColor(srgbRed: 0x5F / 255, green: 0xB3 / 255, blue: 0xB7 / 255, alpha: 1)
-        : NSColor(srgbRed: 0x0B / 255, green: 0x64 / 255, blue: 0x68 / 255, alpha: 1)
-})
+// The design system's colours, light and dark.
+func dynamic(_ light: UInt32, _ dark: UInt32, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1) -> Color {
+    func rgb(_ hex: UInt32, _ alpha: CGFloat) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+    return Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? rgb(dark, darkAlpha) : rgb(light, lightAlpha)
+    })
+}
+
+enum Ink {
+    static let primary = dynamic(0x182324, 0xF0EEE9)
+    static let secondary = dynamic(0x46524F, 0xCDD6D4)
+    static let accent = dynamic(0x0F5C61, 0x9DDDDD)  // accent-ink: links, selected icons, focus
+    static let selection = dynamic(0x0F5C61, 0x85CED1, 0.11, 0.15)
+    static let ready = dynamic(0x2F7A57, 0x6FCB9C)
+    static let aqua = Color(nsColor: NSColor(srgbRed: 0x85 / 255, green: 0xCE / 255, blue: 0xD1 / 255, alpha: 1))
+    static let warning = dynamic(0xA8392A, 0xFF9C8A)
+}
+let accent = Ink.accent
+
+// The bundled faces, registered for this process from Contents/Resources/Fonts. Without them
+// (a build that couldn't copy them) the system face stands in.
+enum Typeface {
+    static let ui = "Atkinson Hyperlegible Next"
+
+    static func register() {
+        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("Fonts") else { return }
+        for name in ["AtkinsonHyperlegibleNext.ttf", "FunnelDisplay.ttf"] {
+            let url = folder.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path) {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
+    }
+
+    // A variable font at an exact weight (wght axis, 200...800), as the page sets it.
+    static func font(_ size: CGFloat, weight: CGFloat = 400, family: String = ui) -> Font {
+        let wght = 0x7767_6874  // 'wght'
+        let attributes: [CFString: Any] = [
+            kCTFontFamilyNameAttribute: family,
+            kCTFontVariationAttribute: [wght: weight],
+        ]
+        let descriptor = CTFontDescriptorCreateWithAttributes(attributes as CFDictionary)
+        let font = CTFontCreateWithFontDescriptor(descriptor, size, nil)
+        guard CTFontCopyFamilyName(font) as String == family else {
+            return .system(size: size, weight: weight >= 600 ? .semibold : .regular)
+        }
+        return Font(font as NSFont)
+    }
+
+    static let strong: CGFloat = 650
+}
+
+struct Toast: Equatable {
+    var text: String
+    var error = false
+}
 
 struct Status: Equatable {
     var state = "offline"
@@ -42,11 +109,52 @@ struct Status: Equatable {
     var detail = ""
 }
 
+// The page's own toolbar controls, as it describes them (toolSpec in app.js): a search field
+// with an optional filter pull-down, or a segmented range.
+struct Tools: Equatable {
+    var kind = ""
+    var action = ""
+    var placeholder = ""
+    var value = ""
+    var options: [[String]] = []
+    var filterAction = ""
+    var filterValue = ""
+    var filterOptions: [[String]] = []
+
+    init() {}
+
+    init(_ body: [String: Any]) {
+        func text(_ value: Any?) -> String {
+            if let number = value as? NSNumber { return number.stringValue }
+            return value as? String ?? ""
+        }
+        func pairs(_ value: Any?) -> [[String]] {
+            (value as? [[Any]] ?? []).map { $0.map(text) }.filter { $0.count == 2 }
+        }
+        kind = text(body["kind"])
+        action = text(body["action"])
+        placeholder = text(body["placeholder"])
+        value = text(body["value"])
+        options = pairs(body["options"])
+        if let filter = body["filter"] as? [String: Any] {
+            filterAction = text(filter["action"])
+            filterValue = text(filter["value"])
+            filterOptions = pairs(filter["options"])
+        }
+    }
+}
+
 @MainActor
 final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate {
     @Published var page = "home"
     @Published var counts: [String: String] = [:]
     @Published var status = Status()
+    @Published var title = "Home"
+    @Published var subtitle = ""
+    @Published var tools = Tools()
+    @Published var gradient = "rich"
+    @Published var back = false
+    @Published var toast: Toast?
     let web: WKWebView
     var base = URL(string: "http://127.0.0.1:8765/")!
     private var ready = false
@@ -61,7 +169,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
     }
 
-    // Only Talkies' own dashboard on this Mac: the window says "Nothing leaves this Mac", so a
+    // Only Talkies' own dashboard on this Mac: Talkies promises nothing leaves this Mac, so a
     // talkies-window:// link naming any other address must not load a page under it.
     static func localDashboard(_ url: URL?) -> URL? {
         guard let url, url.scheme == "http", let host = url.host,
@@ -111,6 +219,14 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any] else { return }
+        // A toast arrives on its own: the page leaves the drawing to the window.
+        if let toast = body["toast"] {
+            let text = (toast as? [String: Any])?["text"] as? String ?? toast as? String ?? ""
+            let tone = (toast as? [String: Any])?["tone"] as? String ?? "ok"
+            if !text.isEmpty { show(Toast(text: text, error: tone == "error")) }
+            return
+        }
+        if !ready { tellFolded() }
         ready = true
         if let wanted = pending {
             pending = nil
@@ -129,6 +245,59 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                 detail: status["detail"] ?? "")
             if next != self.status { self.status = next }
         }
+        if let title = body["title"] as? String, title != self.title { self.title = title }
+        if let subtitle = body["subtitle"] as? String, subtitle != self.subtitle {
+            self.subtitle = subtitle
+        }
+        if let tools = body["tools"] as? [String: Any] {
+            let next = Tools(tools)
+            if next != self.tools { self.tools = next }
+        }
+        if let gradient = body["gradient"] as? String, gradient != self.gradient {
+            self.gradient = gradient
+        }
+        let back = body["back"] as? Bool ?? false
+        if back != self.back { self.back = back }
+    }
+
+    // Back from an item opened as its own page in a narrow window.
+    func goBack() {
+        guard ready else { return }
+        web.evaluateJavaScript("typeof goBack === 'function' && goBack()")
+    }
+
+    private var toastTimer: Timer?
+
+    func show(_ next: Toast) {
+        toast = next
+        toastTimer?.invalidate()
+        toastTimer = Timer.scheduledTimer(withTimeInterval: next.error ? 4.2 : 2.4, repeats: false) {
+            [weak self] _ in
+            Task { @MainActor in self?.toast = nil }
+        }
+    }
+
+    // The sidebar folded away (a narrow window): the page takes the narrow gutters. The page
+    // can't tell from its own width, which is the window's less the sidebar's when it shows.
+    var folded = false {
+        didSet { if folded != oldValue { tellFolded() } }
+    }
+
+    private func tellFolded() {
+        web.evaluateJavaScript(
+            "document.documentElement.toggleAttribute('data-folded', \(folded))")
+    }
+
+    // A toolbar control was used: the page does what its own control would have done.
+    func tool(_ action: String, _ value: String) {
+        guard ready, !action.isEmpty else { return }
+        let args = [action, value].map { item -> String in
+            let data = try? JSONSerialization.data(withJSONObject: [item])
+            let array = data.flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+            return String(array.dropFirst().dropLast())
+        }
+        web.evaluateJavaScript(
+            "typeof talkiesTool === 'function' && talkiesTool(\(args[0]), \(args[1]))")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -170,36 +339,131 @@ struct PageView: NSViewRepresentable {
     func updateNSView(_ view: WKWebView, context: Context) {}
 }
 
+// The window field: the shoreline gradient under the sidebar, the toolbar and the page, lit from
+// the top edge with one warm corner, grained so it doesn't band. Subtle halves its colour; Off,
+// Reduce Transparency and Increase Contrast make it a flat colour.
+struct Field: View {
+    let mode: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    // (centre x, centre y, radius x, radius y as fractions of the window; colour; fade end)
+    private typealias Glow = (CGFloat, CGFloat, CGFloat, CGFloat, UInt32, CGFloat)
+
+    private static func color(_ hex: UInt32, _ alpha: Double = 1) -> Color {
+        Color(
+            .sRGB, red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255, opacity: alpha)
+    }
+
+    var body: some View {
+        let dark = scheme == .dark
+        let flat = mode == "off" || reduceTransparency || contrast == .increased
+        if flat {
+            Self.color(dark ? 0x141D1F : 0xF0EEE9)
+        } else {
+            gradient(dark: dark)
+                .saturation(mode == "subtle" ? 0.5 : 1)
+                .colorMultiply(mode == "subtle" && dark ? Color(white: 0.85) : .white)
+                .overlay(Grain().blendMode(.overlay).opacity(0.06))
+        }
+    }
+
+    private func gradient(dark: Bool) -> some View {
+        let base: [(UInt32, CGFloat)] =
+            dark
+            ? [(0x132226, 0), (0x0F1A1C, 0.45), (0x0F1819, 1)]
+            : [(0xE6F0EE, 0), (0xF0EEE9, 0.38), (0xF1ECE6, 1)]
+        let glows: [Glow] =
+            dark
+            ? [(0, 0, 0.55, 0.70, 0x2A6A6F, 0.70), (0.68, -0.06, 0.50, 0.36, 0x1E4C51, 0.72),
+               (1, 1, 0.48, 0.50, 0x3E2C25, 0.70)]
+            : [(0, 0, 0.60, 0.70, 0xBFE5E4, 0.70), (0.70, -0.08, 0.55, 0.40, 0xDDF0EE, 0.72),
+               (1, 1, 0.50, 0.55, 0xEEDCCD, 0.70)]
+        return Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size)
+            context.fill(
+                Path(rect),
+                with: .linearGradient(
+                    Gradient(stops: base.map { .init(color: Self.color($0.0), location: $0.1) }),
+                    startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            // Radial glows drawn last-listed first, as CSS paints its first layer on top.
+            for (cx, cy, rx, ry, hex, end) in glows.reversed() {
+                var layer = context
+                layer.translateBy(x: cx * size.width, y: cy * size.height)
+                layer.scaleBy(x: rx * size.width, y: ry * size.height)
+                layer.fill(
+                    Path(CGRect(x: -2, y: -2, width: 4, height: 4)),
+                    with: .radialGradient(
+                        Gradient(colors: [Self.color(hex), Self.color(hex, 0)]), center: .zero,
+                        startRadius: 0, endRadius: end))
+            }
+        }
+    }
+}
+
+// Fine noise at 6%, made once.
+struct Grain: View {
+    static let tile: CGImage? = {
+        let side = 180
+        var pixels = [UInt8](repeating: 0, count: side * side)
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for index in pixels.indices {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            pixels[index] = UInt8(truncatingIfNeeded: seed >> 56)
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(
+            width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }()
+
+    var body: some View {
+        if let tile = Self.tile {
+            Image(decorative: tile, scale: 2).resizable(resizingMode: .tile)
+        }
+    }
+}
+
+// The sidebar's footer: Talkies' state, and what to do. Its last line sits on B1.
 struct StatusFooter: View {
     let status: Status
     var colour: Color {
         switch status.state {
-        case "recording": return accent
-        case "busy": return .orange
-        case "offline": return .red
-        default: return accent
+        case "recording": return Ink.aqua
+        case "busy": return Ink.secondary
+        case "offline": return Ink.warning
+        default: return Ink.ready
         }
     }
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Circle().fill(colour).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(status.title).font(.callout.weight(.semibold))
-                if !status.detail.isEmpty {
-                    Text(status.detail).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Circle().fill(colour).frame(width: 7, height: 7)
+                Text(status.title).font(Typeface.font(12.5, weight: Typeface.strong))
+                    .foregroundStyle(Ink.primary)
             }
-            Spacer(minLength: 0)
+            .frame(height: 18)
+            if !status.detail.isEmpty {
+                Text(status.detail).font(Typeface.font(11.5)).foregroundStyle(Ink.secondary)
+                    .lineLimit(2)
+                    .frame(minHeight: 16, alignment: .topLeading)
+                    .padding(.leading, 15)
+            }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
         .accessibilityElement(children: .combine)
     }
 }
 
-// A sidebar row as the spec draws it (.nb): aqua icon, 14 pt label, count on the right; the
-// selected row on the accent's tint (--ws), not the system's blue selection.
+// A sidebar row as the spec draws it (.nb): 32 high, 16 pt outline symbol in ink-2 (accent-ink
+// when selected), 13 pt label, the count on the right; the selected row on a tint, not the
+// system's blue selection.
 struct SidebarRow: View {
     let section: Section
     let selected: Bool
@@ -210,35 +474,139 @@ struct SidebarRow: View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(accent)
-                    .frame(width: 20)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(selected ? Ink.accent : Ink.secondary)
+                    .frame(width: 16, height: 16)
                 Text(section.title)
-                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
+                    .font(Typeface.font(13, weight: selected ? Typeface.strong : 400))
+                    .foregroundStyle(Ink.primary)
                 Spacer(minLength: 4)
                 if let count, !count.isEmpty {
                     Text(count)
-                        .font(.system(size: 12).monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .font(Typeface.font(12, weight: selected ? Typeface.strong : 400).monospacedDigit())
+                        .foregroundStyle(Ink.secondary)
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 34)
+            .frame(height: 32)
             .contentShape(Rectangle())
             .background(
-                selected ? accent.opacity(0.16) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                selected ? Ink.selection : Color.clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-struct RootView: View {
+// The toolbar's title: 15 pt semibold, its subtitle 11 pt in ink-2, on K1.
+struct ToolbarTitle: View {
+    let title: String
+    let subtitle: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(Typeface.font(15, weight: Typeface.strong)).foregroundStyle(Ink.primary)
+                .frame(height: 19)
+            if !subtitle.isEmpty {
+                Text(subtitle).font(Typeface.font(11)).foregroundStyle(Ink.secondary)
+                    .frame(height: 14)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// The page's controls in the toolbar: search what you said, with the filter pull-down as its
+// own capsule beside it, or the Week and Month range. Glass, because the toolbar is; each one
+// calls the page's own control (talkiesTool), so the page stays the one source of truth.
+struct SearchTool: View {
+    @EnvironmentObject var bridge: Bridge
+    let folded: Bool
+    @State private var query = ""
+    @State private var page = ""
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11.5))
+                .foregroundStyle(Ink.secondary)
+            TextField(
+                folded ? "Search" : bridge.tools.placeholder,
+                text: Binding(
+                    get: { query },
+                    set: { value in
+                        query = value
+                        bridge.tool(bridge.tools.action, value)
+                    })
+            )
+            .textFieldStyle(.plain)
+            .font(Typeface.font(12.5))
+        }
+        .padding(.horizontal, 12)
+        .frame(width: folded ? 150 : 220, height: 30)
+        .onChange(of: bridge.page, initial: true) { _, next in
+            if next != page {
+                page = next
+                query = bridge.tools.value
+            }
+        }
+    }
+}
+
+struct FilterTool: View {
     @EnvironmentObject var bridge: Bridge
 
-    var title: String { allSections.first { $0.id == bridge.page }?.title ?? "Talkies" }
+    var body: some View {
+        let tools = bridge.tools
+        Menu {
+            Picker(
+                "Show",
+                selection: Binding(
+                    get: { tools.filterValue }, set: { bridge.tool(tools.filterAction, $0) })
+            ) {
+                ForEach(tools.filterOptions, id: \.self) { Text($0[1]).tag($0[0]) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "line.3.horizontal.decrease")
+                Text(tools.filterOptions.first { $0[0] == tools.filterValue }?[1] ?? "All")
+                    .font(Typeface.font(12.5, weight: 500))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Ink.secondary)
+            }
+            .foregroundStyle(Ink.primary)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+}
+
+struct RangeTool: View {
+    @EnvironmentObject var bridge: Bridge
+
+    var body: some View {
+        let tools = bridge.tools
+        Picker(
+            "Range",
+            selection: Binding(get: { tools.value }, set: { bridge.tool(tools.action, $0) })
+        ) {
+            ForEach(tools.options, id: \.self) { Text($0[1]).tag($0[0]) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject var bridge: Bridge
+    @State private var columns = NavigationSplitViewVisibility.all
+    @State private var folded = false  // the sidebar folded away by a narrow window, not the user
 
     func row(_ section: Section) -> some View {
         SidebarRow(
@@ -248,35 +616,163 @@ struct RootView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(mainSections) { row($0) }
                 Spacer(minLength: 12)
                 row(settingsSection)
                 StatusFooter(status: bridge.status)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 6)
-            .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 280)
+            .padding(.horizontal, 8)
+            .padding(.top, SidebarMetrics.top)
+            .padding(.bottom, SidebarMetrics.bottom)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(.container, edges: .vertical)
+            .navigationSplitViewColumnWidth(min: 214, ideal: 214, max: 280)
         } detail: {
             PageView(web: bridge.web)
-                .navigationTitle(title)
+                .overlay(alignment: .bottom) { ToastView(toast: bridge.toast) }
+                .navigationTitle(bridge.title)
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
-                        HStack(spacing: 6) {
-                            Circle().fill(accent).frame(width: 6, height: 6)
-                            Text("Nothing leaves this Mac").font(.system(size: 12, weight: .semibold))
-                        }
-                        .foregroundStyle(accent)
-                        .padding(.horizontal, 10)
-                        .help("Talkies runs on this Mac: audio and text never leave it")
-                    }
+                    PageToolbar(
+                        title: bridge.title, subtitle: bridge.subtitle, tools: bridge.tools,
+                        folded: columns == .detailOnly, back: bridge.back, goBack: bridge.goBack)
                 }
         }
-        .tint(accent)
+        .modifier(GlassWindow())
+        .background(Field(mode: bridge.gradient).ignoresSafeArea())
+        .tint(Ink.accent)
         .frame(minWidth: 760, minHeight: 520)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            // At the 760 pt minimum the sidebar folds away, its button beside the window controls.
+            if width < 900, columns != .detailOnly {
+                columns = .detailOnly
+                folded = true
+            } else if width >= 900, folded {
+                columns = .all
+                folded = false
+            }
+        }
+        .onChange(of: columns, initial: true) { _, next in bridge.folded = next == .detailOnly }
     }
+}
+
+struct PageToolbar: ToolbarContent {
+    let title: String
+    let subtitle: String
+    let tools: Tools
+    let folded: Bool
+    let back: Bool
+    let goBack: () -> Void
+
+    var body: some ToolbarContent {
+        // An item opened as its own page (a narrow window): Back, before the title.
+        if back {
+            ToolbarItem(placement: .navigation) {
+                Button(action: goBack) { Image(systemName: "chevron.backward") }
+                    .help("Back")
+                    .accessibilityLabel("Back")
+                    .keyboardShortcut("[", modifiers: .command)
+            }
+        }
+        // The title is type on the field, not a control: no glass behind it (macOS 26). With the
+        // sidebar showing it starts on K1, 28 in from the sidebar's edge.
+        let heading = ToolbarTitle(title: title, subtitle: subtitle)
+            .padding(.leading, folded ? 0 : SidebarMetrics.titleInset)
+        if #available(macOS 26, *) {
+            ToolbarItem(placement: .navigation) { heading }.sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible)
+        } else {
+            ToolbarItem(placement: .navigation) { heading }
+        }
+        if !tools.kind.isEmpty {
+            if #available(macOS 26, *) {
+                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded) }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .automatic) { PageTools(tools: tools, folded: folded) }
+            }
+        }
+    }
+}
+
+// The toolbar's controls as one item, each in its own glass capsule, so the last one ends on KR
+// whatever the toolbar's own item spacing is.
+struct PageTools: View {
+    let tools: Tools
+    let folded: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if tools.kind == "search" {
+                SearchTool(folded: folded).modifier(Capsuled())
+                if !tools.filterOptions.isEmpty {
+                    FilterTool().padding(.horizontal, 12).frame(height: 30).modifier(Capsuled())
+                }
+            } else if tools.kind == "range", !tools.options.isEmpty {
+                RangeTool()
+            }
+        }
+        .padding(.trailing, SidebarMetrics.trailingInset)
+        .fixedSize()
+    }
+}
+
+// Liquid Glass on macOS 26; a thin material before it.
+struct Capsuled: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content.background(.thinMaterial, in: Capsule())
+        }
+    }
+}
+
+// The window draws its own title (ToolbarTitle) and lets the field show through (macOS 15).
+struct GlassWindow: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.toolbar(removing: .title).containerBackground(.clear, for: .window)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content
+        }
+    }
+}
+
+// A toast: what just happened ("Copied"), at the foot of the page, gone after a moment.
+struct ToastView: View {
+    let toast: Toast?
+
+    var body: some View {
+        ZStack {
+            if let toast {
+                Text(toast.text)
+                    .font(Typeface.font(13, weight: 500))
+                    .foregroundStyle(toast.error ? Color.white : Ink.primary)
+                    .padding(.horizontal, 16)
+                    .frame(height: 34)
+                    .background(
+                        toast.error ? AnyShapeStyle(Ink.warning) : AnyShapeStyle(.regularMaterial),
+                        in: Capsule())
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                    .transition(.opacity)
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .padding(.bottom, 28)
+        .animation(.easeOut(duration: 0.2), value: toast)
+        .allowsHitTesting(false)
+    }
+}
+
+// Where the sidebar's rows and footer sit, measured so they land on T1 and B1.
+enum SidebarMetrics {
+    static let top: CGFloat = 64 - 8
+    static let bottom: CGFloat = 8
+    static let titleInset: CGFloat = 20
+    static let trailingInset: CGFloat = 20
 }
 
 @MainActor
@@ -305,6 +801,10 @@ struct TalkiesWindowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var bridge = Bridge()
 
+    init() {
+        Typeface.register()
+    }
+
     var body: some Scene {
         Window("Talkies", id: "main") {
             RootView()
@@ -320,7 +820,7 @@ struct TalkiesWindowApp: App {
                     NSApp.activate()
                 }
         }
-        .defaultSize(width: 960, height: 680)
+        .defaultSize(width: 1120, height: 720)
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}

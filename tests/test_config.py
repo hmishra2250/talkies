@@ -118,3 +118,39 @@ def test_saving_snippets_keeps_a_table_whose_header_has_a_comment(tmp_path: Path
     assert config.snippets == {"my link": "https://x.example"}
     assert config.replacements == {"acme": "ACME"} and config.behavior.paste is True
     assert "# user dictionary" in path.read_text(encoding="utf-8")
+
+
+def test_the_window_background_defaults_to_rich_and_is_saved_alone(tmp_path: Path) -> None:
+    from talkies.config import save_background
+
+    path = tmp_path / "config.toml"
+    path.write_text('[behavior]\npaste = false\n\n[replacements]\n"a" = "b"\n')
+    assert load_config(path).window.background == "rich"
+    save_background("subtle", path)
+    config = load_config(path)
+    assert config.window.background == "subtle"
+    assert config.behavior.paste is False and config.replacements == {"a": "b"}
+    save_background("off", path)
+    assert load_config(path).window.background == "off"
+    assert path.read_text().count("[window]") == 1
+
+
+def test_an_unknown_background_is_refused_and_read_as_rich(tmp_path: Path) -> None:
+    import pytest
+
+    from talkies.config import save_background
+
+    path = tmp_path / "config.toml"
+    path.write_text('[window]\nbackground = "neon"\n')
+    assert load_config(path).window.background == "rich"
+    with pytest.raises(ValueError):
+        save_background("neon", path)
+    assert "neon" in path.read_text()  # left as it was
+
+
+def test_the_default_config_names_the_background() -> None:
+    import tomllib
+
+    from talkies.config import DEFAULT_CONFIG
+
+    assert tomllib.loads(DEFAULT_CONFIG)["window"] == {"background": "rich"}

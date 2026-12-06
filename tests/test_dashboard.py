@@ -596,3 +596,71 @@ def test_long_meeting_notes_reach_the_service(tmp_path: Path) -> None:
         assert error.value.code == 400
     finally:
         handle.shutdown()
+
+
+def test_the_window_background_is_a_setting_saved_to_the_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from talkies.config import Config, load_config
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    service.config = Config()
+    handle = start_dashboard(service, port=0)
+    try:
+        assert _read_json(f"{handle.url}api/settings")["settings"]["background"] == "rich"
+        result = _send_json(f"{handle.url}api/appearance", "POST", {"background": "subtle"})
+        assert result["settings"]["background"] == "subtle"
+        assert service.config.window.background == "subtle"
+        assert _read_json(f"{handle.url}api/settings")["settings"]["background"] == "subtle"
+        with pytest.raises(HTTPError) as error:
+            _send_json(f"{handle.url}api/appearance", "POST", {"background": "neon"})
+        assert error.value.code == 400
+    finally:
+        handle.shutdown()
+    saved = load_config(tmp_path / "config" / "talkies" / "config.toml")
+    assert saved.window.background == "subtle"
+
+
+def test_a_store_alone_reports_the_default_background(tmp_path: Path) -> None:
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0)
+    try:
+        assert _read_json(f"{handle.url}api/settings")["settings"]["background"] == "rich"
+        with pytest.raises(HTTPError) as error:
+            _send_json(f"{handle.url}api/appearance", "POST", {"background": "off"})
+        assert error.value.code == 501
+    finally:
+        handle.shutdown()
+
+
+def test_the_bundled_fonts_are_served_to_the_window(tmp_path: Path) -> None:
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0)
+    try:
+        css = _read_text(f"{handle.url}app.css")
+        for name in ("AtkinsonHyperlegibleNext.ttf", "FunnelDisplay.ttf"):
+            assert f"fonts/{name}" in css
+            assert _read_bytes(f"{handle.url}fonts/{name}")[:4] == b"\x00\x01\x00\x00"
+    finally:
+        handle.shutdown()
+    # Only the bundled files: nothing in the window loads a font from the network.
+    assert "@import" not in css and "googleapis" not in css and "https:" not in css
+
+
+def test_stats_count_notes_and_meetings_for_the_sidebar(tmp_path: Path) -> None:
+    # The sidebar (the page's and the native shells') shows how many voice notes and meetings.
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    for mode, text in [
+        ("dictation", "one"),
+        ("dictation", ""),  # an empty dictation isn't one, as stats() counts
+        ("note", "a note"),
+        ("meeting", "a meeting"),
+        ("meeting", "another"),
+    ]:
+        store.save(mode=mode, text=text, audio_path=None, note_path=None, metadata={})
+    handle = start_dashboard(store, port=0)
+    try:
+        stats = _read_json(f"{handle.url}api/stats")["stats"]
+        assert stats["by_mode"] == {"dictation": 1, "note": 1, "meeting": 2}
+        assert stats["count"] == sum(stats["by_mode"].values())
+    finally:
+        handle.shutdown()

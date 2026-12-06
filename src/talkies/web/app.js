@@ -1,6 +1,6 @@
 "use strict";
 
-/* Talkies window. Spec: docs/design-system/index.html. Every number on these pages is computed
+/* Talkies window. Spec: docs/design-system/v2/index.html (draft 3). Every number on these pages is computed
    by the local service from this device's history (/api/insights); nothing is sent anywhere. */
 
 const POLL_MS = 4000;
@@ -12,7 +12,10 @@ const nodes = {
   sideFoot: document.querySelector("#sideFoot"),
   menuButton: document.querySelector("#menuButton"),
   pageTitle: document.querySelector("#pageTitle"),
-  localBadge: document.querySelector("#localBadge"),
+  pageSub: document.querySelector("#pageSub"),
+  tools: document.querySelector("#tools"),
+  sideToggle: document.querySelector("#sideToggle"),
+  toolbarLeft: document.querySelector("#toolbarLeft"),
   banner: document.querySelector("#banner"),
   scroller: document.querySelector("#scroller"),
   page: document.querySelector("#page"),
@@ -20,30 +23,34 @@ const nodes = {
   player: document.querySelector("#player"),
 };
 
-/* ---------- icons (16 pt grid, from the design system) ---------- */
+/* ---------- icons: line icons on a 24 grid, as the design system draws them ---------- */
 
 const IC = {
-  mic: '<rect x="5.5" y="1.5" width="5" height="8" rx="2.5" fill="currentColor"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
-  check: '<path d="m3.5 8.4 3 3 6-6.5" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
-  warn: '<path d="M8 1.8 15 14H1z" fill="currentColor"/><path d="M8 6v3.6M8 11.6v.2" stroke="var(--wb)" stroke-width="1.7" stroke-linecap="round"/>',
-  home: '<path d="M8 1.6 1.5 7.2V14.5h4.6v-4.3h3.8v4.3h4.6V7.2z" fill="currentColor"/>',
-  clock: '<circle cx="8" cy="8" r="6.3" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 4.3V8l2.6 1.7" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>',
-  book: '<path d="M2.5 2.5h4A1.5 1.5 0 0 1 8 4v10a1.5 1.5 0 0 0-1.5-1.5h-4zM13.5 2.5h-4A1.5 1.5 0 0 0 8 4v10a1.5 1.5 0 0 1 1.5-1.5h4z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/>',
-  kbd: '<rect x="1" y="3.5" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M4 6.6h1m2.5 0h1m2.5 0h1M5 9.6h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
-  note: '<path d="M3 1.8h6.5L13 5.3v8.9H3z" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linejoin="round"/><path d="M6 8.5v2.5M8 7v5.5M10 8.8v1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
-  search: '<circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.8" fill="none"/><path d="m10.4 10.4 3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
-  menu: '<path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
-  chart: '<path d="M2 14.2h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><rect x="3" y="8" width="2.4" height="5" rx="1" fill="currentColor"/><rect x="6.8" y="3.5" width="2.4" height="9.5" rx="1" fill="currentColor"/><rect x="10.6" y="6" width="2.4" height="7" rx="1" fill="currentColor"/>',
-  play: '<path d="M5 3.2v9.6L12.6 8z" fill="currentColor"/>',
-  pause: '<path d="M4.5 3h2.6v10H4.5zM8.9 3h2.6v10H8.9z" fill="currentColor"/>',
-  gear: '<circle cx="8" cy="8" r="2.4" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M8 1.2v2.3m0 9v2.3M1.2 8h2.3m9 0h2.3M3.2 3.2l1.6 1.6m6.4 6.4 1.6 1.6m0-9.6-1.6 1.6M4.8 11.2l-1.6 1.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
-  x: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
-  people: '<circle cx="5.5" cy="5" r="2.4" fill="currentColor"/><circle cx="11.2" cy="5.6" r="2" fill="currentColor" opacity=".7"/><path d="M1 13.8a4.5 4.5 0 0 1 9 0z" fill="currentColor"/><path d="M9.6 10a4 4 0 0 1 5.4 3.8h-4.2" fill="currentColor" opacity=".7"/>',
-  copy: '<rect x="5" y="5" width="9" height="9" rx="2" stroke="currentColor" stroke-width="1.5" fill="none"/><path d="M11 3V2.8A1.8 1.8 0 0 0 9.2 1H3.8A1.8 1.8 0 0 0 2 2.8v5.4A1.8 1.8 0 0 0 3.8 10H4" stroke="currentColor" stroke-width="1.5" fill="none"/>',
+  home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  chart: '<path d="M5 20V11M10 20V5M15 20v-7M20 20V8"/>',
+  book: '<path d="M3 5.5C5.5 4 8.5 4 12 6c3.5-2 6.5-2 9-.5V19c-2.5-1.5-5.5-1.5-9 .5-3.5-2-6.5-2-9-.5z"/><path d="M12 6v13.5"/>',
+  note: '<path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M10 13v3M12.5 11v7M15 13v3"/>',
+  people: '<circle cx="9" cy="8" r="3.2"/><path d="M3 19c.6-3.3 3-5 6-5s5.4 1.7 6 5"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14c2.3 0 3.7 1.4 4.2 4"/>',
+  kbd: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+  pause: '<path d="M7 4.5h3.2v15H7zM13.8 4.5H17v15h-3.2z" fill="currentColor" stroke="none"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+  more: '<circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/>',
+  side: '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="M9 4.5v15"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
+  back: '<path d="m15 6-6 6 6 6"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
 };
 
-function svg(name, style = "") {
-  return `<svg viewBox="0 0 16 16" aria-hidden="true"${style ? ` style="${style}"` : ""}>${IC[name] || ""}</svg>`;
+function svg(name, style = "", cls = "") {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${cls ? ` class="${cls}"` : ""}${style ? ` style="${style}"` : ""}>${IC[name] || ""}</svg>`;
 }
 
 /* ---------- platform ---------- */
@@ -62,7 +69,10 @@ root.dataset.skin = params.get("skin") === "gnome" || params.get("skin") === "ma
   ? params.get("skin")
   : nativeMac || looksMac ? "mac" : "gnome";
 if (nativeMac) root.dataset.shell = nativeShell ? "native" : "mac";
-if (params.has("vibrancy")) root.dataset.vibrancy = params.get("vibrancy") || "1";
+
+// Phone width: History shows the list alone, and a row opens its own page with Back.
+const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 639px)") : null;
+const narrow = () => Boolean(phone?.matches);
 
 const mac = () => root.dataset.skin === "mac";
 const where = () => (mac() ? "this Mac" : "this computer");
@@ -117,6 +127,10 @@ const S = {
   template: "general",
   writing: [],
   mtgShape: "",
+  reading: false, // at phone width: History shows the selected item's page instead of the list
+  arriving: "", // the page an item was opened from, on the way to History
+  backTo: "", // where Back goes from an item opened that way
+  toolsSig: "",
 };
 
 function go(page) {
@@ -131,11 +145,17 @@ function route() {
   const key = window.location.hash.slice(1);
   S.page = NAV.some((n) => n[0] === key) ? key : "home";
   S.editing = false;
+  // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
+  // window is narrow; Back returns to where it was opened.
+  S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
+  S.backTo = S.reading ? S.arriving : "";
+  S.arriving = "";
+  delete root.dataset.side;
   renderNav();
-  nodes.pageTitle.textContent = pageLabel(S.page);
-  document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)} · Talkies`;
+  document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)}, Talkies`;
   nodes.scroller.scrollTop = 0;
   mountPage();
+  renderHeader();
   load(S.page);
 }
 
@@ -186,7 +206,10 @@ async function load(page, { fresh = false } = {}) {
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
   }
-  if (S.page === page) updatePage();
+  if (S.page === page) {
+    updatePage();
+    renderHeader();
+  }
 }
 
 /* ---------- data ---------- */
@@ -236,6 +259,7 @@ async function loadStats() {
     S.stats = response.stats || {};
     S.count = Number(S.stats.count || 0);
     renderNav();
+    renderHeader();
   } catch {
     /* the health check reports the outage */
   }
@@ -245,6 +269,7 @@ async function loadSettings() {
   try {
     const response = await getJson("/api/settings");
     S.settings = response.settings || {};
+    applyBackground();
     renderNav();
     if (S.page === "dictionary" || S.page === "settings" || S.page === "home") updatePage();
   } catch {
@@ -349,24 +374,59 @@ async function loadNotes() {
 
 /* ---------- frame: sidebar, status, banner ---------- */
 
-function nativeSync() {
-  const handler = window.webkit?.messageHandlers?.talkies;
-  if (!nativeShell || !handler) return;
-  const counts = {};
-  if (S.count) counts.history = String(S.count);
-  if (S.settings?.replacements?.length) counts.dictionary = String(S.settings.replacements.length);
+/* The native shells (window.swift on the Mac, gnome_window.py on Linux) host these pages with
+   ?shell=native and draw the sidebar, the header and the gradient themselves. The page posts
+   them everything they show:
+     page, counts (formatted, "1,900"), status {state, title, detail}, title, subtitle,
+     back (a detail page: the shell shows Back, which calls goBack()),
+     tools (controls for the shell's toolbar, Mac only: GNOME keeps them in the page),
+     gradient ("rich" | "subtle" | "off");
+   and, on their own, {toast: {text, tone}} in place of the page's toast. */
+function nativeHandler() {
+  return nativeShell ? window.webkit?.messageHandlers?.talkies || null : null;
+}
+
+function nativePost(message) {
+  const handler = nativeHandler();
+  if (!handler) return false;
   try {
-    handler.postMessage({ page: S.page, counts, status: S.status || {} });
+    handler.postMessage(message);
+    return true;
   } catch {
-    /* the window is closing */
+    return false; // the window is closing
   }
 }
 
+function navCounts() {
+  const counts = {};
+  const byMode = S.stats?.by_mode || {};
+  if (S.count) counts.history = fmt(S.count);
+  if (S.settings?.replacements?.length) counts.dictionary = fmt(S.settings.replacements.length);
+  if (byMode.note) counts.notes = fmt(byMode.note);
+  if (byMode.meeting) counts.meetings = fmt(byMode.meeting);
+  return counts;
+}
+
+function nativeSync() {
+  nativePost({
+    page: S.page,
+    counts: navCounts(),
+    status: S.status || {},
+    title: headerTitle(),
+    subtitle: pageSubtitle(),
+    back: Boolean(reading()),
+    tools: (mac() && toolSpec()) || {},
+    gradient: gradient(),
+  });
+}
+
+function gradient() {
+  const value = S.settings?.background;
+  return ["rich", "subtle", "off"].includes(value) ? value : "rich";
+}
+
 function renderNav() {
-  const counts = {
-    history: S.count ? fmt(S.count) : "",
-    dictionary: S.settings?.replacements?.length ? fmt(S.settings.replacements.length) : "",
-  };
+  const counts = navCounts();
   nativeSync();
   nodes.nav.innerHTML = NAV.map(
     ([key, , icon]) =>
@@ -378,6 +438,177 @@ function renderNav() {
   ).join("");
 }
 
+/* The toolbar (the header bar on GNOME): title, subtitle and the page's own controls. In the
+   SwiftUI window these are native; the page describes them (toolSpec) and the window calls
+   talkiesTool() when one is used. */
+
+function reading() {
+  return S.page === "history" && narrow() && S.reading ? S.hist.items.find((item) => item.id === S.sel) : null;
+}
+
+function headerTitle() {
+  const item = reading();
+  return item ? appName(item) : pageLabel(S.page);
+}
+
+function pageSubtitle() {
+  const item = reading();
+  if (item) return whenLong(item.created_at);
+  if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  if (S.page === "history") return S.count ? `${fmt(S.count)} ${plural(S.count, "transcript")}` : "";
+  if (S.page === "insights") {
+    const data = S.insights.get(S.insightDays);
+    return data ? `${longDate(data.since)} to ${longDate(data.until)}` : "";
+  }
+  if (S.page === "dictionary") {
+    const n = S.settings?.replacements?.length || 0;
+    return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
+  }
+  if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";
+  if (S.page === "meetings") {
+    if (S.live?.active) return "Recording";
+    return S.meetings?.length ? `${fmt(S.meetings.length)} ${plural(S.meetings.length, "meeting")}` : "";
+  }
+  return "";
+}
+
+const HOME_RANGES = [[7, "Week"], [30, "Month"]];
+const INSIGHT_RANGES = [[7, "Week"], [30, "Month"], [0, "All time"]];
+
+function histFilters() {
+  const failed = S.stats?.by_status?.failed;
+  return [
+    ["all", "All"],
+    ["dictation", "Dictations"],
+    ["note", "Voice notes"],
+    ["meeting", "Meetings"],
+    ["failed", failed ? `Didn’t catch (${fmt(failed)})` : "Didn’t catch"],
+  ];
+}
+
+function toolSpec() {
+  if (reading()) return null;
+  if (S.page === "home") return { kind: "range", action: "home-range", options: HOME_RANGES, value: S.homeDays };
+  if (S.page === "insights") return { kind: "range", action: "insight-range", options: INSIGHT_RANGES, value: S.insightDays };
+  if (S.page === "history") {
+    return {
+      kind: "search",
+      action: "hist-query",
+      placeholder: "Search what you said",
+      value: S.hist.query,
+      filter: { action: "hist-filter", options: histFilters(), value: S.hist.filter },
+    };
+  }
+  if (S.page === "dictionary") return { kind: "search", action: "dict-query", placeholder: "Search dictionary", value: S.dictQuery };
+  return null;
+}
+
+function searchTool(spec) {
+  const input = `<span class="sr-only">Search</span><input type="search" data-input="${spec.action}" placeholder="${esc(spec.placeholder)}" autocomplete="off" spellcheck="false" value="${esc(spec.value)}">`;
+  return mac() ? `<label class="gcap srch">${svg("search")}${input}</label>` : `<label class="search">${svg("search")}${input}</label>`;
+}
+
+function filterTool(filter) {
+  const label = filter.options.find(([key]) => key === filter.value)?.[1] || filter.options[0][1];
+  const select = `<select data-input="${filter.action}" aria-label="Show">${filter.options
+    .map(([key, text]) => `<option value="${esc(key)}"${key === filter.value ? " selected" : ""}>${esc(text)}</option>`)
+    .join("")}</select>`;
+  return `<span class="${mac() ? "gcap" : "dd"}">${svg("filter")}<span>${esc(label)}</span>${svg("down", "", "chev")}${select}</span>`;
+}
+
+function rangeTool(spec) {
+  return seg(spec.action, spec.options, spec.value);
+}
+
+// The Mac toolbar's controls, when the page draws the toolbar (in a browser). The search field
+// is kept while its page is shown, so typing never loses focus.
+function renderTools() {
+  if (!mac() || nativeShell) return;
+  const spec = toolSpec();
+  const sig = JSON.stringify([S.page, spec?.kind, spec?.action, spec?.filter, spec?.kind === "range" ? spec.value : null]);
+  if (sig === S.toolsSig) return;
+  S.toolsSig = sig;
+  if (!spec) nodes.tools.innerHTML = "";
+  else if (spec.kind === "range") nodes.tools.innerHTML = rangeTool(spec);
+  else {
+    const field = nodes.tools.querySelector(`[data-input="${spec.action}"]`);
+    if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>`;
+    const slot = nodes.tools.querySelector('[data-region="filter"]');
+    if (slot) slot.innerHTML = spec.filter ? filterTool(spec.filter) : "";
+  }
+}
+
+function renderHeader() {
+  nodes.pageTitle.textContent = headerTitle();
+  nodes.pageSub.textContent = pageSubtitle();
+  nodes.pageSub.hidden = !nodes.pageSub.textContent;
+  const item = reading();
+  nodes.toolbarLeft.innerHTML = item
+    ? `<button type="button" class="icon-btn" data-action="reading-back" aria-label="Back" title="Back">${svg("back")}</button>`
+    : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`;
+  renderTools();
+  nativeSync();
+}
+
+// Called by the SwiftUI window when one of its toolbar controls is used.
+function talkiesTool(action, value) {
+  if (action === "hist-query") {
+    S.hist.query = String(value || "").trim();
+    searchHistory();
+  } else if (action === "dict-query") {
+    S.dictQuery = String(value || "");
+    updateDictionary();
+  } else if (action === "hist-filter") {
+    setHistFilter(String(value));
+  } else if (action === "home-range" || action === "insight-range") {
+    setRange(action, Number(value));
+  }
+}
+
+async function setRange(action, days) {
+  if (action === "home-range") {
+    S.homeDays = days;
+    renderHeader();
+    await load("home");
+  } else {
+    S.insightDays = days;
+    renderHeader();
+    updatePage();
+    await load("insights");
+  }
+}
+
+async function setHistFilter(filter) {
+  S.hist.filter = filter;
+  S.hist.loaded = false;
+  S.reading = false;
+  renderHeader();
+  updateHistory();
+  await loadHistory({ reset: true });
+  updateHistory();
+}
+
+/* The background (Settings, Window): the gradient, a quieter one, or a flat colour. */
+function applyBackground() {
+  root.dataset.grad = gradient();
+  nativeSync();
+}
+
+async function setBackground(select) {
+  const before = S.settings?.background || "rich";
+  if (S.settings) S.settings.background = select.value;
+  applyBackground();
+  try {
+    const response = await sendJson("/api/appearance", "POST", { background: select.value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    if (S.settings) S.settings.background = before;
+    select.value = before;
+    showToast(error.message, "error");
+  }
+  applyBackground();
+}
+
 function talkKey() {
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
   return describeBinding(binding);
@@ -387,7 +618,7 @@ function renderStatus() {
   const service = S.service || {};
   let state = "ready";
   let title = "Ready";
-  let detail = `Hold ${talkKey()} to talk`;
+  let detail = `Hold ${talkKey()} to dictate`;
   if (S.offline || service.ok === false) {
     state = "offline";
     title = "Not running";
@@ -401,13 +632,11 @@ function renderStatus() {
     state = "busy";
     title = "Transcribing";
     detail = service.model || "";
-  } else if (service.model) {
-    detail = `${detail} · ${service.model}`;
   }
   S.status = { state, title, detail };
   nativeSync();
   nodes.sideFoot.dataset.state = state;
-  nodes.sideFoot.innerHTML = `<span class="dot"></span><span><b>${esc(title)}</b>${esc(detail)}</span>`;
+  nodes.sideFoot.innerHTML = `<b><i></i>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
   renderBanner();
 }
 
@@ -420,10 +649,10 @@ function renderBanner() {
     tone = "error";
     html = `<span>Talkies isn’t responding. ${
       mac() ? "Open Talkies from Applications, or run" : "Run"
-    } <code>talkies restart</code>.</span><button type="button" class="btn sm pri" data-action="reconnect">Try Again</button>`;
+    } <code>talkies restart</code>.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
   } else if (missing.length) {
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
-    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn sm pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
   }
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;
@@ -440,40 +669,46 @@ const PERMISSION_LABELS = {
 
 function mountPage() {
   // Pages with inputs keep a fixed skeleton so typing never loses focus; the rest redraw whole.
+  const split = S.page === "history";
+  if (split) {
+    nodes.scroller.dataset.fill = "1";
+    nodes.page.dataset.layout = "split";
+  } else {
+    delete nodes.scroller.dataset.fill;
+    delete nodes.page.dataset.layout;
+  }
   if (S.page === "history") {
-    nodes.page.innerHTML = `
-      <div class="tb">
-        <label class="search">${svg("search")}<span class="sr-only">Search</span><input type="search" data-input="hist-query" placeholder="Search what you said" autocomplete="off" spellcheck="false" value="${esc(S.hist.query)}"></label>
-        <span class="acts" data-region="chips"></span>
-      </div>
-      <div class="hist2"><div data-region="list"></div><div data-region="detail"></div></div>`;
+    const lists = '<div class="list" data-region="list"></div><div class="reading" data-region="detail"></div>';
+    // GNOME keeps search and the filter in the page, above the list and the pane.
+    nodes.page.innerHTML = mac()
+      ? lists
+      : `<div class="tools-row">${searchTool(toolSpec())}<span data-region="filter"></span></div><div class="cols">${lists}</div>`;
   } else if (S.page === "dictionary") {
     nodes.page.innerHTML = `
-      <div class="pg-top"><div><div class="t1">Dictionary</div><div class="cap" data-region="dict-cap"></div></div></div>
-      <form class="form" data-form="dict">
-        <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="optional: cube control" autocomplete="off" spellcheck="false"></label>
+      ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
+      <div class="sh"><h2>Add a word</h2></div>
+      <form class="grp addform" data-form="dict">
+        <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="cube control (optional)" autocomplete="off" spellcheck="false"></label>
         <label>Write<input class="field" name="replacement" maxlength="200" required placeholder="kubectl" autocomplete="off" spellcheck="false"></label>
-        <button type="submit" class="btn pri" style="height:36px">Add Word</button>
+        <button type="submit" class="btn pri">Add word</button>
       </form>
       <p class="form-state" data-region="dict-state" role="status"></p>
-      <div class="tb"><label class="search">${svg("search")}<span class="sr-only">Search</span><input type="search" data-input="dict-query" placeholder="Search dictionary" autocomplete="off" spellcheck="false" value="${esc(S.dictQuery)}"></label></div>
-      <div data-region="dict" style="margin-top:10px"></div>
-      <p class="foot">${
-        mac()
-          ? "Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over. "
-          : ""
-      }Fixing a transcript in History teaches you which words to add here.</p>
-      <div class="grp-l">Snippets</div>
-      <p class="cap">Say a phrase, and Talkies writes your saved text in its place: a link, an address, a sign-off.</p>
-      <form class="form snip" data-form="snip">
+      <div class="sh"><h2>Your words</h2><span class="aside" data-region="dict-cap"></span></div>
+      <div data-region="dict"></div>
+      <p class="note">Talkies spells these your way. Fixing a transcript in History suggests words to add here.${
+        mac() ? " Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over." : ""
+      }</p>
+      <div class="sh"><h2>Snippets</h2></div>
+      <form class="grp addform" data-form="snip">
         <label>When you say<input class="field" name="trigger" maxlength="60" required placeholder="my calendar link" autocomplete="off" spellcheck="false"></label>
         <label>Write<textarea class="field" name="expansion" maxlength="4000" required rows="1" placeholder="https://cal.com/you" spellcheck="false"></textarea></label>
-        <button type="submit" class="btn pri" style="height:36px">Add Snippet</button>
+        <button type="submit" class="btn pri">Add snippet</button>
       </form>
       <p class="form-state" data-region="snip-state" role="status"></p>
-      <div data-region="snips"></div>`;
+      <div data-region="snips"></div>
+      <p class="note">Say a phrase, and Talkies writes your saved text in its place: a link, an address, a sign-off. In dictations and notes, not meetings.</p>`;
   } else if (S.page === "shortcuts") {
-    nodes.page.innerHTML = `<div data-region="keys"></div><div data-region="talk-key"></div>`;
+    nodes.page.innerHTML = `<div class="form"><div data-region="keys"></div><div data-region="talk-key"></div></div>`;
   } else if (S.page === "meetings") {
     mountMeetings();
     return;
@@ -506,50 +741,96 @@ function region(name) {
 
 function homePage() {
   const data = S.insights.get(S.homeDays);
-  if (!data) return `<div class="empty">Loading…</div>`;
+  if (!data) return `<p class="empty">Loading…</p>`;
   if (!data.first_day) return firstRunPage();
+  const week = S.homeDays === 7;
   const words = data.words;
-  const wpm = data.wpm;
-  // Only gains are called out: a slower week is not a loss to be reported (calm technology).
-  const delta = wpm && data.previous_wpm ? wpm - data.previous_wpm : 0;
-  const daily = data.daily.slice(-14);
-  const range = S.homeDays === 7 ? "Last 7 days" : "Last 30 days";
-  const today = new Date();
+  const daily = data.daily;
+  const shown = week ? daily.slice(-14) : daily.slice(-30);
+  const lead = week
+    ? compareLead(words, sum(daily.slice(-14, -7).map((d) => d.words)), data.first_day)
+    : `${fmt(data.dictations)} ${plural(data.dictations, "dictation")} since ${longDate(data.since)}.`;
+  const legend = week
+    ? `<span class="legend"><span><i style="background:var(--barThen)"></i>Last week</span><span><i style="background:var(--barNow)"></i>This week</span></span>`
+    : "";
   return `
-    <div class="pg-top">
-      <div><div class="cap">${esc(today.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" }))} · ${range.toLowerCase()}</div>
-      <div class="t1">${fmt(words)} ${plural(words, "word")}, ${fmtMin(data.saved_minutes)} saved</div></div>
-      ${seg("home-range", [[7, "Week"], [30, "Month"]], S.homeDays)}
-    </div>
-    <div class="kpis">
-      ${kpi(wpm ? `${wpm} wpm` : "–", "Speaking pace", delta > 0 ? `+${delta}` : "")}
-      ${kpi(wpm ? `${(wpm / TYPING_WPM).toFixed(1)}×` : "–", "Faster than typing")}
-      ${kpi(fmt(data.dictations), plural(data.dictations, "Dictation"))}
-      ${kpi(fmt(S.settings?.replacements?.length || 0), "Dictionary words")}
-    </div>
-    <div class="panel"><h2>Words per day <span class="cap">Last 14 days · this week solid</span></h2>
-      ${vbars(daily.map((d) => d.words), (i) => shortDay(daily[i].date), 7, 13)}</div>
-    <div class="two">
-      ${setupPanel()}
-      <div class="panel"><h2>Recent <button type="button" class="link" data-page-link="history">All history ›</button></h2>
-        ${
-          S.recent.length
-            ? `<div class="rows">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`
-            : '<div class="empty">Nothing yet.</div>'
-        }</div>
-    </div>`;
+    <div class="head"><div><h2 class="big">${fmt(words)} ${plural(words, "word")} ${week ? "this week" : "this month"}</h2>
+      <p class="lead">${esc(lead)}</p></div>${mac() ? "" : rangeTool(toolSpec())}</div>
+    <div class="sh"><h2>Words per day</h2>${legend}</div>
+    ${chart(shown, week ? 7 : 0)}
+    <div class="sh"><h2>Recent</h2><button type="button" class="link" data-page-link="history">Show all</button></div>
+    ${
+      S.recent.length
+        ? `<div class="grp">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`
+        : '<div class="grp"><p class="empty">Nothing yet.</p></div>'
+    }
+    ${setupPanel()}`;
+}
+
+// The sentence under the weekly total: the comparison that explains it. Only gains are called
+// out; a quieter week is stated, not scored.
+function compareLead(now, before, firstDay) {
+  const started = parseDay(firstDay);
+  if (Date.now() - started.getTime() < 7 * 86400000) return "Your first week with Talkies.";
+  if (!before) return "Nothing the week before.";
+  const last = `last week’s ${fmt(before)} ${plural(before, "word")}`;
+  const ratio = now / before;
+  const spelled = ["", "", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  if (ratio >= 2.5) {
+    const n = Math.round(ratio);
+    return `About ${spelled[n] || fmt(n)} times ${last}.`;
+  }
+  if (ratio >= 2.05) return `More than twice ${last}.`;
+  if (ratio >= 1.95) return `Twice ${last}.`;
+  if (ratio >= 1.75) return `Nearly twice ${last}.`;
+  if (ratio >= 1.1) return `${Math.round((ratio - 1) * 100)}% more than ${last}.`;
+  if (ratio > 0.9) return `About the same as ${last}.`;
+  return `Last week, ${fmt(before)} ${plural(before, "word")}.`;
+}
+
+function sum(values) {
+  return values.reduce((a, b) => a + b, 0);
+}
+
+// Words per day as bars: the week before in grey, this week in aqua; the peak is labelled, and
+// every day's value is in the chart's label for screen readers, zeros included.
+function chart(days, firstCurrent) {
+  const values = days.map((d) => d.words);
+  const top = Math.max(0, ...values);
+  const peak = top ? values.indexOf(top) : -1;
+  const month = days.length > 14;
+  const label = `Words per day: ${days
+    .map((d, i) => `${parseDay(d.date).toLocaleDateString(undefined, { day: "numeric", month: "long" })}: ${fmt(values[i])}`)
+    .join(", ")}`;
+  const bars = values
+    .map(
+      (v, i) =>
+        `<i class="${i >= firstCurrent ? "wk" : ""}${i === peak ? " top" : ""}" data-v="${fmt(v)}" style="height:${
+          v ? Math.max(2, (v / top) * 100) : 0
+        }%" title="${fmt(v)} ${plural(v, "word")}"></i>`,
+    )
+    .join("");
+  const labels = days
+    .map((d) => {
+      const date = parseDay(d.date);
+      if (!month) return `<span>${esc(shortDay(d.date))}<b>${date.getDate()}</b></span>`;
+      return `<span>${date.getDay() === 1 ? `${esc(shortDay(d.date))}<b>${date.getDate()}</b>` : "&nbsp;<b>&nbsp;</b>"}</span>`;
+    })
+    .join("");
+  return `<div class="grp chart${month ? " month" : ""}" style="--n:${days.length}" role="img" aria-label="${esc(label)}"><div class="bars" aria-hidden="true">${bars}</div><div class="days" aria-hidden="true">${labels}</div></div>`;
 }
 
 function firstRunPage() {
   const live = S.service?.state === "recording";
   const key = talkKey();
   return `
-    <div class="t1">Welcome to Talkies</div>
-    <div class="cap">Speech becomes text on ${where()}. No account, no uploads.</div>
-    <div class="panel try" style="margin-top:18px">
+    <h2 class="big">Welcome to Talkies</h2>
+    <p class="lead">Speech becomes text on ${where()}. No account, and nothing is uploaded.</p>
+    <div class="sh"><h2>Try it</h2></div>
+    <div class="grp try">
       <span class="keycap${live ? " lit" : ""}">${esc(key)}</span>
-      <b>${live ? "Listening… let go to paste" : `Hold ${esc(key)}, say something, then let go`}</b>
-      <p>Click into any text field first. What you say is pasted at the cursor, and every dictation shows up here with your stats.</p>
+      <b>${live ? "Listening. Let go to paste." : `Hold ${esc(key)}, say something, then let go`}</b>
+      <p>Click into any text field first. What you say is pasted at the cursor, and every dictation shows up here.</p>
     </div>
     ${setupPanel()}`;
 }
@@ -566,26 +847,24 @@ function setupPanel() {
   steps.push(["Add a word Talkies gets wrong", Boolean(S.settings?.replacements?.length), "dictionary"]);
   const done = steps.filter((step) => step[1]).length;
   if (done === steps.length) return "";
-  return `<div class="panel todo"><h2>Finish setting up <span class="cap">${done} of ${steps.length}</span></h2>
-    <div class="prog"><i style="width:${(done / steps.length) * 100}%"></i></div>
-    <div class="rows">${steps
+  return `<div class="sh"><h2>Finish setting up</h2><span class="aside">${done} of ${steps.length} done</span></div>
+    <div class="grp todo">${steps
       .map(
         ([text, ok, page]) =>
-          `<div class="r"><span class="tick${ok ? " done" : ""}">${ok ? svg("check") : ""}</span><span class="tx">${esc(text)}</span>${
-            !ok && page ? `<button type="button" class="link" data-page-link="${page}">Do it ›</button>` : ""
+          `<div class="row"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span>${esc(text)}</span>${
+            !ok && page ? `<button type="button" class="link" data-page-link="${page}">${page === "settings" ? "Open Settings" : page === "shortcuts" ? "Choose" : "Add one"}</button>` : "<span></span>"
           }</div>`,
       )
-      .join("")}</div></div>`;
+      .join("")}</div>`;
 }
 
 /* Insights: for the curious */
 
 function insightsPage() {
   const data = S.insights.get(S.insightDays);
-  if (!data) return `<div class="empty">Loading…</div>`;
+  if (!data) return `<p class="empty">Loading…</p>`;
   const title =
     S.insightDays === 7 ? "this week" : S.insightDays === 30 ? "this month" : "since you started";
-  const span = `${longDate(data.since)} – ${longDate(data.until)}`;
   const daily = data.daily;
   const pace = data.weekly.map((w) => w.wpm).filter((v) => v);
   const fixes = data.weekly.map((w) => w.fixed_pct).filter((v) => v !== null && v !== undefined);
@@ -593,115 +872,114 @@ function insightsPage() {
   const maxApp = Math.max(1, ...apps.map((a) => a.words));
   const maxHour = Math.max(1, ...data.hours.flat());
   const lastFix = fixes.length ? fixes[fixes.length - 1] : null;
+  const typing = data.typing_wpm || TYPING_WPM;
+  const lead = data.wpm
+    ? `Speaking at ${data.wpm} wpm saved about ${fmtMin(data.saved_minutes)} over typing at ${typing} wpm.`
+    : `Time saved shows here once you’ve dictated, against typing at ${typing} wpm.`;
+  const streak = data.streak;
+  const numbers = [
+    [plural(data.dictations, "Dictation"), fmt(data.dictations), ""],
+    ["Average pace", data.wpm ? `${data.wpm} wpm` : "–", data.previous_wpm && data.wpm > data.previous_wpm ? `Up from ${data.previous_wpm} wpm` : ""],
+    ["Time saved", fmtMin(data.saved_minutes), `Against typing at ${typing} wpm`],
+    streak ? ["Day streak", `${streak.current} ${plural(streak.current, "day")}`, streak.longest > streak.current ? `Your best is ${streak.longest}` : ""] : null,
+    ["Dictations you fixed", lastFix === null ? "–" : fmtPct(lastFix), fixes.length > 1 ? `Was ${fmtPct(fixes[0])}` : ""],
+  ].filter(Boolean);
   return `
-    <div class="pg-top">
-      <div><div class="cap">${esc(span)}</div><div class="t1">${fmt(data.words)} ${plural(data.words, "word")} ${title}</div></div>
-      ${seg("insight-range", [[7, "Week"], [30, "Month"], [0, "All time"]], S.insightDays)}
-    </div>
-    <div class="kpis">
-      ${kpi(fmtMin(data.saved_minutes), "Time saved")}
-      ${kpi(data.wpm ? `${data.wpm} wpm` : "–", "Average pace")}
-      ${kpi(fmt(data.dictations), plural(data.dictations, "Dictation"))}
-      ${streakKpi(data.streak)}
-      ${kpi(lastFix === null ? "–" : `${fmtPct(lastFix)}`, "Dictations you fixed", fixes.length > 1 ? `was ${fmtPct(fixes[0])}` : "")}
-    </div>
-    <div class="panel"><h2>Words per day <span class="cap">Last 30 days</span></h2>
-      ${vbars(daily.map((d) => d.words), (i) => (parseDay(daily[i].date).getDay() === 1 ? dayMonth(daily[i].date) : ""), 0, daily.length - 1)}</div>
+    <div class="head"><div><h2 class="big">${fmt(data.words)} ${plural(data.words, "word")} ${title}</h2>
+      <p class="lead">${esc(lead)}</p></div>${mac() ? "" : rangeTool(toolSpec())}</div>
+    <div class="sh"><h2>Words per day</h2><span class="aside">Last 30 days</span></div>
+    ${chart(daily, 0)}
     <div class="two">
-      <div class="panel"><h2>Speaking pace <span class="cap">${pace.length} ${plural(pace.length, "week")}</span></h2>
-        ${pace.length > 1 ? spark(pace, `${pace[0]} wpm`, `${pace[pace.length - 1]} wpm`) : '<div class="empty">Shows up after two weeks of dictation.</div>'}</div>
-      <div class="panel"><h2>Fixes needed <span class="cap">share of dictations you edited</span></h2>
-        ${fixes.length > 1 ? spark(fixes, `${fmtPct(fixes[0])} then`, `${fmtPct(fixes[fixes.length - 1])} now`) : '<div class="empty">Shows up after two weeks of dictation.</div>'}</div>
+      <div><div class="sh"><h2>Speaking pace</h2><span class="aside">${pace.length} ${plural(pace.length, "week")}</span></div><div class="grp pad">
+        ${pace.length > 1 ? spark(pace, `${pace[0]} wpm`, `${pace[pace.length - 1]} wpm`) : '<p class="dim">Shows up after two weeks of dictation.</p>'}</div></div>
+      <div><div class="sh"><h2>Fixes needed</h2><span class="aside">Dictations you edited</span></div><div class="grp pad">
+        ${fixes.length > 1 ? spark(fixes, `${fmtPct(fixes[0])} then`, `${fmtPct(fixes[fixes.length - 1])} now`) : '<p class="dim">Shows up after two weeks of dictation.</p>'}</div></div>
     </div>
     <div class="two">
-      <div class="panel hrows"><h2>Where you dictate</h2>
+      <div><div class="sh"><h2>Where you dictate</h2></div><div class="grp pad hrows">
         ${
           apps.length
             ? apps
                 .map(
                   (a) =>
-                    `<div class="r"><span title="${esc(a.name)}">${esc(a.name)}</span><span><span class="bar" style="display:block;width:${(a.words / maxApp) * 100}%"></span></span><span class="v">${fmt(a.words)}</span></div>`,
+                    `<div class="r"><span title="${esc(a.name)}">${esc(a.name)}</span><span><span class="bar" style="width:${(a.words / maxApp) * 100}%"></span></span><span class="v">${fmt(a.words)}</span></div>`,
                 )
                 .join("")
-            : '<div class="empty">No dictations in this range.</div>'
-        }</div>
-      <div class="panel"><h2>When you talk <span class="cap">2-hour blocks</span></h2>
+            : '<p class="dim">No dictations in this range.</p>'
+        }</div></div>
+      <div><div class="sh"><h2>When you talk</h2><span class="aside">Two-hour blocks</span></div><div class="grp pad">
         <div class="hgrid">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
           .map(
             (day, di) =>
               `<span>${day}</span>${data.hours[di]
                 .map((v, hi) => {
                   const pct = v ? Math.round((v / maxHour) * 86) + 10 : 4;
-                  return `<i title="${day} ${hi * 2}:00–${hi * 2 + 2}:00 · ${fmt(v)} ${plural(v, "word")}" style="background:color-mix(in srgb,var(--wa) ${pct}%,var(--wc))"></i>`;
+                  return `<i title="${day} ${hi * 2}:00 to ${hi * 2 + 2}:00: ${fmt(v)} ${plural(v, "word")}" style="background:color-mix(in srgb,var(--barNow) ${pct}%,var(--grp))"></i>`;
                 })
                 .join("")}`,
           )
-          .join("")}<span></span>${Array.from({ length: 12 }, (_, i) => `<span>${i % 2 ? "" : i * 2}</span>`).join("")}</div></div>
+          .join("")}<span></span>${Array.from({ length: 12 }, (_, i) => `<span>${i % 2 ? "" : i * 2}</span>`).join("")}</div></div></div>
     </div>
-    <p class="foot">Calculated on ${where()} from your history. Time saved compares speaking with typing at ${data.typing_wpm || TYPING_WPM} wpm.</p>`;
+    <div class="sh"><h2>In numbers</h2></div>
+    <div class="grp">${numbers
+      .map(([label, value, detail]) => `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><span class="v">${esc(value)}</span></div>`)
+      .join("")}</div>
+    <p class="note">Calculated on ${where()} from your history.</p>`;
 }
 
 /* History: fix and reuse */
 
 function updateHistory() {
-  const chips = region("chips");
   const list = region("list");
   const detail = region("detail");
-  if (!chips) return;
-  const byStatus = S.stats?.by_status || {};
-  chips.innerHTML = [
-    ["all", "All"],
-    ["dictation", "Dictations"],
-    ["note", "Voice notes"],
-    ["meeting", "Meetings"],
-    ["failed", "Didn’t catch", byStatus.failed],
-  ]
-    .map(
-      ([key, label, n]) =>
-        `<button type="button" class="chip" data-action="hist-filter" data-filter="${key}" aria-pressed="${S.hist.filter === key}">${label}${
-          n ? ` <span class="n">${n}</span>` : ""
-        }</button>`,
-    )
-    .join("");
+  if (!list) return;
+  const filterSlot = region("filter");
+  if (filterSlot) filterSlot.innerHTML = filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: S.hist.filter });
+  renderTools();
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  const page = narrow() && S.reading && item;
+  list.hidden = Boolean(page);
+  detail.hidden = narrow() && !page;
   if (!S.hist.loaded) {
-    list.innerHTML = '<div class="empty">Loading…</div>';
+    list.innerHTML = '<p class="empty">Loading…</p>';
     detail.innerHTML = "";
     return;
   }
   if (S.hist.error) {
-    list.innerHTML = `<div class="empty">Couldn’t load history: ${esc(S.hist.error)}</div>`;
+    list.innerHTML = `<p class="empty">Couldn’t load history: ${esc(S.hist.error)}</p>`;
     detail.innerHTML = "";
     return;
   }
   if (!S.hist.items.length) {
-    list.innerHTML = `<div class="empty" style="margin-top:16px">${
+    list.innerHTML = `<p class="lead">${
       S.hist.query || S.hist.filter !== "all"
         ? "Nothing matches."
         : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
-    }</div>`;
+    }</p>`;
     detail.innerHTML = "";
     return;
   }
   const groups = [];
-  for (const item of S.hist.items) {
-    const label = dayLabel(item.created_at);
+  for (const entry of S.hist.items) {
+    const label = dayLabel(entry.created_at);
     if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
-    groups[groups.length - 1][1].push(item);
+    groups[groups.length - 1][1].push(entry);
   }
   list.innerHTML =
     groups
       .map(
         ([label, items]) =>
-          `<div class="grp-l">${esc(label)}</div><div class="rows" role="listbox" aria-label="${esc(label)}">${items
-            .map((item) => histRow(item, { selectable: true }))
+          `<div class="day">${esc(label)}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
+            .map((entry) => histRow(entry, { selectable: true }))
             .join("")}</div>`,
       )
       .join("") +
-    (S.hist.hasMore
-      ? '<div class="rows" style="margin-top:12px"><button type="button" class="r more-row" data-action="hist-more">Show older</button></div>'
-      : "");
-  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
+  const shownId = detail.dataset.shown;
   detail.innerHTML = item ? detailCard(item) : "";
+  // The pane fades in when it shows another item, not on every redraw of the same one.
+  if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
+  detail.dataset.shown = String(item?.id ?? "");
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item) loadPeaks(item);
 }
@@ -709,33 +987,32 @@ function updateHistory() {
 function histRow(item, { selectable = false, link = false } = {}) {
   const failed = item.status === "failed";
   const text = failed ? "Didn’t catch that" : compact(item.text) || "No speech";
-  const app = appName(item);
-  const bits = [timeLabel(item.created_at), app];
-  if (!selectable && dayLabel(item.created_at) !== "Today") bits.unshift(dayLabel(item.created_at));
-  bits.push(failed ? "audio kept" : `${fmt(item.words)} ${plural(item.words, "word")}`);
-  if (item.status === "cancelled") bits.push("cancelled");
+  // A word the dictionary corrected is underlined here as in the pane.
+  const diff = !failed && item.raw_text && !item.metadata?.source ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
+  const html = diff && diff.pairs.length ? diff.html : esc(text);
+  const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}`;
+  const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
-  return `<button type="button" class="r${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${tile(item)}<span class="tx"><q>${esc(text)}</q><small>${esc(bits.join(" · "))}</small></span></button>`;
+  return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
 }
 
 function detailCard(item) {
   const failed = item.status === "failed";
-  const head = `<div class="cap">${esc(dayLabel(item.created_at))} ${esc(timeLabel(item.created_at))} · ${esc(appName(item))}${
-    item.status === "cancelled" ? " · cancelled" : ""
-  }</div>`;
+  const head = `<div class="dh"><b>${esc(appName(item))}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+  const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
     return `<div class="det">${head}
-      <textarea data-input="draft" aria-label="Transcript text">${esc(item.text)}</textarea>
-      <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="cap">${mac() ? "⌘↩ to save, esc to cancel" : "Ctrl+Enter to save, Esc to cancel"}</span></div></div>`;
+      <textarea class="field" data-input="draft" aria-label="Transcript text">${esc(item.text)}</textarea>
+      <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div></div>`;
   }
   if (failed) {
     return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
-      <p class="cap">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
-      ${player(item)}
-      <div class="acts">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe Again"}</button>` : ""}${statusButton(item)}</div></div>`;
+      <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
+      ${discarded}${player(item)}
+      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div></div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   const diff = item.raw_text && !item.metadata?.source ? wordDiff(item.raw_text, item.text) : null;
@@ -743,31 +1020,38 @@ function detailCard(item) {
   let note = "";
   if (diff && diff.pairs.length) {
     const [wrote, heard] = diff.pairs[0];
-    const more = diff.pairs.length > 1 ? ` and ${diff.pairs.length - 1} more` : "";
-    note = `<div class="fixnote">${item.edited ? "You changed" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</div>`;
+    const more = diff.pairs.length > 1 ? `, and ${diff.pairs.length - 1} more` : "";
+    note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
   }
   const seconds = item.duration_seconds;
   const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   const summary = long && item.metadata?.summary
-    ? `<div class="summary"><div class="grp-l">Notes<span class="cap"> · ${esc(item.metadata.summary_model || "written up")}</span></div>${markdown(item.metadata.summary)}</div>`
+    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}.</p>`
     : "";
   if (item.mode === "command" && item.metadata?.instruction) {
-    note = `<div class="fixnote">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}; ${esc(item.metadata.model || "the local model")} wrote this.</div>`;
+    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.</p>`;
   }
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
   const text = segments.length
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices)}</div>`
-    : `<div class="txt">${body || '<span class="cap">No speech</span>'}</div>`;
+    : `<div class="txt">${body || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
-  return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}${text}${note}${learnedCard(item)}
-    ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
+  const menu = [
+    item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
+    item.status === "cancelled"
+      ? '<button type="button" role="menuitem" data-action="restore">Restore</button>'
+      : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
+  ].join("");
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
+    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
-    ${player(item)}${compareCard(item)}
-    <div class="meta"><span><b>${fmt(item.words)}</b>${plural(item.words, "Word")}</span><span><b>${pace && pace < 400 ? `${pace} wpm` : "–"}</b>Pace</span><span><b>${seconds ? fmtDur(seconds) : "–"}</b>Length</span><span><b title="${esc(model)}">${esc(model)}</b>Model</span></div>
-    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a Word</button>${item.audio_path ? '<button type="button" class="btn" data-action="compare-open">Compare Models</button>' : ""}${statusButton(item)}</div></div>`;
+    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
+    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
+      <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
 }
 
 /* Run the recording through another installed model, beside what was written */
@@ -776,25 +1060,25 @@ function compareCard(item) {
   if (!c || c.id !== item.id) return "";
   const current = item.metadata?.model || S.models?.current || "";
   const options = (S.models?.installed || []).filter((m) => m !== current && m !== S.models?.current);
-  if (!S.models) return `<div class="learn"><div class="cap">Finding your models…</div></div>`;
+  if (!S.models) return `<div class="side-note"><p class="note">Finding your models…</p></div>`;
   if (!options.length) {
-    return `<div class="learn"><div class="cap">No other speech model is installed. Add one with <code>talkies download-model small.en</code>.</div><button type="button" class="btn sm" data-action="compare-close">Close</button></div>`;
+    return `<div class="side-note"><p class="note">No other speech model is installed. Add one with <code>talkies download-model small.en</code>.</p><button type="button" class="btn" data-action="compare-close">Close</button></div>`;
   }
   const select = `<select class="field sel" data-input="compare-model" aria-label="Model to compare with">${options
     .map((m) => `<option value="${esc(m)}"${m === c.model ? " selected" : ""}>${esc(m)}</option>`)
     .join("")}</select>`;
   let result = "";
-  if (c.error) result = `<div class="cap">${esc(c.error)}</div>`;
+  if (c.error) result = `<p class="note">${esc(c.error)}</p>`;
   else if (c.text !== undefined && c.text !== null) {
     // Words only added or only left out count too: "Do not approve" against "Approve".
     const diff = c.text ? wordDiff(item.text || "", c.text, { removed: true }) : null;
     const same = diff && !diff.changed;
-    result = `<div class="cap">${esc(c.model)} · ${c.seconds.toFixed(1)} s${c.loaded ? " (with loading)" : ""}${same ? " · the same words" : ""}</div>
-      <div class="txt">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="cap">No speech</span>'}</div>
-      ${c.text && !same ? '<button type="button" class="btn sm pri" data-action="compare-use">Use This Version</button>' : ""}`;
+    result = `<p class="note">${esc(c.model)} took ${c.seconds.toFixed(1)} s${c.loaded ? ", with loading" : ""}${same ? ", and heard the same words" : ""}.</p>
+      <div class="txt" style="margin:0">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="dim">No speech</span>'}</div>
+      ${c.text && !same ? '<button type="button" class="btn pri" data-action="compare-use">Use this version</button>' : ""}`;
   }
-  return `<div class="learn"><div class="cap">Transcribe this recording with another model, to compare. Nothing changes unless you choose it.</div>
-    <div class="writeup">${select}<button type="button" class="btn sm pri" data-action="compare-run"${c.busy ? " disabled" : ""}>${c.busy ? "Transcribing…" : "Transcribe"}</button><button type="button" class="btn sm" data-action="compare-close">Close</button></div>${result}</div>`;
+  return `<div class="side-note"><p class="note">Transcribe this recording with another model, to compare. Nothing changes unless you choose it.</p>
+    <div class="acts">${select}<button type="button" class="btn pri" data-action="compare-run"${c.busy ? " disabled" : ""}>${c.busy ? "Transcribing…" : "Transcribe"}</button><button type="button" class="btn" data-action="compare-close">Close</button></div>${result}</div>`;
 }
 
 async function runCompare(item) {
@@ -818,10 +1102,10 @@ function learnedCard(item) {
       const what = p.heard === p.written
         ? `Always spell it <b>${esc(p.written)}</b>`
         : `When it hears “${esc(p.heard)}”, write <b>${esc(p.written)}</b>`;
-      return `<div class="learn-row"><span>${what}</span><button type="button" class="btn sm pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
+      return `<div class="learn-row"><span>${what}</span><button type="button" class="btn pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
     })
     .join("");
-  return `<div class="learn"><div class="cap">Add to your dictionary, so it’s right next time?</div>${rows}<button type="button" class="btn sm" data-action="learn-dismiss">Not now</button></div>`;
+  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>`;
 }
 
 function statusButton(item) {
@@ -834,10 +1118,11 @@ function player(item) {
   if (!item.audio_path) return "";
   const peaks = S.peaks.get(item.id);
   const bars = (peaks || Array.from({ length: 56 }, () => 0.18))
-    .map((v) => `<i style="height:${Math.max(6, Math.round(v * 100))}%"></i>`)
+    .map((v) => `<i style="height:${Math.max(8, Math.round(v * 100))}%"></i>`)
     .join("");
   const playing = S.playing === item.id;
-  return `<div class="wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span data-time>${item.duration_seconds ? fmtDur(item.duration_seconds) : ""}</span></div>`;
+  const length = item.duration_seconds ? fmtDur(item.duration_seconds) : "";
+  return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
 }
 
 /* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
@@ -850,15 +1135,15 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
   const local = S.notesModel && !live
-    ? `<button type="button" class="btn sm pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(`${S.notesModel.model} via ${S.notesModel.server}`)}">${writing ? "Writing up…" : mac() ? "This Mac" : "This Computer"}</button>`
+    ? `<button type="button" class="btn pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(`${S.notesModel.model} via ${S.notesModel.server}`)}">${writing ? "Writing up…" : mac() ? "This Mac" : "This computer"}</button>`
     : "";
   const handoff = privateOnly ? "" : [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
-    .map(([key, label]) => `<button type="button" class="btn sm" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
+    .map(([key, label]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
     .join("");
   const hint = S.notesModel || privateOnly
     ? ""
-    : live ? "" : `<p class="cap" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
-  return `<div class="writeup"><span class="cap">Write up</span>${select}<span class="cap">notes with</span>${local}${handoff}</div>${hint}`;
+    : live ? "" : `<p class="note" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
+  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes with</span>${local}${handoff}</div>${hint}`;
 }
 
 /* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first. */
@@ -926,25 +1211,28 @@ async function writeUp(target) {
 /* Voice notes */
 
 function notesPage() {
-  if (!S.notes) return '<div class="empty">Loading…</div>';
+  if (!S.notes) return '<p class="empty">Loading…</p>';
   const folder = S.notes.find((n) => n.note_path)?.note_path?.replace(/\/[^/]+$/, "");
   const how = mac()
     ? "Record one from the Talkies menu bar."
     : "Run <code>talkies note</code> to start one, and again to save it.";
-  return `<div class="pg-top"><div><div class="t1">Voice notes</div><div class="cap">${
-    folder ? `Saved as Markdown in ${esc(tidyPath(folder))}. ` : ""
-  }${how}</div></div></div>
-    ${
-      S.notes.length
-        ? `<div class="rows" style="margin-top:16px">${S.notes
-            .map((item) => {
-              const text = compact(item.text);
-              const title = text.split(/(?<=[.!?])\s/)[0].split(/\s+/).slice(0, 8).join(" ");
-              return `<button type="button" class="r" data-action="open-item" data-id="${item.id}">${tile(item)}<span class="tx"><b>${esc(title || "Untitled note")}</b><q style="font-size:15px">${esc(text)}</q><small>${esc(dayLabel(item.created_at))}, ${esc(timeLabel(item.created_at))} · ${item.duration_seconds ? fmtDur(item.duration_seconds) : "–"} · ${fmt(item.words)} ${plural(item.words, "word")}</small></span></button>`;
-            })
-            .join("")}</div>`
-        : '<div class="empty" style="margin-top:16px">No voice notes yet.</div>'
-    }`;
+  const foot = `<p class="note">${folder ? `Saved as Markdown in ${esc(tidyPath(folder))}. ` : ""}${how}</p>`;
+  if (!S.notes.length) return `<p class="lead">No voice notes yet.</p>${foot}`;
+  return `${dayGroups(S.notes, (item) => {
+    const length = item.duration_seconds ? fmtSeconds(item.duration_seconds) : "";
+    return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(`${fmt(item.words)} ${plural(item.words, "word")}${length ? `, ${length}` : ""}`)}</span></span><span class="tm">${esc(timeLabel(item.created_at))}</span></button>`;
+  })}${foot}`;
+}
+
+// Items under a header per day, each day its own group, as in History.
+function dayGroups(items, row) {
+  const groups = [];
+  for (const item of items) {
+    const label = dayLabel(item.created_at);
+    if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
+    groups[groups.length - 1][1].push(item);
+  }
+  return groups.map(([label, list]) => `<div class="day">${esc(label)}</div><div class="grp">${list.map(row).join("")}</div>`).join("");
 }
 
 /* Meetings: the live transcript, the user's notes, and Ask Claude/ChatGPT */
@@ -977,7 +1265,7 @@ function meetingShape() {
 }
 
 function privateSwitch(on, id) {
-  return `<button type="button" class="chip priv" data-action="private" data-on="${on ? "1" : ""}"${id != null ? ` data-id="${id}"` : ""} aria-pressed="${on}" title="Private meetings are never handed to Claude, ChatGPT or other assistants">${on ? "Private" : "Make Private"}</button>`;
+  return `<button type="button" class="chip priv" data-action="private" data-on="${on ? "1" : ""}"${id != null ? ` data-id="${id}"` : ""} aria-pressed="${on}" title="Private meetings are never handed to Claude, ChatGPT or other assistants">${on ? "Private" : "Make private"}</button>`;
 }
 
 function askPanel(title) {
@@ -985,8 +1273,7 @@ function askPanel(title) {
   const last = S.meetings?.[0];
   const isPrivate = live ? S.live.private : Boolean(last?.metadata?.private);
   if (isPrivate) {
-    return `<div class="panel"><h2>${title}${privateSwitch(true, live ? null : last?.id)}</h2>
-      <p class="cap" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${S.notesModel && !live ? " You can still write up notes on this computer." : ""}</p>
+    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${S.notesModel && !live ? " You can still write up notes on this computer." : ""}</span>${privateSwitch(true, live ? null : last?.id)}</div>
       ${!live && S.notesModel ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
   }
   // After the meeting, Ask and Copy name the meeting shown, not "the newest recording".
@@ -994,25 +1281,25 @@ function askPanel(title) {
   const seg = [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" data-action="ask-with" data-with="${key}" aria-pressed="${S.askWith === key}">${label}</button>`)
     .join("");
-  return `<div class="panel"><h2>${title}<span class="acts">${privateSwitch(false, live ? null : last?.id)}<span class="seg" data-region="ask-with">${seg}</span></span></h2>
-    <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn sm" data-action="mtg-ask" data-preset="${preset}"${which}>${label}</button>`).join("")}</div>
+  return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="seg flat" data-region="ask-with">${seg}</span>${privateSwitch(false, live ? null : last?.id)}</div>
+    <div class="ask">${ASK.map(([preset, label]) => `<button type="button" class="btn" data-action="mtg-ask" data-preset="${preset}"${which}>${label}</button>`).join("")}</div>
     ${writeUpRow(S.live?.active ? null : S.meetings?.[0]?.id ?? null, { live: Boolean(S.live?.active) })}
-    <div class="acts" style="margin-top:10px"><button type="button" class="btn sm" data-action="mtg-copy"${which}>${svg("copy")} Copy transcript</button><span class="cap">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
-    <p class="cap" style="margin:10px 0 0">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
+    <div class="acts" style="margin-top:12px"><button type="button" class="btn" data-action="mtg-copy"${which}>${svg("copy")}Copy transcript</button><span class="note" style="margin:0">${mac() ? "or ⌃⌘M pastes it" : "or Ctrl+Super+M pastes it"}</span></div>
+    <p class="note">Opens the assistant with the conversation so far. Nothing is sent until you press Return.</p></div>`;
 }
 
 function mountMeetings() {
   S.mtgShape = meetingShape();
   const shape = meetingKind();
   const focused = document.activeElement?.dataset?.input === "mtg-notes" ? document.activeElement : null;
-  const top = `<div class="pg-top"><div><div class="t1">Meetings</div><div class="cap" data-region="mtg-cap"></div></div><span class="acts" data-region="mtg-acts"></span></div>`;
-  const past = `<div class="grp-l">Past meetings</div><div data-region="mtg-past"></div>`;
+  const top = `<div class="head"><p class="lead" data-region="mtg-cap"></p><span class="acts" data-region="mtg-acts"></span></div>`;
+  const past = `<div class="sh"><h2>Past meetings</h2></div><div data-region="mtg-past"></div>`;
   if (shape === "live") {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
-        <div class="panel mtg-tx"><h2><span data-region="mtg-title"></span><span class="cap" data-region="mtg-clock"></span></h2><div class="lines" data-region="mtg-lines"></div></div>
-        <div class="mtg-side">${askPanel("Ask about this meeting")}
-          <div class="panel"><h2>My notes</h2><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea></div>
+        <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="lines" data-region="mtg-lines"></div></div></div>
+        <div>${askPanel("Ask about this meeting")}
+          <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
       </div>${past}`;
     const box = nodes.page.querySelector('[data-input="mtg-notes"]');
@@ -1025,7 +1312,7 @@ function mountMeetings() {
       }
     }
   } else {
-    nodes.page.innerHTML = `${top}<div data-region="mtg-idle" style="margin-top:14px"></div>${shape === "after" ? askPanel("Ask about the last meeting") : ""}${past}`;
+    nodes.page.innerHTML = `${top}<div data-region="mtg-idle"></div>${shape === "after" ? askPanel("Ask about the last meeting") : ""}${past}`;
   }
   updateMeetings();
 }
@@ -1091,23 +1378,24 @@ function speakersCard(item) {
   }
   const busy = meta.voices_status === "working";
   const again = item.audio_path && !busy
-    ? `<button type="button" class="btn sm" data-action="voices-again">Tell Apart Again</button>`
+    ? `<button type="button" class="btn" data-action="voices-again">Tell apart again</button>`
     : "";
-  return `<div class="speakers"><div class="grp-l">Speakers<span class="cap"> · type a name; the same name twice makes them one person</span></div>
+  return `<div class="speakers"><div class="sect">Speakers</div>
     ${rows
       .map((row) => {
         const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
         const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
-        const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(" · ");
+        const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(", ");
         const hint = row.named_by === "voice"
           ? `<span class="hint">Recognised by voice</span>`
           : row.suggestion && !row.name
-            ? `<button type="button" class="btn sm hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(row.suggestion.name)}" title="Sounds like ${esc(row.suggestion.name)} from earlier meetings">It’s ${esc(row.suggestion.name)}</button>`
+            ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(row.suggestion.name)}" title="Sounds like ${esc(row.suggestion.name)} from earlier meetings">It’s ${esc(row.suggestion.name)}</button>`
             : "";
-        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="cap">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
+        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
       })
       .join("")}
     <datalist id="voice-names">${[...known].sort().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <p class="note" style="margin:0">Type a name; the same name twice makes them one person.</p>
     ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
 }
 
@@ -1126,12 +1414,12 @@ async function nameVoice(item, voice, name) {
 
 function voicesNote(item) {
   const status = item.metadata?.voices_status;
-  if (status === "working") return `<div class="fixnote">Telling the voices on the call apart…</div>`;
-  if (status === "failed") return `<div class="fixnote">Couldn’t tell the voices apart: ${esc(item.metadata.voices_error || "unknown error")}</div>`;
+  if (status === "working") return `<p class="why">Telling the voices on the call apart…</p>`;
+  if (status === "failed") return `<p class="why">Couldn’t tell the voices apart: ${esc(item.metadata.voices_error || "unknown error")}</p>`;
   const voices = item.metadata?.voices || {};
   const keys = Object.keys(voices);
   if (keys.length < 2) return "";
-  return `<div class="fixnote">${keys.length} voices on the call, told apart on this device.</div>`;
+  return `<p class="why">${keys.length} voices on the call, told apart on this device.</p>`;
 }
 
 function updateMeetings() {
@@ -1149,8 +1437,8 @@ function updateMeetings() {
   }
   if (acts) {
     acts.innerHTML = live.active
-      ? `<button type="button" class="btn pri" data-action="mtg-stop">Stop and Save</button>`
-      : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} Call` : "Record Meeting"}</button>`;
+      ? `<button type="button" class="btn pri" data-action="mtg-stop">Stop and save</button>`
+      : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} call` : "Record meeting"}</button>`;
   }
   if (live.active) {
     const title = region("mtg-title");
@@ -1158,21 +1446,21 @@ function updateMeetings() {
     const clock = region("mtg-clock");
     if (clock) {
       const pending = Number(live.pending_seconds || 0);
-      clock.textContent = `${fmtDur(live.elapsed)}${pending >= 4 ? ` · catching up ${Math.round(pending)} s` : ""}`;
+      clock.textContent = `${fmtDur(live.elapsed)}${pending >= 4 ? `, catching up ${Math.round(pending)} s` : ""}`;
     }
     const lines = region("mtg-lines");
     if (lines) {
       const atEnd = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
       lines.innerHTML = live.segments?.length
         ? transcriptLines(live.segments)
-        : `<div class="empty">Listening… the first lines appear about ten seconds in.</div>`;
+        : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
       if (atEnd) lines.scrollTop = lines.scrollHeight;
     }
   } else {
     const idle = region("mtg-idle");
     if (idle) {
       idle.innerHTML = live.detected
-        ? `<div class="panel"><h2>${esc(live.detected)} call in progress</h2><p class="cap" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
+        ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
         : "";
     }
   }
@@ -1180,11 +1468,15 @@ function updateMeetings() {
   if (pastRegion) {
     const items = S.meetings || [];
     pastRegion.innerHTML = items.length
-      ? `<div class="rows">${items
-          .map((item) => `<button type="button" class="r" data-action="open-item" data-id="${item.id}">${tile(item)}<span class="tx"><b>${esc(item.app_name ? `${item.app_name} call` : "Meeting")}</b><q style="font-size:15px">${esc(compact(item.text))}</q><small>${esc(dayLabel(item.created_at))}, ${esc(timeLabel(item.created_at))} · ${item.duration_seconds ? fmtDur(item.duration_seconds) : "–"} · ${fmt(item.words)} ${plural(item.words, "word")}${item.metadata?.private ? " · private" : ""}${item.metadata?.summary ? " · notes written" : ""}</small></span></button>`)
+      ? `<div class="grp">${items
+          .map((item) => {
+            const what = [item.app_name ? `${item.app_name} call` : "Meeting", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
+            return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
+          })
           .join("")}</div>`
-      : `<div class="empty">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</div>`;
+      : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`;
   }
+  renderHeader();
 }
 
 // Notes typed on this page and not yet saved. They name the meeting they were typed for, so a
@@ -1237,19 +1529,19 @@ function updateDictionary() {
   const list = region("dict");
   if (!list) return;
   const all = S.settings?.replacements || [];
-  region("dict-cap").textContent = `Talkies spells these your way. ${fmt(all.length)} ${plural(all.length, "word")}.`;
+  region("dict-cap").textContent = all.length ? `${fmt(all.length)} ${plural(all.length, "word")}` : "";
   const q = S.dictQuery.trim().toLowerCase();
   const items = q
     ? all.filter((r) => `${r.phrase} ${r.replacement}`.toLowerCase().includes(q))
     : all;
   if (!items.length) {
-    list.innerHTML = `<div class="empty">${all.length ? "Nothing matches." : "No words yet. Add a name or term Talkies gets wrong, and it’s spelled your way from then on."}</div>`;
+    list.innerHTML = `<div class="grp"><p class="empty">${all.length ? "Nothing matches." : "No words yet. Add a name or term Talkies gets wrong, and it’s spelled your way from then on."}</p></div>`;
     return;
   }
-  list.innerHTML = `<div class="rows dict"><div class="r hdr"><span>Write</span><span>When it hears</span><span class="u">Used</span><span></span></div>${items
+  list.innerHTML = `<div class="grp dict"><div class="row hdr"><span>Write</span><span>When it hears</span><span class="u">Used</span><span></span></div>${items
     .map(
       (r) =>
-        `<div class="r"><span class="w">${esc(r.replacement)}</span><span class="h">${r.phrase === r.replacement ? "close spellings" : `“${esc(r.phrase)}”`}</span><span class="u">${fmt(r.used || 0)}×</span><button type="button" class="icon-btn" data-action="dict-remove" data-phrase="${esc(r.phrase)}" aria-label="Remove ${esc(r.replacement)}" title="Remove">${svg("x")}</button></div>`,
+        `<div class="row"><span class="w">${esc(r.replacement)}</span><span class="h">${r.phrase === r.replacement ? "Close spellings" : `“${esc(r.phrase)}”`}</span><span class="u">${fmt(r.used || 0)}×</span><button type="button" class="icon-btn" data-action="dict-remove" data-phrase="${esc(r.phrase)}" aria-label="Remove ${esc(r.replacement)}" title="Remove">${svg("x")}</button></div>`,
     )
     .join("")}</div>`;
 }
@@ -1259,13 +1551,13 @@ function updateSnippets() {
   if (!list) return;
   const all = S.settings?.snippets || [];
   if (!all.length) {
-    list.innerHTML = `<div class="empty">No snippets yet. Works in dictations and notes, not meetings.</div>`;
+    list.innerHTML = "";
     return;
   }
-  list.innerHTML = `<div class="rows dict snips"><div class="r hdr"><span>When you say</span><span>Talkies writes</span><span></span></div>${all
+  list.innerHTML = `<div class="grp dict snips"><div class="row hdr"><span>When you say</span><span>Talkies writes</span><span></span></div>${all
     .map(
       (s) =>
-        `<div class="r"><span class="w">“${esc(s.trigger)}”</span><span class="h x">${esc(s.expansion)}</span><button type="button" class="icon-btn" data-action="snip-remove" data-trigger="${esc(s.trigger)}" aria-label="Remove ${esc(s.trigger)}" title="Remove">${svg("x")}</button></div>`,
+        `<div class="row"><span class="w">“${esc(s.trigger)}”</span><span class="h x">${esc(s.expansion)}</span><button type="button" class="icon-btn" data-action="snip-remove" data-trigger="${esc(s.trigger)}" aria-label="Remove ${esc(s.trigger)}" title="Remove">${svg("x")}</button></div>`,
     )
     .join("")}</div>`;
 }
@@ -1291,7 +1583,7 @@ function updateShortcuts() {
   if (!keys) return;
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
   const first = binding.split("+")[0];
-  const rows = [["Hold to talk", "Speak while held; let go to paste", caps(binding), "hold"]];
+  const rows = [["Hold to dictate", "Speak while held; let go to paste", caps(binding), ""]];
   if (mac()) {
     rows.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
@@ -1301,23 +1593,24 @@ function updateShortcuts() {
     );
   } else {
     rows.push(
-      ["Hands-free", "Keeps listening until you press it again", caps(binding), "double-tap"],
+      ["Hands-free", "Keeps listening until you press it again", caps(binding), "twice"],
       ["Cancel", "Use ✕ on the recording overlay; the recording stays in History", "", ""],
     );
   }
-  keys.innerHTML = `<div class="pg-top"><div><div class="t1">Shortcuts</div><div class="cap">${
-    mac()
-      ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
-      : "Hold keys work on X11. On Wayland, set a shortcut in Settings → Keyboard that runs talkies toggle."
-  }</div></div></div>
-    <div class="rows" style="margin-top:16px">${rows
+  keys.innerHTML = `<div class="sh"><h2>Keys</h2></div>
+    <div class="grp">${rows
       .map(
         ([title, text, keyHtml, how]) =>
-          `<div class="r"><span class="tx"><b>${esc(title)}</b><small>${esc(text)}</small></span>${
-            keyHtml ? `<span class="keys">${keyHtml}${how ? `<span class="how">${how}</span>` : ""}</span>` : ""
+          `<div class="fr"><span><b>${esc(title)}</b><span class="s">${esc(text)}</span></span>${
+            keyHtml ? `<span class="keys">${keyHtml}${how ? `<span class="how">${how}</span>` : ""}</span>` : "<span></span>"
           }</div>`,
       )
-      .join("")}</div>`;
+      .join("")}</div>
+    <p class="note">${
+      mac()
+        ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
+        : "Hold keys work on X11. On Wayland, set a shortcut in Settings, Keyboard, that runs <code>talkies toggle</code>."
+    }</p>`;
   const talk = region("talk-key");
   const sig = JSON.stringify([binding, S.hotkey?.presets?.length, S.hotkey?.available]);
   if (talk.dataset.sig === sig) {
@@ -1326,9 +1619,9 @@ function updateShortcuts() {
   }
   talk.dataset.sig = sig;
   const presets = S.hotkey?.presets || (Array.isArray(S.hotkey?.available) ? S.hotkey.available : []);
-  talk.innerHTML = `<div class="grp-l">Talk key</div><div class="panel talk-key">
-      <div class="cap">Current: <span class="keys">${caps(binding)}</span></div>
-      <div class="line">
+  talk.innerHTML = `<div class="sh"><h2>Talk key</h2></div><div class="grp">
+      <div class="fr"><span><b>Current key</b></span><span class="keys">${caps(binding)}</span></div>
+      <div class="talk-key">
         ${
           presets.length
             ? `<select class="field" data-input="preset" aria-label="Choose a key"><option value="">Choose a key</option>${presets
@@ -1338,11 +1631,10 @@ function updateShortcuts() {
             : ""
         }
         <input class="field" data-input="binding" aria-label="Key binding" value="${esc(binding)}" autocomplete="off" spellcheck="false">
-        <button type="button" class="btn" data-action="capture">Detect Key…</button>
+        <button type="button" class="btn" data-action="capture">Detect key…</button>
         <button type="button" class="btn pri" data-action="save-key">Save</button>
-      </div>
-      <p class="form-state" data-region="key-state" role="status"></p>
-    </div>`;
+      </div></div>
+      <p class="form-state" data-region="key-state" role="status"></p>`;
   paintCapture();
 }
 
@@ -1365,33 +1657,21 @@ function settingsPage() {
   const settings = S.settings || {};
   const service = S.service || {};
   const byStatus = S.stats?.by_status || {};
-  const row = (label, value, tone = "") =>
-    `<div class="r"><span class="tx">${esc(label)}</span><span class="v ${tone}">${value}</span></div>`;
-  const yes = (v) => (v === null || v === undefined ? "–" : v ? "On" : "Off");
+  const row = (label, value, tone = "", detail = "") =>
+    `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><span class="v ${tone}">${value}</span></div>`;
+  const model = settings.model === "auto" && service.model ? `${service.model}, chosen automatically` : settings.model || service.model || "–";
   const groups = [
     [
       "Transcription",
-      [
-        row(
-          "Speech model",
-          esc(
-            settings.model === "auto" && service.model
-              ? `${service.model} (auto)`
-              : settings.model || service.model || "–",
-          ),
-        ),
-        row("Engine", service.model_loaded ? `Loaded${service.backend ? `, ${esc(service.backend)}` : ""}` : "Loads on first use"),
-      ],
+      [row("Speech model", esc(modelName(model)), "", service.model_loaded ? `Loaded${service.backend ? ` on ${service.backend}` : ""}` : "Loads when you first dictate")],
     ],
   ];
   const switches = settings.switches || {};
   const toggles = SWITCHES.filter(([key]) => key in switches).map(([key, label, detail]) => {
     const on = Boolean(switches[key]);
-    return `<div class="r sw-row"><span class="tx">${esc(label)}<span class="sub">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+    return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
   });
   if (toggles.length) groups.push(["While you dictate", toggles]);
-  const people = peopleGroup();
-  if (people) groups.push(people);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
     groups.push([
@@ -1400,15 +1680,36 @@ function settingsPage() {
         const options = STYLE_CHOICES.map(
           ([value, name]) => `<option value="${value}"${styles[kind] === value ? " selected" : ""}>${name}</option>`,
         ).join("");
-        return `<div class="r sw-row"><span class="tx">${esc(label)}<span class="sub">${esc(detail)}</span></span><select class="field sel" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${options}</select></div>`;
+        return `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${options}</select></div>`;
       }),
     ]);
   }
+  const binding = S.hotkey?.binding || service.hold_key || (mac() ? "Fn" : "Control_R");
+  groups.push([
+    "Keys",
+    [
+      `<div class="fr"><span><b>Dictate</b><span class="s">${
+        mac() ? `Hold to dictate; ${esc(describeBinding(binding.split("+")[0]))} + Space for hands-free` : "Hold to dictate; press twice for hands-free"
+      }</span></span><span class="keys">${caps(binding)}</span></div>`,
+      `<div class="fr"><span><b>Every shortcut</b><span class="s">Change the talk key, or see the others</span></span><button type="button" class="link" data-page-link="shortcuts">Shortcuts</button></div>`,
+    ],
+  ]);
+  const background = settings.background || "rich";
+  groups.push([
+    "Window",
+    [
+      `<div class="fr"><span><b>Background</b><span class="s">The colour behind the sidebar and pages. Reduce Transparency turns it off.</span></span><select class="pop" data-input="background" aria-label="Background">${BACKGROUNDS.map(
+        ([value, name]) => `<option value="${value}"${background === value ? " selected" : ""}>${name}</option>`,
+      ).join("")}</select></div>`,
+    ],
+  ]);
+  const people = peopleGroup();
+  if (people) groups.push(people);
   if (service.permissions) {
     groups.push([
       "Permissions",
       Object.entries(service.permissions).map(([key, granted]) =>
-        row(PERMISSION_LABELS[key]?.[0] || key, granted ? "Allowed" : "Needed", granted ? "ok" : "warn"),
+        row(PERMISSION_LABELS[key]?.[0] || key, granted ? "Allowed" : "Needed", granted ? "ok" : "warn", PERMISSION_LABELS[key]?.[1] || ""),
       ),
     ]);
   }
@@ -1421,10 +1722,16 @@ function settingsPage() {
         .map(([status, n]) => row(STATUS_LABELS[status] || status, fmt(n))),
     ],
   ]);
-  return `<div class="t1">${esc(pageLabel("settings"))}</div>
-    ${groups.map(([title, rows]) => `<div class="grp-l">${title}</div><div class="rows set">${rows.join("")}</div>`).join("")}
-    <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
+  return `<div class="form">
+    ${groups.map(([title, rows]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>`).join("")}
+    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
 }
+
+const BACKGROUNDS = [
+  ["rich", "Rich"],
+  ["subtle", "Subtle"],
+  ["off", "Off"],
+];
 
 async function loadPeople() {
   try {
@@ -1442,7 +1749,7 @@ function peopleGroup() {
     "People known by voice",
     S.people.map(
       (person) =>
-        `<div class="r sw-row"><span class="tx">${esc(person.name)}<span class="sub">${person.meetings} ${plural(person.meetings, "meeting")} · ${esc(fmtDur(person.seconds))} heard</span></span><button type="button" class="btn sm" data-action="forget-person" data-name="${esc(person.name)}">Forget Voice</button></div>`,
+        `<div class="fr"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice</button></div>`,
     ),
   ];
 }
@@ -1480,20 +1787,21 @@ async function setStyle(select) {
   }
 }
 
+// Each switch says what happens when it is on.
 const SWITCHES = [
-  ["paste", "Paste into the active app", "Off: the text is only copied"],
-  ["remove_fillers", "Remove um and uh", "Fillers are left out of the text"],
-  ["remove_verbal_tics", "Remove verbal tics", "“You know”, “I mean”, filler “like” and words said twice"],
-  ["backtrack", "Corrections", "“Scratch that” and “Tuesday, no, Wednesday” fix what you said"],
-  ["press_enter_command", "“Press enter”", "Saying it at the end pastes, then presses Return"],
-  ["spoken_lists", "Spoken lists", "“First… second…” and “bullet point” become lists"],
-  ["spell_vocabulary", "Spell your words", "Dictionary words come out as you write them, even when misheard a little"],
-  ["context_awareness", "Names on screen", "Names in the app you dictate into come out spelled as shown; read on this Mac, not kept"],
-  ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
-  ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
-  ["separate_speakers", "Tell speakers apart", "After a meeting, each person on the call gets their own label"],
-  ["remember_voices", "Remember voices", "People you name are named by their voice in later meetings, on this device"],
-  ["keep_dictation_audio", "Keep dictation audio", "So you can listen and retry from History"],
+  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead"],
+  ["remove_fillers", "Leaves out “um” and “uh”", ""],
+  ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice"],
+  ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words"],
+  ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting"],
+  ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”"],
+  ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little"],
+  ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored"],
+  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note"],
+  ["sound_cues", "Plays a tone when recording starts and stops", ""],
+  ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label"],
+  ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device"],
+  ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History"],
 ];
 
 async function setOption(button) {
@@ -1527,14 +1835,16 @@ async function onClick(event) {
     case "reconnect":
       await refreshAll();
       break;
-    case "home-range":
-      S.homeDays = Number(target.dataset.value);
-      await load("home");
+    case "side":
+      if (root.dataset.side) delete root.dataset.side;
+      else root.dataset.side = "open";
       break;
+    case "reading-back":
+      goBack();
+      break;
+    case "home-range":
     case "insight-range":
-      S.insightDays = Number(target.dataset.value);
-      updatePage();
-      await load("insights");
+      await setRange(action, Number(target.dataset.value));
       break;
     case "write-up":
       await writeUp(target);
@@ -1566,15 +1876,14 @@ async function onClick(event) {
     case "select":
       S.sel = Number(target.dataset.id);
       S.editing = false;
+      S.reading = narrow();
+      S.backTo = "";
       stopAudio();
       updateHistory();
-      break;
-    case "hist-filter":
-      S.hist.filter = target.dataset.filter;
-      S.hist.loaded = false;
-      updateHistory();
-      await loadHistory({ reset: true });
-      updateHistory();
+      if (S.reading) {
+        nodes.scroller.scrollTop = 0;
+        renderHeader();
+      }
       break;
     case "hist-more":
       await loadHistory({ append: true });
@@ -1699,6 +2008,7 @@ const searchHistory = debounce(async () => {
 function onInput(event) {
   const kind = event.target.dataset.input;
   if (kind === "hist-query") {
+    S.reading = false;
     S.hist.query = event.target.value.trim();
     searchHistory();
   } else if (kind === "mtg-notes") {
@@ -1710,6 +2020,14 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (event.target.dataset.input === "hist-filter") {
+    setHistFilter(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "background") {
+    setBackground(event.target);
+    return;
+  }
   if (event.target.dataset.input === "voice-name") {
     const item = S.hist.items.find((candidate) => candidate.id === S.sel);
     if (item) nameVoice(item, event.target.dataset.voice, event.target.value);
@@ -1792,7 +2110,22 @@ async function openItem(id) {
     }
   }
   S.sel = id;
+  S.arriving = S.page === "history" ? "" : S.page;
   go("history");
+}
+
+// Back, from a detail page in a narrow window: the shell's Back button and the page's own.
+function goBack() {
+  if (!reading()) return false;
+  if (S.backTo) {
+    go(S.backTo);
+    return true;
+  }
+  S.reading = false;
+  S.editing = false;
+  updateHistory();
+  renderHeader();
+  return true;
 }
 
 // A meeting's voices are told apart in the minute after it ends: show them when they are.
@@ -2003,7 +2336,7 @@ function paintProgress() {
   const bars = wave.querySelectorAll(".w i");
   bars.forEach((bar, i) => bar.classList.toggle("p", i / bars.length < fraction));
   const time = wave.querySelector("[data-time]");
-  if (time) time.textContent = `${fmtDur(nodes.player.currentTime)} / ${fmtDur(nodes.player.duration)}`;
+  if (time) time.textContent = `${fmtDur(nodes.player.currentTime)} of ${fmtDur(nodes.player.duration)}`;
 }
 
 async function loadPeaks(item) {
@@ -2033,23 +2366,13 @@ async function loadPeaks(item) {
   if (wave) {
     wave.innerHTML = S.peaks
       .get(item.id)
-      .map((v) => `<i style="height:${Math.max(6, Math.round(v * 100))}%"></i>`)
+      .map((v) => `<i style="height:${Math.max(8, Math.round(v * 100))}%"></i>`)
       .join("");
     paintProgress();
   }
 }
 
 /* ---------- building blocks ---------- */
-
-function streakKpi(streak) {
-  if (!streak) return "";
-  const best = streak.longest > streak.current ? `best ${streak.longest}` : streak.current > 1 ? "your best" : "";
-  return kpi(`${streak.current} ${plural(streak.current, "day")}`, "Day streak", best);
-}
-
-function kpi(value, label, extra = "") {
-  return `<div class="kpi"><b>${esc(value)}</b>${esc(label)}${extra ? ` <em>${esc(extra)}</em>` : ""}</div>`;
-}
 
 function seg(action, options, current) {
   return `<span class="seg" role="group">${options
@@ -2060,18 +2383,6 @@ function seg(action, options, current) {
     .join("")}</span>`;
 }
 
-function vbars(values, label, firstCurrent, nowIndex) {
-  const top = Math.max(1, ...values);
-  return `<div class="vbars">${values
-    .map(
-      (v, i) =>
-        `<div class="${i >= firstCurrent ? "cur" : ""} ${i === nowIndex ? "now" : ""}" title="${fmt(v)} ${plural(v, "word")}"><u>${
-          i === nowIndex && v ? fmt(v) : ""
-        }</u><i style="height:${Math.max(2, (v / top) * 100)}px"></i><s>${esc(label(i))}</s></div>`,
-    )
-    .join("")}</div>`;
-}
-
 function spark(values, from, to) {
   const lo = Math.min(...values);
   const hi = Math.max(...values);
@@ -2079,18 +2390,7 @@ function spark(values, from, to) {
   const points = values.map(
     (v, i) => `${((i / (n - 1)) * 100).toFixed(2)},${(36 - ((v - lo) / (hi - lo || 1)) * 32).toFixed(2)}`,
   );
-  return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none"><path d="M0,40 L${points.join(" L")} L100,40 Z" fill="var(--wa)" opacity=".12"/><path d="M${points.join(" L")}" fill="none" stroke="var(--wa)" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${esc(from)}</span><b>${esc(to)}</b></div>`;
-}
-
-const TILE_COLOURS = ["#2a7de1", "#4a154b", "#d93025", "#1d1d1f", "#e0a800", "#3584e4", "#e66100", "#26a269", "#9141ac"];
-
-function tile(item) {
-  if (item.mode === "note") return `<span class="tile" style="background:#0b6468">${svg("note")}</span>`;
-  const name = item.app_name;
-  if (!name) return `<span class="tile" style="background:#6b7a7d">${svg("mic")}</span>`;
-  let hash = 0;
-  for (const ch of name) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
-  return `<span class="tile" style="background:${TILE_COLOURS[hash % TILE_COLOURS.length]}">${esc([...name][0].toUpperCase())}</span>`;
+  return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M${points.join(" L")}" fill="none" stroke="var(--barNow)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${esc(from)}</span><b>${esc(to)}</b></div>`;
 }
 
 function appName(item) {
@@ -2181,6 +2481,7 @@ function describeBinding(binding) {
 let toastTimer = null;
 
 function showToast(text, tone = "ok") {
+  if (nativePost({ toast: { text, tone } })) return; // the shell shows it
   window.clearTimeout(toastTimer);
   nodes.toast.hidden = false;
   nodes.toast.dataset.tone = tone;
@@ -2286,7 +2587,39 @@ function dayLabel(value) {
 
 function timeLabel(value) {
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+}
+
+// "Today at 21:12", "Yesterday at 16:29", "Monday at 9:02": the reading pane's time.
+function whenLong(value) {
+  const time = timeLabel(value);
+  return time ? `${dayLabel(value)} at ${time}` : dayLabel(value);
+}
+
+// A row's time column outside History's day groups: the time today, else the day.
+function shortWhen(value) {
+  const label = dayLabel(value);
+  if (label === "Today") return timeLabel(value);
+  if (label === "Yesterday") return label;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return label;
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+// Lengths in the reading pane: "7 s", "2 min 4 s", "1 h 12 min".
+function fmtSeconds(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`;
+  return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+// A model's short name for the pane: "parakeet-tdt-0.6b-v2" reads as "Parakeet".
+function modelName(model) {
+  const value = String(model || "");
+  if (/^parakeet/i.test(value)) return "Parakeet";
+  if (/whisper|small|medium|large|base|tiny/i.test(value)) return `Whisper ${value.replace(/^whisper:/i, "")}`;
+  return value;
 }
 
 function debounce(callback, delay) {
@@ -2304,12 +2637,26 @@ function sleep(ms) {
 /* ---------- boot (last, so every table above is initialised) ---------- */
 
 function boot() {
-  nodes.localBadge.textContent = `Nothing leaves ${where()}`;
   nodes.menuButton.innerHTML = svg("menu");
   nodes.menuButton.addEventListener("click", () => go("settings"));
   nodes.nav.addEventListener("click", (event) => {
     const button = event.target.closest("[data-page]");
     if (button) go(button.dataset.page);
+  });
+  for (const bar of [nodes.tools, nodes.toolbarLeft]) {
+    bar.addEventListener("click", onClick);
+    bar.addEventListener("input", onInput);
+    bar.addEventListener("change", onChange);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && root.dataset.side) delete root.dataset.side;
+  });
+  // Crossing the phone width changes History between the split and the list with its pages.
+  phone?.addEventListener?.("change", () => {
+    if (S.page !== "history") return;
+    if (!narrow()) S.reading = false;
+    updateHistory();
+    renderHeader();
   });
   nodes.page.addEventListener("click", onClick);
   nodes.page.addEventListener("input", onInput);

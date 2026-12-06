@@ -6,6 +6,7 @@ tests/web_harness.js loads app.js and runs a scenario against it; see there for 
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -21,7 +22,7 @@ HARNESS = Path(__file__).with_name("web_harness.js")
 pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
 
-def run_page(tmp_path: Path, scenario: str) -> object:
+def run_page(tmp_path: Path, scenario: str, search: str = "") -> object:
     script = tmp_path / "scenario.js"
     script.write_text(scenario)
     done = subprocess.run(
@@ -30,6 +31,7 @@ def run_page(tmp_path: Path, scenario: str) -> object:
         text=True,
         timeout=60,
         check=False,
+        env={**os.environ, "HARNESS_SEARCH": search},
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout.strip().splitlines()[-1])
@@ -237,3 +239,200 @@ return [before, typing, hasUnsavedWork()];
 """,
     )
     assert result == [False, True, False]
+
+
+# Settings' Background select (design system v2): Rich by default, Subtle and Off in the config.
+SETTINGS = """
+const settings = (background) => ({ replacements: [], snippets: [], background });
+H.routes["/api/settings"] = () => ({ ok: true, settings: settings("rich") });
+const pick = (value) => onChange({ target: { dataset: { input: "background" }, value } });
+"""
+
+
+def test_the_background_setting_is_saved_and_shown(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+H.routes["/api/appearance"] = ({ body }) => ({ ok: true, settings: settings(body.background) });
+go("settings");
+await H.advance(0);
+const first = document.documentElement.dataset.grad;
+const offered = nodes.page.innerHTML.includes('data-input="background"');
+pick("off");
+const atOnce = document.documentElement.dataset.grad;
+await H.advance(0);
+return { first, offered, atOnce, after: document.documentElement.dataset.grad,
+  sent: H.sent("/api/appearance").map((request) => request.body) };
+""",
+    )
+    assert result == {
+        "first": "rich",
+        "offered": True,
+        "atOnce": "off",
+        "after": "off",
+        "sent": [{"background": "off"}],
+    }
+
+
+def test_a_background_the_service_refuses_goes_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+H.routes["/api/appearance"] = () => ({ ok: false, error: "No config file" });
+go("settings");
+await H.advance(0);
+const select = { dataset: { input: "background" }, value: "subtle" };
+onChange({ target: select });
+await H.advance(0);
+return { grad: document.documentElement.dataset.grad, select: select.value };
+""",
+    )
+    assert result == {"grad": "rich", "select": "rich"}
+
+
+def test_an_unknown_background_reads_as_rich(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/settings"] = () =>
+  ({ ok: true, settings: { replacements: [], snippets: [], background: "neon" } });
+go("settings");
+await H.advance(0);
+return document.documentElement.dataset.grad;
+""",
+    )
+    assert result == "rich"
+
+
+def test_the_native_window_hears_the_title_tools_and_background(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+H.routes["/api/appearance"] = ({ body }) => ({ ok: true, settings: settings(body.background) });
+go("history");
+await H.advance(0);
+const history = H.posted.at(-1);
+go("settings");
+await H.advance(0);
+pick("subtle");
+await H.advance(0);
+const shown = H.posted.at(-1);
+return { shell: document.documentElement.dataset.shell,
+  history: { page: history.page, title: history.title, kind: history.tools.kind,
+             action: history.tools.action, filter: history.tools.filter.action },
+  settings: { page: shown.page, title: shown.title, kind: shown.tools.kind || "",
+              gradient: shown.gradient } };
+""",
+        search="?shell=native",
+    )
+    assert result == {
+        "shell": "native",
+        "history": {
+            "page": "history",
+            "title": "History",
+            "kind": "search",
+            "action": "hist-query",
+            "filter": "hist-filter",
+        },
+        "settings": {"page": "settings", "title": "Settings", "kind": "", "gradient": "subtle"},
+    }
+
+
+def test_the_native_toolbar_drives_the_page(tmp_path: Path) -> None:
+    # window.swift calls talkiesTool(action, value) for its search field, filter and range.
+    result = run_page(
+        tmp_path,
+        """
+const at = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
+const said = (id, text) =>
+  ({ id, mode: "dictation", status: "saved", text, created_at: at(id), metadata: {} });
+const items = [said(1, "ship the hotfix"), said(2, "lunch at noon")];
+H.routes["/api/history"] = ({ query }) => {
+  const q = (query.get("query") || "").toLowerCase();
+  return { ok: true, items: items.filter((item) => item.text.includes(q)) };
+};
+go("history");
+await H.advance(0);
+talkiesTool("hist-query", "hotfix");
+await H.advance(1000);
+const searched = { query: S.hist.query, ids: S.hist.items.map((item) => item.id) };
+go("home");
+await H.advance(0);
+talkiesTool("home-range", "30");
+await H.advance(0);
+const asked = H.requests.filter((request) => request.path === "/api/insights");
+return { searched, homeDays: S.homeDays, tools: toolSpec().value,
+  asked30: asked.some((request) => request.query.includes("days=30")) };
+""",
+        search="?shell=native",
+    )
+    assert result["searched"] == {"query": "hotfix", "ids": [1]}
+    assert result["homeDays"] == 30
+    assert str(result["tools"]) == "30"
+    assert result["asked30"] is True
+
+
+def test_the_native_shells_hear_counts_status_and_toasts(tmp_path: Path) -> None:
+    # For gnome_window.py as for window.swift: formatted counts (notes and meetings too), the
+    # status without a middle-dot meta string, toasts posted instead of drawn, and on GNOME no
+    # toolbar controls (the GNOME pages keep them in the page).
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count: 1900, by_status: {},
+  by_mode: { dictation: 1880, note: 6, meeting: 14 } } });
+H.routes["/api/hotkey"] = () => ({ ok: true, hotkey: { binding: "Control_R" } });
+await refreshAll();
+go("history");
+await H.advance(0);
+const last = H.posted.at(-1);
+showToast("Copied");
+return { skin: document.documentElement.dataset.skin, counts: last.counts,
+  status: last.status.detail, tools: last.tools, toast: H.posted.at(-1).toast,
+  drawn: nodes.toast.textContent };
+""",
+        search="?shell=native&skin=gnome",
+    )
+    assert result == {
+        "skin": "gnome",
+        "counts": {"history": "1,900", "notes": "6", "meetings": "14"},
+        "status": "Hold Right Ctrl to dictate",
+        "tools": {},
+        "toast": {"text": "Copied", "tone": "ok"},
+        "drawn": "",
+    }
+
+
+def test_a_detail_page_asks_the_shell_for_back(tmp_path: Path) -> None:
+    # In a narrow window an item opened from Meetings is its own page; the shell shows Back
+    # (back: true) and calls goBack(), which returns to Meetings.
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+H.narrow = true;
+const item = meeting(7);
+H.routes["/api/history"] = () => ({ ok: true, items: [item] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item });
+go("meetings");
+await H.advance(0);
+await openItem(7);
+await H.advance(0);
+const opened = H.posted.at(-1);
+const went = goBack();
+await H.advance(0);
+return { opened: { page: opened.page, back: opened.back }, went, page: S.page,
+  back: H.posted.at(-1).back, again: goBack() };
+""",
+        search="?shell=native",
+    )
+    assert result == {
+        "opened": {"page": "history", "back": True},
+        "went": True,
+        "page": "meetings",
+        "back": False,
+        "again": False,
+    }

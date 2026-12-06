@@ -6,7 +6,11 @@
    that gets H (this harness) and sees app.js's top-level names (S, go, load, ...); whatever it
    returns is printed as JSON. Only what app.js touches is modelled: elements keep their HTML as
    a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
-   it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes. */
+   it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
+
+   HARNESS_SEARCH (the environment) is the page's query string, e.g. "?shell=native" for the
+   SwiftUI window, whose message handler records what the page posts in H.posted. H.narrow makes
+   the window phone-width (the page's matchMedia). */
 
 const fs = require("fs");
 const vm = require("vm");
@@ -90,6 +94,8 @@ const H = {
   requests: [],
   routes: {},
   reloads: 0,
+  posted: [],
+  narrow: false,
   El,
   async settle() {
     for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -131,7 +137,7 @@ const document = {
 const windowListeners = {};
 let hash = "";
 const location = {
-  search: "",
+  search: process.env.HARNESS_SEARCH || "",
   get hash() {
     return hash;
   },
@@ -181,6 +187,13 @@ const sandbox = {
   H,
   window: {
     location,
+    webkit: { messageHandlers: { talkies: { postMessage: (message) => H.posted.push(message) } } },
+    matchMedia: () => ({
+      get matches() {
+        return H.narrow;
+      },
+      addEventListener() {},
+    }),
     addEventListener(type, callback) {
       (windowListeners[type] ||= []).push(callback);
     },

@@ -152,3 +152,53 @@ def test_quit_running_reports_a_window_that_declines(monkeypatch) -> None:
     window.pid = None
     appkit.NSRunningApplication.runningApplicationsWithBundleIdentifier_ = lambda bundle: []
     assert macos_window.quit_running() == "none"
+
+
+def test_the_build_bundles_the_window_fonts(monkeypatch, tmp_path) -> None:
+    def fake_run(command, **_kwargs):
+        if "-o" in command:
+            out = command[command.index("-o") + 1]
+            open(out, "w").write("binary")  # noqa: PTH123, SIM115 - a stand-in for swiftc
+
+        class Done:
+            returncode = 0
+            stderr = ""
+
+        return Done()
+
+    monkeypatch.setattr(macos_window, "IS_MACOS", True)
+    monkeypatch.delenv("TALKIES_WEB_WINDOW", raising=False)
+    monkeypatch.setattr(macos_window, "app_path", lambda: tmp_path / macos_window.APP_NAME)
+    monkeypatch.setattr(macos_window.shutil, "which", lambda _name: "/usr/bin/swiftc")
+    monkeypatch.setattr(macos_window, "_developer_tools", lambda: True)
+    monkeypatch.setattr(macos_window.subprocess, "run", fake_run)
+    monkeypatch.setattr(macos_window, "LSREGISTER", str(tmp_path / "no-lsregister"))
+    monkeypatch.setattr("talkies.macos_bundle.write_icns", lambda *_args: None)
+    monkeypatch.setattr("talkies.macos_bundle.icon_source", lambda: None)
+    app = macos_window.build(force=True)
+    assert app is not None
+    fonts = app / "Contents" / "Resources" / "Fonts"
+    names = sorted(path.name for path in fonts.iterdir())
+    assert "AtkinsonHyperlegibleNext.ttf" in names and "FunnelDisplay.ttf" in names
+    assert "AtkinsonHyperlegibleNext-OFL.txt" in names  # the licence travels with the font
+    assert (fonts / "AtkinsonHyperlegibleNext.ttf").read_bytes() == macos_window._fonts()[
+        "AtkinsonHyperlegibleNext.ttf"
+    ]
+
+
+def test_the_window_registers_the_bundled_fonts_and_draws_the_field() -> None:
+    source = macos_window._source().decode()
+    assert "CTFontManagerRegisterFontsForURL" in source and '"Fonts"' in source
+    assert "Typeface.register()" in source
+    # One gradient under the whole window, which Reduce Transparency and Off make flat.
+    assert "struct Field: View" in source and "accessibilityReduceTransparency" in source
+    assert 'mode == "off"' in source
+    # The page names its background, title and toolbar controls; the window drives them back.
+    for key in ('body["gradient"]', 'body["title"]', 'body["subtitle"]', 'body["tools"]'):
+        assert key in source
+    assert "talkiesTool(" in source
+    # The same contract as gnome_window.py: Back calls goBack(), and toasts are the window's.
+    assert 'body["back"]' in source and "goBack()" in source
+    assert 'body["toast"]' in source
+    # The static "Nothing leaves this Mac" badge is gone from the toolbar (design system v2).
+    assert 'Nothing leaves this Mac")' not in source

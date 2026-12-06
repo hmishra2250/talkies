@@ -119,6 +119,17 @@ class BehaviorConfig:
     hold_hotkey: bool = True
 
 
+# The field of colour behind the window (design system v2, "Glass and gradient"): the rich
+# shoreline gradient, a quieter one, or a flat colour. Reduce Transparency and Increase Contrast
+# turn it off whatever is chosen here.
+BACKGROUNDS = ("rich", "subtle", "off")
+
+
+@dataclass(slots=True)
+class WindowConfig:
+    background: str = "rich"
+
+
 @dataclass(slots=True)
 class Config:
     audio: AudioConfig = field(default_factory=AudioConfig)
@@ -130,6 +141,7 @@ class Config:
     # How dictations read per kind of app (messages, email, code, other) or per app by name:
     # "as-said", "formal", "casual" (no final full stop) or "lowercase".
     styles: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_STYLES))
+    window: WindowConfig = field(default_factory=WindowConfig)
 
 
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
@@ -195,6 +207,10 @@ max_dictation_minutes = 10
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 
+[window]
+# The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
+background = "rich"
+
 # Exact, case-insensitive phrase substitutions applied after transcription.
 [styles]
 # How dictations read in each kind of app: "as-said", "formal", "casual" (no final full stop)
@@ -240,6 +256,7 @@ def load_config(path: Path | None = None) -> Config:
     replacements = _section(raw, "replacements")
     snippets = _section(raw, "snippets")
     styles = {**_DEFAULT_STYLES, **{str(k): str(v) for k, v in _section(raw, "styles").items()}}
+    background = _section(raw, "window").get("background")
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -255,6 +272,7 @@ def load_config(path: Path | None = None) -> Config:
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
         styles=styles,
+        window=WindowConfig(background=background if background in BACKGROUNDS else "rich"),
     )
 
 
@@ -344,6 +362,13 @@ def save_setting(section_name: str, key: str, value: str | bool, path: Path | No
 def save_hold_key(binding: str, path: Path | None = None) -> None:
     """Persist the selected hold-key binding without rewriting unrelated TOML settings."""
     save_setting("behavior", "hold_key", binding, path)
+
+
+def save_background(background: str, path: Path | None = None) -> None:
+    """Persist the window's background ("rich", "subtle" or "off")."""
+    if background not in BACKGROUNDS:
+        raise ValueError(f"Not a background: {background}")
+    save_setting("window", "background", background, path)
 
 
 def save_initial_prompt(prompt: str, path: Path | None = None) -> None:
