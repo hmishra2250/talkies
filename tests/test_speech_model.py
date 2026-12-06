@@ -1,0 +1,368 @@
+"""The first-run speech model: whether it is here, downloading it with progress, and using it
+without a restart. Every download here is a fake: nothing reaches the network (conftest)."""
+
+from __future__ import annotations
+
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_service import FakeRecorder, FakeTranscriber, service
+
+from talkies import daemon, parakeet, speech_model
+from talkies.config import Config, TranscriptionConfig
+from talkies.speech_model import on_disk as real_on_disk
+
+PARAKEET = parakeet.DEFAULT
+
+
+def _have(monkeypatch, *names: str, runtime: bool = True) -> None:
+    """These models are downloaded, no others; Parakeet's runtime installed or not."""
+
+    monkeypatch.setattr(speech_model, "on_disk", lambda name: name in names)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: runtime)
+
+
+# --- which model, and whether it is here -------------------------------------------------------
+
+
+def test_the_wanted_model_follows_the_setting(monkeypatch) -> None:
+    _have(monkeypatch)
+    assert speech_model.wanted(TranscriptionConfig()) == PARAKEET
+    assert speech_model.wanted(TranscriptionConfig(model="whisper:small.en")) == "small.en"
+    assert speech_model.wanted(TranscriptionConfig(model="large-v3-turbo")) == "large-v3-turbo"
+    assert speech_model.wanted(TranscriptionConfig(language="de")) == "small"
+    _have(monkeypatch, runtime=False)  # no Parakeet runtime: Whisper is what loads
+    assert speech_model.wanted(TranscriptionConfig()) == "small.en"
+    assert speech_model.wanted(TranscriptionConfig(model="parakeet-tdt-0.6b-v3")) == "small.en"
+
+
+def test_ready_when_the_model_or_its_whisper_stand_in_is_here(monkeypatch) -> None:
+    config = TranscriptionConfig()
+    _have(monkeypatch)
+    assert not speech_model.ready(config)
+    _have(monkeypatch, PARAKEET)
+    assert speech_model.ready(config)
+    _have(monkeypatch, "small.en")  # resolve_model hands dictation to it meanwhile
+    assert speech_model.ready(config)
+    _have(monkeypatch, "small.en")
+    assert not speech_model.ready(TranscriptionConfig(model="whisper:medium.en"))
+
+
+def test_on_disk_asks_the_cache_without_the_network(monkeypatch) -> None:
+    monkeypatch.setattr(parakeet, "available", lambda name: name == PARAKEET)
+    monkeypatch.setattr(speech_model, "whisper_installed", lambda name: name == "small.en")
+    assert real_on_disk(PARAKEET)
+    assert not real_on_disk("parakeet-tdt-0.6b-v3")
+    assert real_on_disk("small.en")
+    assert not real_on_disk("medium.en")
+
+
+def test_sizes_are_known_before_the_download(monkeypatch) -> None:
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    assert speech_model.approximate_size(PARAKEET) == 2_471_596_080
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+    assert speech_model.approximate_size(PARAKEET) == 661_191_781
+    assert speech_model.approximate_size("small.en") == 486_098_798
+    assert speech_model.approximate_size("tiny") is None
+
+
+def test_the_missing_model_is_named_not_its_stand_in(monkeypatch) -> None:
+    _have(monkeypatch)
+    message = speech_model.missing_message(TranscriptionConfig())
+    assert PARAKEET in message and "Parakeet" in message
+    assert "small.en" not in message
+
+
+# --- the download --------------------------------------------------------------------------------
+
+
+def test_plan_asks_the_hub_for_what_is_still_to_fetch(monkeypatch) -> None:
+    import huggingface_hub
+
+    asked = {}
+
+    def dry_run(repo, **kwargs):
+        asked.update(repo=repo, **kwargs)
+        return [
+            SimpleNamespace(filename="config.json", file_size=100, will_download=True),
+            SimpleNamespace(filename="model.safetensors", file_size=5000, will_download=True),
+            SimpleNamespace(filename="old.json", file_size=7, will_download=False),
+        ]
+
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", dry_run)
+    assert speech_model.plan(PARAKEET) == (5100, "model.safetensors")
+    assert asked["dry_run"] is True and asked["repo"] == parakeet.repo(PARAKEET)
+
+
+def test_plan_falls_back_to_the_known_size(monkeypatch) -> None:
+    import huggingface_hub
+
+    def offline(*_args, **_kwargs):
+        raise OSError("no network")
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", offline)
+    assert speech_model.plan("small.en") == (486_098_798, None)
+
+
+def test_fetch_reports_the_bytes_written_into_the_cache(monkeypatch, tmp_path: Path) -> None:
+    written = [1000]  # already in the cache before: not counted
+    heard: list[int] = []
+
+    def download(name, *, offline):
+        assert not offline
+        for _ in range(3):
+            written[0] += 400
+            time.sleep(0.03)
+        return tmp_path / name
+
+    monkeypatch.setattr(speech_model, "POLL_SECONDS", 0.01)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    monkeypatch.setattr(parakeet, "model_path", download)
+    monkeypatch.setattr(speech_model, "cache_bytes", lambda _repo: written[0])
+    assert speech_model.fetch(PARAKEET, heard.append) == tmp_path / PARAKEET
+    assert heard and heard == sorted(heard) and 0 < heard[-1] <= 1200
+
+
+def test_cache_bytes_counts_partial_files(monkeypatch, tmp_path: Path) -> None:
+    from huggingface_hub import constants
+
+    monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path))
+    blobs = tmp_path / "models--Systran--faster-whisper-small.en" / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / "abc").write_bytes(b"x" * 10)
+    (blobs / "def.incomplete").write_bytes(b"x" * 5)
+    assert speech_model.cache_bytes("Systran/faster-whisper-small.en") == 15
+
+
+def _fake_download(monkeypatch, *, fail: Exception | None = None):
+    """A download that waits at half way until ``go`` is set."""
+
+    halfway, go = threading.Event(), threading.Event()
+    monkeypatch.setattr(speech_model, "plan", lambda name: (2000, "model.safetensors"))
+
+    def fetch(name, progress=None, **_kwargs):
+        progress(1000)
+        halfway.set()
+        assert go.wait(5)
+        if fail:
+            raise fail
+        return Path("/cache") / name
+
+    monkeypatch.setattr(speech_model, "fetch", fetch)
+    return halfway, go
+
+
+def test_a_download_reports_progress_then_loads(monkeypatch) -> None:
+    halfway, go = _fake_download(monkeypatch)
+    loaded = threading.Event()
+    download = speech_model.Download()
+    assert download.snapshot() is None
+    assert download.start(PARAKEET, loaded.set)
+    assert halfway.wait(5)
+    assert download.snapshot() == {
+        "state": "downloading",
+        "model": PARAKEET,
+        "done": 1000,
+        "total": 2000,
+        "percent": 50,
+        "file": "model.safetensors",
+        "error": None,
+    }
+    assert download.running and not download.start(PARAKEET, loaded.set)  # one at a time
+    go.set()
+    download.wait(5)
+    assert loaded.is_set()
+    assert download.snapshot()["state"] == "done"
+    assert download.snapshot()["percent"] == 100
+
+
+def test_a_failed_download_says_why_and_can_be_tried_again(monkeypatch) -> None:
+    halfway, go = _fake_download(monkeypatch, fail=OSError(28, "No space left on device"))
+    download = speech_model.Download()
+    download.start(PARAKEET, lambda: None)
+    go.set()
+    download.wait(5)
+    snapshot = download.snapshot()
+    assert snapshot["state"] == "failed"
+    assert snapshot["error"] == "There isn’t enough disk space for the speech model"
+    assert not download.running
+    halfway, go = _fake_download(monkeypatch)
+    assert download.start(PARAKEET, lambda: None)  # Retry
+    go.set()
+    download.wait(5)
+    assert download.snapshot()["state"] == "done"
+
+
+# --- the service ----------------------------------------------------------------------------------
+
+
+class MissingTranscriber(FakeTranscriber):
+    """Built before the model was downloaded: nothing loaded, and loading fails."""
+
+    loaded = False
+
+    def __init__(self, model: str = "small.en") -> None:
+        self.config = SimpleNamespace(model=model)
+        self.closed = False
+
+    def load(self) -> None:
+        raise RuntimeError(f"Unable to open file 'model.bin' in model '{self.config.model}'")
+
+    def transcribe(self, _path: Path):
+        self.load()
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class NewTranscriber(FakeTranscriber):
+    def __init__(self, config) -> None:
+        self.config = SimpleNamespace(model=PARAKEET)
+        self.loaded = False
+
+    def load(self) -> None:
+        self.loaded = True
+
+
+def _first_run(tmp_path: Path, monkeypatch, *, published=None, windows=None):
+    _have(monkeypatch)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(daemon, "publish", (published if published is not None else []).append)
+    monkeypatch.setattr(
+        daemon,
+        "show_window",
+        lambda page, url: (windows if windows is not None else []).append(page),
+    )
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = MissingTranscriber()
+    return instance
+
+
+def test_status_says_the_model_is_missing_and_its_size(tmp_path: Path, monkeypatch) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    status = instance.handle({"command": "status"})
+    assert status["model_ready"] is False
+    assert status["model_needed"] == PARAKEET
+    assert status["model_size"] == 2_471_596_080
+    assert status["model_download"] is None
+
+
+def test_dictating_before_the_model_asks_for_it_on_the_pill(tmp_path: Path, monkeypatch) -> None:
+    published: list[dict] = []
+    windows: list[str] = []
+    notified: list[tuple] = []
+    instance = _first_run(tmp_path, monkeypatch, published=published, windows=windows)
+    monkeypatch.setattr(daemon, "notify", lambda *args, **kwargs: notified.append(args))
+    response = instance.handle({"command": "start", "mode": "dictation", "source": "hotkey"})
+    assert response == {"ok": False, "error": daemon.DOWNLOAD_FIRST, "model_ready": False}
+    assert published[-1]["message"] == "Download the speech model first"
+    assert published[-1]["kind"] == "info"
+    assert windows == ["home"]  # the window opens to the Download step
+    assert instance.active is None
+    # Letting go of the key: nothing was recording, and that is no error either.
+    released = instance.handle({"command": "stop", "source": "hotkey"})
+    assert released["ok"] is False
+    assert notified == []
+
+
+def test_a_toggled_dictation_is_refused_the_same_way(tmp_path: Path, monkeypatch) -> None:
+    windows: list[str] = []
+    instance = _first_run(tmp_path, monkeypatch, windows=windows)
+    response = instance.handle({"command": "toggle", "mode": "dictation", "request_time": 1.0})
+    assert response["error"] == daemon.DOWNLOAD_FIRST and windows == ["home"]
+
+
+def test_a_voice_note_still_records_and_its_error_names_the_model(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    instance.recorder = FakeRecorder()
+    assert instance.handle({"command": "record_note"})["state"] == "recording"
+    failed = instance.handle({"command": "stop"})
+    assert failed["ok"] is False
+    assert PARAKEET in failed["error"] and "small.en" not in failed["error"]
+    row = instance.store.recent(1)[0]
+    assert row["status"] == "failed" and row["audio_path"]  # kept, to transcribe later
+
+
+def test_no_load_error_at_start_without_a_model(tmp_path: Path, monkeypatch) -> None:
+    notified: list[tuple] = []
+    instance = _first_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "notify", lambda *args, **kwargs: notified.append(args))
+    instance.warm_model()
+    assert notified == []
+
+
+def test_the_download_command_shows_progress_then_loads_without_a_restart(
+    tmp_path: Path, monkeypatch
+) -> None:
+    published: list[dict] = []
+    instance = _first_run(tmp_path, monkeypatch, published=published)
+    old = instance.transcriber
+    halfway, go = _fake_download(monkeypatch)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+
+    started = instance.handle({"command": "download_model"})
+    assert started["started"] is True
+    assert halfway.wait(5)
+    status = instance.handle({"command": "status"})
+    assert status["model_ready"] is False
+    assert status["model_download"]["state"] == "downloading"
+    assert status["model_download"]["percent"] == 50
+    assert instance.handle({"command": "download_model"})["started"] is False  # one at a time
+    assert instance.handle({"command": "hold_for_update"})["held"] is False  # nor an update
+    assert not instance.should_recycle_model(now=time.monotonic() + 10**6)
+
+    _have(monkeypatch, PARAKEET)  # the files are in
+    go.set()
+    instance.download.wait(5)
+    assert isinstance(instance.transcriber, NewTranscriber)
+    assert instance.transcriber.loaded  # loaded now, not at the next start
+    assert old.closed
+    status = instance.handle({"command": "status"})
+    assert status["model_ready"] is True
+    assert status["model_download"]["state"] == "done"
+    assert published[-1]["message"] == "Speech model ready"
+    # And dictation works.
+    instance.transcriber = FakeTranscriber()
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+
+
+def test_a_model_downloaded_in_a_terminal_is_used_without_a_restart(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+    assert instance.model_ready(now=0.0) is False
+    _have(monkeypatch, PARAKEET)  # `talkies download-model auto`
+    assert instance.model_ready(now=1.0) is False  # looked at again a moment later
+    assert instance.model_ready(now=1.0 + daemon.MODEL_CHECK_SECONDS) is True
+    assert isinstance(instance.transcriber, NewTranscriber)
+
+
+def test_the_download_command_when_the_model_is_here_starts_nothing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = _first_run(tmp_path, monkeypatch)
+    _have(monkeypatch, PARAKEET)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: NewTranscriber(config))
+    response = instance.handle({"command": "download_model"})
+    assert response["started"] is False and response["model_ready"] is True
+    assert instance.download.snapshot() is None
+
+
+@pytest.mark.parametrize("ready", [True, False])
+def test_the_service_built_fresh_reports_what_the_disk_says(
+    tmp_path: Path, monkeypatch, ready: bool
+) -> None:
+    monkeypatch.setattr(speech_model, "ready", lambda config: ready)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: MissingTranscriber())
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    instance = daemon.TalkiesService(Config())
+    assert instance.status()["model_ready"] is ready

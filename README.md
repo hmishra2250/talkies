@@ -438,7 +438,12 @@ better. If Parakeet is not installed or not downloaded, Talkies uses Whisper `sm
 - Dictation audio is retained for 14 days by default, then pruned from history rows.
 - Cancelled dictations are saved in history so they can be undone or corrected.
 - The dashboard only binds to localhost and rejects non-local hosts.
-- Normal inference runs in offline mode after the model is downloaded.
+- Transcribing never contacts the network (`transcription.offline`, on by default). The one
+  exception is downloading the speech model, and only when you ask for it: **Download the speech
+  model** on the window's Home page (or in the Mac menu bar), `talkies download-model`, or
+  `talkies setup`. Until it is downloaded, a dictation says "Download the speech model first"
+  and opens the window at that step. Once the download finishes, Talkies uses the model at once,
+  without a restart.
 - No telemetry or cloud API exists in the application. A meeting goes to Claude or ChatGPT only
   when you ask, and a local write-up model must be on `localhost`.
 

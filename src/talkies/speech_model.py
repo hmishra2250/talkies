@@ -1,0 +1,337 @@
+"""The speech model on this computer: which one dictation needs, whether it is here, its size,
+and fetching it.
+
+``transcription.offline`` means transcribing never contacts the network. Fetching the model is
+the one exception, and only when the user asks for it: the window's Download button, the menu
+bar's Download Speech Model, or ``talkies download-model``. Nothing downloads it on its own.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from . import parakeet
+from .config import TranscriptionConfig
+from .transcriber import WHISPER_FALLBACK, whisper_installed
+
+LOG = logging.getLogger(__name__)
+
+# What each download weighs, in bytes: the files Talkies fetches for it, measured in a
+# Hugging Face cache (not the whole repository). Shown before a download starts; the download
+# itself asks the hub for the exact size.
+SIZES: dict[str, int] = {
+    "mlx-community/parakeet-tdt-0.6b-v2": 2_471_596_080,
+    "mlx-community/parakeet-tdt-0.6b-v3": 2_508_532_829,
+    "istupakov/parakeet-tdt-0.6b-v2-onnx": 661_191_781,
+    "Systran/faster-whisper-small.en": 486_098_798,
+    "Systran/faster-distil-whisper-large-v3": 1_516_479_628,
+    "mobiuslabsgmbh/faster-whisper-large-v3-turbo": 1_621_665_983,
+}
+# The files faster-whisper's download_model fetches for a Whisper model.
+WHISPER_FILES = [
+    "config.json",
+    "preprocessor_config.json",
+    "model.bin",
+    "tokenizer.json",
+    "vocabulary.*",
+]
+POLL_SECONDS = 0.5
+
+
+def _english(config: TranscriptionConfig) -> bool:
+    return (config.language or "").lower().startswith("en")
+
+
+def whisper_stand_in(config: TranscriptionConfig) -> str:
+    """The Whisper model that stands in where Parakeet can't run (as resolve_model picks it)."""
+
+    return WHISPER_FALLBACK if _english(config) else "small"
+
+
+def wanted(config: TranscriptionConfig) -> str:
+    """The model dictation should have for ``transcription.model``: "auto" resolved as
+    resolve_model resolves it once everything is downloaded."""
+
+    name = config.model
+    if name.startswith("whisper:"):
+        return name.removeprefix("whisper:")
+    if name == "auto":
+        name = parakeet.DEFAULT if _english(config) else "small"
+    if parakeet.is_parakeet(name) and not parakeet.runtime_installed():
+        return whisper_stand_in(config)  # Parakeet can't run here: Whisper is what loads
+    return name
+
+
+def on_disk(name: str) -> bool:
+    """Downloaded, so it loads without the network."""
+
+    if parakeet.is_parakeet(name):
+        return parakeet.available(name)
+    return whisper_installed(name)
+
+
+def ready(config: TranscriptionConfig) -> bool:
+    """Whether dictation can transcribe now: the wanted model is here, or, for Parakeet, the
+    Whisper model that resolve_model hands dictation to while Parakeet is missing."""
+
+    name = wanted(config)
+    if on_disk(name):
+        return True
+    return parakeet.is_parakeet(name) and on_disk(whisper_stand_in(config))
+
+
+def source(name: str) -> tuple[str, list[str] | None]:
+    """The Hugging Face repository a model comes from, and which of its files are fetched."""
+
+    if parakeet.is_parakeet(name):
+        return parakeet.repo(name), None if parakeet.use_mlx() else parakeet.ONNX_FILES
+    from faster_whisper.utils import _MODELS
+
+    return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
+
+
+def approximate_size(name: str) -> int | None:
+    """The download's size in bytes, before asking the hub; None when it isn't known."""
+
+    try:
+        repo, _files = source(name)
+    except ImportError:
+        return None
+    return SIZES.get(repo)
+
+
+def label(name: str) -> str:
+    """How people know a model: "Parakeet" or "Whisper small.en"."""
+
+    return "Parakeet" if parakeet.is_parakeet(name) else f"Whisper {name}"
+
+
+def missing_message(config: TranscriptionConfig) -> str:
+    """Why transcribing failed when the speech model is not downloaded: names the model the
+    settings ask for, not the Whisper that would have stood in for it."""
+
+    name = wanted(config)
+    return (
+        f"The speech model ({label(name)}, {name}) isn’t downloaded yet. "
+        "Download it in the Talkies window, or run talkies download-model"
+    )
+
+
+def plan(name: str) -> tuple[int | None, str | None]:
+    """The bytes still to download and the biggest file among them, asked of the hub (part of
+    the download the user asked for). The approximate size and no file when the hub can't say."""
+
+    repo, files = source(name)
+    try:
+        from huggingface_hub import snapshot_download
+
+        found = snapshot_download(repo, allow_patterns=files, dry_run=True)
+        pending = [item for item in found if item.will_download]
+    except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
+        LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
+        return SIZES.get(repo), None
+    if not pending:
+        return 0, None
+    biggest = max(pending, key=lambda item: item.file_size)
+    return sum(int(item.file_size) for item in pending), biggest.filename
+
+
+def cache_bytes(repo: str) -> int:
+    """Bytes in the repository's folder of the Hugging Face cache, partial files included.
+
+    A download's progress is read from here: faster-whisper turns the hub's progress bars off
+    (its disabled_tqdm), and the hub's own progress bars have changed shape between versions,
+    while a download has always written into ``blobs/<etag>.incomplete``.
+    """
+
+    from huggingface_hub import constants
+    from huggingface_hub.file_download import repo_folder_name
+
+    folder = Path(constants.HF_HUB_CACHE) / repo_folder_name(repo_id=repo, repo_type="model")
+    total = 0
+    for path in (folder / "blobs").glob("*"):
+        with contextlib.suppress(OSError):
+            total += path.lstat().st_size
+    return total
+
+
+def local_path(name: str) -> Path | None:
+    """The model's folder when it is downloaded, without contacting the network."""
+
+    try:
+        if parakeet.is_parakeet(name):
+            return parakeet.model_path(name, offline=True)
+        from faster_whisper.utils import download_model
+
+        return Path(download_model(name, local_files_only=True))
+    except Exception:  # noqa: BLE001 - not in the cache
+        return None
+
+
+def fetch(
+    name: str,
+    progress: Callable[[int], None] | None = None,
+    *,
+    terminal: bool = False,
+) -> Path:
+    """Download ``name`` into the Hugging Face cache; the network use the user asked for.
+
+    ``progress`` hears the bytes written so far, every half second; ``terminal`` shows the
+    hub's progress bars, for ``talkies download-model`` and ``talkies setup``.
+    """
+
+    if parakeet.is_parakeet(name) and not parakeet.runtime_installed():
+        raise RuntimeError(
+            f"{name} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again"
+        )
+    repo, _files = source(name)
+    stop = threading.Event()
+    watcher = None
+    if progress is not None:
+        start = cache_bytes(repo)
+
+        def watch() -> None:
+            while not stop.wait(POLL_SECONDS):
+                progress(max(0, cache_bytes(repo) - start))
+
+        watcher = threading.Thread(target=watch, name="talkies-download-progress", daemon=True)
+        watcher.start()
+    try:
+        if parakeet.is_parakeet(name):
+            return parakeet.model_path(name, offline=False)
+        from faster_whisper import utils as whisper_utils
+
+        with contextlib.ExitStack() as stack:
+            if terminal and hasattr(whisper_utils, "disabled_tqdm"):
+                # faster-whisper hides the download's progress (its disabled_tqdm): show it,
+                # as the other models' downloads do. A first download is hundreds of megabytes.
+                from unittest import mock
+
+                from tqdm.auto import tqdm
+
+                stack.enter_context(mock.patch.object(whisper_utils, "disabled_tqdm", tqdm))
+            return Path(whisper_utils.download_model(name))
+    finally:
+        stop.set()
+        if watcher is not None:
+            watcher.join(timeout=2)
+
+
+class Download:
+    """The speech model downloading in the background, for the window and the menu bar.
+
+    ``snapshot()`` is what the service's status reports: state ("downloading", then "loading"
+    while the new model loads, "done" or "failed"), bytes done and total, the file, the error.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self.model: str | None = None
+        self.state: str | None = None
+        self.done = 0
+        self.total: int | None = None
+        self.file: str | None = None
+        self.error: str | None = None
+
+    @property
+    def running(self) -> bool:
+        return self.state in {"downloading", "loading"}
+
+    def snapshot(self) -> dict[str, Any] | None:
+        with self._lock:
+            if self.state is None:
+                return None
+            total = self.total
+            done = min(self.done, total) if total else self.done
+            return {
+                "state": self.state,
+                "model": self.model,
+                "done": done,
+                "total": total,
+                "percent": int(done * 100 / total) if total else None,
+                "file": self.file,
+                "error": self.error,
+            }
+
+    def start(self, name: str, on_done: Callable[[], None]) -> bool:
+        """Begin downloading ``name``; False when a download is already under way.
+
+        ``on_done`` runs on the download's thread once the files are in, to load the model.
+        """
+
+        with self._lock:
+            if self.running:
+                return False
+            self.model, self.state, self.done, self.file, self.error = (
+                name,
+                "downloading",
+                0,
+                None,
+                None,
+            )
+            self.total = approximate_size(name)
+            self._thread = threading.Thread(
+                target=self._run, args=(name, on_done), name="talkies-download", daemon=True
+            )
+            self._thread.start()
+        return True
+
+    def wait(self, timeout: float | None = None) -> None:
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+
+    def _progress(self, done: int) -> None:
+        with self._lock:
+            self.done = max(self.done, done)
+
+    def _run(self, name: str, on_done: Callable[[], None]) -> None:
+        started = time.monotonic()
+        try:
+            total, biggest = plan(name)
+            with self._lock:
+                if total:
+                    self.total = total
+                self.file = biggest
+            fetch(name, self._progress)
+            with self._lock:
+                self.done = self.total or self.done
+                self.state = "loading"
+            LOG.info("Downloaded %s in %.0f s", name, time.monotonic() - started)
+            on_done()
+        except Exception as exc:  # noqa: BLE001 - shown in the window, with Retry
+            LOG.exception("Downloading %s failed", name)
+            with self._lock:
+                self.state = "failed"
+                self.error = _plain_error(exc)
+            return
+        with self._lock:
+            self.state = "done"
+
+
+def _plain_error(exc: Exception) -> str:
+    """The failure in words for the window: the network named when that is what failed."""
+
+    text = str(exc).strip() or type(exc).__name__
+    names = {type(item).__name__ for item in _chain(exc)}
+    if names & {"ConnectionError", "ConnectError", "Timeout", "ReadTimeout", "ConnectTimeout"}:
+        return "Couldn’t reach the model hub. Check the internet connection and try again"
+    if any(isinstance(item, OSError) and item.errno == 28 for item in _chain(exc)):
+        return "There isn’t enough disk space for the speech model"
+    return text.splitlines()[0][:200]
+
+
+def _chain(exc: BaseException) -> list[BaseException]:
+    seen: list[BaseException] = []
+    current: BaseException | None = exc
+    while current is not None and current not in seen:
+        seen.append(current)
+        current = current.__cause__ or current.__context__
+    return seen

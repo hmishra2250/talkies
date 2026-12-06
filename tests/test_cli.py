@@ -84,12 +84,26 @@ def test_first_run_in_a_terminal_sets_up_there_then_goes_on(monkeypatch) -> None
     assert cli._first_run(None) == 0  # a bare `talkies` would start dictating
 
 
-def test_first_run_from_the_app_grid_opens_a_terminal_for_the_download(monkeypatch) -> None:
+def test_first_run_from_the_app_grid_goes_to_the_window_for_the_download(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "first")
     monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
     monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    # The service and shortcuts, without the models; then the dashboard opens the window,
+    # whose Home downloads the speech model. No terminal.
+    assert cli._first_run("dashboard") is None
+    assert calls == [("setup", {"models": False})]
+
+
+def test_first_run_from_the_app_grid_opens_a_terminal_when_setup_fails(monkeypatch) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, "first")
+    monkeypatch.setattr(cli, "setup", lambda **kw: calls.append(("setup", kw)) or 1)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
     assert cli._first_run("dashboard") == 0
-    assert calls == [["/usr/bin/gnome-terminal", "--", "/usr/bin/talkies", "setup", "--open"]]
+    assert calls == [
+        ("setup", {"models": False}),
+        ["/usr/bin/gnome-terminal", "--", "/usr/bin/talkies", "setup", "--open"],
+    ]
 
 
 def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
@@ -126,3 +140,8 @@ def test_setup_downloads_the_models_before_starting_the_service(monkeypatch, tmp
     monkeypatch.setattr(cli, "_download_model", lambda model: 1)  # offline, say
     assert cli.setup() == 1
     assert "marked" not in order  # tried again next time
+    order.clear()
+    # From the app grid: no models here (the window downloads them), the service still set up.
+    monkeypatch.setattr(cli, "_download_model", lambda model: order.append(model) or 1)
+    assert cli.setup(models=False) == 0
+    assert order == ["<Control><Super>space", "marked"]

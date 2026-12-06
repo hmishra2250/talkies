@@ -64,6 +64,9 @@ class TranscriptionConfig:
     beam_size: int = 1
     vad_filter: bool = True
     initial_prompt: str = ""
+    # Transcribing never contacts the network. The one exception is downloading the speech
+    # model when the user asks (the window's Download button, the menu bar, or
+    # `talkies download-model`); nothing downloads it on its own.
     offline: bool = True
     # Keep the model loaded this long after the last use; releasing it restarts the service.
     model_idle_timeout_seconds: int = 1800
@@ -168,6 +171,8 @@ language = "en"
 beam_size = 1
 vad_filter = true
 initial_prompt = ""
+# Transcribing never contacts the network. The speech model is downloaded only when you ask:
+# the Download button on the window's Home page, or `talkies download-model`.
 offline = true
 # Release the model's memory (about 1 GB) after this many idle seconds; the next dictation then
 # waits for it to load again. Set to 0 to keep the model warm indefinitely.

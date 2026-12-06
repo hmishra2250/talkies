@@ -613,7 +613,10 @@ class AppCore:
                 response = {"ok": False, "error": str(exc)}
             finally:
                 self.pending = None
-            self.last_error = None if response.get("ok") else str(response.get("error"))
+            # A dictation refused for want of the speech model is no error: the pill says so
+            # and the window opens to the download.
+            refused = response.get("ok") or response.get("model_ready") is False
+            self.last_error = None if refused else str(response.get("error"))
             if self.last_error:
                 LOG.warning("%s failed: %s", command, self.last_error)
             with contextlib.suppress(Exception):
@@ -677,6 +680,30 @@ def ask_submenu() -> tuple[MenuItem, ...]:
     return tuple(items)
 
 
+def size_label(size: object) -> str:
+    """Bytes as Finder shows them: "2.5 GB", "661 MB"."""
+
+    if not isinstance(size, int) or size <= 0:
+        return ""
+    return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{round(size / 1e6)} MB"
+
+
+def add_model_item(add: Callable[..., None], status: dict[str, Any]) -> None:
+    """The speech model is missing: the item that downloads it, or how far its download is."""
+
+    download = status.get("model_download") or {}
+    if download.get("state") == "downloading":
+        percent = download.get("percent")
+        add(f"Downloading Speech Model, {percent or 0}%")
+    elif download.get("state") == "loading":
+        add("Loading Speech Model")
+    else:
+        size = size_label(download.get("total") or status.get("model_size"))
+        verb = "Retry Speech Model Download" if download.get("state") == "failed" else None
+        title = verb or (f"Download Speech Model ({size})" if size else "Download Speech Model")
+        add(f"{title}…", "downloadModel:")
+
+
 def menu_items(
     state: MenuState,
     status: dict[str, Any],
@@ -709,6 +736,8 @@ def menu_items(
         add(hold_hint(status.get("hold_key")))
     if last_error:
         add(f"Last Error: {last_error[:80]}")
+    if state.available and status.get("model_ready") is False:
+        add_model_item(add, status)
     items.append(SEPARATOR)
     usable = state.available and not state.busy
     if state.recording:
@@ -914,14 +943,15 @@ def app_running(path: Path | None = None) -> bool:
     return False
 
 
-def post_show_window() -> None:
-    """Ask the running app to show its window (works from any process of this user)."""
+def post_show_window(view: str | None = None) -> None:
+    """Ask the running app to show its window, on the page ``view`` if given (works from any
+    process of this user: the service asks for Home's model download)."""
 
     from Foundation import NSDistributedNotificationCenter
 
     # The runtime directory as the object: only the app serving these settings answers.
     NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
-        SHOW_WINDOW_NOTIFICATION, str(runtime_dir()), None, True
+        SHOW_WINDOW_NOTIFICATION, str(runtime_dir()), {"view": view} if view else None, True
     )
     _activate_running_app()
 
@@ -1375,8 +1405,14 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def openSettings_(self, _sender):  # noqa: N802
             self.showWindow("settings")
 
-        def showWindowNotification_(self, _note):  # noqa: N802
-            self.showWindow()
+        def showWindowNotification_(self, note):  # noqa: N802
+            info = note.userInfo() if note is not None else None
+            view = info.get("view") if info else None
+            self.showWindow(str(view) if view else None)
+
+        def downloadModel_(self, _sender):  # noqa: N802
+            self.core.dispatch({"command": "download_model"})
+            self.showWindow("home")
 
         def openPermission_(self, sender):  # noqa: N802
             name = str(sender.representedObject())

@@ -762,3 +762,44 @@ def test_a_window_opened_before_the_first_status_moves_to_the_real_dashboard() -
     assert macos_app.moved_window_base(True, {}) is None
     default = {"dashboard_url": macos_app.DEFAULT_DASHBOARD_URL}
     assert macos_app.moved_window_base(True, default) is None
+
+
+# --- the speech model on first run ---------------------------------------------------------------
+
+
+def _model_menu(status: dict) -> list:
+    status = {"ok": True, "state": "idle", "hold_key": "Fn", "permissions": GRANTED, **status}
+    state = macos_app.menu_state(status, microphone="granted")
+    items = macos_app.menu_items(state, status, microphone="granted")
+    return [item for item in items if "Speech Model" in item.title]
+
+
+def test_menu_offers_the_speech_model_while_it_is_missing() -> None:
+    assert _model_menu({"model_ready": True}) == []
+    assert _model_menu({}) == []  # an older service says nothing about it
+    (item,) = _model_menu({"model_ready": False, "model_size": 2_471_596_080})
+    assert item.title == "Download Speech Model (2.5 GB)…"
+    assert item.action == "downloadModel:" and item.enabled
+    (item,) = _model_menu({"model_ready": False, "model_size": 661_191_781})
+    assert item.title == "Download Speech Model (661 MB)…"
+
+
+def test_menu_shows_the_speech_model_download_and_a_retry() -> None:
+    downloading = {"state": "downloading", "percent": 42, "total": 2_471_596_080}
+    (item,) = _model_menu({"model_ready": False, "model_download": downloading})
+    assert item.title == "Downloading Speech Model, 42%" and not item.enabled
+    (item,) = _model_menu({"model_ready": False, "model_download": {"state": "loading"}})
+    assert item.title == "Loading Speech Model" and not item.enabled
+    failed = {"state": "failed", "error": "Couldn’t reach the model hub"}
+    (item,) = _model_menu({"model_ready": False, "model_download": failed})
+    assert item.title == "Retry Speech Model Download…" and item.action == "downloadModel:"
+
+
+def test_a_dictation_refused_for_the_model_is_not_a_menu_error() -> None:
+    def request(payload, *, autostart=True, timeout=900):
+        return {"ok": False, "error": "Download the speech model first", "model_ready": False}
+
+    supervisor = SimpleNamespace(alive=True, tick=lambda daemon_reachable: None)
+    core = macos_app.AppCore(supervisor, request=request)
+    core.dispatch({"command": "start", "mode": "dictation"}).join(timeout=5)
+    assert core.last_error is None

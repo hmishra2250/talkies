@@ -495,39 +495,18 @@ def _download_model(model: str) -> int:
             paths = diarize.model_files(offline=False)
         print(f"Ready: {paths[1].parent}")
         return 0
+    from . import speech_model
+
     model = model.removeprefix("whisper:")
-    if parakeet.is_parakeet(model):
-        if not parakeet.runtime_installed():
-            print(
-                f"{model} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again"
-            )
-            return 1
-        try:
-            path = parakeet.model_path(model, offline=True)
-            print(f"Already available offline: {model}")
-        except Exception:
-            print(f"Downloading {model} for offline use…")
-            path = parakeet.model_path(model, offline=False)
-        print(f"Ready: {path}")
-        return 0
-    from faster_whisper import utils as whisper_utils
-    from faster_whisper.utils import download_model
-
-    try:
-        path = download_model(model, local_files_only=True)
+    if parakeet.is_parakeet(model) and not parakeet.runtime_installed():
+        print(f"{model} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again")
+        return 1
+    path = speech_model.local_path(model)
+    if path is not None:
         print(f"Already available offline: {model}")
-    except Exception:
+    else:
         print(f"Downloading {model} for offline use…")
-        # faster-whisper hides the download's progress (its disabled_tqdm): show it, as the
-        # other models' downloads do. A first download is hundreds of megabytes.
-        with contextlib.ExitStack() as stack:
-            if hasattr(whisper_utils, "disabled_tqdm"):
-                from unittest import mock
-
-                from tqdm.auto import tqdm
-
-                stack.enter_context(mock.patch.object(whisper_utils, "disabled_tqdm", tqdm))
-            path = download_model(model)
+        path = speech_model.fetch(model, terminal=True)
     print(f"Ready: {path}")
     return 0
 
@@ -577,7 +556,11 @@ def _first_run(command: str | None) -> int | None:
         if status:
             return status
         return 0 if command is None else None  # a bare `talkies` would start dictating
-    # From the app grid (no terminal): the setup opens one for the download, then the window.
+    # From the app grid (no terminal): the service and shortcuts now, then on to the window,
+    # whose Home downloads the speech model with its progress. A terminal only when that fails,
+    # to show why.
+    if setup(models=False) == 0:
+        return 0 if command is None else None
     talkies = talkies_command()
     terminal = _terminal([*talkies, "setup", "--open"])
     if terminal and _launch(terminal):
@@ -600,10 +583,12 @@ def _first_run(command: str | None) -> int | None:
     return 0
 
 
-def setup(*, open_window: bool = False, hotkey: str = HOTKEY) -> int:
+def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = True) -> int:
     """Set Talkies up for this user: the speech models, then the service and shortcuts.
 
     A packaged install runs it on its first use (_first_run); ``talkies setup`` runs it again.
+    Without ``models`` (a first run from the app grid) the window downloads the speech model
+    instead, on its Home page.
     """
 
     import fcntl
@@ -616,13 +601,17 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY) -> int:
         print("Talkies is already being set up in another window.")
         return 0
     print("Setting up Talkies for you. This happens once.\n")
-    print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
-    try:
-        models = _download_model("auto")
-    except Exception as exc:  # the network, the disk, the model hub: say so and go on
-        print(f"   Couldn't download them: {exc}")
-        models = 1
-    print("\n2. Talkies' background service and keyboard shortcuts.")
+    downloaded = 0
+    if models:
+        print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
+        try:
+            downloaded = _download_model("auto")
+        except Exception as exc:  # the network, the disk, the model hub: say so and go on
+            print(f"   Couldn't download them: {exc}")
+            downloaded = 1
+        print("\n2. Talkies' background service and keyboard shortcuts.")
+    else:
+        print("Talkies' background service and keyboard shortcuts.")
     try:
         service_path, hotkey_command = install(hotkey)
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
@@ -633,9 +622,12 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY) -> int:
         if hotkey_command:
             print(f"   Dictation: {hotkey} (press, speak, press again)")
             print(f"   Voice note: {NOTE_BINDING} (again to save)")
-    if models == 0 and service_path:
+    if downloaded == 0 and service_path:
         mark_user_setup()
-        print("\nTalkies is ready. Press Ctrl+Super+Space, speak, then press it again.")
+        if models:
+            print("\nTalkies is ready. Press Ctrl+Super+Space, speak, then press it again.")
+        else:
+            print("\nNext, download the speech model in the Talkies window, on its Home page.")
         if open_window:
             main(["dashboard"])
         return 0

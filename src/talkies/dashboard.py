@@ -543,6 +543,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/hotkey/capture":
                 self._send_json({"ok": True, "capture": self.server.context.capture_hotkey()})
                 return
+            if parsed.path == "/api/model/download":
+                # Home's Download button: the one time Talkies fetches anything for speech.
+                self._send_json(self.server.context.service_call({"command": "download_model"}))
+                return
             if parsed.path == "/api/replacements":
                 payload = self._read_json()
                 phrase = str(payload.get("phrase", ""))

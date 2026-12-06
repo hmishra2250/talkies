@@ -17,7 +17,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import context, diarize, macos_notify, macos_window, systap
+from . import context, diarize, macos_notify, macos_window, speech_model, systap
 from .audio import make_recorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -115,6 +115,12 @@ PRIVATE_REFUSAL = (
 WRITE_UP_HANDOFF_CHARS = 120_000
 # The most a meeting's typed notes may hold (the window's notes box stops there too).
 MEETING_NOTES_CHARS = 100_000
+# Asked when the model is missing and a recording is wanted: shown on the pill, and the window
+# opens to its Download step.
+DOWNLOAD_FIRST = "Download the speech model first"
+# How long the answer to "is the speech model downloaded?" is trusted before looking again
+# (status is polled every second; a `talkies download-model` in a terminal is seen this soon).
+MODEL_CHECK_SECONDS = 5.0
 
 
 def _meeting_id(request: dict[str, Any]) -> int | None:
@@ -384,6 +390,11 @@ class TalkiesService:
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
+        # The speech model: downloaded or not (looked up now and then), and its download.
+        self.download = speech_model.Download()
+        self._model_ready: bool | None = None
+        self._model_checked = float("-inf")
+        self._model_lock = threading.Lock()  # the window and the menu ask at once
 
     @property
     def _model_name(self) -> str:
@@ -392,7 +403,91 @@ class TalkiesService:
         config = getattr(self.transcriber, "config", None)
         return str(getattr(config, "model", None) or self.config.transcription.model)
 
+    def model_ready(self, now: float | None = None) -> bool:
+        """Whether the speech model is downloaded, so dictation can transcribe.
+
+        A model that appeared since the last look (the window's download, or one in a terminal)
+        is put to use at once, without a restart.
+        """
+
+        if self.transcriber.loaded:
+            return True
+        current = time.monotonic() if now is None else now
+        with self._model_lock:
+            if self._model_ready is None or current - self._model_checked >= MODEL_CHECK_SECONDS:
+                ready = speech_model.ready(self.config.transcription)
+                self._model_checked = current
+                if ready and self._model_ready is False and not self.download.running:
+                    self._use_new_model()
+                self._model_ready = ready
+            return bool(self._model_ready)
+
+    def _use_new_model(self) -> None:
+        """Build the transcriber again for the model just downloaded: the one built at start
+        stood in for it (Whisper small.en for a missing Parakeet) or can't load at all."""
+
+        old = self.transcriber
+        self.transcriber = make_transcriber(self.config.transcription, fallback=True)
+        LOG.info("Speech model downloaded: using %s", self._model_name)
+        if self.active is None and not old.loaded:
+            try:
+                old.close()
+            except Exception:  # noqa: BLE001 - letting go of what never loaded
+                LOG.debug("Closing the transcriber built before the download", exc_info=True)
+
+    def download_model(self) -> dict[str, Any]:
+        """Download the speech model in the background (the one network use Talkies makes for
+        transcription, and only when asked), then load it."""
+
+        name = speech_model.wanted(self.config.transcription)
+        if speech_model.on_disk(name):
+            self._model_ready = None  # look again now: it may have just arrived
+            self.model_ready()
+            return {**self.status(), "started": False}
+        started = self.download.start(name, self._model_downloaded)
+        if started:
+            LOG.info("Downloading %s, as asked", name)
+        return {**self.status(), "started": started}
+
+    def _model_downloaded(self) -> None:
+        """On the download's thread: the files are in; load the model now, no restart."""
+
+        self._use_new_model()
+        self._model_ready, self._model_checked = True, time.monotonic()
+        self.transcriber.load()
+        self._last_model_activity = time.monotonic()
+        LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
+        publish({"kind": "done", "message": "Speech model ready"})
+
+    def _model_missing(self, exc: Exception) -> Exception:
+        """A transcription failure, in words that name the missing model when that is why."""
+
+        self._model_ready = None
+        if self.model_ready():
+            return exc
+        return RuntimeError(speech_model.missing_message(self.config.transcription))
+
+    def _ask_for_model(self) -> dict[str, Any]:
+        """A recording wanted before the model is here: say so on the pill and open the window
+        to its Download step, instead of an error."""
+
+        downloading = self.download.running
+        snapshot = self.download.snapshot() or {}
+        publish(
+            {
+                "kind": "info",
+                "message": "Downloading the speech model" if downloading else DOWNLOAD_FIRST,
+                "detail": f"{snapshot.get('percent') or 0}%" if downloading else "",
+            }
+        )
+        show_window("home", self.dashboard_url)
+        return {"ok": False, "error": DOWNLOAD_FIRST, "model_ready": False}
+
     def warm_model(self) -> None:
+        if not self.model_ready():
+            # Nothing to load yet: the window and the menu offer the download.
+            LOG.info("No speech model downloaded yet (%s)", self.config.transcription.model)
+            return
         try:
             self.transcriber.load()
             self._last_model_activity = time.monotonic()
@@ -420,6 +515,8 @@ class TalkiesService:
             return False  # a restart would kill the write-up before it is saved
         if self._separating:
             return False  # or "Telling the voices apart…" would never finish
+        if self.download.running:
+            return False  # a restart would stop the speech model's download
         # stop() clears self.active before transcribing, so an in-flight request is
         # the only signal that recycling now would kill a transcription mid-way.
         if self._operation_lock.locked():
@@ -445,6 +542,12 @@ class TalkiesService:
             "started_at": active.started_at.isoformat() if active else None,
             "model": self._model_name,
             "model_loaded": self.transcriber.loaded,
+            # The speech model: downloaded or not, what the download would fetch and weigh,
+            # and the download's progress once asked for.
+            "model_ready": self.model_ready(),
+            "model_needed": (needed := speech_model.wanted(self.config.transcription)),
+            "model_size": speech_model.approximate_size(needed),
+            "model_download": self.download.snapshot(),
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
@@ -464,6 +567,10 @@ class TalkiesService:
             raise ValueError(f"Unknown mode: {mode}")
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
+        if mode in {"dictation", "command"} and not self.model_ready():
+            # Typed modes need the text now. A note or meeting still records: its audio is
+            # kept, to transcribe once the model is here.
+            return self._ask_for_model()
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
@@ -876,6 +983,7 @@ class TalkiesService:
                 raw_text, metadata = self.transcriber.transcribe(path)
             timing["transcribe"] = time.perf_counter() - clock - timing["audio"]
         except Exception as exc:
+            exc = self._model_missing(exc)
             self._finishing = None
             notes = active.notes.strip()
             self.store.save(
@@ -1163,10 +1271,13 @@ class TalkiesService:
             publish({"kind": "work", "message": "Transcribing"})
             try:
                 raw_text, metadata = _transcribe_again(self.transcriber, path, item)
-            except Exception:
+            except Exception as exc:
                 publish(
                     {"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"}
                 )
+                missing = self._model_missing(exc)
+                if missing is not exc:
+                    raise missing from exc
                 raise
             finally:
                 self._last_model_activity = time.monotonic()
@@ -2406,6 +2517,9 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command == "download_model":
+            # Outside the operation lock: it only starts the download's thread.
+            return self.download_model()
         if command == "live_transcript":
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")
@@ -2469,11 +2583,19 @@ class TalkiesService:
             )
             if ends_recording and request.get("source") != "hotkey":
                 self._release_hotkey()
+            if (
+                command in {"stop", "cancel"}
+                and not self.active
+                and request.get("source") == "hotkey"
+            ):
+                # The key let go after a start that was refused (no speech model yet, an
+                # update): the pill already said why; nothing went wrong.
+                return {"ok": False, "error": "Nothing is being recorded"}
             if command == "hold_for_update":
                 # The installer is about to quit Talkies: agree only when nothing is under way,
                 # and from then on refuse new recordings, so none starts in the gap between
                 # this answer and the quit (one did, and was cut off).
-                if self.active or self._writing_up or self._separating:
+                if self.active or self._writing_up or self._separating or self.download.running:
                     return {"ok": True, "held": False}
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
@@ -2577,6 +2699,25 @@ class TalkiesService:
             return {"ok": False, "error": str(exc)}
         finally:
             self._operation_lock.release()
+
+
+def show_window(page: str, dashboard_url: str | None) -> None:
+    """Bring the Talkies window forward on ``page``, from the service, without waiting."""
+
+    def show() -> None:
+        try:
+            if IS_MACOS:
+                from .macos_app import post_show_window
+
+                post_show_window(page)
+            elif dashboard_url:
+                from . import gnome_window
+
+                gnome_window.show(dashboard_url, page)
+        except Exception:  # noqa: BLE001 - the pill has said it; the window is a courtesy
+            LOG.warning("Couldn't open the window on %s", page, exc_info=True)
+
+    threading.Thread(target=show, name="talkies-show-window", daemon=True).start()
 
 
 def open_permissions() -> dict[str, Any]:

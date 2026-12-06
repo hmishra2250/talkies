@@ -5,6 +5,7 @@
 
 const POLL_MS = 4000;
 const LIVE_POLL_MS = 1500;
+const DOWNLOAD_POLL_MS = 1000; // the speech model's download, while its progress bar shows
 const TYPING_WPM = 40;
 
 const nodes = {
@@ -132,6 +133,7 @@ const S = {
   arriving: "", // the page an item was opened from, on the way to History
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
+  modelAsked: false, // the Download button was pressed and the service hasn't answered yet
 };
 
 function go(page) {
@@ -241,7 +243,11 @@ async function loadHealth() {
   // Whether the recording that is being saved now was a note, for the Voice notes page.
   if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
   else if (!S.service?.busy) S.noteRecording = false;
-  const sig = JSON.stringify([S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions]);
+  const download = S.service?.model_download;
+  const sig = JSON.stringify([
+    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions,
+    S.service?.model_ready, download?.state, download?.done, download?.error,
+  ]);
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
     if (S.page === "home" || S.page === "settings" || S.page === "notes") updatePage();
@@ -636,6 +642,13 @@ function renderStatus() {
     state = "busy";
     title = "Transcribing";
     detail = service.model || "";
+  } else if (service.model_download?.state === "downloading" || service.model_download?.state === "loading") {
+    state = "busy";
+    title = "Downloading the speech model";
+    detail = service.model_download.state === "loading" ? "Getting it ready" : `${service.model_download.percent || 0}%`;
+  } else if (service.model_ready === false) {
+    title = "Almost ready";
+    detail = "Download the speech model";
   }
   S.status = { state, title, detail };
   nativeSync();
@@ -760,6 +773,7 @@ function homePage() {
   return `
     <div class="head"><div><h2 class="big">${fmt(words)} ${plural(words, "word")} ${week ? "this week" : "this month"}</h2>
       <p class="lead">${esc(lead)}</p></div>${mac() ? "" : rangeTool(toolSpec())}</div>
+    ${modelMissing() ? setupPanel() : ""}
     <div class="sh"><h2>Words per day</h2>${legend}</div>
     ${chart(shown, week ? 7 : 0)}
     <div class="sh"><h2>Recent</h2><button type="button" class="link" data-page-link="history">Show all</button></div>
@@ -768,7 +782,7 @@ function homePage() {
         ? `<div class="grp">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`
         : '<div class="grp"><p class="empty">Nothing yet.</p></div>'
     }
-    ${setupPanel()}`;
+    ${modelMissing() ? "" : setupPanel()}`;
 }
 
 // The sentence under the weekly total: the comparison that explains it. Only gains are called
@@ -835,9 +849,11 @@ function firstRunPage() {
   const key = talkKey();
   const noteChord = noteKeys();
   const notes = noteChord ? caps(noteChord, !mac()) : "";
+  const first = modelMissing() ? setupPanel() : "";
   return `
     <h2 class="big">Welcome to Talkies</h2>
     <p class="lead">Speech becomes text on ${where()}. No account, and nothing is uploaded.</p>
+    ${first}
     <div class="sh"><h2>Try it</h2></div>
     <div class="grp try">
       <span class="keycap${live ? " lit" : ""}">${esc(key)}</span>
@@ -845,12 +861,19 @@ function firstRunPage() {
       <p>Click into any text field first. What you say is pasted at the cursor, and every dictation shows up here.</p>
       ${notes ? `<p>For a voice note that is kept and never pasted, press <span class="keys">${notes}</span>.</p>` : ""}
     </div>
-    ${setupPanel()}`;
+    ${first ? "" : setupPanel()}`;
+}
+
+// The service has said its speech model isn't downloaded (an older service says nothing).
+function modelMissing() {
+  return S.service?.model_ready === false && !S.offline;
 }
 
 function setupPanel() {
   const service = S.service || {};
   const steps = [];
+  // First: nothing is transcribed until the speech model is on this computer.
+  if (service.model_ready !== undefined && !S.offline) steps.push(["model", Boolean(service.model_ready), null]);
   if (service.permissions) {
     const ok = Object.values(service.permissions).every(Boolean);
     steps.push(["Allow Accessibility and Input Monitoring", ok, "settings"]);
@@ -864,11 +887,65 @@ function setupPanel() {
     <div class="grp todo">${steps
       .map(
         ([text, ok, page]) =>
-          `<div class="row"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span>${esc(text)}</span>${
+          text === "model" ? modelStep(service, ok) : `<div class="row"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span>${esc(text)}</span>${
             !ok && page ? `<button type="button" class="link" data-page-link="${page}">${page === "settings" ? "Open Settings" : page === "shortcuts" ? "Choose" : "Add one"}</button>` : "<span></span>"
           }</div>`,
       )
       .join("")}</div>`;
+}
+
+// The speech model's step: its size and a Download button; then a progress bar in megabytes
+// and percent; an error with Retry when the download failed.
+function modelStep(service, ok) {
+  const download = service.model_download || {};
+  const name = modelName(download.model || service.model_needed);
+  const size = sizeLabel(download.total || service.model_size);
+  let detail = `${name}${size ? `, ${size}` : ""}. It stays on ${where()}, and transcribing never needs the internet.`;
+  let extra = "";
+  let action = "<span></span>";
+  if (ok) {
+    detail = `${name} is on ${where()}.`;
+  } else if (download.state === "downloading") {
+    const percent = Math.max(0, Math.min(100, Number(download.percent) || 0));
+    const total = download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB";
+    detail = `${fmt(megabytes(download.done))}${total}, ${percent}%`;
+    extra = `<span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span>`;
+  } else if (download.state === "loading") {
+    detail = "Downloaded. Getting it ready…";
+    extra = '<span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i style="width:100%"></i></span>';
+  } else if (download.state === "failed") {
+    detail = `Couldn’t download it. ${String(download.error || "Something went wrong").replace(/\.$/, "")}.`;
+    action = '<button type="button" class="btn pri" data-action="model-download">Retry</button>';
+  } else {
+    action = `<button type="button" class="btn pri" data-action="model-download"${S.modelAsked ? " disabled" : ""}>Download</button>`;
+  }
+  const tone = download.state === "failed" && !ok ? " err" : "";
+  return `<div class="row model-step" data-region="model-step"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span class="step"><span>Download the speech model</span><span class="s${tone}" aria-live="polite">${esc(detail)}</span>${extra}</span>${action}</div>`;
+}
+
+function megabytes(bytes) {
+  return Math.round((Number(bytes) || 0) / 1e6);
+}
+
+// Bytes as Finder and Files show them: "2.5 GB", "661 MB".
+function sizeLabel(bytes) {
+  const value = Number(bytes) || 0;
+  if (!value) return "";
+  return value >= 1e9 ? `${(value / 1e9).toFixed(1)} GB` : `${fmt(megabytes(value))} MB`;
+}
+
+async function downloadModel() {
+  S.modelAsked = true;
+  updatePage();
+  try {
+    const response = await sendJson("/api/model/download", "POST", {});
+    S.service = { ...(S.service || {}), ...response };
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.modelAsked = false;
+  await loadHealth();
+  if (S.page === "home") updatePage();
 }
 
 /* Insights: for the curious */
@@ -1911,6 +1988,9 @@ async function onClick(event) {
     case "reconnect":
       await refreshAll();
       break;
+    case "model-download":
+      await downloadModel();
+      break;
     case "side":
       if (root.dataset.side) delete root.dataset.side;
       else root.dataset.side = "open";
@@ -2792,6 +2872,11 @@ function boot() {
   window.setInterval(() => {
     if (!document.hidden && S.page === "notes") paintNoteClock();
   }, 1000);
+  // The speech model's progress bar moves every second, not every four.
+  window.setInterval(() => {
+    const state = S.service?.model_download?.state;
+    if (!document.hidden && (state === "downloading" || state === "loading")) loadHealth();
+  }, DOWNLOAD_POLL_MS);
   // The Meeting page follows the live transcript more closely than the rest of the window.
   window.setInterval(async () => {
     if (document.hidden || S.page !== "meetings" || S.offline) return;

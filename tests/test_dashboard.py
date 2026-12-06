@@ -676,3 +676,15 @@ def test_the_voice_notes_page_starts_and_stops_a_note(tmp_path: Path) -> None:
         assert service.requests[-1] == {"command": "stop_note"}
     finally:
         handle.shutdown()
+
+
+def test_dashboard_download_button_asks_the_service_for_the_model(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0)
+    try:
+        response = _send_json(f"{handle.url}api/model/download", "POST", {})
+    finally:
+        handle.shutdown()
+    assert response["ok"] is True
+    assert service.requests == [{"command": "download_model"}]

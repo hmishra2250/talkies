@@ -33,18 +33,18 @@ macOS or later.
 
    The menu shows which permissions are missing and opens the right pane in System Settings.
    After allowing Accessibility or Input Monitoring, quit Talkies and open it again.
-5. **The speech model.** It is not in the app, and Talkies does not download it on its own yet
-   (the transcription `offline` setting is on by default). Until it is downloaded, every
-   dictation fails with a "Talkies model error". Download it once in Terminal, then quit and
-   reopen Talkies:
+5. **The speech model.** It is not in the app. The first time, Talkies' Home page shows
+   **Download the speech model** with its size (Parakeet on Apple Silicon, about 2.5 GB) and a
+   Download button, and the menu bar has **Download Speech Model…**. The download shows its
+   progress, and Talkies uses the model as soon as it is in, without a restart. A dictation
+   before then says "Download the speech model first" and opens the window at that step. It is
+   cached in `~/.cache/huggingface`. Terminal users can still run:
 
    ```sh
    /Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies download-model auto
    ```
 
-   That is Parakeet on Apple Silicon, about 2.3 GB, cached in `~/.cache/huggingface`. For
-   telling speakers apart in meetings, also run the same command with `voices` instead of
-   `auto`.
+   For telling speakers apart in meetings, run the same command with `voices` instead of `auto`.
 
 ### ffmpeg
 
@@ -193,18 +193,19 @@ AppArmor profile for the window. Nothing else needs to be set up.
 Open **Talkies** from the app grid, or run `talkies` in a terminal. The first time, Talkies sets
 itself up for you:
 
-1. It downloads the speech models (about 1.2 GB: Parakeet, Whisper small.en as a fallback, and
-   the models that tell meeting speakers apart) into `~/.cache/huggingface`, showing their
-   progress. From the app grid, this happens in a terminal window that Talkies opens. After
-   this, transcription runs offline.
-2. It enables and starts the background service (`systemctl --user status talkies`).
-3. It adds the GNOME shortcuts: Ctrl+Super+Space to dictate (press, speak, press again),
+1. It enables and starts the background service (`systemctl --user status talkies`).
+2. It adds the GNOME shortcuts: Ctrl+Super+Space to dictate (press, speak, press again),
    Ctrl+Super+N for a voice note and Ctrl+Super+M to paste the meeting so far.
-4. It opens the Talkies window.
+3. The speech model. From the app grid, Talkies opens its window, whose Home page shows
+   **Download the speech model** with its size (Parakeet, about 660 MB) and a Download button,
+   then the download's progress. Talkies uses the model as soon as it is in, without a restart.
+   From a terminal, `talkies` downloads the speech models there instead (about 1.2 GB: Parakeet,
+   Whisper small.en as a fallback, and the models that tell meeting speakers apart), showing
+   their progress, then opens the window. After this, transcription runs offline.
 
-If the download fails, for example when you're offline, run `talkies setup` to try again. Run
-`talkies doctor` to check the setup. After an upgrade, the next `talkies` command restarts the
-service on the new version.
+If a download fails, for example when you're offline, press Retry in the window, or run
+`talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
+next `talkies` command restarts the service on the new version.
 
 Dictation pastes with xdotool and xclip, so it needs an **Xorg** session ("Ubuntu on Xorg" on
 the login screen). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12

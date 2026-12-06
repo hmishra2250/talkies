@@ -711,3 +711,137 @@ return { moved, off: nodes.page.innerHTML };
     )
     assert result["moved"] == "<kbd>right ⌥</kbd><kbd>J</kbd>"
     assert "menu bar" in result["off"] and "<kbd>" not in result["off"]
+
+
+# --- the speech model on first run ---------------------------------------------------------------
+
+MODEL = """
+let service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v2",
+  model_size: 2471596080, model_download: null };
+H.routes["/api/health"] = () => ({ ok: true, service, build: "b1" });
+H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
+S.insights.clear(); // boot asked before these routes were set
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+const step = () => {
+  const html = nodes.page.innerHTML;
+  const at = html.indexOf('data-region="model-step"');
+  return at < 0 ? "" : html.slice(at, html.indexOf("</div>", at));
+};
+"""
+
+
+def test_home_offers_the_speech_model_first_with_its_size(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODEL
+        + """
+await refreshAll();
+await H.advance(0);
+const html = nodes.page.innerHTML;
+return {
+  step: step(),
+  first: html.indexOf("model-step") < html.indexOf("Try it"),
+  status: S.status,
+};
+""",
+    )
+    assert "Download the speech model" in result["step"]
+    assert "Parakeet, 2.5 GB. It stays on this Mac" in result["step"]
+    assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
+    assert result["first"]  # before Try it: nothing is transcribed without it
+    assert result["status"] == {
+        "state": "ready",
+        "title": "Almost ready",
+        "detail": "Download the speech model",
+    }
+
+
+def test_download_shows_progress_in_megabytes_and_percent(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODEL
+        + """
+H.routes["/api/model/download"] = () => {
+  service = { ...service, model_download: { state: "downloading", model: "parakeet-tdt-0.6b-v2",
+    done: 0, total: 2471596080, percent: 0, file: "model.safetensors", error: null } };
+  return { ok: true, started: true, ...service };
+};
+await refreshAll();
+await H.advance(0);
+await click({ action: "model-download" });
+const started = step();
+service = {
+  ...service, model_download: { ...service.model_download, done: 1235798040, percent: 50 },
+};
+await loadHealth();
+return { posted: H.sent("/api/model/download").length, started, half: step(), status: S.status };
+""",
+    )
+    assert result["posted"] == 1
+    assert "0 of 2,472 MB, 0%" in result["started"]
+    assert "1,236 of 2,472 MB, 50%" in result["half"]
+    assert 'role="progressbar"' in result["half"] and 'aria-valuenow="50"' in result["half"]
+    assert "width:50%" in result["half"]
+    assert 'data-action="model-download"' not in result["half"]  # no second download
+    assert result["status"]["title"] == "Downloading the speech model"
+    assert result["status"]["detail"] == "50%"
+
+
+def test_a_failed_download_shows_why_and_retry(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODEL
+        + """
+const why = "Couldn’t reach the model hub. Check the internet connection and try again";
+service = { ...service, model_download: { state: "failed", done: 10, total: 2471596080,
+  percent: 0, error: why } };
+await refreshAll();
+await H.advance(0);
+const failed = step();
+await click({ action: "model-download" });
+return { failed, posted: H.sent("/api/model/download").length };
+""",
+    )
+    assert (
+        "Couldn’t download it. Couldn’t reach the model hub. Check the internet connection "
+        "and try again." in result["failed"]
+    )
+    assert 'class="s err"' in result["failed"]
+    assert ">Retry<" in result["failed"]
+    assert result["posted"] == 1
+
+
+def test_the_step_is_ticked_once_the_model_is_ready(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODEL
+        + """
+await refreshAll();
+await H.advance(0);
+service = { ...service, model_ready: true, model_download: { state: "done", done: 2471596080,
+  total: 2471596080, percent: 100, model: "parakeet-tdt-0.6b-v2" } };
+await loadHealth();
+const html = nodes.page.innerHTML;
+return { step: step(), last: html.indexOf("model-step") > html.indexOf("Try it"),
+  status: S.status.title };
+""",
+    )
+    assert 'class="tick done"' in result["step"]
+    assert "Parakeet is on this Mac." in result["step"]
+    assert result["last"]  # back in its place under Try it, done
+    assert result["status"] == "Ready"
+
+
+def test_an_older_service_shows_no_model_step(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MODEL
+        + """
+service = { state: "idle" };
+await refreshAll();
+await H.advance(0);
+return step();
+""",
+    )
+    assert result == ""

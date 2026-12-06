@@ -1,6 +1,19 @@
+import ipaddress
+import socket
+
 import pytest
 
-from talkies import audio, cli, daemon, gnome_window, injector, install, macos_notify, media
+from talkies import (
+    audio,
+    cli,
+    daemon,
+    gnome_window,
+    injector,
+    install,
+    macos_notify,
+    media,
+    speech_model,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -41,3 +54,50 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Nothing in the tests reaches the network: no model download, no hub lookup. Local
+    sockets (the service's, the dashboard on 127.0.0.1) still work."""
+
+    def local(address) -> bool:
+        if not isinstance(address, tuple):
+            return True  # a Unix socket
+        host = str(address[0])
+        if host == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(host.split("%")[0]).is_loopback
+        except ValueError:
+            return False
+
+    connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def guarded(original):
+        def call(self, address):
+            if not local(address):
+                raise AssertionError(f"tests must not reach the network ({address!r})")
+            return original(self, address)
+
+        return call
+
+    resolve = socket.getaddrinfo
+
+    def getaddrinfo(host, *args, **kwargs):
+        if host not in (None, "localhost") and not local((host, 0)):
+            raise AssertionError(f"tests must not look up {host!r}")
+        return resolve(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded(connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guarded(connect_ex))
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+
+
+@pytest.fixture(autouse=True)
+def speech_model_downloaded(monkeypatch):
+    """The speech model counts as downloaded, whatever this machine has; the first-run tests
+    say otherwise for themselves."""
+
+    monkeypatch.setattr(speech_model, "on_disk", lambda name: True)
