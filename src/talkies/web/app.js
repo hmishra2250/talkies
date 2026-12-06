@@ -86,12 +86,13 @@ const S = {
   count: null,
   settings: null,
   people: null,
+  build: "", // the window files' fingerprint this page was loaded with
   hotkey: null,
   insights: new Map(),
   homeDays: 7,
   insightDays: 30,
   recent: [],
-  hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, error: "" },
+  hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   editing: false,
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
@@ -153,6 +154,10 @@ async function poll() {
   if (before !== null && S.count !== before) {
     S.insights.clear();
     S.notes = null;
+    // Every list is out of date, not just this page's: History and Meetings load afresh
+    // when next opened (History kept showing the morning's dictations under Home's new ones).
+    S.hist.stale = true;
+    S.meetings = null;
     await load(S.page, { fresh: true });
   }
 }
@@ -164,7 +169,9 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "insights") {
       await loadInsights(S.insightDays);
     } else if (page === "history") {
-      await Promise.all([loadNotesModel(), !S.hist.loaded || fresh ? loadHistory({ reset: true }) : null]);
+      const stale = !S.hist.loaded || fresh || S.hist.stale;
+      S.hist.stale = false;
+      await Promise.all([loadNotesModel(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -185,6 +192,15 @@ async function loadHealth() {
     const response = await getJson("/api/health");
     S.service = response.service || {};
     S.offline = false;
+    // Talkies was updated while this window stayed open: load the new page, unless the user
+    // is typing (they'll get it on the next check after they stop).
+    if (response.build) {
+      if (!S.build) S.build = response.build;
+      else if (response.build !== S.build && !S.editing && !document.activeElement?.matches?.("input, textarea, select")) {
+        window.location.reload();
+        return;
+      }
+    }
   } catch {
     S.offline = true;
   }

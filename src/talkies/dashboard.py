@@ -14,6 +14,23 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 WEB_ROOT = resources.files("talkies") / "web"
+
+
+def _web_build() -> str:
+    """A fingerprint of the window's files: an open window reloads when it changes, so it never
+    runs an old page against a newer Talkies (a window open across an update did)."""
+
+    import hashlib
+
+    digest = hashlib.sha256()
+    for item in sorted(WEB_ROOT.iterdir(), key=lambda entry: entry.name):
+        if item.is_file():
+            digest.update(item.name.encode())
+            digest.update(item.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+WEB_BUILD = _web_build()
 MAX_BODY_BYTES = 64_000
 VALID_STATUSES = {"pasted", "saved", "cancelled", "failed"}
 VALID_MODES = {"dictation", "note", "meeting"}
@@ -631,7 +648,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json(context.service_call({"command": "models"}))
             return
         if path == "/api/health":
-            self._send_json({"ok": True, "service": context.service_status()})
+            self._send_json({"ok": True, "build": WEB_BUILD, "service": context.service_status()})
             return
         if path == "/api/history":
             limit = _bounded_int(_first(query, "limit") or "50", default=50, lower=1, upper=200)

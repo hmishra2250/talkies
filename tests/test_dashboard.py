@@ -561,3 +561,20 @@ def test_the_window_gets_no_word_times_or_voiceprints() -> None:
         "voices": {"them-1": {"name": "Priya", "seconds": 40.0}},
         "model": "parakeet",
     }
+
+
+def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_update(
+    tmp_path: Path,
+) -> None:
+    from talkies import dashboard
+
+    handle = start_dashboard(TranscriptStore(tmp_path / "history.sqlite3"), port=0)
+    try:
+        health = _read_json(f"{handle.url}api/health")
+        assert health["build"] == dashboard.WEB_BUILD
+        assert len(health["build"]) == 12
+    finally:
+        handle.shutdown()
+    app = (dashboard.WEB_ROOT / "app.js").read_text()
+    assert "response.build !== S.build" in app and "window.location.reload()" in app
+    assert "S.hist.stale = true" in app  # new dictations reach History when it next opens
