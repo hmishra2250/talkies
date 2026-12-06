@@ -508,3 +508,23 @@ def test_fixing_a_word_suggests_a_dictionary_entry(tmp_path: Path) -> None:
         assert response["learned"] == [{"heard": "Jithub", "written": "GitHub"}]
     finally:
         handle.shutdown()
+
+
+def test_naming_a_voice_goes_to_the_service_and_returns_the_meeting(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    meeting = store.save(
+        mode="meeting", text="hi", audio_path=None, note_path=None, metadata={"voices": {}}
+    )
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0)
+    try:
+        url = f"{handle.url}api/transcripts/{meeting}/voices"
+        named = _send_json(url, "POST", {"voice": "them-2", "name": "Priya"})
+        assert named["ok"] and named["item"]["id"] == meeting
+        _send_json(url, "POST", {"again": True})
+        assert service.requests[-2:] == [
+            {"command": "name_voice", "transcript_id": meeting, "voice": "them-2", "name": "Priya"},
+            {"command": "separate_voices", "transcript_id": meeting},
+        ]
+    finally:
+        handle.shutdown()

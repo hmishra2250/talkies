@@ -540,6 +540,26 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path.endswith("/voices"):
+                # Name a voice in a meeting ({"voice": "them-2", "name": "Priya"}), or tell the
+                # voices apart again ({"again": true}).
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/voices"))
+                payload = self._read_json()
+                request: dict[str, object] = (
+                    {"command": "separate_voices", "transcript_id": transcript_id}
+                    if payload.get("again")
+                    else {
+                        "command": "name_voice",
+                        "transcript_id": transcript_id,
+                        "voice": str(payload.get("voice") or ""),
+                        "name": str(payload.get("name") or ""),
+                    }
+                )
+                response = self.server.context.service_call(request)
+                if response.get("ok"):
+                    response["item"] = self.server.context.get(transcript_id)
+                self._send_json(response)
+                return
             if parsed.path.endswith("/paste"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
                 self._send_json({"ok": True, "result": self.server.context.repaste(transcript_id)})

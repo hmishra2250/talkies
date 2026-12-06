@@ -246,6 +246,68 @@ def _voiceprint(extractor: Any, samples: Any, turns: list[Turn]) -> Any:
     return mean / float(np.linalg.norm(mean))
 
 
+def similarity(a: Any, b: Any) -> float:
+    """Cosine similarity of two voiceprints (stored unit length); 0 when either is missing."""
+
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    return float(sum(x * y for x, y in zip(a, b, strict=True)))
+
+
+def combined(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
+    """One voice from two: talk time added, voiceprints averaged by it, a's other fields kept."""
+
+    import numpy as np
+
+    a_seconds, b_seconds = float(a.get("seconds") or 0), float(b.get("seconds") or 0)
+    out = {**a, "seconds": round(a_seconds + b_seconds, 1)}
+    prints = [
+        (np.array(voice["embedding"], dtype=np.float32), max(seconds, 1e-3))
+        for voice, seconds in ((a, a_seconds), (b, b_seconds))
+        if voice.get("embedding")
+    ]
+    if prints:
+        mean = sum(vector * weight for vector, weight in prints)
+        norm = float(np.linalg.norm(mean))
+        if norm:
+            out["embedding"] = [round(float(x), 5) for x in mean / norm]
+    return out
+
+
+def carry_names(
+    voices: dict[str, Any], previous: dict[str, Any] | None, min_similarity: float = 0.8
+) -> dict[str, Any]:
+    """Names given to the voices of an earlier pass, on the matching voices of this one.
+
+    Telling the voices apart again (after a change of models, say) numbers them afresh; each
+    named voice of before goes to the new voice its print matches best, if it matches well.
+    """
+
+    named = {
+        key: value
+        for key, value in (previous or {}).items()
+        if value.get("name") and value.get("embedding")
+    }
+    out = {key: dict(value) for key, value in voices.items()}
+    taken: set[str] = set()
+    pairs = sorted(
+        (
+            (similarity(new["embedding"], old["embedding"]), key, old_key)
+            for key, new in out.items()
+            for old_key, old in named.items()
+        ),
+        reverse=True,
+    )
+    for score, key, old_key in pairs:
+        if score < min_similarity:
+            break
+        if out[key].get("name") or old_key in taken:
+            continue
+        out[key]["name"] = named[old_key]["name"]
+        taken.add(old_key)
+    return out
+
+
 def merge_similar(result: dict[str, Any], min_similarity: float = 0.6) -> dict[str, Any]:
     """Voices whose voiceprints match taken as one person.
 
@@ -276,14 +338,7 @@ def merge_similar(result: dict[str, Any], min_similarity: float = 0.6) -> dict[s
         _, keep, gone = best
         if (voices[gone].get("seconds") or 0) > (voices[keep].get("seconds") or 0):
             keep, gone = gone, keep
-        a_seconds = float(voices[keep].get("seconds") or 0)
-        b_seconds = float(voices[gone].get("seconds") or 0)
-        mean = prints[keep] * max(a_seconds, 1e-3) + prints[gone] * max(b_seconds, 1e-3)
-        voices[keep] = {
-            "seconds": round(a_seconds + b_seconds, 1),
-            "embedding": [round(float(x), 5) for x in mean / float(np.linalg.norm(mean))],
-        }
-        del voices[gone]
+        voices[keep] = combined(voices[keep], voices.pop(gone))
         for turn in turns:
             if str(int(turn[2])) == gone:
                 turn[2] = int(keep)

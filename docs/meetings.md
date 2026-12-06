@@ -102,6 +102,15 @@ with a headset; reference labels from pyannote's AMI setup):
   the Mac (366, 213 and 147 s against 368, 218 and 147 s), with the same voice for 98% of the
   speech.
 
+Naming: each voice has a name field in History's **Speakers** list (and `talkies speakers
+--name them-2=Priya`; the dashboard posts to `/api/transcripts/<id>/voices`). A name replaces
+"Speaker 2" in the lines, the Markdown note and every assistant hand-off. A name another voice
+in the meeting already has merges the two (talk time added, voiceprints averaged by it): the
+fix for a person the clustering split. When the other side was never told apart, "Them" can
+still be named as one voice. Telling the voices apart again (**Tell Apart Again**, `talkies
+speakers --again`) numbers them afresh and gives each earlier name to the new voice whose print
+matches it best at 0.8 or more.
+
 Known limits: a line where the speaker changes mid-sentence goes to whoever said most of it
 (about a quarter of words were in such lines here, mostly short replies over someone else).
 On Linux, Parakeet's lines are whole chunks of up to 25 s rather than sentences, so this

@@ -143,3 +143,29 @@ def test_two_different_voices_are_told_apart() -> None:
     result = diarize.separate(samples)
     assert result["turns"], "no speech found"
     assert all(set(v) == {"seconds", "embedding"} for v in result["voices"].values())
+
+
+def test_names_carry_over_to_matching_voices_when_told_apart_again() -> None:
+    previous = {
+        "them-1": {"name": "Priya", "embedding": [1.0, 0.0, 0.0]},
+        "them-2": {"name": "Raj", "embedding": [0.0, 1.0, 0.0]},
+        "them-3": {"name": None, "embedding": [0.0, 0.0, 1.0]},
+    }
+    voices = {
+        "them-1": {"name": None, "embedding": [0.0, 0.99, 0.141]},  # Raj, numbered first now
+        "them-2": {"name": None, "embedding": [0.6, 0.0, 0.8]},  # no good match
+        "them-3": {"name": None, "embedding": [0.98, 0.0, 0.199]},  # Priya
+    }
+    named = diarize.carry_names(voices, previous)
+    assert [named[key]["name"] for key in sorted(named)] == ["Raj", None, "Priya"]
+    assert diarize.carry_names(voices, None) == voices
+
+
+def test_two_voices_combined_add_talk_time_and_average_by_it() -> None:
+    a = {"name": "Priya", "seconds": 30.0, "embedding": [1.0, 0.0]}
+    b = {"name": None, "seconds": 10.0, "embedding": [0.0, 1.0]}
+    both = diarize.combined(a, b)
+    assert both["name"] == "Priya" and both["seconds"] == 40.0
+    assert both["embedding"][0] > both["embedding"][1] > 0
+    assert diarize.combined({"seconds": None}, {"seconds": 2.0}) == {"seconds": 2.0}
+    assert diarize.similarity([1.0, 0.0], None) == 0.0

@@ -42,7 +42,7 @@ from .config import (
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
-from .live import LiveTranscript, format_segments
+from .live import LiveTranscript, format_segments, speaker_label
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
@@ -96,6 +96,10 @@ PRIVATE_REFUSAL = (
     "Turn Private off to share it."
 )
 WRITE_UP_HANDOFF_CHARS = 120_000
+
+
+def _meeting_id(request: dict[str, Any]) -> int | None:
+    return int(request["transcript_id"]) if request.get("transcript_id") else None
 
 
 def _context_options(
@@ -996,18 +1000,109 @@ class TalkiesService:
 
         threading.Thread(target=work, name="talkies-voices", daemon=True).start()
 
-    def separate_voices(self, transcript_id: int) -> dict[str, Any]:
+    def _voiced_meeting(self, transcript_id: int | None) -> dict[str, Any]:
+        row = self._saved_meeting(transcript_id)
+        if row["mode"] != "meeting":
+            raise ValueError("Only meetings have voices to tell apart")
+        return row
+
+    def voices(self, transcript_id: int | None = None) -> dict[str, Any]:
+        """The voices in a meeting (the latest if none is given): label, talk time, lines."""
+
+        row = self._voiced_meeting(transcript_id)
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        voices = metadata.get("voices") or {}
+        segments = metadata.get("segments") or []
+        lines: dict[str, int] = {}
+        for segment in segments:
+            key = segment.get("voice") or segment.get("speaker")
+            if key:
+                lines[key] = lines.get(key, 0) + 1
+        listing = [
+            {
+                "voice": key,
+                "label": speaker_label({"speaker": key.rsplit("-", 1)[0], "voice": key}, voices),
+                "name": value.get("name"),
+                "seconds": value.get("seconds"),
+                "lines": lines.get(key, 0),
+            }
+            for key, value in voices.items()
+        ]
+        if not voices and lines.get("them"):  # not told apart: the other side as one
+            listing.append(
+                {
+                    "voice": "them",
+                    "label": "Them",
+                    "name": None,
+                    "seconds": None,
+                    "lines": lines["them"],
+                }
+            )
+        return {
+            "ok": True,
+            "transcript_id": int(row["id"]),
+            "status": metadata.get("voices_status"),
+            "voices": listing,
+        }
+
+    def name_voice(self, voice: str, name: str, transcript_id: int | None = None) -> dict[str, Any]:
+        """Give a voice in a meeting a name; a name another voice has merges the two."""
+
+        row = self._voiced_meeting(transcript_id)
+        transcript_id = int(row["id"])
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        voices = {key: dict(value) for key, value in (metadata.get("voices") or {}).items()}
+        segments = [dict(segment) for segment in metadata.get("segments") or []]
+        name = " ".join(str(name or "").split())[:60]
+        if voice == "them" and not voices:
+            # The other side was never told apart (one voice, or separation off): name it whole.
+            voice = "them-1"
+            voices = {voice: {"name": None, "seconds": None, "embedding": None}}
+            for segment in segments:
+                if segment.get("speaker") == "them" and not segment.get("voice"):
+                    segment["voice"] = voice
+        if voice not in voices:
+            raise ValueError(f"No speaker {voice} in this meeting")
+        same = next(
+            (
+                key
+                for key, value in voices.items()
+                if key != voice
+                and name
+                and str(value.get("name") or "").casefold() == name.casefold()
+            ),
+            None,
+        )
+        if same:
+            # Named like another voice: one person the clustering split in two.
+            voices[same] = diarize.combined(voices[same], voices.pop(voice))
+            for segment in segments:
+                if segment.get("voice") == voice:
+                    segment["voice"] = same
+        else:
+            voices[voice]["name"] = name or None
+        self.store.update_metadata(transcript_id, {"voices": voices, "segments": segments})
+        if row.get("note_path") and not row.get("edited_at"):
+            replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
+        return {**self.voices(transcript_id), "merged_into": same}
+
+    def separate_voices(self, transcript_id: int | None = None) -> dict[str, Any]:
         """Tell apart the voices on the call in a saved meeting, and label its lines by them."""
 
-        row = self.store.get(transcript_id)
-        if row is None or row["mode"] != "meeting":
-            raise ValueError("Only meetings have voices to tell apart")
+        row = self._voiced_meeting(transcript_id)
+        transcript_id = int(row["id"])
         path = Path(str(row["audio_path"])) if row.get("audio_path") else None
         if path is None or not path.exists():
             raise ValueError("This meeting's audio was not kept")
         if not diarize.available():
             raise ValueError("The voice models are missing: run talkies download-model voices")
-        return self._separate_voices(transcript_id, path)
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        if metadata.get("voices_status") == "working":
+            raise ValueError("Already telling the voices in this meeting apart")
+        # A long meeting takes minutes: done in the background, as after a meeting.
+        self.store.update_metadata(transcript_id, {"voices_status": "working"})
+        self._separate_voices_later(transcript_id, path, delete_audio=False)
+        return {"ok": True, "transcript_id": transcript_id, "working": True}
 
     def _separate_voices(self, transcript_id: int, path: Path) -> dict[str, Any]:
         self.store.update_metadata(transcript_id, {"voices_status": "working"})
@@ -1026,6 +1121,7 @@ class TalkiesService:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         segments, voices = diarize.label(metadata.get("segments") or [], result)
+        voices = diarize.carry_names(voices, metadata.get("voices"))  # named before: keep it
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
             transcript_id,
@@ -1709,6 +1805,16 @@ class TalkiesService:
                 template=str(request.get("template") or DEFAULT_TEMPLATE),
                 assistant=str(request["assistant"]) if request.get("assistant") else None,
             )
+        if command == "voices":
+            return self.voices(_meeting_id(request))
+        if command == "name_voice":
+            return self.name_voice(
+                str(request.get("voice") or ""),
+                str(request.get("name") or ""),
+                _meeting_id(request),
+            )
+        if command == "separate_voices":
+            return self.separate_voices(_meeting_id(request))
         if command == "set_private":
             return self.set_private(
                 bool(request.get("private", True)),
@@ -1736,9 +1842,17 @@ class TalkiesService:
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
             target.notes = str(request.get("text") or "")[:20000]
             return {"ok": True, "chars": len(target.notes)}
-        if command in {"notes_model", "write_up", "meeting_context", "set_private", "models"} or (
-            command == "compare_transcript"
-        ):
+        if command in {
+            "notes_model",
+            "write_up",
+            "meeting_context",
+            "set_private",
+            "models",
+            "compare_transcript",
+            "voices",
+            "name_voice",
+            "separate_voices",
+        }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.
             try:

@@ -89,3 +89,40 @@ def test_private_marks_the_recording_or_a_saved_meeting(monkeypatch, capsys) -> 
     )
     assert sent[-1] == {"command": "set_private", "private": False, "transcript_id": 12}
     assert out.out.startswith("Meeting 12 can be shared")
+
+
+SPEAKERS = {
+    "ok": True,
+    "transcript_id": 7,
+    "status": "done",
+    "voices": [
+        {"voice": "them-1", "label": "Priya", "name": "Priya", "seconds": 312.0, "lines": 40},
+        {"voice": "them-2", "label": "Speaker 2", "name": None, "seconds": 65.0, "lines": 9},
+    ],
+}
+
+
+def test_speakers_lists_the_latest_meeting(monkeypatch, capsys) -> None:
+    code, sent, out = run(monkeypatch, capsys, ["speakers"], SPEAKERS)
+    assert code == 0 and sent == [{"command": "voices"}]
+    assert out.out.splitlines() == [
+        "Meeting 7",
+        "  them-1   Priya                5:12 talking, 40 lines",
+        "  them-2   Speaker 2            1:05 talking, 9 lines",
+    ]
+
+
+def test_speakers_names_and_asks_again(monkeypatch, capsys) -> None:
+    code, sent, _out = run(
+        monkeypatch, capsys, ["speakers", "7", "--name", "them-1=Priya Shah"], SPEAKERS
+    )
+    assert code == 0
+    assert sent == [
+        {"command": "name_voice", "voice": "them-1", "name": "Priya Shah", "transcript_id": 7}
+    ]
+    code, sent, out = run(
+        monkeypatch, capsys, ["speakers", "--again"], {"ok": True, "transcript_id": 7}
+    )
+    assert sent == [{"command": "separate_voices"}] and "apart again" in out.out
+    code, _sent, out = run(monkeypatch, capsys, ["speakers", "--name", "Priya"], SPEAKERS)
+    assert code == 2 and "VOICE=NAME" in out.out

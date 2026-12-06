@@ -410,3 +410,33 @@ def test_prompts_put_the_meeting_in_the_chat() -> None:
         request=lambda _p: {"ok": False, "error": "This meeting is private"},
     )
     assert "private" in refused["result"]["messages"][0]["content"]["text"]
+
+
+def test_a_saved_meeting_reads_by_speaker_without_voiceprints(store: TranscriptStore) -> None:
+    transcript_id = store.save(
+        mode="meeting",
+        text="Ready? Yes. Ship it.",
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "segments": [
+                {"start": 0, "end": 2, "text": "Ready?", "speaker": "you"},
+                {"start": 2, "end": 4, "text": "Yes.", "speaker": "them", "voice": "them-1"},
+                {"start": 64, "end": 66, "text": "Ship it.", "speaker": "them", "voice": "them-2"},
+            ],
+            "voices": {
+                "them-1": {"name": "Priya", "seconds": 2.0, "embedding": [0.6, 0.8]},
+                "them-2": {"name": None, "seconds": 2.0, "embedding": [0.8, 0.6]},
+            },
+        },
+    )
+    result = call("get_transcript", {"id": transcript_id}, store=store)
+    assert result["content"][0]["text"].endswith(
+        "[00:00] You: Ready?\n[00:02] Priya: Yes.\n[01:04] Speaker 2: Ship it."
+    )
+    voices = result["structuredContent"]["metadata"]["voices"]
+    assert voices == {
+        "them-1": {"name": "Priya", "seconds": 2.0},
+        "them-2": {"name": None, "seconds": 2.0},
+    }
+    assert "embedding" not in json.dumps(result)

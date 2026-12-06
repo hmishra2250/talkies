@@ -714,7 +714,7 @@ function detailCard(item) {
   const text = segments.length
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices)}</div>`
     : `<div class="txt">${body || '<span class="cap">No speech</span>'}</div>`;
-  if (segments.length) note = voicesNote(item);
+  if (segments.length) note = voicesNote(item) + speakersCard(item);
   return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}${text}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
@@ -985,6 +985,54 @@ function transcriptLines(segments, voices) {
       return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small></span><p>${esc(turn.text)}</p></div>`;
     })
     .join("");
+}
+
+// Name the voices in a meeting: everywhere it is shown, and two named alike become one.
+function speakersCard(item) {
+  if (item.mode !== "meeting" || item.edited) return "";
+  const meta = item.metadata || {};
+  const voices = meta.voices || {};
+  const segments = meta.segments || [];
+  const lines = {};
+  for (const seg of segments) {
+    const key = seg.voice || seg.speaker;
+    if (key) lines[key] = (lines[key] || 0) + 1;
+  }
+  const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
+  if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
+  if (!rows.length) return "";
+  const known = new Set();
+  for (const other of S.hist.items) {
+    for (const value of Object.values(other.metadata?.voices || {})) if (value.name) known.add(value.name);
+  }
+  const busy = meta.voices_status === "working";
+  const again = item.audio_path && !busy
+    ? `<button type="button" class="btn sm" data-action="voices-again">Tell Apart Again</button>`
+    : "";
+  return `<div class="speakers"><div class="grp-l">Speakers<span class="cap"> · type a name; the same name twice makes them one person</span></div>
+    ${rows
+      .map((row) => {
+        const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
+        const tint = row.key === "them" ? "" : ` v${(Number(row.key.split("-").pop()) - 1) % 6}`;
+        const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(" · ");
+        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="cap">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off"></form>`;
+      })
+      .join("")}
+    <datalist id="voice-names">${[...known].sort().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
+}
+
+async function nameVoice(item, voice, name) {
+  const current = voice === "them" ? "" : item.metadata?.voices?.[voice]?.name || "";
+  if (name.trim() === current.trim()) return;
+  try {
+    const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
+    if (response.item) replaceItem(response.item);
+    if (response.merged_into) showToast(`${name}: one person now`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updateHistory();
 }
 
 function voicesNote(item) {
@@ -1424,6 +1472,17 @@ async function onClick(event) {
         updateHistory();
       }
       break;
+    case "voices-again":
+      if (item) {
+        try {
+          await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { again: true });
+          item.metadata = { ...(item.metadata || {}), voices_status: "working" };
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+        updateHistory();
+      }
+      break;
     case "compare-run":
       if (item && S.compare && !S.compare.busy) await runCompare(item);
       break;
@@ -1500,6 +1559,11 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (event.target.dataset.input === "voice-name") {
+    const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+    if (item) nameVoice(item, event.target.dataset.voice, event.target.value);
+    return;
+  }
   if (event.target.dataset.input === "style") {
     setStyle(event.target);
     return;
@@ -1518,6 +1582,12 @@ function onChange(event) {
 }
 
 async function onSubmit(event) {
+  const voiceForm = event.target.closest('[data-form="voice"]');
+  if (voiceForm) {
+    event.preventDefault();
+    voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
   const snip = event.target.closest('[data-form="snip"]');
   if (snip) {
     event.preventDefault();

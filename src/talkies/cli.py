@@ -479,6 +479,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     private.add_argument("state", choices=["on", "off"], nargs="?", default="on")
     private.add_argument("transcript_id", nargs="?", type=int, help="a saved meeting's id")
+    speakers = subparsers.add_parser(
+        "speakers",
+        help="list, name or tell apart again the speakers in a meeting (the latest by default)",
+    )
+    speakers.add_argument("transcript_id", nargs="?", type=int, help="a saved meeting's id")
+    speakers.add_argument(
+        "--name",
+        action="append",
+        default=[],
+        metavar="VOICE=NAME",
+        help="name a voice, e.g. --name them-2=Priya (the same name twice merges them)",
+    )
+    speakers.add_argument("--again", action="store_true", help="tell the voices apart again")
     write = subparsers.add_parser(
         "write-up",
         help="write up notes for the latest (or a given) meeting: on this computer, or with "
@@ -782,6 +795,8 @@ def main(argv: list[str] | None = None) -> int:
             return print_response(response, quiet=False)
         command = "copy_context" if args.copy else "paste_context"
         request = {"command": command, **options}
+    elif args.command == "speakers":
+        return _speakers(args)
     elif args.command == "private":
         request = {
             "command": "set_private",
@@ -825,6 +840,47 @@ def main(argv: list[str] | None = None) -> int:
         print(_context_summary(response))
         return 0
     return print_response(response, quiet=False)
+
+
+def _speakers(args: argparse.Namespace) -> int:
+    meeting = {"transcript_id": args.transcript_id} if args.transcript_id else {}
+    if args.again:
+        response = send_request({"command": "separate_voices", **meeting})
+        if response.get("ok"):
+            print(
+                f"Telling the voices in meeting {response['transcript_id']} apart again; "
+                f"see them with talkies speakers {response['transcript_id']}"
+            )
+            return 0
+        return print_response(response, quiet=False)
+    response: dict[str, Any] = {}
+    for pair in args.name:
+        voice, _, name = pair.partition("=")
+        if not voice or not _:
+            print(f"Give --name as VOICE=NAME, e.g. them-2=Priya (got {pair!r})")
+            return 2
+        response = send_request(
+            {"command": "name_voice", "voice": voice.strip(), "name": name, **meeting}
+        )
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+    if not args.name:
+        response = send_request({"command": "voices", **meeting})
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    status = response.get("status")
+    print(
+        f"Meeting {response['transcript_id']}"
+        + {"working": ": telling the voices apart…", "failed": ": telling voices apart failed"}.get(
+            str(status), ""
+        )
+    )
+    for voice in response.get("voices") or []:
+        talk = f"{_clock(voice['seconds'])} talking, " if voice.get("seconds") else ""
+        print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines")
+    if not response.get("voices"):
+        print("  No one on the call was heard.")
+    return 0
 
 
 def _context_summary(response: dict[str, Any]) -> str:

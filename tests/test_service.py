@@ -1451,5 +1451,102 @@ def test_telling_voices_apart_can_fail_without_losing_the_meeting(tmp_path, monk
     assert metadata["voices_status"] == "failed" and "exit 255" in metadata["voices_error"]
     assert "Them: hello" in Path(finished["note_path"]).read_text()
     assert Path(finished["audio_path"]).exists()  # kept, as configured, to try again
-    again = instance.separate_voices(finished["transcript_id"])
-    assert again["ok"] is False
+    again = instance.handle({"command": "separate_voices"})  # the latest meeting, again
+    assert again == {"ok": True, "transcript_id": finished["transcript_id"], "working": True}
+    assert _wait_for_voices(instance, finished["transcript_id"])["voices_status"] == "failed"
+
+
+def _meeting_with_voices(instance: TalkiesService) -> int:
+    from datetime import datetime
+
+    from talkies.store import write_note
+
+    segments = [
+        {"start": 0, "end": 2, "text": "Hello all.", "speaker": "you"},
+        {"start": 2, "end": 4, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+        {"start": 4, "end": 6, "text": "Morning.", "speaker": "them", "voice": "them-2"},
+        {"start": 6, "end": 8, "text": "Agenda?", "speaker": "them", "voice": "them-3"},
+    ]
+    voices = {
+        "them-1": {"name": None, "seconds": 40.0, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 20.0, "embedding": [0.0, 1.0]},
+        "them-3": {"name": None, "seconds": 10.0, "embedding": [1.0, 0.0]},
+    }
+    note = write_note("meeting", "old", None, datetime.now())
+    return instance.store.save(
+        mode="meeting",
+        text="Hello all. Hi. Morning. Agenda?",
+        audio_path=None,
+        note_path=note,
+        metadata={"segments": segments, "voices": voices, "voices_status": "done"},
+    )
+
+
+def test_naming_voices_relabels_the_meeting_and_alike_names_merge(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = _meeting_with_voices(instance)
+    listed = instance.handle({"command": "voices"})  # the latest meeting
+    assert [(v["voice"], v["label"], v["lines"]) for v in listed["voices"]] == [
+        ("them-1", "Speaker 1", 1),
+        ("them-2", "Speaker 2", 1),
+        ("them-3", "Speaker 3", 1),
+    ]
+    named = instance.handle({"command": "name_voice", "voice": "them-1", "name": "  Priya  "})
+    assert named["voices"][0]["label"] == "Priya" and named["merged_into"] is None
+    merged = instance.handle(
+        {"command": "name_voice", "transcript_id": meeting, "voice": "them-3", "name": "priya"}
+    )
+    assert merged["merged_into"] == "them-1"
+    assert [(v["voice"], v["label"], v["lines"]) for v in merged["voices"]] == [
+        ("them-1", "Priya", 2),
+        ("them-2", "Speaker 2", 1),
+    ]
+    row = instance.store.get(meeting)
+    metadata = json.loads(row["metadata_json"])
+    assert metadata["voices"]["them-1"]["seconds"] == 50.0
+    assert [s.get("voice") for s in metadata["segments"]] == [None, "them-1", "them-2", "them-1"]
+    note = Path(row["note_path"]).read_text()
+    assert "Priya: Hi." in note and "Speaker 2: Morning." in note and "Priya: Agenda?" in note
+    cleared = instance.handle({"command": "name_voice", "voice": "them-1", "name": ""})
+    assert cleared["voices"][0]["label"] == "Speaker 1"
+    missing = instance.handle({"command": "name_voice", "voice": "them-9", "name": "X"})
+    assert missing["ok"] is False and "them-9" in missing["error"]
+
+
+def test_the_other_side_can_be_named_without_telling_voices_apart(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = instance.store.save(
+        mode="meeting",
+        text="Hi. Hello.",
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "segments": [
+                {"start": 0, "end": 2, "text": "Hi.", "speaker": "them"},
+                {"start": 2, "end": 4, "text": "Hello.", "speaker": "you"},
+            ]
+        },
+    )
+    assert instance.handle({"command": "voices"})["voices"] == [
+        {"voice": "them", "label": "Them", "name": None, "seconds": None, "lines": 1}
+    ]
+    named = instance.handle({"command": "name_voice", "voice": "them", "name": "Sam"})
+    assert named["voices"][0]["label"] == "Sam"
+    context = instance.handle({"command": "meeting_context", "transcript_id": meeting})
+    assert "Sam: Hi." in context["text"] and "You: Hello." in context["text"]
+
+
+def test_names_survive_telling_the_voices_apart_again(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    found = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 3.0, "embedding": [0.6, 0.8]}}}
+    monkeypatch.setattr("talkies.daemon.diarize.run", lambda _path, *, channel: found)
+    finished = instance.handle({"command": "stop"})
+    _wait_for_voices(instance, finished["transcript_id"])
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    found["voices"]["1"]["embedding"] = [0.61, 0.79]  # a little different the second time
+    instance.handle({"command": "separate_voices"})
+    metadata = _wait_for_voices(instance, finished["transcript_id"])
+    assert metadata["voices"]["them-1"]["name"] == "Priya"
+    assert "Priya: hello" in Path(finished["note_path"]).read_text()

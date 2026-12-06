@@ -18,6 +18,7 @@ from typing import IO, Any
 
 from .companion import PRESETS
 from .config import state_dir
+from .live import format_segments
 from .store import TranscriptStore, is_private
 from .writeup import TEMPLATES
 
@@ -460,6 +461,13 @@ class Server:
         metadata = _metadata(row.get("metadata_json"))
         if row.get("edited_at"):
             metadata.pop("segments", None)  # as first heard; the user has edited the text since
+        # Voiceprints stay on this machine: an assistant gets the names, not the voices.
+        voices = {
+            key: {k: v for k, v in value.items() if k != "embedding"}
+            for key, value in (metadata.get("voices") or {}).items()
+        }
+        if voices:
+            metadata["voices"] = voices
         item.update(
             text=text,
             note_path=row.get("note_path"),
@@ -472,7 +480,9 @@ class Server:
             header.append(f"App: {item['app_name']}")
         if item["note_path"]:
             header.append(f"Saved as: {item['note_path']}")
-        body = text or _empty_note(row, metadata)
+        segments = metadata.get("segments") or []
+        labelled = format_segments(segments, voices) if row["mode"] == "meeting" else ""
+        body = labelled or text or _empty_note(row, metadata)
         sections = []
         if str(metadata.get("summary") or "").strip():
             sections.append(f"## Written-up notes\n\n{str(metadata['summary']).strip()}")

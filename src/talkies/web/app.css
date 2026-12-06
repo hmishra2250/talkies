@@ -496,6 +496,10 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 }
 .det .lines { max-height: 520px; }
 .det .ln { grid-template-columns: 84px 1fr; }
+.speakers { margin-top: 14px; display: grid; gap: 6px; }
+.speakers .vrow { grid-template-columns: 84px minmax(90px, auto) minmax(140px, 220px); align-items: center; margin: 0; }
+.speakers .vrow .who { padding-top: 0; }
+.speakers .vrow .field { padding: 4px 8px; }
 .ask { display: flex; flex-wrap: wrap; gap: 6px; }
 .notes { height: 170px; padding: 10px 12px; resize: vertical; line-height: 1.45; font: inherit; }
 .mtg-side .panel h2 { flex-wrap: wrap; align-items: center; }
