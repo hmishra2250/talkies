@@ -224,6 +224,6 @@ def test_the_window_registers_the_bundled_fonts_and_draws_the_field() -> None:
 
 def test_the_pages_errors_reach_the_windows_log() -> None:
     # A page that fails in WebKit alone showed nothing anywhere; its errors now reach the log.
-    source = (Path(__file__).parents[1] / "src/talkies/native/window.swift").read_text()
+    source = macos_window._source().decode()
     assert "unhandledrejection" in source and "postMessage({ log:" in source
     assert 'NSLog("Talkies window page: %@"' in source

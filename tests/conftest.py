@@ -29,6 +29,19 @@ def linux_platform(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def private_user_folders(monkeypatch, tmp_path_factory):
+    """Never read or write the real state, data or config folders: the dashboard key, history
+    and settings of a Talkies running on this machine leaked into tests once it wrote a key."""
+
+    # Beside each test's tmp_path, not in it: tests that list tmp_path expect only their files.
+    root = tmp_path_factory.mktemp("xdg")
+    for name in ("XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME"):
+        folder = root / name.lower()
+        folder.mkdir()
+        monkeypatch.setenv(name, str(folder))
+
+
+@pytest.fixture(autouse=True)
 def no_real_window(monkeypatch):
     """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
 
