@@ -265,7 +265,9 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 
 Set names and product vocabulary in `[replacements]`. Say "new line" or "new paragraph" to control
-layout. Say "scratch that" to take back the sentence you just said, or correct yourself as you
+layout, and punctuation by name where you want it: "comma", "period" (or "full stop"), "question
+mark", "exclamation point", "colon", "semicolon", "open quote" / "close quote", "open paren" /
+"close paren", "dot dot dot". "The trial period" and "a comma splice" stay words. Say "scratch that" to take back the sentence you just said, or correct yourself as you
 go: "meet Tuesday, no, Wednesday" is written "meet Wednesday". Set `behavior.paste = false` for clipboard-only operation.
 
 To try another model, download it once and then change `transcription.model`:

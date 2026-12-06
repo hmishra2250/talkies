@@ -131,3 +131,31 @@ def test_backtracking_takes_back_what_was_retracted() -> None:
         assert apply_backtrack(spoken) == written, spoken
     for kept in KEPT:
         assert apply_backtrack(kept) == kept, kept
+
+
+SPOKEN = {
+    "Hello comma how are you question mark": "Hello, how are you?",
+    "Hello, comma, how are you? Question mark.": "Hello, how are you?",
+    "ship it period then, tell Sam exclamation point.": "ship it. Then, tell Sam!",
+    "Agenda colon budget comma hiring": "Agenda: budget, hiring",
+    "She said open quote hello close quote and left period.": "She said “hello” and left.",
+    "Bring snacks open paren chips or fruit close paren period": "Bring snacks (chips or fruit).",
+    "Dear Sam comma new line thanks for the notes full stop": "Dear Sam,\nthanks for the notes.",
+    "Well dot dot dot maybe": "Well… maybe",
+    "Done. New paragraph. Next topic.": "Done.\n\nNext topic.",
+    "Line one next line line two": "Line one\nline two",
+}
+AS_WORDS = (
+    "The trial period ends Friday.",
+    "Wait for the grace period, then pay.",
+    "That's a comma splice.",
+    "What does the question mark mean?",
+)
+
+
+def test_spoken_punctuation_becomes_marks() -> None:
+    for spoken, written in SPOKEN.items():
+        assert normalize_text(spoken) == written, spoken
+    for kept in AS_WORDS:
+        assert normalize_text(kept) == kept, kept
+    assert normalize_text("a comma b", spoken_commands=False) == "a comma b"

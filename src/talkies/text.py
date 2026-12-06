@@ -3,9 +3,92 @@ from __future__ import annotations
 import re
 
 SPOKEN_COMMANDS = (
-    (re.compile(r"\bnew paragraph\b[,.]?", re.IGNORECASE), "\n\n"),
-    (re.compile(r"\bnew line\b[,.]?", re.IGNORECASE), "\n"),
+    (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
+    (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
 )
+
+# Spoken punctuation, as Wispr Flow and Dragon take it. Whisper often punctuates around the
+# spoken word itself ("Hello, comma, how are you? Question mark."), so that is absorbed.
+_MARKS = {
+    "comma": ",",
+    "period": ".",
+    "full stop": ".",
+    "question mark": "?",
+    "exclamation point": "!",
+    "exclamation mark": "!",
+    "colon": ":",
+    "semicolon": ";",
+    "semi colon": ";",
+    "ellipsis": "…",
+    "dot dot dot": "…",
+    "open quote": "\u201c",
+    "begin quote": "\u201c",
+    "close quote": "\u201d",
+    "end quote": "\u201d",
+    "unquote": "\u201d",
+    "open paren": "(",
+    "open parenthesis": "(",
+    "close paren": ")",
+    "close parenthesis": ")",
+    "em dash": "\u2014",
+}
+# "the trial period", "a comma splice", "my colon": the word, not the mark.
+_AS_WORD = re.compile(
+    r"(?:\b(?:the|a|an|this|that|each|every|per|same|whole|entire|my|your|his|her|our|their"
+    r"|its|grace|trial|time|waiting|cooling|billing|notice|rest|free|probation|probationary"
+    r"|first|second|third|last|next|sigmoid|transverse)\s+)$",
+    re.IGNORECASE,
+)
+_SPOKEN_MARK = re.compile(
+    r"[ \t]*[,.;:!?…]*[ \t]*\b("
+    + "|".join(sorted(_MARKS, key=len, reverse=True))
+    + r")\b[,.;:!?…]*",
+    re.IGNORECASE,
+)
+_OPENING = {"\u201c", "("}
+
+
+def spoken_punctuation(text: str) -> str:
+    """ "Hello comma how are you question mark" -> "Hello, how are you?" """
+
+    out: list[str] = []
+    position = 0
+    capitalise = False
+    for match in _SPOKEN_MARK.finditer(text):
+        word = match.group(1).lower()
+        before = text[position : match.start()]
+        if _AS_WORD.search(text[: match.start(1)]):
+            continue
+        if capitalise:
+            before = _capitalise_first(before)
+        mark = _MARKS[word]
+        out.append(before)
+        if mark in _OPENING:
+            out.append(" " + mark)
+        else:
+            out.append(mark)
+        position = match.end()
+        capitalise = mark in ".?!"
+        # Text after an opening mark joins it: "( see" -> "(see".
+        rest = text[position:]
+        if mark in _OPENING:
+            position += len(rest) - len(rest.lstrip())
+        elif rest[:1] not in ("", " ", "\n"):
+            out.append(" ")
+    tail = text[position:]
+    out.append(_capitalise_first(tail) if capitalise else tail)
+    value = "".join(out)
+    value = re.sub(r"^\s+", "", value)
+    value = re.sub(r"[ \t]+([,.;:!?…\u201d)])", r"\1", value)
+    return value
+
+
+def _capitalise_first(text: str) -> str:
+    match = re.search(r"[A-Za-z]", text)
+    if not match or text[: match.start()].strip(" \t\n\u201c("):
+        return text
+    return text[: match.start()] + text[match.start()].upper() + text[match.start() + 1 :]
+
 
 # Hesitation sounds Whisper sometimes writes out. Case-sensitive on purpose: "ER" (the emergency
 # room) stays, and hyphenated words such as "uh-huh" and "uh-oh" are answers, not fillers.
@@ -204,6 +287,7 @@ def normalize_text(
     if backtrack:
         value = apply_backtrack(value)
     if spoken_commands:
+        value = spoken_punctuation(value)
         for pattern, replacement in SPOKEN_COMMANDS:
             value = pattern.sub(replacement, value)
     for source, target in (replacements or {}).items():

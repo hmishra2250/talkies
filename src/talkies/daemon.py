@@ -533,7 +533,8 @@ class TalkiesService:
         text = normalize_text(
             raw_text,
             replacements=self.config.replacements,
-            spoken_commands=self.config.behavior.spoken_commands,
+            # In a meeting "period" or "new line" is what someone said, not a command.
+            spoken_commands=self.config.behavior.spoken_commands and active.mode != "meeting",
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
         )
@@ -698,7 +699,7 @@ class TalkiesService:
         text = normalize_text(
             raw_text,
             replacements=self.config.replacements,
-            spoken_commands=self.config.behavior.spoken_commands,
+            spoken_commands=self.config.behavior.spoken_commands and item["mode"] != "meeting",
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
         )
