@@ -1031,15 +1031,27 @@ class TalkiesService:
     def _context_terms(active: ActiveRecording) -> list[str]:
         """Names and terms the window showed when the dictation started, if read in time."""
 
-        if active.context is None or not active.context.done():
-            return []  # a slow app gives no context rather than a slower dictation
-        return context_terms(active.context.result())
+        if active.context is None:
+            return []
+        if not active.context.done():
+            LOG.info("Context: not read in time")  # no context rather than a slower dictation
+            return []
+        parts = active.context.result()
+        terms = context_terms(parts)
+        # Counts only: what the window showed is never logged.
+        LOG.info(
+            "Context: %d parts, %d characters, %d terms",
+            len(parts),
+            sum(map(len, parts)),
+            len(terms),
+        )
+        return terms
 
-    def probe_context(self) -> dict[str, Any]:
-        """What a dictation would read from the app in front, as counts only (never the text)."""
+    def probe_context(self, pid: str | None = None) -> dict[str, Any]:
+        """What a dictation would read from the app in front (or ``pid``), as counts only."""
 
         clock = time.perf_counter()
-        parts = context.read(self.injector.capture_target())
+        parts = context.read(pid or self.injector.capture_target())
         return {
             "ok": True,
             "parts": len(parts),
@@ -2020,7 +2032,7 @@ class TalkiesService:
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
         command = request.get("command")
         if command == "context":
-            return self.probe_context()
+            return self.probe_context(str(request["pid"]) if request.get("pid") else None)
         if command == "status":
             return self.status()
         if command == "open_permissions":
