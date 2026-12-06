@@ -300,15 +300,23 @@ talkies download-model distil-large-v3
 
 ### Speech models
 
-Measured on an Apple Silicon Mac with 48 dictation-style clips in four English accents with
-background noise (word error rate, and time per clip after the key is released):
+Measured on a 10-core Apple Silicon Mac with 48 dictation-style clips in four English accents
+with background noise: word error rate, time per clip after the key is released, the memory
+the model holds while idle (and at its peak), and the CPU time each clip costs. Each engine ran
+in a fresh process; memory is the physical footprint Activity Monitor shows, which includes
+MLX's GPU memory.
 
-| Model | Word errors | Time |
-| --- | --- | --- |
-| Parakeet TDT 0.6B v2 on the GPU (MLX), the default on Apple Silicon | 6.8% | 0.11 s |
-| Parakeet TDT 0.6B v2 on the CPU (ONNX, int8), the default on Linux | 7.6% | 0.30 s |
-| Whisper large-v3-turbo (CPU, int8) | 8.0% | 3.4 s |
-| Whisper small.en (CPU, int8), the previous default | 9.3% | 0.73 s |
+| Model | Word errors | Time | Memory idle (peak) | CPU per clip | Threads |
+| --- | --- | --- | --- | --- | --- |
+| Parakeet TDT 0.6B v2, GPU (MLX): default on Apple Silicon | 6.8% | 0.12 s | 1.3 GB (2.2 GB) | 0.05 s + GPU | 11 |
+| Parakeet TDT 0.6B v2, CPU (ONNX int8): default on Linux | 7.6% | 0.28 s | 0.8 GB (0.9 GB) on Linux | 0.55 s | 32–62 |
+| Whisper large-v3-turbo, CPU (int8) | 8.0% | 3.3 s | 1.4 GB (2.0 GB) | 26 s | 34 |
+| Whisper small.en, CPU (int8): the previous default | 9.3% | 0.75 s | 0.7 GB (0.9 GB) | 5.8 s | 34 |
+
+Whisper keeps about eight cores busy while it transcribes; Parakeet on the CPU about two. The
+ONNX memory is from Linux (Docker, glibc); macOS counts its freed heap and shows about 3.8 GB.
+Each runs in the Talkies process (the recording pill is a second, 40 MB process), and none uses
+the CPU while idle.
 
 Parakeet takes no vocabulary prompt, so rare technical words ("PostgreSQL") are spelled less
 reliably than with Whisper; add them to the dictionary. If Parakeet is not installed or not

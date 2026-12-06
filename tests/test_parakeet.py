@@ -71,3 +71,24 @@ def test_audio_gets_half_a_second_of_silence_after_it(monkeypatch) -> None:
     speech = np.ones(16000, dtype=np.float32)
     assert transcriber._recognise(speech) == [(0.0, 1.0, "ok")]
     assert len(seen[0]) == 16000 + 8000 and not seen[0][16000:].any()
+
+
+def test_onnx_runtime_options_are_lean() -> None:
+    class Options:
+        def __init__(self):
+            self.entries = {}
+
+        def add_session_config_entry(self, key, value):
+            self.entries[key] = value
+
+    class Runtime:
+        SessionOptions = Options
+
+        class ExecutionMode:
+            ORT_SEQUENTIAL = "sequential"
+
+    options = parakeet.onnxruntime_options(Runtime)
+    assert options.intra_op_num_threads == 4 and options.inter_op_num_threads == 1
+    assert options.enable_cpu_mem_arena is False
+    assert options.entries == {"session.intra_op.allow_spinning": "0"}
+    assert parakeet.onnxruntime_options(Runtime, 6).intra_op_num_threads == 6

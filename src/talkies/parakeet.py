@@ -123,14 +123,11 @@ class ParakeetTranscriber:
         else:
             import onnx_asr
 
-            from .transcriber import cpu_threads
-
             options = None
             try:
                 import onnxruntime
 
-                options = onnxruntime.SessionOptions()
-                options.intra_op_num_threads = cpu_threads(self.config.cpu_threads)
+                options = onnxruntime_options(onnxruntime, self.config.cpu_threads)
             except ImportError:
                 pass
             self._model = onnx_asr.load_model(
@@ -146,6 +143,7 @@ class ParakeetTranscriber:
         import numpy as np
 
         self._recognise(np.zeros(SAMPLE_RATE, dtype=np.float32))
+        _release_memory()
         LOG.info("Parakeet ready in %.1f s", time.perf_counter() - started)
 
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
@@ -174,6 +172,7 @@ class ParakeetTranscriber:
 
         self.load()
         segments = self._worker.submit(self._recognise_all, samples).result()
+        self._worker.submit(_release_memory)
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
         return [(segment.start, segment.end, segment.text) for segment in heard]
 
@@ -204,6 +203,46 @@ class ParakeetTranscriber:
             ]
             return sentences or [(0.0, duration, result.text)]
         return [(0.0, duration, str(self._model.recognize(samples, sample_rate=SAMPLE_RATE)))]
+
+
+def _release_memory() -> None:
+    """Hand memory freed by a transcription back to the system. Runs on the worker thread.
+
+    MLX keeps freed GPU buffers for reuse: the service held 4.1 GB idle instead of 1.3 GB (the
+    weights and little else); clearing costs about 10 ms. On Linux glibc keeps freed heap the
+    same way: malloc_trim took the peak from 1.08 to 0.93 GB and idle from 0.99 to 0.77 GB, in
+    no measurable time.
+    """
+
+    if use_mlx():
+        import mlx.core as mx
+
+        mx.clear_cache()
+    elif sys.platform.startswith("linux"):
+        import ctypes
+        from contextlib import suppress
+
+        with suppress(OSError, AttributeError):  # not glibc (musl)
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
+def onnxruntime_options(onnxruntime: Any, configured_threads: int = 0) -> Any:
+    """Session options measured on Parakeet int8 (48 clips, 10-core Mac).
+
+    Against ONNX Runtime's defaults with 8 threads: 4 threads without spinning took 10.7 s
+    instead of 14.3 s and a fifth of the CPU (0.47 CPU-seconds a clip, not 2.4), and idle
+    threads no longer poll. Without the memory arena, idle memory fell by about 0.5 GB.
+    """
+
+    from .transcriber import cpu_threads
+
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = configured_threads or min(4, cpu_threads())
+    options.inter_op_num_threads = 1
+    options.execution_mode = onnxruntime.ExecutionMode.ORT_SEQUENTIAL
+    options.enable_cpu_mem_arena = False
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    return options
 
 
 class _Segment:
