@@ -2420,3 +2420,14 @@ def test_an_update_holds_new_recordings_only_when_nothing_is_under_way(
     assert refused["ok"] is False and "update" in refused["error"]
     assert instance.active is None
     assert instance.handle({"command": "toggle"})["ok"] is False
+
+
+def test_each_recording_logs_what_asked_for_it(tmp_path: Path, monkeypatch, caplog) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    with caplog.at_level("INFO", logger="talkies.daemon"):
+        instance.handle(
+            {"command": "start", "mode": "dictation", "source": "hotkey", "hands_free": True}
+        )
+    assert "Recording requested: start dictation from hotkey, hands-free" in caplog.text
+    instance.handle({"command": "cancel"})

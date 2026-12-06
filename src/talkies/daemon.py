@@ -2435,6 +2435,15 @@ class TalkiesService:
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
             starts = command in {"start", "toggle", "record_meeting"} and not self.active
+            if starts:
+                # Which key, menu or client began each recording: one began unexplained.
+                LOG.info(
+                    "Recording requested: %s %s from %s%s",
+                    command,
+                    request.get("mode", "dictation"),
+                    request.get("source") or "a client",
+                    ", hands-free" if request.get("hands_free") else "",
+                )
             if starts and time.monotonic() < self._held_until:
                 publish(
                     {
