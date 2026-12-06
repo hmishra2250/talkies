@@ -656,10 +656,19 @@ def _recording_identity(path: Path) -> tuple[datetime, str]:
     return created_at, mode if mode in RECORDING_MODES else "dictation"
 
 
+WAV_HEADER_BYTES = 44  # the smallest header; a longer one only makes the bound a little loose
+
+
 def _wav_seconds(path: Path) -> float | None:
+    """The recording's length. A recording cut off before its header was finished (Talkies
+    stopped, or the disk filled) claims far more frames than the file holds: a 9 s one read
+    as 37 hours. Only the frames actually in the file count."""
+
     try:
         with wave.open(str(path)) as audio:
-            return audio.getnframes() / audio.getframerate()
+            frame_bytes = audio.getnchannels() * audio.getsampwidth()
+            held = max(0, path.stat().st_size - WAV_HEADER_BYTES) // frame_bytes
+            return min(audio.getnframes(), held) / audio.getframerate()
     except (wave.Error, EOFError, OSError, ZeroDivisionError):
         return None
 

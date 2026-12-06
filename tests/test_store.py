@@ -474,3 +474,25 @@ def test_voice_samples_follow_their_meeting(tmp_path: Path) -> None:
     store.set_status(meeting, "saved")
     assert len(store.voice_samples()) == 1
     assert store.forget_person(" ana ") == 1 and store.voice_samples() == []
+
+
+def test_a_recording_cut_off_before_its_header_was_finished_has_its_real_length(
+    tmp_path: Path,
+) -> None:
+    # The disk filled mid-dictation: the header claimed ~37 hours for 8.6 s of audio.
+    import struct
+
+    from talkies.store import _wav_seconds
+
+    path = tmp_path / "cut.wav"
+    samples = 16_000 * 2  # two seconds of 16 kHz mono
+    header = (
+        b"RIFF"
+        + struct.pack("<I", 0xFFFFFFFF)
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, 16_000, 32_000, 2, 16)
+        + b"data"
+        + struct.pack("<I", 0x7FFFFFF0)
+    )
+    path.write_bytes(header + b"\0\0" * samples)
+    assert abs(_wav_seconds(path) - 2.0) < 0.01
