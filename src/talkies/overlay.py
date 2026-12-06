@@ -116,7 +116,10 @@ class OverlayHandle:
         if self._closed:
             return
         try:
-            self.state_queue.put(_normalise_state(state), block=False)
+            # A level is not a state: it goes as is, or it would become a "Ready" pill that
+            # replaced "Listening" a dozen times a second.
+            item = state if level_update(state) is not None else _normalise_state(state)
+            self.state_queue.put(item, block=False)
         except Exception:
             LOG.debug("Could not publish overlay state", exc_info=True)
 

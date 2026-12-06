@@ -476,3 +476,16 @@ def test_the_pill_level_follows_the_microphone() -> None:
     assert overlay.level_update({"kind": "level", "level": 0.42}) == 0.42
     assert overlay.level_update({"kind": "level", "level": 7}) == 1.0
     assert overlay.level_update({"kind": "record", "message": "Listening"}) is None
+
+
+def test_a_level_reaches_the_pill_as_a_level_not_as_a_ready_state() -> None:
+    # The bug: publish() normalised the level into a state of unknown kind, which the pill
+    # drew as "Ready", over "Listening", a dozen times a second.
+    states: queue.Queue = queue.Queue()
+    handle = overlay.OverlayHandle(states, queue.Queue(), None, None, lambda _action: None)
+    handle.publish({"kind": "live", "message": "Listening…"})
+    handle.publish({"kind": "level", "level": 0.6})
+    first, second = states.get_nowait(), states.get_nowait()
+    assert overlay.pill_content(first).shape == "listening"
+    assert overlay.level_update(second) == 0.6
+    assert second == {"kind": "level", "level": 0.6}
