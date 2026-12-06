@@ -479,6 +479,23 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 .ln.you .who { color: var(--wa); }
 .ln p { margin: 0; font-family: var(--read); font-size: 16px; line-height: 1.5; }
 .ln.them p { color: var(--wi); }
+/* Each voice on the call keeps its own colour for its name. */
+.ln.v0 .who { color: #8a4b0f; }
+.ln.v1 .who { color: #5b3f99; }
+.ln.v2 .who { color: #1f6f2e; }
+.ln.v3 .who { color: #a3214f; }
+.ln.v4 .who { color: #2c5c99; }
+.ln.v5 .who { color: #6b6200; }
+@media (prefers-color-scheme: dark) {
+  .ln.v0 .who { color: #f0a868; }
+  .ln.v1 .who { color: #b9a2f0; }
+  .ln.v2 .who { color: #85d394; }
+  .ln.v3 .who { color: #f08bb0; }
+  .ln.v4 .who { color: #8fb8f0; }
+  .ln.v5 .who { color: #d8cc5c; }
+}
+.det .lines { max-height: 520px; }
+.det .ln { grid-template-columns: 84px 1fr; }
 .ask { display: flex; flex-wrap: wrap; gap: 6px; }
 .notes { height: 170px; padding: 10px 12px; resize: vertical; line-height: 1.45; font: inherit; }
 .mtg-side .panel h2 { flex-wrap: wrap; align-items: center; }

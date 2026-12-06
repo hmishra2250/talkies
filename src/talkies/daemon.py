@@ -17,7 +17,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import systap
+from . import diarize, systap
 from .audio import AudioRecorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -47,7 +47,7 @@ from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
-from .store import TranscriptStore, is_private, write_note
+from .store import TranscriptStore, is_private, replace_note_transcript, write_note
 from .text import (
     CATEGORIES,
     STYLES,
@@ -224,6 +224,7 @@ SWITCHES = (
     "paste",
     "remove_fillers",
     "remove_verbal_tics",
+    "separate_speakers",
     "backtrack",
     "press_enter_command",
     "spoken_lists",
@@ -815,7 +816,16 @@ class TalkiesService:
                     f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"
                 ),
             )
-        if not keep_audio:
+        # Voices on the call are told apart after the meeting is saved; the audio stays until
+        # that is done, even when the user keeps no meeting audio.
+        separating = (
+            active.mode == "meeting"
+            and transcript_id is not None
+            and self._can_separate_voices(metadata.get("segments") or [])
+        )
+        if separating:
+            self._separate_voices_later(transcript_id, path, delete_audio=not keep_audio)
+        elif not keep_audio:
             path.unlink(missing_ok=True)
         words = _words(len(text.split()))
         if not text:
@@ -968,6 +978,67 @@ class TalkiesService:
         return {"ok": True, "transcript_id": transcript_id, "text": text, "item": updated}
 
     # ---- Command Mode ----------------------------------------------------------------------
+
+    def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
+        return (
+            self.config.behavior.separate_speakers
+            and any(segment.get("speaker") == "them" for segment in segments)
+            and diarize.available()
+        )
+
+    def _separate_voices_later(self, transcript_id: int, path: Path, *, delete_audio: bool) -> None:
+        def work() -> None:
+            try:
+                self._separate_voices(transcript_id, path)
+            finally:
+                if delete_audio:
+                    path.unlink(missing_ok=True)
+
+        threading.Thread(target=work, name="talkies-voices", daemon=True).start()
+
+    def separate_voices(self, transcript_id: int) -> dict[str, Any]:
+        """Tell apart the voices on the call in a saved meeting, and label its lines by them."""
+
+        row = self.store.get(transcript_id)
+        if row is None or row["mode"] != "meeting":
+            raise ValueError("Only meetings have voices to tell apart")
+        path = Path(str(row["audio_path"])) if row.get("audio_path") else None
+        if path is None or not path.exists():
+            raise ValueError("This meeting's audio was not kept")
+        if not diarize.available():
+            raise ValueError("The voice models are missing: run talkies download-model voices")
+        return self._separate_voices(transcript_id, path)
+
+    def _separate_voices(self, transcript_id: int, path: Path) -> dict[str, Any]:
+        self.store.update_metadata(transcript_id, {"voices_status": "working"})
+        clock = time.perf_counter()
+        try:
+            result = diarize.run(path, channel=1)
+        except Exception as exc:
+            LOG.warning("Telling voices apart failed for %s: %s", transcript_id, exc)
+            self.store.update_metadata(
+                transcript_id, {"voices_status": "failed", "voices_error": str(exc)}
+            )
+            return {"ok": False, "error": str(exc)}
+        # Read again: the meeting may have been edited or renamed while this ran.
+        row = self.store.get(transcript_id)
+        if row is None:
+            return {"ok": False, "error": "The meeting was deleted"}
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        segments, voices = diarize.label(metadata.get("segments") or [], result)
+        seconds = round(time.perf_counter() - clock, 2)
+        self.store.update_metadata(
+            transcript_id,
+            {"segments": segments, "voices": voices, "voices_status": "done"},
+        )
+        timing = {**(metadata.get("timing") or {}), "voices": seconds}
+        self.store.update_metadata(transcript_id, {"timing": timing})
+        if row.get("note_path") and not row.get("edited_at"):
+            replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
+        LOG.info(
+            "Meeting %s: %d voices on the call, in %.1f s", transcript_id, len(voices), seconds
+        )
+        return {"ok": True, "transcript_id": transcript_id, "voices": len(voices)}
 
     def _finish_command(self, active: ActiveRecording, *, cancelled: bool) -> dict[str, Any]:
         """Command Mode: the spoken instruction, applied by a local model to the selection.
@@ -1234,6 +1305,7 @@ class TalkiesService:
             live=False,
             plain_text=str(row["text"]),
             notes=str(metadata.get("notes") or ""),
+            voices=metadata.get("voices"),
             **options,
         )
 

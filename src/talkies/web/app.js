@@ -655,6 +655,7 @@ function updateHistory() {
       : "");
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   detail.innerHTML = item ? detailCard(item) : "";
+  if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item) loadPeaks(item);
 }
 
@@ -708,7 +709,13 @@ function detailCard(item) {
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<div class="fixnote">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}; ${esc(item.metadata.model || "the local model")} wrote this.</div>`;
   }
-  return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}${learnedCard(item)}
+  // A meeting as said, line by line and by speaker, until the user edits its text.
+  const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
+  const text = segments.length
+    ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices)}</div>`
+    : `<div class="txt">${body || '<span class="cap">No speech</span>'}</div>`;
+  if (segments.length) note = voicesNote(item);
+  return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}${text}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${player(item)}${compareCard(item)}
@@ -949,23 +956,45 @@ function mountMeetings() {
   updateMeetings();
 }
 
-function transcriptLines(segments) {
+function speakerLabel(seg, voices) {
+  const voice = seg.voice;
+  if (voice && voices) {
+    const name = (voices[voice]?.name || "").trim();
+    if (name) return name;
+    const side = `${seg.speaker}-`;
+    if (Object.keys(voices).filter((key) => key.startsWith(side)).length > 1) return `Speaker ${voice.split("-").pop()}`;
+  }
+  return seg.speaker === "you" ? "You" : seg.speaker === "them" ? "Them" : "";
+}
+
+function transcriptLines(segments, voices) {
   const turns = [];
   for (const seg of segments || []) {
+    const who = speakerLabel(seg, voices);
     const last = turns[turns.length - 1];
-    if (last && last.speaker === seg.speaker && seg.start - last.end <= 20 && last.text.length < 600) {
+    if (last && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
       last.text += ` ${seg.text}`;
       last.end = seg.end;
     } else {
-      turns.push({ ...seg });
+      turns.push({ ...seg, who });
     }
   }
   return turns
     .map((turn) => {
-      const who = turn.speaker === "you" ? "You" : turn.speaker === "them" ? "Them" : "";
-      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}"><span class="who">${who}<small>${fmtDur(turn.start)}</small></span><p>${esc(turn.text)}</p></div>`;
+      const tint = turn.voice ? ` v${(Number(turn.voice.split("-").pop()) - 1) % 6}` : "";
+      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small></span><p>${esc(turn.text)}</p></div>`;
     })
     .join("");
+}
+
+function voicesNote(item) {
+  const status = item.metadata?.voices_status;
+  if (status === "working") return `<div class="fixnote">Telling the voices on the call apart…</div>`;
+  if (status === "failed") return `<div class="fixnote">Couldn’t tell the voices apart: ${esc(item.metadata.voices_error || "unknown error")}</div>`;
+  const voices = item.metadata?.voices || {};
+  const keys = Object.keys(voices);
+  if (keys.length < 2) return "";
+  return `<div class="fixnote">${keys.length} voices on the call, told apart on this device.</div>`;
 }
 
 function updateMeetings() {
@@ -1266,6 +1295,7 @@ const SWITCHES = [
   ["spell_vocabulary", "Spell your words", "Dictionary words come out as you write them, even when misheard a little"],
   ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
   ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
+  ["separate_speakers", "Tell speakers apart", "After a meeting, each person on the call gets their own label"],
   ["keep_dictation_audio", "Keep dictation audio", "So you can listen and retry from History"],
 ];
 
@@ -1538,6 +1568,22 @@ async function openItem(id) {
   }
   S.sel = id;
   go("history");
+}
+
+// A meeting's voices are told apart in the minute after it ends: show them when they are.
+let voicesTimer = null;
+function watchVoices(id) {
+  if (voicesTimer) return;
+  voicesTimer = setTimeout(async () => {
+    voicesTimer = null;
+    try {
+      const response = await getJson(`/api/transcripts/${id}`);
+      replaceItem(response.item);
+      if (S.page === "history") updateHistory();
+    } catch {
+      /* the next render tries again */
+    }
+  }, 3000);
 }
 
 function replaceItem(updated) {

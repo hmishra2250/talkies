@@ -119,6 +119,8 @@ def service(tmp_path: Path, monkeypatch) -> TalkiesService:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setattr("talkies.daemon.notify", lambda *_args, **_kwargs: None)
+    # Voices are told apart only where a test asks for it (the models may be on this machine).
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: False)
     instance = TalkiesService(Config())
     instance.recorder = FakeRecorder()
     instance.transcriber = FakeTranscriber()
@@ -1398,3 +1400,56 @@ def test_command_mode_without_a_local_model_says_so(tmp_path: Path, monkeypatch)
     assert done["ok"] is False and "local model" in done["error"]
     assert instance.injector.value == ""  # nothing typed
     assert instance.active is None
+
+
+def _wait_for_voices(instance: TalkiesService, transcript_id: int) -> dict:
+    for _ in range(200):
+        metadata = json.loads(instance.store.get(transcript_id)["metadata_json"])
+        if metadata.get("voices_status") in {"done", "failed"}:
+            return metadata
+        time.sleep(0.01)
+    raise AssertionError("voices were not told apart")
+
+
+def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    instance.config.behavior.keep_meeting_audio = False
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    calls = []
+
+    def separate(path, *, channel):
+        calls.append((Path(path).exists(), channel))
+        return {"turns": [[4.0, 7.0, 3]], "voices": {"3": {"seconds": 3.0, "embedding": [1.0]}}}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    finished = instance.handle({"command": "stop"})
+    metadata = _wait_for_voices(instance, finished["transcript_id"])
+    assert calls == [(True, 1)]  # the call's channel, while the audio was still there
+    assert metadata["voices"] == {"them-1": {"name": None, "seconds": 3.0, "embedding": [1.0]}}
+    assert [s.get("voice") for s in metadata["segments"]] == [None, "them-1"]
+    assert metadata["timing"]["voices"] >= 0
+    for _ in range(100):  # the audio goes once the voices are done, as the user asked
+        if not Path(instance.store.get(finished["transcript_id"])["audio_path"] or "").exists():
+            break
+        time.sleep(0.01)
+    assert not list((tmp_path / "data" / "talkies" / "recordings").glob("*.wav"))
+    assert "Them: hello" in Path(finished["note_path"]).read_text()
+
+
+def test_telling_voices_apart_can_fail_without_losing_the_meeting(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+
+    def broken(_path, *, channel):
+        raise RuntimeError("Telling voices apart failed: exit 255")
+
+    monkeypatch.setattr("talkies.daemon.diarize.run", broken)
+    finished = instance.handle({"command": "stop"})
+    metadata = _wait_for_voices(instance, finished["transcript_id"])
+    assert metadata["voices_status"] == "failed" and "exit 255" in metadata["voices_error"]
+    assert "Them: hello" in Path(finished["note_path"]).read_text()
+    assert Path(finished["audio_path"]).exists()  # kept, as configured, to try again
+    again = instance.separate_voices(finished["transcript_id"])
+    assert again["ok"] is False

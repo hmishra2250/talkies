@@ -98,6 +98,7 @@ def build_context(
     notes: str = "",
     question: str | None = None,
     max_chars: int = MAX_CONTEXT_CHARS,
+    voices: dict[str, Any] | None = None,
 ) -> MeetingContext:
     """The text to hand to an assistant. plain_text is used when there are no segments.
 
@@ -109,7 +110,7 @@ def build_context(
     if minutes is not None and items:
         horizon = max(item.end for item in items) - minutes * 60
         items = [item for item in items if item.end >= horizon]
-    body = format_segments(items) if items else plain_text.strip()
+    body = format_segments(items, voices) if items else plain_text.strip()
     truncated = False
     if len(body) > max_chars:
         cut = body[-max_chars:]
@@ -123,7 +124,12 @@ def build_context(
     tense = "I'm in" if live else "I just had"
     span = f"; the last {minutes:g} minutes" if minutes is not None else ""
     lines = [f"Here is the transcript of a {kind} {tense}{when}{span}."]
-    if any(item.speaker for item in items):
+    if any(item.voice for item in items) and voices:
+        lines[0] += (
+            ' "You" is me; the other names (or Speaker 1, Speaker 2, ...) are the people on the'
+            " call, told apart by voice."
+        )
+    elif any(item.speaker for item in items):
         lines[0] += ' "You" is me; "Them" is the other side.'
     if notes.strip():
         lines += ["", "My own notes so far:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]

@@ -276,6 +276,12 @@ while they happen. Ask everyone's consent before you record them.
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
+- **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
+  this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
+  meeting's note and what Ask and write-ups hand to an assistant. It takes about a minute in
+  the background after a typical meeting; one voice on the call stays "Them". Turn it off with
+  `behavior.separate_speakers = false` or the **Tell speakers apart** switch in Settings. The
+  voice models (about 30 MB) come with `talkies download-model` during install.
 - **Live transcript and notes.** The window's Meetings page shows the transcript as it arrives
   and a **My notes** box. Your notes are saved with the meeting.
 - **Ask Claude or ChatGPT mid-call.** ⌃⌘M (Ctrl+Super+M on GNOME) pastes the meeting so far into
@@ -446,8 +452,10 @@ Talkies is built for a computer that only you log in to. Three things to know:
 - Dictation is transcribed in pause-aligned chunks while you speak, so a long dictation is ready
   about a second after you stop; text is not shown word by word as you talk.
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
-- Speaker labels are "You" and "Them" (the louder channel); Talkies doesn't tell individual people
-  on the call apart. FaceTime calls aren't detected yet; record them from the menu bar.
+- "You" and "Them" come from the louder channel, so people in the room with you, on your
+  microphone, are all "You". The people on the call are told apart after the meeting, not
+  while it is live, and a line where the speaker changes mid-sentence goes to whoever said
+  most of it. FaceTime calls aren't detected yet; record them from the menu bar.
 - The daemon processes one stop/transcribe operation at a time.
 
 ## Development

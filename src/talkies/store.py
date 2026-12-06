@@ -579,6 +579,18 @@ def write_note(
     return path
 
 
+def replace_note_transcript(path: Path, text: str) -> None:
+    """Put a new transcript in a note written by write_note, keeping the rest of it."""
+
+    marker = "## Transcript\n\n"
+    try:
+        note = path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    if marker in note:
+        path.write_text(note[: note.index(marker) + len(marker)] + text + "\n", encoding="utf-8")
+
+
 def is_private(row: dict[str, object] | None) -> bool:
     """Whether the user marked this meeting or note private (kept away from AI assistants)."""
 

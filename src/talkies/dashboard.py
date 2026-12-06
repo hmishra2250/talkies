@@ -250,6 +250,7 @@ class _DashboardContext:
                     "paste",
                     "remove_fillers",
                     "remove_verbal_tics",
+                    "separate_speakers",
                     "backtrack",
                     "press_enter_command",
                     "spoken_lists",

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from talkies.store import TranscriptStore, write_note
+from talkies.store import TranscriptStore, replace_note_transcript, write_note
 
 
 def test_store_round_trip(tmp_path: Path) -> None:
@@ -328,3 +328,13 @@ def test_insights_count_day_streaks(tmp_path) -> None:
     assert streak == {"current": 3, "longest": 4, "active_days": 7}
     later = store.insights(days=7, now=now + timedelta(days=2))["streak"]
     assert later["current"] == 0  # a whole day missed
+
+
+def test_a_notes_transcript_is_replaced_and_the_rest_kept(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    path = write_note("meeting", "[00:00] Them: hi", None, datetime.now(), notes="Budget")
+    replace_note_transcript(path, "[00:00] Priya: hi")
+    text = path.read_text()
+    assert "## My notes\n\nBudget" in text
+    assert text.endswith("## Transcript\n\n[00:00] Priya: hi\n")
+    replace_note_transcript(tmp_path / "missing.md", "x")  # gone: nothing to do

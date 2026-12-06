@@ -203,6 +203,18 @@ def doctor() -> int:
     return _doctor_report(config, checks)
 
 
+def _voices_line(config: Any) -> str:
+    from . import diarize
+
+    if not config.behavior.separate_speakers:
+        return "Telling speakers apart: off"
+    if not diarize.runtime_installed():
+        return "Telling speakers apart: sherpa-onnx missing (run the installer again)"
+    if not diarize.available():
+        return "Telling speakers apart: models missing (talkies download-model voices)"
+    return "Telling speakers apart: ready (after each meeting, on this device)"
+
+
 def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
     try:
         import faster_whisper  # noqa: F401
@@ -223,6 +235,7 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
 
         monitor = default_monitor_source()
         print(f"Meeting speaker audio: {monitor or 'no monitor source (is PulseAudio running?)'}")
+    print(_voices_line(config))
     print(_write_up_line(config))
     response = send_request({"command": "status"}, autostart=False)
     print(f"Daemon: {response.get('state', response.get('error'))}")
@@ -334,13 +347,24 @@ def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches Parakeet where it runs and Whisper
     small.en, which stands in for it if Parakeet ever cannot load."""
 
-    from . import parakeet
+    from . import diarize, parakeet
 
     if model == "auto":
         wanted = ["small.en"]
         if parakeet.runtime_installed():
             wanted.insert(0, parakeet.DEFAULT)
+        if diarize.runtime_installed():
+            wanted.append("voices")
         return max(_download_model(name) for name in wanted)
+    if model == "voices":
+        try:
+            paths = diarize.model_files(offline=True)
+            print("Already available offline: voice models (telling speakers apart)")
+        except Exception:
+            print("Downloading the voice models for telling speakers apart…")
+            paths = diarize.model_files(offline=False)
+        print(f"Ready: {paths[1].parent}")
+        return 0
     model = model.removeprefix("whisper:")
     if parakeet.is_parakeet(model):
         if not parakeet.runtime_installed():

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from talkies.live import LiveTranscript, Segment, format_segments, wav_data_offset
+from talkies.live import LiveTranscript, Segment, format_segments, speaker_label, wav_data_offset
 
 RATE = 16000
 
@@ -147,3 +147,27 @@ def test_a_long_pause_or_a_long_line_starts_a_new_line() -> None:
     assert lines[0] == "[00:00] You: First thought."
     assert lines[1].startswith("[00:40] You: After a long pause.")
     assert len(lines) >= 3  # a monologue still gets a timestamp now and then
+
+
+def test_voices_on_the_call_are_named_or_numbered() -> None:
+    voices = {"them-1": {"name": "Priya"}, "them-2": {"name": None}}
+    assert speaker_label({"speaker": "them", "voice": "them-1"}, voices) == "Priya"
+    assert speaker_label({"speaker": "them", "voice": "them-2"}, voices) == "Speaker 2"
+    assert speaker_label({"speaker": "you"}, voices) == "You"
+    # One voice on the call, not named: still "Them".
+    assert speaker_label({"speaker": "them", "voice": "them-1"}, {"them-1": {}}) == "Them"
+    assert speaker_label({"speaker": "them", "voice": "them-1"}, None) == "Them"
+    text = format_segments(
+        [
+            {"start": 0, "end": 2, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+            {"start": 2, "end": 4, "text": "Hello.", "speaker": "them", "voice": "them-2"},
+            {"start": 4, "end": 6, "text": "Agreed.", "speaker": "them", "voice": "them-2"},
+            {"start": 6, "end": 8, "text": "Good.", "speaker": "you"},
+        ],
+        voices,
+    )
+    assert text.splitlines() == [
+        "[00:00] Priya: Hi.",
+        "[00:02] Speaker 2: Hello. Agreed.",
+        "[00:06] You: Good.",
+    ]

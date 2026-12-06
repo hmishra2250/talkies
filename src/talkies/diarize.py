@@ -1,0 +1,404 @@
+"""Telling the voices in a meeting apart, on this machine.
+
+A meeting is recorded in stereo: the microphone on the left, what the computer plays on the
+right. The channel already says whether a line was the user's ("you") or the call's ("them");
+this module tells the people on the call apart. It runs pyannote segmentation 3.0 and a
+speaker-embedding model through sherpa-onnx, clusters the voices it hears, and gives each one
+an average voiceprint, so a name given once can be recognised in later meetings.
+
+It runs in a short-lived process of its own (``python -m talkies.diarize``): sherpa-onnx ends
+its whole process on some inputs (k2-fsa/sherpa-onnx#4288), and the models' memory goes back
+when the process ends. The input is padded to whole analysis windows, which avoids that exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import subprocess
+import sys
+import time
+import wave
+from dataclasses import dataclass
+from importlib.util import find_spec
+from pathlib import Path
+from typing import Any
+
+LOG = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+# Hugging Face mirrors of the sherpa-onnx models, pinned to a revision.
+SEGMENTATION = (
+    "csukuangfj/sherpa-onnx-pyannote-segmentation-3-0",
+    "9403a6902bb58e3d5ae8c7e77c3422de279db2e0",
+    "model.int8.onnx",
+)
+EMBEDDING = (
+    "csukuangfj/speaker-embedding-models",
+    "a8055d6daef723a6a4ecf4de233708575bf4994f",
+    "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
+)
+WINDOW_SECONDS = 10  # pyannote segmentation 3.0 looks at 10 s at a time
+WINDOW_SHIFT = 0.1  # and moves on by a tenth of that
+# Cosine distance at which two stretches count as different people (sherpa's "threshold").
+# On two 4-person AMI meetings, 0.9 with CAM++ made 15.7% and 16.2% diarization errors; sherpa's
+# default, 0.5, found 31 people where there were 4.
+THRESHOLD = 0.9
+# Voiceprints at least this alike are one person (see merge_similar). With 15 s or more of
+# speech each, different people matched at up to 0.78 and halves of one person at 0.80-0.92:
+# merging only above 0.85 leaves a rare split (named alike by the user) rather than joining two
+# people into one.
+MERGE_SIMILARITY = 0.85
+MIN_SPEECH_ON = 0.3
+MIN_SPEECH_OFF = 0.5
+VOICEPRINT_SECONDS = 30.0  # the clearest speech averaged into a voice's print
+VOICEPRINT_MIN_TURN = 1.0  # turns shorter than this are too short to say much
+TIMEOUT_SECONDS = 1800
+
+
+@dataclass(frozen=True, slots=True)
+class Turn:
+    start: float
+    end: float
+    voice: int  # 1, 2, 3 ... in order of first speaking
+
+
+def runtime_installed() -> bool:
+    return find_spec("sherpa_onnx") is not None
+
+
+def model_files(*, offline: bool = True, embedding: str = "") -> tuple[Path, Path]:
+    """The segmentation and embedding models, downloading them first unless ``offline``."""
+
+    from huggingface_hub import hf_hub_download
+
+    wanted = (SEGMENTATION, (EMBEDDING[0], EMBEDDING[1], embedding or EMBEDDING[2]))
+    return tuple(  # type: ignore[return-value]
+        Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
+        for repo, revision, name in wanted
+    )
+
+
+def available() -> bool:
+    """Installed and downloaded, so voices can be told apart without the network."""
+
+    if not runtime_installed():
+        return False
+    try:
+        model_files()
+    except Exception:
+        return False
+    return True
+
+
+def read_channel(path: Path, channel: int, *, pad: bool = True) -> Any:
+    """One channel of a 16-bit WAV as float32 samples at 16 kHz, padded (see ``padded``).
+
+    Read a minute at a time into one buffer: an hour-long meeting is 230 MB as float32, and
+    holding the stereo file and copies of it beside that doubled the peak.
+    """
+
+    import numpy as np
+
+    with wave.open(str(path), "rb") as source:
+        channels, rate = source.getnchannels(), source.getframerate()
+        if source.getsampwidth() != 2:
+            raise ValueError("Only 16-bit recordings are supported")
+        frames = source.getnframes()
+        resample = rate != SAMPLE_RATE
+        out = np.zeros(frames if resample or not pad else padded_length(frames), np.float32)
+        done, block = 0, rate * 60
+        while done < frames:
+            data = np.frombuffer(source.readframes(block), dtype="<i2")
+            if not len(data):
+                break
+            part = data.reshape(-1, channels)[:, min(channel, channels - 1)]
+            out[done : done + len(part)] = part
+            done += len(part)
+    out /= 32768.0
+    if resample and done:
+        times = np.arange(0, done / rate, 1 / SAMPLE_RATE)
+        out = np.interp(times, np.arange(done) / rate, out[:done]).astype(np.float32)
+        return padded(out) if pad else out
+    return out
+
+
+def padded_length(length: int) -> int:
+    window = WINDOW_SECONDS * SAMPLE_RATE
+    shift = int(WINDOW_SHIFT * window)
+    length = max(length, window)
+    return window + -(-(length - window) // shift) * shift
+
+
+def padded(samples: Any) -> Any:
+    """Zeros added to the end so the analysis windows cover the audio exactly.
+
+    sherpa-onnx pads a short last window itself, and when the segmentation model hears a voice
+    only in that padding it ends the process (k2-fsa/sherpa-onnx#4288). Padding here makes the
+    zeros part of the audio, so that voice gets real (silent) samples and is dropped instead.
+    """
+
+    import numpy as np
+
+    length = padded_length(len(samples))
+    if length == len(samples):
+        return samples
+    return np.concatenate([samples, np.zeros(length - len(samples), dtype=np.float32)])
+
+
+def _numbered(raw: list[tuple[float, float, int]]) -> list[Turn]:
+    """Voices numbered 1, 2, 3 in the order they first speak."""
+
+    order: dict[int, int] = {}
+    turns = []
+    for start, end, speaker in sorted(raw):
+        order.setdefault(speaker, len(order) + 1)
+        turns.append(Turn(round(start, 2), round(end, 2), order[speaker]))
+    return turns
+
+
+def separate(
+    samples: Any,
+    *,
+    threshold: float = THRESHOLD,
+    num_speakers: int = 0,
+    threads: int = 2,
+    offline: bool = True,
+    embedding_model: str = "",
+) -> dict[str, Any]:
+    """Who spoke when, and a voiceprint per voice. Runs in this process: see ``run``."""
+
+    import numpy as np
+    import sherpa_onnx
+
+    if float(np.abs(samples).max(initial=0.0)) < 1e-4:
+        return {"turns": [], "voices": {}}  # nothing played on the call
+    segmentation, embedding = model_files(offline=offline, embedding=embedding_model)
+    seconds = len(samples) / SAMPLE_RATE
+    config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+            pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
+                model=str(segmentation)
+            ),
+            num_threads=threads,
+        ),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+            model=str(embedding), num_threads=threads
+        ),
+        clustering=sherpa_onnx.FastClusteringConfig(
+            num_clusters=num_speakers if num_speakers > 0 else -1, threshold=threshold
+        ),
+        min_duration_on=MIN_SPEECH_ON,
+        min_duration_off=MIN_SPEECH_OFF,
+    )
+    if not config.validate():
+        raise RuntimeError("The speaker models could not be loaded")
+    diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
+    result = diarizer.process(padded(samples)).sort_by_start_time()
+    raw = [(r.start, min(r.end, seconds), r.speaker) for r in result if r.start < seconds - 0.05]
+    turns = _numbered(raw)
+    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
+    )
+    voices: dict[str, Any] = {}
+    for voice in sorted({turn.voice for turn in turns}):
+        own = [turn for turn in turns if turn.voice == voice]
+        spoken = sum(turn.end - turn.start for turn in own)
+        vector = _voiceprint(extractor, samples, own)
+        voices[str(voice)] = {
+            "seconds": round(spoken, 1),
+            "embedding": [round(float(x), 5) for x in vector] if vector is not None else None,
+        }
+    found = {"turns": [[t.start, t.end, t.voice] for t in turns], "voices": voices}
+    return merge_similar(found, MERGE_SIMILARITY)
+
+
+def _voiceprint(extractor: Any, samples: Any, turns: list[Turn]) -> Any:
+    """The average, unit-length embedding of a voice's longest turns."""
+
+    import numpy as np
+
+    longest = sorted(turns, key=lambda turn: turn.end - turn.start, reverse=True)
+    vectors, weights, total = [], [], 0.0
+    for turn in longest:
+        length = turn.end - turn.start
+        if length < VOICEPRINT_MIN_TURN and vectors:
+            break
+        piece = samples[int(turn.start * SAMPLE_RATE) : int(turn.end * SAMPLE_RATE)]
+        stream = extractor.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, piece)
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            continue
+        vector = np.array(extractor.compute(stream), dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if not norm or not np.isfinite(norm):
+            continue
+        vectors.append(vector / norm)
+        weights.append(length)
+        total += length
+        if total >= VOICEPRINT_SECONDS:
+            break
+    if not vectors:
+        return None
+    mean = np.average(np.stack(vectors), axis=0, weights=weights)
+    return mean / float(np.linalg.norm(mean))
+
+
+def merge_similar(result: dict[str, Any], min_similarity: float = 0.6) -> dict[str, Any]:
+    """Voices whose voiceprints match taken as one person.
+
+    Clustering compares short stretches, a few seconds each, and sometimes splits one person
+    in two (a change of tone, a cough, a stretch over someone else). A voiceprint averages up
+    to half a minute of the voice, so two of them that still match are the same person.
+    """
+
+    import numpy as np
+
+    voices = {key: dict(value) for key, value in (result.get("voices") or {}).items()}
+    turns = [list(turn) for turn in result.get("turns") or []]
+    while True:
+        prints = {
+            key: np.array(value["embedding"], dtype=np.float32)
+            for key, value in voices.items()
+            if value.get("embedding")
+        }
+        best = None
+        for a in prints:
+            for b in prints:
+                if a < b:
+                    similarity = float(prints[a] @ prints[b])
+                    if similarity >= min_similarity and (best is None or similarity > best[0]):
+                        best = (similarity, a, b)
+        if best is None:
+            break
+        _, keep, gone = best
+        if (voices[gone].get("seconds") or 0) > (voices[keep].get("seconds") or 0):
+            keep, gone = gone, keep
+        a_seconds = float(voices[keep].get("seconds") or 0)
+        b_seconds = float(voices[gone].get("seconds") or 0)
+        mean = prints[keep] * max(a_seconds, 1e-3) + prints[gone] * max(b_seconds, 1e-3)
+        voices[keep] = {
+            "seconds": round(a_seconds + b_seconds, 1),
+            "embedding": [round(float(x), 5) for x in mean / float(np.linalg.norm(mean))],
+        }
+        del voices[gone]
+        for turn in turns:
+            if str(int(turn[2])) == gone:
+                turn[2] = int(keep)
+    return {**result, "turns": turns, "voices": voices}
+
+
+def assign(
+    segments: list[dict[str, Any]], turns: list[list[float]], *, side: str = "them"
+) -> list[dict[str, Any]]:
+    """Each of ``side``'s transcript segments with the voice heard most while it was said.
+
+    A segment no turn overlaps takes the nearest turn within a second (the transcriber and the
+    segmentation model place the edges of speech a little differently); otherwise it keeps no
+    voice and is shown by its side alone.
+    """
+
+    out = []
+    for segment in segments:
+        item = dict(segment)
+        item.pop("voice", None)
+        if item.get("speaker") == side and turns:
+            start, end = float(item["start"]), float(item["end"])
+            heard: dict[int, float] = {}
+            for turn_start, turn_end, voice in turns:
+                overlap = min(end, turn_end) - max(start, turn_start)
+                if overlap > 0:
+                    heard[int(voice)] = heard.get(int(voice), 0.0) + overlap
+            if heard:
+                voice = max(heard, key=lambda key: heard[key])
+            else:
+                gap, voice = min(
+                    (max(turn_start - end, start - turn_end), int(v))
+                    for turn_start, turn_end, v in turns
+                )
+                voice = voice if gap <= 1.0 else 0
+            if voice:
+                item["voice"] = f"{side}-{voice}"
+        out.append(item)
+    return out
+
+
+def label(
+    segments: list[dict[str, Any]], result: dict[str, Any], *, side: str = "them"
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Segments with voices, and the voices: numbered by first line, unused ones left out.
+
+    The clustering keeps a few tiny groups (a cough, a laugh, two voices at once) that win no
+    line of their own; numbering by the lines means the transcript reads Speaker 1, 2, 3.
+    """
+
+    found = result.get("voices") or {}
+    labelled = assign(segments, result.get("turns") or [], side=side)
+    order: dict[str, str] = {}
+    for segment in labelled:
+        voice = segment.get("voice")
+        if voice and voice not in order:
+            order[voice] = f"{side}-{len(order) + 1}"
+    voices: dict[str, Any] = {}
+    for old, new in order.items():
+        heard = found.get(old.rsplit("-", 1)[-1]) or {}
+        voices[new] = {
+            "name": None,
+            "seconds": heard.get("seconds"),
+            "embedding": heard.get("embedding"),
+        }
+    for segment in labelled:
+        if segment.get("voice"):
+            segment["voice"] = order[segment["voice"]]
+    return labelled, voices
+
+
+def run(
+    path: Path,
+    *,
+    channel: int = 1,
+    num_speakers: int = 0,
+    offline: bool = True,
+    timeout: float = TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """``separate`` on one channel of a recording, in a process of its own."""
+
+    command = [sys.executable, "-m", "talkies.diarize", str(path), "--channel", str(channel)]
+    if num_speakers:
+        command += ["--speakers", str(num_speakers)]
+    if not offline:
+        command.append("--download")
+    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if done.returncode != 0:
+        detail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
+        raise RuntimeError(f"Telling voices apart failed: {detail[0]}")
+    return json.loads(done.stdout)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m talkies.diarize")
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--channel", type=int, default=1, help="0 microphone, 1 the call")
+    parser.add_argument("--speakers", type=int, default=0, help="how many, if known")
+    parser.add_argument("--threshold", type=float, default=THRESHOLD)
+    parser.add_argument("--download", action="store_true", help="fetch missing models")
+    parser.add_argument("--embedding", default="", help=argparse.SUPPRESS)  # for measuring
+    args = parser.parse_args(argv)
+    clock = time.perf_counter()
+    samples = read_channel(args.path, args.channel)
+    result = separate(
+        samples,
+        threshold=args.threshold,
+        num_speakers=args.speakers,
+        offline=not args.download,
+        embedding_model=args.embedding,
+    )
+    result["seconds"] = round(time.perf_counter() - clock, 2)
+    json.dump(result, sys.stdout)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

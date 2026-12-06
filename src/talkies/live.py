@@ -43,6 +43,7 @@ class Segment:
     end: float
     text: str
     speaker: str | None = None  # "you", "them", or None when unknown
+    voice: str | None = None  # "them-2": which voice on that side, once voices are told apart
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -63,32 +64,49 @@ MERGE_GAP_SECONDS = 20.0  # a longer pause starts a new line, even for the same 
 MERGE_LINE_CHARS = 600
 
 
-def format_segments(segments: list[Segment] | list[dict[str, Any]]) -> str:
-    """Transcript lines: "[mm:ss] You: text".
+def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None) -> str:
+    """ "Priya" once named, "Speaker 2" when a side has several voices, else "You" or "Them"."""
+
+    speaker = str(segment.get("speaker") or "")
+    voice = segment.get("voice")
+    if voice and voices:
+        name = str((voices.get(voice) or {}).get("name") or "").strip()
+        if name:
+            return name
+        if sum(1 for key in voices if key.startswith(f"{speaker}-")) > 1:
+            return f"Speaker {str(voice).rsplit('-', 1)[-1]}"
+    return SPEAKER_NAMES.get(speaker, "")
+
+
+def format_segments(
+    segments: list[Segment] | list[dict[str, Any]], voices: dict[str, Any] | None = None
+) -> str:
+    """Transcript lines: "[mm:ss] You: text", or "[mm:ss] Priya: text" once voices are named.
 
     Consecutive segments by the same speaker share a line while the pauses between them are
     short and the line stays readable; a long monologue still gets a timestamp now and then.
     """
 
     lines: list[str] = []
-    last_speaker: object = object()
+    last_label: object = object()
     last_end = 0.0
     for raw in segments:
-        segment = raw if isinstance(raw, Segment) else Segment(**raw)
+        segment = raw.as_dict() if isinstance(raw, Segment) else raw
+        label = speaker_label(segment, voices)
+        start, end = float(segment["start"]), float(segment["end"])
         same_turn = (
             lines
-            and segment.speaker == last_speaker
-            and segment.start - last_end <= MERGE_GAP_SECONDS
+            and label == last_label
+            and start - last_end <= MERGE_GAP_SECONDS
             and len(lines[-1]) < MERGE_LINE_CHARS
         )
-        last_end = segment.end
+        last_end = end
         if same_turn:
-            lines[-1] += " " + segment.text
+            lines[-1] += " " + segment["text"]
             continue
-        name = SPEAKER_NAMES.get(segment.speaker or "", "")
-        label = f"{name}: " if name else ""
-        lines.append(f"[{_clock(segment.start)}] {label}{segment.text}")
-        last_speaker = segment.speaker
+        prefix = f"{label}: " if label else ""
+        lines.append(f"[{_clock(start)}] {prefix}{segment['text']}")
+        last_label = label
     return "\n".join(lines)
 
 

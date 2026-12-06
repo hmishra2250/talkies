@@ -76,3 +76,15 @@ def test_without_the_app_the_web_page_opens(monkeypatch) -> None:
     )
     with pytest.raises(ValueError):
         companion.assistant_target("bard", "hi")
+
+
+def test_context_names_the_voices_on_the_call() -> None:
+    segments = [
+        {"start": 0, "end": 2, "text": "Ship it.", "speaker": "them", "voice": "them-1"},
+        {"start": 2, "end": 4, "text": "Not yet.", "speaker": "them", "voice": "them-2"},
+    ]
+    context = companion.build_context(
+        segments, started_at=None, live=False, voices={"them-1": {"name": "Priya"}, "them-2": {}}
+    )
+    assert "told apart by voice" in context.text
+    assert "Priya: Ship it." in context.text and "Speaker 2: Not yet." in context.text

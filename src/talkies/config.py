@@ -96,6 +96,8 @@ class BehaviorConfig:
     press_enter_command: bool = True
     # "First, milk. Second, eggs." and "bullet point ..." are written as lists.
     spoken_lists: bool = True
+    # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
+    separate_speakers: bool = True
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
     # and notes (meetings stay verbatim); see text.remove_verbal_tics.
     remove_verbal_tics: bool = True
@@ -174,6 +176,8 @@ press_enter_command = true
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
 remove_verbal_tics = true
+# After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
+separate_speakers = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.

@@ -1,0 +1,145 @@
+import json
+import subprocess
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from talkies import diarize
+
+
+def test_padding_makes_the_windows_cover_the_audio_exactly() -> None:
+    # 10 s windows moving by 1 s: sherpa-onnx never pads a last window itself (#4288).
+    for seconds, padded in ((0.5, 10.0), (5.0, 10.0), (10.0, 10.0), (10.25, 11.0), (23.5, 24.0)):
+        samples = np.ones(int(seconds * 16000), dtype=np.float32)
+        out = diarize.padded(samples)
+        assert len(out) == int(padded * 16000)
+        assert out[: len(samples)].sum() == len(samples) and not out[len(samples) :].any()
+
+
+def _segment(start: float, end: float, speaker: str | None = "them", **extra) -> dict:
+    return {"start": start, "end": end, "text": "words", "speaker": speaker, **extra}
+
+
+def test_each_line_from_the_call_takes_the_voice_heard_most() -> None:
+    turns = [[0.0, 4.0, 1], [4.0, 5.0, 2], [9.0, 12.0, 2]]
+    segments = [
+        _segment(0.5, 4.5),  # mostly voice 1
+        _segment(3.9, 5.0, "you"),  # the user: the channel already says who
+        _segment(7.5, 8.2),  # no overlap, voice 2 starts 0.8 s later
+        _segment(14.0, 15.0),  # nothing within a second
+        _segment(9.5, 11.0, voice="them-7"),  # an old voice is replaced
+    ]
+    voices = [s.get("voice") for s in diarize.assign(segments, turns)]
+    assert voices == ["them-1", None, "them-2", None, "them-2"]
+    assert segments[4]["voice"] == "them-7"  # the input is left as it was
+
+
+def test_voices_are_numbered_by_first_line_and_unused_ones_dropped() -> None:
+    result = {
+        "turns": [[0.0, 0.3, 1], [1.0, 3.0, 2], [4.0, 6.0, 3]],
+        "voices": {
+            "1": {"seconds": 0.3, "embedding": None},
+            "2": {"seconds": 2.0, "embedding": [0.0, 1.0]},
+            "3": {"seconds": 2.0, "embedding": [1.0, 0.0]},
+        },
+    }
+    segments = [_segment(4.2, 5.9), _segment(1.1, 2.9), _segment(4.5, 5.0, "you")]
+    labelled, voices = diarize.label(segments, result)
+    assert [s.get("voice") for s in labelled] == ["them-1", "them-2", None]
+    assert voices == {
+        "them-1": {"name": None, "seconds": 2.0, "embedding": [1.0, 0.0]},
+        "them-2": {"name": None, "seconds": 2.0, "embedding": [0.0, 1.0]},
+    }
+
+
+def test_one_person_split_in_two_is_merged_back_by_voiceprint() -> None:
+    same = np.array([0.6, 0.8, 0.0])
+    close = np.array([0.8, 0.6, 0.0])  # 0.96 alike
+    other = np.array([0.0, 0.0, 1.0])
+    result = {
+        "turns": [[0, 5, 1], [5, 6, 2], [6, 9, 3], [9, 12, 1]],
+        "voices": {
+            "1": {"seconds": 8.0, "embedding": same.tolist()},
+            "2": {"seconds": 1.0, "embedding": other.tolist()},
+            "3": {"seconds": 3.0, "embedding": close.tolist()},
+        },
+    }
+    merged = diarize.merge_similar(result, 0.6)
+    assert sorted(merged["voices"]) == ["1", "2"]
+    assert [turn[2] for turn in merged["turns"]] == [1, 2, 1, 1]
+    vector = np.array(merged["voices"]["1"]["embedding"])
+    assert merged["voices"]["1"]["seconds"] == 11.0
+    assert abs(np.linalg.norm(vector) - 1) < 1e-3 and vector[0] < vector[1]  # weighted to "same"
+    assert diarize.merge_similar(result, 0.99)["voices"].keys() == result["voices"].keys()
+
+
+def test_reading_one_channel_resampled_to_16_khz(tmp_path: Path) -> None:
+    path = tmp_path / "call.wav"
+    left = np.full(48000, 1000, dtype="<i2")
+    right = np.full(48000, -16384, dtype="<i2")
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(48000)
+        out.writeframes(np.stack([left, right], 1).tobytes())
+    samples = diarize.read_channel(path, 1, pad=False)
+    assert len(samples) == 16000 and samples.dtype == np.float32
+    assert np.allclose(samples, -0.5)
+    assert np.allclose(diarize.read_channel(path, 0, pad=False), 1000 / 32768)
+    whole = diarize.read_channel(path, 1)  # padded to the 10 s analysis window
+    assert len(whole) == 160000 and np.allclose(whole[:16000], -0.5) and not whole[16000:].any()
+
+
+def test_reading_in_blocks_keeps_every_sample(tmp_path: Path) -> None:
+    path = tmp_path / "long.wav"
+    ramp = (np.arange(16000 * 130) % 30000).astype("<i2")  # 2 min 10 s: three blocks
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(np.stack([np.zeros_like(ramp), ramp], 1).tobytes())
+    samples = diarize.read_channel(path, 1)
+    assert len(samples) == 16000 * 130
+    assert np.array_equal(samples, ramp.astype(np.float32) / 32768)
+
+
+def test_silence_on_the_call_needs_no_models(monkeypatch) -> None:
+    monkeypatch.setattr(diarize, "model_files", pytest.fail)
+    assert diarize.separate(np.zeros(16000, np.float32)) == {"turns": [], "voices": {}}
+
+
+def test_run_uses_a_process_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    seen = []
+
+    def fake(command, **kwargs):
+        seen.append(command)
+        if "--speakers" in command:
+            return subprocess.CompletedProcess(command, 255, "", "loading\nsegment too short")
+        return subprocess.CompletedProcess(command, 0, json.dumps({"turns": [], "voices": {}}), "")
+
+    monkeypatch.setattr(diarize.subprocess, "run", fake)
+    assert diarize.run(tmp_path / "a.wav") == {"turns": [], "voices": {}}
+    assert seen[0][1:4] == ["-m", "talkies.diarize", str(tmp_path / "a.wav")]
+    with pytest.raises(RuntimeError, match="segment too short"):
+        diarize.run(tmp_path / "a.wav", num_speakers=3)
+
+
+@pytest.mark.skipif(not diarize.available(), reason="voice models not downloaded")
+def test_two_different_voices_are_told_apart() -> None:
+    # Two synthetic "voices": buzzy harmonics at different pitches, taking turns.
+    rate, rng = 16000, np.random.default_rng(1)
+
+    def voice(pitch: float, seconds: float) -> np.ndarray:
+        t = np.arange(int(seconds * rate)) / rate
+        wobble = 1 + 0.03 * np.sin(2 * np.pi * 5 * t)
+        wave_ = sum(np.sin(2 * np.pi * pitch * k * wobble * t) / k for k in range(1, 12))
+        syllables = (np.sin(2 * np.pi * 4 * t) > -0.3).astype(np.float32)
+        return (0.1 * wave_ * syllables + 0.002 * rng.standard_normal(len(t))).astype(np.float32)
+
+    gap = np.zeros(rate // 2, np.float32)
+    samples = np.concatenate([voice(110, 6), gap, voice(260, 6), gap, voice(110, 6)])
+    result = diarize.separate(samples)
+    assert result["turns"], "no speech found"
+    assert all(set(v) == {"seconds", "embedding"} for v in result["voices"].values())

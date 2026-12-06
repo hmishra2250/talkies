@@ -18,6 +18,9 @@ dependencies = [
   # Silicon, on the CPU with ONNX Runtime on Linux. Whisper (above) remains the fallback.
   "parakeet-mlx>=0.8,<1; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "onnx-asr[cpu,hub]>=0.12,<1; sys_platform == 'linux'",
+  # Telling the voices on a call apart: pyannote segmentation and a voice-embedding model on
+  # ONNX Runtime, run after a meeting in a process of its own (see diarize.py).
+  "sherpa-onnx>=2.0.3,<3",
   # macOS adapters: global hold key (event tap), paste (CGEvent), the overlay and menu bar app
   # (AppKit).
   "pyobjc-framework-Quartz>=10.3; sys_platform == 'darwin'",

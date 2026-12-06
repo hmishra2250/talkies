@@ -13,6 +13,7 @@ unless the user sends it, one explicit action at a time.
 | Speaker side on macOS 14.2+ from a Core Audio process tap; BlackHole as fallback; the sink monitor on Linux | `systap.py`, `native/systap.swift` |
 | Live transcription in pause-aligned chunks, "You"/"Them" by the louder channel | `live.py` |
 | Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
+| Who said what: the people on the call told apart by voice after the meeting, on this machine | `diarize.py` |
 | Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `writeup.py` |
 | Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
@@ -56,6 +57,55 @@ used a simulated writer and missed this.
 Known limits: if the user talks over the other side, the label follows whoever is louder; a
 quiet mic plus loud speakers can mislabel. Echo cancellation (macOS voice processing) would
 help; so would de-duplicating text heard on both channels.
+
+### 1b. Who said what (done)
+
+The channel already separates the user from the call. After a meeting is saved, a background
+thread runs `python -m talkies.diarize` on the call's channel: pyannote segmentation 3.0 (int8,
+1.5 MB) finds who speaks when in 10 s windows, the 3D-Speaker CAM++ voice model (30 MB) turns
+each stretch into a voiceprint, and sherpa-onnx clusters them. Each voice then gets an average
+voiceprint from up to 30 s of its longest turns, and voices whose prints still match (cosine
+0.85 or more) are merged: clustering compares a few seconds at a time and sometimes splits one
+person in two, which a half-minute print does not. Each line from the call takes the voice
+heard most while it was said; voices are numbered by their first line.
+
+It runs in a process of its own because sherpa-onnx 2.0.3 ends its whole process when the
+segmentation hears a voice only in the zero padding of the last window (k2-fsa/sherpa-onnx#4288;
+fixed upstream after 2.0.3). The audio is padded to whole windows first, which avoids it, and
+the separate process also hands the models' memory back when it ends. The meeting's audio is
+kept until the voices are done, even with `keep_meeting_audio = false`.
+
+Measured on a 10-core Apple Silicon Mac with AMI meeting recordings (people in a room, each
+with a headset; reference labels from pyannote's AMI setup):
+
+- **Choosing the models.** On two 4-person meetings (headset mix, 0.25 s collar), CAM++ at
+  threshold 0.9 made 16.2% and 15.7% diarization errors, TitaNet-small 15.3% and 20.1%,
+  WeSpeaker ResNet34 19.6-31.8% and ERes2Net 22.0-57.3% (at 0.7-0.8). sherpa's default
+  threshold, 0.5, found 31 "speakers" for 4 people. CAM++ also peaks lower (about 600 MB
+  against 1 GB for TitaNet) and is the smaller download.
+- **Who said what, end to end.** One participant's own headset as "You" (left), the other three
+  mixed as the call (right), through live transcription with Parakeet, then this step; each
+  word scored against who really said it (about 2,140 words, 17.5 minutes), with each of the
+  four people as "You" in turn. Telling the three remote people apart cost 0.4 to 3.2 points
+  against perfect You/Them (2.0 on average), with 3 to 5 voices found for the 3 people. The
+  You/Them split itself was right for 70-96% of words: in this room the other headsets pick up
+  "You" loudly, which a real call's echo cancellation removes.
+- **Merging.** Without it one person was split in two (483 and 174 words): 84.7% of words were
+  right instead of 94.4%. Voiceprints of the two halves matched at 0.93 (TitaNet). With
+  deliberately loose clustering, CAM++ prints of different people with 15 s of speech or more
+  matched at up to 0.78, and halves of one person at 0.80-0.92, hence 0.85.
+- **An hour.** 63 minutes with 8 people took 155 s on two threads, at 1.18 GB peak memory in its
+  own process (2.24 GB before the audio was read in blocks into one buffer), with 16.5%
+  diarization errors.
+- **Linux x86-64.** sherpa-onnx issue #4315 reports AVX2 merging two speakers on x86. The
+  17.5-minute call on x86-64 Linux with AVX2 (Docker, Rosetta) found the same three voices as
+  the Mac (366, 213 and 147 s against 368, 218 and 147 s), with the same voice for 98% of the
+  speech.
+
+Known limits: a line where the speaker changes mid-sentence goes to whoever said most of it
+(about a quarter of words were in such lines here, mostly short replies over someone else).
+On Linux, Parakeet's lines are whole chunks of up to 25 s rather than sentences, so this
+matters more there. People in the room with the user share the microphone and stay "You".
 
 ### 2. Ask about this meeting (done)
 
@@ -179,7 +229,8 @@ computer is still allowed.
 ### Later
 
 Calendar matching (EventKit / Evolution Data Server) for titles and attendees; a floating
-companion panel answered by a local model; speaker names from the calendar; export to
+companion panel answered by a local model; speaker names from the calendar, the call app,
+and voices remembered across meetings; export to
 Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in
 `avconferenced`, which has no bundle id); `NSAudioCaptureUsageDescription` in the bundle with
 the next change that touches it.
