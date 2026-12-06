@@ -305,3 +305,53 @@ def test_a_voice_is_learned_from_recordings_of_it(tmp_path: Path) -> None:
     (tmp_path / "short.wav").write_bytes(b"")
     learned = diarize.enroll([tmp_path / "short.wav", *paths])
     assert learned["seconds"] == 8.0 and abs(np.linalg.norm(learned["embedding"]) - 1) < 1e-3
+
+
+def _unit(*values: float):
+    import numpy as np
+
+    vector = np.array(values, dtype=np.float32)
+    return vector / np.linalg.norm(vector)
+
+
+def test_refine_folds_fragments_into_main_voices_and_keeps_a_distinct_quiet_one() -> None:
+    import numpy as np
+
+    from talkies.diarize import Turn, refine_turns
+
+    a, b, c = _unit(1, 0, 0), _unit(0, 1, 0), _unit(0, 0, 1)
+    turns = [
+        Turn(0.0, 20.0, 1),  # A
+        Turn(20.0, 40.0, 2),  # B
+        Turn(40.0, 45.0, 3),  # a fragment of A, clustered apart
+        Turn(45.0, 65.0, 1),  # A
+        Turn(65.0, 85.0, 2),  # B
+        Turn(85.0, 95.0, 4),  # someone else, briefly: sounds like nobody here
+    ]
+    prints = np.stack([a, b, _unit(0.95, 0.05, 0.05), a, b, c])
+    alone = [20.0, 20.0, 5.0, 20.0, 20.0, 10.0]
+    out = refine_turns(turns, prints, alone)
+    assert [t.voice for t in out] == [1, 2, 1, 1, 2, 3]
+
+    # A turn left with the wrong voice moves to the one it sounds like.
+    turns = [Turn(0, 40, 1), Turn(40, 80, 2), Turn(80, 90, 1)]
+    out = refine_turns(turns, np.stack([a, b, b]), [40.0, 40.0, 10.0])
+    assert [t.voice for t in out] == [1, 2, 2]
+
+
+def test_refine_leaves_short_calls_and_unclear_turns_alone() -> None:
+    import numpy as np
+
+    from talkies.diarize import Turn, refine_turns
+
+    a, b = _unit(1, 0), _unit(0, 1)
+    short = [Turn(0, 10, 1), Turn(10, 20, 2)]  # nobody reaches 30 s: no main voice to fold into
+    assert [t.voice for t in refine_turns(short, np.stack([a, b]), [10.0, 10.0])] == [1, 2]
+    # Too little heard alone to say whose: a fragment turn goes to the speaker nearest in time.
+    turns = [Turn(0, 40, 1), Turn(40, 41, 3), Turn(41, 80, 2)]
+    out = refine_turns(turns, np.stack([a, np.zeros(2, dtype=np.float32), b]), [40, 0.2, 39])
+    assert (
+        [t.voice for t in out][0] == 1
+        and out[1].voice in {1, 2}
+        and len({t.voice for t in out}) == 2
+    )

@@ -50,6 +50,17 @@ THRESHOLD = 0.9
 # merging only above 0.85 leaves a rare split (named alike by the user) rather than joining two
 # people into one.
 MERGE_SIMILARITY = 0.85
+# Clustering leaves small extra "voices": a few seconds of one person over another, a laugh, a
+# cough. A voice heard for less than this is folded into the main voices, turn by turn, each
+# turn to the voice it sounds most like. On six 4-person AMI meetings this found 4 people in 4
+# of them (6-8 before, never fewer than 4) and cut the diarization error from 10.5% to 9.6%
+# (mix-ups between people by a fifth); 45 s folded a quiet but real fourth person away.
+FRAGMENT_SECONDS = 30.0
+# A small voice unlike every main voice is someone who said little, not a fragment: kept.
+FRAGMENT_KEEP_BELOW = 0.3
+REASSIGN_ROUNDS = 5
+TURN_PRINT_MIN = 0.5  # seconds of a turn heard alone, at least, to say whose it is
+CENTROID_MIN = 1.0  # and to count towards a voice's centre
 MIN_SPEECH_ON = 0.3
 MIN_SPEECH_OFF = 0.5
 VOICEPRINT_SECONDS = 30.0  # the clearest speech averaged into a voice's print
@@ -182,6 +193,120 @@ def _numbered(raw: list[tuple[float, float, int]]) -> list[Turn]:
     return turns
 
 
+def _alone(turns: list[Turn], index: int) -> list[tuple[float, float]]:
+    """The parts of a turn where nobody else is speaking."""
+
+    turn = turns[index]
+    parts = [(turn.start, turn.end)]
+    for other_index, other in enumerate(turns):
+        if other_index == index or other.end <= turn.start or other.start >= turn.end:
+            continue
+        cut: list[tuple[float, float]] = []
+        for start, end in parts:
+            if other.end <= start or other.start >= end:
+                cut.append((start, end))
+                continue
+            if other.start > start:
+                cut.append((start, other.start))
+            if other.end < end:
+                cut.append((other.end, end))
+        parts = cut
+    return [(start, end) for start, end in parts if end - start > 0.05]
+
+
+def _turn_prints(extractor: Any, samples: Any, turns: list[Turn]) -> tuple[Any, list[float]]:
+    """A unit voiceprint per turn from the parts heard alone (zeros when too little), and
+    how many seconds that was."""
+
+    import numpy as np
+
+    vectors, alone = [], []
+    for index in range(len(turns)):
+        parts = _alone(turns, index)
+        seconds = sum(end - start for start, end in parts)
+        alone.append(seconds)
+        vector = np.zeros(extractor.dim, dtype=np.float32)
+        if seconds >= TURN_PRINT_MIN:
+            piece = np.concatenate(
+                [samples[int(a * SAMPLE_RATE) : int(b * SAMPLE_RATE)] for a, b in parts]
+            )
+            stream = extractor.create_stream()
+            stream.accept_waveform(SAMPLE_RATE, piece)
+            stream.input_finished()
+            if extractor.is_ready(stream):
+                raw = np.array(extractor.compute(stream), dtype=np.float32)
+                norm = float(np.linalg.norm(raw))
+                if norm and np.isfinite(norm):
+                    vector = raw / norm
+        vectors.append(vector)
+    return np.stack(vectors) if vectors else np.zeros((0, extractor.dim)), alone
+
+
+def refine_turns(turns: list[Turn], prints: Any, alone: list[float]) -> list[Turn]:
+    """Fold fragments into the main voices, then move each turn to the voice it sounds most
+    like. ``prints`` holds a unit voiceprint per turn, ``alone`` the seconds it was heard alone.
+    """
+
+    import numpy as np
+
+    if len(turns) < 2:
+        return turns
+    voice = np.array([turn.voice for turn in turns])
+    length = np.array([turn.end - turn.start for turn in turns])
+    clear = np.array(alone, dtype=np.float32)
+    weight = np.where(clear >= CENTROID_MIN, clear, 0.0)
+    usable = clear >= TURN_PRINT_MIN
+
+    def centres(exclude: int | None = None, big_only: bool = False) -> dict[int, Any]:
+        out = {}
+        for key in set(voice.tolist()):
+            if key == exclude or (big_only and length[voice == key].sum() < FRAGMENT_SECONDS):
+                continue
+            mask = (voice == key) & (weight > 0)
+            if mask.any():
+                centre = (prints[mask] * weight[mask, None]).sum(0)
+                norm = float(np.linalg.norm(centre))
+                if norm:
+                    out[key] = centre / norm
+        return out
+
+    kept: set[int] = set()
+    while True:
+        talk = {key: float(length[voice == key].sum()) for key in set(voice.tolist())}
+        small = [key for key, seconds in talk.items() if seconds < FRAGMENT_SECONDS]
+        small = [key for key in small if key not in kept]
+        main = centres(big_only=True)
+        if not small or not main:
+            break
+        fragment = min(small, key=lambda key: talk[key])
+        own = centres().get(fragment)
+        if own is not None and max(float(own @ c) for c in main.values()) < FRAGMENT_KEEP_BELOW:
+            kept.add(fragment)
+            continue
+        for index in np.where(voice == fragment)[0]:
+            if usable[index]:
+                voice[index] = max(main, key=lambda key: float(prints[index] @ main[key]))
+            else:  # too little heard alone: whoever spoke nearest in time
+                others = np.where(voice != fragment)[0]
+                nearest = others[np.argmin(np.abs(others - index))]
+                voice[index] = voice[nearest]
+    for _ in range(REASSIGN_ROUNDS):
+        current = centres()
+        if len(current) < 2:
+            break
+        moved = 0
+        for index in np.where(usable)[0]:
+            best = max(current, key=lambda key: float(prints[index] @ current[key]))
+            if best != voice[index]:
+                voice[index] = best
+                moved += 1
+        if not moved:
+            break
+    return _numbered(
+        [(turn.start, turn.end, int(key)) for turn, key in zip(turns, voice, strict=True)]
+    )
+
+
 def separate(
     samples: Any,
     *,
@@ -225,6 +350,7 @@ def separate(
     extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
         sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
     )
+    turns = refine_turns(turns, *_turn_prints(extractor, samples, turns))
     voices: dict[str, Any] = {}
     for voice in sorted({turn.voice for turn in turns}):
         own = [turn for turn in turns if turn.voice == voice]

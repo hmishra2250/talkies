@@ -90,6 +90,18 @@ with a headset; reference labels from pyannote's AMI setup):
   against perfect You/Them (2.0 on average), with 3 to 5 voices found for the 3 people. The
   You/Them split itself was right for 70-96% of words: in this room the other headsets pick up
   "You" loudly, which a real call's echo cancellation removes.
+- **Folding in fragments.** Clustering left 6 to 8 "voices" for 4 people in all six AMI
+  meetings tried (ES2004a-c, IS1009a-c): small extra ones, a few seconds of one person over
+  another. A voice heard for less than 30 s is now folded into the main voices turn by turn,
+  each turn to the voice it sounds most like (from the part of the turn nobody else speaks
+  over), then every turn is moved to its nearest voice. Diarization errors went from 10.5% to
+  9.5% on average (16.2 to 14.2% and 15.7 to 12.7% on the two meetings above), mix-ups
+  between people by a fifth, and 4 of the 6 meetings came out with exactly 4 people, none
+  with fewer. Folding at 45 s swallowed a quiet but real fourth person, hence 30. On the
+  call end to end, 3-4 voices were found for the 3 remote people (3-6 before), and words
+  with the right speaker stayed the same or rose (92.5 to 94.6% with one person as You).
+  Fragments are measured against main voices only: on a short call where nobody reaches
+  30 s, nothing is folded.
 - **Merging.** Without it one person was split in two (483 and 174 words): 84.7% of words were
   right instead of 94.4%. Voiceprints of the two halves matched at 0.93 (TitaNet). With
   deliberately loose clustering, CAM++ prints of different people with 15 s of speech or more
