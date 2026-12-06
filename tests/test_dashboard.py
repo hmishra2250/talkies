@@ -445,8 +445,12 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
             ("start", {}, {"command": "record_meeting"}),
             (
                 "notes",
-                {"text": "ask about pricing"},
-                {"command": "meeting_notes", "text": "ask about pricing"},
+                {"text": "ask about pricing", "started_at": "2026-12-07T09:00:00-05:00"},
+                {
+                    "command": "meeting_notes",
+                    "text": "ask about pricing",
+                    "started_at": "2026-12-07T09:00:00-05:00",
+                },
             ),
             (
                 "ask",

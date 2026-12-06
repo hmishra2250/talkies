@@ -121,6 +121,17 @@ def _meeting_id(request: dict[str, Any]) -> int | None:
     return int(request["transcript_id"]) if request.get("transcript_id") else None
 
 
+def _same_recording(active: Any, request: dict[str, Any]) -> bool:
+    """True unless the request names a recording (by its start) other than ``active``.
+
+    The window sends the ``started_at`` it showed, so a page left on one meeting can't change
+    the next one; requests without it (the CLI) mean whatever is being recorded.
+    """
+
+    wanted = request.get("started_at")
+    return not wanted or str(wanted) == active.started_at.isoformat()
+
+
 def _context_options(
     request: dict[str, Any], *, default_preset: str = DEFAULT_PRESET
 ) -> dict[str, Any]:
@@ -2311,6 +2322,10 @@ class TalkiesService:
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
         if command == "set_private":
+            if request.get("started_at") and not request.get("transcript_id"):
+                target = self.active or self._finishing
+                if target is None or not _same_recording(target, request):
+                    raise ValueError("That meeting has ended: open it from Meetings to change it")
             return self.set_private(
                 bool(request.get("private", True)),
                 transcript_id=int(request["transcript_id"])
@@ -2337,6 +2352,9 @@ class TalkiesService:
             target = self.active or self._finishing
             if target is None or target.mode == "dictation":
                 return {"ok": False, "error": "Notes are for a meeting or voice note in progress"}
+            if not _same_recording(target, request):
+                # A window still showing the meeting before: its notes are not this one's.
+                return {"ok": False, "error": "That meeting has ended: notes not saved"}
             text = str(request.get("text") or "")
             if len(text) > MEETING_NOTES_CHARS:
                 # Refused, not cut: a cut would drop the newest lines while reporting success.

@@ -200,6 +200,7 @@ def install_app(
     launch: bool = True,
     agents_dir: Path | None = None,
     quit_old=None,
+    quit_window=None,
 ) -> Path:
     """Build Talkies.app, open it at login instead of the bare daemon, and start it (in place
     of an older copy still running)."""
@@ -223,6 +224,12 @@ def install_app(
             print("Talkies is busy: quit and reopen it afterwards to use this version.")
         elif outcome == "stuck":
             print("The running Talkies did not quit: quit and reopen it to use this version.")
+        # The SwiftUI window runs on its own: left open, it would keep the old version's
+        # executable however often Talkies opens it.
+        if quit_window is None:
+            from .macos_window import quit_running as quit_window
+        if quit_window() == "busy":
+            print("The Talkies window has unsaved typing: close it and reopen it for this version.")
         run(["/usr/bin/open", "-a", str(app), "--args", "--show-window"], check=False)
     return app
 
@@ -268,16 +275,19 @@ def install_hotkey(
 
 
 def install(binding: str) -> tuple[Path, str | None]:
-    service_path = install_service()
     if IS_MACOS:
         # There is no GNOME-style custom shortcut to register; the hold key is the trigger.
         # service_path is Talkies.app. The meeting audio helper is built now, not on the first
         # meeting, and outside the app bundle so its signature (and permissions) never change.
+        # The window is built before Talkies starts, so the window it opens is this version's,
+        # and the daemon finds it built rather than building it a second time alongside.
         from . import macos_window, systap
 
-        systap.available(retry=True)
         macos_window.available(retry=True)
+        service_path = install_service()
+        systap.available(retry=True)
         return service_path, None
+    service_path = install_service()
     command_path = Path(sys.executable).parent / "talkies"
     if not command_path.exists():
         talkies = f"{shlex.quote(sys.executable)} -m talkies"

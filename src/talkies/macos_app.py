@@ -238,6 +238,26 @@ def menu_state(
     return _state("ready", key=key, available=True)
 
 
+def native_window_base(status: dict[str, Any]) -> tuple[str, bool]:
+    """Where the SwiftUI window loads the dashboard from, and whether that is only a guess.
+
+    Before the daemon's first status reply the address is unknown; the window opens on the
+    default, and is moved (``moved_window_base``) once the real one is known.
+    """
+
+    url = status.get("dashboard_url")
+    return (str(url), False) if url else (DEFAULT_DASHBOARD_URL, True)
+
+
+def moved_window_base(guessed: bool, status: dict[str, Any]) -> str | None:
+    """The dashboard a window opened on the default address must move to, if it must."""
+
+    url = status.get("dashboard_url")
+    if not guessed or not url or url == DEFAULT_DASHBOARD_URL:
+        return None
+    return str(url)
+
+
 def window_url(base: str, *, view: str | None = None, vibrancy: bool | str = False) -> str:
     """The dashboard URL for the Talkies window.
 
@@ -960,6 +980,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.loaded_url = None
             self.needs_load = True
             self.pending_view = None
+            self.native_guessed = False  # the SwiftUI window was opened before the port was known
             self.icon_key = None
             self.header_item = None
             self.mic = "unknown"
@@ -1015,6 +1036,14 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     self.header_item.setTitle_(state.title)
                 if self.window is not None and self.window.isVisible() and self.needs_load:
                     self.loadDashboard()
+                status = self.core.last_good_status
+                if self.native_guessed and status.get("dashboard_url"):
+                    # The SwiftUI window retries the address it was given: point it at the
+                    # dashboard actually running (another port), once that is known.
+                    moved = moved_window_base(self.native_guessed, status)
+                    self.native_guessed = False
+                    if moved:
+                        macos_window.show(moved)
             except Exception:
                 LOG.exception("Menu bar refresh failed")
 
@@ -1271,8 +1300,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         @objc.python_method
         def showWindow(self, view=None):
             # The SwiftUI window (Liquid Glass on macOS 26) when it is built; else this one.
-            base = self.core.last_good_status.get("dashboard_url") or DEFAULT_DASHBOARD_URL
+            base, guessed = native_window_base(self.core.last_good_status)
             if macos_window.show(base, view):
+                self.native_guessed = self.native_guessed or guessed
                 return
             if self.window is None:
                 self.createWindow()

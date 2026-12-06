@@ -865,6 +865,28 @@ def test_notes_typed_during_a_meeting_are_kept_and_shared(tmp_path: Path, monkey
     assert instance.handle({"command": "meeting_notes", "text": "late"})["ok"] is False
 
 
+def test_a_window_left_on_an_earlier_meeting_cannot_change_this_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    started = instance.handle({"command": "live_transcript"})["started_at"]
+    instance.handle({"command": "meeting_notes", "text": "this meeting's notes"})
+    earlier = "2020-01-01T09:00:00+00:00"
+    # A page still on the meeting before (private, say) types, and un-privates "its" meeting.
+    stale = {"command": "meeting_notes", "text": "the earlier meeting's notes"}
+    assert instance.handle({**stale, "started_at": earlier})["ok"] is False
+    instance.handle({"command": "set_private", "private": True})
+    flip = {"command": "set_private", "private": False, "started_at": earlier}
+    assert instance.handle(flip)["ok"] is False
+    live = instance.handle({"command": "live_transcript"})
+    assert live["notes"] == "this meeting's notes" and live["private"] is True
+    # The page that shows this meeting still can.
+    typed = {"command": "meeting_notes", "text": "more", "started_at": started}
+    assert instance.handle(typed)["ok"]
+    assert instance.handle({"command": "live_transcript"})["notes"] == "more"
+
+
 def test_write_up_hands_the_whole_meeting_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     opened: list[str] = []

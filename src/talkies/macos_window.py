@@ -14,6 +14,7 @@ web-view window.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -22,6 +23,7 @@ import platform
 import plistlib
 import shutil
 import subprocess
+import time
 from importlib import resources
 from pathlib import Path
 from urllib.parse import urlencode
@@ -102,12 +104,14 @@ def build(*, force: bool = False) -> Path | None:
     if swiftc is None or not _developer_tools():
         LOG.info("No developer tools (xcode-select --install): the web-view window is used")
         return None
-    staging = app.with_name(app.name + ".building")
+    # Each build stages in its own folder: the installer and the daemon it starts may both
+    # build at once, and must not delete each other's work.
+    staging = app.with_name(f"{app.name}.building-{os.getpid()}")
     shutil.rmtree(staging, ignore_errors=True)
     (staging / "Contents" / "MacOS").mkdir(parents=True)
     resources_dir = staging / "Contents" / "Resources"
     resources_dir.mkdir()
-    source_path = app.parent / "window.swift"
+    source_path = app.parent / f"window-{os.getpid()}.swift"
     source_path.write_bytes(source)
     arch = platform.machine() or "arm64"
     result = subprocess.run(
@@ -128,6 +132,7 @@ def build(*, force: bool = False) -> Path | None:
         timeout=600,
         check=False,
     )
+    source_path.unlink(missing_ok=True)
     if result.returncode != 0:
         LOG.warning("Could not build the Talkies window: %s", result.stderr.strip()[-2000:])
         shutil.rmtree(staging, ignore_errors=True)
@@ -144,14 +149,69 @@ def build(*, force: bool = False) -> Path | None:
         capture_output=True,
         check=False,
     )
-    shutil.rmtree(app, ignore_errors=True)
-    staging.replace(app)
+    _publish(staging, app)
     if Path(LSREGISTER).exists():
         subprocess.run([LSREGISTER, "-f", str(app)], capture_output=True, check=False)
     stamp.write_text(digest + "\n")
     failed.unlink(missing_ok=True)
     LOG.info("Built %s", app)
     return app
+
+
+def _publish(staging: Path, app: Path) -> None:
+    """Put the new build in place of ``app``. A build that finished at the same moment wins as
+    well: either is a whole app, and ``app`` is never left missing because of the other."""
+
+    old = app.with_name(f"{app.name}.old-{os.getpid()}")
+    shutil.rmtree(old, ignore_errors=True)
+    # Missing on the first build, or when another build has just moved it aside.
+    with contextlib.suppress(FileNotFoundError):
+        app.rename(old)
+    try:
+        staging.rename(app)
+    except OSError:
+        # Another build published in between: keep its app and drop this one (or, if this
+        # failed for another reason, put the previous app back).
+        shutil.rmtree(staging, ignore_errors=True)
+        if not app.exists() and old.exists():
+            old.rename(app)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def quit_running(*, timeout: float = 5.0) -> str:
+    """Ask an open window to quit, so the next open runs the build just made.
+
+    A running window keeps its old executable, and ``open -a`` only brings it forward. Returns
+    "none" (not running), "quit", or "busy": the page holds typing it hasn't saved, and the
+    window declined (window.swift's applicationShouldTerminate).
+    """
+
+    if not IS_MACOS:
+        return "none"
+    try:
+        from AppKit import NSRunningApplication
+    except ImportError:
+        return "none"
+    running = list(NSRunningApplication.runningApplicationsWithBundleIdentifier_(BUNDLE_ID) or [])
+    pids = [int(app.processIdentifier()) for app in running]
+    if not pids:
+        return "none"
+    for app in running:
+        app.terminate()
+    deadline = time.monotonic() + timeout
+    while any(_alive(pid) for pid in pids) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return "busy" if any(_alive(pid) for pid in pids) else "quit"
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def available(*, retry: bool = False) -> Path | None:

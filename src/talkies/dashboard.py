@@ -540,6 +540,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "template",
                     "transcript_id",
                     "private",
+                    "started_at",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

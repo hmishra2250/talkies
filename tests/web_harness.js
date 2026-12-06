@@ -1,0 +1,217 @@
+"use strict";
+
+/* Runs the window's app.js in node with a tiny stand-in for the browser, for tests/test_web_app.py.
+
+   Usage: node web_harness.js app.js scenario.js. The scenario is the body of an async function
+   that gets H (this harness) and sees app.js's top-level names (S, go, load, ...); whatever it
+   returns is printed as JSON. Only what app.js touches is modelled: elements keep their HTML as
+   a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
+   it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes. */
+
+const fs = require("fs");
+const vm = require("vm");
+
+const [appPath, scenarioPath] = process.argv.slice(2);
+
+class El {
+  constructor(tag = "div") {
+    this.tag = tag;
+    this._html = "";
+    this.children = new Map();
+    this.dataset = {};
+    this.value = "";
+    this.defaultValue = "";
+    this.textContent = "";
+    this.hidden = false;
+    this.scrollTop = 0;
+    this.scrollHeight = 0;
+    this.clientHeight = 0;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+    this.style = {};
+    this.listeners = {};
+    this.fields = []; // what querySelectorAll hands back, set by a scenario
+  }
+  get innerHTML() {
+    return this._html;
+  }
+  set innerHTML(html) {
+    this._html = String(html);
+    this.children.clear();
+  }
+  querySelector(selector) {
+    const match = selector.match(/^\[data-(region|input)="([^"]+)"\]$/);
+    if (!match) return null;
+    if (this._html.includes(`data-${match[1]}="${match[2]}"`)) {
+      if (!this.children.has(selector)) {
+        const tag = match[1] === "input" && /<textarea[^>]*data-input/.test(this._html) ? "textarea" : "div";
+        this.children.set(selector, new El(tag));
+      }
+      return this.children.get(selector);
+    }
+    for (const child of this.children.values()) {
+      const found = child.querySelector(selector);
+      if (found) return found;
+    }
+    return null;
+  }
+  querySelectorAll() {
+    return this.fields;
+  }
+  matches(selector) {
+    return selector.split(",").map((part) => part.trim()).includes(this.tag);
+  }
+  closest() {
+    return null;
+  }
+  addEventListener(type, callback) {
+    (this.listeners[type] ||= []).push(callback);
+  }
+  setAttribute() {}
+  getAttribute() {
+    return null;
+  }
+  focus() {
+    document.activeElement = this;
+  }
+  blur() {
+    document.activeElement = document.body;
+  }
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+}
+
+const H = {
+  now: 0,
+  timers: [],
+  nextTimer: 1,
+  requests: [],
+  routes: {},
+  reloads: 0,
+  El,
+  async settle() {
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  },
+  async advance(ms = 0) {
+    const until = H.now + ms;
+    for (;;) {
+      await H.settle();
+      H.timers.sort((a, b) => a.at - b.at);
+      const due = H.timers[0];
+      if (!due || due.at > until) break;
+      H.timers.shift();
+      H.now = due.at;
+      due.callback();
+    }
+    H.now = until;
+    await H.settle();
+  },
+  sent(path) {
+    return H.requests.filter((request) => request.path === path && request.method !== "GET");
+  },
+};
+
+const documentBody = new El("body");
+const byId = new Map();
+const document = {
+  body: documentBody,
+  activeElement: documentBody,
+  hidden: false,
+  title: "",
+  documentElement: { dataset: {} },
+  querySelector(selector) {
+    if (!byId.has(selector)) byId.set(selector, new El());
+    return byId.get(selector);
+  },
+  addEventListener() {},
+};
+
+const windowListeners = {};
+let hash = "";
+const location = {
+  search: "",
+  get hash() {
+    return hash;
+  },
+  set hash(value) {
+    const next = String(value).startsWith("#") ? String(value) : `#${value}`;
+    if (next === hash) return;
+    hash = next;
+    sandbox.window.setTimeout(() => (windowListeners.hashchange || []).forEach((callback) => callback()), 0);
+  },
+  reload() {
+    H.reloads += 1;
+  },
+};
+
+const DEFAULTS = {
+  "/api/health": () => ({ ok: true, service: { state: "idle" }, build: "b1" }),
+  "/api/stats": () => ({ ok: true, stats: { count: 0, by_status: {} } }),
+  "/api/settings": () => ({ ok: true, settings: { replacements: [], snippets: [] } }),
+  "/api/hotkey": () => ({ ok: true, hotkey: {} }),
+  "/api/people": () => ({ ok: true, people: [] }),
+  "/api/history": () => ({ ok: true, items: [] }),
+  "/api/live": () => ({ ok: true, active: false }),
+  "/api/notes-model": () => ({ ok: true, model: null, templates: [] }),
+};
+
+async function fetch(url, options = {}) {
+  const [path, query = ""] = String(url).split("?");
+  const method = options.method || "GET";
+  const body = options.body ? JSON.parse(options.body) : null;
+  H.requests.push({ path, query, method, body });
+  const handler = H.routes[path] || DEFAULTS[path] || (() => ({ ok: true }));
+  const payload = await handler({ path, query: new URLSearchParams(query), method, body });
+  return { ok: payload.ok !== false, status: payload.ok === false ? 400 : 200, json: async () => payload };
+}
+
+const sandbox = {
+  console,
+  URLSearchParams,
+  JSON,
+  Promise,
+  Date,
+  Math,
+  Intl,
+  document,
+  navigator: { userAgent: "", platform: "MacIntel" },
+  fetch,
+  H,
+  window: {
+    location,
+    addEventListener(type, callback) {
+      (windowListeners[type] ||= []).push(callback);
+    },
+    setTimeout(callback, ms = 0) {
+      const id = H.nextTimer++;
+      H.timers.push({ id, at: H.now + Number(ms || 0), callback });
+      return id;
+    },
+    clearTimeout(id) {
+      H.timers = H.timers.filter((timer) => timer.id !== id);
+    },
+    setInterval() {
+      return 0; // the polls are driven by the scenario
+    },
+  },
+};
+sandbox.setTimeout = sandbox.window.setTimeout;
+sandbox.clearTimeout = sandbox.window.clearTimeout;
+const context = vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(appPath, "utf8"), context, { filename: "app.js" });
+const scenario = vm.runInContext(
+  `(async (H) => {\n${fs.readFileSync(scenarioPath, "utf8")}\n})`,
+  context,
+  { filename: "scenario.js" },
+);
+
+(async () => {
+  await H.advance(0); // boot's first loads
+  const result = await scenario(H);
+  process.stdout.write(`${JSON.stringify(result === undefined ? null : result)}\n`);
+})().catch((error) => {
+  process.stderr.write(`${error.stack || error}\n`);
+  process.exit(1);
+});

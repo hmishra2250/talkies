@@ -61,15 +61,29 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
     }
 
+    // Only Talkies' own dashboard on this Mac: the window says "Nothing leaves this Mac", so a
+    // talkies-window:// link naming any other address must not load a page under it.
+    static func localDashboard(_ url: URL?) -> URL? {
+        guard let url, url.scheme == "http", let host = url.host,
+            host == "127.0.0.1" || host == "localhost", url.port != nil,
+            url.user == nil, url.password == nil
+        else { return nil }
+        return url
+    }
+
     func open(base newBase: URL?, page newPage: String?) {
-        if let newPage, allSections.contains(where: { $0.id == newPage }) { page = newPage }
-        if let newBase, newBase != base || web.url == nil {
+        let wanted = newPage.flatMap { key in allSections.contains { $0.id == key } ? key : nil }
+        if let newBase = Self.localDashboard(newBase), newBase != base || web.url == nil {
             base = newBase
+            if let wanted { page = wanted }
             load()
         } else if web.url == nil {
+            if let wanted { page = wanted }
             load()
-        } else {
-            go(page)
+        } else if let wanted, wanted != page {
+            // Only when another page was asked for: bringing the window forward on the page it
+            // already shows must not route again, which drops a correction being typed.
+            go(wanted)
         }
     }
 
@@ -133,15 +147,16 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         status = Status(state: "offline", title: "Not running", detail: "Talkies isn’t responding")
     }
 
-    // Links out of the page (docs, System Settings) open in their own apps.
+    // Links out of the page (docs, System Settings) open in their own apps; nothing but the
+    // dashboard itself is shown in the window.
     func webView(
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
-        if let url = action.request.url, action.navigationType == .linkActivated,
-            url.host != base.host || url.port != base.port
+        if let url = action.request.url,
+            url.scheme != base.scheme || url.host != base.host || url.port != base.port
         {
-            NSWorkspace.shared.open(url)
+            if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
             decisionHandler(.cancel)
             return
         }
@@ -264,8 +279,25 @@ struct RootView: View {
     }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var bridge: Bridge?
+
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+
+    // Asked to quit from outside (the installer, so an update's window replaces this one) while
+    // the window is open: not while the page holds typing it hasn't saved. Once the user has
+    // closed the window, it quits.
+    func applicationShouldTerminate(_ app: NSApplication) -> NSApplication.TerminateReply {
+        guard let web = bridge?.web, app.windows.contains(where: { $0.isVisible }) else {
+            return .terminateNow
+        }
+        web.evaluateJavaScript("typeof hasUnsavedWork === 'function' && hasUnsavedWork()") {
+            result, _ in
+            app.reply(toApplicationShouldTerminate: (result as? Bool) != true)
+        }
+        return .terminateLater
+    }
 }
 
 @main
@@ -277,7 +309,10 @@ struct TalkiesWindowApp: App {
         Window("Talkies", id: "main") {
             RootView()
                 .environmentObject(bridge)
-                .onAppear { bridge.open(base: Self.argument("--base"), page: Self.argument("--page")) }
+                .onAppear {
+                    delegate.bridge = bridge
+                    bridge.open(base: Self.argument("--base"), page: Self.argument("--page"))
+                }
                 .onOpenURL { url in
                     let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                     let value = { (name: String) in items.first { $0.name == name }?.value }
@@ -287,7 +322,17 @@ struct TalkiesWindowApp: App {
         }
         .defaultSize(width: 960, height: 680)
         .windowToolbarStyle(.unified)
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            // This is only Talkies' window: Talkies (and a meeting it is recording) carries on in
+            // the menu bar, so ⌘Q closes the window rather than claiming to quit Talkies.
+            CommandGroup(replacing: .appTermination) {
+                Button("Close Window") {
+                    (NSApp.keyWindow ?? NSApp.windows.first { $0.isVisible })?.performClose(nil)
+                }
+                    .keyboardShortcut("q")
+            }
+        }
     }
 
     static func argument(_ name: String) -> String? {

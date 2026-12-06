@@ -71,8 +71,11 @@ def test_install_app_replaces_the_daemon_agent(tmp_path, monkeypatch) -> None:
         run=lambda command, check=True: commands.append(command),
         agents_dir=agents,
         quit_old=lambda: quits.append("asked") or "quit",
+        quit_window=lambda: quits.append("window") or "quit",
     )
-    assert quits == ["asked"]  # an older running copy goes first, or the update never shows
+    # An older running copy goes first, or the update never shows; so does an open window,
+    # which otherwise keeps the old version's executable.
+    assert quits == ["asked", "window"]
     assert built == [tmp_path / "Talkies.app"] and app == built[0]
     assert not old_agent.exists()
     assert (agents / f"{install.LOGIN_AGENT_LABEL}.plist").exists()
@@ -144,3 +147,34 @@ def test_quit_running_app_waits_for_voices_and_for_a_daemon_that_does_not_answer
     ]
     monkeypatch.setattr("talkies.cli.send_request", lambda request, **_: answers.pop(0))
     assert [install.quit_running_app() for _ in range(3)] == ["busy", "busy", "busy"]
+
+
+@pytest.mark.macos
+def test_install_app_leaves_a_window_with_unsaved_typing_open(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("talkies.macos_bundle.build_app", lambda destination: destination)
+    monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
+    commands: list[list[str]] = []
+    install.install_app(
+        tmp_path / "Talkies.app",
+        run=lambda command, check=True: commands.append(command),
+        agents_dir=tmp_path,
+        quit_old=lambda: "quit",
+        quit_window=lambda: "busy",
+    )
+    assert "unsaved typing" in capsys.readouterr().out
+    assert commands[-1][:2] == ["/usr/bin/open", "-a"]
+
+
+def test_install_builds_the_window_before_talkies_opens_it(monkeypatch, tmp_path) -> None:
+    order: list[str] = []
+    monkeypatch.setattr(install, "IS_MACOS", True)
+    monkeypatch.setattr(
+        install, "install_service", lambda: order.append("app") or tmp_path / "Talkies.app"
+    )
+    monkeypatch.setattr(
+        "talkies.macos_window.available", lambda retry=False: order.append("window")
+    )
+    monkeypatch.setattr("talkies.systap.available", lambda retry=False: order.append("systap"))
+    install.install("Fn")
+    # Built first: Talkies opens this version's window, and its daemon finds nothing to build.
+    assert order.index("window") < order.index("app")

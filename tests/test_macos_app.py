@@ -562,3 +562,19 @@ def test_second_launch_shows_the_running_apps_window(monkeypatch, background, sh
     monkeypatch.setattr(macos_app, "post_show_window", lambda: posts.append(None))
     assert macos_app.run_app(background=background) == 0
     assert len(posts) == shown
+
+
+def test_a_window_opened_before_the_first_status_moves_to_the_real_dashboard() -> None:
+    # Cold launch: the port isn't known yet, so the window opens on the default...
+    assert macos_app.native_window_base({}) == (macos_app.DEFAULT_DASHBOARD_URL, True)
+    assert macos_app.native_window_base({"dashboard_url": "http://127.0.0.1:9/"}) == (
+        "http://127.0.0.1:9/",
+        False,
+    )
+    # ...and is moved once Talkies says it serves another one.
+    moved = {"dashboard_url": "http://127.0.0.1:51234/"}
+    assert macos_app.moved_window_base(True, moved) == "http://127.0.0.1:51234/"
+    assert macos_app.moved_window_base(False, moved) is None
+    assert macos_app.moved_window_base(True, {}) is None
+    default = {"dashboard_url": macos_app.DEFAULT_DASHBOARD_URL}
+    assert macos_app.moved_window_base(True, default) is None

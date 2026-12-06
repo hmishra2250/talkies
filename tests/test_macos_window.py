@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from urllib.parse import parse_qs, urlparse
 
+import pytest
+
 from talkies import macos_window
 
 
@@ -30,3 +32,123 @@ def test_show_falls_back_when_the_window_is_not_built(tmp_path, monkeypatch) -> 
 def test_the_window_source_ships_with_the_package() -> None:
     source = macos_window._source().decode()
     assert "NavigationSplitView" in source and "messageHandlers.talkies" in source
+
+
+def test_concurrent_builds_leave_one_whole_app(tmp_path) -> None:
+    # The installer and the daemon it starts can both finish a build: neither deletes the other's.
+    app = tmp_path / macos_window.APP_NAME
+    for name in ("first", "second"):
+        staging = tmp_path / f"{name}.building"
+        (staging / "Contents" / "MacOS").mkdir(parents=True)
+        (staging / "Contents" / "MacOS" / macos_window.EXECUTABLE).write_text(name)
+        macos_window._publish(staging, app)
+        assert (app / "Contents" / "MacOS" / macos_window.EXECUTABLE).read_text() == name
+        assert not staging.exists()
+    # A build whose last rename fails (another got there first) leaves a whole app in place.
+    late = tmp_path / "late.building"
+    (late / "Contents").mkdir(parents=True)
+    real_rename = type(late).rename
+
+    def racing_rename(self, target):
+        if self == late:
+            raise OSError(66, "Directory not empty")
+        return real_rename(self, target)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(type(late), "rename", racing_rename)
+        macos_window._publish(late, app)
+    assert not late.exists()
+    assert (app / "Contents" / "MacOS" / macos_window.EXECUTABLE).read_text() == "second"
+    assert sorted(path.name for path in tmp_path.iterdir()) == [macos_window.APP_NAME]
+
+
+def test_build_stages_per_process(monkeypatch, tmp_path) -> None:
+    import os
+
+    calls: list[list[str]] = []
+
+    def fake_run(command, **_kwargs):
+        calls.append(command)
+        if "-o" in command:
+            out = command[command.index("-o") + 1]
+            assert f".building-{os.getpid()}" in out
+            assert command[-3].endswith(f"window-{os.getpid()}.swift")
+            open(out, "w").write("binary")  # noqa: PTH123, SIM115 - a stand-in for swiftc
+
+        class Done:
+            returncode = 0
+            stderr = ""
+
+        return Done()
+
+    monkeypatch.setattr(macos_window, "IS_MACOS", True)
+    monkeypatch.delenv("TALKIES_WEB_WINDOW", raising=False)
+    monkeypatch.setattr(macos_window, "app_path", lambda: tmp_path / macos_window.APP_NAME)
+    monkeypatch.setattr(macos_window.shutil, "which", lambda _name: "/usr/bin/swiftc")
+    monkeypatch.setattr(macos_window, "_developer_tools", lambda: True)
+    monkeypatch.setattr(macos_window.subprocess, "run", fake_run)
+    monkeypatch.setattr(macos_window, "LSREGISTER", str(tmp_path / "no-lsregister"))
+    monkeypatch.setattr("talkies.macos_bundle.write_icns", lambda *_args: None)
+    monkeypatch.setattr("talkies.macos_bundle.icon_source", lambda: None)
+    app = macos_window.build(force=True)
+    assert app is not None and (app / "Contents" / "MacOS" / macos_window.EXECUTABLE).exists()
+    assert not list(tmp_path.glob("*.building*")) and not list(tmp_path.glob("*.swift"))
+
+
+def test_the_window_loads_only_the_local_dashboard() -> None:
+    source = macos_window._source().decode()
+    # A talkies-window:// link can't put another site under "Nothing leaves this Mac".
+    assert 'host == "127.0.0.1" || host == "localhost", url.port != nil' in source
+    assert "Self.localDashboard(newBase)" in source
+    # Nor can any navigation away from it, clicked or not.
+    assert "decisionHandler(.cancel)" in source
+    assert "if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }" in source
+
+
+def test_bringing_the_window_forward_does_not_route_the_page_again() -> None:
+    source = macos_window._source().decode()
+    assert "} else if let wanted, wanted != page {" in source
+    assert "        } else {\n            go(page)" not in source
+
+
+def test_the_window_quits_only_the_window_and_keeps_unsaved_typing() -> None:
+    source = macos_window._source().decode()
+    # ⌘Q closes the window: Talkies and a meeting it records carry on in the menu bar.
+    assert "CommandGroup(replacing: .appTermination)" in source
+    assert 'Button("Close Window")' in source
+    # The installer's quit request is declined while the page has typing it hasn't saved.
+    assert "hasUnsavedWork()" in source and ".terminateLater" in source
+
+
+def test_quit_running_reports_a_window_that_declines(monkeypatch) -> None:
+    import sys
+    import types
+
+    class Running:
+        def __init__(self, pid):
+            self.pid = pid
+            self.asked = False
+
+        def processIdentifier(self):  # noqa: N802 - AppKit's name
+            return self.pid
+
+        def terminate(self):
+            self.asked = True
+
+    window = Running(424242)
+    appkit = types.SimpleNamespace(
+        NSRunningApplication=types.SimpleNamespace(
+            runningApplicationsWithBundleIdentifier_=lambda bundle: (
+                [window] if bundle == macos_window.BUNDLE_ID else []
+            )
+        )
+    )
+    monkeypatch.setitem(sys.modules, "AppKit", appkit)
+    monkeypatch.setattr(macos_window, "IS_MACOS", True)
+    monkeypatch.setattr(macos_window, "_alive", lambda pid: True)
+    assert macos_window.quit_running(timeout=0) == "busy" and window.asked
+    monkeypatch.setattr(macos_window, "_alive", lambda pid: False)
+    assert macos_window.quit_running(timeout=0) == "quit"
+    window.pid = None
+    appkit.NSRunningApplication.runningApplicationsWithBundleIdentifier_ = lambda bundle: []
+    assert macos_window.quit_running() == "none"

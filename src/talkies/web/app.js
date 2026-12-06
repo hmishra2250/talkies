@@ -200,7 +200,7 @@ async function loadHealth() {
     // is typing (they'll get it on the next check after they stop).
     if (response.build) {
       if (!S.build) S.build = response.build;
-      else if (response.build !== S.build && !S.editing && !document.activeElement?.matches?.("input, textarea, select")) {
+      else if (response.build !== S.build && !hasUnsavedWork() && !document.activeElement?.matches?.("input, textarea, select")) {
         window.location.reload();
         return;
       }
@@ -219,6 +219,15 @@ async function loadHealth() {
     S.serviceSig = sig;
     if (S.page === "home" || S.page === "settings") updatePage();
   }
+}
+
+// Work that lives only in this page and a reload would lose: a transcript being corrected,
+// notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
+// focus already on its button). Also asked by the native window before it quits.
+function hasUnsavedWork() {
+  if (S.editing || notesDraft) return true;
+  const fields = nodes.page.querySelectorAll("form[data-form] input, form[data-form] textarea");
+  return [...fields].some((field) => field.value !== field.defaultValue);
 }
 
 async function loadStats() {
@@ -880,6 +889,10 @@ function markdown(text) {
 async function setPrivate(target) {
   const body = { private: !target.dataset.on };
   if (target.dataset.id) body.transcript_id = Number(target.dataset.id);
+  // The meeting being recorded, as this page knows it: the service refuses if another has
+  // started since. Notes still being typed are saved first, as the page redraws below.
+  else if (S.live?.started_at) body.started_at = S.live.started_at;
+  await saveMeetingNotes();
   try {
     await sendJson("/api/meeting/private", "POST", body);
     showToast(body.private ? "Private: kept away from AI assistants" : "Can be shared with assistants again");
@@ -947,10 +960,20 @@ const RECENT_MEETING_MS = 3 * 3600 * 1000;
 // As MEETING_NOTES_CHARS in daemon.py, which refuses longer notes rather than cut them.
 const NOTES_MAX_CHARS = 100000;
 
-function meetingShape() {
+function meetingKind() {
   if (S.live?.active) return "live";
   const last = S.meetings?.[0];
   return last && Date.now() - new Date(last.created_at).getTime() < RECENT_MEETING_MS ? "after" : "idle";
+}
+
+// The layout and the meeting it is drawn for: the Make Private button and the notes box belong to
+// one meeting, so a different meeting (or its privacy changed elsewhere) draws them afresh.
+function meetingShape() {
+  const kind = meetingKind();
+  if (kind === "live") return `live ${S.live.started_at} ${Boolean(S.live.private)}`;
+  if (kind !== "after") return kind;
+  const last = S.meetings[0];
+  return `after ${last.id} ${Boolean(last.metadata?.private)}`;
 }
 
 function privateSwitch(on, id) {
@@ -979,8 +1002,9 @@ function askPanel(title) {
 }
 
 function mountMeetings() {
-  const shape = meetingShape();
-  S.mtgShape = shape;
+  S.mtgShape = meetingShape();
+  const shape = meetingKind();
+  const focused = document.activeElement?.dataset?.input === "mtg-notes" ? document.activeElement : null;
   const top = `<div class="pg-top"><div><div class="t1">Meetings</div><div class="cap" data-region="mtg-cap"></div></div><span class="acts" data-region="mtg-acts"></span></div>`;
   const past = `<div class="grp-l">Past meetings</div><div data-region="mtg-past"></div>`;
   if (shape === "live") {
@@ -992,7 +1016,14 @@ function mountMeetings() {
         </div>
       </div>${past}`;
     const box = nodes.page.querySelector('[data-input="mtg-notes"]');
-    if (box) box.value = S.live?.notes || "";
+    if (box) {
+      // What this page typed and the service doesn't have yet wins over the service's copy.
+      box.value = notesDraft?.meeting === S.live.started_at ? notesDraft.text : S.live?.notes || "";
+      if (focused) {
+        box.focus();
+        box.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+      }
+    }
   } else {
     nodes.page.innerHTML = `${top}<div data-region="mtg-idle" style="margin-top:14px"></div>${shape === "after" ? askPanel("Ask about the last meeting") : ""}${past}`;
   }
@@ -1156,13 +1187,33 @@ function updateMeetings() {
   }
 }
 
-const saveMeetingNotes = debounce(async (text) => {
+// Notes typed on this page and not yet saved. They name the meeting they were typed for, so a
+// window still showing an earlier meeting can't write its notes into the next one.
+let notesDraft = null; // { meeting, text }
+let notesTimer = null;
+
+function typeMeetingNotes(text) {
+  if (S.live) S.live.notes = text;
+  notesDraft = { meeting: S.live?.started_at ?? null, text };
+  window.clearTimeout(notesTimer);
+  notesTimer = window.setTimeout(saveMeetingNotes, 600);
+}
+
+// Saves the notes now if this page has typed any since the last save, and only then: an
+// untouched notes box (a second window) must not replace what was typed elsewhere.
+async function saveMeetingNotes() {
+  window.clearTimeout(notesTimer);
+  const draft = notesDraft;
+  if (!draft) return;
   try {
-    await sendJson("/api/meeting/notes", "POST", { text });
+    const body = { text: draft.text };
+    if (draft.meeting) body.started_at = draft.meeting;
+    await sendJson("/api/meeting/notes", "POST", body);
   } catch (error) {
     showToast(error.message, "error");
   }
-}, 600);
+  if (notesDraft === draft) notesDraft = null;
+}
 
 function meetingId(target) {
   return target.dataset.id ? { transcript_id: Number(target.dataset.id) } : {};
@@ -1494,13 +1545,10 @@ async function onClick(event) {
     case "mtg-start":
       await meetingCommand("start", {});
       break;
-    case "mtg-stop": {
+    case "mtg-stop":
       // Save the last keystrokes before the meeting stops, not 600 ms after.
-      const box = nodes.page.querySelector('[data-input="mtg-notes"]');
-      if (box) await sendJson("/api/meeting/notes", "POST", { text: box.value }).catch(() => {});
+      await saveMeetingNotes();
       await meetingCommand("stop", {}, "Meeting saved");
-      break;
-    }
       break;
     case "mtg-ask":
       await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset, ...meetingId(target) });
@@ -1654,8 +1702,7 @@ function onInput(event) {
     S.hist.query = event.target.value.trim();
     searchHistory();
   } else if (kind === "mtg-notes") {
-    if (S.live) S.live.notes = event.target.value;
-    saveMeetingNotes(event.target.value);
+    typeMeetingNotes(event.target.value);
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -1728,13 +1775,17 @@ function onKey(event) {
 /* ---------- actions ---------- */
 
 async function openItem(id) {
+  const shown = S.hist.filter === "all" && !S.hist.query && S.hist.loaded && !S.hist.stale;
   S.sel = id;
   S.hist.filter = "all";
   S.hist.query = "";
-  if (!S.hist.items.some((item) => item.id === id)) {
+  if (!shown || !S.hist.items.some((item) => item.id === id)) {
     try {
       const response = await getJson(`/api/transcripts/${id}`);
       await loadHistory({ reset: true });
+      // History is fresh now: opening it must not load the first page again, which would drop
+      // an older item added here and select the newest dictation in its place.
+      S.hist.stale = false;
       if (!S.hist.items.some((item) => item.id === id)) S.hist.items.unshift(response.item);
     } catch (error) {
       showToast(error.message, "error");
