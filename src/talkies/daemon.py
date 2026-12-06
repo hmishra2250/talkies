@@ -1104,6 +1104,37 @@ class TalkiesService:
             replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
         return {**self.voices(transcript_id), "merged_into": same}
 
+    def _your_voice(self) -> list[float] | None:
+        """The user's voice: learned once from their kept dictation audio, then remembered."""
+
+        samples = self.store.voice_samples("you")
+        if samples:
+            return next(iter(diarize.profiles(samples).values()))["embedding"]
+        rows = [
+            row
+            for row in self.store.search(limit=60, mode="dictation")
+            if row.get("audio_path") and Path(str(row["audio_path"])).exists()
+        ]
+        if not rows:
+            return None
+        try:
+            learned = diarize.run_enroll([Path(str(row["audio_path"])) for row in rows])
+        except Exception as exc:  # noqa: BLE001 - without it, the microphone stays "You"
+            LOG.warning("Couldn't learn your voice: %s", exc)
+            return None
+        if not learned:
+            return None
+        self.store.remember_voice(
+            name="You",
+            transcript_id=int(rows[0]["id"]),
+            voice="you-self",
+            seconds=float(learned["seconds"]),
+            embedding=list(learned["embedding"]),
+            source="dictation",
+        )
+        LOG.info("Learned your voice from %.0f s of dictation", learned["seconds"])
+        return list(learned["embedding"])
+
     def _known_voices(self, *, exclude: int | None = None) -> dict[str, dict[str, Any]]:
         samples = [
             sample
@@ -1119,7 +1150,7 @@ class TalkiesService:
         so a wrong name the user corrected doesn't stay in that person's voice.
         """
 
-        for sample in self.store.voice_samples("them"):
+        for sample in [*self.store.voice_samples("them"), *self.store.voice_samples("room")]:
             if sample["transcript_id"] == transcript_id:
                 self.store.forget_voice(transcript_id, str(sample["voice"]))
         for key, value in voices.items():
@@ -1140,7 +1171,8 @@ class TalkiesService:
     def people(self) -> dict[str, Any]:
         """The people Talkies knows by voice: name, meetings, talk time heard."""
 
-        known = self._known_voices()
+        samples = [*self.store.voice_samples("them"), *self.store.voice_samples("room")]
+        known = diarize.profiles(samples)
         return {
             "ok": True,
             "remember": self.config.behavior.remember_voices,
@@ -1188,8 +1220,17 @@ class TalkiesService:
     def _separate_voices(self, transcript_id: int, path: Path) -> dict[str, Any]:
         self.store.update_metadata(transcript_id, {"voices_status": "working"})
         clock = time.perf_counter()
+        room = you = None
         try:
             result = diarize.run(path, channel=1)
+            # People in the room share the microphone: told apart only once the user's own
+            # voice is known (from dictations), so the user is never mistaken for one of them.
+            you = self._your_voice()
+            if you is not None:
+                try:
+                    room = diarize.run(path, channel=0)
+                except Exception as exc:  # noqa: BLE001 - the call's voices still count
+                    LOG.warning("Voices in the room for %s: %s", transcript_id, exc)
         except Exception as exc:
             LOG.warning("Telling voices apart failed for %s: %s", transcript_id, exc)
             self.store.update_metadata(
@@ -1202,6 +1243,9 @@ class TalkiesService:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         segments, voices = diarize.label(metadata.get("segments") or [], result)
+        if room is not None:
+            segments, room_voices = diarize.label_room(segments, room, you)
+            voices.update(room_voices)
         voices = diarize.carry_names(voices, metadata.get("voices"))  # named before: keep it
         if self.config.behavior.remember_voices:
             voices = diarize.recognise(voices, self._known_voices(exclude=transcript_id))

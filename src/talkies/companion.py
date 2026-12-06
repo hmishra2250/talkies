@@ -129,6 +129,8 @@ def build_context(
             ' "You" is me; the other names (or Speaker 1, Speaker 2, ...) are the people on the'
             " call, told apart by voice."
         )
+        if any(str(item.voice or "").startswith("room-") for item in items):
+            lines[0] += ' "In the room" (or Room 1, Room 2, ...) is someone in the room with me.'
     elif any(item.speaker for item in items):
         lines[0] += ' "You" is me; "Them" is the other side.'
     if notes.strip():

@@ -237,3 +237,13 @@ def test_meeting_words_keep_their_times_and_split_between_you_and_them(tmp_path)
     assert segments[1].words == tuple(float(i) for i in range(6, 12))
     assert segments[1].as_dict()["words"] == [6.0, 7.0, 8.0, 9.0, 10.0, 11.0]
     assert "words" not in Segment(0, 1, "x").as_dict()
+
+
+def test_people_in_the_room_are_labelled_apart_from_the_call() -> None:
+    one = {"room-1": {"name": None}, "them-1": {"name": None}}
+    assert speaker_label({"speaker": "you", "voice": "room-1"}, one) == "In the room"
+    two = {**one, "room-2": {"name": "Sam"}}
+    assert speaker_label({"speaker": "you", "voice": "room-1"}, two) == "Room 1"
+    assert speaker_label({"speaker": "you", "voice": "room-2"}, two) == "Sam"
+    assert speaker_label({"speaker": "you"}, two) == "You"
+    assert speaker_label({"speaker": "them", "voice": "them-1"}, two) == "Them"

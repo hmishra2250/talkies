@@ -225,3 +225,83 @@ def test_a_line_with_two_voices_is_split_where_the_voice_changes() -> None:
         ("ok", "them-2"),
     ]
     assert out[1]["start"] == 6.0 and out[1]["words"][0] == 6.0
+
+
+def _mic(user=(1.0, 0.0, 0.0), other=(0.0, 1.0, 0.0), other_seconds=40.0) -> dict:
+    return {
+        "turns": [[0.0, 30.0, 1], [30.0, 30.0 + other_seconds, 2], [80.0, 90.0, 1]],
+        "voices": {
+            "1": {"seconds": 40.0, "embedding": list(user)},
+            "2": {"seconds": other_seconds, "embedding": list(other)},
+        },
+    }
+
+
+def _room_segments() -> list[dict]:
+    return [
+        _segment(0.0, 29.0, "you", text="mine"),
+        _segment(30.5, 69.0, "you", text="theirs"),
+        _segment(70.0, 75.0, "them", voice="them-1", text="call"),
+        _segment(81.0, 89.0, "you", text="mine again"),
+    ]
+
+
+def test_someone_in_the_room_is_told_apart_from_the_user_by_the_users_voice() -> None:
+    you = [0.95, 0.31, 0.0]  # from dictations: like voice 1
+    labelled, voices = diarize.label_room(_room_segments(), _mic(), you)
+    assert [(s["text"], s.get("voice")) for s in labelled] == [
+        ("mine", None),
+        ("theirs", "room-1"),
+        ("call", "them-1"),  # the call's voices are left alone
+        ("mine again", None),
+    ]
+    assert voices == {"room-1": {"name": None, "seconds": 40.0, "embedding": [0.0, 1.0, 0.0]}}
+
+
+def test_the_microphone_is_left_alone_unless_the_user_is_surely_there() -> None:
+    segments = _room_segments()
+    plain = [{k: v for k, v in s.items()} for s in segments]
+    # No print of the user's voice; one that matches no one; the user alone; a short voice.
+    assert diarize.label_room(segments, _mic(), None) == (plain, {})
+    assert diarize.label_room(segments, _mic(), [0.0, 0.0, 1.0]) == (plain, {})
+    assert diarize.label_room(segments, _mic(other=(0.9, 0.44, 0.0)), [1.0, 0.0, 0.0])[1] == {}
+    assert diarize.label_room(segments, _mic(other_seconds=10.0), [1.0, 0.0, 0.0])[1] == {}
+    # A room voice from an earlier run goes when it no longer stands.
+    stale = [{**segments[1], "voice": "room-1"}]
+    assert "voice" not in diarize.label_room(stale, _mic(), None)[0][0]
+
+
+def test_learning_a_voice_runs_in_a_process_of_its_own(tmp_path: Path, monkeypatch) -> None:
+    seen = []
+
+    def fake(command, **kwargs):
+        seen.append(command)
+        return subprocess.CompletedProcess(
+            command, 0, json.dumps({"seconds": 42.0, "embedding": [1.0]}), ""
+        )
+
+    monkeypatch.setattr(diarize.subprocess, "run", fake)
+    assert diarize.run_enroll([tmp_path / "a.wav", tmp_path / "b.wav"]) == {
+        "seconds": 42.0,
+        "embedding": [1.0],
+    }
+    assert seen[0][1:4] == ["-m", "talkies.diarize", "--enroll"] and seen[0][-1].endswith("b.wav")
+
+
+@pytest.mark.skipif(not diarize.available(), reason="voice models not downloaded")
+def test_a_voice_is_learned_from_recordings_of_it(tmp_path: Path) -> None:
+    rate = 16000
+    t = np.arange(rate * 4) / rate
+    buzz = sum(np.sin(2 * np.pi * 140 * k * t) / k for k in range(1, 10)) * 0.1
+    paths = []
+    for index in range(2):
+        path = tmp_path / f"d{index}.wav"
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(rate)
+            out.writeframes((buzz * 32767).astype("<i2").tobytes())
+        paths.append(path)
+    (tmp_path / "short.wav").write_bytes(b"")
+    learned = diarize.enroll([tmp_path / "short.wav", *paths])
+    assert learned["seconds"] == 8.0 and abs(np.linalg.norm(learned["embedding"]) - 1) < 1e-3

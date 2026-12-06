@@ -958,11 +958,21 @@ function mountMeetings() {
   updateMeetings();
 }
 
+function voiceTint(key) {
+  // Six tints; people in the room start half way round, apart from those on the call.
+  const number = Number(key.split("-").pop()) - 1 + (key.startsWith("room-") ? 3 : 0);
+  return `v${number % 6}`;
+}
+
 function speakerLabel(seg, voices) {
   const voice = seg.voice;
   if (voice && voices) {
     const name = (voices[voice]?.name || "").trim();
     if (name) return name;
+    if (voice.startsWith("room-")) {
+      const room = Object.keys(voices).filter((key) => key.startsWith("room-")).length;
+      return room > 1 ? `Room ${voice.split("-").pop()}` : "In the room";
+    }
     const side = `${seg.speaker}-`;
     if (Object.keys(voices).filter((key) => key.startsWith(side)).length > 1) return `Speaker ${voice.split("-").pop()}`;
   }
@@ -983,7 +993,7 @@ function transcriptLines(segments, voices) {
   }
   return turns
     .map((turn) => {
-      const tint = turn.voice ? ` v${(Number(turn.voice.split("-").pop()) - 1) % 6}` : "";
+      const tint = turn.voice ? ` ${voiceTint(turn.voice)}` : "";
       return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small></span><p>${esc(turn.text)}</p></div>`;
     })
     .join("");
@@ -1015,7 +1025,7 @@ function speakersCard(item) {
     ${rows
       .map((row) => {
         const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
-        const tint = row.key === "them" ? "" : ` v${(Number(row.key.split("-").pop()) - 1) % 6}`;
+        const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
         const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(" · ");
         const hint = row.named_by === "voice"
           ? `<span class="hint">Recognised by voice</span>`

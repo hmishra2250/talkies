@@ -158,6 +158,10 @@ def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None)
         name = str((voices.get(voice) or {}).get("name") or "").strip()
         if name:
             return name
+        if str(voice).startswith("room-"):  # someone in the room, on the user's microphone
+            if sum(1 for key in voices if key.startswith("room-")) > 1:
+                return f"Room {str(voice).rsplit('-', 1)[-1]}"
+            return "In the room"
         if sum(1 for key in voices if key.startswith(f"{speaker}-")) > 1:
             return f"Speaker {str(voice).rsplit('-', 1)[-1]}"
     return SPEAKER_NAMES.get(speaker, "")

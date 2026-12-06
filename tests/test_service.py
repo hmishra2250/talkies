@@ -1633,3 +1633,70 @@ def test_people_named_once_are_recognised_by_voice_in_later_meetings(tmp_path, m
     instance.config.behavior.remember_voices = False
     fifth = later_meeting({"1": {"seconds": 120.0, "embedding": priya}})
     assert fifth["voices"]["them-1"]["name"] is None
+
+
+def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    channels = []
+    call = {
+        "turns": [[4.0, 7.0, 1]],
+        "voices": {"1": {"seconds": 3.0, "embedding": [0.0, 0.0, 1.0]}},
+    }
+    mic = {
+        "turns": [[0.0, 2.0, 1], [10.0, 40.0, 2]],
+        "voices": {
+            "1": {"seconds": 2.0, "embedding": [1.0, 0.0, 0.0]},  # the user
+            "2": {"seconds": 30.0, "embedding": [0.0, 1.0, 0.0]},  # someone else at the desk
+        },
+    }
+
+    def separate(_path, *, channel):
+        channels.append(channel)
+        return mic if channel == 0 else call
+
+    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    finished = instance.handle({"command": "stop"})
+    _wait_for_voices(instance, finished["transcript_id"])
+    assert channels == [1]  # no dictation yet: the user's voice is unknown, the mic left alone
+
+    # A kept dictation: the user's voice is learned from it, once.
+    audio = tmp_path / "dictation.wav"
+    audio.write_bytes(b"RIFF")
+    instance.store.save(
+        mode="dictation", text="a note", audio_path=audio, note_path=None, metadata={}
+    )
+    learned = []
+
+    def enroll(paths):
+        learned.append(paths)
+        return {"seconds": 12.0, "embedding": [0.98, 0.2, 0.0]}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run_enroll", enroll)
+    tid = finished["transcript_id"]
+    metadata = json.loads(instance.store.get(tid)["metadata_json"])
+    segments = metadata["segments"] + [
+        {"start": 12.0, "end": 38.0, "text": "from across the desk", "speaker": "you"}
+    ]
+    instance.store.update_metadata(tid, {"segments": segments})
+    channels.clear()
+    instance._separate_voices(tid, tmp_path / "unused.wav")
+    instance._separate_voices(tid, tmp_path / "unused.wav")
+    assert channels == [1, 0, 1, 0] and learned == [[audio]]  # learned the first time only
+    metadata = json.loads(instance.store.get(tid)["metadata_json"])
+    assert [s.get("voice") for s in metadata["segments"] if s["speaker"] == "you"] == [
+        None,
+        "room-1",
+    ]
+    assert set(metadata["voices"]) == {"them-1", "room-1"}
+    listing = {v["voice"]: v["label"] for v in instance.handle({"command": "voices"})["voices"]}
+    assert listing == {"them-1": "Them", "room-1": "In the room"}
+    instance.handle({"command": "name_voice", "voice": "room-1", "name": "Sam"})
+    assert "Sam: from across the desk" in Path(finished["note_path"]).read_text()
+    # Sam is remembered; the user's own voice isn't listed among the people.
+    assert instance.handle({"command": "people"})["people"] == [
+        {"name": "Sam", "meetings": 1, "seconds": 30.0}
+    ]

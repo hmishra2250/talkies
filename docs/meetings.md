@@ -143,8 +143,24 @@ whole. The window and MCP get segments without word times, and voices without vo
 
 Known limits: a reply of a word or two over someone else stays in their line. On Linux the
 word times are untested against real speech (the tests use onnx-asr's documented output);
-without them a line is a whole chunk of up to 25 s, as before. People in the room with the
-user share the microphone and stay "You".
+without them a line is a whole chunk of up to 25 s, as before. People in the room are told
+apart only once the user's voice is known (below).
+
+People in the room: the microphone is told apart too, after the call, once the user's voice is
+known. It is learned once from up to a minute of their kept dictation audio (`python -m
+talkies.diarize --enroll`, in its own process) and kept as a `you` sample. The microphone's
+voice heard in the user's lines that matches it at 0.5 or more is the user and keeps "You";
+another voice heard for 20 s of the user's lines, unlike the user and unlike the print, becomes
+`room-1` ("In the room"; Room 1, Room 2 with several), named like any other voice. Without a
+print, or with no match, nothing on the microphone changes. Measured on AMI with two people's
+headsets mixed as the microphone and the other two as the call (the user's print from a
+different meeting of the same series): 95.8-99.8% of the user's words stayed "You" and
+92.1-99.7% of the other person's went to the room voice, in 5 of 5 pairs; with the user alone
+(8 setups) no one was put in the room. Choosing the user as the voice heard most instead picked
+the other person in 2 of 5 pairs, hence the print. Matching the room voices against the call's
+voices to drop echo threw out the real person in 3 of 5 pairs (AMI headsets hear everyone in
+their room), so it isn't done: echo of the call is quieter than the call, so its lines are
+"Them" already.
 
 ### 2. Ask about this meeting (done)
 

@@ -67,6 +67,18 @@ RECOGNISE_SECONDS = 60.0
 RECOGNISE_SIMILARITY = 0.7
 SUGGEST_SIMILARITY = 0.55
 PROFILE_WEIGHT_CAP = 300.0  # one long meeting doesn't outweigh several shorter ones
+# People in the room, on the user's microphone. The user's voice comes from their dictations
+# (up to a minute); the microphone's voice that matches it is the user, and another voice heard
+# for 20 s of the user's lines, not like the user, is someone in the room. Measured on AMI
+# (two people's headsets mixed as the microphone, the other two as the call; the user's print
+# from a different meeting): 95.8-99.8% of the user's words stayed "You" and 92-99.7% of the
+# other person's went to them, in 5 of 5 pairs. With the user alone, no one was found in the
+# room in 8 of 8. Guessing the user as the voice heard most picked the other person in 2 of 5,
+# so without a print of the user's voice the microphone isn't split at all.
+YOU_SIMILARITY = 0.5
+ROOM_MIN_SECONDS = 20.0
+ENROLL_SECONDS = 60.0
+ENROLL_MIN_SECONDS = 1.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -346,7 +358,9 @@ def profiles(samples: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def recognise(voices: dict[str, Any], known: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def recognise(
+    voices: dict[str, Any], known: dict[str, dict[str, Any]], *, side: str = "them"
+) -> dict[str, Any]:
     """Voices named after the people they sound like; a weaker match only as a suggestion.
 
     Each person goes to one voice in a meeting at most, the best match first. Voices the user
@@ -359,7 +373,9 @@ def recognise(voices: dict[str, Any], known: dict[str, dict[str, Any]]) -> dict[
         (
             (similarity(value.get("embedding"), person["embedding"]), key, person_key)
             for key, value in out.items()
-            if not value.get("name") and float(value.get("seconds") or 0) >= RECOGNISE_SECONDS
+            if key.startswith(f"{side}-")
+            and not value.get("name")
+            and float(value.get("seconds") or 0) >= RECOGNISE_SECONDS
             for person_key, person in known.items()
         ),
         reverse=True,
@@ -447,8 +463,11 @@ def assign(
     out = []
     for segment in segments:
         item = dict(segment)
+        if item.get("speaker") != side:
+            out.append(item)  # the other side's voices are left as they are
+            continue
         item.pop("voice", None)
-        if item.get("speaker") != side or not turns:
+        if not turns:
             out.append(item)
             continue
         start, end = float(item["start"]), float(item["end"])
@@ -486,7 +505,7 @@ def label(
     order: dict[str, str] = {}
     for segment in labelled:
         voice = segment.get("voice")
-        if voice and voice not in order:
+        if voice and segment.get("speaker") == side and voice not in order:
             order[voice] = f"{side}-{len(order) + 1}"
     voices: dict[str, Any] = {}
     for old, new in order.items():
@@ -497,9 +516,129 @@ def label(
             "embedding": heard.get("embedding"),
         }
     for segment in labelled:
-        if segment.get("voice"):
+        if segment.get("voice") in order:
             segment["voice"] = order[segment["voice"]]
     return labelled, voices
+
+
+def label_room(
+    segments: list[dict[str, Any]], result: dict[str, Any], you: list[float] | None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The user's lines split between the user and people in the room with them.
+
+    ``result`` is ``separate`` on the microphone; ``you`` the user's voice (from dictations).
+    The user's own lines keep no voice ("You"); others' get "room-1", "room-2"... Nothing
+    changes unless the user's voice is found on the microphone and someone else is clearly
+    heard in the user's lines.
+    """
+
+    unchanged = [
+        {k: v for k, v in s.items() if not (k == "voice" and str(v).startswith("room-"))}
+        for s in segments
+    ]
+    found = result.get("voices") or {}
+    turns = result.get("turns") or []
+    if not you or not found:
+        return unchanged, {}
+    heard: dict[str, float] = {}
+    for segment in segments:
+        if segment.get("speaker") != "you":
+            continue
+        start, end = float(segment["start"]), float(segment["end"])
+        for turn_start, turn_end, voice in turns:
+            overlap = min(end, turn_end) - max(start, turn_start)
+            if overlap > 0:
+                heard[str(voice)] = heard.get(str(voice), 0.0) + overlap
+    scored = [(similarity(value.get("embedding"), you), key) for key, value in found.items()]
+    scored = [(score, key) for score, key in scored if heard.get(key)]
+    if not scored or max(scored)[0] < YOU_SIMILARITY:
+        return unchanged, {}
+    user = max(scored)[1]
+    user_print = found[user].get("embedding")
+    room = {
+        key
+        for key, value in found.items()
+        if key != user
+        and heard.get(key, 0.0) >= ROOM_MIN_SECONDS
+        and similarity(value.get("embedding"), user_print) < YOU_SIMILARITY
+        and similarity(value.get("embedding"), you) < YOU_SIMILARITY
+    }
+    if not room:
+        return unchanged, {}
+    kept = [turn for turn in turns if str(turn[2]) in room | {user}]
+    labelled = assign(unchanged, kept, side="you")
+    order: dict[str, str] = {}
+    for segment in labelled:
+        voice = segment.get("voice")
+        if segment.get("speaker") != "you" or not voice:
+            continue
+        number = voice.rsplit("-", 1)[-1]
+        if number == user:
+            del segment["voice"]  # the user: "You", as before
+            continue
+        if voice not in order:
+            order[voice] = f"room-{len(order) + 1}"
+        segment["voice"] = order[voice]
+    voices = {
+        new: {
+            "name": None,
+            "seconds": found[old.rsplit("-", 1)[-1]].get("seconds"),
+            "embedding": found[old.rsplit("-", 1)[-1]].get("embedding"),
+        }
+        for old, new in order.items()
+    }
+    return labelled, voices
+
+
+def enroll(paths: list[Path], *, offline: bool = True, threads: int = 2) -> dict[str, Any] | None:
+    """One voice from recordings of it alone (the user's dictations): up to a minute of them."""
+
+    import numpy as np
+    import sherpa_onnx
+
+    _segmentation, embedding = model_files(offline=offline)
+    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
+    )
+    vectors, weights, total = [], [], 0.0
+    for path in paths:
+        try:
+            samples = read_channel(Path(path), 0, pad=False)
+        except (OSError, EOFError, ValueError) as exc:
+            LOG.debug("Skipping %s: %s", path, exc)
+            continue
+        seconds = len(samples) / SAMPLE_RATE
+        if seconds < ENROLL_MIN_SECONDS:
+            continue
+        stream = extractor.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, samples)
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            continue
+        vector = np.array(extractor.compute(stream), dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if not norm or not np.isfinite(norm):
+            continue
+        vectors.append(vector / norm)
+        weights.append(seconds)
+        total += seconds
+        if total >= ENROLL_SECONDS:
+            break
+    if not vectors:
+        return None
+    mean = np.average(np.stack(vectors), axis=0, weights=weights)
+    return {"seconds": round(total, 1), "embedding": (mean / float(np.linalg.norm(mean))).tolist()}
+
+
+def run_enroll(paths: list[Path], *, timeout: float = 300) -> dict[str, Any] | None:
+    """``enroll`` in a process of its own (as ``run``)."""
+
+    command = [sys.executable, "-m", "talkies.diarize", "--enroll", *map(str, paths)]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    if done.returncode != 0:
+        detail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
+        raise RuntimeError(f"Learning your voice failed: {detail[0]}")
+    return json.loads(done.stdout)
 
 
 def run(
@@ -526,15 +665,21 @@ def run(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m talkies.diarize")
-    parser.add_argument("path", type=Path)
+    parser.add_argument("path", type=Path, nargs="+")
     parser.add_argument("--channel", type=int, default=1, help="0 microphone, 1 the call")
     parser.add_argument("--speakers", type=int, default=0, help="how many, if known")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
     parser.add_argument("--download", action="store_true", help="fetch missing models")
     parser.add_argument("--embedding", default="", help=argparse.SUPPRESS)  # for measuring
+    parser.add_argument(
+        "--enroll", action="store_true", help="one voice from these recordings of it alone"
+    )
     args = parser.parse_args(argv)
+    if args.enroll:
+        json.dump(enroll(args.path, offline=not args.download), sys.stdout)
+        return 0
     clock = time.perf_counter()
-    samples = read_channel(args.path, args.channel)
+    samples = read_channel(args.path[0], args.channel)
     result = separate(
         samples,
         threshold=args.threshold,
