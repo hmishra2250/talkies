@@ -141,6 +141,7 @@ WINDOW_METRICS = {
     "default_size": (960, 680),
     "min_size": (760, 520),
     "drag_strip_height": 28,  # transparent title bar strip that moves the window
+    "sidebar_width": 212,  # the page's Mac sidebar column (app.css .app), where the glass is
 }
 # The page's --canvas colour, shown before the page paints (no white flash in dark mode).
 WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
@@ -1321,21 +1322,40 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             container.setAutoresizingMask_(sizable)
             window.setContentView_(container)
             bounds = container.bounds()
-            # The sidebar's glass: the system sidebar material, blurring what is behind the
-            # window, under a web view that leaves its sidebar transparent (?vibrancy=1).
+            # The sidebar's glass (the spec's "glass sidebar"): Liquid Glass on macOS 26, under
+            # the sidebar column only, which the page leaves transparent (?vibrancy=1). The
+            # system sidebar material (macOS 15 and before) looks solid over a dark window, so
+            # it is only the fallback. The window itself is see-through for the glass to show
+            # what is behind it; the page paints its own content pane.
             self.vibrancy: str | bool = False
+            self.glass_kind = "solid"
+            side = NSMakeRect(0, 0, WINDOW_METRICS["sidebar_width"], bounds.size.height)
+            pinned = 16 | 4  # full height, fixed width at the left edge
             try:
-                from AppKit import NSVisualEffectView
+                glass_class = objc.lookUpClass("NSGlassEffectView")
+            except objc.nosuchclass_error:
+                glass_class = None
+            try:
+                if glass_class is not None:
+                    glass = glass_class.alloc().initWithFrame_(side)
+                    glass.setStyle_(0)  # NSGlassEffectViewStyleRegular
+                    self.glass_kind = "Liquid Glass sidebar"
+                else:
+                    from AppKit import NSVisualEffectView
 
-                material = NSVisualEffectView.alloc().initWithFrame_(bounds)
-                material.setAutoresizingMask_(sizable)
-                material.setMaterial_(7)  # NSVisualEffectMaterialSidebar
-                material.setBlendingMode_(0)  # behind the window
-                material.setState_(0)  # follows whether the window is active
-                container.addSubview_(material)
+                    glass = NSVisualEffectView.alloc().initWithFrame_(side)
+                    glass.setMaterial_(7)  # NSVisualEffectMaterialSidebar
+                    glass.setBlendingMode_(0)  # behind the window
+                    glass.setState_(0)  # follows whether the window is active
+                    self.glass_kind = "sidebar material"
+                glass.setAutoresizingMask_(pinned)
+                container.addSubview_(glass)
+                window.setOpaque_(False)
+                window.setBackgroundColor_(NSColor.clearColor())
                 self.vibrancy = "1"
             except Exception:
-                LOG.exception("No sidebar material: the sidebar stays solid")
+                LOG.exception("No sidebar glass: the sidebar stays solid")
+                self.glass_kind = "solid"
             width, height = bounds.size.width, bounds.size.height
             config = WKWebViewConfiguration.alloc().init()
             # The page switches on its native-shell layout when it sees this in the user agent.
@@ -1365,7 +1385,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "Window created: %s, min %s, full-size content, transparent title bar, %s",
                 tuple(int(v) for v in window.frame().size),
                 tuple(int(v) for v in window.contentMinSize()),
-                "glass sidebar" if self.vibrancy else "solid sidebar",
+                self.glass_kind,
             )
 
         @objc.python_method

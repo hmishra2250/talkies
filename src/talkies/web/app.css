@@ -537,11 +537,11 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
 
 /* The spec's glass sidebar (design system, macOS: "Full-size content view, transparent title bar,
-   glass sidebar"). With ?vibrancy the window draws the system sidebar material behind the page;
-   the sidebar keeps its spec colour, translucent over it. Aqua Splash means the mic is live, so
+   glass sidebar"). With ?vibrancy the window draws Liquid Glass (macOS 26) under the sidebar
+   column; the sidebar is left clear so the glass shows. Aqua Splash means the mic is live, so
    the ready dot uses the window accent. */
 html[data-skin="mac"][data-vibrancy],
 html[data-skin="mac"][data-vibrancy] body,
 html[data-skin="mac"][data-vibrancy] .app { background: transparent; }
-html[data-skin="mac"][data-vibrancy] .sidebar { background: color-mix(in srgb, var(--side) 30%, transparent); }
+html[data-skin="mac"][data-vibrancy] .sidebar { background: transparent; }
 .side-foot[data-state="ready"] .dot { background: var(--wa); }
