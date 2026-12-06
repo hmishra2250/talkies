@@ -61,6 +61,7 @@ from .overlay import (
     PILL_MAX_WIDTH,
     PillContent,
     _normalise_state,
+    level_update,
     pill_content,
     pill_origin,
     pill_row,
@@ -659,7 +660,10 @@ class OverlayController:
             self.started = None
         level = state.get("level")
         try:
-            self.level = None if level is None else max(0.0, min(float(level), 1.0))
+            if level is not None:
+                self.level = max(0.0, min(float(level), 1.0))
+            elif not content.live:
+                self.level = None  # a live state keeps the last measured level
         except (TypeError, ValueError):
             self.level = None
         self.content = content
@@ -1066,6 +1070,10 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             if item == _STOP:
                 app.terminate_(None)
                 return
+            level = level_update(item)
+            if level is not None:  # the microphone, measured: moves the bars, nothing else
+                controller.level = level
+                continue
             state = item if isinstance(item, dict) else _normalise_state(item)
             controller.show(state)
 

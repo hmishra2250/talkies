@@ -2374,3 +2374,30 @@ def test_a_quit_while_voices_are_told_apart_recovers_no_second_copy(tmp_path, mo
         assert not audio.exists()  # the user keeps no meeting audio
     finally:
         release.set()
+
+
+def test_the_pill_gets_the_microphone_level_while_recording(tmp_path: Path, monkeypatch) -> None:
+    import time as _time
+
+    published: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", published.append)
+    monkeypatch.setattr("talkies.daemon.tail_level", lambda *_a, **_k: (0.25, 1.0))
+    monkeypatch.setattr("talkies.daemon.LEVEL_INTERVAL_SECONDS", 0.01)
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.overlay_running", lambda: False)
+    instance.handle({"command": "start", "mode": "dictation"})
+    _time.sleep(0.05)
+    assert not [p for p in published if p.get("kind") == "level"]  # no pill, no meter
+    instance.handle({"command": "cancel"})
+    monkeypatch.setattr("talkies.daemon.overlay_running", lambda: True)
+    instance.handle({"command": "start", "mode": "dictation"})
+    deadline = _time.time() + 2
+    while not [p for p in published if p.get("kind") == "level"] and _time.time() < deadline:
+        _time.sleep(0.01)
+    levels = [p["level"] for p in published if p.get("kind") == "level"]
+    assert levels and 0.5 < levels[0] < 1.0  # -12 dBFS: most of the way up
+    instance.handle({"command": "cancel"})
+    _time.sleep(0.05)
+    count = len([p for p in published if p.get("kind") == "level"])
+    _time.sleep(0.05)
+    assert len([p for p in published if p.get("kind") == "level"]) == count  # stopped with it

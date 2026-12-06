@@ -45,7 +45,7 @@ from .injector import AccessibilityRequired, InjectionError, TextInjector, windo
 from .live import LiveTranscript, format_segments, speaker_label, wav_data_offset
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
-from .overlay import publish, start_overlay, stop_overlay
+from .overlay import LEVEL_KIND, mic_level, overlay_running, publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import (
     TranscriptStore,
@@ -309,6 +309,9 @@ def _app_label(name: str | None) -> str:
 
 
 SILENCE_CHECK_SECONDS = 2.5
+# The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
+LEVEL_WINDOW_SECONDS = 0.1
+LEVEL_INTERVAL_SECONDS = 0.08
 # About -72 dBFS: a muted or dead microphone gives (near) zeros. The quietest real pauses measured
 # on a MacBook microphone peaked at -50 to -60 dBFS, so a quiet room never counts as silent.
 SILENT_PEAK = 0.00025
@@ -504,6 +507,7 @@ class TalkiesService:
             context=seen,
         )
         self._write_sidecar(self.active)
+        self._start_level_meter(self.active)
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             try:
@@ -687,6 +691,25 @@ class TalkiesService:
             active.mode, "Hands-free" if active.hands_free else "Listening"
         )
         return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
+
+    def _start_level_meter(self, active: ActiveRecording) -> None:
+        """Send the pill the microphone's level about 12 times a second while ``active``
+        records, so its bars move with the voice. Only while a pill is up to show it."""
+
+        if not overlay_running():
+            return
+        channels = 2 if active.mode == "meeting" else self.config.audio.channels
+        rate = self.config.audio.sample_rate
+
+        def run() -> None:
+            while self.active is active and self._finishing is None:
+                peak, _written = tail_level(
+                    active.path, LEVEL_WINDOW_SECONDS, sample_rate=rate, channels=channels
+                )
+                publish({"kind": LEVEL_KIND, "level": round(mic_level(peak), 3)})
+                time.sleep(LEVEL_INTERVAL_SECONDS)
+
+        threading.Thread(target=run, name="talkies-level", daemon=True).start()
 
     def check_recording(self, now: float | None = None) -> None:
         """Warn about a silent microphone, and stop a dictation at its time limit.

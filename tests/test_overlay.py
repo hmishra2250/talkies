@@ -3,6 +3,8 @@ from __future__ import annotations
 import queue
 from typing import Any
 
+import pytest
+
 from talkies import overlay
 
 
@@ -431,12 +433,13 @@ def test_pill_row_matches_the_drawn_widths() -> None:
     assert hands_free.xs == (10, 28, 52, 82.5)
 
 
-def test_pill_goes_above_the_dock_unless_the_caret_is_low_or_unknown() -> None:
+def test_pill_always_goes_above_the_dock() -> None:
     visible = (0.0, 80.0, 1440.0, 800.0)  # the Dock takes the bottom 80
 
     assert overlay.pill_origin(visible, 56, (300.0, 500.0, 2.0, 16.0)) == (692, 90)
-    assert overlay.pill_origin(visible, 56, None) == (692, 80 + 800 - 10 - 26)
-    assert overlay.pill_origin(visible, 56, (300.0, 120.0, 2.0, 16.0))[1] == 844
+    # Always at the bottom: with the caret unknown, or low on the screen, too.
+    assert overlay.pill_origin(visible, 56, None) == (692, 90)
+    assert overlay.pill_origin(visible, 56, (300.0, 120.0, 2.0, 16.0)) == (692, 90)
 
 
 def test_linux_font_registration_uses_fontconfig_and_never_raises() -> None:
@@ -462,3 +465,14 @@ def test_linux_font_registration_uses_fontconfig_and_never_raises() -> None:
         raise OSError("no fontconfig")
 
     assert overlay._register_bundled_fonts(missing) is False
+
+
+def test_the_pill_level_follows_the_microphone() -> None:
+    assert overlay.mic_level(0.0) == 0.0
+    assert overlay.mic_level(10 ** (-60 / 20)) == 0.0  # a quiet room: still
+    assert overlay.mic_level(10 ** (-12 / 20)) == pytest.approx(1.0)  # close speech: full
+    middle = overlay.mic_level(10 ** (-31 / 20))
+    assert 0.4 < middle < 0.6
+    assert overlay.level_update({"kind": "level", "level": 0.42}) == 0.42
+    assert overlay.level_update({"kind": "level", "level": 7}) == 1.0
+    assert overlay.level_update({"kind": "record", "message": "Listening"}) is None

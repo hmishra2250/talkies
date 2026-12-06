@@ -51,6 +51,43 @@ def publish(state: OverlayState) -> None:
         handle.publish(state)
 
 
+def overlay_running() -> bool:
+    """Whether a pill is up to show a level to."""
+
+    with _current_lock:
+        handle = _current_overlay
+    return bool(handle and handle.running)
+
+
+LEVEL_KIND = "level"
+# The microphone's peak in dBFS mapped to 0..1 for the pill: a quiet room (about -50 dBFS)
+# reads as still and speech near the microphone (about -12 dBFS) fills the bars.
+LEVEL_FLOOR_DB = -50.0
+LEVEL_FULL_DB = -12.0
+
+
+def mic_level(peak: float) -> float:
+    """The pill's level, 0..1, for a microphone peak (0..1 of full scale)."""
+
+    import math
+
+    if peak <= 0:
+        return 0.0
+    db = 20 * math.log10(min(peak, 1.0))
+    return max(0.0, min((db - LEVEL_FLOOR_DB) / (LEVEL_FULL_DB - LEVEL_FLOOR_DB), 1.0))
+
+
+def level_update(item: Any) -> float | None:
+    """The level carried by a queue item that is only a level, else None."""
+
+    if isinstance(item, dict) and item.get("kind") == LEVEL_KIND:
+        try:
+            return max(0.0, min(float(item.get("level") or 0.0), 1.0))
+        except (TypeError, ValueError):
+            return 0.0
+    return None
+
+
 def stop_overlay() -> None:
     """Stop the active overlay, if one exists."""
 
@@ -412,7 +449,6 @@ def pill_row(widths: list[float], *, tight_end: bool = False) -> PillRow:
 
 
 PILL_DOCK_GAP = 10.0  # above the Dock
-PILL_CARET_CLEARANCE = 80.0  # a caret this close to the bottom would sit under the pill
 
 
 def pill_origin(
@@ -422,18 +458,13 @@ def pill_origin(
 ) -> tuple[float, float]:
     """Where the pill goes on a screen, in bottom-left-origin points.
 
-    ``visible`` is the screen's visible frame (x, y, w, h: the Dock and menu bar left out) and
-    ``caret`` the text caret's rectangle on that screen, or None when it is not known. The pill
-    is centred 10 pt above the Dock, or 10 pt under the menu bar when the caret is in the bottom
-    80 pt or unknown.
+    ``visible`` is the screen's visible frame (x, y, w, h: the Dock and menu bar left out). The
+    pill is always centred 10 pt above the Dock: one place to glance at, never by the camera.
+    ``caret`` (the text caret's rectangle, or None) only picks the screen, elsewhere.
     """
 
-    x, y, w, h = visible
-    left = round(x + (w - width) / 2)
-    bottom = y + PILL_DOCK_GAP
-    if caret is None or caret[1] < y + PILL_CARET_CLEARANCE:
-        return left, round(y + h - PILL_DOCK_GAP - PILL_HEIGHT)
-    return left, round(bottom)
+    x, y, w, _h = visible
+    return round(x + (w - width) / 2), round(y + PILL_DOCK_GAP)
 
 
 # Linux overlay: the GNOME on-screen display from docs/design-system (Linux tab), drawn with Tk.
@@ -774,6 +805,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     clock_base = 0.0
     hide_after_id: str | None = None
     frame_after_id: str | None = None
+    heard = {"level": 0.0, "at": 0.0}  # the last microphone level from the service, and when
     hovering = False
     mid = _OSD_HEIGHT / 2
 
@@ -979,7 +1011,9 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             for item in canvas.find_withtag("level"):
                 x0, y, _x1, _y = canvas.coords(item)
                 span = _OSD_LEVEL_WIDTH - _OSD_LEVEL_HEIGHT
-                canvas.coords(item, x0, y, x0 + max(1.0, span * _osd_level(now)), y)
+                # The microphone as measured, while it is reported; else a speech-like motion.
+                live_level = heard["level"] if now - heard["at"] < 0.5 else _osd_level(now)
+                canvas.coords(item, x0, y, x0 + max(1.0, span * live_level), y)
             canvas.itemconfigure("meta", text=_osd_clock(now - clock_base))
         if kind == "work" or kind in LIVE_KINDS:
             frame_after_id = root.after(_OSD_FRAME_MS, animate)
@@ -1081,6 +1115,10 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             if item == _STOP:
                 root.destroy()
                 return
+            level = level_update(item)
+            if level is not None:
+                heard["level"], heard["at"] = level, time.time()
+                continue
             latest = item
         if latest is not None:
             try:
