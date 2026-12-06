@@ -163,8 +163,9 @@ $foreign"
   cp "$FFMPEG" "$APP/Contents/Helpers/ffmpeg"
   chmod 755 "$APP/Contents/Helpers/ffmpeg"
 else
-  printf 'WARNING: no ffmpeg bundled (pass --ffmpeg). Recording then needs one on PATH\n'
-  printf '(brew install ffmpeg); transcribing files works without it. See docs/distribution.md.\n'
+  # None needed: without a binary, Talkies records in-process with PyAV's LGPL FFmpeg
+  # libraries (talkies/capture.py). One found on PATH at run time is still preferred.
+  printf 'No ffmpeg bundled: Talkies records with PyAV in-process (pass --ffmpeg to bundle one).\n'
 fi
 
 step "Bytecode, compiled once (the signed bundle is never written to)"

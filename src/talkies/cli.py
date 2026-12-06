@@ -241,9 +241,14 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     return 0
 
 
-def _mac_checks() -> dict[str, bool]:
+def _mac_checks(config: Any) -> dict[str, bool]:
+    from .audio import recorder_kind
+
+    recorder = recorder_kind(config.audio)
     checks = {
-        "ffmpeg": bool(shutil.which("ffmpeg")),
+        # Without an ffmpeg binary (the packaged app) PyAV records in-process.
+        f"recording ({'PyAV, in-process' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
+        or bool(shutil.which("ffmpeg")),
         "pbcopy": bool(shutil.which("pbcopy")),
         "osascript": bool(shutil.which("osascript")),
     }
@@ -282,7 +287,7 @@ def _mac_checks() -> dict[str, bool]:
 def doctor() -> int:
     config = load_config()
     if IS_MACOS:
-        return _doctor_report(config, _mac_checks())
+        return _doctor_report(config, _mac_checks(config))
     checks = {
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "pactl": bool(shutil.which("pactl")),

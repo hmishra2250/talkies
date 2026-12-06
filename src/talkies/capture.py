@@ -1,0 +1,408 @@
+"""Recording in-process with PyAV, for a Mac without an ffmpeg binary (the packaged app).
+
+The packaged Talkies.app can't carry Homebrew's ffmpeg: it is GPL and loads its libraries from
+/opt/homebrew. PyAV, already installed for faster-whisper, ships LGPL FFmpeg libraries in its
+wheel, avfoundation input included, so the same device names open the same microphone.
+
+PyAVRecorder writes what the ffmpeg command writes (audio.recording_command): a 16-bit PCM
+WAV at the configured rate, grown as audio arrives so the level meter, the silence check and
+live transcription read it while it records, with placeholder sizes that are filled in at stop.
+A meeting is stereo, the microphone left and the speaker side right (the tap helper's output,
+or a loopback device); like ffmpeg's amerge, a frame is written once both sides have it, and
+once the speaker side ends the microphone carries on against silence (ffmpeg's apad).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import struct
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, BinaryIO, Protocol
+
+from . import systap
+from .audio import SYSTEM_AUDIO_PIPE, AudioError, AudioRecorder
+from .platform import IS_MACOS
+
+LOG = logging.getLogger(__name__)
+
+# How long a capture thread waits when the device has no new audio yet. avfoundation hands
+# over 512-sample buffers (about 11 ms at 48 kHz), so this costs nothing in latency.
+IDLE_SECONDS = 0.005
+# How long stop waits for a capture thread; a device that hangs must not hang the service.
+JOIN_SECONDS = 3.0
+UNKNOWN_SIZE = 0xFFFFFFFF  # what ffmpeg writes in the size fields until the file is closed
+
+
+def wav_header(sample_rate: int, channels: int, data_bytes: int | None = None) -> bytes:
+    """A 44-byte 16-bit PCM WAV header; unknown sizes are written as 0xFFFFFFFF, as ffmpeg
+    does, so a reader of an unfinished file (or one left by a crash) reads to its end."""
+
+    data = UNKNOWN_SIZE if data_bytes is None else data_bytes
+    riff = UNKNOWN_SIZE if data_bytes is None else 36 + data_bytes
+    block = 2 * channels
+    return (
+        b"RIFF"
+        + struct.pack("<I", riff)
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHH", 16, 1, channels, sample_rate, sample_rate * block, block, 16)
+        + b"data"
+        + struct.pack("<I", data)
+    )
+
+
+class WavWriter:
+    """A WAV file written as it grows: each write is flushed at once for readers of the file."""
+
+    def __init__(self, path: Path, *, sample_rate: int, channels: int) -> None:
+        self.path = path
+        self.sample_rate = sample_rate
+        self.channels = channels
+        self.data_bytes = 0
+        self._file: BinaryIO | None = path.open("wb")
+        self._file.write(wav_header(sample_rate, channels))
+        self._file.flush()
+
+    def write(self, pcm: bytes) -> None:
+        if self._file is None or not pcm:
+            return
+        self._file.write(pcm)
+        self._file.flush()
+        self.data_bytes += len(pcm)
+
+    def close(self) -> None:
+        """Write the real sizes into the header. Safe to call twice."""
+
+        handle, self._file = self._file, None
+        if handle is None:
+            return
+        try:
+            handle.seek(0)
+            handle.write(wav_header(self.sample_rate, self.channels, self.data_bytes))
+        finally:
+            handle.close()
+
+
+class Mixer:
+    """Joins one or two inputs of 16-bit mono PCM into the WAV's frames.
+
+    One input is written as it comes (it already has the file's channel count). Two are
+    interleaved, the first (the microphone) left: a frame is written when both sides have it,
+    and after the second ends its side is silence. ``finish`` writes what the first has left.
+    """
+
+    def __init__(self, writer: WavWriter, inputs: int) -> None:
+        self.writer = writer
+        self._parts = [bytearray() for _ in range(inputs)]
+        self._ended = [False] * inputs
+        self._lock = threading.Lock()
+
+    def push(self, index: int, pcm: bytes) -> None:
+        with self._lock:
+            self._parts[index] += pcm
+            self._emit()
+
+    def end(self, index: int) -> None:
+        with self._lock:
+            self._ended[index] = True
+            self._emit()
+
+    def finish(self) -> None:
+        with self._lock:
+            self._emit(final=True)
+
+    def _emit(self, *, final: bool = False) -> None:
+        if len(self._parts) == 1:
+            part = self._parts[0]
+            usable = len(part) - len(part) % (2 * self.writer.channels)
+            if usable:
+                self.writer.write(bytes(part[:usable]))
+                del part[:usable]
+            return
+        import numpy as np
+
+        microphone, speaker = self._parts
+        ended = final or self._ended[1]
+        size = len(microphone) if ended else min(len(microphone), len(speaker))
+        size -= size % 2
+        if size <= 0:
+            return
+        left = np.frombuffer(bytes(microphone[:size]), dtype="<i2")
+        right = np.zeros(size // 2, dtype="<i2")
+        have = min(size, len(speaker) - len(speaker) % 2)
+        right[: have // 2] = np.frombuffer(bytes(speaker[:have]), dtype="<i2")
+        self.writer.write(np.stack([left, right], axis=1).tobytes())
+        del microphone[:size]
+        del speaker[:have]
+
+
+class Source(Protocol):
+    def read(self) -> bytes | None:
+        """New PCM (b"" when there is none yet), or None once the source has ended."""
+
+    def flush(self) -> bytes: ...
+
+    def close(self) -> None: ...
+
+
+def _layout(channels: int) -> str:
+    return {1: "mono", 2: "stereo"}.get(channels, f"{channels}c")
+
+
+class DeviceSource:
+    """A capture device opened with libavdevice: avfoundation on macOS, pulse on Linux."""
+
+    def __init__(
+        self, device: str, *, sample_rate: int, channels: int, macos: bool | None = None
+    ) -> None:
+        import av
+
+        macos = IS_MACOS if macos is None else macos
+        kind = "avfoundation" if macos else "pulse"
+        if kind not in av.formats_available:
+            raise AudioError(f"This PyAV build cannot record from {kind}")
+        # As on ffmpeg's command line: avfoundation names inputs "<video>:<audio>", and an
+        # empty video part means audio only. "default" is the system's default input.
+        name = (device if device.startswith(":") else f":{device}") if macos else device
+        try:
+            self._container = av.open(name, format=kind)
+        except av.FFmpegError as exc:
+            raise AudioError(f"Could not open the microphone {device!r}: {exc}") from exc
+        if not self._container.streams.audio:
+            self._container.close()
+            raise AudioError(f"{device!r} has no audio input")
+        self._stream = self._container.streams.audio[0]
+        self._packets = None
+        self._resampler = av.AudioResampler(
+            format="s16", layout=_layout(channels), rate=sample_rate
+        )
+
+    def _convert(self, frames: list[Any]) -> bytes:
+        return b"".join(frame.to_ndarray().tobytes() for frame in frames if frame.samples)
+
+    def read(self) -> bytes | None:
+        import av
+
+        if self._packets is None:
+            self._packets = self._container.demux(self._stream)
+        try:
+            packet = next(self._packets)
+        except BlockingIOError:  # avfoundation reads without blocking: nothing new yet
+            self._packets = None
+            return b""
+        except (StopIteration, av.EOFError):
+            return None
+        out = bytearray()
+        for frame in packet.decode():
+            out += self._convert(self._resampler.resample(frame))
+        return bytes(out)
+
+    def flush(self) -> bytes:
+        """What the device has already captured and the resampler still holds."""
+
+        out = bytearray()
+        for _ in range(100):  # a few buffers at most; never wait for more
+            try:
+                pcm = self.read()
+            except Exception:  # noqa: BLE001 - stopping must still finish the file
+                break
+            if not pcm:
+                break
+            out += pcm
+        try:
+            out += self._convert(self._resampler.resample(None))
+        except Exception:  # noqa: BLE001
+            LOG.debug("Could not flush the resampler", exc_info=True)
+        return bytes(out)
+
+    def close(self) -> None:
+        self._container.close()
+
+
+class PipeSource:
+    """The tap helper's output: 16 kHz mono s16le on a pipe, resampled if the WAV isn't.
+
+    Reading blocks until the helper writes; the pipe ends when the helper is stopped.
+    """
+
+    RATE = 16000
+
+    def __init__(self, stream: BinaryIO, *, sample_rate: int) -> None:
+        self._fd = stream.fileno()
+        self._stream = stream
+        self._odd = b""
+        self._resampler = None
+        if sample_rate != self.RATE:
+            import av
+
+            self._resampler = av.AudioResampler(format="s16", layout="mono", rate=sample_rate)
+
+    def _resample(self, pcm: bytes | None) -> bytes:
+        import av
+        import numpy as np
+
+        if pcm is None:
+            frames = self._resampler.resample(None)
+        else:
+            samples = np.frombuffer(pcm, dtype="<i2").reshape(1, -1)
+            frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
+            frame.sample_rate = self.RATE
+            frames = self._resampler.resample(frame)
+        return b"".join(frame.to_ndarray().tobytes() for frame in frames if frame.samples)
+
+    def read(self) -> bytes | None:
+        try:
+            chunk = os.read(self._fd, 8192)
+        except OSError:
+            return None
+        if not chunk:
+            return None
+        data = self._odd + chunk
+        usable = len(data) - len(data) % 2
+        self._odd = data[usable:]
+        pcm = data[:usable]
+        return self._resample(pcm) if self._resampler and pcm else pcm
+
+    def flush(self) -> bytes:
+        return self._resample(None) if self._resampler else b""
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+class Capture:
+    """Reads each source on a thread of its own into the mixer, until stopped."""
+
+    def __init__(self, writer: WavWriter, sources: list[Source]) -> None:
+        self.writer = writer
+        self.sources = sources
+        self.mixer = Mixer(writer, len(sources))
+        self.error: str | None = None
+        self.first_audio_at: float | None = None  # time.monotonic() of the first audio
+        self._stop = threading.Event()
+        self._threads = [
+            threading.Thread(target=self._run, args=(index, source), daemon=True)
+            for index, source in enumerate(sources)
+        ]
+
+    def start(self) -> None:
+        for index, thread in enumerate(self._threads):
+            thread.name = f"talkies-capture-{index}"
+            thread.start()
+
+    def _run(self, index: int, source: Source) -> None:
+        try:
+            while not self._stop.is_set():
+                pcm = source.read()
+                if pcm is None:
+                    break
+                if not pcm:
+                    time.sleep(IDLE_SECONDS)
+                    continue
+                if self.first_audio_at is None:
+                    self.first_audio_at = time.monotonic()
+                self.mixer.push(index, pcm)
+            self.mixer.push(index, source.flush())
+        except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
+            LOG.exception("Recording input %d failed", index)
+            self.error = self.error or str(exc) or type(exc).__name__
+        finally:
+            try:
+                source.close()
+            except Exception:  # noqa: BLE001
+                LOG.debug("Could not close recording input %d", index, exc_info=True)
+            self.mixer.end(index)
+
+    def running(self) -> bool:
+        return any(thread.is_alive() for thread in self._threads)
+
+    def stop(self, before_join: Any = None) -> None:
+        """Stop reading, then finish the WAV. ``before_join`` runs after the devices are told
+        to stop (it stops the tap helper, whose pipe then ends) and before waiting for them."""
+
+        self._stop.set()
+        if before_join is not None:
+            before_join()
+        deadline = time.monotonic() + JOIN_SECONDS
+        for thread in self._threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                LOG.warning("%s did not stop; finishing the recording without it", thread.name)
+        self.mixer.finish()
+        self.writer.close()
+
+
+@dataclass(slots=True)
+class PyAVRecorder(AudioRecorder):
+    """AudioRecorder's interface and WAV, recorded in-process; ``process`` holds the Capture."""
+
+    def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
+        if self.process is not None:
+            raise AudioError("A recording is already in progress")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        monitor, tap = self._speaker_side(include_system_audio)
+        rate = self.config.sample_rate
+        # As the ffmpeg command: a meeting is stereo, each side downmixed to mono first.
+        channels = 2 if monitor else self.config.channels
+        sources: list[Source] = []
+        try:
+            sources.append(
+                DeviceSource(
+                    self.config.microphone,
+                    sample_rate=rate,
+                    channels=1 if monitor else channels,
+                )
+            )
+            if monitor == SYSTEM_AUDIO_PIPE:
+                if tap is None or tap.stdout is None:
+                    raise AudioError("The system audio helper has no output")
+                sources.append(PipeSource(tap.stdout, sample_rate=rate))
+            elif monitor:
+                sources.append(DeviceSource(monitor, sample_rate=rate, channels=1))
+            writer = WavWriter(destination, sample_rate=rate, channels=channels)
+        except BaseException:
+            for source in sources:
+                source.close()
+            if tap is not None:
+                systap.stop(tap)  # or it would go on capturing everything the Mac plays
+            raise
+        capture = Capture(writer, sources)
+        capture.start()
+        self.process = capture
+        self.system_tap = tap
+        self.destination = destination
+
+    def stop(self) -> Path:
+        if self.process is None or self.destination is None:
+            raise AudioError("No recording is in progress")
+        capture, destination = self.process, self.destination
+        capture.stop(before_join=self._stop_tap)
+        self.process = None
+        self.destination = None
+        self.monitor = None
+        if not destination.exists() or destination.stat().st_size <= 44:
+            raise AudioError(capture.error or "The recording was empty")
+        return destination
+
+
+def avfoundation_listing() -> str:
+    """avfoundation's device list as ``ffmpeg -list_devices true`` prints it, through PyAV."""
+
+    try:
+        import av
+        import av.logging
+    except ImportError:
+        return ""
+    level = av.logging.get_level()
+    av.logging.set_level(av.logging.INFO)
+    try:
+        # Opening always "fails": listing the devices is all it does.
+        with av.logging.Capture() as logs, contextlib.suppress(av.FFmpegError, OSError):
+            av.open("", format="avfoundation", options={"list_devices": "true"})
+    finally:
+        av.logging.set_level(level)
+    return "".join(f"[AVFoundation indev] {message}" for _level, _name, message in logs)

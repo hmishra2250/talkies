@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import importlib.util
 import json
+import logging
+import os
 import re
 import shutil
 import signal
@@ -14,6 +17,8 @@ from . import meetings, systap
 from .config import AudioConfig
 from .platform import IS_MACOS
 
+LOG = logging.getLogger(__name__)
+
 # Virtual loopback drivers that can carry speaker audio into a recording on macOS.
 MAC_LOOPBACK_DEVICES = ("BlackHole", "Loopback Audio", "Soundflower")
 _AVFOUNDATION_AUDIO_RE = re.compile(r"\[AVFoundation[^\]]*\] \[(\d+)\] (.+)$")
@@ -24,15 +29,22 @@ class AudioError(RuntimeError):
 
 
 def avfoundation_audio_devices(run: callable = subprocess.run) -> list[str]:
-    result = run(
-        ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = run(
+            ["ffmpeg", "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        listing = result.stderr or ""
+    except OSError:
+        # No ffmpeg binary (the packaged app): PyAV's libavdevice prints the same list.
+        from .capture import avfoundation_listing
+
+        listing = avfoundation_listing()
     devices: list[str] = []
     in_audio = False
-    for line in (result.stderr or "").splitlines():
+    for line in listing.splitlines():
         if "AVFoundation audio devices" in line:
             in_audio = True
             continue
@@ -192,28 +204,7 @@ class AudioRecorder:
         if not shutil.which("ffmpeg"):
             raise AudioError("ffmpeg is required but was not found")
         destination.parent.mkdir(parents=True, exist_ok=True)
-        monitor = None
-        tap = None
-        self.system_source = None
-        if include_system_audio:
-            helper = systap.available() if IS_MACOS else None
-            if helper is not None:
-                # The speaker side from a Core Audio process tap: no BlackHole, no routing.
-                tap = systap.start(helper)
-                monitor, self.system_source = SYSTEM_AUDIO_PIPE, "tap"
-            else:
-                monitor = default_monitor_source()
-                self.system_source = "loopback" if IS_MACOS else "monitor"
-                self.monitor = None if IS_MACOS else monitor
-                self._checked_at, self._call_moved = time.monotonic(), False
-            if not monitor:
-                raise AudioError(
-                    "Meeting recording needs the speaker audio: install the Xcode Command Line "
-                    "Tools (xcode-select --install) on macOS 14.2 or later, or install BlackHole "
-                    "and route your output through it."
-                    if IS_MACOS
-                    else "No speaker monitor source was found; meeting recording was not started"
-                )
+        monitor, tap = self._speaker_side(include_system_audio)
         command = recording_command(destination, self.config, include_system_audio, monitor)
         try:
             self.process = subprocess.Popen(
@@ -240,6 +231,39 @@ class AudioRecorder:
         self.process = None
         self.destination = None
         raise AudioError(error.strip() or "ffmpeg could not start recording")
+
+    def _speaker_side(
+        self, include_system_audio: bool
+    ) -> tuple[str | None, subprocess.Popen[bytes] | None]:
+        """A meeting's speaker side: (its source, the tap helper started for it, if any).
+
+        The source is SYSTEM_AUDIO_PIPE for the tap helper's output, else a loopback device
+        (macOS) or a sink monitor (Linux); (None, None) when the system audio isn't wanted.
+        """
+
+        monitor = None
+        tap = None
+        self.system_source = None
+        if include_system_audio:
+            helper = systap.available() if IS_MACOS else None
+            if helper is not None:
+                # The speaker side from a Core Audio process tap: no BlackHole, no routing.
+                tap = systap.start(helper)
+                monitor, self.system_source = SYSTEM_AUDIO_PIPE, "tap"
+            else:
+                monitor = default_monitor_source()
+                self.system_source = "loopback" if IS_MACOS else "monitor"
+                self.monitor = None if IS_MACOS else monitor
+                self._checked_at, self._call_moved = time.monotonic(), False
+            if not monitor:
+                raise AudioError(
+                    "Meeting recording needs the speaker audio: install the Xcode Command Line "
+                    "Tools (xcode-select --install) on macOS 14.2 or later, or install BlackHole "
+                    "and route your output through it."
+                    if IS_MACOS
+                    else "No speaker monitor source was found; meeting recording was not started"
+                )
+        return monitor, tap
 
     def speaker_problem(self, *, every: float = 10.0) -> str | None:
         """Why the speaker side of a meeting is no longer recorded, or None while it is.
@@ -292,6 +316,46 @@ class AudioRecorder:
             error = (process.stderr.read() if process.stderr else b"").decode(errors="replace")
             raise AudioError(error.strip() or "The recording was empty")
         return destination
+
+
+RECORDERS = ("ffmpeg", "pyav")
+
+
+def recorder_kind(
+    config: AudioConfig,
+    *,
+    environ: dict[str, str] | None = None,
+    which: callable = shutil.which,
+    macos: bool | None = None,
+) -> str:
+    """ffmpeg | pyav: which recorder records, chosen once when the service starts.
+
+    TALKIES_RECORDER, else [audio] recorder, picks one outright (for testing either). "auto"
+    keeps the ffmpeg binary where there is one, so development installs record as before; on
+    a Mac without one (always so in the packaged app, which can't carry Homebrew's GPL build)
+    the FFmpeg libraries in PyAV's wheel record in-process instead.
+    """
+
+    environ = os.environ if environ is None else environ
+    macos = IS_MACOS if macos is None else macos
+    choice = (environ.get("TALKIES_RECORDER") or config.recorder or "auto").strip().lower()
+    if choice in RECORDERS:
+        return choice
+    if choice != "auto":
+        LOG.warning("Unknown recorder %r; choosing one automatically", choice)
+    if which("ffmpeg") or not macos:
+        return "ffmpeg"
+    return "pyav" if importlib.util.find_spec("av") is not None else "ffmpeg"
+
+
+def make_recorder(config: AudioConfig) -> AudioRecorder:
+    kind = recorder_kind(config)
+    LOG.info("Recording with %s", "PyAV (in-process)" if kind == "pyav" else "the ffmpeg binary")
+    if kind == "pyav":
+        from .capture import PyAVRecorder
+
+        return PyAVRecorder(config)
+    return AudioRecorder(config)
 
 
 def tail_level(

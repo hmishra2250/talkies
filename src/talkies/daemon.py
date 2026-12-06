@@ -18,7 +18,7 @@ from types import FrameType
 from typing import Any
 
 from . import context, diarize, macos_notify, macos_window, systap
-from .audio import AudioRecorder, tail_level
+from .audio import make_recorder, tail_level
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -349,7 +349,7 @@ class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
         ensure_user_dirs()
         self.config = config or load_config()
-        self.recorder = AudioRecorder(self.config.audio)
+        self.recorder = make_recorder(self.config.audio)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
