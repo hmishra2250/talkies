@@ -402,6 +402,12 @@ def import_wispr(args: argparse.Namespace) -> int:
         if write_prompt:
             save_initial_prompt(prompt)
         print("Saved. Run `talkies restart` to apply.")
+    if args.history:
+        new, known = wispr.import_history(TranscriptStore(), database, dry_run=args.dry_run)
+        print(
+            f"History: {new} dictations {'to import' if args.dry_run else 'imported'}"
+            + (f" ({known} already there)" if known else "")
+        )
     if args.benchmark:
         summary = wispr.export_benchmark(args.benchmark, database)
         print(
@@ -527,6 +533,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="DIR",
         help="also export Wispr recordings with audio as a benchmark set in DIR",
+    )
+    wispr.add_argument(
+        "--history",
+        action="store_true",
+        help="also copy your past Wispr dictations into Talkies' History and Insights",
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
     subparsers.add_parser("doctor", help="check local dependencies")

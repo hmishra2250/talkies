@@ -4,6 +4,7 @@ import io
 import json
 import sqlite3
 import wave
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -227,3 +228,47 @@ def test_cli_entry_point(database: Path, tmp_path: Path, capsys) -> None:
     assert "1 snippets omitted" in output
 
     assert wispr.main(["--database", str(tmp_path / "missing.sqlite"), "dictionary"]) == 1
+
+
+def test_history_keeps_finished_dictations_with_their_final_text(database: Path) -> None:
+    history = wispr.read_history(database)
+    assert [item.wispr_id for item in history] == ["a-1", "a-2", "a-3", "a-7", "a-8"]
+    assert history[2].text == "Ship it to Zetta."  # the user's edit
+    assert history[1].text == "The plan is."
+    assert history[0].raw_text == "um hello world"
+    assert history[0].created_at.tzinfo is not None
+
+
+def test_history_import_adds_only_what_is_new(database: Path, tmp_path: Path) -> None:
+    from talkies.store import TranscriptStore
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    assert wispr.import_history(store, database, dry_run=True) == (5, 0)
+    assert store.imported_ids("wispr") == set()  # a dry run writes nothing
+    assert wispr.import_history(store, database) == (5, 0)
+    assert wispr.import_history(store, database) == (0, 5)
+    assert store.imported_ids("wispr") == {"a-1", "a-2", "a-3", "a-7", "a-8"}
+    zetta = next(row for row in map(store.get, range(1, 6)) if "Zetta" in row["text"])
+    assert zetta["status"] == "pasted" and zetta["edited_at"] is None  # not a Talkies fix
+    assert json.loads(zetta["metadata_json"])["source"] == "wispr"
+    insights = store.insights(days=0, now=datetime(2026, 1, 10).astimezone())
+    assert insights["dictations"] == 5
+
+
+def test_app_names_from_bundle_identifiers() -> None:
+    assert wispr.app_name("com.tinyspeck.slackmacgap") == "Slack"
+    assert wispr.app_name("com.apple.Terminal") == "Terminal"
+    assert wispr.app_name(None) is None
+    assert wispr.app_name("com.example.NoSuchApp") == "NoSuchApp"
+
+
+def test_import_wispr_history_from_the_command_line(database: Path, tmp_path, monkeypatch) -> None:
+    from talkies import cli
+    from talkies.store import TranscriptStore
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    assert cli.main(["import-wispr", "--database", str(database), "--history"]) == 0
+    assert len(TranscriptStore().imported_ids("wispr")) == 5
+    assert str(TranscriptStore().database).startswith(str(tmp_path))

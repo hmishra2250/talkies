@@ -305,3 +305,26 @@ def test_empty_dictations_are_hidden_from_history_and_insights(tmp_path) -> None
     )
     assert [row["id"] for row in store.search()] == [retry, kept]
     assert store.insights()["dictations"] == 1
+
+
+def test_insights_count_day_streaks(tmp_path) -> None:
+    from datetime import datetime, timedelta
+
+    from talkies.store import TranscriptStore
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    now = datetime(2026, 3, 20, 18, 0).astimezone()
+    # A 4-day run long ago, then yesterday and the two days before (nothing yet today).
+    for back in (30, 29, 28, 27, 3, 2, 1):
+        store.save(
+            mode="dictation",
+            text="a few words",
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            created_at=now - timedelta(days=back),
+        )
+    streak = store.insights(days=7, now=now)["streak"]
+    assert streak == {"current": 3, "longest": 4, "active_days": 7}
+    later = store.insights(days=7, now=now + timedelta(days=2))["streak"]
+    assert later["current"] == 0  # a whole day missed

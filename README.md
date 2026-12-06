@@ -206,6 +206,22 @@ On a 10-core Apple Silicon Mac with Parakeet, 30 minutes of speech took 32 s and
 in a 3-minute test every cue fell inside the sentence it belongs to, starting within 0.2 s of it.
 It runs in its own process, so dictation keeps working while a long file is transcribed.
 
+## Coming from Wispr Flow
+
+`talkies import-wispr` reads Wispr Flow's local database (read-only, without locking it; nothing
+is sent anywhere) and brings over your dictionary: words become vocabulary and replacements stay
+replacements. Add `--history` to copy your past dictations into History and Insights, so your
+words, pace, time saved, top apps and streaks carry on where they were:
+
+```bash
+talkies import-wispr --history --dry-run   # what would change
+talkies import-wispr --history
+```
+
+Each dictation keeps its time, app, length and the text Wispr delivered (your edit, if you made
+one). Audio stays in Wispr. Run it again later and only new dictations are added. 2,423
+dictations took 0.04 s.
+
 ## Cancel, undo, and corrections
 
 `talkies cancel` stops the active recording, transcribes it, marks the item as `cancelled`, and

@@ -17,7 +17,9 @@ import wave
 from collections.abc import Iterable
 from contextlib import closing
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from .config import data_dir
@@ -87,6 +89,135 @@ def connect_readonly(database: Path) -> sqlite3.Connection:
     connection = sqlite3.connect(f"file:{quote(str(path))}?immutable=1", uri=True)
     connection.execute("PRAGMA query_only = ON")
     return connection
+
+
+# Bundle identifiers Wispr records, as the app names Talkies shows (Talkies records the name).
+APP_NAMES = {
+    "com.apple.Terminal": "Terminal",
+    "com.googlecode.iterm2": "iTerm2",
+    "com.apple.Safari": "Safari",
+    "com.google.Chrome": "Google Chrome",
+    "org.chromium.Chromium": "Chromium",
+    "company.thebrowser.Browser": "Arc",
+    "org.mozilla.firefox": "Firefox",
+    "com.tinyspeck.slackmacgap": "Slack",
+    "net.whatsapp.WhatsApp": "WhatsApp",
+    "com.apple.MobileSMS": "Messages",
+    "com.apple.mail": "Mail",
+    "com.apple.Notes": "Notes",
+    "com.microsoft.VSCode": "Code",
+    "com.todesktop.230313mzl4w4u92": "Cursor",
+    "com.microsoft.Powerpoint": "Microsoft PowerPoint",
+    "com.microsoft.Word": "Microsoft Word",
+    "com.microsoft.Outlook": "Microsoft Outlook",
+    "com.microsoft.teams2": "Microsoft Teams",
+    "com.hnc.Discord": "Discord",
+    "notion.id": "Notion",
+    "com.sublimetext.4": "Sublime Text",
+    "com.openai.codex": "Codex",
+    "com.openai.chat": "ChatGPT",
+    "com.anthropic.claudefordesktop": "Claude",
+    "com.electron.wispr-flow": "Wispr Flow",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class WisprDictation:
+    wispr_id: str
+    created_at: datetime
+    text: str
+    raw_text: str | None
+    app_name: str | None
+    duration_seconds: float | None
+
+
+def app_name(bundle_id: str | None) -> str | None:
+    """The name an app goes by, from its bundle identifier."""
+
+    if not bundle_id:
+        return None
+    if bundle_id in APP_NAMES:
+        return APP_NAMES[bundle_id]
+    try:  # the installed app's own name, on macOS
+        from AppKit import NSWorkspace
+
+        url = NSWorkspace.sharedWorkspace().URLForApplicationWithBundleIdentifier_(bundle_id)
+        if url is not None:
+            return Path(str(url.path())).stem
+    except Exception:
+        pass
+    return bundle_id.rsplit(".", 1)[-1]
+
+
+def read_history(database: Path) -> list[WisprDictation]:
+    """Wispr Flow's finished dictations, oldest first. Dismissed, failed, unfinished and empty
+    ones are left out; the text is what Wispr delivered (the user's edit if there is one)."""
+
+    with closing(connect_readonly(database)) as connection:
+        rows = connection.execute(
+            """SELECT transcriptEntityId, timestamp, editedText, formattedText, asrText, app,
+                      duration
+               FROM History
+               WHERE status IN ('formatted', 'raw_transcript') AND COALESCE(isArchived, 0) = 0
+               ORDER BY timestamp"""
+        ).fetchall()
+    out: list[WisprDictation] = []
+    for wispr_id, stamp, edited, formatted, asr, bundle, duration in rows:
+        text = next(
+            (value.strip() for value in (edited, formatted, asr) if value and value.strip()), ""
+        )
+        if not text or not wispr_id or not stamp:
+            continue
+        try:
+            created = datetime.fromisoformat(str(stamp).replace(" +00:00", "+00:00"))
+        except ValueError:
+            continue
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=UTC)
+        out.append(
+            WisprDictation(
+                str(wispr_id),
+                created.astimezone(),
+                text,
+                asr.strip() if asr and asr.strip() else None,
+                app_name(bundle),
+                float(duration) if duration else None,
+            )
+        )
+    return out
+
+
+def import_history(store: Any, database: Path, *, dry_run: bool = False) -> tuple[int, int]:
+    """Copy Wispr Flow's dictations into Talkies' history: (imported, already there).
+
+    Each keeps its time, app, length, raw and final text, marked ``source: wispr``; run again,
+    it adds only what is new. Audio stays in Wispr. Nothing is sent anywhere.
+    """
+
+    dictations = read_history(database)
+    known = store.imported_ids("wispr")
+    new = [item for item in dictations if item.wispr_id not in known]
+    if not dry_run and new:
+        store.save_many(
+            [
+                {
+                    "mode": "dictation",
+                    "text": item.text,
+                    "status": "pasted",
+                    "raw_text": item.raw_text,
+                    "duration_seconds": item.duration_seconds,
+                    "app_name": item.app_name,
+                    "created_at": item.created_at,
+                    "metadata": {
+                        "source": "wispr",
+                        "source_id": item.wispr_id,
+                        "model": "Wispr Flow",
+                    },
+                }
+                for item in new
+            ]
+        )
+    return len(new), len(dictations) - len(new)
 
 
 def iter_clips(

@@ -553,6 +553,7 @@ function insightsPage() {
       ${kpi(fmtMin(data.saved_minutes), "Time saved")}
       ${kpi(data.wpm ? `${data.wpm} wpm` : "–", "Average pace")}
       ${kpi(fmt(data.dictations), plural(data.dictations, "Dictation"))}
+      ${streakKpi(data.streak)}
       ${kpi(lastFix === null ? "–" : `${fmtPct(lastFix)}`, "Dictations you fixed", fixes.length > 1 ? `was ${fmtPct(fixes[0])}` : "")}
     </div>
     <div class="panel"><h2>Words per day <span class="cap">Last 30 days</span></h2>
@@ -686,7 +687,8 @@ function detailCard(item) {
       ${player(item)}
       <div class="acts">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe Again"}</button>` : ""}${statusButton(item)}</div></div>`;
   }
-  const diff = item.raw_text ? wordDiff(item.raw_text, item.text) : null;
+  // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
+  const diff = item.raw_text && !item.metadata?.source ? wordDiff(item.raw_text, item.text) : null;
   const body = diff && diff.pairs.length ? diff.html : esc(item.text);
   let note = "";
   if (diff && diff.pairs.length) {
@@ -1689,6 +1691,12 @@ async function loadPeaks(item) {
 }
 
 /* ---------- building blocks ---------- */
+
+function streakKpi(streak) {
+  if (!streak) return "";
+  const best = streak.longest > streak.current ? `best ${streak.longest}` : streak.current > 1 ? "your best" : "";
+  return kpi(`${streak.current} ${plural(streak.current, "day")}`, "Day streak", best);
+}
 
 function kpi(value, label, extra = "") {
   return `<div class="kpi"><b>${esc(value)}</b>${esc(label)}${extra ? ` <em>${esc(extra)}</em>` : ""}</div>`;

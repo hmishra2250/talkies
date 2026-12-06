@@ -7,6 +7,7 @@ import sqlite3
 import wave
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from .config import data_dir, state_dir
 
@@ -150,6 +151,46 @@ class TranscriptStore:
                 "SELECT * FROM transcripts WHERE id = ?", (transcript_id,)
             ).fetchone()
         return dict(row) if row else None
+
+    def save_many(self, items: list[dict[str, Any]]) -> int:
+        """Insert many finished transcripts in one transaction (an import)."""
+
+        with self._connect() as connection:
+            connection.executemany(
+                """INSERT INTO transcripts
+                   (created_at, mode, text, audio_path, note_path, metadata_json,
+                    status, raw_text, duration_seconds, app_name)
+                   VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        item["created_at"].isoformat(timespec="seconds"),
+                        item["mode"],
+                        item["text"],
+                        json.dumps(item.get("metadata") or {}, sort_keys=True),
+                        item.get("status", "saved"),
+                        item.get("raw_text"),
+                        item.get("duration_seconds"),
+                        item.get("app_name"),
+                    )
+                    for item in items
+                ],
+            )
+        return len(items)
+
+    def imported_ids(self, source: str) -> set[str]:
+        """The ids, in their own app, of transcripts imported from ``source``."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE metadata_json LIKE ?",
+                (f'%"source": "{source}"%',),
+            ).fetchall()
+        ids = set()
+        for (raw,) in rows:
+            metadata = json.loads(raw or "{}")
+            if metadata.get("source") == source and metadata.get("source_id"):
+                ids.add(str(metadata["source_id"]))
+        return ids
 
     def update_text(self, transcript_id: int, text: str) -> dict[str, object] | None:
         with self._connect() as connection:
@@ -375,6 +416,7 @@ class TranscriptStore:
             hours[entry["stamp"].weekday()][entry["stamp"].hour // 2] += entry["words"]
         top_apps = sorted(apps.items(), key=lambda item: (-item[1], item[0]))[:INSIGHT_APPS]
         previous_wpm = _pace([entry for entry in previous if entry["mode"] == "dictation"])
+        streak = _streaks({entry["day"] for entry in entries}, today.date())
         return {
             "days": days,
             "since": start.isoformat(),
@@ -392,6 +434,7 @@ class TranscriptStore:
             "weekly": weekly,
             "apps": [{"name": name, "words": total} for name, total in top_apps if total],
             "hours": hours,
+            "streak": streak,
         }
 
     def term_counts(self, terms: list[str]) -> dict[str, int]:
@@ -444,6 +487,27 @@ class TranscriptStore:
             for audio_path, text in rows
             if Path(audio_path).is_file() and text.strip()
         ]
+
+
+def _streaks(active: set[Any], today: Any) -> dict[str, int]:
+    """Days in a row with something dictated: the current run and the longest.
+
+    The current run counts back from today, or from yesterday when nothing is dictated yet
+    today (the streak is still alive until the day ends).
+    """
+
+    current = 0
+    day = today if today in active else today - timedelta(days=1)
+    while day in active:
+        current += 1
+        day -= timedelta(days=1)
+    longest = run = 0
+    previous = None
+    for day in sorted(active):
+        run = run + 1 if previous is not None and day - previous == timedelta(days=1) else 1
+        longest = max(longest, run)
+        previous = day
+    return {"current": current, "longest": longest, "active_days": len(active)}
 
 
 def _recording_identity(path: Path) -> tuple[datetime, str]:
