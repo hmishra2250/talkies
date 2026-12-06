@@ -1,0 +1,452 @@
+"""The GNOME Talkies window (gnome_window.py), without GTK: its addresses, command line, the
+page bridge, its look, and how the package launches it. Runs on any host; gi is never needed."""
+
+import ast
+import subprocess
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from talkies import cli, dashboard, gnome_window
+from talkies.gnome_window import Bridge, Status
+
+URL = "http://127.0.0.1:8765/"
+REAL_WANTED = gnome_window.wanted  # conftest replaces it for every test
+
+
+@pytest.fixture(autouse=True)
+def fresh_probe_cache(monkeypatch):
+    monkeypatch.setattr(gnome_window, "_checked", {})
+
+
+# -- addresses
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (URL, URL),
+        ("http://localhost:9000", "http://localhost:9000/"),
+        ("http://127.0.0.1:8765/?shell=native#history", URL),
+        ("http://127.0.0.1/", None),  # no port
+        ("https://127.0.0.1:8765/", None),
+        ("http://example.com:8765/", None),
+        ("http://user:pw@127.0.0.1:8765/", None),
+        ("http://127.0.0.1:notaport/", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_local_dashboard_only_accepts_this_computer(url, expected) -> None:
+    assert gnome_window.local_dashboard(url) == expected
+
+
+def test_page_url_asks_for_the_gnome_skin_without_the_page_sidebar() -> None:
+    assert gnome_window.page_url(URL, "history") == (
+        "http://127.0.0.1:8765/?shell=native&skin=gnome#history"
+    )
+
+
+def test_same_origin_and_links_out() -> None:
+    assert gnome_window.same_origin("http://127.0.0.1:8765/api/x", URL)
+    assert not gnome_window.same_origin("http://127.0.0.1:8766/", URL)
+    assert not gnome_window.same_origin("https://example.org/", URL)
+    assert gnome_window.opens_outside("https://example.org/")
+    assert gnome_window.opens_outside("mailto:a@example.org")
+    assert not gnome_window.opens_outside("javascript:alert(1)")
+    assert not gnome_window.opens_outside("file:///etc/passwd")
+
+
+# -- command line
+
+
+def test_parse_args_reads_flags_and_both_forms() -> None:
+    options = gnome_window.parse_args(
+        ["--base", URL, "--page=insights", "--color-scheme", "dark", "--unknown"]
+    )
+    assert (options.base, options.page, options.color_scheme) == (URL, "insights", "dark")
+    assert not options.check
+
+
+def test_parse_args_takes_a_dashboard_address_with_its_page() -> None:
+    by_query = gnome_window.parse_args(["http://127.0.0.1:8765/?page=meetings"])
+    assert (by_query.base, by_query.page) == (URL, "meetings")
+    by_fragment = gnome_window.parse_args(["http://127.0.0.1:8765/#notes"])
+    assert (by_fragment.base, by_fragment.page) == (URL, "notes")
+
+
+def test_parse_args_never_exits_on_bad_input() -> None:
+    assert gnome_window.parse_args(["--page"]).page is None
+    assert gnome_window.parse_args(["--color-scheme", "purple"]).color_scheme is None
+    assert gnome_window.parse_args(["--check"]).check
+
+
+def test_command_runs_this_file_isolated() -> None:
+    args = gnome_window.command("/usr/bin/python3", URL, "history")
+    assert args[:2] == ["/usr/bin/python3", "-I"]
+    assert Path(args[2]).name == "gnome_window.py" and Path(args[2]).is_file()
+    assert args[3:] == ["--base", URL, "--page", "history"]
+    assert gnome_window.command("/usr/bin/python3", URL)[3:] == ["--base", URL]
+
+
+def test_the_module_imports_only_the_standard_library_and_gi() -> None:
+    tree = ast.parse(Path(gnome_window.__file__).read_text())
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, "no package-relative imports: the system Python runs it"
+            names.add(node.module.split(".")[0])
+    outside = {n for n in names if n not in sys.stdlib_module_names} - {"gi"}
+    assert not outside
+
+
+def test_the_script_runs_alone_and_says_when_it_cannot_show_the_window() -> None:
+    """Under -I, the way the package runs it; this test's Python has no gi (or no display)."""
+
+    done = subprocess.run(
+        [sys.executable, "-I", gnome_window.__file__, "--check"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert done.returncode == 1, done.stderr
+    assert "Traceback" not in done.stderr
+
+
+# -- launching
+
+
+@pytest.mark.parametrize(
+    ("platform", "env", "expected"),
+    [
+        ("linux", {"DISPLAY": ":0"}, True),
+        ("linux", {"WAYLAND_DISPLAY": "wayland-0"}, True),
+        ("linux", {}, False),
+        ("linux", {"DISPLAY": ":0", "TALKIES_WEB_WINDOW": "1"}, False),
+        ("darwin", {"DISPLAY": ":0"}, False),
+    ],
+)
+def test_wanted_on_a_linux_desktop_only(monkeypatch, platform, env, expected) -> None:
+    monkeypatch.setattr(gnome_window.sys, "platform", platform)
+    assert REAL_WANTED(env) is expected
+
+
+def test_find_python_prefers_the_override_then_the_system_python(monkeypatch, tmp_path) -> None:
+    override = tmp_path / "python3"
+    override.write_text("")
+    probed: list[str] = []
+
+    def run(args, **_):
+        probed.append(args[0])
+        return SimpleNamespace(returncode=0 if args[0] == gnome_window.SYSTEM_PYTHON else 1)
+
+    monkeypatch.setattr(gnome_window, "_run", run)
+    monkeypatch.setattr(gnome_window.os.path, "exists", lambda path: True)
+    monkeypatch.setattr(gnome_window.shutil, "which", lambda name: None)
+    env = {"TALKIES_GNOME_PYTHON": str(override)}
+    assert gnome_window.find_python(env) == gnome_window.SYSTEM_PYTHON
+    assert probed == [str(override), gnome_window.SYSTEM_PYTHON]
+    assert gnome_window.find_python(env) == gnome_window.SYSTEM_PYTHON
+    assert len(probed) == 2  # probed once per Python
+
+
+def test_find_python_none_when_no_python_has_gi(monkeypatch) -> None:
+    monkeypatch.setattr(gnome_window, "_run", lambda args, **_: SimpleNamespace(returncode=1))
+    assert gnome_window.find_python({}) is None
+
+
+def test_show_launches_the_window_with_the_page(monkeypatch) -> None:
+    spawned: list[tuple[list[str], object]] = []
+    monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
+    monkeypatch.setattr(gnome_window, "sandbox_allowed", lambda run=None: True)
+    monkeypatch.setattr(gnome_window, "find_python", lambda env=None: "/usr/bin/python3")
+    monkeypatch.setattr(
+        gnome_window, "_spawn", lambda args, log: spawned.append((args, log)) or True
+    )
+
+    assert gnome_window.show(URL, "history", log=Path("/tmp/w.log"))
+    assert spawned == [
+        (gnome_window.command("/usr/bin/python3", URL, "history"), Path("/tmp/w.log"))
+    ]
+    assert gnome_window.show(URL, "nonsense")
+    assert spawned[-1][0] == gnome_window.command("/usr/bin/python3", URL)
+
+
+def test_show_refuses_other_hosts_and_missing_gi(monkeypatch) -> None:
+    monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
+    monkeypatch.setattr(gnome_window, "_spawn", lambda *a: pytest.fail("must not launch"))
+    monkeypatch.setattr(gnome_window, "find_python", lambda env=None: "/usr/bin/python3")
+    assert not gnome_window.show("http://example.com:8765/")
+    monkeypatch.setattr(gnome_window, "find_python", lambda env=None: None)
+    assert not gnome_window.show(URL)
+
+
+def test_show_is_off_where_not_wanted(monkeypatch) -> None:
+    monkeypatch.setattr(gnome_window, "find_python", lambda env=None: pytest.fail("no probe"))
+    assert not gnome_window.show(URL)
+
+
+def test_sandbox_probe(monkeypatch) -> None:
+    monkeypatch.setattr(gnome_window.shutil, "which", lambda name: "/usr/bin/bwrap")
+    assert gnome_window.sandbox_works(lambda args, **_: SimpleNamespace(returncode=0))
+    assert not gnome_window.sandbox_works(lambda args, **_: SimpleNamespace(returncode=1))
+    monkeypatch.setattr(gnome_window.shutil, "which", lambda name: None)
+    assert gnome_window.sandbox_works(lambda args, **_: pytest.fail("no bwrap to run"))
+
+
+def test_register_fonts_adds_each_bundled_face_for_this_process(monkeypatch, tmp_path) -> None:
+    for name in ("A.ttf", "B.ttf", "notes.txt"):
+        (tmp_path / name).write_text("")
+    added: list[bytes] = []
+
+    class AddFile:  # a ctypes function: typed, then called with (config, path)
+        argtypes = restype = None
+
+        def __call__(self, config, path):
+            added.append(path)
+            return 1
+
+    monkeypatch.setattr(
+        gnome_window.ctypes, "CDLL", lambda name: SimpleNamespace(FcConfigAppFontAddFile=AddFile())
+    )
+    registered = gnome_window.register_fonts(tmp_path)
+    assert [Path(p).name for p in registered] == ["A.ttf", "B.ttf"]
+    assert [Path(p.decode()).name for p in added] == ["A.ttf", "B.ttf"]
+
+
+def test_bundled_fonts_are_where_the_window_looks() -> None:
+    names = {path.name for path in gnome_window.FONTS_DIR.glob("*.ttf")}
+    assert "AtkinsonHyperlegibleNext.ttf" in names
+    icon = gnome_window.ICONS_DIR / "hicolor/scalable/actions/talkies-insights-symbolic.svg"
+    assert icon.is_file()
+
+
+# -- the bridge
+
+
+def make_bridge() -> tuple[Bridge, list[str], list[str]]:
+    loads: list[str] = []
+    scripts: list[str] = []
+    return Bridge(load_url=loads.append, run=scripts.append), loads, scripts
+
+
+def test_first_open_loads_the_page_asked_for() -> None:
+    bridge, loads, scripts = make_bridge()
+    bridge.open(None, "history")
+    assert loads == ["http://127.0.0.1:8765/?shell=native&skin=gnome#history"]
+    assert scripts == []
+
+
+def test_bringing_it_forward_on_the_same_page_does_not_route() -> None:
+    bridge, loads, scripts = make_bridge()
+    bridge.open(URL, "history")
+    bridge.receive({"page": "history"})
+    bridge.open(URL, "history")
+    bridge.open(None, None)
+    assert len(loads) == 1 and scripts == []
+
+
+def test_another_page_is_routed_in_the_page() -> None:
+    bridge, loads, scripts = make_bridge()
+    bridge.open(URL, None)
+    bridge.receive({"page": "home"})
+    bridge.open(URL, "meetings")
+    assert len(loads) == 1
+    assert scripts == ["typeof go === 'function' && go(\"meetings\")"]
+    assert bridge.page == "meetings"
+
+
+def test_a_page_asked_for_while_loading_is_visited_once_ready() -> None:
+    bridge, _loads, scripts = make_bridge()
+    bridge.open(URL, None)
+    bridge.go("dictionary")
+    assert scripts == []
+    bridge.receive({"page": "home"})
+    assert scripts == ["typeof go === 'function' && go(\"dictionary\")"]
+    bridge.receive({"page": "dictionary"})
+    assert bridge.pending is None and bridge.page == "dictionary"
+
+
+def test_a_new_dashboard_address_reloads_and_others_are_ignored() -> None:
+    bridge, loads, _ = make_bridge()
+    bridge.open(URL, None)
+    bridge.receive({"page": "home"})
+    bridge.open("http://127.0.0.1:9000/", "notes")
+    assert loads[-1] == "http://127.0.0.1:9000/?shell=native&skin=gnome#notes"
+    bridge.open("http://example.com:9000/", None)
+    assert len(loads) == 2 and bridge.base == "http://127.0.0.1:9000/"
+
+
+def test_receive_takes_counts_status_and_the_optional_fields() -> None:
+    bridge, _, _ = make_bridge()
+    changes: list[bool] = []
+    bridge.changed = lambda: changes.append(True)
+    bridge.receive(
+        {
+            "page": "history",
+            "counts": {"history": "1,899", "dictionary": 18},
+            "status": {"state": "recording", "title": "Listening", "detail": "Let go to paste"},
+            "title": "Slack",
+            "subtitle": "Today at 21:12",
+            "back": True,
+            "gradient": "subtle",
+            "toast": {"text": "Copied"},
+        }
+    )
+    assert bridge.page == "history" and bridge.ready and changes
+    assert bridge.counts == {"history": "1,899", "dictionary": "18"}
+    assert bridge.status == Status("recording", "Listening", "Let go to paste")
+    assert bridge.heading() == ("Slack", "Today at 21:12") and bridge.back
+    assert bridge.gradient == "subtle" and bridge.toasts == ["Copied"]
+    bridge.receive({"page": "nowhere", "gradient": "neon"})
+    assert bridge.page == "history" and bridge.gradient == "subtle"
+    assert bridge.heading() == ("History", "") and not bridge.back
+
+
+def test_receive_ignores_what_is_not_a_message() -> None:
+    bridge, _, _ = make_bridge()
+    bridge.receive("hello")
+    bridge.receive(None)
+    assert not bridge.ready
+
+
+def test_going_to_a_section_drops_the_sub_page_heading() -> None:
+    bridge, _, _ = make_bridge()
+    bridge.receive({"page": "history", "title": "Slack", "back": True})
+    bridge.go("insights")
+    assert bridge.heading() == ("Insights", "") and not bridge.back
+
+
+def test_failure_says_talkies_is_not_responding() -> None:
+    bridge, _, _ = make_bridge()
+    bridge.receive({"page": "home"})
+    bridge.failed()
+    assert bridge.status.state == "offline" and bridge.status.title == "Not running"
+    assert not bridge.ready
+
+
+def test_heading_dates_home_and_names_preferences() -> None:
+    bridge, _, _ = make_bridge()
+    sunday = time.strptime("2026-12-06", "%Y-%m-%d")
+    assert bridge.heading(sunday) == ("Home", "Sunday 6 December")
+    bridge.page = "settings"
+    assert bridge.heading() == ("Preferences", "")
+
+
+# -- look
+
+
+def test_field_css_follows_the_spec_gradient_and_its_settings() -> None:
+    rich = gnome_window.field_css(False)
+    assert "radial-gradient(ellipse 60% 70% at 0% 0%, #BFE5E4 0%" in rich
+    assert "linear-gradient(180deg, #E6F0EE 0%, #F0EEE9 38%, #F1ECE6 100%)" in rich
+    subtle = gnome_window.field_css(False, "subtle")
+    assert "#BFE5E4" not in subtle and "radial-gradient" in subtle
+    assert gnome_window.field_css(True, "off") == (
+        "background-color: #141D1F; background-image: none;"
+    )
+    grained = gnome_window.field_css(True, "rich", "data:image/png;base64,AAAA")
+    assert grained.count("url(") == 1 and "background-blend-mode: overlay, normal" in grained
+
+
+def test_tone_halves_saturation_and_keeps_grey() -> None:
+    assert gnome_window._tone("#808080", 0.5) == "#808080"
+    assert gnome_window._tone("#FF0000", 0.5) == "#BF4040"
+
+
+def test_grain_is_a_png_of_the_asked_size() -> None:
+    png = gnome_window.grain_png(size=8)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert int.from_bytes(png[16:20], "big") == 8 == int.from_bytes(png[20:24], "big")
+    assert gnome_window.grain_url().startswith("data:image/png;base64,")
+
+
+def test_window_css_sets_the_type_and_the_sidebar_wash() -> None:
+    light = gnome_window.window_css(False)
+    dark = gnome_window.window_css(True)
+    assert 'font-family: "Atkinson Hyperlegible Next"' in light
+    assert "rgba(255,255,255,0.5)" in light and "rgba(255,255,255,0.04)" in dark
+    assert "@define-color accent_bg_color #85CED1;" in dark
+
+
+def test_sections_match_the_page_keys() -> None:
+    assert gnome_window.SECTION_KEYS == (
+        "home",
+        "history",
+        "insights",
+        "dictionary",
+        "notes",
+        "meetings",
+        "shortcuts",
+        "settings",
+    )
+
+
+# -- the package opens it
+
+
+def test_open_dashboard_on_linux_tries_the_talkies_window_first(monkeypatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(
+        gnome_window, "show", lambda url, page=None, log=None: shown.append(url) or True
+    )
+    monkeypatch.setattr(cli, "_default_browser", lambda: pytest.fail("no browser needed"))
+    assert cli.open_dashboard(URL)
+    assert shown == [URL]
+
+
+def test_open_dashboard_falls_back_to_the_browser(monkeypatch) -> None:
+    launched: list[list[str]] = []
+    monkeypatch.setattr(gnome_window, "show", lambda url, page=None, log=None: False)
+    monkeypatch.setattr(cli, "_default_browser", lambda: "chromium_chromium.desktop")
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(cli, "_launch", lambda command: launched.append(command) or True)
+    assert cli.open_dashboard(URL)
+    assert launched == [["/usr/bin/chromium", f"--app={URL}"]]
+
+
+def test_dashboard_command_on_linux_opens_the_window(monkeypatch, capsys) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(cli, "send_request", lambda *a, **k: {"ok": True, "dashboard_url": URL})
+    monkeypatch.setattr(
+        gnome_window, "show", lambda url, page=None, log=None: shown.append(url) or True
+    )
+    assert cli.main(["dashboard"]) == 0
+    assert shown == [URL]
+    assert URL in capsys.readouterr().out
+
+
+def test_start_dashboard_with_open_browser_uses_the_window(monkeypatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(
+        gnome_window, "show", lambda url, page=None, log=None: shown.append(url) or True
+    )
+    monkeypatch.setattr(dashboard.webbrowser, "open", lambda url: pytest.fail("no browser"))
+    handle = dashboard.start_dashboard(object(), port=0, background=False, open_browser=True)
+    try:
+        assert shown == [handle.url]
+    finally:
+        handle.server.server_close()
+
+
+def test_without_a_sandbox_the_window_is_opt_in(monkeypatch) -> None:
+    monkeypatch.delenv(gnome_window.UNSANDBOXED_ENV, raising=False)
+    monkeypatch.setattr(gnome_window.shutil, "which", lambda name: "/usr/bin/bwrap")
+    blocked = lambda args, **_: SimpleNamespace(returncode=1)  # noqa: E731
+    assert not gnome_window.sandbox_allowed(blocked)
+    monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
+    monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: False)
+    monkeypatch.setattr(gnome_window, "_spawn", lambda args, log: pytest.fail("no window"))
+    assert not gnome_window.show(URL)  # the caller opens the browser instead
+    monkeypatch.setattr(gnome_window, "register_fonts", lambda: None)
+    assert gnome_window.main([]) == 3
+    assert "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" not in gnome_window.os.environ
+    monkeypatch.setenv(gnome_window.UNSANDBOXED_ENV, "1")
+    assert gnome_window.sandbox_allowed(blocked)

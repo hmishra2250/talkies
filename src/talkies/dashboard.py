@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+from . import gnome_window
+
 WEB_ROOT = resources.files("talkies") / "web"
 
 
@@ -119,7 +121,10 @@ def start_dashboard(
         )
         thread.start()
     if open_browser:
-        webbrowser.open(f"http://{server.server_address[0]}:{server.server_address[1]}/")
+        url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
+        # On Linux the Talkies window when it can be shown (gnome_window.py), else a browser.
+        if not gnome_window.show(url):
+            webbrowser.open(url)
     return DashboardHandle(server=server, thread=thread)
 
 

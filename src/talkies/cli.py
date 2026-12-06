@@ -13,7 +13,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, gnome_window
 from .companion import ASSISTANTS, PRESETS
 from .config import ensure_user_dirs, load_config, runtime_dir
 from .daemon import Daemon, socket_path
@@ -117,15 +117,27 @@ def _default_browser() -> str:
     return result.stdout.strip().lower()
 
 
-def open_dashboard(url: str) -> bool:
-    """Open the dashboard on Linux as a window of its own, else in the default browser.
+def _window_log() -> Path | None:
+    try:
+        ensure_user_dirs()
+        return runtime_dir() / "window.log"
+    except OSError:
+        return None
 
-    With a Chromium-based default browser it opens as an app window, which is always raised:
-    a new tab may land in a browser window hidden behind others.
+
+def open_dashboard(url: str) -> bool:
+    """Open the dashboard on Linux in the Talkies window, else in a window of its own, else in
+    the default browser.
+
+    The Talkies window (gnome_window.py, GTK 4 and libadwaita) needs the system Python's gi.
+    Without it, a Chromium-based default browser opens the dashboard as an app window, which
+    is always raised: a new tab may land in a browser window hidden behind others.
     """
 
     if IS_MACOS:
         return webbrowser.open(url)
+    if gnome_window.show(url, log=_window_log()):
+        return True
     default = _default_browser()
     if any(name in default for name in ("chrom", "brave", "edge")):
         for name in CHROMIUM_BROWSERS:

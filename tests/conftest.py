@@ -1,6 +1,6 @@
 import pytest
 
-from talkies import audio, cli, daemon, injector, install, media
+from talkies import audio, cli, daemon, gnome_window, injector, install, media
 
 
 @pytest.fixture(autouse=True)
@@ -13,6 +13,13 @@ def linux_platform(request, monkeypatch):
         return
     for module in (audio, cli, daemon, injector, install, media):
         monkeypatch.setattr(module, "IS_MACOS", False)
+
+
+@pytest.fixture(autouse=True)
+def no_real_window(monkeypatch):
+    """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
+
+    monkeypatch.setattr(gnome_window, "wanted", lambda env=None: False)
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,1014 @@
+"""The Talkies window on GNOME: GTK 4 and libadwaita around the shared web pages.
+
+The GNOME twin of the macOS window (native/window.swift), in Adwaita's structure: an
+AdwApplicationWindow holding an AdwNavigationSplitView, whose sidebar is a native list of the
+sections with their counts and Talkies' status, and whose content is a header bar over a WebKit
+view of the local dashboard (``?shell=native&skin=gnome``). The page keeps all the logic: it
+posts ``{page, counts, status}`` to ``window.webkit.messageHandlers.talkies`` and this window
+drives it with ``go(page)``. Narrow, the split view collapses to one page at a time.
+
+Talkies' own environment has no PyGObject, so this file runs under the system Python
+(python3-gi with Gtk 4, Adw 1 and WebKit 6.0): it imports only the standard library and gi,
+never the rest of the package. ``show()`` is the launcher the package calls; it also runs under
+Talkies' Python and needs no gi. One window per user: a second launch hands its arguments to
+the window already open (GApplication's single instance) and exits.
+
+    python3 -I gnome_window.py [--base URL] [--page KEY] [--color-scheme light|dark] [URL]
+    python3 -I gnome_window.py --check    # exit 0 when this Python can show the window
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+if __name__ == "__main__":
+    # Run as a script, Python puts this folder first on sys.path, and it holds Talkies' own
+    # platform.py, audio.py and others: never let them shadow the standard library.
+    _here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != _here]
+
+import base64
+import colorsys
+import contextlib
+import ctypes
+import ctypes.util
+import json
+import random
+import shutil
+import signal
+import struct
+import subprocess
+import time
+import zlib
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+
+APP_ID = "dev.talkies.Window"
+DEFAULT_BASE = "http://127.0.0.1:8765/"
+FONT_FAMILY = "Atkinson Hyperlegible Next"
+FONTS_DIR = Path(__file__).resolve().parent / "web" / "fonts"
+# A hicolor tree for the one icon Adwaita lacks, so GTK recolours it as a symbolic icon.
+ICONS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
+SYSTEM_PYTHON = "/usr/bin/python3"
+
+# (page key, sidebar label, Adwaita symbolic icon). Insights has no Adwaita icon, so the
+# window carries its own (ICONS_DIR), drawn on the same 16 px grid.
+SECTIONS: tuple[tuple[str, str, str], ...] = (
+    ("home", "Home", "user-home-symbolic"),
+    ("history", "History", "document-open-recent-symbolic"),
+    ("insights", "Insights", "talkies-insights-symbolic"),
+    ("dictionary", "Dictionary", "accessories-dictionary-symbolic"),
+    ("notes", "Voice notes", "x-office-document-symbolic"),
+    ("meetings", "Meetings", "system-users-symbolic"),
+    ("shortcuts", "Shortcuts", "input-keyboard-symbolic"),
+)
+SETTINGS = ("settings", "Preferences", "preferences-system-symbolic")
+ALL_SECTIONS = (*SECTIONS, SETTINGS)
+SECTION_KEYS = tuple(key for key, _, _ in ALL_SECTIONS)
+
+# Below this width the split view shows one page at a time, the sidebar behind a button.
+COLLAPSE_BELOW = "max-width: 640sp"
+
+
+# ---------------------------------------------------------------------------------------------
+# Addresses
+
+
+def local_dashboard(url: str | None) -> str | None:
+    """``url`` if it is Talkies' own dashboard on this computer, else None.
+
+    The window shows nothing else: an address naming any other host must not load a page
+    under Talkies' sidebar.
+    """
+
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    if parts.scheme != "http" or parts.hostname not in {"127.0.0.1", "localhost"}:
+        return None
+    if port is None or parts.username is not None or parts.password is not None:
+        return None
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+
+
+def page_url(base: str, page: str) -> str:
+    """The address the window loads: the page without its own sidebar, in the GNOME skin."""
+
+    parts = urlsplit(base)
+    query = urlencode({"shell": "native", "skin": "gnome"})
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, page))
+
+
+def same_origin(url: str, base: str) -> bool:
+    try:
+        a, b = urlsplit(url), urlsplit(base)
+        return (a.scheme, a.hostname, a.port) == (b.scheme, b.hostname, b.port)
+    except ValueError:
+        return False
+
+
+def opens_outside(url: str) -> bool:
+    """Whether a link the page can't show may go to the default browser or app."""
+
+    scheme = urlsplit(url).scheme.lower()
+    return bool(scheme) and scheme not in {"file", "javascript", "data", "blob", "about"}
+
+
+def section(key: str | None) -> str | None:
+    return key if key in SECTION_KEYS else None
+
+
+def title_of(key: str) -> str:
+    return next((title for k, title, _ in ALL_SECTIONS if k == key), "Talkies")
+
+
+# ---------------------------------------------------------------------------------------------
+# Command line
+
+
+@dataclass
+class Options:
+    base: str | None = None
+    page: str | None = None
+    color_scheme: str | None = None
+    check: bool = False
+
+
+def parse_args(argv: Sequence[str]) -> Options:
+    """Read the window's arguments. Never exits: a second launch's arguments are read inside
+    the window already open, which must not quit over a typo."""
+
+    options = Options()
+    args = list(argv)
+    while args:
+        arg = args.pop(0)
+        name, has_value, value = arg.partition("=")
+        if name in {"--base", "--page", "--color-scheme"}:
+            if not has_value:
+                if not args:
+                    break
+                value = args.pop(0)
+            if name == "--base":
+                options.base = value
+            elif name == "--page":
+                options.page = value
+            else:
+                options.color_scheme = value if value in {"light", "dark"} else None
+        elif arg == "--check":
+            options.check = True
+        elif not arg.startswith("-"):
+            # A dashboard address, with the page as ?page= or as its fragment.
+            parts = urlsplit(arg)
+            options.base = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+            wanted = parse_qs(parts.query).get("page", [parts.fragment])[0]
+            options.page = wanted or options.page
+    return options
+
+
+def command(python: str, base: str, page: str | None = None) -> list[str]:
+    """How the package starts (or, when it is open, routes) the window."""
+
+    args = [python, "-I", str(Path(__file__).resolve()), "--base", base]
+    return args + ["--page", page] if page else args
+
+
+def wanted(env: dict[str, str] | None = None) -> bool:
+    """Whether to try this window: Linux with a desktop, unless TALKIES_WEB_WINDOW=1 asks
+    for the browser."""
+
+    env = os.environ if env is None else env
+    if not sys.platform.startswith("linux") or env.get("TALKIES_WEB_WINDOW") == "1":
+        return False
+    return bool(env.get("WAYLAND_DISPLAY") or env.get("DISPLAY"))
+
+
+def _run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
+    return subprocess.run(args, **kwargs)
+
+
+def _spawn(args: list[str], log: Path | None) -> bool:
+    try:
+        with contextlib.ExitStack() as stack:
+            out = stack.enter_context(log.open("ab")) if log else subprocess.DEVNULL
+            subprocess.Popen(
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=out,
+                start_new_session=True,
+            )
+    except OSError:
+        return False
+    return True
+
+
+_checked: dict[str, bool] = {}
+
+
+def can_show(python: str) -> bool:
+    """Whether ``python`` has GTK 4, libadwaita and WebKit 6.0 and a display to open."""
+
+    if python not in _checked:
+        try:
+            done = _run(
+                [python, "-I", str(Path(__file__).resolve()), "--check"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            _checked[python] = done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _checked[python] = False
+    return _checked[python]
+
+
+def find_python(env: dict[str, str] | None = None) -> str | None:
+    """The first Python that can show the window: TALKIES_GNOME_PYTHON, the system Python
+    (where Debian and Fedora put python3-gi), then this one."""
+
+    env = os.environ if env is None else env
+    candidates = [env.get("TALKIES_GNOME_PYTHON"), SYSTEM_PYTHON, shutil.which("python3")]
+    candidates.append(sys.executable)
+    seen: set[str] = set()
+    for python in candidates:
+        if not python or python in seen or not os.path.exists(python):
+            continue
+        seen.add(python)
+        if can_show(python):
+            return python
+    return None
+
+
+def show(base: str, page: str | None = None, *, log: Path | None = None) -> bool:
+    """Open the window on ``page`` (or bring it forward); False when it can't be shown here,
+    and the caller opens the dashboard in a browser instead."""
+
+    base = local_dashboard(base) or ""
+    if not base or not wanted() or not sandbox_allowed():
+        return False
+    python = find_python()
+    return bool(python) and _spawn(command(python, base, section(page)), log)
+
+
+# ---------------------------------------------------------------------------------------------
+# The page bridge: what window.swift's Bridge does, without the toolkit
+
+
+@dataclass
+class Status:
+    state: str = "starting"
+    title: str = "Starting"
+    detail: str = ""
+
+
+OFFLINE = Status("offline", "Not running", "Talkies isn’t responding")
+
+
+@dataclass
+class Bridge:
+    """The window's state and its conversation with the page.
+
+    ``load(url)`` and ``run(script)`` act on the web view; ``changed()`` redraws the chrome.
+    """
+
+    load_url: Callable[[str], None]
+    run: Callable[[str], None]
+    changed: Callable[[], None] = lambda: None
+    page: str = "home"
+    counts: dict[str, str] = field(default_factory=dict)
+    status: Status = field(default_factory=Status)
+    base: str = DEFAULT_BASE
+    # What the page may add for its own sub-pages and preferences (see receive()).
+    title: str | None = None
+    subtitle: str | None = None
+    back: bool = False
+    gradient: str = "rich"
+    started: bool = False
+    ready: bool = False
+    pending: str | None = None
+    toasts: list[str] = field(default_factory=list)
+
+    def open(self, base: str | None, page: str | None) -> None:
+        wanted = section(page)
+        new_base = local_dashboard(base)
+        if new_base and (new_base != self.base or not self.started):
+            self.base = new_base
+            if wanted:
+                self.page = wanted
+            self.load()
+        elif not self.started:
+            if wanted:
+                self.page = wanted
+            self.load()
+        elif wanted and wanted != self.page:
+            # Only when another page was asked for: bringing the window forward on the page
+            # it already shows must not route again, which drops a correction being typed.
+            self.go(wanted)
+
+    def load(self) -> None:
+        self.started = True
+        self.ready = False
+        self.load_url(page_url(self.base, self.page))
+
+    def go(self, key: str) -> None:
+        if not section(key):
+            return
+        self.page = key
+        self.title = self.subtitle = None
+        self.back = False
+        self.changed()
+        if not self.ready:
+            self.pending = key  # the page is still loading: go there once it says it's ready
+            return
+        self.run(f"typeof go === 'function' && go({json.dumps(key)})")
+
+    def receive(self, body: object) -> None:
+        """A message from the page: ``{page, counts, status}``, and optionally ``title``,
+        ``subtitle`` and ``back`` (a sub-page such as a transcript's detail, with Back),
+        ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast)."""
+
+        if not isinstance(body, dict):
+            return
+        self.ready = True
+        if self.pending:
+            wanted, self.pending = self.pending, None
+            if body.get("page") != wanted:
+                self.go(wanted)
+                return
+        key = section(body.get("page"))
+        if key:
+            self.page = key
+        counts = body.get("counts")
+        if isinstance(counts, dict):
+            self.counts = {k: str(v) for k, v in counts.items() if isinstance(k, str)}
+        status = body.get("status")
+        if isinstance(status, dict):
+            self.status = Status(
+                str(status.get("state") or "ready"),
+                str(status.get("title") or ""),
+                str(status.get("detail") or ""),
+            )
+        self.title = _text(body.get("title"))
+        self.subtitle = _text(body.get("subtitle"))
+        self.back = body.get("back") is True
+        if body.get("gradient") in {"rich", "subtle", "off"}:
+            self.gradient = body["gradient"]
+        toast = body.get("toast")
+        if isinstance(toast, dict):
+            toast = toast.get("text")
+        if _text(toast):
+            self.toasts.append(str(toast))
+        self.changed()
+
+    def failed(self) -> None:
+        self.status = OFFLINE
+        self.ready = False
+        self.changed()
+
+    def heading(self, today: time.struct_time | None = None) -> tuple[str, str]:
+        """The header bar's title and subtitle: the section, and on Home the date."""
+
+        if self.title:
+            return self.title, self.subtitle or ""
+        if self.page == "home":
+            day = today or time.localtime()
+            return "Home", time.strftime(f"%A {day.tm_mday} %B", day)
+        return title_of(self.page), ""
+
+
+def _text(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
+UNSAVED_WORK = "typeof hasUnsavedWork === 'function' && hasUnsavedWork()"
+GO_BACK = "typeof goBack === 'function' && goBack()"
+
+
+# ---------------------------------------------------------------------------------------------
+# Look: the spec's GNOME window (docs/design-system/v2, "Linux")
+
+# The window field: shoreline light, harbour at night. Each layer: (shape at position, colour).
+FIELD = {
+    False: (
+        ("ellipse 60% 70% at 0% 0%", "#BFE5E4"),
+        ("ellipse 55% 40% at 70% -8%", "#DDF0EE"),
+        ("ellipse 50% 55% at 100% 100%", "#EEDCCD"),
+        ("linear", ("#E6F0EE", "#F0EEE9", "#F1ECE6")),
+    ),
+    True: (
+        ("ellipse 55% 70% at 0% 0%", "#2A6A6F"),
+        ("ellipse 50% 36% at 68% -6%", "#1E4C51"),
+        ("ellipse 48% 50% at 100% 100%", "#3E2C25"),
+        ("linear", ("#132226", "#0F1A1C", "#0F1819")),
+    ),
+}
+FLAT = {False: "#F0EEE9", True: "#141D1F"}
+
+
+def _tone(colour: str, saturation: float = 1.0, brightness: float = 1.0) -> str:
+    r, g, b = (int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5))
+    h, lightness, s = colorsys.rgb_to_hls(r, g, b)
+    r, g, b = colorsys.hls_to_rgb(h, lightness, s * saturation)
+    return "#" + "".join(f"{round(min(1, c * brightness) * 255):02X}" for c in (r, g, b))
+
+
+def _rgba(colour: str, alpha: float) -> str:
+    r, g, b = (int(colour[i : i + 2], 16) for i in (1, 3, 5))
+    return f"rgba({r},{g},{b},{alpha:g})"
+
+
+def field_css(dark: bool, gradient: str = "rich", grain: str | None = None) -> str:
+    """The window background: the spec's gradient (Subtle: half the saturation), or flat."""
+
+    if gradient == "off":
+        return f"background-color: {FLAT[dark]}; background-image: none;"
+    saturation, brightness = (0.5, 0.85 if dark else 1.0) if gradient == "subtle" else (1, 1)
+    layers = []
+    for shape, colour in FIELD[dark]:
+        if shape == "linear":
+            top, middle, bottom = (_tone(c, saturation, brightness) for c in colour)
+            stop = "45%" if dark else "38%"
+            layers.append(f"linear-gradient(180deg, {top} 0%, {middle} {stop}, {bottom} 100%)")
+        else:
+            tone = _tone(colour, saturation, brightness)
+            layers.append(f"radial-gradient({shape}, {tone} 0%, {_rgba(tone, 0)} 70%)")
+    if grain:
+        layers.insert(0, f"url('{grain}')")
+    blend = ", ".join(["overlay"] + ["normal"] * (len(layers) - 1)) if grain else "normal"
+    return (
+        f"background-color: {FLAT[dark]}; background-image: {', '.join(layers)};"
+        f" background-blend-mode: {blend};"
+    )
+
+
+def grain_png(size: int = 128, alpha: int = 15, seed: int = 7) -> bytes:
+    """Grey noise at 6% for the field's grain (the spec's feTurbulence overlay)."""
+
+    noise = random.Random(seed)
+    rows = b"".join(
+        b"\0" + bytes(v for _ in range(size) for v in (noise.randrange(256),) * 3 + (alpha,))
+        for _ in range(size)
+    )
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def grain_url() -> str:
+    return "data:image/png;base64," + base64.b64encode(grain_png()).decode()
+
+
+# Ink, washes and accent, light and dark (the spec's .gn tokens).
+INK = {
+    False: {
+        "ink1": "rgba(0,0,6,0.85)",
+        "ink2": "rgba(0,0,6,0.64)",
+        "side": "rgba(255,255,255,0.5)",
+        "hair": "rgba(0,0,6,0.08)",
+        "hover": "rgba(0,0,6,0.06)",
+        "sel": "rgba(15,92,97,0.11)",
+        "acc_ink": "#0F5C61",
+        "ok": "#2F7A57",
+        "live": "#0F7377",
+        "error": "#C01C28",
+    },
+    True: {
+        "ink1": "#F0EEE9",
+        "ink2": "rgba(240,238,233,0.74)",
+        "side": "rgba(255,255,255,0.04)",
+        "hair": "rgba(255,255,255,0.08)",
+        "hover": "rgba(255,255,255,0.08)",
+        "sel": "rgba(133,206,209,0.16)",
+        "acc_ink": "#9DDDDD",
+        "ok": "#6FCB9C",
+        "live": "#85CED1",
+        "error": "#FF7B63",
+    },
+}
+
+
+def window_css(dark: bool, gradient: str = "rich", grain: str | None = None) -> str:
+    """The window's stylesheet: Adwaita's structure, the spec's type, washes and field."""
+
+    k = INK[dark]
+    return f"""
+@define-color accent_bg_color #85CED1;
+@define-color accent_fg_color #0E2C2E;
+@define-color accent_color {k["acc_ink"]};
+@define-color window_fg_color {k["ink1"]};
+@define-color view_fg_color {k["ink1"]};
+@define-color headerbar_fg_color {k["ink1"]};
+@define-color sidebar_fg_color {k["ink1"]};
+
+window.talkies {{ {field_css(dark, gradient, grain)} color: {k["ink1"]};
+  font-family: "{FONT_FAMILY}"; font-size: 14.5px; }}
+window.talkies navigation-split-view,
+window.talkies navigation-view,
+window.talkies navigation-view > *,
+window.talkies toolbarview,
+window.talkies headerbar,
+window.talkies .content-pane,
+window.talkies .sidebar-pane {{ background: none; box-shadow: none; }}
+window.talkies navigation-split-view > .sidebar-pane,
+window.talkies navigation-view > .sidebar-page {{ background-color: {k["side"]};
+  box-shadow: inset -1px 0 {k["hair"]}; }}
+window.talkies navigation-split-view.collapsed > navigation-view > .sidebar-page {{
+  box-shadow: none; }}
+
+window.talkies headerbar {{ min-height: 46px; padding: 0 6px; color: {k["ink1"]}; }}
+window.talkies headerbar .title {{ font-weight: 700; font-size: 14.5px; }}
+window.talkies headerbar .subtitle {{ font-weight: 400; font-size: 12px; color: {k["ink2"]};
+  opacity: 1; }}
+window.talkies .app-title {{ font-weight: 700; font-size: 14.5px; margin-left: 8px; }}
+window.talkies headerbar button {{ min-width: 34px; min-height: 34px; padding: 0;
+  border-radius: 9px; }}
+window.talkies headerbar windowcontrols button {{ min-width: 24px; min-height: 24px; }}
+
+window.talkies .sections {{ padding: 6px 8px 0 8px; background: none; }}
+window.talkies .sections.end {{ padding: 0 8px; }}
+window.talkies .sections > row {{ min-height: 36px; padding: 0 12px; margin: 0 0 2px 0;
+  border-radius: 9px; color: {k["ink1"]}; }}
+window.talkies .sections > row:hover {{ background-color: {k["hover"]}; }}
+window.talkies .sections > row:selected,
+window.talkies .sections > row:selected:hover {{ background-color: {k["sel"]};
+  color: {k["ink1"]}; }}
+window.talkies .sections > row:selected .name {{ font-weight: 700; }}
+window.talkies .sections > row image {{ color: {k["ink2"]}; -gtk-icon-size: 16px; }}
+window.talkies .sections > row:selected image {{ color: {k["acc_ink"]}; }}
+window.talkies .sections .count {{ font-size: 13px; color: {k["ink2"]};
+  font-feature-settings: "tnum"; }}
+
+window.talkies .status {{ margin: 8px 8px 8px 8px; padding: 10px 12px; font-size: 13px; }}
+window.talkies .status .state {{ font-weight: 700; }}
+window.talkies .status .detail {{ color: {k["ink2"]}; }}
+window.talkies .status .dot {{ min-width: 8px; min-height: 8px; border-radius: 4px;
+  background-color: {k["ok"]}; margin-top: 6px; }}
+window.talkies .status.recording .dot {{ background-color: {k["live"]}; }}
+window.talkies .status.busy .dot,
+window.talkies .status.starting .dot {{ background-color: {k["ink2"]}; }}
+window.talkies .status.offline .dot {{ background-color: {k["error"]}; }}
+
+window.talkies toast {{ font-family: "{FONT_FAMILY}"; }}
+"""
+
+
+def register_fonts(directory: Path = FONTS_DIR) -> list[str]:
+    """Make the bundled faces available to this process only (fontconfig's application fonts),
+    never installing them into the user's font folders. Returns the files registered."""
+
+    name = ctypes.util.find_library("fontconfig") or "libfontconfig.so.1"
+    try:
+        fontconfig = ctypes.CDLL(name)
+        add = fontconfig.FcConfigAppFontAddFile
+    except (OSError, AttributeError):
+        return []
+    add.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    add.restype = ctypes.c_int
+    added = []
+    for path in sorted(directory.glob("*.ttf")):
+        if add(None, os.fsencode(path)):
+            added.append(str(path))
+    return added
+
+
+# ---------------------------------------------------------------------------------------------
+# The window (GTK; imported only when it runs)
+
+
+def sandbox_works(run: Callable[..., subprocess.CompletedProcess] | None = None) -> bool:
+    """Whether WebKit's web-process sandbox (bubblewrap in a user namespace) can start.
+
+    Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor
+    (kernel.apparmor_restrict_unprivileged_userns), and allows them only to programs with a
+    profile of their own, such as Epiphany. Elsewhere WebKit sandboxes the page as usual.
+    """
+
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return True  # WebKit brings its own, or was built without it
+    try:
+        done = (run or _run)(
+            [bwrap, "--ro-bind", "/", "/", "--unshare-user", "true"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+# Opting in to the window where WebKit's sandbox can't start (Ubuntu 24.04 without an
+# AppArmor profile for it). Off by default: the page then opens in the browser, sandboxed.
+UNSANDBOXED_ENV = "TALKIES_WINDOW_WITHOUT_SANDBOX"
+
+
+def sandbox_allowed(run: Callable[..., subprocess.CompletedProcess] | None = None) -> bool:
+    """Whether the window may start here: with WebKit's sandbox, or by the user's choice
+    without it (TALKIES_WINDOW_WITHOUT_SANDBOX=1)."""
+
+    return os.environ.get(UNSANDBOXED_ENV) == "1" or sandbox_works(run)
+
+
+def _check() -> int:
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        gi.require_version("WebKit", "6.0")
+        from gi.repository import Adw, Gtk, WebKit  # noqa: F401
+    except (ImportError, ValueError):
+        return 1
+    return 0 if Gtk.init_check() else 1
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if parse_args(argv).check:
+        return _check()
+    register_fonts()
+    if not sandbox_works():
+        if os.environ.get(UNSANDBOXED_ENV) != "1":
+            print(
+                "WebKit's sandbox can't start here; open the dashboard in a browser, or set "
+                f"{UNSANDBOXED_ENV}=1 to use this window without it",
+                file=sys.stderr,
+            )
+            return 3
+        # The user's choice. The window shows only Talkies' dashboard on this computer and
+        # sends every other address to the browser, so the page it runs unsandboxed is
+        # Talkies' own.
+        os.environ["WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"] = "1"
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    gi.require_version("WebKit", "6.0")
+    from gi.repository import GLib
+
+    GLib.set_prgname(APP_ID)
+    GLib.set_application_name("Talkies")
+    app = _application()
+    return app.run([sys.argv[0], *argv])
+
+
+def _application():  # noqa: C901 - the window is one piece of UI
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, WebKit
+
+    class Window(Adw.ApplicationWindow):
+        def __init__(self, app: Adw.Application) -> None:
+            super().__init__(application=app, title="Talkies")
+            self.add_css_class("talkies")
+            self.set_default_size(1120, 720)
+            self.set_size_request(360, 480)
+            self.closing = False
+            self.asking = False
+            self.grain = grain_url()
+            self.css = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+            self.styles = Adw.StyleManager.get_default()
+            self.styles.connect("notify::dark", lambda *_: self.restyle())
+            self.styled: tuple[bool, str] | None = None
+
+            self.web = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
+            clear = Gdk.RGBA()
+            clear.parse("rgba(0,0,0,0)")
+            self.web.set_background_color(clear)  # the field shows through; no white flash
+            self.web.set_vexpand(True)
+            settings = self.web.get_settings()
+            settings.set_user_agent_with_application_details("TalkiesGnome", "")
+            settings.set_enable_back_forward_navigation_gestures(False)
+            manager = self.web.get_user_content_manager()
+            manager.register_script_message_handler("talkies", None)
+            manager.connect("script-message-received::talkies", self.on_message)
+            self.web.connect("decide-policy", self.on_policy)
+            self.web.connect("load-failed", self.on_load_failed)
+            self.web.connect("web-process-terminated", lambda *_: self.bridge.load())
+
+            self.bridge = Bridge(
+                load_url=self.web.load_uri,
+                run=lambda script: self.web.evaluate_javascript(
+                    script, -1, None, None, None, None, None
+                ),
+                changed=self.refresh,
+            )
+
+            self.toasts = Adw.ToastOverlay()
+            self.split = Adw.NavigationSplitView(
+                min_sidebar_width=250, max_sidebar_width=250, sidebar_width_fraction=0.25
+            )
+            self.split.set_sidebar(self.build_sidebar())
+            self.split.set_content(self.build_content())
+            self.split.connect("notify::collapsed", lambda *_: self.refresh())
+            self.toasts.set_child(self.split)
+            self.set_content(self.toasts)
+
+            narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(COLLAPSE_BELOW))
+            narrow.add_setter(self.split, "collapsed", True)
+            self.add_breakpoint(narrow)
+
+            self.connect("close-request", self.on_close_request)
+            for name, keys, handler in (
+                ("close", ["<Control>w", "<Control>q"], lambda *_: self.close()),
+                ("open-in-browser", [], lambda *_: self.launch(self.bridge.base)),
+            ):
+                action = Gio.SimpleAction.new(name, None)
+                action.connect("activate", handler)
+                self.add_action(action)
+                app.set_accels_for_action(f"win.{name}", keys)
+            self.restyle()
+            self.refresh()
+
+        # -- building
+
+        def build_sidebar(self) -> Adw.NavigationPage:
+            header = Adw.HeaderBar(show_title=False)
+            name = Gtk.Label(label="Talkies", css_classes=["app-title"])
+            header.pack_start(name)
+            menu = Gio.Menu()
+            menu.append("Open in Browser", "win.open-in-browser")
+            menu.append("Close Window", "win.close")
+            header.pack_end(
+                Gtk.MenuButton(
+                    icon_name="open-menu-symbolic",
+                    menu_model=menu,
+                    primary=True,
+                    tooltip_text="Main Menu",
+                )
+            )
+            self.rows: dict[str, Gtk.ListBoxRow] = {}
+            self.counts: dict[str, Gtk.Label] = {}
+            self.main_list = self.section_list(SECTIONS)
+            self.end_list = self.section_list((SETTINGS,))
+            self.end_list.add_css_class("end")
+            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            column.append(self.main_list)
+            column.append(Gtk.Box(vexpand=True))
+            column.append(self.end_list)
+            column.append(self.build_status())
+            view = Adw.ToolbarView(content=column)
+            view.add_top_bar(header)
+            return Adw.NavigationPage(title="Talkies", tag="sidebar", child=view)
+
+        def section_list(self, sections) -> Gtk.ListBox:
+            listbox = Gtk.ListBox(css_classes=["navigation-sidebar", "sections"])
+            listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+            for key, title, icon in sections:
+                box = Gtk.Box(spacing=12)
+                box.append(Gtk.Image(icon_name=icon))
+                box.append(Gtk.Label(label=title, xalign=0, hexpand=True, css_classes=["name"]))
+                count = Gtk.Label(css_classes=["count"], visible=False)
+                box.append(count)
+                row = Gtk.ListBoxRow(child=box)
+                row.key = key
+                listbox.append(row)
+                self.rows[key] = row
+                self.counts[key] = count
+            listbox.connect("row-activated", self.on_row)
+            return listbox
+
+        def build_status(self) -> Gtk.Box:
+            self.status = Gtk.Box(spacing=8, css_classes=["status"])
+            dot = Gtk.Box(css_classes=["dot"], valign=Gtk.Align.START)
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            self.state = Gtk.Label(xalign=0, css_classes=["state"], wrap=True)
+            self.detail = Gtk.Label(xalign=0, css_classes=["detail"], wrap=True, lines=2)
+            self.detail.set_ellipsize(Pango.EllipsizeMode.END)
+            text.append(self.state)
+            text.append(self.detail)
+            self.status.append(dot)
+            self.status.append(text)
+            return self.status
+
+        def build_content(self) -> Adw.NavigationPage:
+            self.heading = Adw.WindowTitle()
+            header = Adw.HeaderBar(title_widget=self.heading, show_back_button=False)
+            self.sidebar_button = Gtk.Button(
+                icon_name="sidebar-show-symbolic", tooltip_text="Show Sidebar"
+            )
+            self.sidebar_button.connect("clicked", lambda *_: self.split.set_show_content(False))
+            self.back_button = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="Back")
+            self.back_button.connect("clicked", lambda *_: self.bridge.run(GO_BACK))
+            header.pack_start(self.sidebar_button)
+            header.pack_start(self.back_button)
+            view = Adw.ToolbarView(content=self.web)
+            view.add_top_bar(header)
+            self.content = Adw.NavigationPage(title="Home", tag="content", child=view)
+            return self.content
+
+        # -- state to widgets
+
+        def refresh(self) -> None:
+            bridge = self.bridge
+            title, subtitle = bridge.heading()
+            self.heading.set_title(title)
+            self.heading.set_subtitle(subtitle)
+            self.content.set_title(title)
+            collapsed = self.split.get_collapsed()
+            self.back_button.set_visible(bridge.back)
+            self.sidebar_button.set_visible(collapsed and not bridge.back)
+            for key, row in self.rows.items():
+                listbox = row.get_parent()
+                if key == bridge.page and not row.is_selected():
+                    listbox.select_row(row)
+                elif key != bridge.page and row.is_selected():
+                    listbox.unselect_row(row)
+                count = bridge.counts.get(key, "")
+                self.counts[key].set_label(count)
+                self.counts[key].set_visible(bool(count))
+            status = bridge.status
+            for state in ("ready", "recording", "busy", "offline", "starting"):
+                self.status.remove_css_class(state)
+            self.status.add_css_class(status.state)
+            self.state.set_label(status.title)
+            self.detail.set_label(status.detail)
+            self.detail.set_visible(bool(status.detail))
+            while bridge.toasts:
+                self.toasts.add_toast(Adw.Toast(title=bridge.toasts.pop(0)))
+            self.restyle()
+
+        def restyle(self) -> None:
+            dark = self.styles.get_dark()
+            wanted = (dark, self.bridge.gradient)
+            if wanted == self.styled:
+                return
+            self.styled = wanted
+            self.css.load_from_string(window_css(dark, self.bridge.gradient, self.grain))
+
+        # -- events
+
+        def on_row(self, _listbox, row) -> None:
+            self.bridge.go(row.key)
+            if self.split.get_collapsed():
+                self.split.set_show_content(True)
+
+        def on_message(self, _manager, value) -> None:
+            try:
+                body = json.loads(value.to_json(0))
+            except (TypeError, ValueError):
+                return
+            self.bridge.receive(body)
+
+        def on_policy(self, _web, decision, kind) -> bool:
+            if kind not in (
+                WebKit.PolicyDecisionType.NAVIGATION_ACTION,
+                WebKit.PolicyDecisionType.NEW_WINDOW_ACTION,
+            ):
+                return False
+            action = decision.get_navigation_action()
+            uri = action.get_request().get_uri() or ""
+            new_window = kind == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION
+            if not new_window and same_origin(uri, self.bridge.base):
+                return False
+            # Nothing but the dashboard is shown in the window: links out of it (docs, other
+            # apps) open in their own apps.
+            clicked = action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED
+            if (clicked or new_window) and opens_outside(uri):
+                self.launch(uri)
+            decision.ignore()
+            return True
+
+        def launch(self, uri: str) -> None:
+            def done(launcher, result) -> None:
+                try:
+                    launcher.launch_finish(result)
+                except GLib.Error:
+                    self.toasts.add_toast(Adw.Toast(title="Couldn’t open the link"))
+
+            Gtk.UriLauncher(uri=uri).launch(self, None, done)
+
+        def on_load_failed(self, _web, _event, uri, error) -> bool:
+            # A navigation this window cancelled itself (a link sent to the browser) isn't
+            # an outage.
+            cancelled = "Network" in error.domain and error.code == WebKit.NetworkError.CANCELLED
+            if cancelled or "Policy" in error.domain:
+                return False
+            if not same_origin(uri or "", self.bridge.base):
+                return False
+            self.bridge.failed()
+            GLib.timeout_add_seconds(2, self.retry)
+            return True  # no error page: the sidebar says Talkies isn't responding
+
+        def retry(self) -> bool:
+            if not self.bridge.ready:
+                self.bridge.load()
+            return False
+
+        def ask_unsaved(self, then: Callable[[bool], None]) -> None:
+            def answered(web, result) -> None:
+                try:
+                    value = web.evaluate_javascript_finish(result)
+                    unsaved = value.is_boolean() and value.to_boolean()
+                except GLib.Error:
+                    unsaved = False
+                then(unsaved)
+
+            self.web.evaluate_javascript(UNSAVED_WORK, -1, None, None, None, answered)
+
+        def on_close_request(self, _window) -> bool:
+            if self.closing:
+                return False
+            if not self.asking:
+                self.asking = True
+                self.ask_unsaved(self.close_or_confirm)
+            return True
+
+        def close_or_confirm(self, unsaved: bool) -> None:
+            if not unsaved:
+                self.close_now()
+                return
+            dialog = Adw.AlertDialog(
+                heading="Discard Unsaved Changes?",
+                body="A correction or note on this page hasn’t been saved yet.",
+            )
+            dialog.add_response("keep", "Keep Editing")
+            dialog.add_response("discard", "Discard")
+            dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+            dialog.set_default_response("keep")
+            dialog.set_close_response("keep")
+
+            def chosen(_dialog, response) -> None:
+                self.asking = False
+                if response == "discard":
+                    self.close_now()
+
+            dialog.connect("response", chosen)
+            dialog.present(self)
+
+        def close_now(self) -> None:
+            self.closing = True
+            self.close()
+
+        def terminate(self) -> bool:
+            """Asked to quit from outside (SIGTERM): not while the page holds typing it
+            hasn't saved, as window.swift's applicationShouldTerminate."""
+
+            def then(unsaved: bool) -> None:
+                if unsaved:
+                    self.toasts.add_toast(Adw.Toast(title="Not closed: changes aren’t saved"))
+                else:
+                    self.close_now()
+
+            self.ask_unsaved(then)
+            return True
+
+    class Application(Adw.Application):
+        def __init__(self) -> None:
+            super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+            self.window: Window | None = None
+
+        def do_startup(self) -> None:
+            Adw.Application.do_startup(self)
+            theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+            theme.add_search_path(str(ICONS_DIR))
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.on_terminate)
+
+        def on_terminate(self) -> bool:
+            if self.window:
+                self.window.terminate()
+            else:
+                self.quit()
+            return True
+
+        def do_command_line(self, line) -> int:
+            options = parse_args(line.get_arguments()[1:])
+            if options.color_scheme:
+                Adw.StyleManager.get_default().set_color_scheme(
+                    Adw.ColorScheme.FORCE_DARK
+                    if options.color_scheme == "dark"
+                    else Adw.ColorScheme.FORCE_LIGHT
+                )
+            if self.window is None:
+                self.window = Window(self)
+                self.window.connect("destroy", lambda *_: setattr(self, "window", None))
+            self.window.bridge.open(options.base, options.page)
+            self.window.split.set_show_content(True)
+            self.window.present()
+            return 0
+
+    return Application()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
