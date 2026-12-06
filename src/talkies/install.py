@@ -10,7 +10,8 @@ import sys
 import time
 from pathlib import Path
 
-from .config import ensure_user_dirs
+from . import package
+from .config import ensure_user_dirs, state_dir
 from .platform import IS_MACOS
 
 LAUNCH_AGENT_LABEL = "dev.talkies.daemon"
@@ -25,14 +26,35 @@ NOTE_KEYBINDING_PATH = (
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/talkies-note/"
 )
 NOTE_BINDING = "<Control><Super>n"
+HOTKEY = "<Control><Super>space"  # dictation: `talkies install --hotkey` changes it
 
 
 def _run(command: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, check=check, capture_output=True, text=True)
 
 
-def _service_text() -> str:
-    executable = f"{shlex.quote(sys.executable)} -m talkies daemon"
+def talkies_command() -> list[str]:
+    """How the service, shortcuts and app grid entry run Talkies.
+
+    A packaged install's /usr/bin/talkies, never the Python inside the package: that path is
+    the package's to change. Else the ``talkies`` beside this Python, or this Python itself.
+    """
+
+    packaged = package.info()
+    if packaged and packaged.get("command"):
+        return [packaged["command"]]
+    command_path = Path(sys.executable).parent / "talkies"
+    return [str(command_path)] if command_path.exists() else [sys.executable, "-m", "talkies"]
+
+
+def service_text(command: list[str] | None = None) -> str:
+    """The systemd user unit that runs ``command daemon`` (this Python's ``-m talkies``).
+
+    scripts/package-linux.sh writes the packaged copy with ``/usr/bin/talkies``.
+    """
+
+    command = command or [sys.executable, "-m", "talkies"]
+    executable = " ".join(shlex.quote(part) for part in [*command, "daemon"])
     # Start with the desktop session rather than default.target: by the time
     # graphical-session.target is reached, GNOME has imported DISPLAY and
     # XAUTHORITY into the user manager. Starting earlier left the hotkey
@@ -51,6 +73,33 @@ RestartSec=2
 [Install]
 WantedBy=graphical-session.target
 """
+
+
+def setup_mark(directory: Path | None = None) -> Path:
+    """Where a packaged install notes the version this user's setup was done for."""
+
+    return (directory or state_dir()) / "package-setup"
+
+
+def user_setup_needed(directory: Path | None = None) -> str | None:
+    """For a packaged install: "first" before this user's setup (service, shortcuts, models),
+    "upgraded" when it was done for another version, else None (also outside a package)."""
+
+    packaged = package.info()
+    if not packaged:
+        return None
+    try:
+        done = setup_mark(directory).read_text("utf-8").strip()
+    except OSError:
+        return "first"
+    return None if done == packaged.get("version", "") else "upgraded"
+
+
+def mark_user_setup(directory: Path | None = None) -> None:
+    packaged = package.info() or {}
+    mark = setup_mark(directory)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(packaged.get("version", "") + "\n", encoding="utf-8")
 
 
 def launch_agent_path() -> Path:
@@ -246,13 +295,22 @@ def install_app(
     return app
 
 
-def install_service() -> Path:
+def install_service(*, home: Path | None = None) -> Path:
     if IS_MACOS:
         return install_app()
     ensure_user_dirs()
-    service_path = Path.home() / ".config/systemd/user/talkies.service"
-    service_path.parent.mkdir(parents=True, exist_ok=True)
-    service_path.write_text(_service_text(), encoding="utf-8")
+    service_path = (home or Path.home()) / ".config/systemd/user/talkies.service"
+    packaged = package.info()
+    vendor = package.installed(packaged.get("unit")) if packaged else None
+    if vendor:
+        # The package's unit (/usr/lib/systemd/user). A per-user copy from an earlier install
+        # would shadow it, still running that install's Python: set it aside.
+        if service_path.exists():
+            service_path.replace(service_path.with_name("talkies.service.before-package"))
+        service_path = vendor
+    else:
+        service_path.parent.mkdir(parents=True, exist_ok=True)
+        service_path.write_text(service_text(), encoding="utf-8")
     _run(["systemctl", "--user", "daemon-reload"])
     # reenable drops links left by older units that were wanted by default.target.
     _run(["systemctl", "--user", "reenable", "talkies.service"])
@@ -298,20 +356,11 @@ def _desktop_exec(argument: str) -> str:
     return f'"{escaped}"'
 
 
-def install_desktop_entry(command: list[str], *, home: Path | None = None) -> Path:
-    """Put Talkies in the app grid (Activities, the dock's app list): it opens the window.
+def desktop_entry_text(command: list[str]) -> str:
+    """The app grid entry: it runs ``command`` + ``dashboard``, which opens the window."""
 
-    Linux only. The entry runs ``command`` + ``dashboard``; the icon is the app's own.
-    """
-
-    home = home or Path.home()
-    icon = home / ".local/share/icons/hicolor/scalable/apps" / f"{DESKTOP_ID}.svg"
-    icon.parent.mkdir(parents=True, exist_ok=True)
-    icon.write_bytes((Path(__file__).parent / "assets/icon.svg").read_bytes())
-    entry = home / ".local/share/applications" / f"{DESKTOP_ID}.desktop"
-    entry.parent.mkdir(parents=True, exist_ok=True)
     exec_line = " ".join(_desktop_exec(part) for part in [*command, "dashboard"])
-    entry.write_text(
+    return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=Talkies\n"
@@ -322,12 +371,44 @@ def install_desktop_entry(command: list[str], *, home: Path | None = None) -> Pa
         "Categories=Utility;AudioVideo;Audio;\n"
         "Keywords=dictation;speech;transcribe;voice;meeting;notes;\n"
         f"StartupWMClass={DESKTOP_ID}\n"
-        "StartupNotify=true\n",
-        encoding="utf-8",
+        "StartupNotify=true\n"
     )
-    if shutil.which("update-desktop-database"):
-        _run(["update-desktop-database", str(entry.parent)], check=False)
+
+
+def _user_entry_paths(home: Path) -> tuple[Path, Path]:
+    return (
+        home / ".local/share/applications" / f"{DESKTOP_ID}.desktop",
+        home / ".local/share/icons/hicolor/scalable/apps" / f"{DESKTOP_ID}.svg",
+    )
+
+
+def install_desktop_entry(command: list[str], *, home: Path | None = None) -> Path:
+    """Put Talkies in the app grid (Activities, the dock's app list): it opens the window.
+
+    Linux only. The entry runs ``command`` + ``dashboard``; the icon is the app's own. A
+    packaged install ships its own entry and icon in /usr/share: this one would hide it.
+    """
+
+    home = home or Path.home()
+    entry, icon = _user_entry_paths(home)
+    packaged = package.info()
+    system_entry = package.installed(packaged.get("desktop")) if packaged else None
+    if system_entry:
+        for path in (entry, icon):
+            path.unlink(missing_ok=True)
+        _refresh_desktop_database(entry.parent)
+        return system_entry
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes((Path(__file__).parent / "assets/icon.svg").read_bytes())
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    entry.write_text(desktop_entry_text(command), encoding="utf-8")
+    _refresh_desktop_database(entry.parent)
     return entry
+
+
+def _refresh_desktop_database(directory: Path) -> None:
+    if directory.is_dir() and shutil.which("update-desktop-database"):
+        _run(["update-desktop-database", str(directory)], check=False)
 
 
 def install(binding: str) -> tuple[Path, str | None]:
@@ -345,15 +426,10 @@ def install(binding: str) -> tuple[Path, str | None]:
         macos_notify.available(retry=True)
         return service_path, None
     service_path = install_service()
-    command_path = Path(sys.executable).parent / "talkies"
-    if not command_path.exists():
-        talkies = f"{shlex.quote(sys.executable)} -m talkies"
-    else:
-        talkies = shlex.quote(str(command_path))
+    talkies_parts = talkies_command()
+    talkies = " ".join(shlex.quote(part) for part in talkies_parts)
     command = f"{talkies} toggle"
-    install_desktop_entry(
-        [str(command_path)] if command_path.exists() else [sys.executable, "-m", "talkies"]
-    )
+    install_desktop_entry(talkies_parts)
     install_hotkey(binding, command)
     install_hotkey(
         CONTEXT_BINDING,

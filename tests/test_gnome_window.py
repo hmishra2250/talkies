@@ -2,6 +2,7 @@
 page bridge, its look, and how the package launches it. Runs on any host; gi is never needed."""
 
 import ast
+import json
 import subprocess
 import sys
 import time
@@ -165,7 +166,7 @@ def test_find_python_none_when_no_python_has_gi(monkeypatch) -> None:
 def test_show_launches_the_window_with_the_page(monkeypatch) -> None:
     spawned: list[tuple[list[str], object]] = []
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
-    monkeypatch.setattr(gnome_window, "sandbox_allowed", lambda run=None: True)
+    monkeypatch.setattr(gnome_window, "sandbox_allowed", lambda run=None, via=None: True)
     monkeypatch.setattr(gnome_window, "find_python", lambda env=None: "/usr/bin/python3")
     monkeypatch.setattr(
         gnome_window, "_spawn", lambda args, log: spawned.append((args, log)) or True
@@ -191,6 +192,95 @@ def test_show_refuses_other_hosts_and_missing_gi(monkeypatch) -> None:
 def test_show_is_off_where_not_wanted(monkeypatch) -> None:
     monkeypatch.setattr(gnome_window, "find_python", lambda env=None: pytest.fail("no probe"))
     assert not gnome_window.show(URL)
+
+
+# -- a packaged install (the .deb): the window through its AppArmor launcher
+
+
+def _packaged(tmp_path, monkeypatch) -> str:
+    """A packaged prefix naming an executable launcher, as scripts/package-linux.sh writes."""
+
+    launcher = tmp_path / "bin" / gnome_window.LAUNCHER_NAME
+    launcher.parent.mkdir()
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o755)
+    prefix = tmp_path / "python"
+    prefix.mkdir()
+    (prefix / gnome_window.PACKAGE_FILE).write_text(
+        json.dumps({"command": "/usr/bin/talkies", "window": str(launcher)})
+    )
+    monkeypatch.setattr(gnome_window.sys, "prefix", str(prefix))
+    return str(launcher)
+
+
+def test_packaged_launcher_is_read_from_the_package_file(tmp_path, monkeypatch) -> None:
+    assert gnome_window.packaged_launcher(str(tmp_path)) is None  # not a packaged install
+    launcher = _packaged(tmp_path, monkeypatch)
+    assert gnome_window.packaged_launcher() == launcher
+    Path(launcher).chmod(0o644)
+    assert gnome_window.packaged_launcher() is None  # not something to run
+    (tmp_path / "python" / gnome_window.PACKAGE_FILE).write_text("not json")
+    assert gnome_window.packaged_launcher() is None
+
+
+def test_the_launcher_runs_the_window_by_itself() -> None:
+    launcher = "/opt/talkies/bin/talkies-window"
+    assert gnome_window.command(launcher, URL, "notes") == [
+        launcher,
+        "--base",
+        URL,
+        "--page",
+        "notes",
+    ]
+
+
+def test_a_packaged_install_shows_the_window_only_through_its_launcher(
+    tmp_path, monkeypatch
+) -> None:
+    launcher = _packaged(tmp_path, monkeypatch)
+    probed: list[list[str]] = []
+
+    def run(args, **_):
+        probed.append(args)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(gnome_window, "_run", run)
+    assert gnome_window.find_python({}) == launcher
+    assert probed == [[launcher, "--check"]]  # never the system Python on its own
+    monkeypatch.setattr(gnome_window, "_run", lambda args, **_: SimpleNamespace(returncode=1))
+    monkeypatch.setattr(gnome_window, "_checked", {})
+    assert gnome_window.find_python({}) is None  # no fallback that would lose the sandbox
+
+
+def test_a_packaged_install_asks_its_launcher_about_the_sandbox(tmp_path, monkeypatch) -> None:
+    launcher = _packaged(tmp_path, monkeypatch)
+    spawned: list[list[str]] = []
+    asked: list[list[str]] = []
+    monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
+    monkeypatch.setattr(gnome_window, "find_python", lambda env=None: launcher)
+    monkeypatch.setattr(gnome_window, "_spawn", lambda args, log: spawned.append(args) or True)
+    # This process has no AppArmor profile: its own bwrap probe must not decide.
+    monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: pytest.fail("asked here"))
+
+    def run(args, **_):
+        asked.append(args)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(gnome_window, "_run", run)
+    monkeypatch.setenv(gnome_window.UNSANDBOXED_ENV, "0")
+    assert gnome_window.show(URL, "home")
+    assert asked == [[launcher, "--check-sandbox"]]
+    assert spawned == [[launcher, "--base", URL, "--page", "home"]]
+    monkeypatch.setattr(gnome_window, "_run", lambda args, **_: SimpleNamespace(returncode=1))
+    assert not gnome_window.show(URL)  # the browser, as the user chose
+
+
+def test_check_sandbox_answers_from_inside_the_window_process(monkeypatch) -> None:
+    assert gnome_window.parse_args(["--check-sandbox"]).check_sandbox
+    monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: True)
+    assert gnome_window.main(["--check-sandbox"]) == 0
+    monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: False)
+    assert gnome_window.main(["--check-sandbox"]) == 1
 
 
 def test_sandbox_probe(monkeypatch) -> None:

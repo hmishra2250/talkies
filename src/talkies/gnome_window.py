@@ -15,6 +15,11 @@ the window already open (GApplication's single instance) and exits.
 
     python3 -I gnome_window.py [--base URL] [--page KEY] [--color-scheme light|dark] [URL]
     python3 -I gnome_window.py --check    # exit 0 when this Python can show the window
+    python3 -I gnome_window.py --check-sandbox    # exit 0 when WebKit's sandbox can start
+
+A packaged install (the .deb) runs it through /opt/talkies/bin/talkies-window instead, a
+launcher the package's AppArmor profile attaches to, so WebKit's sandbox can start on Ubuntu
+24.04 (see sandbox_works()).
 """
 
 from __future__ import annotations
@@ -57,6 +62,9 @@ FONTS_DIR = Path(__file__).resolve().parent / "web" / "fonts"
 # A hicolor tree for the one icon Adwaita lacks, so GTK recolours it as a symbolic icon.
 ICONS_DIR = Path(__file__).resolve().parent / "assets" / "icons"
 SYSTEM_PYTHON = "/usr/bin/python3"
+# The packaged launcher's name: it runs this file under the system Python by itself.
+LAUNCHER_NAME = "talkies-window"
+PACKAGE_FILE = "talkies-package.json"  # as package.py, which this file can't import
 
 # (page key, sidebar label, Adwaita symbolic icon). Insights has no Adwaita icon, so the
 # window carries its own (ICONS_DIR), drawn on the same 16 px grid.
@@ -175,6 +183,7 @@ class Options:
     page: str | None = None
     color_scheme: str | None = None
     check: bool = False
+    check_sandbox: bool = False
 
 
 def parse_args(argv: Sequence[str]) -> Options:
@@ -199,6 +208,8 @@ def parse_args(argv: Sequence[str]) -> Options:
                 options.color_scheme = value if value in {"light", "dark"} else None
         elif arg == "--check":
             options.check = True
+        elif arg == "--check-sandbox":
+            options.check_sandbox = True
         elif not arg.startswith("-"):
             # A dashboard address, with the page as ?page= or as its fragment.
             parts = urlsplit(arg)
@@ -208,10 +219,35 @@ def parse_args(argv: Sequence[str]) -> Options:
     return options
 
 
+def packaged_launcher(prefix: str | None = None) -> str | None:
+    """The launcher a packaged install runs the window through, when there is one.
+
+    scripts/package-linux.sh names it in ``talkies-package.json`` in the prefix of the Python
+    Talkies runs on. Only it gets the AppArmor profile that lets WebKit sandbox the page.
+    """
+
+    try:
+        data = json.loads((Path(prefix or sys.prefix) / PACKAGE_FILE).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    launcher = data.get("window") if isinstance(data, dict) else None
+    if isinstance(launcher, str) and os.access(launcher, os.X_OK):
+        return launcher
+    return None
+
+
+def runs(python: str) -> list[str]:
+    """How ``python`` runs this file: the packaged launcher as it is, a Python isolated."""
+
+    if Path(python).name == LAUNCHER_NAME:
+        return [python]
+    return [python, "-I", str(Path(__file__).resolve())]
+
+
 def command(python: str, base: str, page: str | None = None) -> list[str]:
     """How the package starts (or, when it is open, routes) the window."""
 
-    args = [python, "-I", str(Path(__file__).resolve()), "--base", base]
+    args = [*runs(python), "--base", base]
     return args + ["--page", page] if page else args
 
 
@@ -254,7 +290,7 @@ def can_show(python: str) -> bool:
     if python not in _checked:
         try:
             done = _run(
-                [python, "-I", str(Path(__file__).resolve()), "--check"],
+                [*runs(python), "--check"],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=30,
@@ -268,11 +304,19 @@ def can_show(python: str) -> bool:
 
 def find_python(env: dict[str, str] | None = None) -> str | None:
     """The first Python that can show the window: TALKIES_GNOME_PYTHON, the system Python
-    (where Debian and Fedora put python3-gi), then this one."""
+    (where Debian and Fedora put python3-gi), then this one.
+
+    In a packaged install, its launcher (packaged_launcher()) in place of the Pythons: started
+    any other way, the window would go without WebKit's sandbox on Ubuntu 24.04.
+    """
 
     env = os.environ if env is None else env
-    candidates = [env.get("TALKIES_GNOME_PYTHON"), SYSTEM_PYTHON, shutil.which("python3")]
-    candidates.append(sys.executable)
+    launcher = packaged_launcher()
+    if launcher:
+        candidates = [env.get("TALKIES_GNOME_PYTHON"), launcher]
+    else:
+        candidates = [env.get("TALKIES_GNOME_PYTHON"), SYSTEM_PYTHON, shutil.which("python3")]
+        candidates.append(sys.executable)
     seen: set[str] = set()
     for python in candidates:
         if not python or python in seen or not os.path.exists(python):
@@ -288,10 +332,16 @@ def show(base: str, page: str | None = None, *, log: Path | None = None) -> bool
     and the caller opens the dashboard in a browser instead."""
 
     base = local_dashboard(base) or ""
-    if not base or not wanted() or not sandbox_allowed():
+    if not base or not wanted():
         return False
     python = find_python()
-    return bool(python) and _spawn(command(python, base, section(page)), log)
+    if not python:
+        return False
+    # The launcher's AppArmor profile reaches the window, not this process: ask it.
+    via = runs(python) if Path(python).name == LAUNCHER_NAME else None
+    if not sandbox_allowed(via=via):
+        return False
+    return _spawn(command(python, base, section(page)), log)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -659,7 +709,9 @@ def sandbox_works(run: Callable[..., subprocess.CompletedProcess] | None = None)
 
     Ubuntu 24.04 restricts unprivileged user namespaces with AppArmor
     (kernel.apparmor_restrict_unprivileged_userns), and allows them only to programs with a
-    profile of their own, such as Epiphany. Elsewhere WebKit sandboxes the page as usual.
+    profile of their own, such as Epiphany. The .deb installs one for its window launcher
+    (/etc/apparmor.d/talkies-window), which the system Python it runs inherits, and bubblewrap
+    after it. Elsewhere WebKit sandboxes the page as usual.
     """
 
     bwrap = shutil.which("bwrap")
@@ -689,11 +741,33 @@ def unsandboxed_refused(env: dict[str, str] | None = None) -> bool:
     return (os.environ if env is None else env).get(UNSANDBOXED_ENV) == "0"
 
 
-def sandbox_allowed(run: Callable[..., subprocess.CompletedProcess] | None = None) -> bool:
+def sandbox_allowed(
+    run: Callable[..., subprocess.CompletedProcess] | None = None,
+    *,
+    via: list[str] | None = None,
+) -> bool:
     """Whether the window may start here: with WebKit's sandbox, or without it unless the
-    user chose the browser there (TALKIES_WINDOW_WITHOUT_SANDBOX=0)."""
+    user chose the browser there (TALKIES_WINDOW_WITHOUT_SANDBOX=0).
 
-    return not unsandboxed_refused() or sandbox_works(run)
+    ``via`` asks the window's own launcher (``--check-sandbox``), whose AppArmor profile this
+    process doesn't have.
+    """
+
+    if not unsandboxed_refused():
+        return True
+    if not via:
+        return sandbox_works(run)
+    try:
+        done = (run or _run)(
+            [*via, "--check-sandbox"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 # WebKit reads this itself: inherited from whatever started Talkies, it would run the page
@@ -760,8 +834,11 @@ def _check() -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if parse_args(argv).check:
+    options = parse_args(argv)
+    if options.check:
         return _check()
+    if options.check_sandbox:
+        return 0 if sandbox_works() else 1
     register_fonts()
     if not settle_sandbox():
         print(

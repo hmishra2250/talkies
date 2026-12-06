@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from talkies import cli
@@ -47,3 +49,80 @@ def test_open_dashboard_reports_failure(monkeypatch) -> None:
     monkeypatch.setattr(cli.webbrowser, "open", lambda _url: False)
 
     assert not cli.open_dashboard(URL)
+
+
+# --- a packaged install's first run (the .deb) ----------------------------------------------------
+
+
+def _first_run_fakes(monkeypatch, needed):
+    from talkies import cli
+
+    calls: list[object] = []
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "user_setup_needed", lambda: needed)
+    monkeypatch.setattr(cli, "mark_user_setup", lambda: calls.append("marked"))
+    monkeypatch.setattr(cli, "talkies_command", lambda: ["/usr/bin/talkies"])
+    monkeypatch.setattr(cli, "setup", lambda **kw: calls.append(("setup", kw)) or 0)
+    monkeypatch.setattr(cli, "_launch", lambda command: calls.append(command) or True)
+    monkeypatch.setattr(
+        cli.subprocess, "run", lambda command, **_: calls.append(command) or SimpleNamespace()
+    )
+    return cli, calls
+
+
+def test_first_run_is_nothing_outside_a_package(monkeypatch) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, None)
+    assert cli._first_run("dashboard") is None and calls == []
+
+
+def test_first_run_in_a_terminal_sets_up_there_then_goes_on(monkeypatch) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, "first")
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True, raising=False)
+    assert cli._first_run("dashboard") is None  # then the dashboard opens
+    assert calls == [("setup", {})]
+    assert cli._first_run(None) == 0  # a bare `talkies` would start dictating
+
+
+def test_first_run_from_the_app_grid_opens_a_terminal_for_the_download(monkeypatch) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, "first")
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False, raising=False)
+    monkeypatch.setattr(cli.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert cli._first_run("dashboard") == 0
+    assert calls == [["/usr/bin/gnome-terminal", "--", "/usr/bin/talkies", "setup", "--open"]]
+
+
+def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, "first")
+    for command in ("daemon", "setup", "install", "mcp", "download-model", "doctor"):
+        assert cli._first_run(command) is None
+    assert calls == []
+
+
+def test_after_an_upgrade_the_service_restarts_on_the_new_version(monkeypatch) -> None:
+    cli, calls = _first_run_fakes(monkeypatch, "upgraded")
+    assert cli._first_run("status") is None
+    assert calls == [["systemctl", "--user", "try-restart", "talkies.service"], "marked"]
+
+
+def test_setup_downloads_the_models_before_starting_the_service(monkeypatch, tmp_path) -> None:
+    from talkies import cli
+
+    order: list[str] = []
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(
+        cli,
+        "ensure_user_dirs",
+        lambda: (tmp_path / "state/talkies").mkdir(parents=True, exist_ok=True),
+    )
+    monkeypatch.setattr(cli, "_download_model", lambda model: order.append(model) or 0)
+    monkeypatch.setattr(
+        cli, "install", lambda hotkey: order.append(hotkey) or (tmp_path / "unit", "toggle")
+    )
+    monkeypatch.setattr(cli, "mark_user_setup", lambda: order.append("marked"))
+    assert cli.setup() == 0
+    assert order == ["auto", "<Control><Super>space", "marked"]
+    order.clear()
+    monkeypatch.setattr(cli, "_download_model", lambda model: 1)  # offline, say
+    assert cli.setup() == 1
+    assert "marked" not in order  # tried again next time

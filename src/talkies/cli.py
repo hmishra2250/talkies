@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -15,14 +16,18 @@ from typing import Any
 
 from . import __version__, gnome_window
 from .companion import ASSISTANTS, PRESETS
-from .config import ensure_user_dirs, load_config, runtime_dir
+from .config import ensure_user_dirs, load_config, runtime_dir, state_dir
 from .daemon import Daemon, socket_path
 from .install import (
+    HOTKEY,
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
     install,
     launch_agent_path,
     launchd_domain,
+    mark_user_setup,
+    talkies_command,
+    user_setup_needed,
 )
 from .platform import IS_MACOS
 from .store import TranscriptStore
@@ -500,6 +505,7 @@ def _download_model(model: str) -> int:
             path = parakeet.model_path(model, offline=False)
         print(f"Ready: {path}")
         return 0
+    from faster_whisper import utils as whisper_utils
     from faster_whisper.utils import download_model
 
     try:
@@ -507,9 +513,132 @@ def _download_model(model: str) -> int:
         print(f"Already available offline: {model}")
     except Exception:
         print(f"Downloading {model} for offline use…")
-        path = download_model(model)
+        # faster-whisper hides the download's progress (its disabled_tqdm): show it, as the
+        # other models' downloads do. A first download is hundreds of megabytes.
+        with contextlib.ExitStack() as stack:
+            if hasattr(whisper_utils, "disabled_tqdm"):
+                from unittest import mock
+
+                from tqdm.auto import tqdm
+
+                stack.enter_context(mock.patch.object(whisper_utils, "disabled_tqdm", tqdm))
+            path = download_model(model)
     print(f"Ready: {path}")
     return 0
+
+
+# A packaged install (the .deb) sets itself up for each user the first time it runs: the
+# speech models, the background service and the keyboard shortcuts. Not before these: the
+# service itself, the setup and downloads, an assistant's MCP pipe (stdout is its protocol),
+# checks, and the macOS app.
+NO_SETUP = {"daemon", "install", "setup", "download-model", "mcp", "doctor", "app", "build-app"}
+MODELS_SIZE = "about 1.2 GB"  # Parakeet (int8), Whisper small.en and the voice models
+
+
+def _terminal(command: list[str]) -> list[str] | None:
+    """``command`` in a new terminal window, so a setup opened from the app grid shows its
+    download's progress."""
+
+    for name, flag in (("gnome-terminal", "--"), ("kgx", "--"), ("x-terminal-emulator", "-e")):
+        executable = shutil.which(name)
+        if executable:
+            return [executable, flag, *command]
+    return None
+
+
+def _first_run(command: str | None) -> int | None:
+    """This user's setup, when a packaged install needs it before ``command``.
+
+    None to go on with ``command``; else the exit status to stop with.
+    """
+
+    if IS_MACOS or command in NO_SETUP:
+        return None
+    needed = user_setup_needed()
+    if needed is None:
+        return None
+    if needed == "upgraded":
+        # The service still runs the version before the upgrade until it restarts.
+        subprocess.run(
+            ["systemctl", "--user", "try-restart", "talkies.service"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        mark_user_setup()
+        return None
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        status = setup()
+        if status:
+            return status
+        return 0 if command is None else None  # a bare `talkies` would start dictating
+    # From the app grid (no terminal): the setup opens one for the download, then the window.
+    talkies = talkies_command()
+    terminal = _terminal([*talkies, "setup", "--open"])
+    if terminal and _launch(terminal):
+        return 0
+    from .daemon import notify
+
+    notify(
+        "Setting up Talkies",
+        f"Downloading the speech models ({MODELS_SIZE}). Talkies opens when they are ready.",
+    )
+    ensure_user_dirs()
+    with (runtime_dir() / "setup.log").open("ab") as log:
+        subprocess.Popen(
+            [*talkies, "setup", "--open"],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
+    return 0
+
+
+def setup(*, open_window: bool = False, hotkey: str = HOTKEY) -> int:
+    """Set Talkies up for this user: the speech models, then the service and shortcuts.
+
+    A packaged install runs it on its first use (_first_run); ``talkies setup`` runs it again.
+    """
+
+    import fcntl
+
+    ensure_user_dirs()
+    lock = (state_dir() / "setup.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("Talkies is already being set up in another window.")
+        return 0
+    print("Setting up Talkies for you. This happens once.\n")
+    print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
+    try:
+        models = _download_model("auto")
+    except Exception as exc:  # the network, the disk, the model hub: say so and go on
+        print(f"   Couldn't download them: {exc}")
+        models = 1
+    print("\n2. Talkies' background service and keyboard shortcuts.")
+    try:
+        service_path, hotkey_command = install(hotkey)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"   Couldn't set them up: {exc}")
+        service_path = None
+    else:
+        print(f"   Service: {service_path}")
+        if hotkey_command:
+            print(f"   Dictation: {hotkey} (press, speak, press again)")
+            print(f"   Voice note: {NOTE_BINDING} (again to save)")
+    if models == 0 and service_path:
+        mark_user_setup()
+        print("\nTalkies is ready. Press Ctrl+Super+Space, speak, then press it again.")
+        if open_window:
+            main(["dashboard"])
+        return 0
+    print("\nSetup didn't finish. Run `talkies setup` to try again.")
+    if open_window and sys.stdin.isatty():
+        with contextlib.suppress(EOFError, KeyboardInterrupt):
+            input("Press Enter to close this window.")
+    return 1
 
 
 def import_wispr(args: argparse.Namespace) -> int:
@@ -646,7 +775,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="install Talkies.app and open it at login (macOS), or the user service and "
         "GNOME hotkey (Linux)",
     )
-    install_parser.add_argument("--hotkey", default="<Control><Super>space")
+    install_parser.add_argument("--hotkey", default=HOTKEY)
+    setup_parser = subparsers.add_parser(
+        "setup",
+        help="set Talkies up for this user: speech models, service and shortcuts (Linux)",
+    )
+    setup_parser.add_argument("--hotkey", default=HOTKEY)
+    setup_parser.add_argument("--open", action="store_true", help=argparse.SUPPRESS)
     download = subparsers.add_parser(
         "download-model", help="explicitly download a speech model for offline use"
     )
@@ -783,6 +918,14 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    stop = _first_run(args.command)
+    if stop is not None:
+        return stop
+    if args.command == "setup":
+        if IS_MACOS:
+            print("talkies: on macOS, run `talkies install`", file=sys.stderr)
+            return 2
+        return setup(open_window=args.open, hotkey=args.hotkey)
     if args.command == "daemon":
         logging.basicConfig(
             level=logging.INFO,

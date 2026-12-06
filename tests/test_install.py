@@ -5,11 +5,11 @@ from pathlib import Path
 import pytest
 
 from talkies import install
-from talkies.install import _service_text
+from talkies.install import service_text
 
 
 def test_service_starts_with_the_graphical_session() -> None:
-    unit = _service_text()
+    unit = service_text()
     assert "WantedBy=graphical-session.target" in unit
     assert "PartOf=graphical-session.target" in unit
     assert "default.target" not in unit
@@ -230,3 +230,112 @@ def test_linux_gets_an_app_grid_entry_that_opens_the_window(tmp_path, monkeypatc
     assert icon.read_bytes().lstrip().startswith(b"<")
     spaced = install.install_desktop_entry(["/opt/my apps/python", "-m", "talkies"], home=tmp_path)
     assert 'Exec="/opt/my apps/python" -m talkies dashboard\n' in spaced.read_text()
+
+
+# --- Linux: a packaged install (the .deb) ---------------------------------------------------------
+
+
+def _packaged(tmp_path, monkeypatch, **paths: str) -> dict[str, str]:
+    """A talkies-package.json in this Python's prefix, as scripts/package-linux.sh writes it."""
+
+    import json
+
+    from talkies import package
+
+    data = {"version": "0.1.0", "command": "/usr/bin/talkies", **paths}
+    prefix = tmp_path / "prefix"
+    prefix.mkdir(exist_ok=True)
+    (prefix / package.PACKAGE_FILE).write_text(json.dumps(data))
+    monkeypatch.setattr(package.sys, "prefix", str(prefix))
+    return data
+
+
+def test_package_info_only_in_a_packaged_install(tmp_path, monkeypatch) -> None:
+    from talkies import package
+
+    monkeypatch.setattr(package.sys, "prefix", str(tmp_path))
+    assert package.info() is None
+    _packaged(tmp_path, monkeypatch)
+    assert package.info()["command"] == "/usr/bin/talkies"
+
+
+def test_a_packaged_install_runs_the_packaged_command_not_its_python(tmp_path, monkeypatch) -> None:
+    from talkies import package
+
+    monkeypatch.setattr(package.sys, "prefix", str(tmp_path))
+    assert install.talkies_command()[0] != "/usr/bin/talkies"
+    _packaged(tmp_path, monkeypatch)
+    assert install.talkies_command() == ["/usr/bin/talkies"]
+    unit = service_text(install.talkies_command())
+    assert "ExecStart=/usr/bin/talkies daemon\n" in unit
+
+
+def test_the_gnome_shortcuts_run_the_packaged_command(tmp_path, monkeypatch) -> None:
+    _packaged(tmp_path, monkeypatch)
+    calls: list[list[str]] = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, "@as []\n", "")
+
+    monkeypatch.setattr(install, "IS_MACOS", False)
+    monkeypatch.setattr(install, "_run", run)
+    monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
+    entries: list[list[str]] = []
+    monkeypatch.setattr(install, "install_desktop_entry", lambda command: entries.append(command))
+    _service, command = install.install("<Control>space")
+    assert command == "/usr/bin/talkies toggle"
+    assert entries == [["/usr/bin/talkies"]]
+    commands = [c[-1] for c in calls if c[-2] == "command"]
+    assert commands == [f"/usr/bin/talkies {verb}" for verb in ("toggle", "context", "note")]
+
+
+def test_a_packaged_install_enables_the_packaged_unit(tmp_path, monkeypatch) -> None:
+    vendor = tmp_path / "usr/lib/systemd/user/talkies.service"
+    vendor.parent.mkdir(parents=True)
+    vendor.write_text(service_text(["/usr/bin/talkies"]))
+    _packaged(tmp_path, monkeypatch, unit=str(vendor))
+    home = tmp_path / "home"
+    own = home / ".config/systemd/user/talkies.service"
+    own.parent.mkdir(parents=True)
+    own.write_text("[Service]\nExecStart=/old/venv/bin/python -m talkies daemon\n")
+    calls: list[list[str]] = []
+    monkeypatch.setattr(install, "IS_MACOS", False)
+    monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
+    monkeypatch.setattr(install, "_run", lambda command, **_: calls.append(command))
+    assert install.install_service(home=home) == vendor
+    assert not own.exists()  # it would shadow the package's unit
+    assert "/old/venv" in own.with_name("talkies.service.before-package").read_text()
+    assert calls == [
+        ["systemctl", "--user", "daemon-reload"],
+        ["systemctl", "--user", "reenable", "talkies.service"],
+        ["systemctl", "--user", "restart", "talkies.service"],
+    ]
+
+
+def test_a_packaged_install_uses_its_own_app_grid_entry(tmp_path, monkeypatch) -> None:
+    system_entry = tmp_path / "usr/share/applications/dev.talkies.Window.desktop"
+    system_entry.parent.mkdir(parents=True)
+    system_entry.write_text(install.desktop_entry_text(["/usr/bin/talkies"]))
+    monkeypatch.setattr(install.shutil, "which", lambda _name: None)
+    home = tmp_path / "home"
+    stale = install.install_desktop_entry(["/old/venv/bin/talkies"], home=home)
+    assert stale.exists()
+    _packaged(tmp_path, monkeypatch, desktop=str(system_entry))
+    assert install.install_desktop_entry(["/usr/bin/talkies"], home=home) == system_entry
+    assert not stale.exists()  # it would hide the package's entry
+    assert not (home / ".local/share/icons/hicolor/scalable/apps/dev.talkies.Window.svg").exists()
+    assert "Exec=/usr/bin/talkies dashboard\n" in system_entry.read_text()
+
+
+def test_user_setup_is_needed_once_per_packaged_version(tmp_path, monkeypatch) -> None:
+    from talkies import package
+
+    monkeypatch.setattr(package.sys, "prefix", str(tmp_path))
+    assert install.user_setup_needed(tmp_path / "state") is None  # not packaged
+    _packaged(tmp_path, monkeypatch)
+    assert install.user_setup_needed(tmp_path / "state") == "first"
+    install.mark_user_setup(tmp_path / "state")
+    assert install.user_setup_needed(tmp_path / "state") is None
+    _packaged(tmp_path, monkeypatch, version="0.2.0")
+    assert install.user_setup_needed(tmp_path / "state") == "upgraded"

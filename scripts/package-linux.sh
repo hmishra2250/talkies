@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# Build dist/talkies_<version>_amd64.deb: Talkies for Ubuntu 24.04 (GNOME), installed with
+# `sudo apt install ./talkies_<version>_amd64.deb`. Run it on an x86_64 Linux machine with uv.
+#
+# What goes in, under /opt/talkies:
+#   python/       a self-contained CPython (a copy of uv's python-build-standalone, which runs
+#                 from any folder) with Talkies and its locked dependencies installed in it, and
+#                 talkies-package.json naming the paths below (talkies/package.py reads it)
+#   bin/talkies-window
+#                 the window's launcher: the system Python (python3-gi) running gnome_window.py.
+#                 AppArmor's talkies-window profile attaches to it so WebKit's sandbox
+#                 (bubblewrap) can create its user namespace on Ubuntu 24.04.
+# and /usr/bin/talkies, the systemd user unit, the app grid entry, the icon and the profile.
+# Models are not bundled: the first run downloads them (talkies setup).
+#
+# Offline by default (uv --offline): everything comes from uv's cache and an installed
+# uv-managed Python. TALKIES_PACKAGE_ONLINE=1 lets uv download what is missing.
+#   TALKIES_PYTHON_VERSION  the uv-managed CPython to bundle (default: 3.12, else 3.13)
+#   TALKIES_MAINTAINER      the control file's Maintainer (default: the last commit's author)
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+REPO="$PWD"
+PREFIX=/opt/talkies
+COMMAND=/usr/bin/talkies
+LAUNCHER="$PREFIX/bin/talkies-window"
+DESKTOP_ID=dev.talkies.Window
+UNIT=/usr/lib/systemd/user/talkies.service
+PROFILE=/etc/apparmor.d/talkies-window
+
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || {
+  echo "package-linux.sh builds an amd64 .deb: run it on x86_64 Linux" >&2
+  exit 1
+}
+for tool in uv dpkg-deb; do
+  command -v "$tool" >/dev/null || { echo "package-linux.sh needs $tool" >&2; exit 1; }
+done
+OFFLINE=(--offline)
+[[ "${TALKIES_PACKAGE_ONLINE:-0}" == 1 ]] && OFFLINE=()
+
+VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/talkies/__init__.py)"
+[[ -n "$VERSION" ]] || { echo "no __version__ in src/talkies/__init__.py" >&2; exit 1; }
+MAINTAINER="${TALKIES_MAINTAINER:-$(git log -1 --format='%an <%ae>' 2>/dev/null || true)}"
+MAINTAINER="${MAINTAINER:-Talkies <talkies@localhost>}"
+
+# -- the Python: uv's python-build-standalone, which finds its own files wherever it is copied
+find_python() {
+  uv python find --managed-python --no-project "$1" "${OFFLINE[@]}" 2>/dev/null
+}
+if [[ -n "${TALKIES_PYTHON_VERSION:-}" ]]; then
+  SOURCE_PYTHON="$(find_python "$TALKIES_PYTHON_VERSION")" || {
+    echo "No uv-managed CPython $TALKIES_PYTHON_VERSION: uv python install $TALKIES_PYTHON_VERSION" >&2
+    exit 1
+  }
+else
+  SOURCE_PYTHON="$(find_python 3.12 || find_python 3.13)" || {
+    echo "No uv-managed CPython 3.12 or 3.13: uv python install 3.12 (about 30 MB)" >&2
+    exit 1
+  }
+fi
+SOURCE_PREFIX="$(cd "$(dirname "$SOURCE_PYTHON")/.." && pwd -P)"
+PY_VERSION="$("$SOURCE_PYTHON" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+printf 'Bundling CPython %s from %s\n' "$("$SOURCE_PYTHON" -I -V | cut -d' ' -f2)" "$SOURCE_PREFIX"
+
+BUILD="$REPO/build/deb"
+ROOT="$BUILD/root"
+OUT="$REPO/dist/talkies_${VERSION}_amd64.deb"
+rm -rf "$BUILD"
+mkdir -p "$ROOT/DEBIAN" "$ROOT$PREFIX/bin" "$REPO/dist"
+umask 022
+
+STAGED="$ROOT$PREFIX/python"
+cp -a "$SOURCE_PREFIX" "$STAGED"
+PY="$STAGED/bin/python$PY_VERSION"
+STDLIB="$STAGED/lib/python$PY_VERSION"
+# Not needed to run Talkies: pip (nothing installs into a package's files), IDLE, headers.
+rm -rf "$STAGED/bin/"{pip,pip3,"pip$PY_VERSION",idle3,"idle$PY_VERSION",pydoc3,"pydoc$PY_VERSION"} \
+  "$STAGED/bin/"python*-config "$STDLIB/site-packages/"pip "$STDLIB/site-packages/"pip-*.dist-info \
+  "$STDLIB/ensurepip" "$STDLIB/idlelib" "$STAGED/include" "$STAGED/share"
+
+# -- Talkies and its locked dependencies, into that Python
+echo "Installing Talkies and its locked dependencies…"
+uv build --wheel "${OFFLINE[@]}" --out-dir "$BUILD/wheel" --quiet
+uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt \
+  --output-file "$BUILD/requirements.txt" --quiet
+PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --compile-bytecode
+  --link-mode copy --quiet)
+if ! "${PIP[@]}" -r "$BUILD/requirements.txt" "$BUILD"/wheel/talkies_local-*.whl; then
+  [[ ${#OFFLINE[@]} -gt 0 ]] || exit 1
+  # Offline, uv's cache may hold other versions than uv.lock's: take the newest it has that
+  # pyproject.toml allows, and say which (TALKIES_PACKAGE_ONLINE=1 fetches the locked ones).
+  echo "uv.lock's versions aren't all in uv's cache: resolving from the cache instead" >&2
+  "${PIP[@]}" "$BUILD"/wheel/talkies_local-*.whl
+fi
+uv pip freeze --python "$PY" | grep -v '^talkies-local' > "$BUILD/installed.txt"
+if ! diff -q <(grep -v '^ *#' "$BUILD/requirements.txt" | sed 's/ *;.*//' | sort) \
+  <(sort "$BUILD/installed.txt") >/dev/null; then
+  echo "Versions that differ from uv.lock (left: locked, right: bundled):"
+  diff <(grep -v '^ *#' "$BUILD/requirements.txt" | sed 's/ *;.*//' | sort) \
+    <(sort "$BUILD/installed.txt") | grep '^[<>]' |
+    grep -v -E 'mlx|pyobjc|^< (colorama|setuptools)' || true
+fi
+SITE="$STDLIB/site-packages"
+[[ -f "$SITE/talkies/gnome_window.py" ]] || { echo "talkies did not install" >&2; exit 1; }
+
+# Scripts the dependencies installed point at the build folder: point them at /opt.
+grep -rlI --null "$STAGED" "$STAGED/bin" 2>/dev/null |
+  xargs -0 -r sed -i "s|$STAGED|$PREFIX/python|g"
+find "$SITE" -name direct_url.json -delete  # the wheel's build path, nothing else reads it
+if leaks="$(grep -rlI "$BUILD" "$ROOT" 2>/dev/null | head -5)" && [[ -n "$leaks" ]]; then
+  printf 'Files still naming the build folder:\n%s\n' "$leaks" >&2
+  exit 1
+fi
+
+cat > "$STAGED/talkies-package.json" <<EOF
+{
+  "version": "$VERSION",
+  "command": "$COMMAND",
+  "window": "$LAUNCHER",
+  "unit": "$UNIT",
+  "desktop": "/usr/share/applications/$DESKTOP_ID.desktop"
+}
+EOF
+
+# -- the commands
+mkdir -p "$ROOT/usr/bin"
+cat > "$ROOT$COMMAND" <<EOF
+#!/bin/sh
+# Talkies, in its own Python under $PREFIX (isolated: no PYTHONPATH, user site or current folder).
+exec $PREFIX/python/bin/python$PY_VERSION -I -m talkies "\$@"
+EOF
+cat > "$ROOT$LAUNCHER" <<EOF
+#!/bin/sh
+# The Talkies window: GTK 4, libadwaita and WebKit from the system Python (python3-gi).
+# AppArmor's talkies-window profile attaches to this file, and the Python it runs inherits it,
+# so WebKit's sandbox can create its user namespace on Ubuntu 24.04.
+exec /usr/bin/python3 -I $PREFIX/python/lib/python$PY_VERSION/site-packages/talkies/gnome_window.py "\$@"
+EOF
+chmod 0755 "$ROOT$COMMAND" "$ROOT$LAUNCHER"
+
+# -- the user unit, app grid entry and icon, written by Talkies' own code
+mkdir -p "$ROOT$(dirname "$UNIT")" "$ROOT/usr/share/applications" \
+  "$ROOT/usr/share/icons/hicolor/scalable/apps" "$ROOT/etc/apparmor.d" \
+  "$ROOT/usr/share/doc/talkies"
+"$PY" -I -B - "$COMMAND" "$ROOT$UNIT" "$ROOT/usr/share/applications/$DESKTOP_ID.desktop" <<'EOF'
+import sys
+from pathlib import Path
+
+from talkies.install import desktop_entry_text, service_text
+
+command, unit, desktop = sys.argv[1:]
+Path(unit).write_text(service_text([command]), encoding="utf-8")
+Path(desktop).write_text(desktop_entry_text([command]), encoding="utf-8")
+EOF
+cp "$SITE/talkies/assets/icon.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$DESKTOP_ID.svg"
+cp LICENSE "$ROOT/usr/share/doc/talkies/copyright"
+cp "$BUILD/installed.txt" "$ROOT/usr/share/doc/talkies/python-packages.txt"
+
+# -- AppArmor: user namespaces for the window's launcher only (as Ubuntu does for Epiphany)
+cat > "$ROOT$PROFILE" <<EOF
+# Lets the Talkies window's web view sandbox its pages: WebKit starts them in bubblewrap,
+# which needs an unprivileged user namespace, and Ubuntu 24.04 allows those only to programs
+# with a profile. Like Ubuntu's own browser profiles, this one confines nothing else.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile talkies-window $LAUNCHER flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/talkies-window>
+}
+EOF
+echo "$PROFILE" > "$ROOT/DEBIAN/conffiles"
+
+# -- maintainer scripts
+cat > "$ROOT/DEBIAN/postinst" <<EOF
+#!/bin/sh
+set -e
+if [ "\$1" = configure ]; then
+  # Load the window's AppArmor profile now, where AppArmor is on (it loads at boot after).
+  if [ -x /usr/sbin/apparmor_parser ] && aa-enabled --quiet 2>/dev/null; then
+    apparmor_parser -r -T -W $PROFILE ||
+      echo "talkies: could not load $PROFILE; the window will run without WebKit's sandbox" >&2
+  fi
+  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+  fi
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
+fi
+exit 0
+EOF
+cat > "$ROOT/DEBIAN/prerm" <<EOF
+#!/bin/sh
+set -e
+# Unload the window's AppArmor profile when Talkies is removed (not on an upgrade).
+if [ "\$1" = remove ] && [ -x /usr/sbin/apparmor_parser ] && aa-enabled --quiet 2>/dev/null; then
+  apparmor_parser -R $PROFILE 2>/dev/null || true
+fi
+exit 0
+EOF
+cat > "$ROOT/DEBIAN/postrm" <<EOF
+#!/bin/sh
+set -e
+case "\$1" in
+  remove|purge)
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q /usr/share/applications || true
+    fi
+    ;;
+esac
+if [ "\$1" = purge ]; then
+  rm -f $PROFILE /etc/apparmor.d/local/talkies-window
+  rm -f /var/cache/apparmor/*/talkies-window 2>/dev/null || true
+fi
+exit 0
+EOF
+chmod 0755 "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/prerm" "$ROOT/DEBIAN/postrm"
+
+# -- control
+INSTALLED_KB="$(du -sk --exclude=DEBIAN "$ROOT" | cut -f1)"
+cat > "$ROOT/DEBIAN/control" <<EOF
+Package: talkies
+Version: $VERSION
+Architecture: amd64
+Maintainer: $MAINTAINER
+Installed-Size: $INSTALLED_KB
+Section: sound
+Priority: optional
+Depends: libc6 (>= 2.35), python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
+Recommends: apparmor, gnome-terminal | x-terminal-emulator
+Description: dictation, voice notes and meetings, transcribed on this computer
+ Hold a key, speak, and the text is pasted at your cursor. Talkies also records
+ voice notes and meetings and transcribes them with local speech models
+ (Parakeet and Whisper): nothing leaves the computer.
+ .
+ This build is for GNOME on Xorg (paste uses xdotool and xclip). It brings its
+ own Python under /opt/talkies; the speech models (about 1.2 GB) are downloaded
+ the first time each user runs it.
+EOF
+
+# Root owns everything; nothing is writable but by root.
+chmod -R u+rwX,go+rX,go-w "$ROOT"
+echo "Building $OUT…"
+dpkg-deb --root-owner-group -Zxz --build "$ROOT" "$OUT" >/dev/null
+printf 'Built %s (%s, %s MB installed)\n' "$OUT" "$(du -h "$OUT" | cut -f1)" \
+  "$((INSTALLED_KB / 1024))"

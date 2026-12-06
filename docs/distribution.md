@@ -144,4 +144,94 @@ context. Developer ID with notarization is the route for the real app.
 
 ## Linux
 
-The lead is writing the `.deb`; this section is a placeholder until then.
+Talkies for Linux ships as one Debian package, `talkies_<version>_amd64.deb`, for Ubuntu 24.04
+on GNOME with Xorg. It needs no browser and nothing installed beforehand: apt brings the
+desktop pieces, and Talkies brings its own Python.
+
+### Building the package
+
+On an x86_64 Linux machine with [uv](https://docs.astral.sh/uv/) and `dpkg-deb`:
+
+```bash
+scripts/package-linux.sh
+```
+
+It writes `dist/talkies_<version>_amd64.deb` (about 120 MB; about 560 MB installed). It runs
+offline: the Python is a copy of a uv-managed CPython (3.12 if installed, else 3.13; set
+`TALKIES_PYTHON_VERSION` to choose), and the dependencies come from uv's cache. When the cache
+lacks some of `uv.lock`'s versions, it installs the newest cached versions `pyproject.toml`
+allows and lists the differences. `TALKIES_PACKAGE_ONLINE=1` lets uv download the locked
+versions instead. `TALKIES_MAINTAINER="Name <email>"` sets the package's Maintainer field.
+
+The package installs:
+
+| Path | What it is |
+| --- | --- |
+| `/opt/talkies/python/` | Talkies and its dependencies in a self-contained CPython (`talkies-package.json` lists the paths below) |
+| `/usr/bin/talkies` | the `talkies` command |
+| `/opt/talkies/bin/talkies-window` | the window's launcher: the system Python (python3-gi) running GTK 4, libadwaita and WebKit |
+| `/etc/apparmor.d/talkies-window` | lets that launcher create the user namespace WebKit's sandbox (bubblewrap) needs on Ubuntu 24.04, as Ubuntu's own profiles do for browsers |
+| `/usr/lib/systemd/user/talkies.service` | the background service, enabled for each user on first run |
+| `/usr/share/applications/dev.talkies.Window.desktop`, hicolor icon | Talkies in the app grid |
+
+The speech models aren't in the package. Each user downloads them on first run.
+
+### Installing it (for a teammate)
+
+Copy the `.deb` over, then:
+
+```bash
+sudo apt install ./talkies_0.1.0_amd64.deb
+```
+
+The `./` matters: it tells apt this is a file, so apt also installs the dependencies (GTK 4,
+libadwaita, WebKitGTK, ffmpeg, xdotool, xclip and a few X11 tools). Installing loads the
+AppArmor profile for the window. Nothing else needs to be set up.
+
+### First run
+
+Open **Talkies** from the app grid, or run `talkies` in a terminal. The first time, Talkies sets
+itself up for you:
+
+1. It downloads the speech models (about 1.2 GB: Parakeet, Whisper small.en as a fallback, and
+   the models that tell meeting speakers apart) into `~/.cache/huggingface`, showing their
+   progress. From the app grid, this happens in a terminal window that Talkies opens. After
+   this, transcription runs offline.
+2. It enables and starts the background service (`systemctl --user status talkies`).
+3. It adds the GNOME shortcuts: Ctrl+Super+Space to dictate (press, speak, press again),
+   Ctrl+Super+N for a voice note and Ctrl+Super+M to paste the meeting so far.
+4. It opens the Talkies window.
+
+If the download fails, for example when you're offline, run `talkies setup` to try again. Run
+`talkies doctor` to check the setup. After an upgrade, the next `talkies` command restarts the
+service on the new version.
+
+Dictation pastes with xdotool and xclip, so it needs an **Xorg** session ("Ubuntu on Xorg" on
+the login screen). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12
+cuBLAS and cuDNN 9 libraries are installed, and falls back to the CPU without them.
+
+### Uninstalling
+
+First, each user who ran Talkies stops its service, while the unit is still installed:
+
+```bash
+systemctl --user disable --now talkies.service
+```
+
+Then remove the package:
+
+```bash
+sudo apt remove talkies   # the program; also unloads the window's AppArmor profile
+sudo apt purge talkies    # also deletes /etc/apparmor.d/talkies-window
+```
+
+`apt remove` keeps the AppArmor profile file, as Debian keeps every file in /etc until a purge.
+It grants nothing then: it applies only to `/opt/talkies/bin/talkies-window`, which is gone.
+
+Each user's own files stay until that user deletes them. Transcripts and recordings are in
+`~/.local/share/talkies`, settings are in `~/.config/talkies`, and state is in
+`~/.local/state/talkies`. The models are in `~/.cache/huggingface/hub`:
+`models--istupakov--parakeet-tdt-0.6b-v2-onnx`, `models--Systran--faster-whisper-small.en`,
+`models--csukuangfj--sherpa-onnx-pyannote-segmentation-3-0` and
+`models--csukuangfj--speaker-embedding-models`. The shortcuts are in Settings > Keyboard >
+Custom Shortcuts.
