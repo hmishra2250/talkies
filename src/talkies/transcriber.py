@@ -7,6 +7,7 @@ from threading import Lock
 from typing import Any
 
 from .config import TranscriptionConfig
+from .text import collapse_repeats, is_hallucination
 
 LOG = logging.getLogger(__name__)
 
@@ -110,10 +111,10 @@ class Transcriber:
                 condition_on_previous_text=False,
                 word_timestamps=False,
             )
+            heard, _dropped = keep_heard(list(segments))
             return [
                 (float(segment.start), float(segment.end), segment.text.strip())
-                for segment in segments
-                if segment.text.strip()
+                for segment in heard
             ]
 
     def _transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
@@ -132,7 +133,8 @@ class Transcriber:
             condition_on_previous_text=False,
             word_timestamps=False,
         )
-        text = " ".join(segment.text.strip() for segment in segments if segment.text.strip())
+        heard, dropped = keep_heard(list(segments))
+        text = " ".join(segment.text.strip() for segment in heard)
         metadata = {
             "language": getattr(info, "language", self.config.language),
             "language_probability": getattr(info, "language_probability", None),
@@ -140,4 +142,32 @@ class Transcriber:
             "model": self.config.model,
             "backend": self.backend,
         }
+        if dropped:
+            metadata["dropped"] = dropped
         return text.strip(), metadata
+
+
+def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:
+    """The segments Whisper heard, and the text of those it made up (credits from silence,
+    sound tags, punctuation alone, the same line looping)."""
+
+    heard = []
+    dropped = []
+    for segment in segments:
+        text = segment.text.strip()
+        if not text:
+            continue
+        if is_hallucination(
+            text,
+            no_speech_prob=float(getattr(segment, "no_speech_prob", 0.0) or 0.0),
+            avg_logprob=float(getattr(segment, "avg_logprob", 0.0) or 0.0),
+        ):
+            dropped.append(text)
+        else:
+            heard.append(segment)
+    keep = set(collapse_repeats([segment.text for segment in heard]))
+    dropped += [segment.text.strip() for index, segment in enumerate(heard) if index not in keep]
+    heard = [segment for index, segment in enumerate(heard) if index in keep]
+    if dropped:
+        LOG.info("Dropped %d segment(s) Whisper made up", len(dropped))
+    return heard, dropped

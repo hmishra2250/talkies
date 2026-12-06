@@ -37,6 +37,57 @@ def remove_fillers(text: str) -> str:
     return value.strip()
 
 
+# Whisper was trained on subtitled video, and on silence or noise it sometimes "hears" the
+# credits. Nobody dictates these, so they are dropped wherever they appear as a whole segment.
+_NEVER_SPOKEN = re.compile(
+    r"(?:thanks?(?: you)?(?: so much| very much)? for watching(?: and listening)?"
+    r"|(?:please |don'?t forget to )?(?:like (?:and|&) )?subscribe(?: to (?:my|the|our) channel)?"
+    r"|(?:subtitles?|captions?|transcription|translation)s? (?:by|created by|provided by|from) .*"
+    r"|.*\bamara\.org\b.*"
+    r"|(?:i'?ll )?see you (?:in the next video|next video)"
+    r"|blank audio|silence|no speech|inaudible)",
+)
+# Short words Whisper also produces from silence; dropped only when it doubted there was speech.
+_QUIET_PHRASES = frozenset(
+    {"you", "thank you", "thank you very much", "thanks", "bye", "bye bye", "so", "okay", "oh"}
+)
+# A sound written as a tag: [Music], (laughs), *sigh*, ♪♪.
+_SOUND_TAG = re.compile(r"^\s*(?:[\[(*][^\])*]{0,40}[\])*]\s*)+$|^[\s♪♫]+$")
+
+
+def is_hallucination(text: str, *, no_speech_prob: float = 0.0, avg_logprob: float = 0.0) -> bool:
+    """True for a segment Whisper made up rather than heard."""
+
+    if _SOUND_TAG.match(text):
+        return True
+    words = re.sub(r"[^\w\s'.&]", " ", text.lower()).replace("_", " ")
+    words = re.sub(r"\s+", " ", words).strip(" .")
+    if not re.search(r"\w", words):
+        return True  # only punctuation
+    if _NEVER_SPOKEN.fullmatch(words):
+        return True
+    doubtful = no_speech_prob >= 0.4 or avg_logprob < -1.0
+    if doubtful and words in _QUIET_PHRASES:
+        return True
+    # Whisper's own test for a segment with no speech in it.
+    return no_speech_prob > 0.6 and avg_logprob < -1.0
+
+
+def collapse_repeats(texts: list[str], *, limit: int = 2) -> list[int]:
+    """Indexes to keep when Whisper loops: a line repeated more than ``limit`` times in a row
+    is kept once; shorter runs ("No. No.") stay as they are."""
+
+    keep: list[int] = []
+    start = 0
+    for end in range(1, len(texts) + 1):
+        if end < len(texts) and texts[end].strip().lower() == texts[start].strip().lower():
+            continue
+        run = range(start, end)
+        keep.extend(run if len(run) <= limit else [start])
+        start = end
+    return keep
+
+
 def normalize_text(
     text: str,
     *,

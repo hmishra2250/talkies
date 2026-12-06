@@ -49,3 +49,51 @@ def test_words_that_look_like_fillers_stay() -> None:
 def test_normalize_text_removes_fillers_only_when_asked() -> None:
     assert normalize_text("Um, hello", fillers=True) == "Hello"
     assert normalize_text("Um, hello") == "Um, hello"
+
+
+def test_made_up_segments_are_recognised() -> None:
+    from talkies.text import is_hallucination
+
+    for invented in (
+        "Thanks for watching!",
+        "Thank you so much for watching.",
+        "Please subscribe to my channel.",
+        "Subtitles by the Amara.org community",
+        "[BLANK_AUDIO]",
+        "[Music]",
+        "(laughs)",
+        "♪♪",
+        "...",
+    ):
+        assert is_hallucination(invented), invented
+    # Common words count only when Whisper doubted there was speech at all.
+    assert is_hallucination("you", no_speech_prob=0.7)
+    assert is_hallucination("Thank you.", avg_logprob=-1.3)
+    for heard in ("Thank you.", "you", "Okay.", "Thanks for watching the kids tonight."):
+        assert not is_hallucination(heard), heard
+    assert is_hallucination("Ship it.", no_speech_prob=0.8, avg_logprob=-1.5)
+    assert not is_hallucination("Ship it.", no_speech_prob=0.8, avg_logprob=-0.3)
+
+
+def test_looping_lines_are_kept_once() -> None:
+    from talkies.text import collapse_repeats
+
+    assert collapse_repeats(["a", "b", "b", "b", "b", "c"]) == [0, 1, 5]
+    assert collapse_repeats(["No.", "No.", "Fine."]) == [0, 1, 2]
+    assert collapse_repeats([]) == []
+
+
+def test_transcriber_keeps_only_what_was_heard() -> None:
+    from types import SimpleNamespace
+
+    from talkies.transcriber import keep_heard
+
+    def seg(text, no_speech=0.0, logprob=-0.2):
+        return SimpleNamespace(text=f" {text}", no_speech_prob=no_speech, avg_logprob=logprob)
+
+    heard, dropped = keep_heard(
+        [seg("Send the report."), seg("Thanks for watching!"), seg(" "), seg("you", 0.8)]
+        + [seg("Okay.")] * 4
+    )
+    assert [s.text.strip() for s in heard] == ["Send the report.", "Okay."]
+    assert dropped == ["Thanks for watching!", "you", "Okay.", "Okay.", "Okay."]
