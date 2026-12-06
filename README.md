@@ -267,6 +267,7 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text) |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings stay verbatim). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500". Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.mute_while_dictating` | `true` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |

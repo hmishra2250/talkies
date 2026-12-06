@@ -96,6 +96,9 @@ class BehaviorConfig:
     press_enter_command: bool = True
     # "First, milk. Second, eggs." and "bullet point ..." are written as lists.
     spoken_lists: bool = True
+    # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
+    # and notes (meetings stay verbatim); see text.remove_verbal_tics.
+    remove_verbal_tics: bool = True
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
@@ -169,6 +172,8 @@ backtrack = true
 press_enter_command = true
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
+# Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
+remove_verbal_tics = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.

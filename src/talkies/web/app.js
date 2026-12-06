@@ -1212,6 +1212,7 @@ async function setStyle(select) {
 const SWITCHES = [
   ["paste", "Paste into the active app", "Off: the text is only copied"],
   ["remove_fillers", "Remove um and uh", "Fillers are left out of the text"],
+  ["remove_verbal_tics", "Remove verbal tics", "“You know”, “I mean”, filler “like” and words said twice"],
   ["backtrack", "Corrections", "“Scratch that” and “Tuesday, no, Wednesday” fix what you said"],
   ["press_enter_command", "“Press enter”", "Saying it at the end pastes, then presses Return"],
   ["spoken_lists", "Spoken lists", "“First… second…” and “bullet point” become lists"],

@@ -238,6 +238,7 @@ class _DashboardContext:
                 for key in (
                     "paste",
                     "remove_fillers",
+                    "remove_verbal_tics",
                     "backtrack",
                     "press_enter_command",
                     "spoken_lists",

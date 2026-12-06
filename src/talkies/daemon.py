@@ -202,6 +202,7 @@ _MIC_HINT = (
 SWITCHES = (
     "paste",
     "remove_fillers",
+    "remove_verbal_tics",
     "backtrack",
     "press_enter_command",
     "spoken_lists",
@@ -659,6 +660,7 @@ class TalkiesService:
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
             snippets=self.config.snippets if active.mode != "meeting" else None,
             lists=self.config.behavior.spoken_lists and active.mode != "meeting",
+            tics=self.config.behavior.remove_verbal_tics and active.mode != "meeting",
             vocabulary=self._vocabulary(),
             style=style_for(active.app_name, self.config.styles)
             if active.mode == "dictation"
@@ -861,6 +863,7 @@ class TalkiesService:
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
             snippets=self.config.snippets if item["mode"] != "meeting" else None,
             lists=self.config.behavior.spoken_lists and item["mode"] != "meeting",
+            tics=self.config.behavior.remove_verbal_tics and item["mode"] != "meeting",
             vocabulary=self._vocabulary(),
             style=style_for(item.get("app_name"), self.config.styles)
             if item["mode"] == "dictation"

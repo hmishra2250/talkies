@@ -405,3 +405,47 @@ def test_an_edit_suggests_nothing_the_dictionary_already_fixes() -> None:
         {"heard": "Freya", "written": "Priya"}  # a new mishearing of a known name
     ]
     assert learn_corrections("Ask Kriya.", "Ask Priya.", {"kriya": "Priya"}) == []
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        ("It was, you know, fine.", "It was fine."),
+        ("You know, we should ship it.", "We should ship it."),
+        ("I mean, it works.", "It works."),
+        ("So we need like a better cache.", "So we need a better cache."),
+        ("Like, can you check it?", "Can you check it?"),
+        ("That is the the problem.", "That is the problem."),
+        ("I I think so yeah, ship it.", "I think so, ship it."),
+    ],
+)
+def test_verbal_tics_are_removed(said: str, written: str) -> None:
+    assert normalize_text(said, tics=True) == written
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "I like it.",
+        "It feels like a bug.",
+        "It looks like it works.",
+        "Something like that.",
+        "I would like a coffee.",
+        "Use tools like Codex and Claude.",  # examples
+        "It cost like 500 tokens.",  # about
+        "Explain it to me like I'm five.",
+        "Do you know where it is?",
+        "Let you know tomorrow.",
+        "You know how it goes.",
+        "What I mean is simple.",
+        "Yeah, that works.",  # an answer
+        "He had had enough.",
+        "No no, the other one.",
+    ],
+)
+def test_verbal_tics_keep_meaningful_words(kept: str) -> None:
+    assert normalize_text(kept, tics=True) == kept
+
+
+def test_verbal_tics_are_off_unless_asked() -> None:
+    assert normalize_text("It was, you know, fine.") == "It was, you know, fine."

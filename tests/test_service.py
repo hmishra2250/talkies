@@ -1278,3 +1278,16 @@ def test_vocabulary_spells_words_in_every_mode(tmp_path: Path, monkeypatch) -> N
     instance.handle({"command": "set_option", "key": "spell_vocabulary", "value": False})
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said
+
+
+def test_verbal_tics_go_from_dictations_not_meetings(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = "It was, you know, fine."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    expected = {"dictation": "It was fine.", "note": "It was fine.", "meeting": said}
+    for mode, text in expected.items():
+        instance.handle({"command": "start", "mode": mode})
+        assert instance.handle({"command": "stop"})["text"] == text, mode
+    instance.handle({"command": "set_option", "key": "remove_verbal_tics", "value": False})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == said
