@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import queue
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -489,3 +490,21 @@ def test_a_level_reaches_the_pill_as_a_level_not_as_a_ready_state() -> None:
     assert overlay.pill_content(first).shape == "listening"
     assert overlay.level_update(second) == 0.6
     assert second == {"kind": "level", "level": 0.6}
+
+
+def test_the_linux_pill_sits_at_the_bottom_of_the_monitor_with_the_pointer() -> None:
+    # ubunex: a 3440x1440 monitor above a 1920x1200 laptop panel, one 3440x2640 X screen.
+    listing = (
+        "Monitors: 2\n 0: +*eDP-1 1920/344x1200/215+762+1440  eDP-1\n"
+        " 1: +HDMI-1-0 3440/797x1440/334+0+0  HDMI-1-0\n"
+    )
+    monitors = overlay.x_monitors(lambda *a, **k: SimpleNamespace(stdout=listing))
+    assert monitors == [(762, 1440, 1920, 1200), (0, 0, 3440, 1440)]
+    height, margin = overlay._OSD_HEIGHT, overlay._OSD_BOTTOM_MARGIN
+    on_big = overlay.osd_origin(200, (500, 300), monitors, (3440, 2640))
+    assert on_big == (1620, 1440 - height - margin)
+    on_laptop = overlay.osd_origin(200, (1000, 2000), monitors, (3440, 2640))
+    assert on_laptop == (762 + 860, 2640 - height - margin)
+    # Without xrandr: the whole screen, as before.
+    assert overlay.osd_origin(200, (5, 5), [], (1920, 1080)) == (860, 1080 - height - margin)
+    assert overlay.x_monitors(lambda *a, **k: (_ for _ in ()).throw(OSError())) == []

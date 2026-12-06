@@ -486,6 +486,47 @@ _OSD_LEVEL_HEIGHT = 6
 _OSD_BUTTON = 32
 _OSD_BUTTON_PAD = 10
 _OSD_BOTTOM_MARGIN = 48
+
+
+Monitor = tuple[int, int, int, int]  # x, y, width, height on the X screen
+
+
+def x_monitors(run: Callable[..., Any] | None = None) -> list[Monitor]:
+    """The monitors making up the X screen (``xrandr --listmonitors``); empty if unknown."""
+
+    import re
+    import subprocess
+
+    run = run or subprocess.run
+    try:
+        output = run(["xrandr", "--listmonitors"], capture_output=True, text=True, timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for match in re.finditer(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", output or ""):
+        width, height, x, y = (int(group) for group in match.groups())
+        found.append((x, y, width, height))
+    return found
+
+
+def osd_origin(
+    width: int, pointer: tuple[int, int], monitors: list[Monitor], screen: tuple[int, int]
+) -> tuple[int, int]:
+    """Where the Linux pill goes: centred at the bottom of the monitor the pointer is on. With
+    several monitors the X screen spans them all, and its centre can be on none, or on the
+    one the user isn't looking at."""
+
+    px, py = pointer
+    area = next(
+        (m for m in monitors if m[0] <= px < m[0] + m[2] and m[1] <= py < m[1] + m[3]),
+        monitors[0] if monitors else (0, 0, *screen),
+    )
+    left, top, area_width, area_height = area
+    x = left + int((area_width - width) / 2)
+    y = max(top, top + area_height - _OSD_HEIGHT - _OSD_BOTTOM_MARGIN)
+    return x, y
+
+
 _OSD_FRAME_MS = 40
 
 # docs/design-system/v2, "The pill" (GNOME): a #1C2729 capsule with the Mac pill's rim, since GTK
@@ -792,6 +833,14 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     )
     canvas.pack()
 
+    seen_monitors: list[Any] = [0.0, []]
+
+    def current_monitors() -> list[Monitor]:
+        # Asked again after a while: a monitor plugged in or out moves the pill with it.
+        if time.monotonic() - seen_monitors[0] > 10:
+            seen_monitors[:] = [time.monotonic(), x_monitors()]
+        return seen_monitors[1]
+
     # Map once off-screen so the X window exists before the first real state needs shaping.
     window.geometry("1x1+-10000+-10000")
     window.deiconify()
@@ -1062,8 +1111,12 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         current.clear()
         current.update(state)
         layout = draw(state)
-        x = int((window.winfo_screenwidth() - layout.width) / 2)
-        y = max(0, window.winfo_screenheight() - _OSD_HEIGHT - _OSD_BOTTOM_MARGIN)
+        x, y = osd_origin(
+            layout.width,
+            window.winfo_pointerxy(),
+            current_monitors(),
+            (window.winfo_screenwidth(), window.winfo_screenheight()),
+        )
         window.geometry(f"{layout.width}x{_OSD_HEIGHT}+{x}+{y}")
         window.update_idletasks()
         if shaper is not None:
