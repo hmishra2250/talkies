@@ -129,10 +129,22 @@ at 0.81-0.95 and different people's at 0.44 at most; with 10-30 s voices the two
 of 16 main voices in the four later meetings were named right and none wrong; the 5 left
 unnamed were fragments under a minute.
 
-Known limits: a line where the speaker changes mid-sentence goes to whoever said most of it
-(about a quarter of words were in such lines here, mostly short replies over someone else).
-On Linux, Parakeet's lines are whole chunks of up to 25 s rather than sentences, so this
-matters more there. People in the room with the user share the microphone and stay "You".
+Splitting lines at speaker changes: in a meeting, Parakeet keeps when each word starts (from
+its tokens: one starting with a space starts a word; MLX gives them per sentence, onnx-asr per
+chunk via `with_timestamps()`), and segments carry them as `words`. While recording, each
+word is You or Them by the louder channel over it; after the meeting, each word on the call
+side takes the voice heard over it. A line is cut where that changes, but a run under 5 words
+or 2 s joins its longer neighbour (unheard words join theirs), since a short run is more
+often bleed or a mistimed word than a turn. Scored word by word on AMI calls (one person's
+headset as the user, the other three mixed as the call; four setups per meeting): 91.5 ->
+92.7% of words to the right person on ES2004a (where the run size was chosen) and 89.6 ->
+91.7% on IS1009a (not used to choose it). Whisper gives no word times here, so its lines stay
+whole. The window and MCP get segments without word times, and voices without voiceprints.
+
+Known limits: a reply of a word or two over someone else stays in their line. On Linux the
+word times are untested against real speech (the tests use onnx-asr's documented output);
+without them a line is a whole chunk of up to 25 s, as before. People in the room with the
+user share the microphone and stay "You".
 
 ### 2. Ask about this meeting (done)
 

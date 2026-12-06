@@ -51,10 +51,36 @@ def test_segments_carry_their_offset_and_skip_made_up_text(monkeypatch) -> None:
     transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v2"))
     transcriber._model = object()
     monkeypatch.setattr(parakeet, "_stretches", lambda samples: [(0.0, samples), (30.0, samples)])
-    replies = iter([[(0.0, 2.0, "Ship it.")], [(1.0, 3.0, "[Music]"), (3.0, 5.0, "Tomorrow.")]])
-    monkeypatch.setattr(transcriber, "_recognise", lambda _samples: next(replies))
+    batches = [
+        [(0.0, 2.0, "Ship it.", [0.0, 0.8])],
+        [(1.0, 3.0, "[Music]", None), (3.0, 5.0, "Tomorrow.", None)],
+    ]
+    replies = iter(batches * 2)
+    monkeypatch.setattr(transcriber, "_recognise", lambda _samples, words=False: next(replies))
     segments = transcriber.transcribe_samples(np.zeros(160, dtype=np.float32))
     assert segments == [(0.0, 2.0, "Ship it."), (33.0, 35.0, "Tomorrow.")]
+    # A meeting keeps when each word starts, moved by the stretch's offset too.
+    assert transcriber.transcribe_words(np.zeros(160, dtype=np.float32)) == [
+        (0.0, 2.0, "Ship it.", [0.0, 0.8]),
+        (33.0, 35.0, "Tomorrow.", None),
+    ]
+
+
+def test_word_starts_come_from_tokens_that_begin_with_a_space() -> None:
+    class Token:
+        def __init__(self, text: str, start: float) -> None:
+            self.text, self.start = text, start
+
+    tokens = [
+        Token(" It", 1.0),
+        Token("'", 1.2),
+        Token("s", 1.3),
+        Token(" s", 1.5),
+        Token("itt", 1.6),
+    ]
+    assert parakeet._word_starts(tokens) == [1.0, 1.5]
+    assert parakeet._word_starts([Token("ok", 0.5)]) == [0.5]  # the first token starts a word
+    assert parakeet._word_starts([Token(" a", 0.0), Token(" b c", 0.4)]) is None  # 2 for 3 words
 
 
 def test_audio_gets_half_a_second_of_silence_after_it(monkeypatch) -> None:
@@ -69,7 +95,7 @@ def test_audio_gets_half_a_second_of_silence_after_it(monkeypatch) -> None:
     transcriber._model = Model()
     monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
     speech = np.ones(16000, dtype=np.float32)
-    assert transcriber._recognise(speech) == [(0.0, 1.0, "ok")]
+    assert transcriber._recognise(speech) == [(0.0, 1.0, "ok", None)]
     assert len(seen[0]) == 16000 + 8000 and not seen[0][16000:].any()
 
 
@@ -92,3 +118,41 @@ def test_onnx_runtime_options_are_lean() -> None:
     assert options.enable_cpu_mem_arena is False
     assert options.entries == {"session.intra_op.allow_spinning": "0"}
     assert parakeet.onnxruntime_options(Runtime, 6).intra_op_num_threads == 6
+
+
+def test_onnx_gives_word_times_for_meetings_only(monkeypatch) -> None:
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v2"))
+
+    class Result:
+        text = "It's sitting now."
+        tokens = [" It", "'", "s", " s", "itt", "ing", " now", "."]
+        timestamps = [0.32, 0.4, 0.48, 0.64, 0.72, 0.8, 1.2, 1.36]
+
+    class Model:
+        def recognize(self, samples, sample_rate):
+            return "It's sitting now."
+
+        def with_timestamps(self):
+            outer = self
+
+            class Timed:
+                def recognize(self, samples, sample_rate):
+                    assert outer is not None
+                    return Result()
+
+            return Timed()
+
+    transcriber._model = Model()
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+    speech = np.ones(16000, dtype=np.float32)
+    assert transcriber._recognise(speech, words=True) == [
+        (0.0, 1.0, "It's sitting now.", [0.32, 0.64, 1.2])
+    ]
+    assert transcriber._recognise(speech) == [(0.0, 1.0, "It's sitting now.", None)]
+
+    class Old(Model):  # an onnx-asr without timestamps: the text alone, as before
+        def with_timestamps(self):
+            raise AttributeError("with_timestamps")
+
+    transcriber._model = Old()
+    assert transcriber._recognise(speech, words=True) == [(0.0, 1.0, "It's sitting now.", None)]

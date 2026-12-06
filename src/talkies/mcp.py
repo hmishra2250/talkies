@@ -468,6 +468,10 @@ class Server:
         }
         if voices:
             metadata["voices"] = voices
+        if isinstance(metadata.get("segments"), list):  # word times: of no use to an assistant
+            metadata["segments"] = [
+                {k: v for k, v in s.items() if k != "words"} for s in metadata["segments"]
+            ]
         item.update(
             text=text,
             note_path=row.get("note_path"),

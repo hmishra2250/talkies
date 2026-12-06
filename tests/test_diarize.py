@@ -207,3 +207,21 @@ def test_recognising_names_each_person_once_and_only_when_sure() -> None:
     # Someone already called Priya in this meeting isn't recognised as Priya again.
     voices["them-5"]["name"] = "priya"
     assert diarize.recognise(voices, known)["them-2"]["name"] is None
+
+
+def test_a_line_with_two_voices_is_split_where_the_voice_changes() -> None:
+    turns = [[0.0, 6.2, 1], [6.2, 13.0, 2]]
+    text = "so we agreed on Friday right yes Friday works for the whole team"
+    words = [float(i) for i in range(13)]
+    segments = [
+        _segment(0.0, 13.0, text=text, words=words),
+        _segment(14.0, 15.0, text="ok"),  # no word times: one voice for the line
+    ]
+    segments[0]["text"] = text
+    out = diarize.assign(segments, turns + [[14.0, 15.0, 2]])
+    assert [(s["text"].split()[0], s.get("voice")) for s in out] == [
+        ("so", "them-1"),
+        ("yes", "them-2"),
+        ("ok", "them-2"),
+    ]
+    assert out[1]["start"] == 6.0 and out[1]["words"][0] == 6.0

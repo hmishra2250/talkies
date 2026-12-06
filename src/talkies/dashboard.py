@@ -755,8 +755,30 @@ def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:
     return max(lower, min(number, upper))
 
 
+def _for_window(metadata: dict[str, object]) -> dict[str, object]:
+    """Metadata without what the window never shows: word times and voiceprints."""
+
+    segments, voices = metadata.get("segments"), metadata.get("voices")
+    if not isinstance(segments, list) and not isinstance(voices, dict):
+        return metadata
+    out = dict(metadata)
+    if isinstance(segments, list):
+        out["segments"] = [
+            {k: v for k, v in s.items() if k != "words"} if isinstance(s, dict) else s
+            for s in segments
+        ]
+    if isinstance(voices, dict):
+        out["voices"] = {
+            key: {k: v for k, v in value.items() if k != "embedding"}
+            if isinstance(value, dict)
+            else value
+            for key, value in voices.items()
+        }
+    return out
+
+
 def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
-    metadata = _parse_metadata(row)
+    metadata = _for_window(_parse_metadata(row))
     text = str(row.get("text") or "")
     status = str(row.get("status") or metadata.get("status") or _default_status(row))
     audio_path = row.get("audio_path")

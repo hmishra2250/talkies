@@ -427,28 +427,48 @@ def assign(
     voice and is shown by its side alone.
     """
 
+    from .live import split_segment
+
+    def heard_most(start: float, end: float, *, nearest: bool) -> int:
+        heard: dict[int, float] = {}
+        for turn_start, turn_end, voice in turns:
+            overlap = min(end, turn_end) - max(start, turn_start)
+            if overlap > 0:
+                heard[int(voice)] = heard.get(int(voice), 0.0) + overlap
+        if heard:
+            return max(heard, key=lambda key: heard[key])
+        if not nearest:
+            return 0
+        gap, voice = min(
+            (max(turn_start - end, start - turn_end), int(v)) for turn_start, turn_end, v in turns
+        )
+        return voice if gap <= 1.0 else 0
+
     out = []
     for segment in segments:
         item = dict(segment)
         item.pop("voice", None)
-        if item.get("speaker") == side and turns:
-            start, end = float(item["start"]), float(item["end"])
-            heard: dict[int, float] = {}
-            for turn_start, turn_end, voice in turns:
-                overlap = min(end, turn_end) - max(start, turn_start)
-                if overlap > 0:
-                    heard[int(voice)] = heard.get(int(voice), 0.0) + overlap
-            if heard:
-                voice = max(heard, key=lambda key: heard[key])
-            else:
-                gap, voice = min(
-                    (max(turn_start - end, start - turn_end), int(v))
-                    for turn_start, turn_end, v in turns
-                )
-                voice = voice if gap <= 1.0 else 0
+        if item.get("speaker") != side or not turns:
+            out.append(item)
+            continue
+        start, end = float(item["start"]), float(item["end"])
+        whole = heard_most(start, end, nearest=True)
+        words = item.get("words") or []
+        pieces = [(item, whole)]
+        if len(words) > 1 and len(words) == len(str(item.get("text") or "").split()):
+            # Word by word, so a line where the speaker changes is split there.
+            ends = [*words[1:], end]
+            labels = [
+                heard_most(float(a), float(b), nearest=False) or None
+                for a, b in zip(words, ends, strict=True)
+            ]
+            if len({label for label in labels if label}) > 1:
+                pieces = [(piece, label or whole) for piece, label in split_segment(item, labels)]
+        for piece, voice in pieces:
+            piece.pop("voice", None)
             if voice:
-                item["voice"] = f"{side}-{voice}"
-        out.append(item)
+                piece["voice"] = f"{side}-{voice}"
+            out.append(piece)
     return out
 
 

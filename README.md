@@ -462,8 +462,9 @@ Talkies is built for a computer that only you log in to. Three things to know:
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
 - "You" and "Them" come from the louder channel, so people in the room with you, on your
   microphone, are all "You". The people on the call are told apart after the meeting, not
-  while it is live, and a line where the speaker changes mid-sentence goes to whoever said
-  most of it. FaceTime calls aren't detected yet; record them from the menu bar.
+  while it is live. A line is split where the speaker changes (Parakeet times each word), but
+  a reply of a word or two over someone else stays in their line. FaceTime calls aren't
+  detected yet; record them from the menu bar.
 - The daemon processes one stop/transcribe operation at a time.
 
 ## Development

@@ -543,3 +543,21 @@ def test_the_people_known_by_voice_can_be_listed_and_forgotten(tmp_path: Path) -
         ]
     finally:
         handle.shutdown()
+
+
+def test_the_window_gets_no_word_times_or_voiceprints() -> None:
+    from talkies.dashboard import _normalise_transcript
+
+    metadata = {
+        "segments": [{"start": 0, "end": 1, "text": "hi", "speaker": "them", "words": [0.0]}],
+        "voices": {"them-1": {"name": "Priya", "seconds": 40.0, "embedding": [0.1, 0.2]}},
+        "model": "parakeet",
+    }
+    item = _normalise_transcript(
+        {"id": 1, "mode": "meeting", "metadata_json": json.dumps(metadata)}
+    )
+    assert item["metadata"] == {
+        "segments": [{"start": 0, "end": 1, "text": "hi", "speaker": "them"}],
+        "voices": {"them-1": {"name": "Priya", "seconds": 40.0}},
+        "model": "parakeet",
+    }

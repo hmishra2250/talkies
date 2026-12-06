@@ -44,9 +44,94 @@ class Segment:
     text: str
     speaker: str | None = None  # "you", "them", or None when unknown
     voice: str | None = None  # "them-2": which voice on that side, once voices are told apart
+    # When each word of ``text`` starts (seconds from the start of the recording), when the
+    # transcriber says: so a line can be split where the speaker changes.
+    words: tuple[float, ...] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        out = asdict(self)
+        if out["words"] is None:
+            del out["words"]
+        else:
+            out["words"] = [round(start, 2) for start in out["words"]]
+        return out
+
+
+# A line is split where the speaker changes, but not for a word or two: a short run is more
+# often the bleed of a loud word, a laugh or a mistimed word than a real turn. Measured on AMI
+# calls (one person's headset as the user, the other three mixed as the call), scored word by
+# word: splitting gave 1.2 points more words to the right person on ES2004a (91.5 -> 92.7%)
+# and 2.1 on IS1009a (89.6 -> 91.7%); runs of 3 words / 1 s and 5 / 2 s did about as well,
+# 1 / 0.3 s worse than not splitting.
+SPLIT_MIN_WORDS = 5
+SPLIT_MIN_SECONDS = 2.0
+
+
+def split_segment(segment: dict[str, Any], labels: list[Any]) -> list[tuple[dict[str, Any], Any]]:
+    """A segment cut where the per-word ``labels`` change: (piece, label) for each piece.
+
+    Words with no label (None) go with their neighbours, short runs join the longer neighbour,
+    and each piece keeps its words' times. Without word times (or when they don't match the
+    words) the segment stays whole, with the label heard over most of it.
+    """
+
+    words = segment.get("words")
+    texts = str(segment.get("text") or "").split()
+    if not words or len(words) != len(texts) or len(labels) != len(texts):
+        known = [label for label in labels if label is not None]
+        return [(dict(segment), max(set(known), key=known.count) if known else None)]
+    end = float(segment["end"])
+    times = [float(start) for start in words]
+    lengths = [
+        max(0.0, (times[i + 1] if i + 1 < len(times) else end) - times[i])
+        for i in range(len(times))
+    ]
+    runs: list[list[Any]] = []  # [label, first word, last word + 1]
+    for index, label in enumerate(labels):
+        if runs and runs[-1][0] == label:
+            runs[-1][2] = index + 1
+        else:
+            runs.append([label, index, index + 1])
+
+    def size(run: list[Any]) -> tuple[int, float]:
+        return run[2] - run[1], sum(lengths[run[1] : run[2]])
+
+    def join(at: int) -> None:
+        left = runs[at - 1] if at > 0 else None
+        right = runs[at + 1] if at + 1 < len(runs) else None
+        into = left if right is None or (left is not None and size(left) >= size(right)) else right
+        into[1], into[2] = min(into[1], runs[at][1]), max(into[2], runs[at][2])
+        del runs[at]
+        for index in range(len(runs) - 1):  # neighbours now alike: one run
+            if runs[index][0] == runs[index + 1][0]:
+                runs[index][2] = runs[index + 1][2]
+                del runs[index + 1]
+                break
+
+    while len(runs) > 1:
+        unlabelled = [i for i, run in enumerate(runs) if run[0] is None]
+        short = [
+            i
+            for i, run in enumerate(runs)
+            if size(run)[0] < SPLIT_MIN_WORDS or size(run)[1] < SPLIT_MIN_SECONDS
+        ]
+        if unlabelled:
+            join(unlabelled[0])
+        elif short:
+            join(min(short, key=lambda i: size(runs[i])))
+        else:
+            break
+    pieces = []
+    for number, (label, first, last) in enumerate(runs):
+        piece = dict(segment)
+        piece.update(
+            start=float(segment["start"]) if number == 0 else times[first],
+            end=end if last == len(times) else times[last],
+            text=" ".join(texts[first:last]),
+            words=times[first:last],
+        )
+        pieces.append((piece, label))
+    return pieces
 
 
 def _clock(seconds: float) -> str:
@@ -256,11 +341,29 @@ class LiveTranscript:
         if not len(mono) or float((mono**2).mean()) ** 0.5 < SILENCE_RMS:
             return
         found = []
-        for seg_start, seg_end, text in self._transcribe(mono):
+        for seg_start, seg_end, text, *more in self._transcribe(mono):
             text = text.strip()
-            if text:
-                speaker = self._speaker(chunk, seg_start, seg_end)
-                found.append(Segment(start + seg_start, start + seg_end, text, speaker))
+            if not text:
+                continue
+            words = more[0] if more and more[0] else None
+            segment = {"start": seg_start, "end": seg_end, "text": text, "words": words}
+            labels = []
+            if words and len(words) == len(text.split()):
+                ends = [*words[1:], seg_end]
+                labels = [self._speaker(chunk, a, b) for a, b in zip(words, ends, strict=True)]
+            pieces = split_segment(segment, labels) if labels else [(segment, None)]
+            for piece, speaker in pieces:
+                if not labels:
+                    speaker = self._speaker(chunk, piece["start"], piece["end"])
+                found.append(
+                    Segment(
+                        start + piece["start"],
+                        start + piece["end"],
+                        piece["text"],
+                        speaker,
+                        words=tuple(start + w for w in piece["words"]) if piece["words"] else None,
+                    )
+                )
         self.chunks += 1
         with self._lock:
             self._segments.extend(found)

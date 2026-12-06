@@ -176,6 +176,17 @@ class ParakeetTranscriber:
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
         return [(segment.start, segment.end, segment.text) for segment in heard]
 
+    def transcribe_words(self, samples: Any) -> list[tuple[float, float, str, list[float] | None]]:
+        """Segments with when each of their words starts (None where the model doesn't say)."""
+
+        from .transcriber import keep_heard
+
+        self.load()
+        segments = self._worker.submit(self._recognise_all, samples, words=True).result()
+        self._worker.submit(_release_memory)
+        heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
+        return [(segment.start, segment.end, segment.text, segment.words) for segment in heard]
+
     def close(self) -> None:
         """Let go of the model and the worker thread, so the memory is freed."""
 
@@ -187,20 +198,25 @@ class ParakeetTranscriber:
             self._worker.submit(drop).result()
             self._worker.shutdown(wait=True)
 
-    def _recognise_all(self, samples: Any) -> list[tuple[float, float, str]]:
+    def _recognise_all(
+        self, samples: Any, *, words: bool = False
+    ) -> list[tuple[float, float, str, list[float] | None]]:
         segments = []
         stretches = _stretches(samples)
         for index, (offset, stretch) in enumerate(stretches):
-            for start, end, text in self._recognise(stretch):
+            for start, end, text, starts in self._recognise(stretch, words=words):
                 if text.strip():
-                    segments.append((offset + start, offset + end, text.strip()))
+                    starts = [offset + word for word in starts] if starts else None
+                    segments.append((offset + start, offset + end, text.strip(), starts))
             # A long file goes in many stretches; without this MLX kept every stretch's buffers
             # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
             if index < len(stretches) - 1:
                 _release_memory()
         return segments
 
-    def _recognise(self, samples: Any) -> list[tuple[float, float, str]]:
+    def _recognise(
+        self, samples: Any, *, words: bool = False
+    ) -> list[tuple[float, float, str, list[float] | None]]:
         import numpy as np
 
         duration = len(samples) / SAMPLE_RATE
@@ -215,10 +231,25 @@ class ParakeetTranscriber:
             mel = get_logmel(mx.array(samples), self._model.preprocessor_config)
             result = self._model.generate(mel)[0]
             sentences = [
-                (float(item.start), float(item.end), item.text) for item in result.sentences
+                (float(item.start), float(item.end), item.text, _word_starts(item.tokens))
+                for item in result.sentences
             ]
-            return sentences or [(0.0, duration, result.text)]
-        return [(0.0, duration, str(self._model.recognize(samples, sample_rate=SAMPLE_RATE)))]
+            return sentences or [(0.0, duration, result.text, None)]
+        if words:
+            # The same decoding, with when each token starts: one segment, words timed.
+            try:
+                result = self._model.with_timestamps().recognize(samples, sample_rate=SAMPLE_RATE)
+                tokens = [
+                    _Token(str(token), float(start))
+                    for token, start in zip(
+                        result.tokens or [], result.timestamps or [], strict=True
+                    )
+                ]
+                return [(0.0, duration, str(result.text), _word_starts(tokens))]
+            except Exception:  # noqa: BLE001 - an onnx-asr without timestamps: just the text
+                LOG.debug("No word times from onnx-asr", exc_info=True)
+        text = str(self._model.recognize(samples, sample_rate=SAMPLE_RATE))
+        return [(0.0, duration, text, None)]
 
 
 def _release_memory() -> None:
@@ -262,10 +293,33 @@ def onnxruntime_options(onnxruntime: Any, configured_threads: int = 0) -> Any:
 
 
 class _Segment:
-    __slots__ = ("start", "end", "text")
+    __slots__ = ("start", "end", "text", "words")
 
-    def __init__(self, start: float, end: float, text: str) -> None:
-        self.start, self.end, self.text = start, end, text
+    def __init__(
+        self, start: float, end: float, text: str, words: list[float] | None = None
+    ) -> None:
+        self.start, self.end, self.text, self.words = start, end, text, words
+
+
+class _Token:
+    __slots__ = ("text", "start")
+
+    def __init__(self, text: str, start: float) -> None:
+        self.text, self.start = text, start
+
+
+def _word_starts(tokens: list[Any]) -> list[float] | None:
+    """When each word of a sentence starts: a token beginning with a space starts a word.
+
+    None when that doesn't give one time per word of the text (so nothing is split wrongly).
+    """
+
+    starts = []
+    for token in tokens:
+        if (not starts or str(token.text).startswith(" ")) and str(token.text).strip():
+            starts.append(round(float(token.start), 2))
+    text = "".join(str(token.text) for token in tokens)
+    return starts if starts and len(starts) == len(text.split()) else None
 
 
 def _stretches(samples: Any) -> list[tuple[float, Any]]:

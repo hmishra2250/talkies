@@ -367,7 +367,11 @@ class TalkiesService:
             and transcribe_samples
             and self.config.audio.sample_rate == 16000
         ):
-            live = LiveTranscript(destination, transcribe_samples)
+            # A meeting's words keep their times, so lines can be split where the speaker changes.
+            words = getattr(self.transcriber, "transcribe_words", None)
+            live = LiveTranscript(
+                destination, words if mode == "meeting" and words else transcribe_samples
+            )
             live.start()
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None

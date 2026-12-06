@@ -3,7 +3,14 @@ from pathlib import Path
 
 import numpy as np
 
-from talkies.live import LiveTranscript, Segment, format_segments, speaker_label, wav_data_offset
+from talkies.live import (
+    LiveTranscript,
+    Segment,
+    format_segments,
+    speaker_label,
+    split_segment,
+    wav_data_offset,
+)
 
 RATE = 16000
 
@@ -171,3 +178,62 @@ def test_voices_on_the_call_are_named_or_numbered() -> None:
         "[00:02] Speaker 2: Hello. Agreed.",
         "[00:06] You: Good.",
     ]
+
+
+def test_a_line_where_the_speaker_changes_is_split_there() -> None:
+    text = "so we agreed on Friday right yes Friday works for the whole team"
+    words = text.split(" ")
+    segment = {
+        "start": 0.0,
+        "end": 13.0,
+        "text": " ".join(words),
+        "words": [float(i) for i in range(13)],
+    }
+    labels = ["a"] * 6 + ["b", None] + ["b"] * 5
+    pieces = split_segment(segment, labels)
+    assert [(p["text"], label) for p, label in pieces] == [
+        ("so we agreed on Friday right", "a"),
+        ("yes Friday works for the whole team", "b"),  # "Friday", unheard, goes with its own
+    ]
+    assert [(p["start"], p["end"], p["words"][0]) for p, _ in pieces] == [
+        (0.0, 6.0, 0.0),
+        (6.0, 13.0, 6.0),
+    ]
+
+
+def test_a_word_or_two_from_someone_else_does_not_split_a_line() -> None:
+    words = ["I", "think", "we", "should", "ship", "it", "this", "week", "if", "QA", "agrees"]
+    segment = {
+        "start": 2.0,
+        "end": 9.0,
+        "text": " ".join(words),
+        "words": [2 + i * 0.6 for i in range(11)],
+    }
+    labels = ["a"] * 5 + ["b", "b"] + ["a"] * 4  # two words: bleed, not a turn
+    assert split_segment(segment, labels) == [(segment, "a")]
+    # Without word times (or with times that don't match the words): whole, most heard label.
+    bare = {"start": 0.0, "end": 3.0, "text": "one two three"}
+    assert split_segment(bare, ["b", "a", "b"]) == [(bare, "b")]
+    assert split_segment({**bare, "words": [0.0, 1.0]}, ["a", "a", "a"])[0][1] == "a"
+
+
+def test_meeting_words_keep_their_times_and_split_between_you_and_them(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    # 6 s of the microphone, then 6 s of the call, heard as one sentence with word times.
+    append(path, tone(6), tone(6, level=0.02))
+    append(path, tone(6, level=0.02), tone(6))
+    text = " ".join(f"w{i}" for i in range(12))
+
+    def transcribe(mono):
+        return [(0.0, 12.0, text, [float(i) for i in range(12)])]
+
+    live = LiveTranscript(path, transcribe, chunk_seconds=30)
+    segments = live.finish()
+    assert [(s.speaker, s.text.split()[0], s.start, s.end) for s in segments] == [
+        ("you", "w0", 0.0, 6.0),
+        ("them", "w6", 6.0, 12.0),
+    ]
+    assert segments[1].words == tuple(float(i) for i in range(6, 12))
+    assert segments[1].as_dict()["words"] == [6.0, 7.0, 8.0, 9.0, 10.0, 11.0]
+    assert "words" not in Segment(0, 1, "x").as_dict()
