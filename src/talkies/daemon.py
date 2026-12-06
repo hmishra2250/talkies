@@ -1001,6 +1001,11 @@ class TalkiesService:
         threading.Thread(target=work, name="talkies-voices", daemon=True).start()
 
     def _voiced_meeting(self, transcript_id: int | None) -> dict[str, Any]:
+        if transcript_id is None:
+            for row in self.store.search(limit=50, mode="meeting"):
+                if str(row["text"] or "").strip():
+                    return row
+            raise ValueError("No meeting yet: record one, and its speakers are told apart after")
         row = self._saved_meeting(transcript_id)
         if row["mode"] != "meeting":
             raise ValueError("Only meetings have voices to tell apart")

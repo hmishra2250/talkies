@@ -1515,6 +1515,11 @@ def test_naming_voices_relabels_the_meeting_and_alike_names_merge(tmp_path, monk
 
 def test_the_other_side_can_be_named_without_telling_voices_apart(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    none_yet = instance.handle({"command": "voices"})
+    assert none_yet["ok"] is False and none_yet["error"].startswith("No meeting yet")
+    instance.store.save(
+        mode="note", text="a voice note", audio_path=None, note_path=None, metadata={}
+    )
     meeting = instance.store.save(
         mode="meeting",
         text="Hi. Hello.",
