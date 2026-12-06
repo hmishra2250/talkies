@@ -258,6 +258,11 @@ def test_window_url_marks_the_native_shell() -> None:
         == "http://127.0.0.1:8765/?a=1&shell=mac#shortcuts"
     )
     assert macos_app.window_url("http://127.0.0.1:9/?shell=mac").count("shell=mac") == 1
+    # The window says when it draws the sidebar's glass, so the page leaves the sidebar clear.
+    assert (
+        macos_app.window_url("http://127.0.0.1:9/", view="home", vibrancy=True)
+        == "http://127.0.0.1:9/?shell=mac&vibrancy=1#home"
+    )
 
 
 def test_window_metrics_follow_the_design_spec() -> None:

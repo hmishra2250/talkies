@@ -234,17 +234,21 @@ def menu_state(
     return _state("ready", key=key, available=True)
 
 
-def window_url(base: str, *, view: str | None = None) -> str:
+def window_url(base: str, *, view: str | None = None, vibrancy: bool = False) -> str:
     """The dashboard URL for the Talkies window.
 
     ``shell=mac`` (also signalled by the "TalkiesMac" user agent) turns on the page's native-shell
-    layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``.
+    layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``;
+    ``vibrancy`` says the window draws the sidebar material behind the page, which then leaves
+    its sidebar see-through.
     """
 
     parsed = urlparse(base)
     query = [part for part in parsed.query.split("&") if part]
     if "shell=mac" not in query:
         query.append("shell=mac")
+    if vibrancy and "vibrancy=1" not in query:
+        query.append("vibrancy=1")
     fragment = view.lstrip("#") if view else parsed.fragment
     return parsed._replace(query="&".join(query), fragment=fragment).geturl()
 
@@ -948,6 +952,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.show_on_launch = show
             self.window = None
             self.webview = None
+            self.vibrancy = False
             self.loaded_url = None
             self.needs_load = True
             self.pending_view = None
@@ -1316,6 +1321,21 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             container.setAutoresizingMask_(sizable)
             window.setContentView_(container)
             bounds = container.bounds()
+            # The sidebar's glass: the system sidebar material, blurring what is behind the
+            # window, under a web view that leaves its sidebar transparent (?vibrancy=1).
+            self.vibrancy = False
+            try:
+                from AppKit import NSVisualEffectView
+
+                material = NSVisualEffectView.alloc().initWithFrame_(bounds)
+                material.setAutoresizingMask_(sizable)
+                material.setMaterial_(7)  # NSVisualEffectMaterialSidebar
+                material.setBlendingMode_(0)  # behind the window
+                material.setState_(0)  # follows whether the window is active
+                container.addSubview_(material)
+                self.vibrancy = True
+            except Exception:
+                LOG.exception("No sidebar material: the sidebar stays solid")
             width, height = bounds.size.width, bounds.size.height
             config = WKWebViewConfiguration.alloc().init()
             # The page switches on its native-shell layout when it sees this in the user agent.
@@ -1339,9 +1359,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.window = window
             self.webview = webview
             LOG.info(
-                "Window created: %s, min %s, full-size content, transparent title bar",
+                "Window created: %s, min %s, full-size content, transparent title bar, %s",
                 tuple(int(v) for v in window.frame().size),
                 tuple(int(v) for v in window.contentMinSize()),
+                "glass sidebar" if self.vibrancy else "solid sidebar",
             )
 
         @objc.python_method
@@ -1358,7 +1379,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     self.loaded_url = "placeholder"
                 self.needs_load = True
                 return
-            target = window_url(url, view=self.pending_view)
+            target = window_url(url, view=self.pending_view, vibrancy=self.vibrancy)
             self.pending_view = None
             self.needs_load = False
             self.loaded_url = target

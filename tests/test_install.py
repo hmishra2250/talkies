@@ -65,11 +65,14 @@ def test_install_app_replaces_the_daemon_agent(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.macos_bundle.build_app", fake_build)
     monkeypatch.setattr("talkies.daemon.socket_path", lambda: tmp_path / "gone.sock")
     monkeypatch.setattr(install, "ensure_user_dirs", lambda: None)
+    quits: list[str] = []
     app = install.install_app(
         tmp_path / "Talkies.app",
         run=lambda command, check=True: commands.append(command),
         agents_dir=agents,
+        quit_old=lambda: quits.append("asked") or "quit",
     )
+    assert quits == ["asked"]  # an older running copy goes first, or the update never shows
     assert built == [tmp_path / "Talkies.app"] and app == built[0]
     assert not old_agent.exists()
     assert (agents / f"{install.LOGIN_AGENT_LABEL}.plist").exists()
@@ -118,3 +121,13 @@ def test_gnome_gets_the_talk_key_and_the_paste_meeting_shortcut(monkeypatch, tmp
     assert bindings == {"<Control>space", "<Control><Super>m"}
     commands = [c[-1] for c in calls if c[-2] == "command"]
     assert commands[0].endswith(" toggle") and commands[1].endswith(" context")
+
+
+def test_quit_running_app_leaves_a_recording_alone(monkeypatch) -> None:
+    monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: True)
+    monkeypatch.setattr(
+        "talkies.cli.send_request", lambda request, **_: {"ok": True, "state": "recording"}
+    )
+    assert install.quit_running_app() == "busy"
+    monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: False)
+    assert install.quit_running_app() == "none"

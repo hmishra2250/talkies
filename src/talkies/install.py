@@ -150,14 +150,51 @@ def retire_daemon_launch_agent(run=_run, plist_path: Path | None = None) -> bool
     return True
 
 
+def quit_running_app(*, timeout: float = 15.0) -> str:
+    """Quit a Talkies.app that is already running, so the one just built opens in its place.
+
+    ``open -a`` only brings a running copy forward: without this an update reached the page
+    but never the app itself (its window, pill and menu), until the next login. Returns "none"
+    (nothing running), "quit", "busy" (recording or writing up: left alone) or "stuck".
+    """
+
+    from .macos_app import app_lock_path, app_running
+
+    if not app_running():
+        return "none"
+    from .cli import send_request
+
+    status = send_request({"command": "status"}, autostart=False, timeout=5)
+    if status.get("ok") and (
+        status.get("state") == "recording" or status.get("busy") or status.get("writing_up")
+    ):
+        return "busy"
+    try:
+        pid = int(app_lock_path().read_text().split()[0])
+        from AppKit import NSRunningApplication
+
+        app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    except (OSError, ValueError, IndexError, ImportError):
+        return "stuck"
+    if app is None:
+        return "none"
+    app.terminate()
+    deadline = time.monotonic() + timeout
+    while app_running() and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return "stuck" if app_running() else "quit"
+
+
 def install_app(
     app_path: Path | None = None,
     *,
     run=_run,
     launch: bool = True,
     agents_dir: Path | None = None,
+    quit_old=None,
 ) -> Path:
-    """Build Talkies.app, open it at login instead of the bare daemon, and start it."""
+    """Build Talkies.app, open it at login instead of the bare daemon, and start it (in place
+    of an older copy still running)."""
 
     from .daemon import socket_path
     from .macos_bundle import build_app, default_app_path
@@ -173,6 +210,11 @@ def install_app(
         while socket_path().exists() and time.monotonic() < deadline:
             time.sleep(0.1)
     if launch:
+        outcome = (quit_old or quit_running_app)()
+        if outcome == "busy":
+            print("Talkies is recording: quit and reopen it afterwards to use this version.")
+        elif outcome == "stuck":
+            print("The running Talkies did not quit: quit and reopen it to use this version.")
         run(["/usr/bin/open", "-a", str(app), "--args", "--show-window"], check=False)
     return app
 

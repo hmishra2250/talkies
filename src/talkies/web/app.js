@@ -420,7 +420,7 @@ function mountPage() {
       <div class="hist2"><div data-region="list"></div><div data-region="detail"></div></div>`;
   } else if (S.page === "dictionary") {
     nodes.page.innerHTML = `
-      <div class="pg-top"><div><div class="t1">Dictionary</div><div class="cap" data-region="dict-cap"></div></div></div>
+      <div class="pg-top"><div><div class="t1 name">Dictionary</div><div class="cap" data-region="dict-cap"></div></div></div>
       <form class="form" data-form="dict">
         <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="optional: cube control" autocomplete="off" spellcheck="false"></label>
         <label>Write<input class="field" name="replacement" maxlength="200" required placeholder="kubectl" autocomplete="off" spellcheck="false"></label>
@@ -897,7 +897,7 @@ function notesPage() {
   const how = mac()
     ? "Record one from the Talkies menu bar."
     : "Run <code>talkies note</code> to start one, and again to save it.";
-  return `<div class="pg-top"><div><div class="t1">Voice notes</div><div class="cap">${
+  return `<div class="pg-top"><div><div class="t1 name">Voice notes</div><div class="cap">${
     folder ? `Saved as Markdown in ${esc(tidyPath(folder))}. ` : ""
   }${how}</div></div></div>
     ${
@@ -956,7 +956,7 @@ function askPanel(title) {
 function mountMeetings() {
   const shape = meetingShape();
   S.mtgShape = shape;
-  const top = `<div class="pg-top"><div><div class="t1">Meetings</div><div class="cap" data-region="mtg-cap"></div></div><span class="acts" data-region="mtg-acts"></span></div>`;
+  const top = `<div class="pg-top"><div><div class="t1 name">Meetings</div><div class="cap" data-region="mtg-cap"></div></div><span class="acts" data-region="mtg-acts"></span></div>`;
   const past = `<div class="grp-l">Past meetings</div><div data-region="mtg-past"></div>`;
   if (shape === "live") {
     nodes.page.innerHTML = `${top}
@@ -1225,7 +1225,7 @@ function updateShortcuts() {
       ["Cancel", "Use ✕ on the recording overlay; the recording stays in History", "", ""],
     );
   }
-  keys.innerHTML = `<div class="pg-top"><div><div class="t1">Shortcuts</div><div class="cap">${
+  keys.innerHTML = `<div class="pg-top"><div><div class="t1 name">Shortcuts</div><div class="cap">${
     mac()
       ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
       : "Hold keys work on X11. On Wayland, set a shortcut in Settings → Keyboard that runs talkies toggle."
@@ -1341,7 +1341,7 @@ function settingsPage() {
         .map(([status, n]) => row(STATUS_LABELS[status] || status, fmt(n))),
     ],
   ]);
-  return `<div class="t1">${esc(pageLabel("settings"))}</div>
+  return `<div class="t1 name">${esc(pageLabel("settings"))}</div>
     ${groups.map(([title, rows]) => `<div class="grp-l">${title}</div><div class="rows set">${rows.join("")}</div>`).join("")}
     <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
 }
