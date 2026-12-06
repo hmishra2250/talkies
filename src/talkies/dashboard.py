@@ -225,6 +225,7 @@ class _DashboardContext:
                     "remove_fillers",
                     "backtrack",
                     "press_enter_command",
+                    "spoken_lists",
                     "mute_while_dictating",
                     "sound_cues",
                     "keep_dictation_audio",

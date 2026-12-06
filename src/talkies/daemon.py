@@ -197,6 +197,7 @@ SWITCHES = (
     "remove_fillers",
     "backtrack",
     "press_enter_command",
+    "spoken_lists",
     "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
@@ -649,6 +650,7 @@ class TalkiesService:
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
             snippets=self.config.snippets if active.mode != "meeting" else None,
+            lists=self.config.behavior.spoken_lists and active.mode != "meeting",
         )
         submit = False
         if active.mode == "dictation" and self.config.behavior.press_enter_command:
@@ -846,6 +848,7 @@ class TalkiesService:
             fillers=self.config.behavior.remove_fillers,
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
             snippets=self.config.snippets if item["mode"] != "meeting" else None,
+            lists=self.config.behavior.spoken_lists and item["mode"] != "meeting",
         )
         if item["mode"] == "dictation" and self.config.behavior.press_enter_command:
             text, _submit = take_submit_command(text)  # a retry never presses keys

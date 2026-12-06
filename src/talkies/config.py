@@ -90,6 +90,8 @@ class BehaviorConfig:
     backtrack: bool = True
     # Ending a dictation with "press enter" pastes it and then presses Return.
     press_enter_command: bool = True
+    # "First, milk. Second, eggs." and "bullet point ..." are written as lists.
+    spoken_lists: bool = True
     # Mute the speakers while dictating or recording a note (not a meeting), then unmute.
     mute_while_dictating: bool = True
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
@@ -155,6 +157,8 @@ remove_fillers = true
 backtrack = true
 # End a dictation with "press enter" to paste it and press Return (to send a chat message).
 press_enter_command = true
+# Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
+spoken_lists = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = true
 # A short tone when a dictation or note starts and stops.

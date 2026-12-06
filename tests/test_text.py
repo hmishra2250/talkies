@@ -198,3 +198,77 @@ SNIPPETS = {
 )
 def test_snippets(said: str, written: str) -> None:
     assert normalize_text(said, snippets=SNIPPETS) == written
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        # What Parakeet wrote for spoken lists (macOS text-to-speech, Samantha).
+        (
+            "I need three things from the store. First, milk. Second, eggs. Third, bread. Thanks.",
+            "I need three things from the store:\n1. Milk\n2. Eggs\n3. Bread\n\nThanks.",
+        ),
+        (
+            "For the launch we have to do a few things first we update the docs second we email "
+            "the customers and third we publish the post.",
+            "For the launch we have to do a few things:\n1. We update the docs\n"
+            "2. We email the customers\n3. We publish the post",
+        ),
+        (
+            "The plan is number one, fix the login bug, number two, ship the release, number "
+            "three, write the change log.",
+            "The plan is:\n1. Fix the login bug\n2. Ship the release\n3. Write the change log",
+        ),
+        (
+            "Agenda Bullet Point Budget Review Bullet Point Hiring Update Bullet Point Roadmap.",
+            "Agenda:\n- Budget Review\n- Hiring Update\n- Roadmap",
+        ),
+        (
+            "There are two options. One, we delay the launch. Two, we cut the scope.",
+            "There are two options:\n1. We delay the launch\n2. We cut the scope",
+        ),
+        (
+            "Steps: Firstly, open the settings, secondly, turn on sync, finally, restart the app.",
+            "Steps:\n1. Open the settings\n2. Turn on sync\n3. Restart the app",
+        ),
+        (
+            "Our goals are, first, to grow revenue, second, to hire, and finally to ship faster.",
+            "Our goals are:\n1. To grow revenue\n2. To hire\n3. To ship faster",
+        ),
+        (
+            "First, we need approval. Second, we need budget.",
+            "1. We need approval\n2. We need budget",
+        ),
+    ],
+)
+def test_spoken_lists(said: str, written: str) -> None:
+    assert normalize_text(said, lists=True) == written
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "First of all, thank you for coming today.",
+        "At first I thought it was fine, but second thoughts made me check again.",
+        "I came first and she came second.",
+        "Give me a second, I will be right back.",
+        "This is the first time we tried it, and the second time it worked.",
+        "We finished first in the league, second in the cup, and third in the playoffs.",
+        "My number one priority is speed, and my number two is cost.",
+        "He said first and second, and then left.",
+        "First we eat, then we talk, and finally we sleep.",
+        "The meeting is at one, two at the latest.",
+        "One, two, three, go!",
+        "The first to arrive and the second to leave.",
+    ],
+)
+def test_prose_with_ordinals_stays_prose(said: str) -> None:
+    assert normalize_text(said, lists=True) == said
+
+
+def test_lists_need_the_switch_and_keep_the_dictionary() -> None:
+    said = "First, call cube control. Second, deploy."
+    assert normalize_text(said) == said
+    assert normalize_text(said, lists=True, replacements={"cube control": "kubectl"}) == (
+        "1. Call kubectl\n2. Deploy"
+    )

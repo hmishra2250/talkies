@@ -1166,6 +1166,7 @@ const SWITCHES = [
   ["remove_fillers", "Remove um and uh", "Fillers are left out of the text"],
   ["backtrack", "Corrections", "“Scratch that” and “Tuesday, no, Wednesday” fix what you said"],
   ["press_enter_command", "“Press enter”", "Saying it at the end pastes, then presses Return"],
+  ["spoken_lists", "Spoken lists", "“First… second…” and “bullet point” become lists"],
   ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
   ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
   ["keep_dictation_audio", "Keep dictation audio", "So you can listen and retry from History"],

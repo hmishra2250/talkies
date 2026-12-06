@@ -262,6 +262,7 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text) |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.mute_while_dictating` | `true` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
@@ -288,6 +289,12 @@ mark", "exclamation point", "colon", "semicolon", "open quote" / "close quote", 
 with "press enter" (or "hit return") to paste it and press Return, for example to send a chat
 message. Say "scratch that" to take back the sentence you just said, or correct yourself as you
 go: "meet Tuesday, no, Wednesday" is written "meet Wednesday". Set `behavior.paste = false` for clipboard-only operation.
+
+Say a list and it is written as one: "I need three things. First, milk. Second, eggs. Third,
+bread." becomes a heading and a numbered list, and "Agenda, bullet point budget, bullet point
+hiring" a bulleted one. The list starts at "first" (or "number one", or "one,") and the markers
+must come in order; without punctuation around them it takes three items, so "I came first and
+she came second" stays a sentence, as do "first of all" and "at first".
 
 Snippets write saved text when you say a phrase: "my calendar link" becomes the link, "sign off"
 your signature, line breaks included. Add them on the Dictionary page or in `[snippets]`:

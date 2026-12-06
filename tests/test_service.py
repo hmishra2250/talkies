@@ -1226,3 +1226,17 @@ def test_a_dictation_stops_at_its_limit_after_a_countdown(tmp_path: Path, monkey
     _write_mono(instance.active.path, 2, 900)
     instance.check_recording(now=instance.active.started_at.timestamp() + 7200)
     assert instance.active is not None
+
+
+def test_spoken_lists_are_pasted_as_lists_but_not_in_meetings(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = "Shopping. First, milk. Second, eggs."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert instance.injector.value == "Shopping:\n1. Milk\n2. Eggs"
+    instance.handle({"command": "start", "mode": "meeting"})
+    assert instance.handle({"command": "stop"})["text"] == said
+    instance.handle({"command": "set_option", "key": "spoken_lists", "value": False})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == said

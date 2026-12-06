@@ -296,6 +296,220 @@ def take_submit_command(text: str) -> tuple[str, bool]:
     return kept.rstrip(" ,;:"), True
 
 
+# ---- spoken lists ----------------------------------------------------------------------------
+
+_LIST_ORDINALS = [
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+]
+_LIST_COUNTS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+# Words around an ordinal that make it ordinary prose: "at first", "first of all", "a second",
+# "second thoughts", "the first time".
+_LIST_NOT_BEFORE = {
+    "at",
+    "the",
+    "a",
+    "an",
+    "my",
+    "your",
+    "his",
+    "her",
+    "our",
+    "their",
+    "its",
+    "this",
+    "that",
+    "one",
+    "per",
+    "every",
+    "just",
+    "came",
+    "come",
+    "comes",
+    "finished",
+    "was",
+    "is",
+    "be",
+    "in",
+    "for",
+}
+_LIST_NOT_AFTER = {
+    "of",
+    "time",
+    "times",
+    "thing",
+    "things",
+    "place",
+    "half",
+    "hand",
+    "class",
+    "floor",
+    "quarter",
+    "glance",
+    "sight",
+    "aid",
+    "name",
+    "draft",
+    "thought",
+    "thoughts",
+    "guess",
+    "chance",
+    "opinion",
+    "and",
+    "or",
+    "to",
+    "one",
+    "ones",
+    "person",
+    "date",
+    "round",
+    "line",
+    "week",
+    "day",
+    "year",
+    "month",
+    "grade",
+    "language",
+    "base",
+    "lady",
+    "rate",
+    "hand,",
+    "nature",
+    "string",
+    "wind",
+    "order",
+    "edition",
+    "look",
+    "impression",
+    "choice",
+    "priority",
+    "option",
+    "step",
+    "part",
+    "item",
+    "point",
+    "attempt",
+    "try",
+}
+_LIST_BOUNDARY = re.compile(r"(?:^|[.:;!?]\s+|,\s+(?:and\s+)?)$", re.IGNORECASE)
+_LIST_WORD = re.compile(r"[A-Za-z']+")
+_LIST_SENTENCE_END = re.compile(r"[.!?](?=\s|$)")
+
+
+def _markers(text: str) -> list[tuple[int, int, bool]] | None:
+    """(start, end, strong) of each marker of the first spoken list in ``text``, in order.
+
+    A list counts with two or more items when every marker follows punctuation ("First, milk.
+    Second, eggs."), and with three or more when some don't ("first we update the docs second
+    we email the customers and third we publish"), so "I came first and she came second" stays.
+    """
+
+    families = [
+        [
+            rf"(?:{word}|{word}ly)" if word in ("first", "second", "third") else word
+            for word in _LIST_ORDINALS
+        ],
+        [rf"number\s+{word}" for word in _LIST_COUNTS],
+        [rf"{word}(?=,)" for word in _LIST_COUNTS],
+    ]
+    best = None
+    for family, patterns in enumerate(families):
+        found: list[tuple[int, int, bool]] = []
+        position = 0
+        for index, pattern in enumerate(patterns):
+            last = index >= 2 and family == 0
+            alternatives = rf"(?:{pattern}|finally|lastly)" if last else pattern
+            match = None
+            for candidate in re.finditer(
+                rf"(?<![\w'])(?:{alternatives})(?![\w'])", text[position:], re.IGNORECASE
+            ):
+                start, end = position + candidate.start(), position + candidate.end()
+                before = _LIST_WORD.findall(text[:start])
+                after = _LIST_WORD.findall(text[end:])
+                strong = bool(_LIST_BOUNDARY.search(text[:start]))
+                if family == 2 and not strong:
+                    continue
+                if not after:
+                    continue
+                # "Number one" and "One," are explicit; only bare ordinals need these guards.
+                if family == 0 and not strong and before and before[-1].lower() in _LIST_NOT_BEFORE:
+                    continue
+                # "First, to grow revenue": a comma after it marks an item, whatever follows.
+                listed = text[end:].startswith(",") or text[start:end].lower() in (
+                    "finally",
+                    "lastly",
+                )
+                if family == 0 and not listed and after[0].lower() in _LIST_NOT_AFTER:
+                    continue
+                if family == 0 and index == 0 and re.match(r"\s*of\s+all", text[end:], re.I):
+                    continue
+                match = (start, end, strong)
+                break
+            if match is None:
+                break
+            found.append(match)
+            position = match[1]
+            if re.fullmatch(r"finally|lastly", text[match[0] : match[1]], re.IGNORECASE):
+                break
+        counts = len(found) >= 2 and (all(strong for *_, strong in found) or len(found) >= 3)
+        if counts and (best is None or found[0][0] < best[0][0]):
+            best = found
+    return best
+
+
+def _item(text: str) -> str:
+    text = text.strip().lstrip(",:;").strip()
+    text = re.sub(r"(?:,?\s+(?:and|then))?[\s,;.]*$", "", text, flags=re.IGNORECASE)
+    return text[:1].upper() + text[1:]
+
+
+def format_lists(text: str) -> str:
+    """Spoken lists as lists: "Second, eggs" numbered, "bullet point ..." bulleted.
+
+    Words before the list become its heading, ending in a colon. The last item ends with its
+    sentence; what follows becomes a paragraph after the list (and may hold another list).
+    """
+
+    bullets = list(
+        re.finditer(
+            r"(?<![\w'])(?:bullet\s+point|new\s+bullet|next\s+bullet)(?![\w'])[,:]?",
+            text,
+            re.IGNORECASE,
+        )
+    )
+    numbered = _markers(text)
+    if bullets and (numbered is None or bullets[0].start() < numbered[0][0]):
+        spans = [(match.start(), match.end()) for match in bullets]
+        prefix = "- "
+    elif numbered:
+        spans = [(start, end) for start, end, _strong in numbered]
+        prefix = None
+    else:
+        return text
+    pieces = [text[end : spans[index + 1][0]] for index, (_start, end) in enumerate(spans[:-1])]
+    tail = text[spans[-1][1] :]
+    stop = _LIST_SENTENCE_END.search(tail)
+    rest = tail[stop.end() :].strip() if stop else ""
+    pieces.append(tail[: stop.end()] if stop else tail)
+    items = [_item(piece) for piece in pieces]
+    if any(not item for item in items):
+        return text
+    intro = re.sub(r"[\s,.;:]+$", "", text[: spans[0][0]])
+    if prefix is None:
+        lines = [f"{number}. {item}" for number, item in enumerate(items, 1)]
+    else:
+        lines = [f"{prefix}{item}" for item in items]
+    result = (intro + ":\n" if intro else "") + "\n".join(lines)
+    return result + ("\n\n" + format_lists(rest) if rest else "")
+
+
 _TRIGGER_GAP = r"[\s,.;:!?\-\u2013\u2014]+"
 
 
@@ -340,6 +554,7 @@ def normalize_text(
     fillers: bool = False,
     backtrack: bool = False,
     snippets: dict[str, str] | None = None,
+    lists: bool = False,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
@@ -350,6 +565,8 @@ def normalize_text(
         value = spoken_punctuation(value)
         for pattern, replacement in SPOKEN_COMMANDS:
             value = pattern.sub(replacement, value)
+    if lists:
+        value = "\n".join(format_lists(line) for line in value.split("\n"))
     for source, target in (replacements or {}).items():
         value = re.sub(
             rf"\b{re.escape(source)}\b",
