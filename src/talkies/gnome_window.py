@@ -678,16 +678,22 @@ def sandbox_works(run: Callable[..., subprocess.CompletedProcess] | None = None)
     return done.returncode == 0
 
 
-# Opting in to the window where WebKit's sandbox can't start (Ubuntu 24.04 without an
-# AppArmor profile for it). Off by default: the page then opens in the browser, sandboxed.
+# Where WebKit's sandbox can't start (Ubuntu 24.04 without an AppArmor profile for it), the
+# window still opens, without it: it shows only Talkies' own pages from this computer and
+# sends every other address to the browser, and Talkies needs no browser installed. Set to 0
+# to have the dashboard open in the browser instead there.
 UNSANDBOXED_ENV = "TALKIES_WINDOW_WITHOUT_SANDBOX"
 
 
-def sandbox_allowed(run: Callable[..., subprocess.CompletedProcess] | None = None) -> bool:
-    """Whether the window may start here: with WebKit's sandbox, or by the user's choice
-    without it (TALKIES_WINDOW_WITHOUT_SANDBOX=1)."""
+def unsandboxed_refused(env: dict[str, str] | None = None) -> bool:
+    return (os.environ if env is None else env).get(UNSANDBOXED_ENV) == "0"
 
-    return os.environ.get(UNSANDBOXED_ENV) == "1" or sandbox_works(run)
+
+def sandbox_allowed(run: Callable[..., subprocess.CompletedProcess] | None = None) -> bool:
+    """Whether the window may start here: with WebKit's sandbox, or without it unless the
+    user chose the browser there (TALKIES_WINDOW_WITHOUT_SANDBOX=0)."""
+
+    return not unsandboxed_refused() or sandbox_works(run)
 
 
 # WebKit reads this itself: inherited from whatever started Talkies, it would run the page
@@ -697,16 +703,16 @@ WEBKIT_NO_SANDBOX = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"
 
 def settle_sandbox(env: dict[str, str] | None = None) -> bool:
     """Set WebKit's sandbox for the window before WebKit loads; False when it can't start
-    sandboxed and the user hasn't chosen to go without (TALKIES_WINDOW_WITHOUT_SANDBOX=1)."""
+    sandboxed and the user chose the browser there (TALKIES_WINDOW_WITHOUT_SANDBOX=0)."""
 
     env = os.environ if env is None else env
     env.pop(WEBKIT_NO_SANDBOX, None)
     if sandbox_works():
         return True
-    if env.get(UNSANDBOXED_ENV) != "1":
+    if unsandboxed_refused(env):
         return False
-    # The user's choice. The window shows only Talkies' dashboard on this computer and sends
-    # every other address to the browser, so the page it runs unsandboxed is Talkies' own.
+    # The window shows only Talkies' dashboard on this computer and sends every other address
+    # to the browser, so the page it runs unsandboxed is Talkies' own.
     env[WEBKIT_NO_SANDBOX] = "1"
     return True
 

@@ -533,10 +533,16 @@ def test_start_dashboard_with_open_browser_uses_the_window(monkeypatch) -> None:
         handle.server.server_close()
 
 
-def test_without_a_sandbox_the_window_is_opt_in(monkeypatch) -> None:
+def test_without_a_sandbox_the_window_still_opens_unless_the_user_chose_the_browser(
+    monkeypatch,
+) -> None:
+    # No browser is needed: where the sandbox can't start (Ubuntu 24.04) the window opens
+    # anyway, showing only Talkies' own pages; =0 sends the dashboard to the browser instead.
     monkeypatch.delenv(gnome_window.UNSANDBOXED_ENV, raising=False)
     monkeypatch.setattr(gnome_window.shutil, "which", lambda name: "/usr/bin/bwrap")
     blocked = lambda args, **_: SimpleNamespace(returncode=1)  # noqa: E731
+    assert gnome_window.sandbox_allowed(blocked)
+    monkeypatch.setenv(gnome_window.UNSANDBOXED_ENV, "0")
     assert not gnome_window.sandbox_allowed(blocked)
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
     monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: False)
@@ -545,25 +551,22 @@ def test_without_a_sandbox_the_window_is_opt_in(monkeypatch) -> None:
     monkeypatch.setattr(gnome_window, "register_fonts", lambda: None)
     assert gnome_window.main([]) == 3
     assert "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" not in gnome_window.os.environ
-    monkeypatch.setenv(gnome_window.UNSANDBOXED_ENV, "1")
-    assert gnome_window.sandbox_allowed(blocked)
 
 
 def test_an_inherited_webkit_sandbox_switch_is_cleared(monkeypatch) -> None:
     # Set by whatever started Talkies, WebKit would honour it on its own: the window runs
-    # unsandboxed only on the user's opt-in, and only where the sandbox can't start.
+    # unsandboxed only where the sandbox can't start.
     monkeypatch.delenv(gnome_window.UNSANDBOXED_ENV, raising=False)
     env = {gnome_window.WEBKIT_NO_SANDBOX: "1"}
     monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: True)
     assert gnome_window.settle_sandbox(env) and env == {}
-    env = {gnome_window.WEBKIT_NO_SANDBOX: "1", gnome_window.UNSANDBOXED_ENV: "1"}
-    assert gnome_window.settle_sandbox(env)
-    assert gnome_window.WEBKIT_NO_SANDBOX not in env  # the sandbox works: keep it
     monkeypatch.setattr(gnome_window, "sandbox_works", lambda run=None: False)
-    env = {gnome_window.WEBKIT_NO_SANDBOX: "1"}
-    assert not gnome_window.settle_sandbox(env) and env == {}
-    env = {gnome_window.UNSANDBOXED_ENV: "1"}
+    env = {gnome_window.WEBKIT_NO_SANDBOX: "1", gnome_window.UNSANDBOXED_ENV: "0"}
+    assert not gnome_window.settle_sandbox(env)
+    assert gnome_window.WEBKIT_NO_SANDBOX not in env
+    env = {}
     assert gnome_window.settle_sandbox(env) and env[gnome_window.WEBKIT_NO_SANDBOX] == "1"
+    monkeypatch.setenv(gnome_window.UNSANDBOXED_ENV, "0")
     # main() refuses before WebKit loads, with the inherited switch gone.
     monkeypatch.setenv(gnome_window.WEBKIT_NO_SANDBOX, "1")
     monkeypatch.setattr(gnome_window, "register_fonts", lambda: None)
