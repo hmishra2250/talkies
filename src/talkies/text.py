@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
@@ -510,6 +511,101 @@ def format_lists(text: str) -> str:
     return result + ("\n\n" + format_lists(rest) if rest else "")
 
 
+# ---- vocabulary ------------------------------------------------------------------------------
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[^0-9a-z]", "", text.casefold())
+
+
+def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
+    """Spell the user's words as they wrote them, when the transcript nearly has them.
+
+    Parakeet takes no vocabulary prompt, so this corrects afterwards, in two tiers:
+
+    - Squashed matches: the same letters and digits once case, spaces and hyphens are ignored
+      ("PostgresQL", "use effect", "type script" for PostgreSQL, useEffect, TypeScript). A word
+      heard all in lowercase keeps its case ("kubectl" may be the command).
+    - Near spellings of a word written as a name (capitalised, not starting a sentence) when
+      the dictionary word is a name too, of about the same length and at least 0.8 alike:
+      "Jithub" for GitHub, "Kriya" for Priya. Ordinary lowercase words are never touched, so
+      "motion" never becomes "Notion".
+    """
+
+    from difflib import SequenceMatcher
+
+    words = sorted(
+        {word.strip() for word in vocabulary if len(_squash(word)) >= 2},
+        key=lambda word: -len(word),
+    )
+    if not words or not text:
+        return text
+    squashed = {_squash(word): word for word in words}
+    tokens = list(re.finditer(r"[A-Za-z0-9][A-Za-z0-9'+#.-]*[A-Za-z0-9+#]|[A-Za-z0-9]", text))
+    out: list[str] = []
+    position = 0
+    index = 0
+    while index < len(tokens):
+        replaced = False
+        for size in (3, 2, 1):
+            group = tokens[index : index + size]
+            if len(group) < size:
+                continue
+            # Only words joined by spaces or hyphens: never across punctuation.
+            gaps = [text[a.end() : b.start()] for a, b in zip(group, group[1:], strict=False)]
+            if any(not re.fullmatch(r"[ -]", gap) for gap in gaps):
+                continue
+            heard = text[group[0].start() : group[-1].end()]
+            target = squashed.get(_squash(heard))
+            # Case alone is left as heard when it's all lowercase: in a terminal "kubectl" or
+            # "typescript" may be a command, and capitalising it would break the command.
+            if target is not None and heard.casefold() == target.casefold() and heard.islower():
+                target = None
+            if target is None and size == 1:
+                target = _near_name(text, group[0], words, SequenceMatcher)
+            if target is not None and heard != target:
+                out.append(text[position : group[0].start()] + target)
+                position = group[-1].end()
+                index += size
+                replaced = True
+                break
+        if not replaced:
+            index += 1
+    return "".join(out) + text[position:]
+
+
+def vocabulary_terms(initial_prompt: str, replacements: dict[str, str]) -> list[str]:
+    """The user's words: a Wispr-style "Glossary: a, b, c." prompt and the dictionary's targets."""
+
+    terms: list[str] = []
+    glossary = re.match(r"\s*Glossary:\s*(.*?)\.?\s*$", initial_prompt or "", re.DOTALL)
+    if glossary:
+        terms += [term.strip() for term in glossary.group(1).split(",")]
+    terms += [value for value in replacements.values() if "\n" not in value and len(value) <= 40]
+    seen: set[str] = set()
+    return [t for t in terms if t and not (t.casefold() in seen or seen.add(t.casefold()))]
+
+
+def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) -> str | None:
+    heard = token.group()
+    starts_sentence = re.search(r"(?:^|[.!?:]\s+|\n)$", text[: token.start()]) is not None
+    if starts_sentence or not heard[:1].isupper() or len(heard) < 5 or not heard.isalpha():
+        return None
+    best, score = None, 0.0
+    for word in words:
+        # Names only (acronyms like API match only exactly: "April" is not "API"), and about
+        # the same length ("Graph" is not "GraphQL").
+        name = word[:1].isupper() and not word.isupper() and word.isalpha()
+        if not name or abs(len(word) - len(heard)) > 1:
+            continue
+        ratio = matcher(None, heard.casefold(), word.casefold()).ratio()
+        if ratio > score:
+            best, score = word, ratio
+    # 0.8 keeps "Jithub" -> GitHub and "Kriya" -> Priya; over 2,400 real dictations, 0.7 also
+    # turned "Mishra" into "Aisha" and "Huyen" into "Nguyen".
+    return best if score >= 0.8 else None
+
+
 # ---- styles per app (Wispr Flow's Styles, Aqua's casual messaging) ------------------------------
 
 STYLES = ("as-said", "formal", "casual", "lowercase")
@@ -672,6 +768,7 @@ def normalize_text(
     snippets: dict[str, str] | None = None,
     lists: bool = False,
     style: str | None = None,
+    vocabulary: list[str] | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
@@ -694,6 +791,8 @@ def normalize_text(
     value = re.sub(r" *\n *", "\n", value)
     value = re.sub(r"\n{3,}", "\n\n", value)
     value = value.strip()
+    if vocabulary:
+        value = apply_vocabulary(value, vocabulary)
     if style:
         value = apply_style(value, style)
     # Last, so an expansion keeps its own spacing, line breaks and punctuation.

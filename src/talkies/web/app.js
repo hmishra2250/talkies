@@ -401,7 +401,7 @@ function mountPage() {
     nodes.page.innerHTML = `
       <div class="pg-top"><div><div class="t1">Dictionary</div><div class="cap" data-region="dict-cap"></div></div></div>
       <form class="form" data-form="dict">
-        <label>When it hears<input class="field" name="phrase" maxlength="100" required placeholder="cube control" autocomplete="off" spellcheck="false"></label>
+        <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="optional: cube control" autocomplete="off" spellcheck="false"></label>
         <label>Write<input class="field" name="replacement" maxlength="200" required placeholder="kubectl" autocomplete="off" spellcheck="false"></label>
         <button type="submit" class="btn pri" style="height:36px">Add Word</button>
       </form>
@@ -998,7 +998,7 @@ function updateDictionary() {
   list.innerHTML = `<div class="rows dict"><div class="r hdr"><span>Write</span><span>When it hears</span><span class="u">Used</span><span></span></div>${items
     .map(
       (r) =>
-        `<div class="r"><span class="w">${esc(r.replacement)}</span><span class="h">“${esc(r.phrase)}”</span><span class="u">${fmt(r.used || 0)}×</span><button type="button" class="icon-btn" data-action="dict-remove" data-phrase="${esc(r.phrase)}" aria-label="Remove ${esc(r.replacement)}" title="Remove">${svg("x")}</button></div>`,
+        `<div class="r"><span class="w">${esc(r.replacement)}</span><span class="h">${r.phrase === r.replacement ? "close spellings" : `“${esc(r.phrase)}”`}</span><span class="u">${fmt(r.used || 0)}×</span><button type="button" class="icon-btn" data-action="dict-remove" data-phrase="${esc(r.phrase)}" aria-label="Remove ${esc(r.replacement)}" title="Remove">${svg("x")}</button></div>`,
     )
     .join("")}</div>`;
 }
@@ -1201,6 +1201,7 @@ const SWITCHES = [
   ["backtrack", "Corrections", "“Scratch that” and “Tuesday, no, Wednesday” fix what you said"],
   ["press_enter_command", "“Press enter”", "Saying it at the end pastes, then presses Return"],
   ["spoken_lists", "Spoken lists", "“First… second…” and “bullet point” become lists"],
+  ["spell_vocabulary", "Spell your words", "Dictionary words come out as you write them, even when misheard a little"],
   ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
   ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
   ["keep_dictation_audio", "Keep dictation audio", "So you can listen and retry from History"],
@@ -1392,9 +1393,10 @@ async function onSubmit(event) {
   if (!form) return;
   event.preventDefault();
   const data = new FormData(form);
-  const phrase = String(data.get("phrase") || "").trim();
   const replacement = String(data.get("replacement") || "").trim();
-  if (!phrase || !replacement) return;
+  // A word on its own is vocabulary: spelled this way when the transcript nearly has it.
+  const phrase = String(data.get("phrase") || "").trim() || replacement;
+  if (!replacement) return;
   if (await updateReplacement(phrase, replacement)) form.reset();
 }
 

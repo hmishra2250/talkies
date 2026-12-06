@@ -1263,3 +1263,18 @@ def test_dictation_style_follows_the_app(tmp_path: Path, monkeypatch) -> None:
     # Notes aren't typed into an app, so they keep what was said.
     instance.handle({"command": "start", "mode": "note"})
     assert instance.handle({"command": "stop"})["text"] == said
+
+
+def test_vocabulary_spells_words_in_every_mode(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transcription.initial_prompt = "Glossary: PostgreSQL, Priya."
+    said = "Hi Kriya, the PostgresQL migration failed."
+    instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
+    for mode in ("dictation", "note", "meeting"):
+        instance.handle({"command": "start", "mode": mode})
+        assert instance.handle({"command": "stop"})["text"] == (
+            "Hi Priya, the PostgreSQL migration failed."
+        ), mode
+    instance.handle({"command": "set_option", "key": "spell_vocabulary", "value": False})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == said

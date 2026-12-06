@@ -262,6 +262,7 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text) |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.mute_while_dictating` | `true` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
@@ -341,10 +342,15 @@ ONNX memory is from Linux (Docker, glibc); macOS counts its freed heap and shows
 Each runs in the Talkies process (the recording pill is a second, 40 MB process), and none uses
 the CPU while idle.
 
-Parakeet takes no vocabulary prompt, so rare technical words ("PostgreSQL") are spelled less
-reliably than with Whisper; add them to the dictionary. If Parakeet is not installed or not
-downloaded, Talkies uses Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to
-use Whisper anyway.
+Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: the words in your
+dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
+as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
+"use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
+all in lowercase, which may be a command. A name close to one of yours ("Jithub", "Kriya") is
+fixed only when it is written as a name mid-sentence. On the benchmark this took Parakeet's word
+errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11 transcripts, all for the
+better. If Parakeet is not installed or not downloaded, Talkies uses Whisper `small.en`. Set
+`transcription.model = "whisper:small.en"` to use Whisper anyway.
 
 ## Privacy and files
 

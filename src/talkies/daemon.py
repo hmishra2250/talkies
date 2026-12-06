@@ -47,7 +47,14 @@ from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, is_private, write_note
-from .text import CATEGORIES, STYLES, normalize_text, style_for, take_submit_command
+from .text import (
+    CATEGORIES,
+    STYLES,
+    normalize_text,
+    style_for,
+    take_submit_command,
+    vocabulary_terms,
+)
 from .transcriber import make_transcriber
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
 
@@ -198,6 +205,7 @@ SWITCHES = (
     "backtrack",
     "press_enter_command",
     "spoken_lists",
+    "spell_vocabulary",
     "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
@@ -651,6 +659,7 @@ class TalkiesService:
             backtrack=self.config.behavior.backtrack and active.mode != "meeting",
             snippets=self.config.snippets if active.mode != "meeting" else None,
             lists=self.config.behavior.spoken_lists and active.mode != "meeting",
+            vocabulary=self._vocabulary(),
             style=style_for(active.app_name, self.config.styles)
             if active.mode == "dictation"
             else None,
@@ -852,6 +861,7 @@ class TalkiesService:
             backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
             snippets=self.config.snippets if item["mode"] != "meeting" else None,
             lists=self.config.behavior.spoken_lists and item["mode"] != "meeting",
+            vocabulary=self._vocabulary(),
             style=style_for(item.get("app_name"), self.config.styles)
             if item["mode"] == "dictation"
             else None,
@@ -945,6 +955,7 @@ class TalkiesService:
                 replacements=self.config.replacements,
                 spoken_commands=False,
                 fillers=self.config.behavior.remove_fillers,
+                vocabulary=self._vocabulary(),
             )
             if item["text"]:  # a segment that was only "Um." is gone
                 cleaned.append(item)
@@ -1228,6 +1239,13 @@ class TalkiesService:
         save_replacements(values)
         self.config.replacements = values
         return {"ok": True, "replacements": values}
+
+    def _vocabulary(self) -> list[str] | None:
+        """The user's words, spelled their way (Parakeet takes no vocabulary prompt)."""
+
+        if not self.config.behavior.spell_vocabulary:
+            return None
+        return vocabulary_terms(self.config.transcription.initial_prompt, self.config.replacements)
 
     def set_style(self, category: str, style: str) -> dict[str, Any]:
         """How dictations read in one kind of app, now and in config.toml."""

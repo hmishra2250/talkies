@@ -96,6 +96,9 @@ class BehaviorConfig:
     press_enter_command: bool = True
     # "First, milk. Second, eggs." and "bullet point ..." are written as lists.
     spoken_lists: bool = True
+    # Words from the dictionary and the glossary are spelled the user's way when the transcript
+    # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
+    spell_vocabulary: bool = True
     # Mute the speakers while dictating or recording a note (not a meeting), then unmute.
     mute_while_dictating: bool = True
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
@@ -166,6 +169,8 @@ backtrack = true
 press_enter_command = true
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
+# Your dictionary words are spelled your way when the transcript nearly has them.
+spell_vocabulary = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = true
 # A short tone when a dictation or note starts and stops.

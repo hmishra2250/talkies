@@ -303,3 +303,49 @@ def test_snippets_keep_their_case_in_lowercase_style() -> None:
         normalize_text("Thanks. Sign off.", snippets={"sign off": "Best,\nSam"}, style="lowercase")
         == "thanks. Best,\nSam"
     )
+
+
+VOCABULARY = ["GitHub", "PostgreSQL", "Priya", "useEffect", "API", "TypeScript", "GraphQL", "Aisha"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "written"),
+    [
+        # What the speech models wrote in the benchmark, and in real dictations.
+        ("The PostgresQL migration failed.", "The PostgreSQL migration failed."),
+        ("It wraps the fetch call in use effect.", "It wraps the fetch call in useEffect."),
+        ("I pushed a fix to Jithub today.", "I pushed a fix to GitHub today."),
+        ("Hi Kriya, can you review it?", "Hi Priya, can you review it?"),
+        ("Write it in type script.", "Write it in TypeScript."),
+        ("Port it to Typescript.", "Port it to TypeScript."),
+    ],
+)
+def test_vocabulary_spells_near_misses(heard: str, written: str) -> None:
+    assert normalize_text(heard, vocabulary=VOCABULARY) == written
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "run typescript --version in the terminal",  # all lowercase: may be the command
+        "We meet in April.",  # not the acronym API
+        "Mishra sent the notes.",  # a different name, starting the sentence anyway
+        "Call Mr. Mishra tomorrow.",  # a different name: not alike enough
+        "The Graph team owns it.",  # not the same length as GraphQL
+        "The motion passed.",
+        "Kriya said hi.",  # a near name starting a sentence: its capital tells nothing
+    ],
+)
+def test_vocabulary_leaves_other_words_alone(kept: str) -> None:
+    assert normalize_text(kept, vocabulary=VOCABULARY) == kept
+
+
+def test_vocabulary_comes_from_the_glossary_and_the_dictionary() -> None:
+    from talkies.text import vocabulary_terms
+
+    terms = vocabulary_terms(
+        "Glossary: TypeScript, Talkies, GraphQL.",
+        {"cube control": "kubectl", "talkies": "Talkies", "sign": "Best,\nSam"},
+    )
+    assert terms == ["TypeScript", "Talkies", "GraphQL", "kubectl"]
+    assert vocabulary_terms("Please spell names carefully.", {}) == []
