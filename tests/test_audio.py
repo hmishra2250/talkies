@@ -85,3 +85,61 @@ def test_tail_level_reads_the_microphone_at_the_end_of_a_growing_wav(tmp_path) -
     peak, _ = tail_level(path, 2.5, sample_rate=16000, channels=2)
     assert abs(peak - 8000 / 32768) < 0.001
     assert tail_level(tmp_path / "missing.wav", 1, sample_rate=16000, channels=1) == (0.0, 0.0)
+
+
+def _pactl(listings: dict[str, object], default: str = "speakers"):
+    import json
+    from types import SimpleNamespace
+
+    def run(command, **_kwargs):
+        if command[:2] == ["pactl", "get-default-sink"]:
+            return SimpleNamespace(returncode=0, stdout=default + "\n")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(listings.get(command[-1], [])))
+
+    return run
+
+
+def test_linux_records_the_output_the_call_plays_through(monkeypatch) -> None:
+    monkeypatch.setattr(audio, "IS_MACOS", False)
+    monkeypatch.setattr(audio.meetings, "_parent_pid", lambda _pid: 1)
+    zoom = {"application.process.id": "77", "application.process.binary": "zoom"}
+    listings = {
+        "source-outputs": [{"properties": zoom}],
+        "sinks": [{"index": 1, "name": "speakers"}, {"index": 2, "name": "headset"}],
+        "sink-inputs": [
+            {"sink": 1, "properties": {"application.process.id": "5"}},  # music, elsewhere
+            {"sink": 2, "properties": zoom},
+        ],
+    }
+    assert audio.default_monitor_source(_pactl(listings)) == "headset.monitor"
+    # No call recording from the microphone (a manual recording): the default output.
+    listings["source-outputs"] = []
+    assert audio.default_monitor_source(_pactl(listings)) == "speakers.monitor"
+    # pactl without JSON support: the default output too.
+    assert audio.call_monitor_source(_pactl({"source-outputs": "not a list"})) is None
+
+
+def test_a_meeting_reports_losing_the_speaker_side(monkeypatch) -> None:
+    class Process:
+        def __init__(self, code):
+            self.code = code
+
+        def poll(self):
+            return self.code
+
+    recorder = AudioRecorder(AudioConfig())
+    recorder.process = Process(None)
+    recorder.system_tap, recorder.system_source = Process(None), "tap"
+    assert recorder.speaker_problem() is None
+    recorder.system_tap = Process(1)  # the tap helper died mid-call
+    assert "stopped" in recorder.speaker_problem()
+
+    # Linux: the call moved to a headset after the recording started on the speakers.
+    output = ["speakers.monitor"]
+    monkeypatch.setattr(audio, "call_monitor_source", lambda: output[0])
+    recorder.system_tap, recorder.system_source = None, "monitor"
+    recorder.monitor = "speakers.monitor"
+    assert recorder.speaker_problem(every=0) is None
+    output[0] = "headset.monitor"
+    assert "another output" in recorder.speaker_problem(every=0)
+    assert "another output" in recorder.speaker_problem(every=3600)  # kept between checks

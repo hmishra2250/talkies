@@ -355,6 +355,10 @@ def test_refine_leaves_short_calls_and_unclear_turns_alone() -> None:
         and out[1].voice in {1, 2}
         and len({t.voice for t in out}) == 2
     )
+    # Nearest in seconds, not in the list: B is one second away, A ninety.
+    turns = [Turn(0, 40, 1), Turn(130, 131, 3), Turn(132, 172, 2)]
+    out = refine_turns(turns, np.stack([a, np.zeros(2, dtype=np.float32), b]), [40, 0.2, 40])
+    assert [t.start for t in out if t.voice == out[2].voice] == [130, 132]
 
 
 def test_a_voice_that_is_two_people_at_once_goes_back_to_them():

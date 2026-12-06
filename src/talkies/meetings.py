@@ -12,7 +12,10 @@ Linux: PulseAudio/PipeWire list each recording stream ("source output") with its
 
 The watcher debounces: a call app must hold the microphone for a few seconds before it counts
 as a meeting, and must have let go for a while before the meeting counts as over, so a mute
-toggle or a device switch doesn't end it.
+toggle or a device switch doesn't end it. While the app of the current call still records from
+the microphone, the call goes on: a browser's Meet tab only shows in its window's title while it
+is the front tab, and switching to the inbox for a minute doesn't end the call. A different call
+app taking over does not keep the current call going: it ends, and the new one starts.
 """
 
 from __future__ import annotations
@@ -147,6 +150,19 @@ def current_meeting(
     return signals[0] if signals else None
 
 
+def still_capturing(signal: MeetingSignal, users: Iterable[MicUser] | None = None) -> bool:
+    """Whether the app of a call still records from the microphone, whatever its window shows."""
+
+    if signal.pid <= 0:
+        return False
+    try:
+        found = list(users) if users is not None else microphone_users()
+    except Exception:
+        LOG.debug("Could not list microphone users", exc_info=True)
+        return False
+    return any(user.pid == signal.pid and user.app_id == signal.app_id for user in found)
+
+
 def microphone_users() -> list[MicUser]:
     if IS_MACOS:
         return _macos_microphone_users()
@@ -167,6 +183,8 @@ class MeetingWatcher:
     """Turns repeated meeting checks into debounced started/ended events."""
 
     sense: Callable[[], MeetingSignal | None] = current_meeting
+    # Whether the current call's app still holds the microphone (its tab may be in the back).
+    holds: Callable[[MeetingSignal], bool] = still_capturing
     clock: Callable[[], float] = time.monotonic
     start_after: float = 6.0  # a call must hold the microphone this long to count
     end_after: float = 15.0  # and must have let go this long to be over
@@ -179,15 +197,19 @@ class MeetingWatcher:
         now = self.clock()
         signal = self.sense()
         if self.current is not None:
-            if signal is not None:
+            if (signal is not None and signal.app == self.current.app) or self.holds(self.current):
                 self._missing_since = None
                 return None
+            # Gone, or another call app took over: that one is a new meeting, not this one.
+            if signal is None:
+                self._candidate = None
+            elif self._candidate is None or self._candidate.app != signal.app:
+                self._candidate, self._candidate_since = signal, now
             if self._missing_since is None:
                 self._missing_since = now
             if now - self._missing_since < self.end_after:
                 return None
             ended, self.current, self._missing_since = self.current, None, None
-            self._candidate = None
             return MeetingEvent("ended", ended)
         if signal is None:
             self._candidate = None

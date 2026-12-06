@@ -181,6 +181,7 @@ class ActiveRecording:
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown
+    call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     selection: str | None = None  # Command Mode: the text selected when it started
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
 
@@ -217,6 +218,7 @@ SILENCE_CHECK_SECONDS = 2.5
 SILENT_PEAK = 0.00025
 LIMIT_WARNING_SECONDS = 30
 MIC_SILENT = "Microphone is silent"
+CALL_LOST = "Not hearing the call"
 _MIC_HINT = (
     "Talkies hears nothing. Check the input device in System Settings › Sound, and that the "
     "microphone isn’t muted."
@@ -617,6 +619,20 @@ class TalkiesService:
             )
             if peak < SILENT_PEAK or written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4:
                 warning = MIC_SILENT
+        if active.mode == "meeting" and warning is None:
+            # The microphone check above can't see the other side of the call stop.
+            speaker_problem = getattr(self.recorder, "speaker_problem", None)
+            problem = speaker_problem() if speaker_problem else None
+            if problem is not None:
+                warning = CALL_LOST
+                if not active.call_lost_noticed:
+                    active.call_lost_noticed = True
+                    LOG.warning("Meeting speaker side: %s", problem)
+                    notify(
+                        "Talkies isn’t hearing the call",
+                        f"{problem} Stop the meeting and record it again to hear both sides.",
+                        urgency="critical",
+                    )
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
             warning = f"Stopping in {max(1, round(limit - elapsed))} s"
         if warning == MIC_SILENT and not active.silent_noticed:
@@ -1021,10 +1037,23 @@ class TalkiesService:
         return count
 
     def _can_separate_voices(self, segments: list[dict[str, Any]]) -> bool:
+        sides = {segment.get("speaker") for segment in segments}
         return (
             self.config.behavior.separate_speakers
-            and any(segment.get("speaker") == "them" for segment in segments)
+            # The call's voices; or, with nobody on the call, people sharing the microphone,
+            # told apart once the user's own voice is known.
+            and ("them" in sides or ("you" in sides and self._your_voice_known()))
             and diarize.available()
+        )
+
+    def _your_voice_known(self) -> bool:
+        """Whether the user's voice is learned, or can be from kept dictation audio."""
+
+        if self.store.voice_samples("you"):
+            return True
+        return any(
+            row.get("audio_path") and Path(str(row["audio_path"])).exists()
+            for row in self.store.search(limit=60, mode="dictation")
         )
 
     @staticmethod
@@ -1167,7 +1196,7 @@ class TalkiesService:
                 voices[key].pop(field, None)
         self.store.update_metadata(transcript_id, {"voices": voices, "segments": segments})
         if self.config.behavior.remember_voices:
-            self._learn_voices(transcript_id, voices)
+            self._learn_voices(transcript_id, voices, named={same or voice})
         if row.get("note_path") and not row.get("edited_at"):
             replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
         return {**self.voices(transcript_id), "merged_into": same}
@@ -1211,21 +1240,34 @@ class TalkiesService:
         ]
         return diarize.profiles(samples)
 
-    def _learn_voices(self, transcript_id: int, voices: dict[str, Any]) -> None:
+    def _learn_voices(
+        self,
+        transcript_id: int,
+        voices: dict[str, Any],
+        *,
+        named: set[str] | frozenset = frozenset(),
+    ) -> None:
         """This meeting's named voices, as samples for recognising those people later.
 
         Kept in step with the meeting: a voice renamed, unnamed or merged changes its sample,
-        so a wrong name the user corrected doesn't stay in that person's voice.
+        so a wrong name the user corrected doesn't stay in that person's voice. Only names
+        this meeting already taught, the voices in ``named`` (the user just named them, or they
+        were just recognised), are learned: a person the user told Talkies to forget keeps
+        their name in old meetings, and must not come back from there when another voice in
+        one of them is renamed.
         """
 
+        before: set[str] = set()
         for sample in [*self.store.voice_samples("them"), *self.store.voice_samples("room")]:
             if sample["transcript_id"] == transcript_id:
+                before.add(str(sample["name"]).casefold())
                 self.store.forget_voice(transcript_id, str(sample["voice"]))
         for key, value in voices.items():
             if (
                 value.get("name")
                 and value.get("embedding")
                 and float(value.get("seconds") or 0) >= diarize.LEARN_SECONDS
+                and (key in named or str(value["name"]).casefold() in before)
             ):
                 self.store.remember_voice(
                     name=str(value["name"]),
@@ -1280,6 +1322,10 @@ class TalkiesService:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         if metadata.get("voices_status") == "working":
             raise ValueError("Already telling the voices in this meeting apart")
+        if not metadata.get("segments"):
+            # Transcribed as a whole (live transcription off): no timed lines to label, and
+            # labelling none would leave the note's transcript empty.
+            raise ValueError("This meeting has no timed lines to label by voice")
         # A long meeting takes minutes: done in the background, as after a meeting.
         self.store.update_metadata(transcript_id, {"voices_status": "working"})
         self._separate_voices_later(transcript_id, path, delete_audio=False)
@@ -1314,14 +1360,28 @@ class TalkiesService:
         if row is None:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        previous = metadata.get("voices") or {}
         segments, voices = diarize.label(metadata.get("segments") or [], result)
+        kept_room: dict[str, Any] = {}
         if room is not None:
             segments, room_voices = diarize.label_room(segments, room, you)
             voices.update(room_voices)
-        voices = diarize.carry_names(voices, metadata.get("voices"))  # named before: keep it
+        else:
+            # No pass on the microphone this time (it failed, or the user's voice is unknown):
+            # its lines keep the room voices found before, and so do their names.
+            used = {segment.get("voice") for segment in segments}
+            kept_room = {
+                key: value
+                for key, value in previous.items()
+                if key.startswith("room-") and key in used
+            }
+        others = {key: value for key, value in previous.items() if key not in kept_room}
+        voices = diarize.carry_names(voices, others)  # named before: keep it
+        voices.update(kept_room)
         if self.config.behavior.remember_voices:
             voices = diarize.recognise(voices, self._known_voices(exclude=transcript_id))
-            self._learn_voices(transcript_id, voices)
+            recognised = {key for key, value in voices.items() if value.get("named_by") == "voice"}
+            self._learn_voices(transcript_id, voices, named=recognised)
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
             transcript_id,
@@ -1329,7 +1389,7 @@ class TalkiesService:
         )
         timing = {**(metadata.get("timing") or {}), "voices": seconds}
         self.store.update_metadata(transcript_id, {"timing": timing})
-        if row.get("note_path") and not row.get("edited_at"):
+        if segments and row.get("note_path") and not row.get("edited_at"):
             replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
         LOG.info(
             "Meeting %s: %d voices on the call, in %.1f s", transcript_id, len(voices), seconds

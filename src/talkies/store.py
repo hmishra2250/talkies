@@ -676,15 +676,23 @@ def write_note(
 
 
 def replace_note_transcript(path: Path, text: str) -> None:
-    """Put a new transcript in a note written by write_note, keeping the rest of it."""
+    """Put a new transcript in a note written by write_note, keeping the rest of it.
+
+    Only the transcript section changes: a section the user added after it (a "## Follow-up"
+    heading in their editor) stays. Transcript lines start with a time, never with "## ".
+    """
 
     marker = "## Transcript\n\n"
     try:
         note = path.read_text(encoding="utf-8")
     except OSError:
         return
-    if marker in note:
-        path.write_text(note[: note.index(marker) + len(marker)] + text + "\n", encoding="utf-8")
+    if marker not in note:
+        return
+    start = note.index(marker) + len(marker)
+    end = note.find("\n## ", start)
+    after = note[end + 1 :] if end >= 0 else ""
+    path.write_text(note[:start] + text + "\n" + ("\n" + after if after else ""), encoding="utf-8")
 
 
 def is_private(row: dict[str, object] | None) -> bool:

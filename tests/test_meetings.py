@@ -1,7 +1,14 @@
 import json
 
 from talkies import meetings
-from talkies.meetings import MeetingSignal, MeetingWatcher, MicUser, classify, current_meeting
+from talkies.meetings import (
+    MeetingSignal,
+    MeetingWatcher,
+    MicUser,
+    classify,
+    current_meeting,
+    still_capturing,
+)
 
 ZOOM = MeetingSignal("Zoom", "us.zoom.xos", 10)
 
@@ -34,7 +41,9 @@ class Clock:
 def test_watcher_debounces_start_and_end() -> None:
     clock = Clock()
     seen: list[MeetingSignal | None] = [ZOOM]
-    watcher = MeetingWatcher(sense=lambda: seen[0], clock=clock, start_after=6, end_after=15)
+    watcher = MeetingWatcher(
+        sense=lambda: seen[0], holds=lambda _call: False, clock=clock, start_after=6, end_after=15
+    )
     assert watcher.poll() is None  # just appeared
     clock.now = 3
     assert watcher.poll() is None
@@ -60,7 +69,9 @@ def test_watcher_debounces_start_and_end() -> None:
 def test_a_brief_microphone_use_is_not_a_meeting() -> None:
     clock = Clock()
     seen: list[MeetingSignal | None] = [ZOOM]
-    watcher = MeetingWatcher(sense=lambda: seen[0], clock=clock, start_after=6)
+    watcher = MeetingWatcher(
+        sense=lambda: seen[0], holds=lambda _call: False, clock=clock, start_after=6
+    )
     watcher.poll()
     clock.now = 2
     seen[0] = None  # a sound check in Zoom's settings
@@ -72,6 +83,62 @@ def test_a_brief_microphone_use_is_not_a_meeting() -> None:
     assert watcher.poll() is None
     clock.now = 10
     assert watcher.poll() is not None
+
+
+def test_switching_away_from_the_meet_tab_does_not_end_the_call() -> None:
+    clock = Clock()
+    chrome = "com.google.Chrome"
+    users = [MicUser(11, chrome, ("Meet - abc-defg-hij",))]
+
+    def sense() -> MeetingSignal | None:
+        return current_meeting(users)
+
+    watcher = MeetingWatcher(
+        sense=sense, holds=lambda call: still_capturing(call, users), clock=clock, end_after=15
+    )
+    watcher.poll()
+    clock.now = 6
+    started = watcher.poll()
+    assert started and started.signal.app == "Google Meet"
+    users[:] = [MicUser(11, chrome, ("Inbox - Gmail",))]  # another tab; Meet keeps the mic
+    clock.now = 10
+    assert watcher.poll() is None
+    clock.now = 60
+    assert watcher.poll() is None and watcher.current == started.signal
+    users[:] = []  # left the call: Chrome lets go of the microphone
+    clock.now = 61
+    assert watcher.poll() is None
+    clock.now = 76
+    ended = watcher.poll()
+    assert ended and ended.kind == "ended"
+
+
+def test_a_different_call_app_taking_over_is_a_new_meeting() -> None:
+    clock = Clock()
+    teams = MeetingSignal("Microsoft Teams", "com.microsoft.teams2", 20)
+    seen: list[MeetingSignal | None] = [ZOOM]
+    watcher = MeetingWatcher(
+        sense=lambda: seen[0], holds=lambda _call: False, clock=clock, start_after=6, end_after=15
+    )
+    watcher.poll()
+    clock.now = 6
+    assert watcher.poll().kind == "started"
+    seen[0] = teams  # Zoom hung up, Teams joined right away
+    clock.now = 10
+    assert watcher.poll() is None
+    clock.now = 25
+    ended = watcher.poll()
+    assert ended and ended.kind == "ended" and ended.signal == ZOOM
+    clock.now = 26
+    started = watcher.poll()  # Teams has held the microphone for 16 s already
+    assert started and started.kind == "started" and started.signal == teams
+
+
+def test_still_capturing_matches_the_app_process() -> None:
+    meet = MeetingSignal("Google Meet", "com.google.Chrome", 11, "Meet - abc")
+    assert still_capturing(meet, [MicUser(11, "com.google.Chrome")])
+    assert not still_capturing(meet, [MicUser(12, "com.google.Chrome")])
+    assert not still_capturing(meet, [])
 
 
 def test_linux_source_outputs(monkeypatch) -> None:

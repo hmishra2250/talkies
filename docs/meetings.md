@@ -209,7 +209,10 @@ The user's core wish: paste the live context into ChatGPT or Claude mid-call.
 with a Record button on the pill and names the call in the menu bar; `"auto"` records the call
 and saves it once the app lets go of the microphone; `"off"`. The daemon checks every 3 s; a
 call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
-and device switches don't end it. Detected meetings are saved with the call app's name.
+and device switches don't end it. While the call's app still records from the microphone the
+call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
+call app taking over ends the first call and starts a new one. Detected meetings are saved
+with the call app's name.
 
 Spike result (macOS 26.5): works with no permission at all. Every audio client is checked on
 each poll (about 1 ms), not only when the default input is busy, so a call on another
@@ -229,6 +232,10 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
   others; FaceTime is listed but probably not seen, see Later) and browsers with a call's tab
   title (Meet, Teams on the web).
 - Linux: `pactl -f json list source-outputs`, Talkies' own ffmpeg excluded by parent pid.
+  The speaker side is the monitor of the sink the call plays to (its `sink-inputs` stream,
+  matched by process id, else by binary), else the default sink's. The sink is chosen when
+  the recording starts: if the call moves to another output later (a headset plugged in), the
+  pill and a notification say Talkies is not hearing the call; recording again follows it.
   `scripts/e2e-linux-meetings.sh` tests detection and recording in Docker with PulseAudio.
 
 ### 4. System audio without BlackHole (done)
@@ -239,7 +246,8 @@ for the speaker side, BlackHole is the fallback, and without either Talkies expl
 install. The helper writes silence whenever real audio stops (for example while the permission
 prompt is open), counting samples against the time since start so both sides stay the same
 length, and follows the output format when the device changes mid-call. If the helper dies,
-the microphone keeps recording (the speaker side is padded with silence). Building needs Xcode
+the microphone keeps recording (the speaker side is padded with silence), and the pill and a
+notification say Talkies is not hearing the call, so the user can record it again. Building needs Xcode
 or its Command Line Tools (checked with `xcode-select -p`, so Apple's install dialog never
 appears); a failed build is retried by `talkies install`, not by every meeting. When the permission is denied or not
 yet asked, Talkies says so as the meeting starts instead of quietly recording one side.

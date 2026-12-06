@@ -90,6 +90,41 @@ def test_silent_audio_is_not_transcribed(tmp_path) -> None:
     assert live.finish() == [] and fake.lengths == []
 
 
+def test_a_quiet_short_reply_on_one_side_is_transcribed(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    heard: list[float] = []
+
+    def transcribe(mono: np.ndarray) -> list[tuple[float, float, str]]:
+        heard.append(len(mono) / RATE)
+        return [(0.0, len(mono) / RATE, "yes")]
+
+    live = LiveTranscript(path, transcribe, chunk_seconds=10)
+    # Half a second peaking at 4% on the call's side of a 10 s chunk: averaged over both
+    # channels and the whole chunk it is below the silence threshold.
+    append(path, silence(10), np.concatenate((silence(5), tone(0.5, level=0.04), silence(4.5))))
+    assert [segment.text for segment in live.finish()] == ["yes"] and heard == [10.0]
+
+
+def test_a_failing_last_chunk_hands_over_to_the_whole_file(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(1))
+    calls: list[int] = []
+
+    def transcribe(mono: np.ndarray) -> list[tuple[float, float, str]]:
+        calls.append(len(calls))
+        if len(calls) > 1:
+            raise RuntimeError("model fell over")
+        return [(0.0, 1.0, "first")]
+
+    live = LiveTranscript(path, transcribe, chunk_seconds=4)
+    append(path, np.concatenate((tone(3), silence(1), tone(1))))
+    live.step()
+    append(path, tone(2))
+    live.finish()  # does not raise
+    assert not live.healthy and "fell over" in live.error
+
+
 def test_stereo_meetings_label_you_and_them(tmp_path) -> None:
     path = tmp_path / "meeting.wav"
     path.write_bytes(wav_header(2))

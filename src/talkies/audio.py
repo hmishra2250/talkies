@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import systap
+from . import meetings, systap
 from .config import AudioConfig
 from .platform import IS_MACOS
 
@@ -49,6 +51,11 @@ def default_monitor_source(run: callable = subprocess.run) -> str | None:
             if any(device.startswith(name) for name in MAC_LOOPBACK_DEVICES):
                 return device
         return None
+    # The call can play through a headset while the speakers stay the default output: then the
+    # default's monitor would hold everything but the call.
+    call = call_monitor_source(run)
+    if call:
+        return call
     result = run(
         ["pactl", "get-default-sink"],
         check=False,
@@ -57,6 +64,52 @@ def default_monitor_source(run: callable = subprocess.run) -> str | None:
     )
     sink = result.stdout.strip()
     return f"{sink}.monitor" if result.returncode == 0 and sink else None
+
+
+def _pactl_list(kind: str, run: callable) -> list[dict]:
+    try:
+        result = run(
+            ["pactl", "-f", "json", "list", kind],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        listing = json.loads(result.stdout or "[]") if result.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []  # no pactl, or one too old for JSON
+    return [item for item in listing if isinstance(item, dict)] if isinstance(listing, list) else []
+
+
+def call_monitor_source(run: callable = subprocess.run) -> str | None:
+    """Linux: the monitor of the output the call plays through, or None when none is found.
+
+    The call is the app recording from the microphone (a call app before anything else); its
+    playback stream names the sink it plays to, by process id, else by binary.
+    """
+
+    users = meetings._linux_microphone_users(json.dumps(_pactl_list("source-outputs", run)))
+    calls = [user for user in users if meetings.classify(user) is not None] or users
+    if not calls:
+        return None
+    pids = {user.pid for user in calls if user.pid > 0}
+    binaries = {user.app_id for user in calls if user.app_id}
+    sinks = {sink.get("index"): sink.get("name") for sink in _pactl_list("sinks", run)}
+    by_binary = None
+    for stream in _pactl_list("sink-inputs", run):
+        properties = stream.get("properties") or {}
+        name = sinks.get(stream.get("sink"))
+        if not name or stream.get("corked"):
+            continue
+        try:
+            pid = int(properties.get("application.process.id") or 0)
+        except ValueError:
+            pid = 0
+        if pid in pids:
+            return f"{name}.monitor"
+        if by_binary is None and properties.get("application.process.binary") in binaries:
+            by_binary = f"{name}.monitor"
+    return by_binary
 
 
 # The speaker side of a meeting arriving on ffmpeg's stdin from talkies-systap (macOS).
@@ -129,6 +182,9 @@ class AudioRecorder:
     destination: Path | None = None
     system_tap: subprocess.Popen[bytes] | None = None  # talkies-systap, for macOS meetings
     system_source: str | None = None  # where the speaker side comes from: tap | loopback | monitor
+    monitor: str | None = None  # the Linux sink monitor recorded as the speaker side
+    _checked_at: float = 0.0  # when the call's output was last compared with the monitor
+    _call_moved: bool = False  # and whether it played elsewhere then
 
     def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
         if self.process is not None:
@@ -148,6 +204,8 @@ class AudioRecorder:
             else:
                 monitor = default_monitor_source()
                 self.system_source = "loopback" if IS_MACOS else "monitor"
+                self.monitor = None if IS_MACOS else monitor
+                self._checked_at, self._call_moved = time.monotonic(), False
             if not monitor:
                 raise AudioError(
                     "Meeting recording needs the speaker audio: install the Xcode Command Line "
@@ -183,6 +241,30 @@ class AudioRecorder:
         self.destination = None
         raise AudioError(error.strip() or "ffmpeg could not start recording")
 
+    def speaker_problem(self, *, every: float = 10.0) -> str | None:
+        """Why the speaker side of a meeting is no longer recorded, or None while it is.
+
+        The tap helper can exit mid-call (ffmpeg then pads its side with silence, and the WAV
+        looks fine). On Linux the call can move to another output (a headset plugged in), and
+        the monitor recorded since the start no longer carries it; checked every ``every`` s.
+        """
+
+        tap = self.system_tap
+        if self.process is None:
+            return None
+        if tap is not None and tap.poll() is not None:
+            return "The capture of the other side of the call stopped."
+        if self.system_source != "monitor" or not self.monitor:
+            return None
+        now = time.monotonic()
+        if now - self._checked_at >= every:
+            self._checked_at = now
+            call = call_monitor_source()
+            self._call_moved = bool(call and call != self.monitor)
+        if self._call_moved:
+            return "The call plays through another output than the one Talkies records."
+        return None
+
     def _stop_tap(self) -> None:
         tap, self.system_tap = self.system_tap, None
         if tap is not None:
@@ -205,6 +287,7 @@ class AudioRecorder:
         self._stop_tap()
         self.process = None
         self.destination = None
+        self.monitor = None
         if not destination.exists() or destination.stat().st_size <= 44:
             error = (process.stderr.read() if process.stderr else b"").decode(errors="replace")
             raise AudioError(error.strip() or "The recording was empty")

@@ -34,6 +34,7 @@ CUT_WINDOW_SECONDS = 4.0  # look for the quietest moment in this final stretch o
 QUIET_STEP_SECONDS = 0.1
 POLL_SECONDS = 2.0
 SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without transcribing
+SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
 
 
@@ -340,10 +341,26 @@ class LiveTranscript:
             return "them"
         return None
 
+    def _silent(self, chunk: Any) -> bool:
+        """Whether no channel rises above silence in any short window of the chunk.
+
+        Not the whole chunk's level of the channels mixed: a quiet "yes" of half a second on
+        one side of a 10 s chunk averages out below the threshold, and would never be heard.
+        """
+
+        if not len(chunk):
+            return True
+        step = max(1, int(SILENCE_WINDOW_SECONDS * self.rate))
+        loudest = 0.0
+        for begin in range(0, len(chunk), step):
+            window = chunk[begin : begin + step]
+            loudest = max(loudest, float((window**2).mean(axis=0).max()))
+        return loudest**0.5 < SILENCE_RMS
+
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
-        mono = chunk.mean(axis=1)
-        if not len(mono) or float((mono**2).mean()) ** 0.5 < SILENCE_RMS:
+        if self._silent(chunk):
             return
+        mono = chunk.mean(axis=1)
         found = []
         for seg_start, seg_end, text, *more in self._transcribe(mono):
             text = text.strip()
@@ -403,7 +420,11 @@ class LiveTranscript:
         if self._thread is not None:
             self._thread.join()
         if self.error is None:
-            self.step(final=True)
+            try:
+                self.step(final=True)
+            except Exception as exc:  # the daemon transcribes the whole file instead
+                LOG.exception("Live transcription of the last chunk failed")
+                self.error = str(exc)
         return self.segments()
 
     def cancel(self) -> None:

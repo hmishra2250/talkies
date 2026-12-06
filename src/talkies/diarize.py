@@ -281,7 +281,9 @@ def refine_turns(turns: list[Turn], prints: Any, alone: list[float]) -> list[Tur
     if len(turns) < 2:
         return turns
     voice = np.array([turn.voice for turn in turns])
-    length = np.array([turn.end - turn.start for turn in turns])
+    starts = np.array([turn.start for turn in turns])
+    ends = np.array([turn.end for turn in turns])
+    length = ends - starts
     clear = np.array(alone, dtype=np.float32)
     weight = np.where(clear >= CENTROID_MIN, clear, 0.0)
     usable = clear >= TURN_PRINT_MIN
@@ -315,10 +317,12 @@ def refine_turns(turns: list[Turn], prints: Any, alone: list[float]) -> list[Tur
         for index in np.where(voice == fragment)[0]:
             if usable[index]:
                 voice[index] = max(main, key=lambda key: float(prints[index] @ main[key]))
-            else:  # too little heard alone: whoever spoke nearest in time
+            else:  # too little heard alone: whoever spoke nearest in time (seconds apart)
                 others = np.where(voice != fragment)[0]
-                nearest = others[np.argmin(np.abs(others - index))]
-                voice[index] = voice[nearest]
+                gaps = np.maximum(
+                    np.maximum(starts[others] - ends[index], starts[index] - ends[others]), 0.0
+                )
+                voice[index] = voice[others[np.argmin(gaps)]]
     for _ in range(REASSIGN_ROUNDS):
         current = centres()
         if len(current) < 2:

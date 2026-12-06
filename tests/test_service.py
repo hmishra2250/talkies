@@ -806,7 +806,7 @@ def _detecting(tmp_path: Path, monkeypatch, mode: str):
     monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
     sense = Sense()
     instance.meeting_watcher = MeetingWatcher(
-        sense=sense, clock=lambda: 0.0, start_after=0, end_after=0
+        sense=sense, holds=lambda _call: False, clock=lambda: 0.0, start_after=0, end_after=0
     )
     return instance, sense
 
@@ -1857,3 +1857,132 @@ def test_context_is_read_only_on_macos_with_permission(monkeypatch) -> None:
 
     monkeypatch.setattr(context, "IS_MACOS", False)
     assert context.read("123") == [] and context.capture(None).result(timeout=5) == []
+
+
+def test_a_meeting_warns_once_when_the_call_side_is_lost(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    published: list[dict] = []
+    notes: list[str] = []
+    monkeypatch.setattr("talkies.daemon.publish", published.append)
+    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: notes.append(title))
+    problem: list[str | None] = [None]
+    instance.recorder.speaker_problem = lambda: problem[0]
+    instance.handle({"command": "start", "mode": "meeting"})
+    active = instance.active
+    begun = active.started_at.timestamp()
+    instance.check_recording(now=begun + 1.0)
+    assert active.warning is None
+    problem[0] = "The capture of the other side of the call stopped."
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    assert active.warning == "Not hearing the call"
+    assert published[-1]["message"] == "Not hearing the call"
+    assert notes.count("Talkies isn’t hearing the call") == 1
+
+
+def test_a_forgotten_voice_is_not_learned_back_when_another_is_renamed(
+    tmp_path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = _meeting_with_voices(instance)
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    instance.handle({"command": "name_voice", "voice": "them-2", "name": "Sam"})
+    people = instance.handle({"command": "people"})["people"]
+    assert [p["name"] for p in people] == ["Priya"]  # Sam: 20 s is too little to learn from
+    assert instance.handle({"command": "forget_person", "name": "Priya"})["ok"]
+    instance.handle(
+        {"command": "name_voice", "transcript_id": meeting, "voice": "them-2", "name": "Sam K"}
+    )
+    assert instance.handle({"command": "people"})["people"] == []  # Priya stays forgotten
+    metadata = json.loads(instance.store.get(meeting)["metadata_json"])
+    assert metadata["voices"]["them-1"]["name"] == "Priya"  # the meeting keeps her name
+    # Named again by the user: learned again.
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    assert [p["name"] for p in instance.handle({"command": "people"})["people"]] == ["Priya"]
+
+
+def _meeting_with_a_named_room_voice(instance: TalkiesService, audio: Path) -> int:
+    from datetime import datetime
+
+    from talkies.live import format_segments
+    from talkies.store import write_note
+
+    segments = [
+        {"start": 0, "end": 2, "text": "Hello all.", "speaker": "you"},
+        {"start": 2, "end": 40, "text": "From the desk.", "speaker": "you", "voice": "room-1"},
+        {"start": 40, "end": 42, "text": "Hi.", "speaker": "them", "voice": "them-1"},
+    ]
+    voices = {
+        "them-1": {"name": None, "seconds": 2.0, "embedding": [0.0, 0.0, 1.0]},
+        "room-1": {"name": "Sam", "seconds": 38.0, "embedding": [0.0, 1.0, 0.0]},
+    }
+    audio.write_bytes(b"RIFF")
+    note = write_note("meeting", format_segments(segments, voices), audio, datetime.now())
+    return instance.store.save(
+        mode="meeting",
+        text="Hello all. From the desk. Hi.",
+        audio_path=audio,
+        note_path=note,
+        metadata={"segments": segments, "voices": voices, "voices_status": "done"},
+    )
+
+
+def test_a_failed_microphone_pass_keeps_the_room_names(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0, 0.0])
+    call = {"turns": [[40.0, 42.0, 1]], "voices": {"1": {"seconds": 2.0, "embedding": None}}}
+
+    def separate(_path, *, channel):
+        if channel == 0:
+            raise RuntimeError("out of memory")
+        return call
+
+    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    tid = _meeting_with_a_named_room_voice(instance, tmp_path / "meeting.wav")
+    assert instance._separate_voices(tid, tmp_path / "meeting.wav")["ok"]
+    row = instance.store.get(tid)
+    metadata = json.loads(row["metadata_json"])
+    assert metadata["voices"]["room-1"]["name"] == "Sam"
+    assert [s.get("voice") for s in metadata["segments"]] == [None, "room-1", "them-1"]
+    assert "Sam: From the desk." in Path(row["note_path"]).read_text()
+
+
+def test_telling_apart_again_needs_timed_lines(tmp_path, monkeypatch) -> None:
+    from datetime import datetime
+
+    from talkies.store import write_note
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    audio = tmp_path / "meeting.wav"
+    audio.write_bytes(b"RIFF")
+    note = write_note("meeting", "hello there", audio, datetime.now())
+    instance.store.save(
+        mode="meeting",
+        text="hello there",
+        audio_path=audio,
+        note_path=note,
+        metadata={},  # transcribed as a whole: live transcription was off
+    )
+    again = instance.handle({"command": "separate_voices"})
+    assert again["ok"] is False and "timed lines" in again["error"]
+    assert note.read_text().endswith("## Transcript\n\nhello there\n")
+
+
+def test_a_meeting_with_nobody_on_the_call_is_told_apart_in_the_room(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    room_only = [
+        {"start": 0, "end": 2, "text": "Hi.", "speaker": "you"},
+        {"start": 2, "end": 40, "text": "Hello.", "speaker": "you"},
+    ]
+    assert not instance._can_separate_voices(room_only)  # the user's voice is unknown
+    audio = tmp_path / "dictation.wav"
+    audio.write_bytes(b"RIFF")
+    instance.store.save(
+        mode="dictation", text="a note", audio_path=audio, note_path=None, metadata={}
+    )
+    assert instance._can_separate_voices(room_only)
+    instance.config.behavior.separate_speakers = False
+    assert not instance._can_separate_voices(room_only)

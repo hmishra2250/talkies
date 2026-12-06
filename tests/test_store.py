@@ -338,6 +338,12 @@ def test_a_notes_transcript_is_replaced_and_the_rest_kept(tmp_path: Path, monkey
     assert "## My notes\n\nBudget" in text
     assert text.endswith("## Transcript\n\n[00:00] Priya: hi\n")
     replace_note_transcript(tmp_path / "missing.md", "x")  # gone: nothing to do
+    # A section the user added below the transcript in their editor stays.
+    path.write_text(path.read_text() + "\n## Follow-up\n\n- email Priya\n")
+    replace_note_transcript(path, "[00:00] Sam: hi")
+    text = path.read_text()
+    assert "## Transcript\n\n[00:00] Sam: hi\n\n## Follow-up\n\n- email Priya\n" in text
+    assert "Priya: hi" not in text and text.count("## Follow-up") == 1
 
 
 def test_voice_samples_follow_their_meeting(tmp_path: Path) -> None:
