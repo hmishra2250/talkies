@@ -808,14 +808,20 @@ function chart(days, firstCurrent) {
       (v, i) =>
         `<i class="${i >= firstCurrent ? "wk" : ""}${i === peak ? " top" : ""}" data-v="${fmt(v)}" style="height:${
           v ? Math.max(2, (v / top) * 100) : 0
-        }%" title="${fmt(v)} ${plural(v, "word")}"></i>`,
+        }%" title="${esc(
+          parseDay(days[i].date).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }),
+        )}: ${fmt(v)} ${plural(v, "word")}"></i>`,
     )
     .join("");
   const labels = days
-    .map((d) => {
+    .map((d, i) => {
       const date = parseDay(d.date);
       if (!month) return `<span>${esc(shortDay(d.date))}<b>${date.getDate()}</b></span>`;
-      return `<span>${date.getDay() === 1 ? `${esc(shortDay(d.date))}<b>${date.getDate()}</b>` : "&nbsp;<b>&nbsp;</b>"}</span>`;
+      // A month reads like a calendar: every day's date, and the month's name where the
+      // chart starts and where a new month begins; weekends a shade quieter.
+      const monthName = i === 0 || date.getDate() === 1 ? date.toLocaleDateString(undefined, { month: "short" }) : "";
+      const weekend = date.getDay() === 0 || date.getDay() === 6;
+      return `<span class="${weekend ? "we" : ""}">${monthName ? esc(monthName) : "&nbsp;"}<b>${date.getDate()}</b></span>`;
     })
     .join("");
   return `<div class="grp chart${month ? " month" : ""}" style="--n:${days.length}" role="img" aria-label="${esc(label)}"><div class="bars" aria-hidden="true">${bars}</div><div class="days" aria-hidden="true">${labels}</div></div>`;

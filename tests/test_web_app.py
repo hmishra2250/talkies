@@ -534,3 +534,29 @@ return {
         "app": "Talkies",
         "other": "Slack",
     }
+
+
+def test_the_month_chart_dates_every_day_like_a_calendar(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const days = [];
+for (let i = 0; i < 30; i += 1) {
+  const d = new Date(2026, 10, 8 + i);  // 8 November to 7 December
+  const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  days.push({ date: iso, words: i * 10 });
+}
+const html = chart(days, 23);
+const spans = [...html.matchAll(/<span class="(we)?">(.*?)<b>(\\d+)<\\/b><\\/span>/g)];
+return {
+  count: spans.length,
+  dates: spans.slice(0, 3).map((m) => m[3]),
+  months: spans.filter((m) => m[2] !== "&nbsp;").map((m) => [m[2], m[3]]),
+  titled: /title="[^"]*8[^"]*: 0 words"/.test(html) && /title="[^"]*Nov[^"]*"/.test(html),
+};
+""",
+    )
+    assert result["count"] == 30
+    assert result["dates"] == ["8", "9", "10"]
+    assert [m[1] for m in result["months"]] == ["8", "1"]  # Nov at the start, Dec on the 1st
+    assert result["titled"]
