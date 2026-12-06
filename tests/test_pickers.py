@@ -1,0 +1,510 @@
+"""Settings' Language, Speech model and Microphone pickers: what they offer, the service taking
+a choice without a restart (between recordings, never during one), and the microphone list on
+both platforms. Every model and device here is a fake."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+from test_service import FakeRecorder, FakeTranscriber, service
+
+from talkies import audio, daemon, parakeet, speech_model, transcriber
+from talkies.audio import AudioError
+from talkies.config import TranscriptionConfig, load_config
+from talkies.transcriber import AUTO_LANGUAGE, candidates, whisper_language
+
+V3 = parakeet.DEFAULT
+V2 = parakeet.PREVIOUS
+
+
+def _have(monkeypatch, *names: str, runtime: bool = True, gpu: bool = False) -> None:
+    """These models are downloaded, no others; Parakeet's runtime installed or not."""
+
+    monkeypatch.setattr(speech_model, "on_disk", lambda name: name in names)
+    monkeypatch.setattr(speech_model, "whisper_installed", lambda name: name in names)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: runtime)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: gpu)
+
+
+# --- what "Auto" means ----------------------------------------------------------------------------
+
+
+def test_auto_language_is_parakeet_v3_hearing_which_then_whisper_for_any(monkeypatch) -> None:
+    monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: False)
+    assert candidates(TranscriptionConfig(language=AUTO_LANGUAGE)) == [V3, "small"]
+    # An empty language stays Whisper's any-language, as before the picker.
+    assert candidates(TranscriptionConfig(language="")) == ["small"]
+    # Whisper is told nothing: it hears the language itself.
+    assert whisper_language(AUTO_LANGUAGE) is None
+    assert whisper_language("") is None
+    assert whisper_language("de") == "de"
+
+
+def test_whisper_is_not_handed_auto_as_a_language(monkeypatch) -> None:
+    seen: dict = {}
+
+    class Model:
+        def transcribe(self, _audio, **options):
+            seen.update(options)
+            return iter(()), SimpleNamespace(language="fr", language_probability=0.9)
+
+    engine = transcriber.Transcriber(TranscriptionConfig(model="small", language=AUTO_LANGUAGE))
+    engine._model = Model()
+    engine._loaded_backend = "cpu/int8"
+    engine.transcribe_samples(__import__("numpy").zeros(16000, dtype="float32"))
+    assert seen["language"] is None
+
+
+# --- the choices ----------------------------------------------------------------------------------
+
+
+def test_languages_are_auto_english_then_parakeet_v3s(monkeypatch) -> None:
+    _have(monkeypatch, V3)
+    choices = speech_model.language_choices(TranscriptionConfig())
+    values = [choice["value"] for choice in choices]
+    assert values[:2] == [AUTO_LANGUAGE, "en"]
+    assert set(values) == {AUTO_LANGUAGE, *parakeet.LANGUAGES[V3]}
+    assert len(values) == 26  # Auto and the 25 languages
+    names = [choice["label"] for choice in choices[2:]]
+    assert names == sorted(names) and "German" in names
+    assert all(choice["ready"] for choice in choices)  # v3 is here: every one works now
+
+
+def test_a_language_whose_model_is_missing_names_it_and_its_size(monkeypatch) -> None:
+    _have(monkeypatch, V2)  # an install from before v3: English only
+    choices = {
+        choice["value"]: choice for choice in speech_model.language_choices(TranscriptionConfig())
+    }
+    assert choices["en"]["ready"] is True
+    assert choices["de"]["ready"] is False
+    assert choices["de"]["needs"] == "Parakeet v3"
+    assert choices["de"]["size"] == speech_model.SIZES["mlx-community/parakeet-tdt-0.6b-v3"]
+
+
+def test_whispers_other_languages_only_with_a_whisper_for_them_downloaded(monkeypatch) -> None:
+    _have(monkeypatch, V3, "small.en", "distil-large-v3")  # English Whispers only
+    values = [choice["value"] for choice in speech_model.language_choices(TranscriptionConfig())]
+    assert "ja" not in values
+    _have(monkeypatch, V3, "large-v3-turbo")
+    choices = {
+        choice["value"]: choice for choice in speech_model.language_choices(TranscriptionConfig())
+    }
+    assert len(choices) == 101  # Auto and Whisper's 100
+    # Japanese works now, with the Whisper that is here rather than a download of small.
+    assert choices["ja"] == {
+        "value": "ja",
+        "label": "Japanese",
+        "ready": True,
+        "model": "whisper:large-v3-turbo",
+        "uses": "Whisper large-v3-turbo",
+    }
+    assert "model" not in choices["de"]  # Parakeet v3 has German
+
+
+def test_a_language_written_by_hand_stays_choosable(monkeypatch) -> None:
+    _have(monkeypatch, V3)
+    choices = speech_model.language_choices(TranscriptionConfig(language="en-GB"))
+    assert {"value": "en-GB", "label": "English (en-GB)", "ready": True} in choices
+
+
+def test_models_offered_are_those_that_run_here_with_sizes_and_what_they_are(
+    monkeypatch,
+) -> None:
+    _have(monkeypatch, V3, "small.en")
+    choices = speech_model.model_choices(TranscriptionConfig())
+    assert [choice["value"] for choice in choices] == [
+        "auto",
+        V3,
+        V2,
+        "whisper:small.en",
+        "whisper:small",
+        "whisper:distil-large-v3",
+        "whisper:large-v3-turbo",
+    ]
+    auto, v3, v2 = choices[:3]
+    assert auto["description"] == "Picks the best one for your language, now Parakeet v3"
+    assert auto["downloaded"] is True
+    assert v3 == {
+        "value": V3,
+        "label": "Parakeet v3",
+        "description": "Most accurate, 25 European languages",
+        "downloaded": True,
+        "size": 2_508_532_829,
+        "speaks": True,
+    }
+    assert v2["downloaded"] is False and v2["size"] == 2_471_596_080
+    # Without Parakeet's runtime only Whisper runs: no Parakeet is offered.
+    _have(monkeypatch, "small.en", runtime=False)
+    values = [choice["value"] for choice in speech_model.model_choices(TranscriptionConfig())]
+    assert V3 not in values and V2 not in values and "whisper:small.en" in values
+
+
+def test_models_that_dont_know_the_language_say_so(monkeypatch) -> None:
+    _have(monkeypatch, V3)
+    choices = {
+        choice["value"]: choice["speaks"]
+        for choice in speech_model.model_choices(TranscriptionConfig(language="de"))
+    }
+    assert choices == {
+        "auto": True,
+        V3: True,
+        V2: False,
+        "whisper:small.en": False,
+        "whisper:small": True,
+        "whisper:distil-large-v3": False,
+        "whisper:large-v3-turbo": True,
+    }
+    assert speech_model.model_speaks(V3, AUTO_LANGUAGE)
+    assert not speech_model.model_speaks(V2, AUTO_LANGUAGE)
+
+
+# --- the microphones ------------------------------------------------------------------------------
+
+AVFOUNDATION = """\
+[AVFoundation indev @ 0x1] AVFoundation video devices:
+[AVFoundation indev @ 0x1] [0] FaceTime HD Camera
+[AVFoundation indev @ 0x1] AVFoundation audio devices:
+[AVFoundation indev @ 0x1] [0] MacBook Air Microphone
+[AVFoundation indev @ 0x1] [1] Shure MV7
+[AVFoundation indev @ 0x1] [2] BlackHole 2ch
+"""
+
+PACTL_SHORT = (
+    "48\talsa_output.pci-0000_00_1f.3.analog-stereo.monitor\tPipeWire\ts32le 2ch 48000Hz\tIDLE\n"
+    "49\talsa_input.pci-0000_00_1f.3.analog-stereo\tPipeWire\ts32le 2ch 48000Hz\tSUSPENDED\n"
+    "50\talsa_input.usb-Shure_MV7-00.mono-fallback\tPipeWire\ts16le 1ch 48000Hz\tRUNNING\n"
+)
+PACTL_JSON = [
+    {"name": "alsa_input.pci-0000_00_1f.3.analog-stereo", "description": "Built-in Audio"},
+    {"name": "alsa_input.usb-Shure_MV7-00.mono-fallback", "description": "Shure MV7 Mono"},
+]
+
+
+def test_macos_lists_avfoundations_audio_inputs() -> None:
+    def run(command, **_kwargs):
+        assert command[:2] == ["ffmpeg", "-hide_banner"]
+        return SimpleNamespace(returncode=1, stdout="", stderr=AVFOUNDATION)
+
+    assert audio.input_devices(run, macos=True) == [
+        {"value": "MacBook Air Microphone", "label": "MacBook Air Microphone"},
+        {"value": "Shure MV7", "label": "Shure MV7"},
+        {"value": "BlackHole 2ch", "label": "BlackHole 2ch"},
+    ]
+
+
+def test_macos_without_ffmpeg_lists_them_through_pyav(monkeypatch) -> None:
+    from talkies import capture
+
+    monkeypatch.setattr(capture, "avfoundation_listing", lambda: AVFOUNDATION)
+
+    def run(_command, **_kwargs):
+        raise FileNotFoundError("ffmpeg")
+
+    assert [device["value"] for device in audio.input_devices(run, macos=True)][:2] == [
+        "MacBook Air Microphone",
+        "Shure MV7",
+    ]
+
+
+def test_linux_lists_sources_without_monitors_by_their_description() -> None:
+    def run(command, **_kwargs):
+        if command == ["pactl", "list", "short", "sources"]:
+            return SimpleNamespace(returncode=0, stdout=PACTL_SHORT, stderr="")
+        if command == ["pactl", "-f", "json", "list", "sources"]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps(PACTL_JSON), stderr="")
+        raise AssertionError(command)
+
+    assert audio.input_devices(run, macos=False) == [
+        {"value": "alsa_input.pci-0000_00_1f.3.analog-stereo", "label": "Built-in Audio"},
+        {"value": "alsa_input.usb-Shure_MV7-00.mono-fallback", "label": "Shure MV7 Mono"},
+    ]
+
+
+def test_linux_without_json_shows_source_names_and_without_pactl_nothing() -> None:
+    def old_pactl(command, **_kwargs):
+        if "-f" in command:
+            return SimpleNamespace(returncode=1, stdout="", stderr="Invalid option")
+        return SimpleNamespace(returncode=0, stdout=PACTL_SHORT, stderr="")
+
+    assert [device["label"] for device in audio.input_devices(old_pactl, macos=False)] == [
+        "alsa_input.pci-0000_00_1f.3.analog-stereo",
+        "alsa_input.usb-Shure_MV7-00.mono-fallback",
+    ]
+
+    def no_pactl(_command, **_kwargs):
+        raise FileNotFoundError("pactl")
+
+    assert audio.input_devices(no_pactl, macos=False) == []
+
+    def hung(command, **_kwargs):
+        raise subprocess.TimeoutExpired(command, 3)
+
+    assert audio.input_devices(hung, macos=False) == []
+
+
+# --- the service ----------------------------------------------------------------------------------
+
+
+class Built(FakeTranscriber):
+    """A transcriber made for a configuration: which model, which language."""
+
+    def __init__(self, config) -> None:
+        self.config = SimpleNamespace(model=_resolve(config), language=config.language)
+        self.loaded = False
+        self.closed = False
+
+    def load(self) -> None:
+        self.loaded = True
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _resolve(config) -> str:
+    """resolve_model's answer with v3 downloaded and Whisper small for what v3 doesn't know."""
+
+    if config.model.startswith("whisper:"):
+        return config.model.removeprefix("whisper:")
+    if config.model != "auto":
+        return config.model
+    return V3 if speech_model.is_parakeet_language(config.language or "") else "small"
+
+
+def _service(tmp_path: Path, monkeypatch, *have: str):
+    _have(monkeypatch, *(have or (V3, V2)))
+    monkeypatch.setattr(daemon, "resolve_model", _resolve)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: Built(config))
+    monkeypatch.setattr(daemon, "publish", lambda _event: None)
+    monkeypatch.setattr(daemon, "input_devices", lambda: [{"value": "Shure MV7", "label": "Shure"}])
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = Built(instance.config.transcription)
+    instance.transcriber.loaded = True
+    instance._built_for = instance._speech_key()
+    warmed: list[str] = []
+    monkeypatch.setattr(instance, "warm_model_in_background", lambda: warmed.append("warm"))
+    return instance, warmed
+
+
+def _set(instance, key: str, value) -> dict:
+    return instance.handle({"command": "set_option", "key": key, "value": value})
+
+
+def test_a_language_applies_at_once_between_recordings_and_is_saved(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, warmed = _service(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert _set(instance, "language", "de") == {
+        "ok": True,
+        "key": "language",
+        "value": "de",
+        "model": "auto",
+    }
+    assert instance.transcriber is not old
+    assert instance.transcriber.config.language == "de"
+    assert warmed == ["warm"]  # the old one was loaded: the new one loads now, not at dictation
+    instance.switch_to_downloaded_model(now=0.0)
+    assert old.closed  # its memory let go once nothing uses it
+    assert load_config().transcription.language == "de"  # and kept for the next start
+
+
+def test_a_choice_made_during_a_recording_waits_for_it_to_end(tmp_path: Path, monkeypatch) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+    assert _set(instance, "language", "fr")["ok"] is True
+    assert instance.transcriber is old  # never swapped mid-recording
+    assert instance.handle({"command": "speech_settings"})["pending"] is True
+    instance.transcriber = old  # the recording finishes with what it started with
+    instance.handle({"command": "cancel"})
+    instance.switch_to_downloaded_model(now=0.0)  # the service's loop, between recordings
+    assert instance.transcriber is not old
+    assert instance.transcriber.config.language == "fr"
+    assert instance.handle({"command": "speech_settings"})["pending"] is False
+
+
+def test_a_choice_still_waiting_applies_before_the_next_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    old = instance.transcriber
+    instance.handle({"command": "start", "mode": "dictation"})
+    _set(instance, "model", V2)
+    instance.handle({"command": "cancel"})
+    assert instance.transcriber is old  # the loop hasn't come round yet
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.transcriber.config.model == V2
+
+
+def test_the_same_model_in_the_same_language_is_not_loaded_again(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, warmed = _service(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert _set(instance, "model", V3)["ok"] is True  # Automatic was v3 already
+    assert instance.transcriber is old and warmed == []
+    assert load_config().transcription.model == V3
+
+
+def test_a_language_the_chosen_model_doesnt_know_goes_back_to_automatic(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    _set(instance, "model", V2)
+    assert _set(instance, "language", "de")["model"] == "auto"
+    assert instance.transcriber.config.model == V3
+    saved = load_config().transcription
+    assert (saved.model, saved.language) == ("auto", "de")
+
+
+def test_a_whisper_only_language_uses_the_whisper_already_here(tmp_path: Path, monkeypatch) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch, V3, "large-v3-turbo")
+    assert _set(instance, "language", "ja")["model"] == "whisper:large-v3-turbo"
+    assert instance.transcriber.config.model == "large-v3-turbo"
+
+
+def test_choices_that_dont_exist_here_are_refused(tmp_path: Path, monkeypatch) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert "Not a language" in _set(instance, "language", "tlh")["error"]
+    assert "Not a language" in _set(instance, "language", "ja")["error"]  # no Whisper for it
+    assert "Not a speech model" in _set(instance, "model", "whisper:huge")["error"]
+    assert "name" in _set(instance, "model", True)["error"]
+    _set(instance, "language", "de")
+    refused = _set(instance, "model", "whisper:small.en")
+    assert refused["error"] == (
+        "Whisper small.en doesn’t know German: choose another language first"
+    )
+    assert instance.config.transcription.model == "auto"
+    _set(instance, "language", AUTO_LANGUAGE)
+    assert _set(instance, "model", V2)["error"] == (
+        "Parakeet v2 can’t hear which language is spoken: choose a language first"
+    )
+    assert old is not instance.transcriber  # German was taken; the refusals changed nothing
+
+
+def test_a_model_not_downloaded_is_saved_and_the_download_offered(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, warmed = _service(tmp_path, monkeypatch, V2)
+    instance.transcriber = Built(instance.config.transcription)  # v2... resolved by the fake
+    instance._built_for = ("whatever", "en")
+    assert _set(instance, "model", V3)["ok"] is True
+    status = instance.handle({"command": "status"})
+    assert status["model_ready"] is False and status["model_needed"] == V3
+    assert warmed == []  # nothing to load until it is downloaded
+
+
+def test_speech_settings_lists_the_choices_and_the_microphones(tmp_path: Path, monkeypatch) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    settings = instance.handle({"command": "speech_settings"})
+    assert settings["language"] == "en" and settings["model"] == "auto"
+    assert settings["languages"][0]["value"] == AUTO_LANGUAGE
+    assert settings["models"][0]["value"] == "auto"
+    assert settings["microphone"] == "default" and settings["microphone_missing"] is False
+    assert settings["microphones"] == [
+        {"value": "default", "label": "System default"},
+        {"value": "Shure MV7", "label": "Shure"},
+    ]
+
+
+def test_a_microphone_is_saved_and_used_from_the_next_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    assert _set(instance, "microphone", "Shure MV7") == {
+        "ok": True,
+        "key": "microphone",
+        "value": "Shure MV7",
+    }
+    assert instance.config.audio.microphone == "Shure MV7"
+    assert load_config().audio.microphone == "Shure MV7"
+    assert "isn’t connected" in _set(instance, "microphone", "Yeti")["error"]
+    assert "Choose a microphone" in _set(instance, "microphone", "")["error"]
+    assert _set(instance, "microphone", "default")["ok"] is True
+
+
+def test_a_saved_microphone_that_is_gone_falls_back_to_the_default(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    _set(instance, "microphone", "Shure MV7")
+    monkeypatch.setattr(daemon, "input_devices", lambda: [])  # unplugged
+    settings = instance.handle({"command": "speech_settings"})
+    assert settings["microphone"] == "Shure MV7" and settings["microphone_missing"] is True
+
+    notes: list[tuple] = []
+    monkeypatch.setattr(daemon, "notify", lambda *args, **_kwargs: notes.append(args))
+
+    class Picky(FakeRecorder):
+        """Opens only the system default, as ffmpeg does once the chosen one is unplugged."""
+
+        def __init__(self, config) -> None:
+            super().__init__()
+            self.config = config
+            self.opened: list[str] = []
+
+        def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+            self.opened.append(self.config.microphone)
+            if self.config.microphone != "default":
+                raise AudioError(f"Could not open the microphone {self.config.microphone!r}")
+            super().start(path, include_system_audio=include_system_audio)
+
+    instance.recorder = Picky(instance.config.audio)
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+    assert instance.recorder.opened == ["Shure MV7", "default"]
+    assert instance.recorder.config is instance.config.audio  # the next one tries the Shure again
+    assert instance.config.audio.microphone == "Shure MV7"
+    assert ("Using the system default microphone", "Shure MV7 isn’t connected") in notes
+
+
+def test_a_microphone_that_fails_while_connected_is_not_hidden(tmp_path: Path, monkeypatch) -> None:
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    _set(instance, "microphone", "Shure MV7")
+
+    class Broken(FakeRecorder):
+        config = instance.config.audio
+
+        def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+            raise AudioError("Device busy")
+
+    instance.recorder = Broken()
+    response = instance.handle({"command": "start", "mode": "dictation"})
+    assert response["ok"] is False and "Device busy" in response["error"]
+
+
+def test_the_window_reads_the_pickers_and_sends_a_choice(tmp_path: Path) -> None:
+    from urllib.request import Request, urlopen
+
+    from test_dashboard import KEY, TOKEN, FakeService, _send_json
+
+    from talkies.dashboard import start_dashboard
+    from talkies.store import TranscriptStore
+
+    class Service(FakeService):
+        def handle(self, request):
+            if request["command"] == "speech_settings":
+                self.requests.append(request)
+                return {"ok": True, "language": "en", "languages": [], "microphones": []}
+            if request["command"] == "set_option" and request["key"] == "language":
+                self.requests.append(request)
+                return {"ok": True}
+            return super().handle(request)
+
+    service_ = Service(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service_, port=0, token=TOKEN)
+    try:
+        with urlopen(Request(f"{handle.url}api/speech", headers=KEY), timeout=5) as response:
+            assert json.loads(response.read())["language"] == "en"
+        sent = _send_json(f"{handle.url}api/options", "POST", {"key": "language", "value": "de"})
+        assert sent["ok"] is True
+    finally:
+        handle.shutdown()
+    assert service_.requests == [
+        {"command": "speech_settings"},
+        {"command": "set_option", "key": "language", "value": "de"},
+    ]

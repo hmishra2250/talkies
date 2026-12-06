@@ -16,6 +16,10 @@ LOG = logging.getLogger(__name__)
 
 
 WHISPER_FALLBACK = "small.en"
+# transcription.language for "hear which language is spoken" (Settings, Language, Auto): Parakeet
+# v3 among its 25 languages, Whisper among all of its own. An empty language stays what it was:
+# any language, which only Whisper covers.
+AUTO_LANGUAGE = "auto"
 # The Whisper repositories pinned to the commit Talkies was tested with (see parakeet.REVISIONS);
 # the others faster-whisper knows fetch their main branch.
 WHISPER_REVISIONS: dict[str, str] = {
@@ -54,6 +58,12 @@ def whisper_stand_in(config: TranscriptionConfig) -> str:
 
     english = (config.language or "").lower().startswith("en")
     return WHISPER_FALLBACK if english else "small"
+
+
+def whisper_language(language: str | None) -> str | None:
+    """The language to hand Whisper: None for any (it hears which), else the code."""
+
+    return None if not language or language == AUTO_LANGUAGE else language
 
 
 def nvidia_gpu(config: TranscriptionConfig) -> bool:
@@ -102,7 +112,8 @@ def candidates(config: TranscriptionConfig) -> list[str]:
         return [model.removeprefix("whisper:")]
     if model != "auto":
         return [model, whisper] if parakeet.is_parakeet(model) else [model]
-    if not parakeet.speaks(parakeet.DEFAULT, config.language):
+    hears = config.language == AUTO_LANGUAGE  # v3 hears which of its languages is spoken
+    if not hears and not parakeet.speaks(parakeet.DEFAULT, config.language):
         return [whisper]  # a language Parakeet doesn't know, or any language
     names = [parakeet.DEFAULT]
     if parakeet.speaks(parakeet.PREVIOUS, config.language):
@@ -364,7 +375,7 @@ class Transcriber:
         with self._inference_lock:
             segments, _info = self._model.transcribe(
                 samples,
-                language=self.config.language or None,
+                language=whisper_language(self.config.language),
                 beam_size=self.config.beam_size,
                 vad_filter=self.config.vad_filter,
                 initial_prompt=self.config.initial_prompt or None,
@@ -386,7 +397,7 @@ class Transcriber:
         assert self._model is not None
         segments, info = self._model.transcribe(
             str(audio_path),
-            language=self.config.language or None,
+            language=whisper_language(self.config.language),
             beam_size=self.config.beam_size,
             vad_filter=self.config.vad_filter,
             initial_prompt=self.config.initial_prompt or None,

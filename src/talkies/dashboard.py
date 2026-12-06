@@ -823,6 +823,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/models":
             self._send_json(context.service_call({"command": "models"}))
             return
+        if path == "/api/speech":
+            # Settings' Language, Speech model and Microphone pickers, listed afresh.
+            self._send_json(context.service_call({"command": "speech_settings"}))
+            return
         if path == "/api/history":
             limit = _bounded_int(_first(query, "limit") or "50", default=50, lower=1, upper=200)
             before_id = _bounded_int(

@@ -1049,3 +1049,230 @@ return { shown: privateHtml.includes("This meeting is private"),
         "shared": True,
         "named": True,
     }
+
+
+# Settings' Language, Speech model and Microphone pickers, as /api/speech describes them.
+SPEECH = """
+let speech = {
+  ok: true, language: "en", model: "auto", in_use: "parakeet-tdt-0.6b-v3", pending: false,
+  languages: [
+    { value: "auto", label: "Auto", ready: true },
+    { value: "en", label: "English", ready: true },
+    { value: "de", label: "German", ready: true },
+    { value: "fr", label: "French", ready: false, needs: "Parakeet v3", size: 2508532829 },
+  ],
+  models: [
+    { value: "auto", label: "Automatic",
+      description: "Picks the best one for your language, now Parakeet v2", downloaded: true,
+      size: 2471596080, speaks: true },
+    { value: "parakeet-tdt-0.6b-v3", label: "Parakeet v3",
+      description: "Most accurate, 25 European languages", downloaded: false, size: 2508532829,
+      speaks: true },
+    { value: "whisper:small.en", label: "Whisper small.en",
+      description: "English only, a smaller download, slower", downloaded: true, size: 486098798,
+      speaks: true },
+  ],
+  microphone: "default", microphone_missing: false,
+  microphones: [{ value: "default", label: "System default" },
+    { value: "MacBook Air Microphone", label: "MacBook Air Microphone" }],
+};
+H.routes["/api/speech"] = () => speech;
+H.routes["/api/options"] = ({ body }) => {
+  speech = { ...speech, [body.key]: body.value };
+  return { ok: true, settings: { replacements: [], snippets: [], model: speech.model } };
+};
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+const pick = (input, value) => onChange({ target: { dataset: { input }, value } });
+const page = () => nodes.page.innerHTML;
+const select = (input) =>
+  (page().match(new RegExp(`<select[^>]*data-input="${input}"[^>]*>.*?</select>`)) || [""])[0];
+const options = (input) =>
+  [...select(input).matchAll(/<option value="([^"]*)"( selected)?( disabled)?>([^<]*)</g)]
+    .map((m) => [m[1], m[4], Boolean(m[2]), Boolean(m[3])]);
+"""
+
+
+def test_settings_shows_the_language_model_and_microphone_pickers(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+go("settings");
+await H.advance(0);
+const first = H.requests.filter((r) => r.path === "/api/speech").length;
+go("home");
+await H.advance(0);
+go("settings");
+await H.advance(0);
+return { languages: options("speech-language"), models: options("speech-model"),
+  microphones: options("speech-microphone"), listed: first,
+  again: H.requests.filter((r) => r.path === "/api/speech").length,
+  detail: page().includes(
+    "Picks the best one for your language, now Parakeet v2. Loads when you first dictate") };
+""",
+    )
+    assert result["languages"] == [
+        ["auto", "Auto", False, False],
+        ["en", "English", True, False],
+        ["de", "German", False, False],
+        ["fr", "French (needs Parakeet v3)", False, False],
+    ]
+    assert result["models"] == [
+        ["auto", "Automatic", True, False],
+        ["parakeet-tdt-0.6b-v3", "Parakeet v3 (not downloaded, 2.5 GB)", False, False],
+        ["whisper:small.en", "Whisper small.en", False, False],
+    ]
+    assert result["microphones"] == [
+        ["default", "System default", True, False],
+        ["MacBook Air Microphone", "MacBook Air Microphone", False, False],
+    ]
+    assert result["detail"]
+    # Listed again each time Settings opens: a microphone plugged in since shows up.
+    assert result["listed"] == 1 and result["again"] == 2
+
+
+def test_a_language_that_is_ready_is_used_at_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+go("settings");
+await H.advance(0);
+pick("speech-language", "de");
+await H.advance(0);
+pick("speech-microphone", "MacBook Air Microphone");
+await H.advance(0);
+return { sent: H.sent("/api/options").map((r) => r.body),
+  downloads: H.sent("/api/model/download").length,
+  language: options("speech-language").find((o) => o[2])[0],
+  microphone: options("speech-microphone").find((o) => o[2])[0] };
+""",
+    )
+    assert result == {
+        "sent": [
+            {"key": "language", "value": "de"},
+            {"key": "microphone", "value": "MacBook Air Microphone"},
+        ],
+        "downloads": 0,
+        "language": "de",
+        "microphone": "MacBook Air Microphone",
+    }
+
+
+def test_a_choice_that_needs_a_download_offers_it_and_waits_for_a_click(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+go("settings");
+await H.advance(0);
+pick("speech-language", "fr");
+await H.advance(0);
+const asked = page().includes("French needs Parakeet v3, which isn’t downloaded yet (2.5 GB).");
+const button = page().includes('data-action="speech-confirm">Download and use<');
+const before = H.sent("/api/options").length;
+await click({ action: "speech-confirm" });
+await H.advance(0);
+return { asked, button, before, sent: H.sent("/api/options").map((r) => r.body),
+  downloads: H.sent("/api/model/download").length, still: page().includes("speech-confirm") };
+""",
+    )
+    assert result == {
+        "asked": True,
+        "button": True,
+        "before": 0,  # nothing changes until the click
+        "sent": [{"key": "language", "value": "fr"}],
+        "downloads": 1,  # the existing model download, through /api/model/download
+        "still": False,
+    }
+
+
+def test_cancelling_a_model_download_changes_nothing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+go("settings");
+await H.advance(0);
+pick("speech-model", "parakeet-tdt-0.6b-v3");
+await H.advance(0);
+const asked = page().includes("Parakeet v3 isn’t downloaded yet (2.5 GB).");
+await click({ action: "speech-cancel" });
+await H.advance(0);
+return { asked, sent: H.sent("/api/options").length,
+  downloads: H.sent("/api/model/download").length,
+  model: options("speech-model").find((o) => o[2])[0], gone: !page().includes("speech-confirm") };
+""",
+    )
+    assert result == {"asked": True, "sent": 0, "downloads": 0, "model": "auto", "gone": True}
+
+
+def test_the_download_shows_its_progress_in_settings(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+H.routes["/api/health"] = () => ({ ok: true, build: "b1",
+  service: { state: "idle", model_ready: true,
+  model_download: { state: "downloading", model: "parakeet-tdt-0.6b-v3", done: 1254266414,
+    total: 2508532829, percent: 50 } } });
+await loadHealth();
+go("settings");
+await H.advance(0);
+return page().match(/<b>Downloading [^<]*<\\/b><span[^>]*>[^<]*</)?.[0] || page();
+""",
+    )
+    assert result == (
+        '<b>Downloading Parakeet v3</b><span class="s" aria-live="polite">1,254 of 2,509 MB, 50%<'
+    )
+
+
+def test_a_saved_microphone_that_is_missing_reads_as_the_default_with_a_note(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+speech = { ...speech, microphone: "Shure MV7", microphone_missing: true };
+go("settings");
+await H.advance(0);
+return { selected: options("speech-microphone").find((o) => o[2])[0],
+  note: page().includes(
+    "Shure MV7 isn’t connected. Talkies uses the system default until it is.") };
+""",
+    )
+    assert result == {"selected": "default", "note": True}
+
+
+def test_a_model_that_doesnt_know_the_language_cannot_be_picked(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+speech = { ...speech, language: "de", models: speech.models.map((m) =>
+  m.value === "whisper:small.en" ? { ...m, speaks: false } : m) };
+go("settings");
+await H.advance(0);
+return options("speech-model").find((o) => o[0] === "whisper:small.en");
+""",
+    )
+    assert result == ["whisper:small.en", "Whisper small.en (not for German)", False, True]
+
+
+def test_an_older_service_shows_the_model_as_text(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+H.statuses["/api/speech"] = 404;
+go("settings");
+await H.advance(0);
+return { pickers: page().includes('data-input="speech-language"'),
+  text: page().includes("<b>Speech model</b>") };
+""",
+    )
+    assert result == {"pickers": False, "text": True}

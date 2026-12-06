@@ -93,6 +93,52 @@ def _pactl_list(kind: str, run: callable) -> list[dict]:
     return [item for item in listing if isinstance(item, dict)] if isinstance(listing, list) else []
 
 
+# audio.microphone for the input the system has chosen (System Settings, GNOME's Sound).
+DEFAULT_MICROPHONE = "default"
+
+
+def input_devices(run: callable = subprocess.run, *, macos: bool | None = None) -> list[dict]:
+    """The microphones Settings offers, each {"value": audio.microphone, "label": its name}.
+
+    macOS: avfoundation's audio inputs, as ffmpeg (or PyAV in the packaged app) lists them; the
+    name is what opens the device. Linux: PulseAudio's or PipeWire's sources, without the
+    monitors of outputs (those are what a meeting records as the other side); the source name
+    opens it, its description is shown.
+    """
+
+    macos = IS_MACOS if macos is None else macos
+    if macos:
+        names = avfoundation_audio_devices(run)
+        described: dict[str, str] = {}
+    else:
+        try:
+            result = run(
+                ["pactl", "list", "short", "sources"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []  # no pactl: only the system default is offered
+        if result.returncode != 0:
+            return []
+        names = []
+        for line in (result.stdout or "").splitlines():
+            parts = line.split("\t")
+            name = parts[1].strip() if len(parts) > 1 else ""
+            if name and not name.endswith(".monitor"):
+                names.append(name)
+        described = {
+            str(item.get("name")): str(item.get("description") or "")
+            for item in _pactl_list("sources", run)
+        }
+    devices: list[dict] = []
+    for name in dict.fromkeys(names):  # once each, in the system's order
+        devices.append({"value": name, "label": described.get(name) or name})
+    return devices
+
+
 def call_monitor_source(run: callable = subprocess.run) -> str | None:
     """Linux: the monitor of the output the call plays through, or None when none is found.
 

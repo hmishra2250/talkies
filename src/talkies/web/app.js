@@ -164,6 +164,8 @@ const S = {
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  speech: null, // Settings' language, speech model and microphone choices (/api/speech)
+  speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
 };
 
 function go(page) {
@@ -235,6 +237,9 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
+    } else if (page === "settings") {
+      // Listed afresh each time Settings opens: a microphone plugged in since shows up.
+      await loadSpeech();
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -281,6 +286,8 @@ async function loadHealth() {
   if (sig !== S.serviceSig) {
     S.serviceSig = sig;
     if (S.page === "home" || S.page === "settings" || S.page === "notes") updatePage();
+    // A download finished, or a recording ended and the choice made during it now applies.
+    if (S.page === "settings" && S.speech) loadSpeech();
   }
 }
 
@@ -1859,11 +1866,10 @@ function settingsPage() {
   const row = (label, value, tone = "", detail = "") =>
     `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><span class="v ${tone}">${value}</span></div>`;
   const model = settings.model === "auto" && service.model ? `${service.model}, chosen automatically` : settings.model || service.model || "–";
+  const loaded = service.model_loaded ? `Loaded${service.backend ? ` on ${service.backend}` : ""}` : "Loads when you first dictate";
   const groups = [
-    [
-      "Transcription",
-      [row("Speech model", esc(modelName(model)), "", service.model_loaded ? `Loaded${service.backend ? ` on ${service.backend}` : ""}` : "Loads when you first dictate")],
-    ],
+    // An older service has no pickers: the model as text, as before.
+    ["Transcription", S.speech ? speechRows(S.speech, service, loaded) : [row("Speech model", esc(modelName(model)), "", loaded)]],
   ];
   const switches = settings.switches || {};
   const toggles = SWITCHES.filter(([key]) => key in switches).map(([key, label, detail]) => {
@@ -1925,7 +1931,136 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>`).join("")}
-    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+}
+
+/* Transcription: the language, the speech model and the microphone. A choice whose model isn't
+   downloaded says so and waits for a click, which saves it and starts the download; the service
+   uses the new model between recordings, without a restart. */
+function speechRows(speech, service, loaded) {
+  const pick = (input, label, choices, current) =>
+    `<select class="pop" data-input="${input}" aria-label="${esc(label)}">${choices
+      .map((choice) => `<option value="${esc(choice.value)}"${choice.value === current ? " selected" : ""}${choice.disabled ? " disabled" : ""}>${esc(choice.text)}</option>`)
+      .join("")}</select>`;
+  const pending = S.speechPending;
+  const languages = speech.languages || [];
+  const language = pending?.key === "language" ? pending.value : speech.language;
+  const languageName = languages.find((choice) => choice.value === speech.language)?.label || speech.language;
+  const languageChoices = languages.map((choice) => ({
+    value: choice.value,
+    text: choice.uses ? `${choice.label} (${choice.uses})` : choice.ready ? choice.label : `${choice.label} (needs ${choice.needs})`,
+  }));
+  const languageDetail =
+    speech.language === "auto"
+      ? "Parakeet v3 hears which of its 25 languages you speak"
+      : speech.language
+        ? "The language you dictate in"
+        : "Whisper hears which language you speak";
+  const models = speech.models || [];
+  const model = pending?.key === "model" ? pending.value : speech.model;
+  const modelChoices = models.map((choice) => ({
+    value: choice.value,
+    disabled: !choice.speaks && choice.value !== speech.model,
+    text: !choice.speaks
+      ? `${choice.label} (${speech.language === "auto" ? "English only" : `not for ${languageName}`})`
+      : choice.downloaded
+        ? choice.label
+        : `${choice.label} (not downloaded${choice.size ? `, ${sizeLabel(choice.size)}` : ""})`,
+  }));
+  const chosenModel = models.find((choice) => choice.value === speech.model);
+  const microphones = speech.microphones || [];
+  const micChoices = microphones.map((choice) => ({ value: choice.value, text: choice.label }));
+  const microphone = speech.microphone_missing ? "default" : speech.microphone;
+  const micDetail = speech.microphone_missing
+    ? `${speech.microphone} isn’t connected. Talkies uses the system default until it is.`
+    : "Used from the next recording";
+  const fr = (label, detail, control, tone = "") =>
+    `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s${tone}">${esc(detail)}</span>` : ""}</span>${control}</div>`;
+  const rows = [
+    fr("Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
+    fr("Speech model", chosenModel ? `${chosenModel.description}. ${loaded}` : loaded, pick("speech-model", "Speech model", modelChoices, model)),
+  ];
+  const waiting = pending && speechNeeds(speech, pending);
+  if (waiting) {
+    rows.push(
+      `<div class="fr"><span><b>${esc(waiting)}</b></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="speech-confirm">Download and use</button><button type="button" class="btn" data-action="speech-cancel">Cancel</button></span></div>`,
+    );
+  }
+  const download = service.model_download || {};
+  if (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready)) {
+    rows.push(speechDownloadRow(download));
+  }
+  if (speech.pending && service.state === "recording") rows.push(fr("Applies when this recording ends", "", "<span></span>"));
+  rows.push(fr("Microphone", micDetail, pick("speech-microphone", "Microphone", micChoices, microphone), speech.microphone_missing ? " warn" : ""));
+  return rows;
+}
+
+// What a choice still needs, in a sentence; "" when it can be used now.
+function speechNeeds(speech, { key, value }) {
+  if (key === "language") {
+    const choice = (speech.languages || []).find((item) => item.value === value);
+    if (!choice || choice.ready) return "";
+    const size = sizeLabel(choice.size);
+    return `${choice.label} needs ${choice.needs}, which isn’t downloaded yet${size ? ` (${size})` : ""}.`;
+  }
+  if (key === "model") {
+    const choice = (speech.models || []).find((item) => item.value === value);
+    if (!choice || choice.downloaded) return "";
+    const size = sizeLabel(choice.size);
+    return `${choice.label} isn’t downloaded yet${size ? ` (${size})` : ""}.`;
+  }
+  return "";
+}
+
+function speechDownloadRow(download) {
+  const name = modelName(download.model);
+  if (download.state === "failed") {
+    const why = String(download.error || "Something went wrong").replace(/\.$/, "");
+    return `<div class="fr"><span><b>Couldn’t download ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="model-download">Retry</button></div>`;
+  }
+  const percent = download.state === "loading" ? 100 : Math.max(0, Math.min(100, Number(download.percent) || 0));
+  const detail =
+    download.state === "loading"
+      ? "Downloaded. Getting it ready…"
+      : `${fmt(megabytes(download.done))}${download.total ? ` of ${fmt(megabytes(download.total))} MB` : " MB"}, ${percent}%`;
+  return `<div class="fr"><span><b>Downloading ${esc(name)}</b><span class="s" aria-live="polite">${esc(detail)}</span><span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><i style="width:${percent}%"></i></span></span><span></span></div>`;
+}
+
+async function loadSpeech() {
+  try {
+    S.speech = await getJson("/api/speech");
+  } catch {
+    S.speech = null; /* an older service: the model as text */
+  }
+  if (S.page === "settings") updatePage();
+}
+
+function chooseSpeech(key, value) {
+  if (!S.speech) return;
+  // A choice whose model isn't here changes nothing until the download is asked for.
+  if (key !== "microphone" && speechNeeds(S.speech, { key, value })) {
+    S.speechPending = { key, value };
+    updatePage();
+    return;
+  }
+  saveSpeech(key, value);
+}
+
+async function saveSpeech(key, value, { download = false } = {}) {
+  S.speechPending = null;
+  const before = S.speech?.model;
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+    if (download) await downloadModel();
+    await loadSpeech();
+    const now = (S.speech?.models || []).find((choice) => choice.value === S.speech?.model);
+    if (key === "language" && S.speech?.model !== before && now) showToast(`The speech model is now ${now.label}`);
+    else if (!download) showToast(S.service?.state === "recording" ? "Used from the next recording" : "Saved");
+  } catch (error) {
+    showToast(error.message, "error");
+    await loadSpeech();
+  }
 }
 
 /* "Write meeting notes with": a model on this computer, or a subscription CLI that is installed
@@ -2240,6 +2375,13 @@ async function onClick(event) {
     case "option":
       await setOption(target);
       break;
+    case "speech-confirm":
+      if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
+      break;
+    case "speech-cancel":
+      S.speechPending = null;
+      updatePage();
+      break;
     case "notes-provider-confirm":
       if (S.notesPending) await saveNotesProvider(S.notesPending);
       break;
@@ -2300,6 +2442,11 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "notes-provider") {
     chooseNotesProvider(event.target.value);
+    return;
+  }
+  const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone" }[event.target.dataset.input];
+  if (speechKey) {
+    chooseSpeech(speechKey, event.target.value);
     return;
   }
   if (event.target.dataset.input === "voice-name") {

@@ -13,12 +13,14 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import parakeet
+from . import languages, parakeet
 from .config import TranscriptionConfig
 from .transcriber import (
+    AUTO_LANGUAGE,
     WHISPER_REVISIONS,
     candidates,
     whisper_installed,
@@ -132,6 +134,14 @@ def label(name: str) -> str:
     """How people know a model: "Parakeet" or "Whisper small.en"."""
 
     return "Parakeet" if parakeet.is_parakeet(name) else f"Whisper {name}"
+
+
+def version_label(name: str) -> str:
+    """How Settings names a model: "Parakeet v3", "Whisper small"."""
+
+    if parakeet.is_parakeet(name):
+        return "Parakeet " + name.rsplit("-", 1)[-1]
+    return label(name)
 
 
 def missing_message(config: TranscriptionConfig) -> str:
@@ -334,6 +344,162 @@ class Download:
             return
         with self._lock:
             self.state = "done"
+
+
+# --- the Settings pickers -------------------------------------------------------------------------
+
+# The models Settings offers by name, beside Automatic: (transcription.model, label, what it is).
+# Parakeet's only where its runtime is installed; Whisper's run everywhere.
+CHOICES: tuple[tuple[str, str, str], ...] = (
+    (parakeet.DEFAULT, "Parakeet v3", "Most accurate, 25 European languages"),
+    (parakeet.PREVIOUS, "Parakeet v2", "English only, the default before v3"),
+    ("whisper:small.en", "Whisper small.en", "English only, a smaller download, slower"),
+    ("whisper:small", "Whisper small", "About 100 languages, a smaller download, slower"),
+    ("whisper:distil-large-v3", "Whisper distil-large-v3", "English only, accurate, slower"),
+    ("whisper:large-v3-turbo", "Whisper large-v3-turbo", "About 100 languages, slowest"),
+)
+# Whisper models that know one language: the ".en" ones and the distilled ones.
+_ENGLISH_ONLY_WHISPER = ("distil-",)
+
+
+def _whisper_name(model: str) -> str:
+    return model.removeprefix("whisper:")
+
+
+def _english_only_whisper(name: str) -> bool:
+    return name.endswith(".en") or name.startswith(_ENGLISH_ONLY_WHISPER)
+
+
+def model_speaks(model: str, language: str | None) -> bool:
+    """Whether ``model`` (transcription.model) transcribes ``language`` (transcription.language):
+    "auto" finds a model for any language; Parakeet knows its list (v3 also hears which of them
+    is spoken), Whisper all of its own unless it is an English one."""
+
+    code = (language or "").lower().replace("_", "-").split("-")[0]
+    if model == "auto":
+        return True
+    if parakeet.is_parakeet(model):
+        if language == AUTO_LANGUAGE:
+            return len(parakeet.LANGUAGES.get(model, ())) > 1
+        return parakeet.speaks(model, language)
+    return code == "en" if _english_only_whisper(_whisper_name(model)) else True
+
+
+def downloaded_multilingual_whisper() -> str | None:
+    """The best Whisper model for many languages that is downloaded, if one is."""
+
+    try:
+        from faster_whisper.utils import _MODELS
+    except ImportError:
+        return None
+    for name in dict.fromkeys(["large-v3-turbo", "small", *_MODELS]):
+        if name in _MODELS and not _english_only_whisper(name) and whisper_installed(name):
+            return name
+    return None
+
+
+def language_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
+    """Settings' Language picker: Auto, English, then the other languages Parakeet v3 knows,
+    then Whisper's others only where a Whisper model for them is downloaded. Each says whether
+    dictation works with it now, else the model it needs and that model's size."""
+
+    european = sorted(parakeet.LANGUAGES[parakeet.DEFAULT] - {"en"}, key=languages.name)
+    codes = [AUTO_LANGUAGE, "en", *european]
+    multilingual = downloaded_multilingual_whisper()
+    if multilingual:
+        others = set(languages.NAMES) - set(codes)
+        codes += sorted(others, key=languages.name)
+    current = config.language or ""
+    if current not in codes:
+        codes.insert(2, current)  # a code written in config.toml ("en-GB") stays choosable
+    found: dict[str, bool] = {}
+
+    def here(name: str) -> bool:
+        if name not in found:
+            found[name] = on_disk(name)
+        return found[name]
+
+    choices = []
+    for code in codes:
+        # A model that doesn't know the language goes back to Automatic (see the service).
+        model = config.model if model_speaks(config.model, code) else "auto"
+        names = runnable(replace(config, language=code, model=model))
+        choice: dict[str, Any] = {
+            "value": code,
+            "label": "Auto"
+            if code == AUTO_LANGUAGE
+            else languages.name(code) or "Any language, with Whisper",
+            "ready": any(here(name) for name in names),
+        }
+        if (
+            not choice["ready"]
+            and model == "auto"
+            and multilingual
+            and not is_parakeet_language(code)
+        ):
+            # Whisper small would stand in, but a Whisper for many languages is already here:
+            # choosing the language chooses that model too, rather than a download.
+            choice["ready"] = True
+            choice["model"] = f"whisper:{multilingual}"
+            choice["uses"] = version_label(multilingual)
+        elif not choice["ready"]:
+            choice["needs"] = version_label(names[0])
+            choice["size"] = approximate_size(names[0])
+        choices.append(choice)
+    return choices
+
+
+def is_parakeet_language(code: str) -> bool:
+    """Parakeet v3 transcribes it, or hears which of its languages is spoken ("auto")."""
+
+    return code == AUTO_LANGUAGE or parakeet.speaks(parakeet.DEFAULT, code)
+
+
+def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
+    """Settings' Speech model picker: Automatic, then the models that can run here, each with
+    whether it is downloaded, its download size, a line on what it is, and whether it knows the
+    language chosen."""
+
+    automatic = wanted(replace(config, model="auto"))
+    choices: list[dict[str, Any]] = [
+        {
+            "value": "auto",
+            "label": "Automatic",
+            "description": f"Picks the best one for your language, now {version_label(automatic)}",
+            "downloaded": on_disk(automatic),
+            "size": approximate_size(automatic),
+            "speaks": True,
+        }
+    ]
+    runs = parakeet.runtime_installed()
+    for value, name, description in CHOICES:
+        if parakeet.is_parakeet(value) and not runs:
+            continue
+        model = value if parakeet.is_parakeet(value) else _whisper_name(value)
+        choices.append(
+            {
+                "value": value,
+                "label": name,
+                "description": description,
+                "downloaded": on_disk(model),
+                "size": approximate_size(model),
+                "speaks": model_speaks(value, config.language),
+            }
+        )
+    if config.model not in {choice["value"] for choice in choices}:
+        # A model written in config.toml by hand: shown, so the picker doesn't misreport it.
+        model = config.model if parakeet.is_parakeet(config.model) else _whisper_name(config.model)
+        choices.append(
+            {
+                "value": config.model,
+                "label": version_label(model),
+                "description": "Chosen in config.toml",
+                "downloaded": on_disk(model),
+                "size": approximate_size(model),
+                "speaks": model_speaks(config.model, config.language),
+            }
+        )
+    return choices
 
 
 def _plain_error(exc: Exception) -> str:

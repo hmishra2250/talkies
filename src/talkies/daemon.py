@@ -14,14 +14,14 @@ import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import context, diarize, macos_notify, macos_window, speech_model, systap
-from .audio import make_recorder, tail_level
+from . import context, diarize, languages, macos_notify, macos_window, speech_model, systap
+from .audio import DEFAULT_MICROPHONE, AudioError, input_devices, make_recorder, tail_level
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -76,7 +76,7 @@ from .text import (
     take_submit_command,
     vocabulary_terms,
 )
-from .transcriber import make_transcriber, resolve_model
+from .transcriber import AUTO_LANGUAGE, make_transcriber, resolve_model
 from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
@@ -394,6 +394,10 @@ class TalkiesService:
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
+        # What the transcriber was built for (the model resolved, the language), and whether
+        # Settings changed either since: applied between recordings, never during one.
+        self._built_for = self._speech_key()
+        self._speech_pending = False
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
@@ -463,14 +467,21 @@ class TalkiesService:
                 self._model_ready, self._model_upgrade = ready, upgrade
             return bool(self._model_ready)
 
+    def _speech_key(self) -> tuple[str, str | None]:
+        """What a transcriber built now would be for: the model resolved, and the language."""
+
+        return resolve_model(self.config.transcription), self.config.transcription.language
+
     def _use_new_model(self) -> None:
         """Build the transcriber again for the model just downloaded: the one built at start
-        stood in for it (Parakeet v2 or Whisper for a missing Parakeet v3) or can't load at all."""
+        stood in for it (Parakeet v2 or Whisper for a missing Parakeet v3) or can't load at all.
+        Also for a language or model chosen in Settings."""
 
         old = self.transcriber
         self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
-        LOG.info("Speech model downloaded: using %s", self._model_name)
+        self._built_for = (self._resolved_model, self.config.transcription.language)
+        LOG.info("Speech model: using %s", self._model_name)
         self._retired.append(old)
         self._close_retired()
 
@@ -499,6 +510,8 @@ class TalkiesService:
         warm again at once if the old one was."""
 
         self._close_retired()
+        if self._speech_pending and self._model_idle():
+            self._apply_speech_change()  # chosen in Settings during the recording just ended
         current = time.monotonic() if now is None else now
         if current - self._switch_checked < MODEL_CHECK_SECONDS:
             return
@@ -513,6 +526,30 @@ class TalkiesService:
         with self._model_lock:
             self._model_ready = None  # look again: the offer to download it is over
         if was_loaded:
+            self.warm_model_in_background()
+
+    def _speech_changed(self) -> None:
+        """Settings changed the language or the model: rebuild the transcriber now, between
+        recordings, or once the recording under way ends (its live transcription keeps the one
+        it started with). No restart."""
+
+        with self._model_lock:
+            self._model_ready = None  # the window's Download step follows the new choice
+        self._speech_pending = True
+        if self.active is None:
+            self._apply_speech_change()
+
+    def _apply_speech_change(self) -> None:
+        self._speech_pending = False
+        if self._speech_key() == self._built_for:
+            return  # the same model in the same language: nothing to load again
+        was_loaded = self.transcriber.loaded
+        self._use_new_model()
+        with self._model_lock:
+            self._model_ready = None
+        # Warm again at once if the old one was, so the next dictation doesn't wait; a model
+        # that isn't downloaded yet is offered instead (model_ready says so).
+        if was_loaded and self.model_ready():
             self.warm_model_in_background()
 
     def download_model(self) -> dict[str, Any]:
@@ -650,6 +687,8 @@ class TalkiesService:
             raise ValueError(f"Unknown mode: {mode}")
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
+        if self._speech_pending:
+            self._apply_speech_change()  # chosen while the last recording was under way
         if mode in {"dictation", "command"} and not self.model_ready():
             # Typed modes need the text now. A note or meeting still records: its audio is
             # kept, to transcribe once the model is here.
@@ -657,7 +696,12 @@ class TalkiesService:
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
-        self.recorder.start(destination, include_system_audio=mode == "meeting")
+        try:
+            self.recorder.start(destination, include_system_audio=mode == "meeting")
+        except AudioError:
+            if not self._microphone_gone():
+                raise
+            self._record_with_default_microphone(destination, mode)
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
@@ -729,6 +773,33 @@ class TalkiesService:
         notify(*labels[mode], urgency="low")
         publish(self._recording_state())
         return self.status()
+
+    def _microphone_gone(self) -> bool:
+        """The microphone chosen in Settings isn't connected now (asked only once opening it
+        failed, so a recording doesn't wait for the device list)."""
+
+        chosen = self.config.audio.microphone
+        if not chosen or chosen == DEFAULT_MICROPHONE:
+            return False
+        try:
+            return chosen not in {device["value"] for device in input_devices()}
+        except Exception:  # noqa: BLE001 - no list: the error stands as it is
+            LOG.debug("Listing the microphones failed", exc_info=True)
+            return False
+
+    def _record_with_default_microphone(self, destination: Path, mode: str) -> None:
+        """Record with the system's microphone instead of the missing one, and say so; the
+        setting stays, so the chosen one is used again once it is back."""
+
+        chosen = self.config.audio.microphone
+        saved = getattr(self.recorder, "config", None)
+        self.recorder.config = replace(self.config.audio, microphone=DEFAULT_MICROPHONE)
+        try:
+            self.recorder.start(destination, include_system_audio=mode == "meeting")
+        finally:
+            self.recorder.config = saved if saved is not None else self.config.audio
+        LOG.warning("%s isn't connected; recording with the system default microphone", chosen)
+        notify("Using the system default microphone", f"{chosen} isn’t connected", urgency="low")
 
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
@@ -2001,8 +2072,6 @@ class TalkiesService:
     def _transcribe_with(
         self, model: str, path: Path, item: dict[str, Any]
     ) -> tuple[str, dict[str, Any]]:
-        from dataclasses import replace
-
         from .transcriber import installed_models
 
         if model not in installed_models():
@@ -2525,6 +2594,10 @@ class TalkiesService:
 
         if key == "notes_provider":
             return self._set_notes_provider(value)
+        if key in {"language", "model"}:
+            return self._set_speech(key, value)
+        if key == "microphone":
+            return self._set_microphone(value)
         if key not in SWITCHES:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
@@ -2536,6 +2609,80 @@ class TalkiesService:
         if key == "sound_cues" and value:
             self.speakers.prepare()
         return {"ok": True, "key": key, "value": value}
+
+    def _set_speech(self, key: str, value: object) -> dict[str, Any]:
+        """The language or speech model from Settings: checked against what is offered here,
+        saved, and in use from the next recording. A language the chosen model doesn't know
+        puts the model back to Automatic, which finds one that does."""
+
+        config = self.config.transcription
+        if not isinstance(value, str):
+            raise ValueError(f"The {key} is a name")
+        changes: dict[str, str] = {key: value}
+        if key == "language":
+            offered = {choice["value"]: choice for choice in speech_model.language_choices(config)}
+            if value not in offered:
+                raise ValueError(f"Not a language Talkies offers here: {value}")
+            if offered[value].get("model"):
+                changes["model"] = offered[value]["model"]  # a Whisper for it already here
+            elif not speech_model.model_speaks(config.model, value):
+                changes["model"] = "auto"
+        else:
+            choices = {choice["value"]: choice for choice in speech_model.model_choices(config)}
+            if value not in choices:
+                raise ValueError(f"Not a speech model that runs here: {value}")
+            if not choices[value]["speaks"]:
+                spoken = config.language or ""
+                raise ValueError(
+                    f"{choices[value]['label']} can’t hear which language is spoken: "
+                    "choose a language first"
+                    if spoken in {"", AUTO_LANGUAGE}
+                    else f"{choices[value]['label']} doesn’t know {languages.name(spoken)}: "
+                    "choose another language first"
+                )
+        for name, setting in changes.items():
+            save_setting("transcription", name, setting)
+            setattr(config, name, setting)
+        self._speech_changed()
+        return {"ok": True, "key": key, "value": value, "model": config.model}
+
+    def _set_microphone(self, value: object) -> dict[str, Any]:
+        """The microphone from Settings: the system default, or one connected now. Used from
+        the next recording (the recorder reads [audio] as each one starts)."""
+
+        if not isinstance(value, str) or not value.strip() or len(value) > 300:
+            raise ValueError("Choose a microphone from the list")
+        value = value.strip()
+        if value != DEFAULT_MICROPHONE and value not in {
+            device["value"] for device in input_devices()
+        }:
+            raise ValueError(f"{value} isn’t connected")
+        save_setting("audio", "microphone", value)
+        self.config.audio.microphone = value
+        return {"ok": True, "key": "microphone", "value": value}
+
+    def speech_settings(self) -> dict[str, Any]:
+        """Settings' Language, Speech model and Microphone pickers: the choices here and now
+        (the microphones are listed afresh each time), and what is chosen."""
+
+        config = self.config.transcription
+        devices = input_devices()
+        chosen = self.config.audio.microphone or DEFAULT_MICROPHONE
+        return {
+            "ok": True,
+            "language": config.language or "",
+            "languages": speech_model.language_choices(config),
+            "model": config.model,
+            "models": speech_model.model_choices(config),
+            "in_use": self._model_name,
+            # Chosen during a recording: applied once it ends.
+            "pending": self._speech_pending,
+            "microphone": chosen,
+            "microphones": [{"value": DEFAULT_MICROPHONE, "label": "System default"}, *devices],
+            # Saved but not connected now: recordings use the system default meanwhile.
+            "microphone_missing": chosen != DEFAULT_MICROPHONE
+            and chosen not in {device["value"] for device in devices},
+        }
 
     def _set_notes_provider(self, value: object) -> dict[str, Any]:
         """Who writes up meetings (Settings, "Write meeting notes with"). The window asks the
@@ -2640,6 +2787,8 @@ class TalkiesService:
     def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
         if command == "models":
             return self.models()
+        if command == "speech_settings":
+            return self.speech_settings()
         if command == "compare_transcript":
             return self.compare_transcript(
                 int(request["transcript_id"]), str(request.get("model") or "")
@@ -2722,6 +2871,7 @@ class TalkiesService:
             "meeting_context",
             "set_private",
             "models",
+            "speech_settings",
             "compare_transcript",
             "voices",
             "name_voice",
