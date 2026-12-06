@@ -18,15 +18,15 @@ struct Section: Identifiable, Hashable {
 }
 
 let mainSections = [
-    Section(id: "home", title: "Home", symbol: "house"),
+    Section(id: "home", title: "Home", symbol: "house.fill"),
     Section(id: "history", title: "History", symbol: "clock"),
-    Section(id: "insights", title: "Insights", symbol: "chart.bar"),
+    Section(id: "insights", title: "Insights", symbol: "chart.bar.fill"),
     Section(id: "dictionary", title: "Dictionary", symbol: "book"),
-    Section(id: "notes", title: "Voice notes", symbol: "waveform"),
-    Section(id: "meetings", title: "Meetings", symbol: "person.2"),
+    Section(id: "notes", title: "Voice notes", symbol: "doc.text"),
+    Section(id: "meetings", title: "Meetings", symbol: "person.2.fill"),
     Section(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
 ]
-let settingsSection = Section(id: "settings", title: "Settings", symbol: "gearshape")
+let settingsSection = Section(id: "settings", title: "Settings", symbol: "sun.max")
 let allSections = mainSections + [settingsSection]
 
 // The design system's accent: deep aqua in light mode, its lighter tint in dark mode.
@@ -81,9 +81,14 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web.load(URLRequest(url: parts.url!))
     }
 
+    private var pending: String?
+
     func go(_ key: String) {
         page = key
-        guard ready else { return }
+        guard ready else {
+            pending = key  // the page is still loading: go there once it says it's ready
+            return
+        }
         let quoted = "\"" + key.replacingOccurrences(of: "\"", with: "") + "\""
         web.evaluateJavaScript("typeof go === 'function' && go(\(quoted))")
     }
@@ -93,6 +98,13 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     ) {
         guard let body = message.body as? [String: Any] else { return }
         ready = true
+        if let wanted = pending {
+            pending = nil
+            if body["page"] as? String != wanted {
+                go(wanted)
+                return
+            }
+        }
         if let key = body["page"] as? String, key != page { page = key }
         if let counts = body["counts"] as? [String: String], counts != self.counts {
             self.counts = counts
@@ -171,43 +183,66 @@ struct StatusFooter: View {
     }
 }
 
+// A sidebar row as the spec draws it (.nb): aqua icon, 14 pt label, count on the right; the
+// selected row on the accent's tint (--ws), not the system's blue selection.
+struct SidebarRow: View {
+    let section: Section
+    let selected: Bool
+    let count: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: section.symbol)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 20)
+                Text(section.title)
+                    .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                if let count, !count.isEmpty {
+                    Text(count)
+                        .font(.system(size: 12).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .contentShape(Rectangle())
+            .background(
+                selected ? accent.opacity(0.16) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var bridge: Bridge
 
-    var selection: Binding<String?> {
-        Binding(get: { bridge.page }, set: { if let key = $0 { bridge.go(key) } })
-    }
-
     var title: String { allSections.first { $0.id == bridge.page }?.title ?? "Talkies" }
+
+    func row(_ section: Section) -> some View {
+        SidebarRow(
+            section: section, selected: bridge.page == section.id,
+            count: bridge.counts[section.id]
+        ) { bridge.go(section.id) }
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(selection: selection) {
-                ForEach(mainSections) { section in
-                    Label(section.title, systemImage: section.symbol)
-                        .badge(bridge.counts[section.id].flatMap { Int($0) } ?? 0)
-                        .tag(Optional(section.id))
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(mainSections) { row($0) }
+                Spacer(minLength: 12)
+                row(settingsSection)
+                StatusFooter(status: bridge.status)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(alignment: .leading, spacing: 4) {
-                    // Kept to the bottom like the spec's sidebar; highlighted like a list row.
-                    Button { bridge.go(settingsSection.id) } label: {
-                        Label(settingsSection.title, systemImage: settingsSection.symbol)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .contentShape(Rectangle())
-                            .background(
-                                bridge.page == settingsSection.id
-                                    ? Color.primary.opacity(0.1) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 10)
-                    StatusFooter(status: bridge.status)
-                }
-            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
             .navigationSplitViewColumnWidth(min: 190, ideal: 212, max: 280)
         } detail: {
             PageView(web: bridge.web)
@@ -216,7 +251,7 @@ struct RootView: View {
                     ToolbarItem(placement: .primaryAction) {
                         HStack(spacing: 6) {
                             Circle().fill(accent).frame(width: 6, height: 6)
-                            Text("Nothing leaves this Mac").font(.callout.weight(.medium))
+                            Text("Nothing leaves this Mac").font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundStyle(accent)
                         .padding(.horizontal, 10)
