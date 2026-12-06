@@ -96,6 +96,13 @@ microphone icon appears in the menu bar, and the Talkies window opens. Run
 `talkies build-app` to rebuild only the app (it prints the path), and `talkies install` to rebuild
 it and re-register the login item.
 
+The Talkies window is a small SwiftUI app (`src/talkies/native/window.swift`), compiled on your Mac
+with the Xcode Command Line Tools against the installed macOS SDK, so on macOS 26 it has Liquid
+Glass: the floating sidebar, the toolbar and its controls. The pages inside it are the same web
+pages the Linux window shows. It lives in `~/.local/share/talkies/bin/Talkies Window.app`,
+outside Talkies.app, so building it never changes the app's signature or its permissions. Without
+the developer tools, or with `TALKIES_WEB_WINDOW=1`, Talkies opens its own web-view window instead.
+
 ### Permissions
 
 macOS asks for three permissions, each naming **Talkies**:

@@ -17,7 +17,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import context, diarize, systap
+from . import context, diarize, macos_window, systap
 from .audio import AudioRecorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -2310,6 +2310,11 @@ class Daemon:
             # first meeting's start (which holds every other request while swiftc runs).
             threading.Thread(
                 target=systap.available, name="talkies-systap-build", daemon=True
+            ).start()
+        if IS_MACOS and macos_window.wanted():
+            # The SwiftUI window, rebuilt after an update changed it (seconds of swiftc).
+            threading.Thread(
+                target=macos_window.available, name="talkies-window-build", daemon=True
             ).start()
         self.hotkeys = self._create_hotkey_listener()
         if self.hotkeys:

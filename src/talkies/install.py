@@ -265,9 +265,10 @@ def install(binding: str) -> tuple[Path, str | None]:
         # There is no GNOME-style custom shortcut to register; the hold key is the trigger.
         # service_path is Talkies.app. The meeting audio helper is built now, not on the first
         # meeting, and outside the app bundle so its signature (and permissions) never change.
-        from . import systap
+        from . import macos_window, systap
 
         systap.available(retry=True)
+        macos_window.available(retry=True)
         return service_path, None
     command_path = Path(sys.executable).parent / "talkies"
     if not command_path.exists():

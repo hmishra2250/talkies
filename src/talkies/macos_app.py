@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from . import macos_window
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
 
@@ -147,6 +148,7 @@ GLASS_OVERLAP = 32  # points of sidebar glass hidden under the page (more than i
 # The page's --canvas colour, shown before the page paints (no white flash in dark mode).
 WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
 USER_AGENT_APP_NAME = "TalkiesMac"
+DEFAULT_DASHBOARD_URL = "http://127.0.0.1:8765/"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1268,6 +1270,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         @objc.python_method
         def showWindow(self, view=None):
+            # The SwiftUI window (Liquid Glass on macOS 26) when it is built; else this one.
+            base = self.core.last_good_status.get("dashboard_url") or DEFAULT_DASHBOARD_URL
+            if macos_window.show(base, view):
+                return
             if self.window is None:
                 self.createWindow()
             nsapp().setActivationPolicy_(NSApplicationActivationPolicyRegular)

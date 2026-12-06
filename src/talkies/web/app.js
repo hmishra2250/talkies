@@ -49,7 +49,11 @@ function svg(name, style = "") {
 /* ---------- platform ---------- */
 
 const params = new URLSearchParams(window.location.search);
-const nativeMac = params.get("shell") === "mac" || /Talkies(Mac|App)/.test(navigator.userAgent);
+// shell=native: the SwiftUI window (native/window.swift) draws the sidebar and toolbar itself;
+// the page shows only its content and posts its state to the window (nativeSync).
+const nativeShell = params.get("shell") === "native";
+const nativeMac =
+  nativeShell || params.get("shell") === "mac" || /Talkies(Mac|App)/.test(navigator.userAgent);
 const looksMac = /mac/i.test(
   `${navigator.userAgentData?.platform || ""} ${navigator.platform || ""} ${navigator.userAgent}`,
 );
@@ -57,7 +61,7 @@ const root = document.documentElement;
 root.dataset.skin = params.get("skin") === "gnome" || params.get("skin") === "mac"
   ? params.get("skin")
   : nativeMac || looksMac ? "mac" : "gnome";
-if (nativeMac) root.dataset.shell = "mac";
+if (nativeMac) root.dataset.shell = nativeShell ? "native" : "mac";
 if (params.has("vibrancy")) root.dataset.vibrancy = params.get("vibrancy") || "1";
 
 const mac = () => root.dataset.skin === "mac";
@@ -336,11 +340,25 @@ async function loadNotes() {
 
 /* ---------- frame: sidebar, status, banner ---------- */
 
+function nativeSync() {
+  const handler = window.webkit?.messageHandlers?.talkies;
+  if (!nativeShell || !handler) return;
+  const counts = {};
+  if (S.count) counts.history = String(S.count);
+  if (S.settings?.replacements?.length) counts.dictionary = String(S.settings.replacements.length);
+  try {
+    handler.postMessage({ page: S.page, counts, status: S.status || {} });
+  } catch {
+    /* the window is closing */
+  }
+}
+
 function renderNav() {
   const counts = {
     history: S.count ? fmt(S.count) : "",
     dictionary: S.settings?.replacements?.length ? fmt(S.settings.replacements.length) : "",
   };
+  nativeSync();
   nodes.nav.innerHTML = NAV.map(
     ([key, , icon]) =>
       `<button type="button" class="nav-item${key === "settings" ? " end" : ""}" data-page="${key}"${
@@ -377,6 +395,8 @@ function renderStatus() {
   } else if (service.model) {
     detail = `${detail} · ${service.model}`;
   }
+  S.status = { state, title, detail };
+  nativeSync();
   nodes.sideFoot.dataset.state = state;
   nodes.sideFoot.innerHTML = `<span class="dot"></span><span><b>${esc(title)}</b>${esc(detail)}</span>`;
   renderBanner();

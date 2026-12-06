@@ -1,0 +1,181 @@
+"""The SwiftUI Talkies window (native/window.swift), built on this Mac and opened from the menu.
+
+The menu bar app is Python, and the Python that hosts it is linked against an older macOS SDK,
+so AppKit gives its windows none of macOS 26's Liquid Glass. The window is therefore a small
+SwiftUI app of its own, compiled here with swiftc (Xcode Command Line Tools) against the
+installed SDK, like the system audio helper (systap.py). It lives in Talkies' data folder,
+outside Talkies.app: the app's code signature, and with it the user's Accessibility, Input
+Monitoring and Microphone permissions, never change because of it. It needs no permissions:
+it shows the dashboard the daemon serves on localhost, with a native glass sidebar and toolbar.
+
+Without the developer tools (or with TALKIES_WEB_WINDOW=1) the menu bar app keeps its own
+web-view window.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import platform
+import plistlib
+import shutil
+import subprocess
+from importlib import resources
+from pathlib import Path
+from urllib.parse import urlencode
+
+from .config import data_dir
+from .platform import IS_MACOS
+
+LOG = logging.getLogger(__name__)
+
+APP_NAME = "Talkies Window.app"
+EXECUTABLE = "TalkiesWindow"
+BUNDLE_ID = "dev.talkies.window"
+SCHEME = "talkies-window"
+MIN_MACOS = "14.0"
+LSREGISTER = (
+    "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+    "/Support/lsregister"
+)
+
+
+def app_path() -> Path:
+    return data_dir() / "bin" / APP_NAME
+
+
+def _source() -> bytes:
+    return resources.files("talkies").joinpath("native/window.swift").read_bytes()
+
+
+def info_plist(version: str) -> dict[str, object]:
+    return {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleDisplayName": "Talkies",
+        "CFBundleExecutable": EXECUTABLE,
+        "CFBundleIdentifier": BUNDLE_ID,
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "Talkies",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
+        "CFBundleIconFile": "Talkies",
+        "CFBundleURLTypes": [{"CFBundleURLName": BUNDLE_ID, "CFBundleURLSchemes": [SCHEME]}],
+        "LSApplicationCategoryType": "public.app-category.productivity",
+        "LSMinimumSystemVersion": MIN_MACOS,
+        "NSHighResolutionCapable": True,
+    }
+
+
+def _developer_tools() -> bool:
+    from .systap import _developer_tools
+
+    return _developer_tools()
+
+
+def wanted() -> bool:
+    return IS_MACOS and os.environ.get("TALKIES_WEB_WINDOW") != "1"
+
+
+def build(*, force: bool = False) -> Path | None:
+    """Compile and bundle the window if missing or changed; None when it can't be built."""
+
+    from . import __version__
+    from .macos_bundle import icon_source, write_icns
+
+    if not wanted():
+        return None
+    app = app_path()
+    source = _source()
+    plist = info_plist(__version__)
+    digest = hashlib.sha256(source + json.dumps(plist, sort_keys=True).encode()).hexdigest()
+    stamp = app.with_suffix(".sha256")
+    failed = app.with_suffix(".failed")
+    executable = app / "Contents" / "MacOS" / EXECUTABLE
+    if not force and executable.exists() and stamp.exists() and stamp.read_text().strip() == digest:
+        return app
+    if not force and failed.exists() and failed.read_text().strip() == digest:
+        return None
+    swiftc = shutil.which("swiftc")
+    if swiftc is None or not _developer_tools():
+        LOG.info("No developer tools (xcode-select --install): the web-view window is used")
+        return None
+    staging = app.with_name(app.name + ".building")
+    shutil.rmtree(staging, ignore_errors=True)
+    (staging / "Contents" / "MacOS").mkdir(parents=True)
+    resources_dir = staging / "Contents" / "Resources"
+    resources_dir.mkdir()
+    source_path = app.parent / "window.swift"
+    source_path.write_bytes(source)
+    arch = platform.machine() or "arm64"
+    result = subprocess.run(
+        [
+            swiftc,
+            "-O",
+            "-parse-as-library",
+            "-swift-version",
+            "5",
+            "-target",
+            f"{arch}-apple-macos{MIN_MACOS}",
+            str(source_path),
+            "-o",
+            str(staging / "Contents" / "MacOS" / EXECUTABLE),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    if result.returncode != 0:
+        LOG.warning("Could not build the Talkies window: %s", result.stderr.strip()[-2000:])
+        shutil.rmtree(staging, ignore_errors=True)
+        failed.write_text(digest + "\n")
+        return None
+    try:
+        write_icns(resources_dir / "Talkies.icns", icon_source())
+    except Exception as exc:  # noqa: BLE001 - the icon is cosmetic
+        LOG.info("Talkies window without its icon: %s", exc)
+    with (staging / "Contents" / "Info.plist").open("wb") as handle:
+        plistlib.dump(plist, handle)
+    subprocess.run(
+        ["/usr/bin/codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(staging)],
+        capture_output=True,
+        check=False,
+    )
+    shutil.rmtree(app, ignore_errors=True)
+    staging.replace(app)
+    if Path(LSREGISTER).exists():
+        subprocess.run([LSREGISTER, "-f", str(app)], capture_output=True, check=False)
+    stamp.write_text(digest + "\n")
+    failed.unlink(missing_ok=True)
+    LOG.info("Built %s", app)
+    return app
+
+
+def available(*, retry: bool = False) -> Path | None:
+    try:
+        return build(force=retry)
+    except (OSError, subprocess.SubprocessError):
+        LOG.exception("Could not prepare the Talkies window")
+        return None
+
+
+def open_url(base: str, view: str | None = None) -> str:
+    query = {"base": base, **({"page": view} if view else {})}
+    return f"{SCHEME}://open?{urlencode(query)}"
+
+
+def show(base: str, view: str | None = None) -> bool:
+    """Open (or bring forward) the SwiftUI window on ``view``; False when it isn't built."""
+
+    app = app_path()
+    if not wanted() or not (app / "Contents" / "MacOS" / EXECUTABLE).exists():
+        return False
+    done = subprocess.run(
+        ["/usr/bin/open", "-a", str(app), open_url(base, view)],
+        capture_output=True,
+        check=False,
+    )
+    return done.returncode == 0
