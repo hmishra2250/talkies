@@ -54,6 +54,9 @@ done
 die() { printf 'package-macos: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
 
+# shellcheck source=scripts/trim-site-packages.sh
+source "$REPO_ROOT/scripts/trim-site-packages.sh"
+
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || die "build on an Apple Silicon Mac"
 if [[ -n "$NOTARY_PROFILE" && "$SIGN_ID" == "-" ]]; then
   die "--notarize needs --sign \"Developer ID Application: …\": Apple notarizes no ad hoc code"
@@ -64,8 +67,10 @@ done
 xcode-select -p >/dev/null 2>&1 || die "the Xcode Command Line Tools are required (xcode-select --install)"
 
 # The Python to embed: uv's managed CPython 3.12, the one `uv tool install` uses for Talkies.
+# --system: never the checkout's .venv, which uv finds first otherwise (its python is a link to
+# the managed one, and the bundle would carry the link instead of the interpreter).
 if [[ -z "$PYTHON_HOME" ]]; then
-  found="$(uv python find --offline --managed-python --no-project 3.12 2>/dev/null || true)"
+  found="$(uv python find --offline --managed-python --system --no-project 3.12 2>/dev/null || true)"
   [[ -n "$found" ]] || die "no uv-managed CPython 3.12 here; pass --python DIR (downloads are off)"
   PYTHON_HOME="$(cd "$(dirname "$found")/.." && pwd -P)"
 fi
@@ -115,6 +120,10 @@ rm -rf "$BUILD/python/include" "$BUILD/python/share" \
   "$site"/site-packages/pip "$site"/site-packages/pip-*.dist-info
 find "$BUILD/python/bin" -mindepth 1 ! -name "python*" -delete
 find "$BUILD/python/bin" -name "*-config" -delete
+# The python executable has the interpreter linked in, and nothing loads the shared copy.
+rm -f "$BUILD/python/lib/libpython$PY_VERSION.dylib" "$site/config-$PY_VERSION-darwin"/libpython*
+rm -rf "$site/pydoc_data"
+trim_site_packages "$site/site-packages"
 
 step "Talkies.app (relocatable launcher)"
 "$PY" -I -B -c '
@@ -182,6 +191,19 @@ step "Bytecode, compiled once (the signed bundle is never written to)"
 "$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash "$APP/$PYREL/lib" >/dev/null ||
   printf 'compileall skipped some files (they are compiled when imported instead)\n'
 
+step "Every module Talkies runs still imports from the trimmed bundle"
+mkdir -p "$BUILD/home"
+HOME="$BUILD/home" "$PY" -I -B - <<'PYTHON' || die "the trimmed bundle is missing a module (above)"
+import importlib, pkgutil
+import talkies
+for name in ("ctranslate2", "faster_whisper", "parakeet_mlx", "mlx.core", "sherpa_onnx",
+             "onnxruntime", "av", "huggingface_hub", "hf_xet", "tokenizers", "numpy"):
+    importlib.import_module(name)
+for module in pkgutil.iter_modules(talkies.__path__):
+    if module.name != "__main__":
+        importlib.import_module(f"talkies.{module.name}")
+PYTHON
+
 step "The oldest macOS every binary runs on"
 binaries_min="$("$PY" -I -B - "$APP" <<'PYTHON'
 import struct, subprocess, sys
@@ -213,6 +235,12 @@ else
   /usr/libexec/PlistBuddy -c "Set :LSMinimumSystemVersion $binaries_min" "$APP/Contents/Info.plist"
   MIN_MACOS="$binaries_min"
 fi
+
+step "Local symbols out of the Python's binaries (about 47 MB; the code is unchanged)"
+# Before signing: stripping invalidates a binary's signature, and every one is signed below.
+find "$APP/$PYREL" -type f \( -name "*.so" -o -name "*.dylib" -o -path "*/bin/python*" \) \
+  -print0 | xargs -0 -n 64 -P 8 strip -x 2>&1 |
+  grep -v 'changes being made to the file will invalidate the code signature' || true
 
 step "Signing from the inside out ($([[ "$SIGN_ID" == - ]] && echo "ad hoc" || echo "$SIGN_ID"))"
 ENTITLEMENTS="$BUILD/Talkies.entitlements"
@@ -295,8 +323,10 @@ fi
 step "Disk image"
 ln -s /Applications "$STAGE/Applications"
 rm -f "$DMG"
+# LZMA (ULMO, macOS 10.15 and later): 40% smaller than zlib level 9 (UDZO) for this app, at about
+# a second and a half more when Talkies.app is copied out of it (measured: 97 against 161 MB).
 hdiutil create -quiet -volname "Talkies $VERSION" -srcfolder "$STAGE" -fs HFS+ \
-  -format UDZO -imagekey zlib-level=9 -ov "$DMG"
+  -format ULMO -ov "$DMG"
 if [[ "$SIGN_ID" != - ]]; then
   codesign --force --sign "$SIGN_ID" --timestamp "$DMG"
 fi

@@ -44,8 +44,9 @@ MAINTAINER="${TALKIES_MAINTAINER:-$(git log -1 --format='%an <%ae>' 2>/dev/null 
 MAINTAINER="${MAINTAINER:-Talkies <talkies@localhost>}"
 
 # -- the Python: uv's python-build-standalone, which finds its own files wherever it is copied
+# (--system: never the checkout's .venv, which uv would otherwise find first)
 find_python() {
-  uv python find --managed-python --no-project "$1" "${OFFLINE[@]}" 2>/dev/null
+  uv python find --managed-python --system --no-project "$1" "${OFFLINE[@]}" 2>/dev/null
 }
 if [[ -n "${TALKIES_PYTHON_VERSION:-}" ]]; then
   SOURCE_PYTHON="$(find_python "$TALKIES_PYTHON_VERSION")" || {
@@ -103,9 +104,46 @@ fi
 SITE="$STDLIB/site-packages"
 [[ -f "$SITE/talkies/gnome_window.py" ]] || { echo "talkies did not install" >&2; exit 1; }
 
-# Scripts the dependencies installed point at the build folder: point them at /opt.
-grep -rlI --null "$STAGED" "$STAGED/bin" 2>/dev/null |
-  xargs -0 -r sed -i "s|$STAGED|$PREFIX/python|g"
+# -- what Talkies never runs
+# shellcheck source=scripts/trim-site-packages.sh
+source "$REPO/scripts/trim-site-packages.sh"
+trim_site_packages "$SITE"
+# The python executable has the interpreter linked in; nothing loads the shared copy (32 MB).
+# The dependencies' own commands go too: Talkies runs as /usr/bin/talkies.
+rm -f "$STAGED/lib/libpython$PY_VERSION.so"* "$STAGED/lib/libpython3.so" \
+  "$STDLIB/config-$PY_VERSION"-*/libpython*
+find "$STAGED/bin" -mindepth 1 ! -name "python*" -delete
+rm -rf "$STDLIB/pydoc_data" "$STAGED/lib/pkgconfig"
+# Symbols only a debugger reads (about 50 MB). Dynamic symbols stay, so every library links
+# and loads as before; the check below imports them all. A file strip warns about is left as
+# it was: GNU strip breaks ELF files patchelf has rearranged, such as the python executable
+# ("allocated section not in segment"), which is why that is never stripped.
+if command -v strip >/dev/null; then
+  find "$STAGED/lib" -type f \( -name "*.so" -o -name "*.so.*" \) -print0 |
+    while IFS= read -r -d '' lib; do
+      if [[ -z "$(strip --strip-unneeded -o "$lib.stripped" "$lib" 2>&1)" ]]; then
+        chmod --reference="$lib" "$lib.stripped" && mv "$lib.stripped" "$lib"
+      else
+        rm -f "$lib.stripped"
+      fi
+    done
+else
+  echo "No strip (binutils): bundling the libraries with their symbols" >&2
+fi
+uv pip freeze --python "$PY" | grep -v '^talkies-local' > "$BUILD/installed.txt"
+echo "Checking that every module Talkies runs still imports…"
+mkdir -p "$BUILD/home"
+HOME="$BUILD/home" "$PY" -I -B - <<'EOF' || { echo "the trimmed Python is missing a module" >&2; exit 1; }
+import importlib, pkgutil
+import talkies
+for name in ("ctranslate2", "faster_whisper", "onnx_asr", "sherpa_onnx", "onnxruntime", "av",
+             "huggingface_hub", "hf_xet", "tokenizers", "numpy", "tkinter"):
+    importlib.import_module(name)
+for module in pkgutil.iter_modules(talkies.__path__):
+    if module.name not in ("__main__", "macos_overlay"):  # the overlay needs PyObjC
+        importlib.import_module(f"talkies.{module.name}")
+EOF
+
 find "$SITE" -name direct_url.json -delete  # the wheel's build path, nothing else reads it
 if leaks="$(grep -rlI "$BUILD" "$ROOT" 2>/dev/null | head -5)" && [[ -n "$leaks" ]]; then
   printf 'Files still naming the build folder:\n%s\n' "$leaks" >&2
@@ -223,7 +261,9 @@ EOF
 chmod 0755 "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/prerm" "$ROOT/DEBIAN/postrm"
 
 # -- control
-INSTALLED_KB="$(du -sk --exclude=DEBIAN "$ROOT" | cut -f1)"
+# Apparent sizes: strip leaves holes in the files it writes, which take no disk here but do
+# once dpkg unpacks them.
+INSTALLED_KB="$(du -sk --apparent-size --exclude=DEBIAN "$ROOT" | cut -f1)"
 cat > "$ROOT/DEBIAN/control" <<EOF
 Package: talkies
 Version: $VERSION
@@ -248,6 +288,9 @@ EOF
 # Root owns everything; nothing is writable but by root.
 chmod -R u+rwX,go+rX,go-w "$ROOT"
 echo "Building $OUT…"
-dpkg-deb --root-owner-group -Zxz --build "$ROOT" "$OUT" >/dev/null
+# xz at its strongest (-9e): 5% smaller than dpkg-deb's default xz level, and about two seconds
+# more to unpack on install. zstd unpacks in one second but is 12% larger (measured: 89, 94 and
+# 101 MB).
+dpkg-deb --root-owner-group -Zxz -z9 -Sextreme --build "$ROOT" "$OUT" >/dev/null
 printf 'Built %s (%s, %s MB installed)\n' "$OUT" "$(du -h "$OUT" | cut -f1)" \
   "$((INSTALLED_KB / 1024))"

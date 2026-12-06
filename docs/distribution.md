@@ -8,6 +8,12 @@ everything it runs:
 - its own Python 3.12, in `Contents/Resources/python`;
 - the Talkies window and the meeting audio helper, in `Contents/Helpers`.
 
+The disk image is about 97 MB and the app about 450 MB once copied, half of it MLX's GPU
+kernels for Parakeet. The script leaves out what Talkies never runs (the dependencies' test
+suites, headers and command-line tools, and a second copy of ONNX Runtime), strips local
+symbols from the binaries before signing them, and imports every module Talkies runs from the
+result before it signs (`scripts/trim-site-packages.sh` is shared with the Linux package).
+
 A Mac needs nothing else installed, with two exceptions:
 
 - ffmpeg, unless you package one (see below);
@@ -184,7 +190,7 @@ On an x86_64 Linux machine with [uv](https://docs.astral.sh/uv/) and `dpkg-deb`:
 scripts/package-linux.sh
 ```
 
-It writes `dist/talkies_<version>_amd64.deb` (about 120 MB; about 560 MB installed). It runs
+It writes `dist/talkies_<version>_amd64.deb` (about 90 MB; about 400 MB installed). It runs
 offline: the Python is a copy of a uv-managed CPython (3.12 if installed, else 3.13; set
 `TALKIES_PYTHON_VERSION` to choose), and the dependencies come from uv's cache. When the cache
 lacks some of `uv.lock`'s versions, it installs the newest cached versions `pyproject.toml`
