@@ -143,6 +143,7 @@ WINDOW_METRICS = {
     "drag_strip_height": 28,  # transparent title bar strip that moves the window
     "sidebar_width": 212,  # the page's Mac sidebar column (app.css .app), where the glass is
 }
+GLASS_OVERLAP = 32  # points of sidebar glass hidden under the page (more than its corner)
 # The page's --canvas colour, shown before the page paints (no white flash in dark mode).
 WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
 USER_AGENT_APP_NAME = "TalkiesMac"
@@ -1329,7 +1330,12 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             # what is behind it; the page paints its own content pane.
             self.vibrancy: str | bool = False
             self.glass_kind = "solid"
-            side = NSMakeRect(0, 0, WINDOW_METRICS["sidebar_width"], bounds.size.height)
+            # Wider than the sidebar by a corner: the glass rounds all four corners, and its
+            # right-hand ones would show as notches where the sidebar meets the page. The
+            # page's content pane is solid and covers the extra.
+            side = NSMakeRect(
+                0, 0, WINDOW_METRICS["sidebar_width"] + GLASS_OVERLAP, bounds.size.height
+            )
             pinned = 16 | 4  # full height, fixed width at the left edge
             try:
                 glass_class = objc.lookUpClass("NSGlassEffectView")
