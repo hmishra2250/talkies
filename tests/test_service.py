@@ -2522,3 +2522,54 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     config.behavior.note_key = ""  # turned off
     Daemon(service=fake_service)._create_hotkey_listener()
     assert made["note_key"] is None
+
+
+def test_a_long_meeting_is_written_up_from_notes_on_every_part(tmp_path: Path, monkeypatch) -> None:
+    # A local model can't read a long meeting at once; it used to see only the last 25 minutes.
+    from talkies.writeup import LocalModel
+
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    monkeypatch.setattr("talkies.daemon.WRITE_UP_LOCAL_CHARS", 60)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    meeting_id = finished["transcript_id"]
+    segments = [
+        {"start": i * 60.0, "end": i * 60.0 + 5, "text": f"point number {i}", "speaker": "you"}
+        for i in range(6)
+    ]
+    instance.store.update_metadata(meeting_id, {"segments": segments})
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
+    prompts: list[str] = []
+
+    def write(model, text: str) -> str:
+        prompts.append(text)
+        return f"- note {len(prompts)}"
+
+    monkeypatch.setattr("talkies.daemon.write_up", write)
+    assert instance.handle({"command": "write_up", "template": "general"})["ok"]
+    for _ in range(100):
+        if not instance.status()["writing_up"]:
+            break
+        time.sleep(0.02)
+    parts, final = prompts[:-1], prompts[-1]
+    assert len(parts) >= 2
+    assert "[00:00]" in parts[0] and "point number 5" in parts[-1]  # nothing left out
+    assert all(f"of {len(parts)} of the transcript" in prompt for prompt in parts)
+    assert "Write up notes for this meeting" in final
+    assert all(f"- note {n}" in final for n in range(1, len(parts) + 1))
+    metadata = json.loads(instance.store.get(meeting_id)["metadata_json"])
+    assert metadata["summary_partial"] is False and metadata["summary_parts"] == len(parts)
+    assert "later part of the meeting" not in metadata["summary"]
+    assert any("part 2 of" in str(state.get("message")) for state in states)
+
+
+def test_split_lines_keeps_whole_lines_within_the_size() -> None:
+    from talkies.companion import split_lines
+
+    body = "\n".join(f"[00:{n:02d}] You: line {n}" for n in range(10))
+    parts = split_lines(body, 50)
+    assert "\n".join(parts) == body
+    assert all(len(part) <= 50 for part in parts)
+    assert split_lines("x" * 120, 50) == ["x" * 50, "x" * 50, "x" * 20]  # carried over, kept

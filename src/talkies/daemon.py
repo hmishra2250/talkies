@@ -25,7 +25,9 @@ from .companion import (
     MeetingContext,
     assistant_target,
     build_context,
+    combine_prompt,
     open_target,
+    part_prompts,
 )
 from .config import (
     Config,
@@ -2061,6 +2063,25 @@ class TalkiesService:
             **options,
         )
 
+    def _row_parts(self, row: dict[str, Any], *, max_chars: int) -> list[str]:
+        """Prompts for notes on each part of a saved meeting too long for ``max_chars``."""
+
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        segments = (
+            []
+            if row.get("edited_at")
+            else self._kept_segments(
+                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
+            )
+        )
+        return part_prompts(
+            segments,
+            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            plain_text=str(row["text"]),
+            max_chars=max_chars,
+            voices=metadata.get("voices"),
+        )
+
     def _meeting_context(
         self,
         *,
@@ -2273,6 +2294,7 @@ class TalkiesService:
                     "No local model is running. Start Ollama or LM Studio, "
                     "or write up the notes with Claude or ChatGPT"
                 )
+            parts = self._row_parts(row, max_chars=WRITE_UP_LOCAL_CHARS)
             context = self._row_context(
                 row, preset=DEFAULT_PRESET, question=question, max_chars=WRITE_UP_LOCAL_CHARS
             )
@@ -2290,16 +2312,41 @@ class TalkiesService:
 
         def run() -> None:
             try:
-                summary = write_up(local, context.text)
-                if context.truncated:
-                    summary = PARTIAL_WRITE_UP + summary
+                partial = False
+                if parts:
+                    # Too long to read at once: notes on each part, then the write-up from them.
+                    notes_on_parts = []
+                    for number, prompt in enumerate(parts, start=1):
+                        publish(
+                            {
+                                "kind": "work",
+                                "message": f"Writing up notes, part {number} of {len(parts)}",
+                            }
+                        )
+                        notes_on_parts.append(write_up(local, prompt))
+                    publish({"kind": "work", "message": "Writing up notes"})
+                    metadata = json.loads(str(row.get("metadata_json") or "{}"))
+                    summary = write_up(
+                        local,
+                        combine_prompt(
+                            notes_on_parts,
+                            notes=str(metadata.get("notes") or ""),
+                            question=question,
+                        ),
+                    )
+                else:
+                    summary = write_up(local, context.text)
+                    partial = context.truncated
+                    if partial:
+                        summary = PARTIAL_WRITE_UP + summary
                 self.store.update_metadata(
                     meeting_id,
                     {
                         "summary": summary,
                         "summary_template": template,
                         "summary_model": f"{local.server} · {local.model}",
-                        "summary_partial": context.truncated,
+                        "summary_partial": partial,
+                        **({"summary_parts": len(parts)} if parts else {}),
                     },
                 )
                 if row.get("note_path") and Path(str(row["note_path"])).exists():

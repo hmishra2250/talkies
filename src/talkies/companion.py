@@ -86,6 +86,79 @@ def _segments(raw: list[Segment] | list[dict[str, Any]]) -> list[Segment]:
     return [item if isinstance(item, Segment) else Segment(**item) for item in raw]
 
 
+# A meeting longer than a local model can read at once is written up in parts: notes on each
+# part, with its times, then the write-up from those notes. Nothing of it is left out.
+PART_REQUEST = (
+    "Write notes on this part of the meeting only: what was discussed, decisions, action items "
+    "(with the owner when one is named), open questions, and any numbers or dates. Put the time "
+    "in brackets, as in the transcript ([12:30]), after each point. Use only what the transcript "
+    "says. At most 250 words, as a Markdown list."
+)
+
+
+def split_lines(body: str, size: int) -> list[str]:
+    """``body`` in parts of at most ``size`` characters, each made of whole lines (a line longer
+    than ``size`` is carried over several parts)."""
+
+    lines = [
+        piece
+        for line in body.splitlines()
+        for piece in ([line[i : i + size] for i in range(0, len(line), size)] or [""])
+    ]
+    parts: list[str] = []
+    current: list[str] = []
+    length = 0
+    for line in lines:
+        if current and length + len(line) + 1 > size:
+            parts.append("\n".join(current))
+            current, length = [], 0
+        current.append(line)
+        length += len(line) + 1
+    if current:
+        parts.append("\n".join(current))
+    return parts
+
+
+def part_prompts(
+    segments: list[Segment] | list[dict[str, Any]],
+    *,
+    started_at: datetime | None,
+    plain_text: str = "",
+    max_chars: int = MAX_CONTEXT_CHARS,
+    voices: dict[str, Any] | None = None,
+) -> list[str]:
+    """One prompt per part of a transcript too long for ``max_chars``, each asking for notes on
+    that part (PART_REQUEST). Empty when the whole transcript fits."""
+
+    items = _segments(segments)
+    body = format_segments(items, voices) if items else plain_text.strip()
+    if len(body) <= max_chars:
+        return []
+    parts = split_lines(body, max_chars)
+    when = f", started {started_at.astimezone():%H:%M}" if started_at else ""
+    return [
+        f"Here is part {number} of {len(parts)} of the transcript of a meeting I just had{when}. "
+        '"You" is me.\n\n<transcript>\n'
+        f"{part}\n</transcript>\n\n{PART_REQUEST}\n"
+        for number, part in enumerate(parts, start=1)
+    ]
+
+
+def combine_prompt(part_notes: list[str], *, notes: str = "", question: str) -> str:
+    """The write-up request over the notes on each part, in order."""
+
+    lines = [
+        f"Here are notes on each of the {len(part_notes)} parts of a meeting I just had, in "
+        "order, with the times things were said."
+    ]
+    if notes.strip():
+        lines += ["", "My own notes:", "<my_notes>", notes.strip()[:4000], "</my_notes>"]
+    for number, text in enumerate(part_notes, start=1):
+        lines += ["", f'<part number="{number}">', text.strip(), "</part>"]
+    lines += ["", question, "Keep the times in brackets where a point came from."]
+    return "\n".join(lines) + "\n"
+
+
 def build_context(
     segments: list[Segment] | list[dict[str, Any]],
     *,
