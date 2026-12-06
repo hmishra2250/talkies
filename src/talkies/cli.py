@@ -376,10 +376,20 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
 
 
 def _write_up_line(config: Any) -> str:
-    """Which local model would write up meetings; informational, not a check."""
+    """Which model would write up meetings; informational, not a check."""
 
+    from .llm import CLI_PROVIDERS, cli_provider
     from .writeup import find_model
 
+    provider_id = config.behavior.notes_provider
+    if provider_id in CLI_PROVIDERS:
+        provider = cli_provider(provider_id, model=config.behavior.notes_provider_model)
+        if provider is None:
+            return f"Meeting write-ups: {CLI_PROVIDERS[provider_id][1]} is chosen but not installed"
+        return (
+            f"Meeting write-ups: with {provider.summary_label} "
+            f"(sends transcripts to {provider.company}; private meetings never)"
+        )
     try:
         local = find_model(config.behavior.notes_model_url, config.behavior.notes_model)
     except ValueError as exc:

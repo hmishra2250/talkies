@@ -52,6 +52,7 @@ from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
 from .live import LiveTranscript, format_segments, speaker_label, wav_data_offset
+from .llm import CLI_PROVIDERS, PROVIDERS, LocalProvider, Provider, cli_provider
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import LEVEL_KIND, mic_level, overlay_running, publish, start_overlay, stop_overlay
@@ -79,13 +80,13 @@ from .transcriber import make_transcriber, resolve_model
 from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
+    SYSTEM_PROMPT,
     TEMPLATES,
     add_to_note,
     chat,
     command_prompt,
     find_model,
     instructions,
-    write_up,
 )
 
 LOG = logging.getLogger(__name__)
@@ -96,9 +97,9 @@ SHAREABLE_MODES = {"meeting", "note"}
 COMMAND_SELECTION_CHARS = 12_000
 # "Ask about this meeting" right after it ends still finds it, for this long.
 RECENT_MEETING = timedelta(hours=3)
-# How much of a meeting a write-up sees: a local model's context is small (Ollama's default is
-# 4096 tokens unless OLLAMA_CONTEXT_LENGTH is raised); Claude and ChatGPT take far more.
-WRITE_UP_LOCAL_CHARS = 24_000
+# How much of a meeting a write-up reads at once is the provider's window_chars: a local
+# model's context is small, a cloud model's far larger. Each call to it may take this long.
+WRITE_UP_TIMEOUT = 600
 PARTIAL_WRITE_UP = (
     "_Written from the later part of the meeting only: all of it is more than the local model "
     "can read. Claude or ChatGPT can write up the whole meeting._\n\n"
@@ -414,7 +415,7 @@ class TalkiesService:
         self.meeting_watcher = MeetingWatcher()
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
         self._detected_recording = False  # the current meeting recording was started by detection
-        self._writing_up: set[int] = set()  # meetings a local model is writing up now
+        self._writing_up: set[int] = set()  # meetings being written up now
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._writing_lock = threading.Lock()
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
@@ -2330,14 +2331,24 @@ class TalkiesService:
         self.store.update_metadata(transcript_id, {"private": private})
         return {"ok": True, "private": private, "transcript_id": transcript_id}
 
-    def notes_model(self) -> dict[str, Any]:
-        """The local model that would write up meetings, if one is running."""
+    def _notes_provider(self) -> Provider | None:
+        """Who writes up meetings now: the local model (None if none is running), or the CLI
+        chosen in Settings (None if it is no longer installed)."""
 
         behavior = self.config.behavior
+        if behavior.notes_provider in CLI_PROVIDERS:
+            return cli_provider(behavior.notes_provider, model=behavior.notes_provider_model)
+        # Anything else (an unknown value in config.toml, say) stays on this computer.
         local = find_model(behavior.notes_model_url, behavior.notes_model)
+        return LocalProvider(local) if local else None
+
+    def notes_model(self) -> dict[str, Any]:
+        """The model that would write up meetings: the local one if it is running, or a CLI."""
+
+        provider = self._notes_provider()
         return {
             "ok": True,
-            "model": asdict(local) if local else None,
+            "model": provider.describe() if provider else None,
             "templates": [{"id": key, "label": label} for key, (label, _) in TEMPLATES.items()],
         }
 
@@ -2348,7 +2359,8 @@ class TalkiesService:
         template: str = DEFAULT_TEMPLATE,
         assistant: str | None = None,
     ) -> dict[str, Any]:
-        """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model."""
+        """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model or a
+        subscription CLI (Claude Code, Codex)."""
 
         question = instructions(template)
         if assistant:
@@ -2367,28 +2379,49 @@ class TalkiesService:
                 raise RuntimeError("Already writing up this meeting")
             self._writing_up.add(meeting_id)
         try:
-            behavior = self.config.behavior
-            local = find_model(behavior.notes_model_url, behavior.notes_model)
-            if local is None:
+            provider = self._notes_provider()
+            if provider is None:
+                if self.config.behavior.notes_provider in CLI_PROVIDERS:
+                    raise ValueError(
+                        "The CLI chosen to write up notes isn't installed. Choose another "
+                        "in Settings, or write up the notes with Claude or ChatGPT"
+                    )
                 raise ValueError(
                     "No local model is running. Start Ollama or LM Studio, "
                     "or write up the notes with Claude or ChatGPT"
                 )
-            parts = self._row_parts(row, max_chars=WRITE_UP_LOCAL_CHARS)
+            # A private meeting never leaves the computer, whoever is asked to write it up.
+            if provider.cloud and is_private(row):
+                raise ValueError(PRIVATE_REFUSAL)
+            parts = self._row_parts(row, max_chars=provider.window_chars)
             context = self._row_context(
-                row, preset=DEFAULT_PRESET, question=question, max_chars=WRITE_UP_LOCAL_CHARS
+                row, preset=DEFAULT_PRESET, question=question, max_chars=provider.window_chars
             )
         except Exception:
             self._writing_up.discard(meeting_id)
             raise
+        doing = f"Writing up notes with {provider.name}" if provider.cloud else "Writing up notes"
         publish(
             {
                 "kind": "info",
-                "message": "Writing up notes",
-                "detail": f"{local.model} on this computer",
+                "message": doing,
+                "detail": (
+                    f"Transcript sent to {provider.company}"
+                    if provider.cloud
+                    else f"{provider.name} on this computer"
+                ),
                 "auto_hide_ms": 4000,
             }
         )
+
+        def write(prompt: str) -> str:
+            # Made private while it was being written up (in parts, it takes a while): stop
+            # before the next part is sent.
+            if provider.cloud:
+                current = self.store.get(meeting_id)
+                if current is None or is_private(current):
+                    raise ValueError(PRIVATE_REFUSAL if current else "The meeting was deleted")
+            return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
 
         def run() -> None:
             try:
@@ -2400,22 +2433,21 @@ class TalkiesService:
                         publish(
                             {
                                 "kind": "work",
-                                "message": f"Writing up notes, part {number} of {len(parts)}",
+                                "message": f"{doing}, part {number} of {len(parts)}",
                             }
                         )
-                        notes_on_parts.append(write_up(local, prompt))
-                    publish({"kind": "work", "message": "Writing up notes"})
+                        notes_on_parts.append(write(prompt))
+                    publish({"kind": "work", "message": doing})
                     metadata = json.loads(str(row.get("metadata_json") or "{}"))
-                    summary = write_up(
-                        local,
+                    summary = write(
                         combine_prompt(
                             notes_on_parts,
                             notes=str(metadata.get("notes") or ""),
                             question=question,
-                        ),
+                        )
                     )
                 else:
-                    summary = write_up(local, context.text)
+                    summary = write(context.text)
                     partial = context.truncated
                     if partial:
                         summary = PARTIAL_WRITE_UP + summary
@@ -2424,14 +2456,14 @@ class TalkiesService:
                     {
                         "summary": summary,
                         "summary_template": template,
-                        "summary_model": f"{local.server} · {local.model}",
+                        "summary_model": provider.summary_label,
                         "summary_partial": partial,
                         **({"summary_parts": len(parts)} if parts else {}),
                     },
                 )
                 if row.get("note_path") and Path(str(row["note_path"])).exists():
                     add_to_note(Path(str(row["note_path"])), summary)
-                publish({"kind": "done", "message": "Notes written", "detail": local.model})
+                publish({"kind": "done", "message": "Notes written", "detail": provider.name})
             except Exception as exc:
                 LOG.exception("Write-up failed")
                 publish({"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)})
@@ -2443,7 +2475,7 @@ class TalkiesService:
             "ok": True,
             "transcript_id": meeting_id,
             "writing": True,
-            "model": asdict(local),
+            "model": provider.describe(),
             "truncated": context.truncated,
         }
 
@@ -2491,6 +2523,8 @@ class TalkiesService:
     def set_option(self, key: str, value: object) -> dict[str, Any]:
         """Turn one of the behaviour switches on or off, now and in config.toml."""
 
+        if key == "notes_provider":
+            return self._set_notes_provider(value)
         if key not in SWITCHES:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
@@ -2502,6 +2536,18 @@ class TalkiesService:
         if key == "sound_cues" and value:
             self.speakers.prepare()
         return {"ok": True, "key": key, "value": value}
+
+    def _set_notes_provider(self, value: object) -> dict[str, Any]:
+        """Who writes up meetings (Settings, "Write meeting notes with"). The window asks the
+        user to confirm a cloud one first: it sends their meetings to Anthropic or OpenAI."""
+
+        if value not in PROVIDERS:
+            raise ValueError("Write up notes with: " + ", ".join(PROVIDERS))
+        if value in CLI_PROVIDERS and cli_provider(str(value)) is None:
+            raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
+        save_setting("behavior", "notes_provider", str(value))
+        self.config.behavior.notes_provider = str(value)
+        return {"ok": True, "key": "notes_provider", "value": value}
 
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, Any]:
         """Add, change (same trigger, any case) or remove a snippet, and save it."""

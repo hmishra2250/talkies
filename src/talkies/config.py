@@ -94,6 +94,12 @@ class BehaviorConfig:
     # Ollama, LM Studio or llama-server by itself, and its first model.
     notes_model_url: str = ""
     notes_model: str = ""
+    # Who writes up meetings: "local" (the model above), or a subscription the user already has
+    # through its CLI: "claude-cli" (Claude Code) or "codex-cli" (OpenAI Codex). Those send the
+    # transcript to Anthropic or OpenAI; a private meeting is never sent. The model is the
+    # CLI's name for one ("sonnet"); empty for its default (Sonnet for Claude Code).
+    notes_provider: str = "local"
+    notes_provider_model: str = ""
     spoken_commands: bool = True
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
@@ -196,6 +202,11 @@ meeting_detection = "notify"
 # finds one by itself; set e.g. "http://127.0.0.1:11434/v1" and "llama3.2" to choose.
 notes_model_url = ""
 notes_model = ""
+# Or write them up with a subscription you already have: "claude-cli" (Claude Code) or
+# "codex-cli" (OpenAI Codex). These send the meeting's transcript to Anthropic or OpenAI;
+# private meetings never are. "local" uses the model above.
+notes_provider = "local"
+notes_provider_model = ""
 spoken_commands = true
 # Drop um, uh, er and hmm from transcripts.
 remove_fillers = true

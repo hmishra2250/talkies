@@ -925,7 +925,8 @@ def test_write_up_on_this_computer_saves_it_with_the_meeting(tmp_path: Path, mon
     monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
     prompts: list[str] = []
     monkeypatch.setattr(
-        "talkies.daemon.write_up", lambda model, text: prompts.append(text) or "- [ ] say hello"
+        "talkies.llm.local.chat",
+        lambda model, system, text, **_k: prompts.append(text) or "- [ ] say hello",
     )
     response = instance.handle({"command": "write_up", "template": "general"})
     assert response["ok"] and response["transcript_id"] == finished["transcript_id"]
@@ -2533,7 +2534,7 @@ def test_a_long_meeting_is_written_up_from_notes_on_every_part(tmp_path: Path, m
 
     states: list[dict[str, object]] = []
     monkeypatch.setattr("talkies.daemon.publish", states.append)
-    monkeypatch.setattr("talkies.daemon.WRITE_UP_LOCAL_CHARS", 60)
+    monkeypatch.setattr("talkies.llm.LocalProvider.window_chars", 60)
     instance = _live_meeting(tmp_path, monkeypatch)
     finished = instance.handle({"command": "stop"})
     meeting_id = finished["transcript_id"]
@@ -2546,11 +2547,11 @@ def test_a_long_meeting_is_written_up_from_notes_on_every_part(tmp_path: Path, m
     monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
     prompts: list[str] = []
 
-    def write(model, text: str) -> str:
+    def write(model, system: str, text: str, **_kwargs) -> str:
         prompts.append(text)
         return f"- note {len(prompts)}"
 
-    monkeypatch.setattr("talkies.daemon.write_up", write)
+    monkeypatch.setattr("talkies.llm.local.chat", write)
     assert instance.handle({"command": "write_up", "template": "general"})["ok"]
     for _ in range(100):
         if not instance.status()["writing_up"]:
@@ -2621,3 +2622,163 @@ def test_notify_send_reads_a_message_starting_with_a_dash_as_text(monkeypatch) -
     monkeypatch.setattr(daemon_module.subprocess, "run", run)
     daemon_module._notify_linux("--help", "-u critical", "normal")
     assert commands[0][-3:] == ["--", "--help", "-u critical"]
+
+
+class FakeCloudProvider:
+    """A subscription CLI that answers at once, recording what it was sent."""
+
+    id = "claude-cli"
+    name = "Claude"
+    program = "Claude Code"
+    company = "Anthropic"
+    cloud = True
+    window_chars = 150_000
+    summary_label = "Claude sonnet via Claude Code"
+
+    def __init__(self, on_call=None) -> None:
+        self.prompts: list[str] = []
+        self.on_call = on_call
+
+    def complete(self, system: str, prompt: str, *, timeout: float) -> str:
+        self.prompts.append(prompt)
+        if self.on_call:
+            self.on_call(len(self.prompts))
+        return f"- note {len(self.prompts)}"
+
+    def describe(self) -> dict[str, object]:
+        return {"provider": self.id, "server": self.program, "model": self.name, "cloud": True}
+
+
+def _wait_written(instance: TalkiesService) -> None:
+    for _ in range(200):
+        if not instance.status()["writing_up"]:
+            return
+        time.sleep(0.02)
+    raise AssertionError("still writing up")
+
+
+def test_write_up_with_claude_code_says_so_and_saves_it(tmp_path: Path, monkeypatch) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    provider = FakeCloudProvider()
+    asked = []
+    monkeypatch.setattr(
+        "talkies.daemon.cli_provider", lambda pid, model="": asked.append((pid, model)) or provider
+    )
+    instance.config.behavior.notes_provider = "claude-cli"
+    instance.config.behavior.notes_provider_model = "opus"
+    assert instance.handle({"command": "notes_model"})["model"]["cloud"] is True
+    states.clear()
+    response = instance.handle({"command": "write_up", "template": "general"})
+    assert response["ok"] and response["model"]["model"] == "Claude"
+    _wait_written(instance)
+    assert asked[-1] == ("claude-cli", "opus")
+    assert "Write up notes for this meeting" in provider.prompts[0]
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["summary"] == "- note 1"
+    assert metadata["summary_model"] == "Claude sonnet via Claude Code"
+    writing = next(state for state in states if state.get("kind") == "info")
+    assert writing["message"] == "Writing up notes with Claude"
+    assert "Anthropic" in str(writing["detail"])
+    assert states[-1]["message"] == "Notes written"
+
+
+def test_a_private_meeting_is_never_sent_to_a_cli(tmp_path: Path, monkeypatch) -> None:
+    from talkies.daemon import PRIVATE_REFUSAL
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved(instance, "meeting", "the acquisition price", private=True)
+    provider = FakeCloudProvider()
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "codex-cli"
+    refused = instance.handle({"command": "write_up", "transcript_id": meeting})
+    assert refused["ok"] is False and refused["error"] == PRIVATE_REFUSAL
+    assert provider.prompts == [] and not instance.status()["writing_up"]
+
+
+def test_a_meeting_made_private_midway_stops_before_the_next_part(
+    tmp_path: Path, monkeypatch
+) -> None:
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    meeting_id = finished["transcript_id"]
+    segments = [
+        {"start": i * 60.0, "end": i * 60.0 + 5, "text": f"point number {i}", "speaker": "you"}
+        for i in range(6)
+    ]
+    instance.store.update_metadata(meeting_id, {"segments": segments})
+
+    def go_private(calls: int) -> None:
+        if calls == 1:
+            instance.handle({"command": "set_private", "transcript_id": meeting_id})
+
+    provider = FakeCloudProvider(go_private)
+    provider.window_chars = 60  # the cloud window sets the parts, as the local one does
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert len(provider.prompts) == 1  # the parts after it were never sent
+    assert any(
+        "Writing up notes with Claude, part 1 of" in str(state.get("message")) for state in states
+    )
+    assert states[-1]["kind"] == "error"
+    assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+
+
+def test_a_long_meeting_fits_a_cloud_window_in_one_go(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.llm.LocalProvider.window_chars", 60)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    segments = [
+        {"start": i * 60.0, "end": i * 60.0 + 5, "text": f"point number {i}", "speaker": "you"}
+        for i in range(6)
+    ]
+    instance.store.update_metadata(finished["transcript_id"], {"segments": segments})
+    provider = FakeCloudProvider()
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert len(provider.prompts) == 1 and "point number 5" in provider.prompts[0]
+
+
+def test_notes_provider_selection(tmp_path: Path, monkeypatch) -> None:
+    from talkies.config import load_config
+    from talkies.llm import LocalProvider
+    from talkies.writeup import LocalModel
+
+    instance = service(tmp_path, monkeypatch)
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda *_a: local)
+    installed: dict[str, object] = {}
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda pid, model="": installed.get(pid))
+    assert isinstance(instance._notes_provider(), LocalProvider)
+    # An unknown provider in config.toml stays on this computer.
+    instance.config.behavior.notes_provider = "openai"
+    assert isinstance(instance._notes_provider(), LocalProvider)
+    # Choosing one: only a known id, and only a CLI that is installed.
+    for value in ("openai", True, "claude-cli"):
+        refused = instance.handle(
+            {"command": "set_option", "key": "notes_provider", "value": value}
+        )
+        assert refused["ok"] is False
+    installed["claude-cli"] = FakeCloudProvider()
+    chosen = instance.handle(
+        {"command": "set_option", "key": "notes_provider", "value": "claude-cli"}
+    )
+    assert chosen["ok"] and instance._notes_provider() is installed["claude-cli"]
+    assert load_config().behavior.notes_provider == "claude-cli"
+    # Gone since: no provider, and the write-up says why.
+    installed.clear()
+    _saved(instance, "meeting", "hello there")
+    failed = instance.handle({"command": "write_up"})
+    assert failed["ok"] is False and "isn't installed" in failed["error"]
+    back = instance.handle({"command": "set_option", "key": "notes_provider", "value": "local"})
+    assert back["ok"] and isinstance(instance._notes_provider(), LocalProvider)

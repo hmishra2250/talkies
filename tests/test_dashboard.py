@@ -843,3 +843,30 @@ def test_the_page_keeps_the_key_from_the_fragment_and_sends_it() -> None:
     # Recordings are fetched with the key and played from memory, never by a keyed address.
     assert "URL.createObjectURL(blob)" in app
     assert "nodes.player.src = audioUrl" not in app
+
+
+def test_settings_offer_who_writes_up_notes_and_switch_it(tmp_path: Path, monkeypatch) -> None:
+    from talkies import dashboard
+
+    real = dashboard.notes_providers
+    monkeypatch.setattr(
+        "talkies.dashboard.notes_providers",
+        lambda current: real(current, find=lambda name: "/x/claude" if name == "claude" else None),
+    )
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        settings = _read_json(f"{handle.url}api/settings")["settings"]
+        assert settings["notes_provider"] == "local"
+        assert [choice["id"] for choice in settings["notes_providers"]] == ["local", "claude-cli"]
+        changed = _send_json(
+            f"{handle.url}api/options", "POST", {"key": "notes_provider", "value": "claude-cli"}
+        )
+        assert service.requests[-1] == {
+            "command": "set_option",
+            "key": "notes_provider",
+            "value": "claude-cli",
+        }
+        assert changed["settings"]["notes_provider"] == "claude-cli"
+    finally:
+        handle.shutdown()

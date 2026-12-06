@@ -189,3 +189,17 @@ def test_talkies_dashboard_gives_a_browser_the_key_in_the_fragment(monkeypatch, 
     monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
     assert cli.open_dashboard("http://127.0.0.1:8765/")
     assert opened == ["http://127.0.0.1:8765/#t=" + "k" * 43]
+
+
+def test_doctor_names_the_cli_that_writes_up_meetings(monkeypatch) -> None:
+    from talkies.cli import _write_up_line
+    from talkies.config import Config
+    from talkies.llm import ClaudeCLI
+
+    config = Config()
+    config.behavior.notes_provider = "claude-cli"
+    monkeypatch.setattr("talkies.llm.cli_provider", lambda pid, model="": ClaudeCLI("/x/claude"))
+    line = _write_up_line(config)
+    assert "Claude sonnet via Claude Code" in line and "Anthropic" in line
+    monkeypatch.setattr("talkies.llm.cli_provider", lambda pid, model="": None)
+    assert "not installed" in _write_up_line(config)

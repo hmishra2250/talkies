@@ -153,7 +153,8 @@ const S = {
   live: null,
   meetings: null,
   askWith: "claude",
-  notesModel: undefined, // the local model that writes up meetings: null when none is running
+  notesModel: undefined, // the model that writes up meetings: null when none is running
+  notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
   templates: [],
   template: "general",
   writing: [],
@@ -1172,7 +1173,7 @@ function detailCard(item) {
   ].join("");
   return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
-    ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+    ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
@@ -1259,8 +1260,13 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
     .join("")}</select>`;
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
-  const local = S.notesModel && !live
-    ? `<button type="button" class="btn pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(`${S.notesModel.model} via ${S.notesModel.server}`)}">${writing ? "Writing up…" : mac() ? "This Mac" : "This computer"}</button>`
+  // The model that writes them here: on this computer, or a subscription CLI (never for a
+  // private meeting, which the service refuses to send anyway).
+  const cloud = Boolean(S.notesModel?.cloud);
+  const named = cloud ? S.notesModel.server : mac() ? "This Mac" : "This computer";
+  const title = cloud ? `${S.notesModel.model} via ${S.notesModel.server}: sends the transcript to ${S.notesModel.destination}` : `${S.notesModel?.model} via ${S.notesModel?.server}`;
+  const local = S.notesModel && !live && !(cloud && privateOnly)
+    ? `<button type="button" class="btn pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(title)}">${writing ? "Writing up…" : esc(named)}</button>`
     : "";
   const handoff = privateOnly ? "" : [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
     .map(([key, label]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
@@ -1269,6 +1275,11 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
     ? ""
     : live ? "" : `<p class="note" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
   return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes with</span>${local}${handoff}</div>${hint}`;
+}
+
+/* Notes can be written up without the meeting leaving this computer. */
+function localNotes() {
+  return Boolean(S.notesModel && !S.notesModel.cloud);
 }
 
 /* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first. */
@@ -1459,8 +1470,8 @@ function askPanel(title) {
   const last = S.meetings?.[0];
   const isPrivate = live ? S.live.private : Boolean(last?.metadata?.private);
   if (isPrivate) {
-    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${S.notesModel && !live ? " You can still write up notes on this computer." : ""}</span>${privateSwitch(true, live ? null : last?.id)}</div>
-      ${!live && S.notesModel ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
+    return `<div class="sh"><h2>${title}</h2></div><div class="grp pad"><div class="panel-h"><span class="note" style="margin:0">This meeting is private, so Talkies won’t hand it to Claude, ChatGPT or other assistants.${localNotes() && !live ? " You can still write up notes on this computer." : ""}</span>${privateSwitch(true, live ? null : last?.id)}</div>
+      ${!live && localNotes() ? writeUpRow(last?.id ?? null, { privateOnly: true }) : ""}</div>`;
   }
   // After the meeting, Ask and Copy name the meeting shown, not "the newest recording".
   const which = !live && last ? ` data-id="${last.id}"` : "";
@@ -1882,6 +1893,8 @@ function settingsPage() {
       `<div class="fr"><span><b>Every shortcut</b><span class="s">Change the talk key, or see the others</span></span><button type="button" class="link" data-page-link="shortcuts">Shortcuts</button></div>`,
     ],
   ]);
+  const notes = notesGroup(settings);
+  if (notes) groups.push(notes);
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -1913,6 +1926,55 @@ function settingsPage() {
   return `<div class="form">
     ${groups.map(([title, rows]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>`).join("")}
     <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+}
+
+/* "Write meeting notes with": a model on this computer, or a subscription CLI that is installed
+   (Claude Code, Codex). Choosing a CLI says where meetings will go and waits for one click. */
+function notesGroup(settings) {
+  const choices = settings.notes_providers || [];
+  if (choices.length < 2 && (settings.notes_provider || "local") === "local") return null;
+  const current = S.notesPending || settings.notes_provider || "local";
+  const options = choices
+    .map((choice) => {
+      const label = choice.id === "local" ? `A model on ${where()} (Ollama, LM Studio)` : `${choice.label}${choice.installed === false ? " (not installed)" : ""}`;
+      return `<option value="${esc(choice.id)}"${choice.id === current ? " selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+  const rows = [
+    `<div class="fr"><span><b>Write meeting notes with</b><span class="s">Private meetings are only ever written up on ${where()}</span></span><select class="pop" data-input="notes-provider" aria-label="Write meeting notes with">${options}</select></div>`,
+  ];
+  const pending = S.notesPending && choices.find((choice) => choice.id === S.notesPending);
+  if (pending) {
+    rows.push(
+      `<div class="fr"><span><b>${esc(pending.consent || "Meeting transcripts leave this computer when you write up notes.")}</b></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="notes-provider-confirm">Use ${esc(pending.name)}</button><button type="button" class="btn" data-action="notes-provider-cancel">Cancel</button></span></div>`,
+    );
+  } else {
+    const chosen = choices.find((choice) => choice.id === settings.notes_provider && choice.consent);
+    if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
+  }
+  return ["Meeting notes", rows];
+}
+
+async function chooseNotesProvider(value) {
+  // Anything but this computer sends meetings away: nothing changes until the user confirms.
+  if (value !== "local") {
+    S.notesPending = value;
+    updatePage();
+    return;
+  }
+  await saveNotesProvider(value);
+}
+
+async function saveNotesProvider(value) {
+  S.notesPending = null;
+  try {
+    const response = await sendJson("/api/options", "POST", { key: "notes_provider", value });
+    S.settings = response.settings || S.settings;
+    await loadNotesModel({ fresh: true });
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
 }
 
 const BACKGROUNDS = [
@@ -2178,6 +2240,13 @@ async function onClick(event) {
     case "option":
       await setOption(target);
       break;
+    case "notes-provider-confirm":
+      if (S.notesPending) await saveNotesProvider(S.notesPending);
+      break;
+    case "notes-provider-cancel":
+      S.notesPending = null;
+      updatePage();
+      break;
     case "forget-person":
       await forgetPerson(target.dataset.name);
       break;
@@ -2227,6 +2296,10 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "background") {
     setBackground(event.target);
+    return;
+  }
+  if (event.target.dataset.input === "notes-provider") {
+    chooseNotesProvider(event.target.value);
     return;
   }
   if (event.target.dataset.input === "voice-name") {

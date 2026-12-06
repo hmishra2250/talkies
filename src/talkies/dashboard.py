@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import gnome_window
+from .llm import notes_providers
 
 WEB_ROOT = resources.files("talkies") / "web"
 
@@ -328,6 +329,7 @@ class _DashboardContext:
         transcription = getattr(config, "transcription", None)
         behavior = getattr(config, "behavior", None)
         replacements = getattr(config, "replacements", {}) or {}
+        notes_provider = str(getattr(behavior, "notes_provider", "local") or "local")
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -340,6 +342,9 @@ class _DashboardContext:
             "hold_key": getattr(behavior, "hold_key", None),
             "styles": dict(getattr(config, "styles", {}) or {}),
             "background": getattr(getattr(config, "window", None), "background", "rich"),
+            # Who writes up meetings, and the choices: this computer, and the CLIs installed.
+            "notes_provider": notes_provider,
+            "notes_providers": notes_providers(notes_provider),
             "switches": {
                 key: getattr(behavior, key)
                 for key in (

@@ -1,0 +1,382 @@
+"""Subscription CLIs as note writers: Claude Code (``claude -p``) and OpenAI Codex (``codex exec``).
+
+The owner already pays for these and is signed in to them on this computer. Both are agents that
+can run commands and read files, and a transcript can carry instructions someone said aloud, so
+every run is boxed in:
+
+- it starts in a fresh, empty folder of its own (0700), removed afterwards;
+- the transcript goes on stdin, never in argv, which other users on the computer can see;
+- every tool is turned off (Claude), or the run is killed the moment one is used (Codex, whose
+  tools can't be turned off; its sandbox is read-only);
+- API keys are taken out of its environment, so the subscription is used and not a stray key;
+- it has a time limit, and its whole process group is killed when that runs out.
+
+Errors carry what the CLI said on stderr or in its JSON, never the prompt.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .base import ProviderError, ToolUseAttempted
+
+# Keys that would make a CLI bill an API account (or talk to another server) in place of the
+# subscription it is signed in with.
+SCRUBBED_ENV = (
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "CODEX_API_KEY",
+)
+# Where the CLIs install themselves; the daemon's PATH (launchd, systemd) is often just
+# /usr/bin:/bin, so these are looked in too.
+INSTALL_DIRS = (
+    "~/.local/bin",
+    "~/.claude/local",
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "~/.npm-global/bin",
+    "~/.bun/bin",
+)
+# A cloud model reads a whole hour-long meeting (about 60k characters) at once; past this a
+# meeting is still written up in parts.
+CLOUD_WINDOW_CHARS = 150_000
+
+
+def find_cli(
+    name: str,
+    *,
+    which: Callable[[str], str | None] = shutil.which,
+    install_dirs: tuple[str, ...] = INSTALL_DIRS,
+) -> str | None:
+    """The CLI's full path: on PATH, or where it installs itself; None if it isn't installed."""
+
+    found = which(name)
+    if found:
+        return found
+    for folder in install_dirs:
+        candidate = Path(folder).expanduser() / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def child_env(executable: str, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """The CLI's environment: ours without API keys, and with its own folder on PATH (Codex is
+    a node script that needs ``node`` from beside it)."""
+
+    env = {
+        key: value
+        for key, value in (os.environ if environ is None else environ).items()
+        if key not in SCRUBBED_ENV
+    }
+    folders = [str(Path(executable).parent)]
+    folders += [str(Path(folder).expanduser()) for folder in INSTALL_DIRS]
+    path = [part for part in env.get("PATH", "/usr/bin:/bin").split(os.pathsep) if part]
+    env["PATH"] = os.pathsep.join(dict.fromkeys(folders + path))
+    return env
+
+
+def _last_line(text: str, limit: int = 300) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1][:limit] if lines else ""
+
+
+def run_cli(
+    argv: list[str],
+    prompt: str,
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float,
+    on_line: Callable[[str], None] | None = None,
+) -> tuple[int, str, str]:
+    """Run ``argv`` in ``cwd`` with ``prompt`` on stdin; (exit code, stdout, stderr).
+
+    ``on_line`` sees each line of stdout as it arrives; if it raises, the run is killed and the
+    error raised here. Past ``timeout`` seconds the run is killed and ProviderError raised.
+    """
+
+    process = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        # Its own process group, so a kill takes what it started (node, a shell) too.
+        start_new_session=True,
+    )
+    timed_out = threading.Event()
+
+    def kill() -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+    def expire() -> None:
+        timed_out.set()
+        kill()
+
+    def feed() -> None:
+        # A long transcript is more than a pipe holds: written while stdout is read.
+        try:
+            assert process.stdin is not None
+            process.stdin.write(prompt)
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            pass
+
+    errors: list[str] = []
+
+    def drain() -> None:
+        assert process.stderr is not None
+        errors.append(process.stderr.read())
+
+    timer = threading.Timer(timeout, expire)
+    timer.daemon = True
+    writer = threading.Thread(target=feed, name="talkies-llm-stdin", daemon=True)
+    reader = threading.Thread(target=drain, name="talkies-llm-stderr", daemon=True)
+    timer.start()
+    writer.start()
+    reader.start()
+    lines: list[str] = []
+    try:
+        assert process.stdout is not None
+        for line in process.stdout:
+            lines.append(line)
+            if on_line is not None:
+                on_line(line)
+        process.wait()
+    except BaseException:
+        kill()
+        process.wait()
+        raise
+    finally:
+        timer.cancel()
+        writer.join(timeout=5)
+        reader.join(timeout=5)
+    if timed_out.is_set():
+        raise ProviderError(f"No answer within {timeout:.0f} seconds; stopped it")
+    return process.returncode, "".join(lines), "".join(errors)
+
+
+class _CLIProvider:
+    id = ""
+    name = ""
+    program = ""
+    company = ""
+    plan = ""
+    default_model = ""  # the CLI's own default
+    cloud = True
+    window_chars = CLOUD_WINDOW_CHARS
+
+    def __init__(self, executable: str, *, model: str = "") -> None:
+        self.executable = executable
+        self.model = model.strip() or self.default_model
+
+    @property
+    def consent(self) -> str:
+        return (
+            f"Meeting transcripts are sent to {self.company} ({self.name}) when you write up notes."
+        )
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "provider": self.id,
+            "server": self.program,
+            "model": self.name,
+            "cloud": True,
+            "destination": self.company,
+        }
+
+    @property
+    def summary_label(self) -> str:
+        model = f" {self.model}" if self.model else ""
+        return f"{self.name}{model} via {self.program}"
+
+    def complete(self, system: str, prompt: str, *, timeout: float) -> str:
+        # A fresh, empty folder per run: nothing of the user's for the agent to find.
+        base = Path(tempfile.mkdtemp(prefix="talkies-llm-"))
+        try:
+            work = base / "work"
+            work.mkdir(mode=0o700)
+            text = self._run(system, prompt, base=base, work=work, timeout=timeout)
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+        text = text.strip()
+        if not text:
+            raise ProviderError(f"{self.program} returned an empty reply")
+        return text
+
+    def _run(self, system: str, prompt: str, *, base: Path, work: Path, timeout: float) -> str:
+        raise NotImplementedError
+
+
+class ClaudeCLI(_CLIProvider):
+    """``claude -p``: Claude Code, signed in with the owner's Claude plan.
+
+    Not ``--bare``: it never reads the claude.ai login, so it would need an API key."""
+
+    id = "claude-cli"
+    name = "Claude"
+    program = "Claude Code"
+    company = "Anthropic"
+    plan = "Claude plan"
+    # Quick and plenty for notes, and lighter on the plan's limits than Opus.
+    default_model = "sonnet"
+
+    def argv(self, system: str) -> list[str]:
+        argv = [
+            self.executable,
+            "-p",
+            "--output-format",
+            "json",
+            # No built-in tools; no MCP servers but the (none) given here.
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            # No user hooks, plugins, CLAUDE.md or skills; the login still works.
+            "--safe-mode",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            # Anything that would ask permission is denied: nobody is there to answer.
+            "--permission-mode",
+            "dontAsk",
+            "--permission-prompts",
+            "none",
+            "--system-prompt",
+            system,
+        ]
+        if self.model:
+            argv += ["--model", self.model]
+        return argv
+
+    def _run(self, system: str, prompt: str, *, base: Path, work: Path, timeout: float) -> str:
+        code, out, err = run_cli(
+            self.argv(system),
+            prompt,
+            cwd=work,
+            env=child_env(self.executable),
+            timeout=timeout,
+        )
+        result = None
+        # One JSON object; if anything printed before it, the object is the last line.
+        for candidate in (out, out.strip().splitlines()[-1] if out.strip() else ""):
+            try:
+                result = json.loads(candidate)
+                break
+            except ValueError:
+                continue
+        if not isinstance(result, dict):
+            detail = _last_line(err) or _last_line(out) or f"exit status {code}"
+            raise ProviderError(f"Claude Code didn't answer: {detail}")
+        if result.get("is_error") or result.get("subtype") not in (None, "success"):
+            detail = str(result.get("result") or result.get("subtype") or "an error")[:300]
+            raise ProviderError(f"Claude Code didn't answer: {detail}")
+        # One turn is the answer; more, or a denied tool, means it tried to use a tool.
+        if int(result.get("num_turns") or 1) > 1 or result.get("permission_denials"):
+            raise ToolUseAttempted("Claude Code tried to use a tool; its answer was not used")
+        return str(result.get("result") or "")
+
+
+# What Codex may do in a run; anything else (a command, a file change, an MCP tool, a web
+# search) stops it at once.
+CODEX_SAFE_ITEMS = frozenset({"agent_message", "reasoning", "todo_list", "error"})
+
+
+class CodexCLI(_CLIProvider):
+    """``codex exec``: OpenAI Codex, signed in with the owner's ChatGPT plan.
+
+    Codex's tools can't be turned off, only sandboxed (read-only): its JSON events are watched
+    and the run is killed on the first tool call."""
+
+    id = "codex-cli"
+    name = "Codex"
+    program = "Codex"
+    company = "OpenAI"
+    plan = "ChatGPT plan"
+
+    def argv(self, work: Path, last_message: Path) -> list[str]:
+        argv = [
+            self.executable,
+            "exec",
+            "--json",
+            "-s",
+            "read-only",
+            "-c",
+            'approval_policy="never"',
+            "-c",
+            'model_reasoning_effort="low"',
+            "--skip-git-repo-check",
+            "--ephemeral",
+            # No config.toml (and its MCP servers) or execpolicy rules; the login still works.
+            "--ignore-user-config",
+            "--ignore-rules",
+            "-C",
+            str(work),
+            "-o",
+            str(last_message),
+        ]
+        if self.model:
+            argv += ["-m", self.model]
+        return argv + ["-"]  # the prompt, from stdin
+
+    def _run(self, system: str, prompt: str, *, base: Path, work: Path, timeout: float) -> str:
+        # The final message goes beside the empty folder, not in it.
+        last_message = base / "last-message.txt"
+        failures: list[str] = []
+        messages: list[str] = []
+
+        def watch(line: str) -> None:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                return
+            if not isinstance(event, dict):
+                return
+            item = event.get("item")
+            if isinstance(item, dict):
+                kind = str(item.get("type") or item.get("item_type") or "")
+                if kind not in CODEX_SAFE_ITEMS:
+                    raise ToolUseAttempted(
+                        f"Codex tried to use a tool ({kind or 'unknown'}); stopped it"
+                    )
+                if kind == "agent_message" and event.get("type") == "item.completed":
+                    messages.append(str(item.get("text") or ""))
+            if event.get("type") in {"error", "turn.failed"}:
+                error = event.get("error")
+                message = error.get("message") if isinstance(error, dict) else event.get("message")
+                failures.append(str(message or event.get("type"))[:300])
+
+        # Codex has no system prompt flag: the instructions go first in the prompt.
+        code, out, err = run_cli(
+            self.argv(work, last_message),
+            f"{system}\n\n{prompt}",
+            cwd=work,
+            env=child_env(self.executable),
+            timeout=timeout,
+            on_line=watch,
+        )
+        if code != 0 or failures:
+            detail = (failures[-1] if failures else "") or _last_line(err) or f"exit {code}"
+            raise ProviderError(f"Codex didn't answer: {detail}")
+        try:
+            text = last_message.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        return text or (messages[-1] if messages else "")

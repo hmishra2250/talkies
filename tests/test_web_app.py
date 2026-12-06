@@ -911,3 +911,141 @@ def test_a_refused_key_asks_the_window_to_load_the_page_again(tmp_path: Path) ->
         hash="#t=old-key",
     )
     assert result == 1
+
+
+# Settings' "Write meeting notes with": this computer, or a subscription CLI that is installed.
+NOTES_PROVIDERS = """
+const CONSENT = "Meeting transcripts are sent to Anthropic (Claude) when you write up notes.";
+const choices = [
+  { id: "local", label: "A model on this computer" },
+  { id: "claude-cli", name: "Claude Code", label: "Claude Code, on your Claude plan",
+    consent: CONSENT, installed: true },
+];
+let current = "local";
+const settings = () => ({ replacements: [], snippets: [], background: "rich",
+  notes_provider: current, notes_providers: choices });
+H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
+const CLAUDE = { provider: "claude-cli", server: "Claude Code", model: "Claude", cloud: true,
+  destination: "Anthropic" };
+H.routes["/api/options"] = ({ body }) => {
+  current = body.value;
+  return { ok: true, settings: settings() };
+};
+H.routes["/api/notes-model"] = () =>
+  ({ ok: true, templates: [], model: current === "local" ? null : CLAUDE });
+const click = (dataset) =>
+  onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+const pick = (value) => onChange({ target: { dataset: { input: "notes-provider" }, value } });
+"""
+
+
+def test_choosing_claude_code_for_notes_says_where_they_go_and_waits_for_a_click(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        NOTES_PROVIDERS
+        + """
+await loadSettings();
+go("settings");
+await H.advance(0);
+const page = () => nodes.page.innerHTML;
+const offered = page().includes('data-input="notes-provider"');
+const listed = [...page().matchAll(/<option value="([a-z-]+)"[^>]*>[^<]*(?:plan|LM Studio)/g)]
+  .map((m) => m[1]);
+pick("claude-cli");
+await H.advance(0);
+const asked = page().includes(CONSENT) && page().includes(">Use Claude Code<");
+const before = H.sent("/api/options").length;
+await click({ action: "notes-provider-confirm" });
+await H.advance(0);
+return { offered, listed, asked, before, sent: H.sent("/api/options").map((r) => r.body),
+  model: S.notesModel?.model, still: page().includes(CONSENT) };
+""",
+    )
+    assert result == {
+        "offered": True,
+        "listed": ["local", "claude-cli"],
+        "asked": True,
+        "before": 0,  # nothing changes until the click
+        "sent": [{"key": "notes_provider", "value": "claude-cli"}],
+        "model": "Claude",
+        "still": True,  # the sentence stays under the picker while it is chosen
+    }
+
+
+def test_cancelling_a_cloud_notes_provider_changes_nothing(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        NOTES_PROVIDERS
+        + """
+await loadSettings();
+go("settings");
+await H.advance(0);
+pick("claude-cli");
+await H.advance(0);
+await click({ action: "notes-provider-cancel" });
+await H.advance(0);
+pick("local");
+await H.advance(0);
+const html = nodes.page.innerHTML;
+return { asked: html.includes(CONSENT), sent: H.sent("/api/options").map((r) => r.body),
+  selected: /<option value="local" selected>/.test(html) };
+""",
+    )
+    # Back to this computer needs no confirming: it is sent straight away.
+    assert result == {
+        "asked": False,
+        "sent": [{"key": "notes_provider", "value": "local"}],
+        "selected": True,
+    }
+
+
+def test_without_a_cli_installed_there_is_no_notes_picker(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], snippets: [],
+  notes_provider: "local",
+  notes_providers: [{ id: "local", label: "A model on this computer" }] } });
+await loadSettings();
+go("settings");
+await H.advance(0);
+return nodes.page.innerHTML.includes('data-input="notes-provider"');
+""",
+    )
+    assert result is False
+
+
+def test_a_private_meeting_offers_no_cloud_write_up(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const meetings = [meeting(1, { metadata: { private: true } })];
+H.routes["/api/history"] = () => ({ ok: true, items: meetings });
+H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: { provider: "claude-cli",
+  server: "Claude Code", model: "Claude", cloud: true, destination: "Anthropic" } });
+await poll();
+go("meetings");
+await H.advance(0);
+await loadNotesModel({ fresh: true });
+updatePage();
+const privateHtml = nodes.page.innerHTML;
+meetings[0] = meeting(1);
+await loadMeetings();
+updatePage();
+return { shown: privateHtml.includes("This meeting is private"),
+  privateWriteUp: privateHtml.includes('data-with="local"'),
+  onThisComputer: privateHtml.includes("write up notes on this computer"),
+  shared: nodes.page.innerHTML.includes('data-with="local"'),
+  named: nodes.page.innerHTML.includes(">Claude Code</button>") };
+""",
+    )
+    assert result == {
+        "shown": True,
+        "privateWriteUp": False,
+        "onThisComputer": False,
+        "shared": True,
+        "named": True,
+    }
