@@ -79,6 +79,9 @@ class BehaviorConfig:
     spoken_commands: bool = True
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
+    # "Scratch that", "never mind" and "2, actually 3" take back what was just said (not in
+    # meetings, where someone else may say it).
+    backtrack: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
@@ -130,6 +133,8 @@ notes_model = ""
 spoken_commands = true
 # Drop um, uh, er and hmm from transcripts.
 remove_fillers = true
+# "Scratch that", "never mind" and "at 2, actually 3" take back what you just said.
+backtrack = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 

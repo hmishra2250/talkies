@@ -97,3 +97,37 @@ def test_transcriber_keeps_only_what_was_heard() -> None:
     )
     assert [s.text.strip() for s in heard] == ["Send the report.", "Okay."]
     assert dropped == ["Thanks for watching!", "you", "Okay.", "Okay.", "Okay."]
+
+
+BACKTRACK = {
+    "Meet at noon. Scratch that. Meet at one.": "Meet at one.",
+    "Meet at noon scratch that meet at one": "Meet at one",
+    "Hi team. The launch is Monday, scratch that, it's Tuesday.": "Hi team. It's Tuesday.",
+    "Let's grab dinner tonight. Never mind.": "",
+    "Send the deck. Delete that.": "",
+    "Lunch at noon. Forget that, dinner at six.": "Dinner at six.",
+    "Let's get coffee at 2 actually 3.": "Let's get coffee at 3.",
+    "Let's do Tuesday, no, Wednesday at noon.": "Let's do Wednesday at noon.",
+    "It's 5 dollars, actually 6 dollars.": "It's 6 dollars.",
+    "Send it to John, I mean Jane.": "Send it to Jane.",
+    "We need two, sorry, three laptops.": "We need three laptops.",
+    "Book it for March, make that April.": "Book it for April.",
+}
+KEPT = (
+    "I said never mind to him.",
+    "I actually enjoyed it.",
+    "It costs 5, actually.",
+    "Thanks, Sarah. Actually, can you send it?",
+    "Delete that file.",
+    "Cancel that meeting.",
+    "Let's scratch that itch.",
+)
+
+
+def test_backtracking_takes_back_what_was_retracted() -> None:
+    from talkies.text import apply_backtrack
+
+    for spoken, written in BACKTRACK.items():
+        assert apply_backtrack(spoken) == written, spoken
+    for kept in KEPT:
+        assert apply_backtrack(kept) == kept, kept

@@ -88,16 +88,121 @@ def collapse_repeats(texts: list[str], *, limit: int = 2) -> list[int]:
     return keep
 
 
+# Backtracking: the speaker takes back what they just said.
+_SCRATCH = re.compile(
+    # "Delete that file" and "scratch that itch" are not retractions; the others need a pause.
+    r"\bscratch that\b(?! itch)[.!,]?"
+    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,]|\s*$)"
+    r"|(?:(?<=^)|(?<=[.!?,] )|(?<=\n))never ?mind\b[.!,]?",
+    re.IGNORECASE,
+)
+_BOUNDARY = re.compile(r"[.!?]\s+|\n")
+_MARKER = re.compile(
+    r",?\s+(?:actually|sorry|i mean|or rather|make (?:that|it)|wait)[,:]?\s+"
+    r"|,\s+no,?\s+",
+    re.IGNORECASE,
+)
+_NUMBER_WORDS = (
+    r"zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen"
+    r"|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy"
+    r"|eighty|ninety|hundred|thousand|half"
+)
+_KINDS = {
+    "number": re.compile(
+        r"[$€£]?\d[\d,.:]*(?:\s?(?:am|pm|%|k))?$|(?:" + _NUMBER_WORDS + r")$",
+        re.IGNORECASE,
+    ),
+    "day": re.compile(
+        r"(?:mon|tues|wednes|thurs|fri|satur|sun)day$|today$|tomorrow$|tonight$|yesterday$",
+        re.IGNORECASE,
+    ),
+    "month": re.compile(
+        r"(?:january|february|march|april|may|june|july|august|september|october|november"
+        r"|december)$",
+        re.IGNORECASE,
+    ),
+    "time": re.compile(r"(?:noon|midnight|morning|afternoon|evening|lunch)$", re.IGNORECASE),
+}
+
+
+def _kind(word: str) -> str | None:
+    bare = word.strip(".,!?;:\"'()")
+    for kind, pattern in _KINDS.items():
+        if pattern.match(bare):
+            return kind
+    # A name: capitalised, and not "I" or a sentence's first word (checked by the caller).
+    if re.fullmatch(r"[A-Z][a-z]+(?:[-'][A-Za-z]+)?", bare) and bare != "I":
+        return "name"
+    return None
+
+
+def _scratch(value: str) -> str:
+    while match := _SCRATCH.search(value):
+        before = value[: match.start()].rstrip(" ,")
+        after = value[match.end() :].lstrip(" ,")
+        if before and before[-1] in ".!?\n":
+            # "Meet at noon. Scratch that." takes back the whole previous sentence.
+            before = before[:-1].rstrip()
+        ends = [boundary.end() for boundary in _BOUNDARY.finditer(before)]
+        kept = before[: ends[-1]] if ends else ""
+        if kept and kept[-1] not in " \n":
+            kept += " "
+        if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?" or kept.endswith("\n")):
+            after = after[0].upper() + after[1:]
+        value = (kept + after).strip() if kept.strip() else after
+    return value
+
+
+def _correct(value: str) -> str:
+    """ "at 2, actually 3" -> "at 3": the restated words replace the ones they correct."""
+
+    position = 0
+    while match := _MARKER.search(value, position):
+        position = match.start() + 1
+        before = value[: match.start()]
+        tail = value[match.end() :]
+        restated = re.match(r"[^.,!?;\n]+", tail)
+        if not restated:
+            continue
+        new_words = restated.group(0).split()
+        if not new_words or len(new_words) > 4:
+            continue
+        kind = _kind(new_words[0])
+        old_words = before.split(" ")
+        # The corrected word is among the last few before the marker, of the same kind.
+        for back in range(1, min(4, len(old_words)) + 1):
+            index = len(old_words) - back
+            word = old_words[index]
+            first_of_sentence = index == 0 or old_words[index - 1][-1:] in ".!?"
+            if kind and _kind(word) == kind and not (kind == "name" and first_of_sentence):
+                kept = " ".join(old_words[:index])
+                rest = tail[restated.end() :]
+                value = (kept + " " if kept else "") + " ".join(new_words) + rest
+                position = len(kept)
+                break
+    return value
+
+
+def apply_backtrack(text: str) -> str:
+    """Take back what the speaker retracted: "scratch that", "never mind", and restated
+    corrections ("Tuesday, no, Wednesday")."""
+
+    return _correct(_scratch(text)).strip()
+
+
 def normalize_text(
     text: str,
     *,
     replacements: dict[str, str] | None = None,
     spoken_commands: bool = True,
     fillers: bool = False,
+    backtrack: bool = False,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
     if fillers:
         value = remove_fillers(value)
+    if backtrack:
+        value = apply_backtrack(value)
     if spoken_commands:
         for pattern, replacement in SPOKEN_COMMANDS:
             value = pattern.sub(replacement, value)

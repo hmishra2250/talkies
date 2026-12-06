@@ -256,6 +256,7 @@ Useful defaults:
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text) |
+| `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
@@ -264,7 +265,8 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 
 Set names and product vocabulary in `[replacements]`. Say "new line" or "new paragraph" to control
-layout. Set `behavior.paste = false` for clipboard-only operation.
+layout. Say "scratch that" to take back the sentence you just said, or correct yourself as you
+go: "meet Tuesday, no, Wednesday" is written "meet Wednesday". Set `behavior.paste = false` for clipboard-only operation.
 
 To try another model, download it once and then change `transcription.model`:
 

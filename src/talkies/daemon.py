@@ -535,6 +535,7 @@ class TalkiesService:
             replacements=self.config.replacements,
             spoken_commands=self.config.behavior.spoken_commands,
             fillers=self.config.behavior.remove_fillers,
+            backtrack=self.config.behavior.backtrack and active.mode != "meeting",
         )
         keep_audio = (
             cancelled
@@ -555,8 +556,15 @@ class TalkiesService:
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
             path.unlink(missing_ok=True)
-            notify("No speech detected", "Try again and speak closer to the microphone")
-            publish({"kind": "quiet", "message": "Didn’t catch that"})
+            retracted = normalize_text(
+                raw_text, fillers=self.config.behavior.remove_fillers, spoken_commands=False
+            )
+            if retracted:
+                # Heard, then taken back ("... never mind"): nothing to paste, nothing wrong.
+                publish({"kind": "quiet", "message": "Taken back", "detail": "Nothing pasted"})
+            else:
+                notify("No speech detected", "Try again and speak closer to the microphone")
+                publish({"kind": "quiet", "message": "Didn’t catch that"})
             return {
                 "ok": True,
                 "state": "idle",
@@ -692,6 +700,7 @@ class TalkiesService:
             replacements=self.config.replacements,
             spoken_commands=self.config.behavior.spoken_commands,
             fillers=self.config.behavior.remove_fillers,
+            backtrack=self.config.behavior.backtrack and item["mode"] != "meeting",
         )
         mode = str(item["mode"])
         # What the user added survives a new transcription: their notes and any write-up.

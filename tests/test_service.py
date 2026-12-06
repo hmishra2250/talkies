@@ -1026,3 +1026,15 @@ def test_dictation_drops_fillers_but_keeps_what_whisper_heard(tmp_path: Path, mo
     instance.config.behavior.remove_fillers = False
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == "Um, so, uh, ship it."
+
+
+def test_dictation_takes_back_what_was_retracted(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    said = {"text": "Lunch at noon. Scratch that. Lunch at one."}
+    instance.transcriber.transcribe = lambda _path: (said["text"], {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "Lunch at one."
+    said["text"] = "Lunch at noon. Never mind."
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    assert finished["status"] == "empty" and instance.injector.value == "Lunch at one."
