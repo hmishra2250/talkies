@@ -144,15 +144,45 @@ def write_up(
 ) -> str:
     """Ask the local model for the write-up; the Markdown it returns."""
 
+    return chat(local, SYSTEM_PROMPT, prompt, fetch=fetch, timeout=timeout)
+
+
+# Command Mode: the spoken instruction applied to the selected text (Wispr Flow's Command Mode).
+COMMAND_SYSTEM = (
+    "You edit text for the user, who speaks an instruction. When text is given, apply the "
+    "instruction to it and reply with the new text only: no preamble, no quotes, no notes, no "
+    "Markdown fences. Keep the text's language, and its formatting unless asked to change it. "
+    "When no text is given, do what the instruction asks and reply with only what should be "
+    "typed."
+)
+
+
+def command_prompt(instruction: str, selection: str | None) -> str:
+    if selection and selection.strip():
+        return f"Instruction: {instruction}\n\nText:\n{selection}"
+    return f"Instruction: {instruction}"
+
+
+def chat(
+    local: LocalModel,
+    system: str,
+    prompt: str,
+    *,
+    fetch: Fetch = _fetch_json,
+    timeout: float = 600,
+    temperature: float = 0.2,
+) -> str:
+    """One reply from the local model, its thinking left out."""
+
     if not is_loopback(local.url):
         raise ValueError("The notes model must run on this computer")
     body = {
         "model": local.model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ],
-        "temperature": 0.2,
+        "temperature": temperature,
         "stream": False,
     }
     request = Request(
@@ -165,11 +195,11 @@ def write_up(
     try:
         text = str(reply["choices"][0]["message"]["content"])
     except (KeyError, IndexError, TypeError) as exc:
-        raise ValueError("The local model returned no write-up") from exc
-    # Reasoning models put their thinking first; the notes are what follows it.
+        raise ValueError("The local model returned no reply") from exc
+    # Reasoning models put their thinking first; the answer is what follows it.
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     if not text:
-        raise ValueError("The local model returned an empty write-up")
+        raise ValueError("The local model returned an empty reply")
     return text
 
 

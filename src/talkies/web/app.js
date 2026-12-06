@@ -705,6 +705,9 @@ function detailCard(item) {
   const summary = long && item.metadata?.summary
     ? `<div class="summary"><div class="grp-l">Notes<span class="cap"> · ${esc(item.metadata.summary_model || "written up")}</span></div>${markdown(item.metadata.summary)}</div>`
     : "";
+  if (item.mode === "command" && item.metadata?.instruction) {
+    note = `<div class="fixnote">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}; ${esc(item.metadata.model || "the local model")} wrote this.</div>`;
+  }
   return `<div class="det">${head}${summary}${long ? '<div class="grp-l">Transcript</div>' : ""}<div class="txt">${body || '<span class="cap">No speech</span>'}</div>${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin-top:12px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="cap">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || S.notesModel) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
@@ -1822,6 +1825,7 @@ function tile(item) {
 function appName(item) {
   if (item.mode === "note") return "Voice note";
   if (item.mode === "meeting") return "Meeting";
+  if (item.mode === "command") return item.app_name ? `Command in ${item.app_name}` : "Command";
   return item.app_name || "Dictation";
 }
 

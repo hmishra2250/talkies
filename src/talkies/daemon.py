@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -56,10 +57,22 @@ from .text import (
     vocabulary_terms,
 )
 from .transcriber import make_transcriber
-from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
+from .writeup import (
+    COMMAND_SYSTEM,
+    DEFAULT_TEMPLATE,
+    TEMPLATES,
+    add_to_note,
+    chat,
+    command_prompt,
+    find_model,
+    instructions,
+    write_up,
+)
 
 LOG = logging.getLogger(__name__)
-VALID_MODES = {"dictation", "note", "meeting"}
+VALID_MODES = {"dictation", "note", "meeting", "command"}
+# Command Mode hands a local model at most this much selected text (a small model's context).
+COMMAND_SELECTION_CHARS = 12_000
 # "Ask about this meeting" right after it ends still finds it, for this long.
 RECENT_MEETING = timedelta(hours=3)
 # How much of a meeting a write-up sees: a local model's context is small (Ollama's default is
@@ -163,6 +176,7 @@ class ActiveRecording:
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown
+    selection: str | None = None  # Command Mode: the text selected when it started
 
 
 @dataclass(slots=True)
@@ -170,6 +184,13 @@ class LastPaste:
     at: float
     target: str | None
     transcript_id: int
+
+
+def _strip_fences(text: str) -> str:
+    """A model that wrapped its answer in a Markdown code fence anyway: just the answer."""
+
+    match = re.fullmatch(r"\s*```[\w-]*\n(.*?)\n?```\s*", text, flags=re.DOTALL)
+    return match.group(1) if match else text.strip()
 
 
 def _words(count: int) -> str:
@@ -342,7 +363,8 @@ class TalkiesService:
         ):
             live = LiveTranscript(destination, transcribe_samples)
             live.start()
-        target_window_id = self.injector.capture_target() if mode == "dictation" else None
+        typed = mode in {"dictation", "command"}  # the result goes into the app in front
+        target_window_id = self.injector.capture_target() if typed else None
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
         self.active = ActiveRecording(
@@ -351,14 +373,20 @@ class TalkiesService:
             path=destination,
             target_window_id=target_window_id,
             app_name=window_app_name(target_window_id)
-            if mode == "dictation"
+            if typed
             else call.app
             if mode == "meeting" and call
             else None,
             # Notes and meetings keep going until stopped, like hands-free dictation.
-            hands_free=hands_free or mode != "dictation",
+            hands_free=hands_free or mode not in {"dictation", "command"},
             live=live,
         )
+        if mode == "command":
+            # Copied while the app still has focus; the recording is already running.
+            try:
+                self.active.selection = self.injector.copy_selection()
+            except InjectionError as exc:
+                LOG.warning("Could not read the selection: %s", exc)
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
@@ -372,6 +400,10 @@ class TalkiesService:
             "dictation": ("Listening…", "Release the hold key, or use the toggle shortcut again"),
             "note": ("Recording voice note…", "Run “talkies note” again to save"),
             "meeting": ("Recording meeting…", "Microphone and speaker audio are being captured"),
+            "command": (
+                "Say what to do…",
+                "With the selected text" if self.active.selection else "Nothing selected",
+            ),
         }
         notify(*labels[mode], urgency="low")
         publish(self._recording_state())
@@ -604,6 +636,8 @@ class TalkiesService:
         if not self.active:
             raise RuntimeError("Nothing is being recorded")
         active = self.active
+        if active.mode == "command":
+            return self._finish_command(active, cancelled=cancelled)
         target_window_id = active.target_window_id
         clock = time.perf_counter()
         self.speakers.restore()  # the user's audio comes back while Talkies transcribes
@@ -932,6 +966,118 @@ class TalkiesService:
         else:
             publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
         return {"ok": True, "transcript_id": transcript_id, "text": text, "item": updated}
+
+    # ---- Command Mode ----------------------------------------------------------------------
+
+    def _finish_command(self, active: ActiveRecording, *, cancelled: bool) -> dict[str, Any]:
+        """Command Mode: the spoken instruction, applied by a local model to the selection.
+
+        Wispr Flow's Command Mode and Aqua's Edit rewrite selected text from a spoken
+        instruction ("make this friendlier", "turn this into bullet points"); with nothing
+        selected the answer is typed where the cursor is. Here the model is the local one that
+        writes meeting notes (Ollama, LM Studio, llama.cpp): the text never leaves the computer.
+        The recording is not kept; history keeps the instruction and the result.
+        """
+
+        self.speakers.restore()
+        if self.config.behavior.sound_cues:
+            self.speakers.play("stop")
+        clock = time.perf_counter()
+        try:
+            path = self.recorder.stop()
+        finally:
+            if active.live is not None:
+                active.live.cancel()
+            self.active = None
+        publish({"kind": "work", "message": "Listening to the instruction"})
+        try:
+            raw_text, _metadata = self.transcriber.transcribe(path)
+        finally:
+            self._last_model_activity = time.monotonic()
+            path.unlink(missing_ok=True)
+        instruction = normalize_text(
+            raw_text,
+            replacements=self.config.replacements,
+            spoken_commands=False,
+            fillers=self.config.behavior.remove_fillers,
+            tics=self.config.behavior.remove_verbal_tics,
+            vocabulary=self._vocabulary(),
+        )
+        empty = {"ok": True, "state": "idle", "mode": "command", "text": "", "status": "empty"}
+        if not instruction or cancelled:
+            publish(
+                {
+                    "kind": "quiet",
+                    "message": "Didn’t catch that" if not instruction else "Cancelled",
+                }
+            )
+            return empty
+        selection = (active.selection or "")[:COMMAND_SELECTION_CHARS]
+        behavior = self.config.behavior
+        local = find_model(behavior.notes_model_url, behavior.notes_model)
+        if local is None:
+            notify(
+                "Command Mode needs a local model",
+                "Start Ollama or LM Studio with a model, then try again",
+                urgency="critical",
+            )
+            publish({"kind": "error", "message": "No local model", "detail": "Start Ollama"})
+            return {**empty, "ok": False, "error": "No local model is running (Ollama, LM Studio)"}
+        publish({"kind": "work", "message": "Working on it", "detail": local.model})
+        heard = time.perf_counter() - clock
+        try:
+            result = chat(
+                local, COMMAND_SYSTEM, command_prompt(instruction, selection), timeout=120
+            )
+        except (OSError, ValueError) as exc:
+            publish(
+                {"kind": "error", "message": "The model didn’t answer", "detail": str(exc)[:60]}
+            )
+            return {**empty, "ok": False, "error": str(exc)}
+        result = _strip_fences(result)
+        timing = {"instruction": round(heard, 3), "total": round(time.perf_counter() - clock, 3)}
+        metadata = {
+            "instruction": instruction,
+            "selection_chars": len(selection),
+            "model": local.model,
+            "server": local.server,
+            "timing": timing,
+        }
+        transcript_id = self.store.save(
+            mode="command",
+            text=result,
+            audio_path=None,
+            note_path=None,
+            metadata=metadata,
+            status="saved",
+            duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
+            app_name=active.app_name,
+        )
+        error = None
+        try:
+            # With the selection still selected, pasting replaces it.
+            self.injector.inject(
+                result, paste=self.config.behavior.paste, target_window_id=active.target_window_id
+            )
+            if self.config.behavior.paste:
+                self.store.set_status(transcript_id, "pasted")
+            publish(
+                {"kind": "done", "message": "Done", "detail": "Replaced" if selection else "Typed"}
+            )
+        except InjectionError as exc:
+            error = str(exc)
+            notify("Command result not pasted", error, urgency="critical")
+        LOG.info("Command ready in %.2f s (%s)", timing["total"], local.model)
+        return {
+            "ok": error is None,
+            "state": "idle",
+            "mode": "command",
+            "text": result,
+            "instruction": instruction,
+            "transcript_id": transcript_id,
+            "error": error,
+            "status": "pasted" if error is None and self.config.behavior.paste else "saved",
+        }
 
     # ---- comparing models ---------------------------------------------------------------------
 

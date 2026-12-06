@@ -426,9 +426,15 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("toggle", help="toggle dictation and paste into the active window")
     subparsers.add_parser("note", help="toggle a recorded voice note")
+    subparsers.add_parser(
+        "command",
+        help="toggle Command Mode: say what to do with the selected text (needs a local model)",
+    )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
     start = subparsers.add_parser("start", help="begin recording")
-    start.add_argument("--mode", choices=["dictation", "note", "meeting"], default="dictation")
+    start.add_argument(
+        "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
+    )
     subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
     context = subparsers.add_parser(
         "context",
@@ -736,7 +742,7 @@ def main(argv: list[str] | None = None) -> int:
     request: dict[str, Any]
     if args.command in {None, "toggle"}:
         request = {"command": "toggle", "mode": "dictation"}
-    elif args.command in {"note", "meeting"}:
+    elif args.command in {"note", "meeting", "command"}:
         request = {"command": "toggle", "mode": args.command}
     elif args.command == "start":
         request = {"command": "start", "mode": args.mode}

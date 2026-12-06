@@ -16,6 +16,7 @@ LOG = logging.getLogger(__name__)
 # send what was there before).
 SUBMIT_DELAY_SECONDS = 0.15
 _RETURN_KEYCODE = 36  # kVK_Return
+_C_KEYCODE = 8  # kVK_ANSI_C
 
 
 def _press_mac_key(keycode: int) -> None:
@@ -200,6 +201,64 @@ class TextInjector:
         result = _run(["xdotool", "key", "--clearmodifiers", "Return"])
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not press Return")
+
+    def copy_selection(self) -> str | None:
+        """The text selected in the focused app, or None; the clipboard is left as it was.
+
+        Sends the copy shortcut and watches the clipboard: on macOS its change count moves
+        only if something was copied; on Linux a marker put there first is replaced.
+        """
+
+        if IS_MACOS:
+            return self._copy_selection_macos()
+        if not shutil.which("xclip") or not shutil.which("xdotool"):
+            return None
+        target = active_window_id()
+        shortcut = "ctrl+shift+c" if active_window_paste_shortcut(target) != "ctrl+v" else "ctrl+c"
+        previous = _run(["xclip", "-selection", "clipboard", "-o"])
+        marker = f"talkies-selection-{time.monotonic_ns()}"
+        if _run(["xclip", "-selection", "clipboard", "-in"], input_text=marker).returncode != 0:
+            return None
+        try:
+            _run(["xdotool", "key", "--clearmodifiers", shortcut])
+            for _ in range(15):
+                time.sleep(0.02)
+                copied = _run(["xclip", "-selection", "clipboard", "-o"])
+                if copied.returncode == 0 and copied.stdout != marker:
+                    return copied.stdout or None
+            return None
+        finally:
+            _run(
+                ["xclip", "-selection", "clipboard", "-in"],
+                input_text=previous.stdout if previous.returncode == 0 else "",
+            )
+
+    def _copy_selection_macos(self) -> str | None:
+        import Quartz
+        from AppKit import NSPasteboard, NSPasteboardTypeString
+
+        from . import macos
+
+        if not macos.permissions()["accessibility"]:
+            raise AccessibilityRequired("Reading the selection needs Accessibility permission")
+        board = NSPasteboard.generalPasteboard()
+        before = board.changeCount()
+        previous = macos.read_clipboard()
+        source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(source, _C_KEYCODE, down)
+            # Command alone: a modifier still held for the shortcut must not join in.
+            Quartz.CGEventSetFlags(event, Quartz.kCGEventFlagMaskCommand)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+            time.sleep(0.01)
+        for _ in range(15):
+            time.sleep(0.02)
+            if board.changeCount() != before:
+                text = board.stringForType_(NSPasteboardTypeString)
+                if previous:
+                    macos.write_clipboard(previous)
+                return str(text) if text else None
+        return None  # nothing selected: the clipboard never changed
 
     def undo(self) -> None:
         """Send the platform undo keystroke to the focused app (Command+Z or Ctrl+Z)."""

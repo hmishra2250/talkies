@@ -187,6 +187,16 @@ Voice notes are written to `~/.local/share/talkies/notes/`. Meeting transcripts 
 `~/.local/share/talkies/meetings/`. History is stored at
 `~/.local/state/talkies/history.sqlite3`.
 
+## Command Mode
+
+Select some text, run `talkies command` (bind it to a shortcut), say what to do with it ("make
+this more formal", "turn this into bullet points", "translate to Spanish") and run it again: the
+selection is replaced by the result. With nothing selected, the answer is typed where the cursor
+is ("write a polite no to this invitation"). It needs a local model server, the one that writes
+meeting notes: [Ollama](https://ollama.com) or LM Studio with any chat model (set
+`behavior.notes_model` to pick one), so the text never leaves the computer. The recording is not
+kept; History keeps the instruction and the result.
+
 ## Transcribe files
 
 `talkies transcribe` turns audio or video files (WAV, MP3, M4A, MP4, MOV, MKV, WebM: anything

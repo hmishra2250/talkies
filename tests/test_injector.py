@@ -114,3 +114,33 @@ def test_linux_submit_presses_return_after_the_paste_and_before_restoring(monkey
         "on my way", target_window_id="10", submit=True
     )
     assert events == ["clipboard:on my way", "ctrl+v", "Return", "clipboard:previous"]
+
+
+@pytest.mark.parametrize(("selected", "expected"), [("picked text", "picked text"), (None, None)])
+def test_copy_selection_on_linux_restores_the_clipboard(monkeypatch, selected, expected) -> None:
+    import subprocess
+
+    from talkies import injector
+
+    clipboard = {"value": "what the user copied"}
+    keys = []
+
+    def run(command, *, input_text=None):
+        if command[:3] == ["xclip", "-selection", "clipboard"] and command[3] == "-in":
+            clipboard["value"] = input_text
+        elif command[0] == "xdotool" and command[1] == "key":
+            keys.append(command[-1])
+            if selected is not None:
+                clipboard["value"] = selected  # the app copied its selection
+        elif command[0] == "xdotool":
+            return subprocess.CompletedProcess(command, 0, "", "")
+        return subprocess.CompletedProcess(command, 0, clipboard["value"], "")
+
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(injector, "active_window_id", lambda: "7")
+    monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _w=None: "ctrl+v")
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    assert injector.TextInjector().copy_selection() == expected
+    assert keys == ["ctrl+c"]
+    assert clipboard["value"] == "what the user copied"

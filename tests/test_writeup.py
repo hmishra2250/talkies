@@ -123,3 +123,21 @@ def test_a_second_write_up_replaces_the_first_even_with_top_level_headings(tmp_p
     text = note.read_text()
     assert "Second version" in text and "First version" not in text
     assert "### Meeting Notes" in text and text.count("## Summary") == 1
+
+
+def test_chat_sends_the_command_prompt_to_the_local_model() -> None:
+    from talkies.writeup import COMMAND_SYSTEM, LocalModel, chat, command_prompt
+
+    sent = []
+
+    def fetch(request, _timeout):
+        sent.append(json.loads(request.data))
+        return {"choices": [{"message": {"content": "<think>hmm</think>Done."}}]}
+
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3")
+    assert chat(local, COMMAND_SYSTEM, command_prompt("shorter", "a b c"), fetch=fetch) == "Done."
+    assert sent[0]["messages"][0]["content"] == COMMAND_SYSTEM
+    assert sent[0]["messages"][1]["content"] == "Instruction: shorter\n\nText:\na b c"
+    assert command_prompt("write a haiku", None) == "Instruction: write a haiku"
+    with pytest.raises(ValueError):
+        chat(LocalModel("Custom", "http://example.com/v1", "x"), "s", "p", fetch=fetch)

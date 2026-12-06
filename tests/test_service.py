@@ -1353,3 +1353,48 @@ def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> 
         {"command": "compare_transcript", "transcript_id": transcript_id, "model": "large-v9"}
     )
     assert refused["ok"] is False and "not installed" in refused["error"]
+
+
+def test_command_mode_rewrites_the_selection_with_a_local_model(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies.writeup import LocalModel
+
+    instance = service(tmp_path, monkeypatch)
+    instance.injector.copy_selection = lambda: "hey can u send the doc"
+    instance.transcriber.transcribe = lambda _path: ("Um, make this more formal.", {})
+    asked = []
+
+    def fake_chat(local, system, prompt, **_kwargs):
+        asked.append((local.model, system, prompt))
+        return "```\nCould you please send the document?\n```"
+
+    monkeypatch.setattr(
+        "talkies.daemon.find_model",
+        lambda *_a: LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3"),
+    )
+    monkeypatch.setattr("talkies.daemon.chat", fake_chat)
+    instance.handle({"command": "start", "mode": "command"})
+    recording = instance.active.path
+    done = instance.handle({"command": "stop"})
+    assert done["ok"] and done["instruction"] == "Make this more formal."
+    assert done["text"] == "Could you please send the document?"  # the fence is dropped
+    assert instance.injector.value == "Could you please send the document?"  # pasted over it
+    assert asked[0][2] == "Instruction: Make this more formal.\n\nText:\nhey can u send the doc"
+    assert not recording.exists()  # the spoken instruction is not kept
+    row = instance.store.get(done["transcript_id"])
+    assert row["mode"] == "command" and row["status"] == "pasted"
+    metadata = json.loads(row["metadata_json"])
+    assert metadata["instruction"] == "Make this more formal." and metadata["selection_chars"] == 22
+
+
+def test_command_mode_without_a_local_model_says_so(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.injector.copy_selection = lambda: None
+    instance.transcriber.transcribe = lambda _path: ("Write a haiku about rain.", {})
+    monkeypatch.setattr("talkies.daemon.find_model", lambda *_a: None)
+    instance.handle({"command": "start", "mode": "command"})
+    done = instance.handle({"command": "stop"})
+    assert done["ok"] is False and "local model" in done["error"]
+    assert instance.injector.value == ""  # nothing typed
+    assert instance.active is None
