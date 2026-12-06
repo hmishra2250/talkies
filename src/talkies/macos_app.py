@@ -141,6 +141,7 @@ WINDOW_METRICS = {
     "default_size": (960, 680),
     "min_size": (760, 520),
     "drag_strip_height": 28,  # transparent title bar strip that moves the window
+    "sidebar_width": 224,  # the page's sidebar column on the Mac (app.css)
 }
 # The page's --canvas colour, shown before the page paints (no white flash in dark mode).
 WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
@@ -234,7 +235,18 @@ def menu_state(
     return _state("ready", key=key, available=True)
 
 
-def window_url(base: str, *, view: str | None = None, vibrancy: bool = False) -> str:
+def _glass_effect_class() -> Any:
+    """NSGlassEffectView on macOS 26 and later, else None."""
+
+    try:
+        import objc
+
+        return objc.lookUpClass("NSGlassEffectView")
+    except Exception:
+        return None
+
+
+def window_url(base: str, *, view: str | None = None, vibrancy: bool | str = False) -> str:
     """The dashboard URL for the Talkies window.
 
     ``shell=mac`` (also signalled by the "TalkiesMac" user agent) turns on the page's native-shell
@@ -247,8 +259,8 @@ def window_url(base: str, *, view: str | None = None, vibrancy: bool = False) ->
     query = [part for part in parsed.query.split("&") if part]
     if "shell=mac" not in query:
         query.append("shell=mac")
-    if vibrancy and "vibrancy=1" not in query:
-        query.append("vibrancy=1")
+    if vibrancy and not any(part.startswith("vibrancy=") for part in query):
+        query.append(f"vibrancy={'1' if vibrancy is True else vibrancy}")
     fragment = view.lstrip("#") if view else parsed.fragment
     return parsed._replace(query="&".join(query), fragment=fragment).geturl()
 
@@ -952,7 +964,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.show_on_launch = show
             self.window = None
             self.webview = None
-            self.vibrancy = False
+            self.vibrancy: str | bool = False
             self.loaded_url = None
             self.needs_load = True
             self.pending_view = None
@@ -1335,7 +1347,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             bounds = container.bounds()
             # The sidebar's glass: the system sidebar material, blurring what is behind the
             # window, under a web view that leaves its sidebar transparent (?vibrancy=1).
-            self.vibrancy = False
+            self.vibrancy: str | bool = False
             try:
                 from AppKit import NSVisualEffectView
 
@@ -1345,7 +1357,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 material.setBlendingMode_(0)  # behind the window
                 material.setState_(0)  # follows whether the window is active
                 container.addSubview_(material)
-                self.vibrancy = True
+                self.vibrancy = "1"
+                # macOS 26: a Liquid Glass slab where the page draws its floating sidebar (the
+                # page's grid: 224 pt column, inset 8 pt, 16 pt corners), over the material.
+                glass_class = _glass_effect_class()
+                if glass_class is not None:
+                    inset, column = 8.0, float(WINDOW_METRICS["sidebar_width"])
+                    slab = glass_class.alloc().initWithFrame_(
+                        NSMakeRect(inset, inset, column - inset, bounds.size.height - 2 * inset)
+                    )
+                    slab.setAutoresizingMask_(16 | 4)  # taller with the window, pinned left
+                    if slab.respondsToSelector_(b"setCornerRadius:"):
+                        slab.setCornerRadius_(16.0)
+                    container.addSubview_(slab)
+                    self.vibrancy = "glass"
             except Exception:
                 LOG.exception("No sidebar material: the sidebar stays solid")
             width, height = bounds.size.width, bounds.size.height
@@ -1357,7 +1382,10 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             # Transparent until the first page has painted: no white flash on a dark Mac.
             webview.setValue_forKey_(False, "drawsBackground")
             if webview.respondsToSelector_(b"setUnderPageBackgroundColor:"):
-                webview.setUnderPageBackgroundColor_(canvas)
+                # Clear over the glass: an opaque backing would cover the sidebar material.
+                webview.setUnderPageBackgroundColor_(
+                    NSColor.clearColor() if self.vibrancy else canvas
+                )
             webview.setNavigationDelegate_(self)
             webview.setUIDelegate_(self)
             container.addSubview_(webview)
@@ -1374,7 +1402,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 "Window created: %s, min %s, full-size content, transparent title bar, %s",
                 tuple(int(v) for v in window.frame().size),
                 tuple(int(v) for v in window.contentMinSize()),
-                "glass sidebar" if self.vibrancy else "solid sidebar",
+                {"glass": "Liquid Glass sidebar", "1": "sidebar material"}.get(
+                    self.vibrancy, "solid sidebar"
+                ),
             )
 
         @objc.python_method

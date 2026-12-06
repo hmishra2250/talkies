@@ -58,7 +58,7 @@ root.dataset.skin = params.get("skin") === "gnome" || params.get("skin") === "ma
   ? params.get("skin")
   : nativeMac || looksMac ? "mac" : "gnome";
 if (nativeMac) root.dataset.shell = "mac";
-if (params.has("vibrancy")) root.dataset.vibrancy = "";
+if (params.has("vibrancy")) root.dataset.vibrancy = params.get("vibrancy") || "1";
 
 const mac = () => root.dataset.skin === "mac";
 const where = () => (mac() ? "this Mac" : "this computer");

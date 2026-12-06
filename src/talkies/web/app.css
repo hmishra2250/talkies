@@ -442,7 +442,7 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 
 /* ---------- narrow windows ---------- */
 
-@media (max-width: 760px) {
+@media (max-width: 759px) {
   .app, html[data-skin="gnome"] .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .sidebar { flex-direction: row; overflow-x: auto; padding: 8px; border-right: 0; border-bottom: 1px solid var(--wl); }
   .side-head, .side-foot { display: none; }
@@ -545,7 +545,7 @@ mark.fix { background: var(--ws); color: inherit; border-bottom: 2px solid var(-
 html[data-skin="mac"] {
   --wb: #f7f7f8;
   --side: #ebebee;
-  --glass: rgba(255, 255, 255, 0.34);
+  --glass: rgba(255, 255, 255, 0.1);
   --glass-edge: rgba(255, 255, 255, 0.7);
   --wc: #ffffff;
   --wl: rgba(0, 0, 0, 0.085);
@@ -560,7 +560,7 @@ html[data-skin="mac"] {
   html[data-skin="mac"] {
     --wb: #1c1c1e;
     --side: #26262a;
-    --glass: rgba(255, 255, 255, 0.045);
+    --glass: rgba(255, 255, 255, 0.03);
     --glass-edge: rgba(255, 255, 255, 0.13);
     --wc: #2a2a2d;
     --wl: rgba(255, 255, 255, 0.085);
@@ -595,7 +595,9 @@ html[data-skin="mac"] .nav-item { min-height: 28px; padding: 4px 8px; gap: 8px; 
 html[data-skin="mac"] .nav-item:hover { background: color-mix(in srgb, var(--pick) 55%, transparent); }
 html[data-skin="mac"] .nav-item[aria-current="page"] { background: var(--pick); font-weight: 500; }
 html[data-skin="mac"] .nav-item .count { font-size: 11px; }
-html[data-skin="mac"] .side-foot { font-size: 11px; line-height: 1.35; padding: 6px 8px 2px; }
+html[data-skin="mac"] .side-foot { font-size: 12px; line-height: 1.35; padding: 6px 8px 2px; }
+/* Aqua means the microphone is live; ready is quiet. */
+html[data-skin="mac"] .side-foot:not([data-state]) .dot, html[data-skin="mac"] .side-foot[data-state="ready"] .dot, html[data-skin="mac"] .side-foot[data-state="idle"] .dot { background: var(--wd); }
 html[data-skin="mac"] .side-foot b { font-size: 12px; }
 
 html[data-skin="mac"] .content { background: var(--wb); }
@@ -603,7 +605,7 @@ html[data-skin="mac"] .toolbar { border-bottom: 0; padding: 0 22px; }
 html[data-skin="mac"] .toolbar h1 { font-size: 15px; }
 html[data-skin="mac"] .local-badge { background: none; color: var(--wd); font-weight: 500; font-size: 11.5px; padding: 0; }
 html[data-skin="mac"] .local-badge::before { background: var(--wa); }
-html[data-skin="mac"] .page { padding: 4px 28px 32px; max-width: 860px; }
+html[data-skin="mac"] .page { padding: 12px 24px 32px; max-width: 860px; }
 
 html[data-skin="mac"] .cap { font-size: 12px; }
 html[data-skin="mac"] .t1 { font-size: 24px; letter-spacing: -0.015em; }
@@ -657,6 +659,10 @@ html[data-skin="mac"] .ln p { font-size: 15px; }
 html[data-skin="gnome"] .panel > .rows, html[data-skin="gnome"] .panel > div > .rows { margin: 0 -16px -14px; }
 .panel > .rows .r:last-child, .panel > div > .rows .r:last-child { border-radius: 0 0 var(--r-card) var(--r-card); }
 
-@media (max-width: 760px) {
+@media (max-width: 759px) {
   html[data-skin="mac"] .sidebar { margin: 0; border-radius: 0; box-shadow: none; background: var(--wb); padding: 8px; }
 }
+
+/* macOS 26: the window draws a Liquid Glass slab behind the sidebar; the page adds nothing but
+   the gutter around it. */
+html[data-skin="mac"][data-vibrancy="glass"] .sidebar { background: transparent; box-shadow: 0 0 0 48px var(--wb); }
