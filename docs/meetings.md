@@ -102,6 +102,14 @@ with a headset; reference labels from pyannote's AMI setup):
   with the right speaker stayed the same or rose (92.5 to 94.6% with one person as You).
   Fragments are measured against main voices only: on a short call where nobody reaches
   30 s, nothing is folded.
+- **Two people at once.** A stretch of two people talking over each other can come out as a
+  voice of its own, too long (38 s) to be folded as a fragment. Its print sounds like both
+  (0.73 and 0.67, where different people's prints match at 0.44 at most). A voice under two
+  minutes that matches two bigger voices at 0.55 or more each is handed back to them turn by
+  turn. On the six AMI meetings this fired once, on such a mixture: 9.33 -> 8.27% on that
+  meeting, 9.06 -> 8.88% on average, with 4 voices found for 4 people; on the four calls made
+  from them it never fired. It stops well short of a quiet real person, who matched two others
+  at 0.50 and 0.40 (as did one mixture, which is left alone).
 - **Merging.** Without it one person was split in two (483 and 174 words): 84.7% of words were
   right instead of 94.4%. Voiceprints of the two halves matched at 0.93 (TitaNet). With
   deliberately loose clustering, CAM++ prints of different people with 15 s of speech or more

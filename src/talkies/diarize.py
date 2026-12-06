@@ -59,6 +59,16 @@ MERGE_SIMILARITY = 0.85
 FRAGMENT_SECONDS = 30.0
 # A small voice unlike every main voice is someone who said little, not a fragment: kept.
 FRAGMENT_KEEP_BELOW = 0.3
+# Two people talking over each other can come out as a voice of its own, too long to be a
+# fragment: its print then sounds like both. Different people's prints matched at 0.44 at most
+# (a minute each or more); on six AMI meetings and four calls made from them, the one voice
+# under two minutes matching two bigger voices at 0.55 or more was such a mixture (0.73 and
+# 0.67, 48% one person and 40% another). Handing its turns back took that meeting from 9.33%
+# to 8.27% diarization errors (the six: 9.06 -> 8.88%) and changed nothing else. A quiet real
+# person matched two others at 0.50 and 0.40, as did a mixture in another meeting, so the
+# rule stops well above that: a mixture left alone costs less than a person folded away.
+MIXED_SECONDS = 120.0
+MIXED_SIMILARITY = 0.55
 REASSIGN_ROUNDS = 5
 TURN_PRINT_MIN = 0.5  # seconds of a turn heard alone, at least, to say whose it is
 CENTROID_MIN = 1.0  # and to count towards a voice's centre
@@ -365,7 +375,8 @@ def separate(
     extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
         sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
     )
-    turns = refine_turns(turns, *_turn_prints(extractor, samples, turns))
+    prints, alone = _turn_prints(extractor, samples, turns)
+    turns = refine_turns(turns, prints, alone)
     voices: dict[str, Any] = {}
     for voice in sorted({turn.voice for turn in turns}):
         own = [turn for turn in turns if turn.voice == voice]
@@ -376,7 +387,8 @@ def separate(
             "embedding": [round(float(x), 5) for x in vector] if vector is not None else None,
         }
     found = {"turns": [[t.start, t.end, t.voice] for t in turns], "voices": voices}
-    return merge_similar(found, MERGE_SIMILARITY)
+    # Merging only relabels turns, so the turn prints still line up with them.
+    return dissolve_mixtures(merge_similar(found, MERGE_SIMILARITY), prints, alone)
 
 
 def _voiceprint(extractor: Any, samples: Any, turns: list[Turn]) -> Any:
@@ -571,6 +583,55 @@ def merge_similar(result: dict[str, Any], min_similarity: float = 0.6) -> dict[s
         for turn in turns:
             if str(int(turn[2])) == gone:
                 turn[2] = int(keep)
+    return {**result, "turns": turns, "voices": voices}
+
+
+def dissolve_mixtures(result: dict[str, Any], prints: Any, alone: list[float]) -> dict[str, Any]:
+    """A voice that is two people at once handed back to them (see ``MIXED_SIMILARITY``).
+
+    ``prints`` and ``alone`` hold each turn's voiceprint and the seconds it was heard alone, in
+    the order of ``result["turns"]``. A turn of the mixture goes to the voice it sounds most
+    like, or, heard too little alone to say, to whoever spoke nearest in time.
+    """
+
+    import numpy as np
+
+    voices = {key: dict(value) for key, value in (result.get("voices") or {}).items()}
+    turns = [list(turn) for turn in result.get("turns") or []]
+    vectors = {
+        key: np.array(value["embedding"], dtype=np.float32)
+        for key, value in voices.items()
+        if value.get("embedding")
+    }
+    talk = {key: float(value.get("seconds") or 0) for key, value in voices.items()}
+    mixed = set()
+    for key, vector in vectors.items():
+        if talk[key] >= MIXED_SECONDS:
+            continue
+        alike = [
+            float(vector @ other)
+            for other_key, other in vectors.items()
+            if other_key != key and talk[other_key] > talk[key]
+        ]
+        if sum(similarity >= MIXED_SIMILARITY for similarity in alike) >= 2:
+            mixed.add(key)
+    main = {key: vector for key, vector in vectors.items() if key not in mixed}
+    if not mixed or len(main) < 2 or len(prints) != len(turns):
+        return result
+    kept = [index for index, turn in enumerate(turns) if str(int(turn[2])) not in mixed]
+    for index, turn in enumerate(turns):
+        if str(int(turn[2])) not in mixed:
+            continue
+        if alone[index] >= TURN_PRINT_MIN and np.any(prints[index]):
+            turn[2] = int(max(main, key=lambda key: float(prints[index] @ main[key])))
+        else:
+            nearest = min(kept, key=lambda other: abs(other - index))
+            turn[2] = int(turns[nearest][2])
+    for key in mixed:
+        voices.pop(key)
+    for key, value in voices.items():
+        spoken = sum(turn[1] - turn[0] for turn in turns if str(int(turn[2])) == key)
+        value["seconds"] = round(spoken, 1)
     return {**result, "turns": turns, "voices": voices}
 
 

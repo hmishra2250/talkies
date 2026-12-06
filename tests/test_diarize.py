@@ -355,3 +355,47 @@ def test_refine_leaves_short_calls_and_unclear_turns_alone() -> None:
         and out[1].voice in {1, 2}
         and len({t.voice for t in out}) == 2
     )
+
+
+def test_a_voice_that_is_two_people_at_once_goes_back_to_them():
+    import numpy as np
+
+    from talkies.diarize import dissolve_mixtures
+
+    a, b, c = np.eye(3, dtype=np.float32)
+    mix = (a + b) / np.linalg.norm(a + b)  # 0.71 like each of a and b
+    result = {
+        "turns": [[0, 60, 1], [60, 120, 2], [120, 180, 3], [180, 190, 4], [190, 200, 4]],
+        "voices": {
+            "1": {"seconds": 60.0, "embedding": a.tolist()},
+            "2": {"seconds": 60.0, "embedding": b.tolist()},
+            "3": {"seconds": 60.0, "embedding": c.tolist()},
+            "4": {"seconds": 20.0, "embedding": mix.tolist()},
+        },
+    }
+    prints = np.stack([a, b, c, a, np.zeros(3, dtype=np.float32)])
+    out = dissolve_mixtures(result, prints, [60, 60, 60, 10, 0.1])
+    assert set(out["voices"]) == {"1", "2", "3"}
+    # The turn heard alone sounds like voice 1; the other goes to whoever spoke nearest.
+    assert [turn[2] for turn in out["turns"]] == [1, 2, 3, 1, 3]
+    assert out["voices"]["1"]["seconds"] == 70.0
+
+
+def test_a_quiet_person_like_only_one_other_voice_is_kept():
+    import numpy as np
+
+    from talkies.diarize import dissolve_mixtures
+
+    a, b, c = np.eye(3, dtype=np.float32)
+    quiet = (2 * a + c) / np.linalg.norm(2 * a + c)  # 0.89 like a, 0.45 like c
+    result = {
+        "turns": [[0, 60, 1], [60, 120, 2], [120, 180, 3], [180, 200, 4]],
+        "voices": {
+            "1": {"seconds": 60.0, "embedding": a.tolist()},
+            "2": {"seconds": 60.0, "embedding": b.tolist()},
+            "3": {"seconds": 60.0, "embedding": c.tolist()},
+            "4": {"seconds": 20.0, "embedding": quiet.tolist()},
+        },
+    }
+    out = dissolve_mixtures(result, np.stack([a, b, c, quiet]), [60, 60, 60, 20])
+    assert out is result
