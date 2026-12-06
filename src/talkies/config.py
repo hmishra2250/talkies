@@ -92,6 +92,8 @@ class BehaviorConfig:
     press_enter_command: bool = True
     # Mute the speakers while dictating or recording a note (not a meeting), then unmute.
     mute_while_dictating: bool = True
+    # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
+    sound_cues: bool = False
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
@@ -152,6 +154,8 @@ backtrack = true
 press_enter_command = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = true
+# A short tone when a dictation or note starts and stops.
+sound_cues = false
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 
@@ -260,8 +264,8 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     _atomic_write_toml(path, updated)
 
 
-def save_setting(section_name: str, key: str, value: str, path: Path | None = None) -> None:
-    """Persist one string setting without rewriting unrelated TOML settings."""
+def save_setting(section_name: str, key: str, value: str | bool, path: Path | None = None) -> None:
+    """Persist one string or boolean setting without rewriting unrelated TOML settings."""
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG

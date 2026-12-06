@@ -23,3 +23,5 @@ def no_real_mute(monkeypatch):
         raise AssertionError(f"tests must not run {command[0]}")
 
     monkeypatch.setattr(media, "_run", refuse)
+    monkeypatch.setattr(media, "_spawn", refuse)
+    monkeypatch.setattr(media, "_mac_sound", refuse)

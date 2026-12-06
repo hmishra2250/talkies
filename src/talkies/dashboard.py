@@ -218,6 +218,19 @@ class _DashboardContext:
             "paste": getattr(behavior, "paste", None),
             "keep_dictation_audio": getattr(behavior, "keep_dictation_audio", None),
             "hold_key": getattr(behavior, "hold_key", None),
+            "switches": {
+                key: getattr(behavior, key)
+                for key in (
+                    "paste",
+                    "remove_fillers",
+                    "backtrack",
+                    "press_enter_command",
+                    "mute_while_dictating",
+                    "sound_cues",
+                    "keep_dictation_audio",
+                )
+                if isinstance(getattr(behavior, key, None), bool)
+            },
             "replacements": [
                 {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
                 for phrase, replacement in sorted(replacements.items())
@@ -327,6 +340,14 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def set_option(self, key: str, value: object) -> dict[str, object]:
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        response = self.target.handle({"command": "set_option", "key": key, "value": value})
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Snippets require the service")
@@ -416,6 +437,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 if replacement is not None:
                     replacement = str(replacement)
                 settings = self.server.context.update_replacement(phrase, replacement)
+                self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/options":
+                payload = self._read_json()
+                settings = self.server.context.set_option(
+                    str(payload.get("key", "")), payload.get("value")
+                )
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path == "/api/snippets":

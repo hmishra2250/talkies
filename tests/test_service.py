@@ -1119,8 +1119,8 @@ def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypat
 def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     calls: list[str] = []
-    instance.muter.mute = lambda: calls.append("mute")
-    instance.muter.restore = lambda: calls.append("restore")
+    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.restore = lambda: calls.append("restore")
     instance.handle({"command": "start", "mode": "dictation"})
     assert calls == ["mute"]
     instance.handle({"command": "stop"})
@@ -1131,3 +1131,35 @@ def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monke
     instance.config.behavior.mute_while_dictating = False
     instance.handle({"command": "start", "mode": "note"})
     assert calls.count("mute") == 1
+
+
+def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    calls: list[str] = []
+    instance.speakers.play = lambda cue: calls.append(cue)
+    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.restore = lambda: calls.append("restore")
+    instance.config.behavior.sound_cues = True
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "stop"})
+    assert calls == ["start", "mute", "restore", "stop"]
+    calls.clear()
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.handle({"command": "stop"})
+    assert calls == ["restore"]
+
+
+def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.speakers.restore = lambda: None
+    prepared: list[bool] = []
+    instance.speakers.prepare = lambda: prepared.append(True)
+    assert instance.handle({"command": "set_option", "key": "sound_cues", "value": True})["ok"]
+    assert prepared == [True]
+    assert instance.config.behavior.sound_cues is True
+    assert load_config(config_dir() / "config.toml").behavior.sound_cues is True
+    instance.handle({"command": "set_option", "key": "remove_fillers", "value": False})
+    saved = load_config(config_dir() / "config.toml").behavior
+    assert saved.remove_fillers is False and saved.sound_cues is True
+    assert not instance.handle({"command": "set_option", "key": "hold_key", "value": True})["ok"]
+    assert not instance.handle({"command": "set_option", "key": "paste", "value": "yes"})["ok"]

@@ -34,6 +34,7 @@ from .config import (
     runtime_dir,
     save_hold_key,
     save_replacements,
+    save_setting,
     save_snippets,
     state_dir,
 )
@@ -41,7 +42,7 @@ from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
 from .live import LiveTranscript, format_segments
-from .media import OutputMuter
+from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
@@ -174,6 +175,18 @@ def _app_label(name: str | None) -> str:
     return name[:1].upper() + name[1:] if name.islower() else name
 
 
+# Behaviour settings the window can switch without a restart (read each time they are used).
+SWITCHES = (
+    "paste",
+    "remove_fillers",
+    "backtrack",
+    "press_enter_command",
+    "mute_while_dictating",
+    "sound_cues",
+    "keep_dictation_audio",
+)
+
+
 class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
         ensure_user_dirs()
@@ -199,7 +212,7 @@ class TalkiesService:
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
         self.meeting_watcher = MeetingWatcher()
-        self.muter = OutputMuter(state_dir() / "muted.json")
+        self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings a local model is writing up now
         self._writing_lock = threading.Lock()
@@ -319,8 +332,12 @@ class TalkiesService:
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
-        if mode != "meeting" and self.config.behavior.mute_while_dictating:
-            self.muter.mute()
+        if mode != "meeting":
+            # In order on one thread: the cue is heard before the speakers go quiet.
+            if self.config.behavior.sound_cues:
+                self.speakers.play("start")
+            if self.config.behavior.mute_while_dictating:
+                self.speakers.mute()
         labels = {
             "dictation": ("Listening…", "Release the hold key, or use the toggle shortcut again"),
             "note": ("Recording voice note…", "Run “talkies note” again to save"),
@@ -515,7 +532,9 @@ class TalkiesService:
         active = self.active
         target_window_id = active.target_window_id
         clock = time.perf_counter()
-        self.muter.restore()  # the user's audio comes back while Talkies transcribes
+        self.speakers.restore()  # the user's audio comes back while Talkies transcribes
+        if self.config.behavior.sound_cues and active.mode != "meeting":
+            self.speakers.play("stop")
         recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
         timing: dict[str, float] = {}
         try:
@@ -1139,6 +1158,21 @@ class TalkiesService:
         self.config.replacements = values
         return {"ok": True, "replacements": values}
 
+    def set_option(self, key: str, value: object) -> dict[str, Any]:
+        """Turn one of the behaviour switches on or off, now and in config.toml."""
+
+        if key not in SWITCHES:
+            raise ValueError(f"Not a switch: {key}")
+        if not isinstance(value, bool):
+            raise ValueError("A switch is true or false")
+        save_setting("behavior", key, value)
+        setattr(self.config.behavior, key, value)
+        if key == "mute_while_dictating" and not value:
+            self.speakers.restore()
+        if key == "sound_cues" and value:
+            self.speakers.prepare()
+        return {"ok": True, "key": key, "value": value}
+
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, Any]:
         """Add, change (same trigger, any case) or remove a snippet, and save it."""
 
@@ -1331,6 +1365,8 @@ class TalkiesService:
                 )
             if command == "remove_replacement":
                 return self.update_replacement(str(request.get("phrase", "")), None)
+            if command == "set_option":
+                return self.set_option(str(request.get("key", "")), request.get("value"))
             if command == "set_snippet":
                 return self.update_snippet(
                     str(request.get("trigger", "")), str(request.get("expansion", ""))
@@ -1516,7 +1552,9 @@ class Daemon:
         except OSError:
             LOG.exception("Could not start the local dashboard")
         # A mute left behind by a crash or a forced quit.
-        self.service.muter.restore()
+        self.service.speakers.restore()
+        if self.service.config.behavior.sound_cues:
+            self.service.speakers.prepare()
         LOG.info("Talkies listening at %s", path)
         if self.dashboard:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
@@ -1549,7 +1587,7 @@ class Daemon:
         finally:
             self._finish_active_recording()
             self._stop_companions()
-            self.service.muter.restore().result(timeout=10)
+            self.service.speakers.restore().result(timeout=10)
             path.unlink(missing_ok=True)
 
 

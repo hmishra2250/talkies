@@ -263,6 +263,7 @@ Useful defaults:
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
 | `behavior.mute_while_dictating` | `true` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
+| `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
@@ -271,6 +272,9 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
+
+The switches in Settings (pasting, removing fillers, corrections, "press enter", muting the
+speakers, sound cues, keeping dictation audio) apply at once and are saved to `config.toml`.
 
 Set names and product vocabulary in `[replacements]`. Say "new line" or "new paragraph" to control
 layout, and punctuation by name where you want it: "comma", "period" (or "full stop"), "question

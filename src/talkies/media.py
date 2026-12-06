@@ -1,4 +1,4 @@
-"""Quiet the speakers while the user dictates, and bring them back afterwards.
+"""The speakers: quiet while the user dictates, a short cue when recording starts and stops.
 
 Wispr Flow, Superwhisper and VoiceInk stop music and videos while you dictate, so they neither
 talk over you nor leak into the microphone. Pausing players is not reliable here: on macOS the
@@ -6,16 +6,26 @@ now-playing controls are private (and restricted since macOS 15.4), and a play/p
 could just as well start music that was stopped. Muting the output device is reliable on both
 platforms, so Talkies mutes it, and unmutes it only if it was Talkies that muted it.
 
-The work runs on one background thread, in order, so starting a recording never waits for it.
-A small file records a mute in effect, so a crash or a forced quit is undone at the next start.
+The work runs on one background thread, in order, so starting a recording never waits for it,
+and the start cue plays before the mute and the stop cue after the unmute. A small file records
+a mute in effect, so a crash or a forced quit is undone at the next start.
+
+The cues are two soft tones, rising to start and falling to stop, written as WAV files on first
+use (no sound theme needed on Linux). macOS plays them in-process with NSSound (afplay costs
+0.85 s a call); Linux starts pw-play, paplay or aplay. Either way the worker waits only as long
+as the cue lasts before the next step, so the mute follows the cue at once.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import shutil
+import struct
 import subprocess
+import time
+import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,10 +46,97 @@ def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
 
 
-class OutputMuter:
-    def __init__(self, marker: Path) -> None:
+def _spawn(command: list[str]) -> subprocess.Popen[bytes]:
+    return subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _mac_sound(path: Path) -> object:
+    from AppKit import NSSound
+
+    return NSSound.alloc().initWithContentsOfFile_byReference_(str(path), True)
+
+
+CUE_RATE = 44100
+# (frequency in Hz, seconds) per note: a rising fifth to start, falling to stop.
+CUES: dict[str, list[tuple[float, float]]] = {
+    "start": [(587.33, 0.07), (880.0, 0.09)],
+    "stop": [(880.0, 0.07), (587.33, 0.09)],
+}
+CUE_VERSION = 1  # bump when the tones change, so new files are written
+
+
+def write_cue(path: Path, notes: list[tuple[float, float]], volume: float = 0.18) -> None:
+    """A soft cue: sine notes with a short fade in and out, so nothing clicks."""
+
+    frames = bytearray()
+    for frequency, seconds in notes:
+        count = int(CUE_RATE * seconds)
+        fade = int(CUE_RATE * 0.012)
+        for index in range(count):
+            envelope = min(1.0, index / fade, (count - index) / fade)
+            value = volume * envelope * math.sin(2 * math.pi * frequency * index / CUE_RATE)
+            frames += struct.pack("<h", int(value * 32767))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    with wave.open(str(temporary), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(CUE_RATE)
+        out.writeframes(bytes(frames))
+    temporary.replace(path)
+
+
+def player() -> list[str] | None:
+    """A command that plays a WAV file (Linux)."""
+
+    for command in (["pw-play"], ["paplay"], ["aplay", "-q"]):
+        if shutil.which(command[0]):
+            return command
+    return None
+
+
+class Speakers:
+    def __init__(self, marker: Path, sounds: Path | None = None) -> None:
         self.marker = marker
-        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-mute")
+        self.sounds = sounds or marker.parent / "sounds"
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-speakers")
+        self._mac_sounds: dict[str, object] = {}
+        self._players: list[subprocess.Popen[bytes]] = []
+
+    def prepare(self) -> Future[None]:
+        """Write the cues and load them, so the first one plays without delay."""
+
+        return self._worker.submit(self._guard, self._prepare)
+
+    def _prepare(self) -> None:
+        for cue in CUES:
+            path = self._cue_path(cue)
+            if IS_MACOS and cue not in self._mac_sounds:
+                self._mac_sounds[cue] = _mac_sound(path)
+
+    def _cue_path(self, cue: str) -> Path:
+        path = self.sounds / f"{cue}-v{CUE_VERSION}.wav"
+        if not path.exists():
+            write_cue(path, CUES[cue])
+        return path
+
+    def play(self, cue: str) -> Future[None]:
+        return self._worker.submit(self._guard, lambda: self._play(cue))
+
+    def _play(self, cue: str) -> None:
+        command = None if IS_MACOS else player()
+        if not IS_MACOS and command is None:
+            return
+        path = self._cue_path(cue)
+        if IS_MACOS:
+            sound = self._mac_sounds.get(cue) or _mac_sound(path)
+            self._mac_sounds[cue] = sound  # kept: a released NSSound stops playing
+            sound.stop()
+            sound.play()
+        else:
+            self._players = [process for process in self._players if process.poll() is None]
+            self._players.append(_spawn([*command, str(path)]))
+        time.sleep(sum(seconds for _frequency, seconds in CUES[cue]) + 0.03)
 
     def mute(self) -> Future[None]:
         return self._worker.submit(self._guard, self._mute)

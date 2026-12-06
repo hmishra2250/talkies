@@ -1123,18 +1123,15 @@ function settingsPage() {
       [
         row("Speech model", esc(settings.model || service.model || "–")),
         row("Engine", service.model_loaded ? `Loaded${service.backend ? `, ${esc(service.backend)}` : ""}` : "Loads on first use"),
-        row("Paste into the active app", yes(settings.paste)),
-        row(
-          "Dictation audio",
-          settings.keep_dictation_audio === null || settings.keep_dictation_audio === undefined
-            ? "–"
-            : settings.keep_dictation_audio
-              ? "Kept, so you can listen and retry"
-              : "Deleted after transcription",
-        ),
       ],
     ],
   ];
+  const switches = settings.switches || {};
+  const toggles = SWITCHES.filter(([key]) => key in switches).map(([key, label, detail]) => {
+    const on = Boolean(switches[key]);
+    return `<div class="r sw-row"><span class="tx">${esc(label)}<span class="sub">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+  });
+  if (toggles.length) groups.push(["While you dictate", toggles]);
   if (service.permissions) {
     groups.push([
       "Permissions",
@@ -1154,7 +1151,30 @@ function settingsPage() {
   ]);
   return `<div class="t1">${esc(pageLabel("settings"))}</div>
     ${groups.map(([title, rows]) => `<div class="grp-l">${title}</div><div class="rows set">${rows.join("")}</div>`).join("")}
-    <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Change settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
+    <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
+}
+
+const SWITCHES = [
+  ["paste", "Paste into the active app", "Off: the text is only copied"],
+  ["remove_fillers", "Remove um and uh", "Fillers are left out of the text"],
+  ["backtrack", "Corrections", "“Scratch that” and “Tuesday, no, Wednesday” fix what you said"],
+  ["press_enter_command", "“Press enter”", "Saying it at the end pastes, then presses Return"],
+  ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
+  ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
+  ["keep_dictation_audio", "Keep dictation audio", "So you can listen and retry from History"],
+];
+
+async function setOption(button) {
+  const key = button.dataset.key;
+  const value = button.getAttribute("aria-checked") !== "true";
+  button.setAttribute("aria-checked", String(value));
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    button.setAttribute("aria-checked", String(!value));
+    showToast(error.message, "error");
+  }
 }
 
 const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Didn’t catch" };
@@ -1261,6 +1281,9 @@ async function onClick(event) {
       break;
     case "dict-remove":
       await updateReplacement(target.dataset.phrase, null);
+      break;
+    case "option":
+      await setOption(target);
       break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
