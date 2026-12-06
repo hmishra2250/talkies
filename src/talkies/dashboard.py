@@ -251,6 +251,7 @@ class _DashboardContext:
                     "remove_fillers",
                     "remove_verbal_tics",
                     "separate_speakers",
+                    "remember_voices",
                     "backtrack",
                     "press_enter_command",
                     "spoken_lists",
@@ -540,6 +541,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/people/forget":
+                name = str(self._read_json().get("name") or "")
+                self._send_json(
+                    self.server.context.service_call({"command": "forget_person", "name": name})
+                )
+                return
             if parsed.path.endswith("/voices"):
                 # Name a voice in a meeting ({"voice": "them-2", "name": "Priya"}), or tell the
                 # voices apart again ({"again": true}).
@@ -616,6 +623,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
+            return
+        if path == "/api/people":
+            self._send_json(self.server.context.service_call({"command": "people"}))
             return
         if path == "/api/models":
             self._send_json(context.service_call({"command": "models"}))

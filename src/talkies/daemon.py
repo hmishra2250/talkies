@@ -229,6 +229,7 @@ SWITCHES = (
     "remove_fillers",
     "remove_verbal_tics",
     "separate_speakers",
+    "remember_voices",
     "backtrack",
     "press_enter_command",
     "spoken_lists",
@@ -1030,6 +1031,8 @@ class TalkiesService:
                 "name": value.get("name"),
                 "seconds": value.get("seconds"),
                 "lines": lines.get(key, 0),
+                **({"named_by": "voice"} if value.get("named_by") == "voice" else {}),
+                **({"suggestion": value["suggestion"]} if value.get("suggestion") else {}),
             }
             for key, value in voices.items()
         ]
@@ -1086,10 +1089,79 @@ class TalkiesService:
                     segment["voice"] = same
         else:
             voices[voice]["name"] = name or None
+        # The user's word settles it: no longer "recognised by voice" or a suggestion.
+        for key in (same or voice,):
+            for field in ("named_by", "match", "suggestion"):
+                voices[key].pop(field, None)
         self.store.update_metadata(transcript_id, {"voices": voices, "segments": segments})
+        if self.config.behavior.remember_voices:
+            self._learn_voices(transcript_id, voices)
         if row.get("note_path") and not row.get("edited_at"):
             replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
         return {**self.voices(transcript_id), "merged_into": same}
+
+    def _known_voices(self, *, exclude: int | None = None) -> dict[str, dict[str, Any]]:
+        samples = [
+            sample
+            for sample in self.store.voice_samples("them")
+            if sample["transcript_id"] != exclude
+        ]
+        return diarize.profiles(samples)
+
+    def _learn_voices(self, transcript_id: int, voices: dict[str, Any]) -> None:
+        """This meeting's named voices, as samples for recognising those people later.
+
+        Kept in step with the meeting: a voice renamed, unnamed or merged changes its sample,
+        so a wrong name the user corrected doesn't stay in that person's voice.
+        """
+
+        for sample in self.store.voice_samples("them"):
+            if sample["transcript_id"] == transcript_id:
+                self.store.forget_voice(transcript_id, str(sample["voice"]))
+        for key, value in voices.items():
+            if (
+                value.get("name")
+                and value.get("embedding")
+                and float(value.get("seconds") or 0) >= diarize.LEARN_SECONDS
+            ):
+                self.store.remember_voice(
+                    name=str(value["name"]),
+                    transcript_id=transcript_id,
+                    voice=key,
+                    seconds=float(value["seconds"]),
+                    embedding=list(value["embedding"]),
+                    source="matched" if value.get("named_by") == "voice" else "named",
+                )
+
+    def people(self) -> dict[str, Any]:
+        """The people Talkies knows by voice: name, meetings, talk time heard."""
+
+        known = self._known_voices()
+        return {
+            "ok": True,
+            "remember": self.config.behavior.remember_voices,
+            "people": sorted(
+                (
+                    {
+                        "name": person["name"],
+                        "meetings": person["meetings"],
+                        "seconds": person["seconds"],
+                    }
+                    for person in known.values()
+                ),
+                key=lambda person: person["name"].casefold(),
+            ),
+        }
+
+    def forget_person(self, name: str) -> dict[str, Any]:
+        """Forget a person's voice. Meetings keep the names already given."""
+
+        if not name.strip():
+            raise ValueError("Say whose voice to forget")
+        forgotten = self.store.forget_person(name)
+        if not forgotten:
+            raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
+        return {**self.people(), "forgotten": forgotten}
 
     def separate_voices(self, transcript_id: int | None = None) -> dict[str, Any]:
         """Tell apart the voices on the call in a saved meeting, and label its lines by them."""
@@ -1127,6 +1199,9 @@ class TalkiesService:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         segments, voices = diarize.label(metadata.get("segments") or [], result)
         voices = diarize.carry_names(voices, metadata.get("voices"))  # named before: keep it
+        if self.config.behavior.remember_voices:
+            voices = diarize.recognise(voices, self._known_voices(exclude=transcript_id))
+            self._learn_voices(transcript_id, voices)
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
             transcript_id,
@@ -1820,6 +1895,10 @@ class TalkiesService:
             )
         if command == "separate_voices":
             return self.separate_voices(_meeting_id(request))
+        if command == "people":
+            return self.people()
+        if command == "forget_person":
+            return self.forget_person(str(request.get("name") or ""))
         if command == "set_private":
             return self.set_private(
                 bool(request.get("private", True)),
@@ -1857,6 +1936,8 @@ class TalkiesService:
             "voices",
             "name_voice",
             "separate_voices",
+            "people",
+            "forget_person",
         }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.

@@ -126,3 +126,31 @@ def test_speakers_names_and_asks_again(monkeypatch, capsys) -> None:
     assert sent == [{"command": "separate_voices"}] and "apart again" in out.out
     code, _sent, out = run(monkeypatch, capsys, ["speakers", "--name", "Priya"], SPEAKERS)
     assert code == 2 and "VOICE=NAME" in out.out
+
+
+def test_speakers_shows_who_was_recognised_and_the_people_known(monkeypatch, capsys) -> None:
+    recognised = {
+        **SPEAKERS,
+        "voices": [
+            {**SPEAKERS["voices"][0], "named_by": "voice"},
+            {**SPEAKERS["voices"][1], "suggestion": {"name": "Raj", "match": 0.6}},
+        ],
+    }
+    _code, _sent, out = run(monkeypatch, capsys, ["speakers"], recognised)
+    assert out.out.splitlines()[1:] == [
+        "  them-1   Priya                5:12 talking, 40 lines  (recognised by voice)",
+        "  them-2   Speaker 2            1:05 talking, 9 lines  (sounds like Raj?)",
+    ]
+    people = {
+        "ok": True,
+        "remember": True,
+        "people": [{"name": "Priya", "meetings": 3, "seconds": 900.0}],
+    }
+    code, sent, out = run(monkeypatch, capsys, ["speakers", "--people"], people)
+    assert code == 0 and sent == [{"command": "people"}]
+    assert out.out.splitlines() == ["  Priya                    3 meetings, 15:00 heard"]
+    code, sent, out = run(
+        monkeypatch, capsys, ["speakers", "--forget", "Priya"], {**people, "people": []}
+    )
+    assert code == 0 and sent == [{"command": "forget_person", "name": "Priya"}]
+    assert out.out.startswith("Forgot Priya's voice")

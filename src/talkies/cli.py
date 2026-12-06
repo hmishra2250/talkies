@@ -492,6 +492,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="name a voice, e.g. --name them-2=Priya (the same name twice merges them)",
     )
     speakers.add_argument("--again", action="store_true", help="tell the voices apart again")
+    speakers.add_argument("--people", action="store_true", help="the people Talkies knows by voice")
+    speakers.add_argument(
+        "--forget", metavar="NAME", help="forget a person's voice (meetings keep the name)"
+    )
     write = subparsers.add_parser(
         "write-up",
         help="write up notes for the latest (or a given) meeting: on this computer, or with "
@@ -842,7 +846,28 @@ def main(argv: list[str] | None = None) -> int:
     return print_response(response, quiet=False)
 
 
+def _people(response: dict[str, Any]) -> int:
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    people = response.get("people") or []
+    if not response.get("remember", True):
+        print("Remembering voices is off (behavior.remember_voices).")
+    if not people:
+        print("Talkies doesn't know anyone by voice yet: name a speaker after a meeting.")
+    for person in people:
+        meetings = f"{person['meetings']} meeting{'s' if person['meetings'] != 1 else ''}"
+        print(f"  {person['name']:<24} {meetings}, {_clock(person['seconds'])} heard")
+    return 0
+
+
 def _speakers(args: argparse.Namespace) -> int:
+    if args.forget is not None:
+        response = send_request({"command": "forget_person", "name": args.forget})
+        if response.get("ok"):
+            print(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
+        return _people(response)
+    if args.people:
+        return _people(send_request({"command": "people"}))
     meeting = {"transcript_id": args.transcript_id} if args.transcript_id else {}
     if args.again:
         response = send_request({"command": "separate_voices", **meeting})
@@ -877,7 +902,12 @@ def _speakers(args: argparse.Namespace) -> int:
     )
     for voice in response.get("voices") or []:
         talk = f"{_clock(voice['seconds'])} talking, " if voice.get("seconds") else ""
-        print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines")
+        hint = ""
+        if voice.get("named_by") == "voice":
+            hint = "  (recognised by voice)"
+        elif voice.get("suggestion"):
+            hint = f"  (sounds like {voice['suggestion']['name']}?)"
+        print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
     if not response.get("voices"):
         print("  No one on the call was heard.")
     return 0

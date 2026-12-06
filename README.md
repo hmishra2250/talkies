@@ -170,7 +170,7 @@ talkies context         # paste the meeting so far into the focused app (--copy,
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
 talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
-talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again)
+talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies mcp             # MCP server for Claude Desktop / Claude Code (see docs/mcp.md)
 talkies dashboard       # open the localhost dashboard
 talkies status
@@ -283,7 +283,11 @@ while they happen. Ask everyone's consent before you record them.
   the background after a typical meeting; one voice on the call stays "Them". Type a name for
   each in the meeting's **Speakers** list in History (or `talkies speakers --name
   them-2=Priya`), and every line, the note and the assistant's copy use it; giving two speakers
-  the same name makes them one person. **Tell Apart Again** keeps the names. Turn it off with
+  the same name makes them one person. **Tell Apart Again** keeps the names. People you name
+  are then recognised by voice in later meetings: a clear match is named for you ("Recognised
+  by voice"), a likely one is offered ("It's Priya"). Voiceprints never leave this computer;
+  Settings lists the people Talkies knows and can forget a voice (`talkies speakers
+  --people`, `--forget Priya`; `behavior.remember_voices = false` turns it off). Turn it off with
   `behavior.separate_speakers = false` or the **Tell speakers apart** switch in Settings. The
   voice models (about 30 MB) come with `talkies download-model` during install.
 - **Live transcript and notes.** The window's Meetings page shows the transcript as it arrives

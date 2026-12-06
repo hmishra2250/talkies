@@ -169,3 +169,41 @@ def test_two_voices_combined_add_talk_time_and_average_by_it() -> None:
     assert both["embedding"][0] > both["embedding"][1] > 0
     assert diarize.combined({"seconds": None}, {"seconds": 2.0}) == {"seconds": 2.0}
     assert diarize.similarity([1.0, 0.0], None) == 0.0
+
+
+def test_a_persons_voice_is_the_average_of_their_samples_weighted_by_talk_time() -> None:
+    samples = [
+        {"name": "Priya", "transcript_id": 1, "seconds": 600.0, "embedding": [1.0, 0.0]},
+        {"name": "priya", "transcript_id": 2, "seconds": 300.0, "embedding": [0.0, 1.0]},
+        {"name": "Raj", "transcript_id": 2, "seconds": 40.0, "embedding": [0.0, 1.0]},
+    ]
+    people = diarize.profiles(samples)
+    assert sorted(people) == ["priya", "raj"]
+    assert people["priya"]["name"] == "priya" and people["priya"]["meetings"] == 2
+    assert people["priya"]["seconds"] == 900.0
+    # 600 s counts as 300: one long meeting doesn't drown out the other.
+    assert np.allclose(people["priya"]["embedding"], [2**-0.5, 2**-0.5])
+
+
+def test_recognising_names_each_person_once_and_only_when_sure() -> None:
+    known = {
+        "priya": {"name": "Priya", "embedding": [1.0, 0.0, 0.0]},
+        "raj": {"name": "Raj", "embedding": [0.0, 1.0, 0.0]},
+    }
+    voices = {
+        "them-1": {"name": None, "seconds": 90.0, "embedding": [0.8, 0.6, 0.0]},  # Priya 0.8
+        "them-2": {"name": None, "seconds": 90.0, "embedding": [0.9, 0.0, 0.436]},  # Priya 0.9
+        "them-3": {"name": None, "seconds": 90.0, "embedding": [0.0, 0.6, 0.8]},  # Raj 0.6
+        "them-4": {"name": None, "seconds": 30.0, "embedding": [0.0, 1.0, 0.0]},  # too short
+        "them-5": {"name": "Sam", "seconds": 90.0, "embedding": [1.0, 0.0, 0.0]},  # named
+    }
+    out = diarize.recognise(voices, known)
+    assert out["them-2"]["name"] == "Priya" and out["them-2"]["match"] == 0.9
+    assert out["them-1"]["name"] is None and "suggestion" not in out["them-1"]  # Priya is taken
+    assert out["them-3"]["name"] is None and out["them-3"]["suggestion"]["name"] == "Raj"
+    assert out["them-4"] == voices["them-4"]
+    assert out["them-5"]["name"] == "Sam"
+    assert voices["them-2"]["name"] is None  # the input is left as it was
+    # Someone already called Priya in this meeting isn't recognised as Priya again.
+    voices["them-5"]["name"] = "priya"
+    assert diarize.recognise(voices, known)["them-2"]["name"] is None

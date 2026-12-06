@@ -1555,3 +1555,81 @@ def test_names_survive_telling_the_voices_apart_again(tmp_path, monkeypatch) -> 
     metadata = _wait_for_voices(instance, finished["transcript_id"])
     assert metadata["voices"]["them-1"]["name"] == "Priya"
     assert "Priya: hello" in Path(finished["note_path"]).read_text()
+
+
+def test_people_named_once_are_recognised_by_voice_in_later_meetings(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    priya, raj = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
+    heard = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 90.0, "embedding": priya}}}
+    monkeypatch.setattr("talkies.daemon.diarize.run", lambda _path, *, channel: heard)
+    first = instance.handle({"command": "stop"})["transcript_id"]
+    _wait_for_voices(instance, first)
+    assert instance.handle({"command": "people"})["people"] == []  # nobody named yet
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    assert instance.handle({"command": "people"})["people"] == [
+        {"name": "Priya", "meetings": 1, "seconds": 90.0}
+    ]
+
+    def later_meeting(voices: dict) -> dict:
+        segments = [
+            {"start": 0.0, "end": 2.0, "text": "hi", "speaker": "you"},
+            {"start": 4.0, "end": 7.0, "text": "morning", "speaker": "them"},
+            {"start": 10.0, "end": 12.0, "text": "agreed", "speaker": "them"},
+        ]
+        tid = instance.store.save(
+            mode="meeting",
+            text="hi morning agreed",
+            audio_path=None,
+            note_path=None,
+            metadata={"segments": segments},
+        )
+        heard.update(turns=[[4.0, 7.0, 1], [10.0, 12.0, 2]], voices=voices)
+        instance._separate_voices(tid, tmp_path / "unused.wav")
+        return json.loads(instance.store.get(tid)["metadata_json"])
+
+    # Clearly Priya, and someone new: Priya is named by voice; the stranger stays a number.
+    second = later_meeting(
+        {
+            "1": {"seconds": 120.0, "embedding": [0.96, 0.28, 0.0]},
+            "2": {"seconds": 80.0, "embedding": raj},
+        }
+    )
+    assert second["voices"]["them-1"]["name"] == "Priya"
+    assert second["voices"]["them-1"]["named_by"] == "voice"
+    assert second["voices"]["them-2"]["name"] is None
+    assert instance.handle({"command": "people"})["people"][0]["meetings"] == 2  # learned more
+
+    # Only somewhat like Priya (about 0.6): offered, not given. Too short to tell: left alone.
+    third = later_meeting(
+        {
+            "1": {"seconds": 70.0, "embedding": [0.6, 0.0, 0.8]},
+            "2": {"seconds": 20.0, "embedding": priya},
+        }
+    )
+    assert third["voices"]["them-1"]["name"] is None
+    suggestion = third["voices"]["them-1"]["suggestion"]
+    assert suggestion["name"] == "Priya" and 0.55 <= suggestion["match"] < 0.7
+    assert (
+        "suggestion" not in third["voices"]["them-2"] and third["voices"]["them-2"]["name"] is None
+    )
+    listing = instance.handle({"command": "voices"})["voices"]
+    assert listing[0]["suggestion"]["name"] == "Priya"
+
+    # A wrong name corrected by the user leaves Priya's voice; forgetting her stops it all.
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Ana"})
+    names = {p["name"] for p in instance.handle({"command": "people"})["people"]}
+    assert names == {"Priya", "Ana"}
+    forgot = instance.handle({"command": "forget_person", "name": "priya"})
+    assert forgot["ok"] and forgot["forgotten"] == 2
+    assert [p["name"] for p in forgot["people"]] == ["Ana"]
+    assert instance.handle({"command": "forget_person", "name": "Priya"})["ok"] is False
+    fourth = later_meeting({"1": {"seconds": 120.0, "embedding": priya}})
+    assert fourth["voices"]["them-1"]["name"] is None
+
+    # Switched off: nothing is recognised and nothing learned.
+    instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
+    instance.config.behavior.remember_voices = False
+    fifth = later_meeting({"1": {"seconds": 120.0, "embedding": priya}})
+    assert fifth["voices"]["them-1"]["name"] is None

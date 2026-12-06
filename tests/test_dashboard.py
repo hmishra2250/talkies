@@ -528,3 +528,18 @@ def test_naming_a_voice_goes_to_the_service_and_returns_the_meeting(tmp_path: Pa
         ]
     finally:
         handle.shutdown()
+
+
+def test_the_people_known_by_voice_can_be_listed_and_forgotten(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    handle = start_dashboard(service, port=0)
+    try:
+        _send_json(f"{handle.url}api/people/forget", "POST", {"name": "Priya"})
+        with urlopen(f"{handle.url}api/people", timeout=5) as response:
+            assert response.status == 200
+        assert service.requests[-2:] == [
+            {"command": "forget_person", "name": "Priya"},
+            {"command": "people"},
+        ]
+    finally:
+        handle.shutdown()

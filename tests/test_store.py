@@ -338,3 +338,32 @@ def test_a_notes_transcript_is_replaced_and_the_rest_kept(tmp_path: Path, monkey
     assert "## My notes\n\nBudget" in text
     assert text.endswith("## Transcript\n\n[00:00] Priya: hi\n")
     replace_note_transcript(tmp_path / "missing.md", "x")  # gone: nothing to do
+
+
+def test_voice_samples_follow_their_meeting(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "h.sqlite3")
+    meeting = store.save(mode="meeting", text="x", audio_path=None, note_path=None, metadata={})
+    store.remember_voice(
+        name="Priya",
+        transcript_id=meeting,
+        voice="them-1",
+        seconds=40,
+        embedding=[1.0, 0.0],
+        source="named",
+    )
+    store.remember_voice(  # the same voice renamed: replaced, not added
+        name="Ana",
+        transcript_id=meeting,
+        voice="them-1",
+        seconds=40,
+        embedding=[1.0, 0.0],
+        source="named",
+    )
+    assert [(s["name"], s["side"], s["embedding"]) for s in store.voice_samples()] == [
+        ("Ana", "them", [1.0, 0.0])
+    ]
+    store.set_status(meeting, "cancelled")  # discarded: not counted
+    assert store.voice_samples() == []
+    store.set_status(meeting, "saved")
+    assert len(store.voice_samples()) == 1
+    assert store.forget_person(" ana ") == 1 and store.voice_samples() == []

@@ -55,6 +55,18 @@ MIN_SPEECH_OFF = 0.5
 VOICEPRINT_SECONDS = 30.0  # the clearest speech averaged into a voice's print
 VOICEPRINT_MIN_TURN = 1.0  # turns shorter than this are too short to say much
 TIMEOUT_SECONDS = 1800
+# Remembering voices across meetings. Measured on two AMI series (the same four people in three
+# meetings each, one series all women): with a minute of speech or more on both sides, the
+# same person matched across meetings at 0.81-0.95 and different people at 0.44 at most; with
+# 10-30 s the two overlapped (short voices are often a mix of people). So a voice is learned
+# from 30 s of speech, named by itself only with a minute and a match of 0.7, and offered as a
+# suggestion between 0.55 and 0.7. Named that way, 16 of 16 voices in the later meetings got
+# the right name and none a wrong one.
+LEARN_SECONDS = 30.0
+RECOGNISE_SECONDS = 60.0
+RECOGNISE_SIMILARITY = 0.7
+SUGGEST_SIMILARITY = 0.55
+PROFILE_WEIGHT_CAP = 300.0  # one long meeting doesn't outweigh several shorter ones
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,6 +317,66 @@ def carry_names(
             continue
         out[key]["name"] = named[old_key]["name"]
         taken.add(old_key)
+    return out
+
+
+def profiles(samples: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each person's voice from their samples: names compared without case."""
+
+    import numpy as np
+
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for sample in samples:
+        grouped.setdefault(str(sample["name"]).casefold(), []).append(sample)
+    out = {}
+    for key, rows in grouped.items():
+        weights = [min(float(row["seconds"]), PROFILE_WEIGHT_CAP) for row in rows]
+        mean = np.average(
+            np.array([row["embedding"] for row in rows], dtype=np.float32), axis=0, weights=weights
+        )
+        norm = float(np.linalg.norm(mean))
+        if not norm:
+            continue
+        out[key] = {
+            "name": str(rows[-1]["name"]),  # as last written
+            "seconds": round(sum(float(row["seconds"]) for row in rows), 1),
+            "meetings": len({row["transcript_id"] for row in rows}),
+            "embedding": (mean / norm).tolist(),
+        }
+    return out
+
+
+def recognise(voices: dict[str, Any], known: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Voices named after the people they sound like; a weaker match only as a suggestion.
+
+    Each person goes to one voice in a meeting at most, the best match first. Voices the user
+    named keep their names, and a voice heard for under a minute is left alone.
+    """
+
+    out = {key: dict(value) for key, value in voices.items()}
+    taken = {str(value.get("name") or "").casefold() for value in out.values()} - {""}
+    pairs = sorted(
+        (
+            (similarity(value.get("embedding"), person["embedding"]), key, person_key)
+            for key, value in out.items()
+            if not value.get("name") and float(value.get("seconds") or 0) >= RECOGNISE_SECONDS
+            for person_key, person in known.items()
+        ),
+        reverse=True,
+    )
+    done: set[str] = set()
+    for score, key, person_key in pairs:
+        if score < SUGGEST_SIMILARITY:
+            break
+        if key in done or person_key in taken:
+            continue
+        done.add(key)
+        taken.add(person_key)
+        name = known[person_key]["name"]
+        if score >= RECOGNISE_SIMILARITY:
+            out[key].update(name=name, named_by="voice", match=round(score, 2))
+        else:
+            out[key]["suggestion"] = {"name": name, "match": round(score, 2)}
     return out
 
 

@@ -111,6 +111,24 @@ still be named as one voice. Telling the voices apart again (**Tell Apart Again*
 speakers --again`) numbers them afresh and gives each earlier name to the new voice whose print
 matches it best at 0.8 or more.
 
+Remembering voices: a named voice with 30 s of speech or more is kept as a sample (table
+`voice_samples` in the history database: name, meeting, voice, talk time, CAM++ embedding).
+A person's voice is the average of their samples, each weighted by talk time capped at 5 min.
+After the next meeting is told apart, each unnamed voice heard for a minute or more is compared
+with everyone known: 0.7 or more names it (`named_by: "voice"`, shown as "Recognised by voice"),
+0.55-0.7 offers the name (`suggestion`), and each person goes to one voice at most, best match
+first. Recognised voices become samples too; renaming or clearing a voice replaces its sample,
+so a corrected mistake doesn't stay in anyone's voice. A discarded meeting's samples stop
+counting. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
+and forget. MCP never returns embeddings.
+
+Measured on two AMI series (ES2004a-c, four people; IS1009a-c, four women), naming everyone in
+the first meeting: across meetings, the same person's voices (a minute or more each) matched
+at 0.81-0.95 and different people's at 0.44 at most; with 10-30 s voices the two overlapped
+(up to 0.77 for different people: short voices are often a mix). Through the shipped code, 16
+of 16 main voices in the four later meetings were named right and none wrong; the 5 left
+unnamed were fragments under a minute.
+
 Known limits: a line where the speaker changes mid-sentence goes to whoever said most of it
 (about a quarter of words were in such lines here, mostly short replies over someone else).
 On Linux, Parakeet's lines are whole chunks of up to 25 s rather than sentences, so this

@@ -85,6 +85,7 @@ const S = {
   stats: null,
   count: null,
   settings: null,
+  people: null,
   hotkey: null,
   insights: new Map(),
   homeDays: 7,
@@ -220,6 +221,7 @@ async function loadSettings() {
   } catch {
     /* shown as empty */
   }
+  loadPeople();
 }
 
 async function loadHotkey() {
@@ -1001,7 +1003,7 @@ function speakersCard(item) {
   const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
   if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
   if (!rows.length) return "";
-  const known = new Set();
+  const known = new Set((S.people || []).map((person) => person.name));
   for (const other of S.hist.items) {
     for (const value of Object.values(other.metadata?.voices || {})) if (value.name) known.add(value.name);
   }
@@ -1015,7 +1017,12 @@ function speakersCard(item) {
         const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
         const tint = row.key === "them" ? "" : ` v${(Number(row.key.split("-").pop()) - 1) % 6}`;
         const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(" · ");
-        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="cap">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off"></form>`;
+        const hint = row.named_by === "voice"
+          ? `<span class="hint">Recognised by voice</span>`
+          : row.suggestion && !row.name
+            ? `<button type="button" class="btn sm hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(row.suggestion.name)}" title="Sounds like ${esc(row.suggestion.name)} from earlier meetings">It’s ${esc(row.suggestion.name)}</button>`
+            : "";
+        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="cap">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
       })
       .join("")}
     <datalist id="voice-names">${[...known].sort().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
@@ -1277,6 +1284,8 @@ function settingsPage() {
     return `<div class="r sw-row"><span class="tx">${esc(label)}<span class="sub">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
   });
   if (toggles.length) groups.push(["While you dictate", toggles]);
+  const people = peopleGroup();
+  if (people) groups.push(people);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
     groups.push([
@@ -1309,6 +1318,38 @@ function settingsPage() {
   return `<div class="t1">${esc(pageLabel("settings"))}</div>
     ${groups.map(([title, rows]) => `<div class="grp-l">${title}</div><div class="rows set">${rows.join("")}</div>`).join("")}
     <p class="foot">Private by design: audio and text stay on ${where()}, and the model runs locally. Switches apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p>`;
+}
+
+async function loadPeople() {
+  try {
+    const response = await getJson("/api/people");
+    S.people = response.people || [];
+    if (S.page === "settings") updatePage();
+  } catch {
+    S.people = null; /* an older service: no list */
+  }
+}
+
+function peopleGroup() {
+  if (!S.people?.length) return null;
+  return [
+    "People known by voice",
+    S.people.map(
+      (person) =>
+        `<div class="r sw-row"><span class="tx">${esc(person.name)}<span class="sub">${person.meetings} ${plural(person.meetings, "meeting")} · ${esc(fmtDur(person.seconds))} heard</span></span><button type="button" class="btn sm" data-action="forget-person" data-name="${esc(person.name)}">Forget Voice</button></div>`,
+    ),
+  ];
+}
+
+async function forgetPerson(name) {
+  try {
+    const response = await sendJson("/api/people/forget", "POST", { name });
+    S.people = response.people || [];
+    showToast(`Forgot ${name}’s voice; meetings keep the name`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
 }
 
 const STYLE_KINDS = [
@@ -1344,6 +1385,7 @@ const SWITCHES = [
   ["mute_while_dictating", "Mute speakers", "Quiet while you dictate or record a note"],
   ["sound_cues", "Sound cues", "A short tone when recording starts and stops"],
   ["separate_speakers", "Tell speakers apart", "After a meeting, each person on the call gets their own label"],
+  ["remember_voices", "Remember voices", "People you name are named by their voice in later meetings, on this device"],
   ["keep_dictation_audio", "Keep dictation audio", "So you can listen and retry from History"],
 ];
 
@@ -1524,6 +1566,12 @@ async function onClick(event) {
       break;
     case "option":
       await setOption(target);
+      break;
+    case "forget-person":
+      await forgetPerson(target.dataset.name);
+      break;
+    case "voice-accept":
+      if (item) await nameVoice(item, target.dataset.voice, target.dataset.name);
       break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);

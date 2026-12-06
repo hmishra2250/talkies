@@ -55,6 +55,25 @@ class TranscriptStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS transcripts_created_idx ON transcripts(created_at)"
             )
+            # Voices the user named in a meeting (and ones recognised from them), so later
+            # meetings can name them too. One row per voice per meeting; a person's voice is the
+            # average of their rows. Never leaves this machine.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS voice_samples (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    transcript_id INTEGER NOT NULL,
+                    voice TEXT NOT NULL,
+                    seconds REAL NOT NULL,
+                    embedding TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE (transcript_id, voice)
+                )
+                """
+            )
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -218,6 +237,65 @@ class TranscriptStore:
                 (json.dumps(metadata, sort_keys=True), transcript_id),
             )
         return self.get(transcript_id)
+
+    def remember_voice(
+        self,
+        *,
+        name: str,
+        transcript_id: int,
+        voice: str,
+        seconds: float,
+        embedding: list[float],
+        source: str,
+    ) -> None:
+        """Keep a named voice from a meeting ("named" by the user, or "matched" by voice)."""
+
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO voice_samples
+                   (name, side, transcript_id, voice, seconds, embedding, source, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (transcript_id, voice) DO UPDATE SET
+                     name = excluded.name, seconds = excluded.seconds,
+                     embedding = excluded.embedding, source = excluded.source""",
+                (
+                    name,
+                    voice.rsplit("-", 1)[0],
+                    transcript_id,
+                    voice,
+                    float(seconds),
+                    json.dumps(embedding),
+                    source,
+                    datetime.now().astimezone().isoformat(timespec="seconds"),
+                ),
+            )
+
+    def forget_voice(self, transcript_id: int, voice: str) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "DELETE FROM voice_samples WHERE transcript_id = ? AND voice = ?",
+                (transcript_id, voice),
+            )
+
+    def forget_person(self, name: str) -> int:
+        """Every voice sample with this name (any case); how many there were."""
+
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM voice_samples WHERE lower(name) = lower(?)", (name.strip(),)
+            )
+        return cursor.rowcount
+
+    def voice_samples(self, side: str = "them") -> list[dict[str, object]]:
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            # A discarded meeting's voices stop counting (and count again if it is restored).
+            rows = connection.execute(
+                """SELECT v.* FROM voice_samples v JOIN transcripts t ON t.id = v.transcript_id
+                   WHERE v.side = ? AND t.status != 'cancelled' ORDER BY v.id""",
+                (side,),
+            ).fetchall()
+        return [{**dict(row), "embedding": json.loads(row["embedding"])} for row in rows]
 
     def set_status(self, transcript_id: int, status: str) -> dict[str, object] | None:
         if status not in {"saved", "pasted", "cancelled", "failed"}:

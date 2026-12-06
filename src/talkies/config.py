@@ -98,6 +98,8 @@ class BehaviorConfig:
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
     separate_speakers: bool = True
+    # Recognise people named in earlier meetings by their voice (kept on this machine only).
+    remember_voices: bool = True
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
     # and notes (meetings stay verbatim); see text.remove_verbal_tics.
     remove_verbal_tics: bool = True
@@ -178,6 +180,8 @@ spoken_lists = true
 remove_verbal_tics = true
 # After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
 separate_speakers = true
+# Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
+remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
