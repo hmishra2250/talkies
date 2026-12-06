@@ -63,7 +63,17 @@ def read(pid: str | None, *, deadline: float = DEADLINE) -> list[str]:
     focused = _get(app, AX.kAXFocusedUIElementAttribute)
     if focused is not None and not _secure(focused):
         parts.append(_around_cursor(focused))
-    window = _get(app, AX.kAXFocusedWindowAttribute)
+    # The control's own window first: for an app not in front macOS 26 can answer the
+    # focused-window question with the application itself, which is no window at all.
+    window = None
+    for candidate in (
+        _get(focused, AX.kAXWindowAttribute) if focused is not None else None,
+        _get(app, AX.kAXFocusedWindowAttribute),
+        _get(app, AX.kAXMainWindowAttribute),
+    ):
+        if candidate is not None and str(_get(candidate, AX.kAXRoleAttribute) or "") == "AXWindow":
+            window = candidate
+            break
     if window is None:
         return [p for p in parts if p]
     parts.append(str(_get(window, AX.kAXTitleAttribute) or ""))
@@ -75,6 +85,8 @@ def _get(element: Any, attribute: str) -> Any:
     import ApplicationServices as AX
 
     error, value = AX.AXUIElementCopyAttributeValue(element, attribute, None)
+    if error == AX.kAXErrorCannotComplete:  # busy for a moment: once more
+        error, value = AX.AXUIElementCopyAttributeValue(element, attribute, None)
     return value if error == AX.kAXErrorSuccess else None
 
 
@@ -124,7 +136,8 @@ def _labels(window: Any, until: float) -> list[str]:
                 if len(found) >= LABELS or characters >= LABEL_CHARACTERS:
                     break
             continue
-        if role in ("AXSecureTextField", "AXMenuBar", "AXMenu"):
+        # The application turns up among a window's children on macOS 26: never walk it.
+        if role in ("AXSecureTextField", "AXMenuBar", "AXMenu", "AXApplication"):
             continue
         children = list(
             _get(element, AX.kAXVisibleChildrenAttribute)
