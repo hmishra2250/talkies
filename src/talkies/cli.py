@@ -79,6 +79,78 @@ def _start_daemon() -> None:
             )
 
 
+CHROMIUM_BROWSERS = (
+    "chromium",
+    "chromium-browser",
+    "google-chrome",
+    "google-chrome-stable",
+    "brave-browser",
+    "microsoft-edge",
+)
+
+
+def _launch(command: list[str]) -> bool:
+    try:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return False
+    return True
+
+
+def _default_browser() -> str:
+    try:
+        result = subprocess.run(
+            ["xdg-settings", "get", "default-web-browser"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip().lower()
+
+
+def open_dashboard(url: str) -> bool:
+    """Open the dashboard on Linux as a window of its own, else in the default browser.
+
+    With a Chromium-based default browser it opens as an app window, which is always raised:
+    a new tab may land in a browser window hidden behind others.
+    """
+
+    if IS_MACOS:
+        return webbrowser.open(url)
+    default = _default_browser()
+    if any(name in default for name in ("chrom", "brave", "edge")):
+        for name in CHROMIUM_BROWSERS:
+            executable = shutil.which(name)
+            if executable and _launch([executable, f"--app={url}"]):
+                return True
+    for opener in (["xdg-open", url], ["gio", "open", url]):
+        if not shutil.which(opener[0]):
+            continue
+        try:
+            result = subprocess.run(
+                opener,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0:
+            return True
+    return webbrowser.open(url)
+
+
 def send_request(
     request: dict[str, Any], *, autostart: bool = True, timeout: float = 900
 ) -> dict[str, Any]:
@@ -754,8 +826,8 @@ def main(argv: list[str] | None = None) -> int:
             return print_response(response)
         url = response.get("dashboard_url") or "http://127.0.0.1:8765/"
         print(url)
-        if not args.no_open:
-            webbrowser.open(str(url))
+        if not args.no_open and not open_dashboard(str(url)):
+            print("Could not open a browser: open the address above")
         return 0
     if args.command == "transcribe":
         return _transcribe_files(args)
