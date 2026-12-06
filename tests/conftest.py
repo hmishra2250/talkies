@@ -1,6 +1,6 @@
 import pytest
 
-from talkies import audio, cli, daemon, gnome_window, injector, install, media
+from talkies import audio, cli, daemon, gnome_window, injector, install, macos_notify, media
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +20,15 @@ def no_real_window(monkeypatch):
     """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
 
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: False)
+
+
+@pytest.fixture(autouse=True)
+def no_real_notifications(monkeypatch, tmp_path):
+    """Never build Talkies' notification bundle, nor post a notification, from a test run."""
+
+    monkeypatch.setattr(macos_notify, "IS_MACOS", False)
+    monkeypatch.setattr(macos_notify, "app_path", lambda: tmp_path / macos_notify.APP_NAME)
+    monkeypatch.setattr(macos_notify, "_fallback", lambda *_args: None)
 
 
 @pytest.fixture(autouse=True)

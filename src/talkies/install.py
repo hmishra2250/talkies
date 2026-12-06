@@ -337,11 +337,12 @@ def install(binding: str) -> tuple[Path, str | None]:
         # meeting, and outside the app bundle so its signature (and permissions) never change.
         # The window is built before Talkies starts, so the window it opens is this version's,
         # and the daemon finds it built rather than building it a second time alongside.
-        from . import macos_window, systap
+        from . import macos_notify, macos_window, systap
 
         macos_window.available(retry=True)
         service_path = install_service()
         systap.available(retry=True)
+        macos_notify.available(retry=True)
         return service_path, None
     service_path = install_service()
     command_path = Path(sys.executable).parent / "talkies"

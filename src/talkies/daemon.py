@@ -17,7 +17,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import context, diarize, macos_window, systap
+from . import context, diarize, macos_notify, macos_window, systap
 from .audio import AudioRecorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -160,10 +160,10 @@ def socket_path() -> Path:
 def notify(summary: str, body: str = "", *, urgency: str = "normal") -> None:
     global _NOTIFICATION_ID
     if IS_MACOS:
-        # macOS notifications cannot be replaced in place and pile up in Notification
-        # Center, so routine progress is left to the overlay.
+        # Routine progress is left to the overlay: it would only crowd Notification Centre.
+        # The rest are posted by Talkies' own notification bundle (macos_notify.py).
         if urgency != "low":
-            from .macos import notify as mac_notify
+            from .macos_notify import notify as mac_notify
 
             mac_notify(summary, body)
         return
@@ -399,7 +399,7 @@ class TalkiesService:
             LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
         except Exception as exc:
             LOG.exception("Model warm-up failed")
-            notify("Talkies model error", str(exc), urgency="critical")
+            notify("Couldn’t load the speech model", str(exc), urgency="critical")
 
     def warm_model_in_background(self) -> None:
         if self.transcriber.loaded:
@@ -640,7 +640,7 @@ class TalkiesService:
             self._auto_start()
             return event
         if event.kind == "started" and active is None:
-            notify(f"{app} call", "Record it with Talkies? Use the pill or the menu bar.")
+            notify(f"{app} call", "Record it from the pill or the menu bar.")
             publish(
                 {
                     "kind": "info",
@@ -894,7 +894,7 @@ class TalkiesService:
             )
             recording_sidecar(path).unlink(missing_ok=True)  # the row has what it held
             message = f"{exc}. Raw audio was kept at {path}"
-            notify("Transcription failed; audio kept", str(path), urgency="critical")
+            notify("Couldn’t transcribe", f"The recording is kept at {path}", urgency="critical")
             publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
             raise RuntimeError(message) from exc
         finally:
@@ -1059,7 +1059,7 @@ class TalkiesService:
                 needs_accessibility = isinstance(exc, AccessibilityRequired)
                 self.store.set_status(transcript_id, "failed")
                 LOG.warning("Injection failed: %s", injection_error)
-                notify("Dictation not pasted", injection_error, urgency="critical")
+                notify("Couldn’t paste", f"Saved in History. {injection_error}", urgency="critical")
             timing["paste"] = time.perf_counter() - clock - timing["audio"] - timing["transcribe"]
         if timing.get("transcribe") is not None and transcript_id is not None:
             # Where the wait went, from key release: kept with the item and in the log.
@@ -1756,7 +1756,7 @@ class TalkiesService:
             )
         except InjectionError as exc:
             error = str(exc)
-            notify("Command result not pasted", error, urgency="critical")
+            notify("Couldn’t paste the result", error, urgency="critical")
         LOG.info("Command ready in %.2f s (%s)", timing["total"], local.model)
         return {
             "ok": error is None,
@@ -2573,7 +2573,7 @@ class TalkiesService:
             return {"ok": False, "error": f"Unknown command: {command}"}
         except Exception as exc:
             LOG.exception("Request failed: %s", command)
-            notify("Talkies error", str(exc), urgency="critical")
+            notify("Something went wrong", str(exc), urgency="critical")
             return {"ok": False, "error": str(exc)}
         finally:
             self._operation_lock.release()
@@ -2738,6 +2738,10 @@ class Daemon:
             # first meeting's start (which holds every other request while swiftc runs).
             threading.Thread(
                 target=systap.available, name="talkies-systap-build", daemon=True
+            ).start()
+            # Talkies' notification bundle; until it is built, notifications use osascript.
+            threading.Thread(
+                target=macos_notify.available, name="talkies-notify-build", daemon=True
             ).start()
         if IS_MACOS and macos_window.wanted():
             # The SwiftUI window, rebuilt after an update changed it (seconds of swiftc).

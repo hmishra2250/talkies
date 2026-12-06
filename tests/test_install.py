@@ -207,9 +207,13 @@ def test_install_builds_the_window_before_talkies_opens_it(monkeypatch, tmp_path
         "talkies.macos_window.available", lambda retry=False: order.append("window")
     )
     monkeypatch.setattr("talkies.systap.available", lambda retry=False: order.append("systap"))
+    monkeypatch.setattr(
+        "talkies.macos_notify.available", lambda retry=False: order.append("notifications")
+    )
     install.install("Fn")
     # Built first: Talkies opens this version's window, and its daemon finds nothing to build.
     assert order.index("window") < order.index("app")
+    assert "notifications" in order
 
 
 def test_linux_gets_an_app_grid_entry_that_opens_the_window(tmp_path, monkeypatch) -> None:
