@@ -48,6 +48,11 @@ silent chunks, and transcribes the rest with the already-loaded model. Each segm
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
 segments become the saved text. Voice notes use the same path in mono, without labels.
 
+The recorder passes `-flush_packets 1` to ffmpeg. Without it ffmpeg held the WAV back until
+the recording stopped (0 bytes after 3 s from a PulseAudio source, and on macOS), so there was
+nothing to read live and the live transcript filled in only at the end. Earlier measurements
+used a simulated writer and missed this.
+
 Known limits: if the user talks over the other side, the label follows whoever is louder; a
 quiet mic plus loud speakers can mislabel. Echo cancellation (macOS voice processing) would
 help; so would de-duplicating text heard on both channels.

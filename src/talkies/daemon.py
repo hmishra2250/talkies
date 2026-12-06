@@ -17,7 +17,7 @@ from types import FrameType
 from typing import Any
 
 from . import systap
-from .audio import AudioRecorder
+from .audio import AudioRecorder, tail_level
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -154,6 +154,8 @@ class ActiveRecording:
     live: LiveTranscript | None = None  # transcribes meetings and notes while they record
     notes: str = ""  # what the user typed on the Meeting page while it recorded
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
+    warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
+    silent_noticed: bool = False  # the silent-microphone notification was shown
 
 
 @dataclass(slots=True)
@@ -174,6 +176,20 @@ def _app_label(name: str | None) -> str:
         return ""
     return name[:1].upper() + name[1:] if name.islower() else name
 
+
+SILENCE_CHECK_SECONDS = 2.5
+# About -72 dBFS: a muted or dead microphone gives (near) zeros. The quietest real pauses measured
+# on a MacBook microphone peaked at -50 to -60 dBFS, so a quiet room never counts as silent.
+SILENT_PEAK = 0.00025
+LIMIT_WARNING_SECONDS = 30
+MIC_SILENT = "Microphone is silent"
+_MIC_HINT = (
+    "Talkies hears nothing. Check the input device in System Settings › Sound, and that the "
+    "microphone isn’t muted."
+    if IS_MACOS
+    else "Talkies hears nothing. Check the input device in Sound settings, and that the "
+    "microphone isn’t muted."
+)
 
 # Behaviour settings the window can switch without a restart (read each time they are used).
 SWITCHES = (
@@ -493,10 +509,54 @@ class TalkiesService:
         active = self.active
         assert active is not None
         kind = "handsfree" if active.hands_free else "live"
-        message = {"note": "Voice note", "meeting": "Meeting"}.get(
+        message = active.warning or {"note": "Voice note", "meeting": "Meeting"}.get(
             active.mode, "Hands-free" if active.hands_free else "Listening"
         )
         return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
+
+    def check_recording(self, now: float | None = None) -> None:
+        """Warn about a silent microphone, and stop a dictation at its time limit.
+
+        Called about once a second by the service loop. Silence means the microphone delivers
+        (near) digital zeros, or ffmpeg writes far less audio than time has passed: a muted
+        or wrong input device, or one that disconnected. A quiet room is far louder than that.
+        """
+
+        active = self.active
+        if active is None:
+            return
+        elapsed = (now if now is not None else time.time()) - active.started_at.timestamp()
+        limit = self.config.behavior.max_dictation_minutes * 60
+        if active.mode == "dictation" and limit > 0 and elapsed >= limit:
+            minutes = self.config.behavior.max_dictation_minutes
+            LOG.warning("Dictation reached its %d-minute limit; stopping it", minutes)
+            notify(
+                "Dictation stopped",
+                f"Dictations stop after {minutes} minutes. What you said is being transcribed.",
+            )
+            self.handle({"command": "stop", "source": "limit"})
+            return
+        warning = None
+        # A meeting writes nothing until the speaker capture runs too, so it gets longer.
+        grace = SILENCE_CHECK_SECONDS * (2.4 if active.mode == "meeting" else 1.0)
+        if elapsed >= grace:
+            channels = 2 if active.mode == "meeting" else self.config.audio.channels
+            peak, written = tail_level(
+                active.path,
+                SILENCE_CHECK_SECONDS,
+                sample_rate=self.config.audio.sample_rate,
+                channels=channels,
+            )
+            if peak < SILENT_PEAK or written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4:
+                warning = MIC_SILENT
+        if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
+            warning = f"Stopping in {max(1, round(limit - elapsed))} s"
+        if warning == MIC_SILENT and not active.silent_noticed:
+            active.silent_noticed = True
+            notify("The microphone is silent", _MIC_HINT, urgency="critical")
+        if warning != active.warning:
+            active.warning = warning
+            publish(self._recording_state())
 
     def set_hands_free(self) -> dict[str, Any]:
         """The hold key was locked mid-recording: keep recording after it is released."""
@@ -628,6 +688,8 @@ class TalkiesService:
             elif retracted:
                 # Heard, then taken back ("... never mind"): nothing to paste, nothing wrong.
                 publish({"kind": "quiet", "message": "Taken back", "detail": "Nothing pasted"})
+            elif active.warning == MIC_SILENT:
+                publish({"kind": "quiet", "message": MIC_SILENT, "detail": "Check the input"})
             else:
                 notify("No speech detected", "Try again and speak closer to the microphone")
                 publish({"kind": "quiet", "message": "Didn’t catch that"})
@@ -1565,6 +1627,10 @@ class Daemon:
         try:
             while self.running:
                 self.service.prune_audio_if_due()
+                try:
+                    self.service.check_recording()
+                except Exception:
+                    LOG.exception("Checking the recording failed")
                 if self.service.should_recycle_model():
                     LOG.info("Recycling idle daemon to release speech model memory")
                     self._stop_companions()

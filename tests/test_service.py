@@ -1163,3 +1163,66 @@ def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
     assert saved.remove_fillers is False and saved.sound_cues is True
     assert not instance.handle({"command": "set_option", "key": "hold_key", "value": True})["ok"]
     assert not instance.handle({"command": "set_option", "key": "paste", "value": "yes"})["ok"]
+
+
+def _write_mono(path: Path, seconds: float, amplitude: int) -> None:
+    import struct
+    import wave
+
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        out.writeframes(struct.pack("<h", amplitude) * int(16000 * seconds))
+
+
+def test_a_silent_microphone_is_flagged_and_clears(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    published: list[dict] = []
+    notes: list[str] = []
+    monkeypatch.setattr("talkies.daemon.publish", published.append)
+    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: notes.append(title))
+    instance.handle({"command": "start", "mode": "dictation"})
+    active = instance.active
+    begun = active.started_at.timestamp()
+    _write_mono(active.path, 3.0, 0)
+    instance.check_recording(now=begun + 1.0)  # too early to judge
+    assert active.warning is None
+    instance.check_recording(now=begun + 3.0)
+    assert active.warning == "Microphone is silent"
+    assert published[-1]["message"] == "Microphone is silent" and published[-1]["kind"] == "live"
+    instance.check_recording(now=begun + 3.2)
+    assert notes.count("The microphone is silent") == 1  # notified once
+    _write_mono(active.path, 3.4, 900)  # someone speaks (a quiet room is still above zero)
+    instance.check_recording(now=begun + 3.4)
+    assert active.warning is None and published[-1]["message"] == "Listening"
+
+
+def test_too_little_audio_written_counts_as_silent(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "note"})
+    active = instance.active
+    _write_mono(active.path, 0.5, 4000)  # loud, but only half a second after 10 s
+    instance.check_recording(now=active.started_at.timestamp() + 10)
+    assert active.warning == "Microphone is silent"
+
+
+def test_a_dictation_stops_at_its_limit_after_a_countdown(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.max_dictation_minutes = 2
+    instance.handle({"command": "start", "mode": "dictation"})
+    active = instance.active
+    begun = active.started_at.timestamp()
+    _write_mono(active.path, 100, 900)
+    instance.check_recording(now=begun + 60)
+    assert active.warning is None
+    instance.check_recording(now=begun + 100)
+    assert active.warning == "Stopping in 20 s"
+    instance.check_recording(now=begun + 120)
+    assert instance.active is None
+    assert instance.injector.value == "hello\nworld"  # transcribed and pasted, not lost
+    # Notes have no limit, and 0 turns it off.
+    instance.handle({"command": "start", "mode": "note"})
+    _write_mono(instance.active.path, 2, 900)
+    instance.check_recording(now=instance.active.started_at.timestamp() + 7200)
+    assert instance.active is not None

@@ -1121,7 +1121,14 @@ function settingsPage() {
     [
       "Transcription",
       [
-        row("Speech model", esc(settings.model || service.model || "–")),
+        row(
+          "Speech model",
+          esc(
+            settings.model === "auto" && service.model
+              ? `${service.model} (auto)`
+              : settings.model || service.model || "–",
+          ),
+        ),
         row("Engine", service.model_loaded ? `Loaded${service.backend ? `, ${esc(service.backend)}` : ""}` : "Loads on first use"),
       ],
     ],

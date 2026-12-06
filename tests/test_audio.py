@@ -13,6 +13,9 @@ def test_microphone_recording_command() -> None:
     assert command[command.index("-i") + 1] == "mic"
     assert command[-1] == "voice.wav"
     assert "-filter_complex" not in command
+    # Each packet is written as it arrives, so the WAV grows while it records (live
+    # transcription and the silence check read it).
+    assert command[command.index("-flush_packets") + 1] == "1"
 
 
 def test_meeting_recording_command_mixes_monitor() -> None:
@@ -61,3 +64,24 @@ def test_the_tap_helper_is_stopped_if_ffmpeg_cannot_start(tmp_path, monkeypatch)
     with pytest.raises(OSError):
         recorder.start(tmp_path / "m.wav", include_system_audio=True)
     assert len(stopped) == 1  # not left capturing everything the Mac plays
+
+
+def test_tail_level_reads_the_microphone_at_the_end_of_a_growing_wav(tmp_path) -> None:
+    import struct
+    import wave
+
+    from talkies.audio import tail_level
+
+    path = tmp_path / "meeting.wav"
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(16000)
+        loud = struct.pack("<hh", 8000, 0) * 16000  # 1 s: microphone loud, speakers silent
+        quiet = struct.pack("<hh", 3, 20000) * 32000  # 2 s: microphone dead, speakers loud
+        out.writeframes(loud + quiet)
+    peak, written = tail_level(path, 1.5, sample_rate=16000, channels=2)
+    assert peak < 0.001 and abs(written - 3.0) < 0.01
+    peak, _ = tail_level(path, 2.5, sample_rate=16000, channels=2)
+    assert abs(peak - 8000 / 32768) < 0.001
+    assert tail_level(tmp_path / "missing.wav", 1, sample_rate=16000, channels=1) == (0.0, 0.0)

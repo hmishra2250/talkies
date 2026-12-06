@@ -94,6 +94,9 @@ class BehaviorConfig:
     mute_while_dictating: bool = True
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
+    # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
+    # release can't record forever. 0 for no limit. Notes and meetings have none.
+    max_dictation_minutes: int = 10
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
@@ -156,6 +159,8 @@ press_enter_command = true
 mute_while_dictating = true
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
+# Dictations stop and are transcribed after this many minutes (0: no limit).
+max_dictation_minutes = 10
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 

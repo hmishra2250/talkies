@@ -264,6 +264,7 @@ Useful defaults:
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
 | `behavior.mute_while_dictating` | `true` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
+| `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
@@ -272,6 +273,10 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
+
+If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
+says "Microphone is silent" and a notification says where to look; it clears as soon as sound
+arrives.
 
 The switches in Settings (pasting, removing fillers, corrections, "press enter", muting the
 speakers, sound cues, keeping dictation audio) apply at once and are saved to `config.toml`.

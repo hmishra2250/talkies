@@ -4,6 +4,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -111,6 +112,11 @@ def recording_command(
         str(config.sample_rate),
         "-c:a",
         "pcm_s16le",
+        # Write each packet as it comes. Without this ffmpeg held the whole WAV back (0 bytes
+        # after 3 s, from a PulseAudio source and on macOS alike), so live transcription and the
+        # silent-microphone check had nothing to read until the recording stopped.
+        "-flush_packets",
+        "1",
         str(destination),
     ]
     return command
@@ -203,3 +209,37 @@ class AudioRecorder:
             error = (process.stderr.read() if process.stderr else b"").decode(errors="replace")
             raise AudioError(error.strip() or "The recording was empty")
         return destination
+
+
+def tail_level(
+    path: Path, seconds: float, *, sample_rate: int, channels: int
+) -> tuple[float, float]:
+    """(peak of the microphone over the last ``seconds``, seconds of audio written so far).
+
+    Reads only the end of the WAV ffmpeg is writing. The microphone is the first channel. The
+    peak is 0..1; (0.0, 0.0) when the file has no audio yet.
+    """
+
+    import array
+
+    frame = 2 * channels
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(4096)
+            start = head.find(b"data")
+            offset = start + 8 if start >= 0 else 44
+            size = handle.seek(0, 2) - offset
+            if size < frame:
+                return 0.0, 0.0
+            want = min(size - size % frame, int(seconds * sample_rate) * frame)
+            handle.seek(offset + size - size % frame - want)
+            data = handle.read(want)
+    except OSError:
+        return 0.0, 0.0
+    samples = array.array("h")
+    samples.frombytes(data[: len(data) - len(data) % 2])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    microphone = samples[::channels]
+    peak = max((abs(sample) for sample in microphone), default=0) / 32768
+    return peak, size / frame / sample_rate
