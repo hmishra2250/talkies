@@ -77,6 +77,8 @@ class BehaviorConfig:
     notes_model_url: str = ""
     notes_model: str = ""
     spoken_commands: bool = True
+    # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
+    remove_fillers: bool = True
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
 
@@ -126,6 +128,8 @@ meeting_detection = "notify"
 notes_model_url = ""
 notes_model = ""
 spoken_commands = true
+# Drop um, uh, er and hmm from transcripts.
+remove_fillers = true
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 

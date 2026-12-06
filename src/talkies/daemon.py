@@ -342,14 +342,15 @@ class TalkiesService:
                 "segments": [],
                 "pending_seconds": 0.0,
             }
-        segments = live.segments(since_seconds)
+        # As the saved transcript will read: dictionary applied, fillers dropped.
+        segments = self._clean_segments(live.segments(since_seconds))
         return {
             "ok": True,
             "active": True,
             "mode": active.mode,
             "started_at": active.started_at.isoformat(),
             "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
-            "segments": [segment.as_dict() for segment in segments],
+            "segments": segments,
             "text": format_segments(segments),
             "pending_seconds": round(live.pending_seconds(), 1),
             "error": live.error,
@@ -533,6 +534,7 @@ class TalkiesService:
             raw_text,
             replacements=self.config.replacements,
             spoken_commands=self.config.behavior.spoken_commands,
+            fillers=self.config.behavior.remove_fillers,
         )
         keep_audio = (
             cancelled
@@ -689,6 +691,7 @@ class TalkiesService:
             raw_text,
             replacements=self.config.replacements,
             spoken_commands=self.config.behavior.spoken_commands,
+            fillers=self.config.behavior.remove_fillers,
         )
         mode = str(item["mode"])
         # What the user added survives a new transcription: their notes and any write-up.
@@ -776,8 +779,10 @@ class TalkiesService:
                 str(item.get("text") or ""),
                 replacements=self.config.replacements,
                 spoken_commands=False,
+                fillers=self.config.behavior.remove_fillers,
             )
-            cleaned.append(item)
+            if item["text"]:  # a segment that was only "Um." is gone
+                cleaned.append(item)
         return cleaned
 
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:

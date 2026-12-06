@@ -1013,3 +1013,16 @@ def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monke
         {"command": "set_private", "private": False, "transcript_id": finished["transcript_id"]}
     )
     assert instance.handle({"command": "meeting_context"})["ok"] is True
+
+
+def test_dictation_drops_fillers_but_keeps_what_whisper_heard(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber.transcribe = lambda _path: ("Um, so, uh, ship it.", {"model": "fake"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    assert finished["text"] == "So ship it."
+    row = instance.store.get(finished["transcript_id"])
+    assert row["raw_text"] == "Um, so, uh, ship it."
+    instance.config.behavior.remove_fillers = False
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["text"] == "Um, so, uh, ship it."
