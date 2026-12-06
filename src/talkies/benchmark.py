@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import TranscriptionConfig
-from .transcriber import Transcriber
+from .transcriber import make_transcriber
 
 try:
     import resource
@@ -116,7 +116,7 @@ def _benchmark_model(
     pairs: list[BenchmarkPair],
     options: BenchmarkOptions,
 ) -> dict[str, Any]:
-    transcriber = Transcriber(
+    transcriber = make_transcriber(
         TranscriptionConfig(
             model=model_name,
             device=options.device,

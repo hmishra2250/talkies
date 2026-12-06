@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -11,6 +12,44 @@ from .config import TranscriptionConfig
 from .text import collapse_repeats, is_hallucination
 
 LOG = logging.getLogger(__name__)
+
+
+WHISPER_FALLBACK = "small.en"
+
+
+def resolve_model(config: TranscriptionConfig) -> str:
+    """The model to load for ``transcription.model``.
+
+    "auto" is Parakeet for English when it is installed and downloaded (faster and more
+    accurate), and Whisper otherwise. A Parakeet model that cannot load falls back to Whisper.
+    """
+
+    from . import parakeet
+
+    english = (config.language or "").lower().startswith("en")
+    wanted = config.model
+    if wanted.startswith("whisper:"):
+        return wanted.removeprefix("whisper:")  # Whisper by choice, even where Parakeet runs
+    if wanted == "auto":
+        wanted = parakeet.DEFAULT if english else "small"
+    if parakeet.is_parakeet(wanted):
+        if parakeet.available(wanted):
+            return wanted
+        if config.model != "auto":
+            LOG.warning("%s is not installed or downloaded; using Whisper", wanted)
+        return WHISPER_FALLBACK if english else "small"
+    return wanted
+
+
+def make_transcriber(config: TranscriptionConfig) -> Any:
+    """A transcriber for the configured model: Parakeet or Whisper."""
+
+    from . import parakeet
+
+    resolved = replace(config, model=resolve_model(config))
+    if parakeet.is_parakeet(resolved.model):
+        return parakeet.ParakeetTranscriber(resolved)
+    return Transcriber(resolved)
 
 
 def cpu_threads(configured: int = 0) -> int:

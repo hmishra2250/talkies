@@ -212,7 +212,11 @@ def _doctor_report(config: Any, checks: dict[str, bool]) -> int:
         checks["faster-whisper"] = False
     for name, ok in checks.items():
         print(f"{'✓' if ok else '✗'} {name}")
-    print(f"Model: {config.transcription.model}")
+    from .transcriber import resolve_model
+
+    resolved = resolve_model(config.transcription)
+    chosen = config.transcription.model
+    print(f"Model: {resolved}" + (f" ({chosen})" if chosen != resolved else ""))
     print(f"Offline inference: {'on' if config.transcription.offline else 'off'}")
     if not IS_MACOS:
         from .audio import default_monitor_source
@@ -255,6 +259,44 @@ def _write_up_line(config: Any) -> str:
             "or LM Studio to write them on this computer)"
         )
     return f"Meeting write-ups: on this computer with {local.model} ({local.server})"
+
+
+def _download_model(model: str) -> int:
+    """Download a model for offline use. "auto" fetches Parakeet where it runs and Whisper
+    small.en, which stands in for it if Parakeet ever cannot load."""
+
+    from . import parakeet
+
+    if model == "auto":
+        wanted = ["small.en"]
+        if parakeet.runtime_installed():
+            wanted.insert(0, parakeet.DEFAULT)
+        return max(_download_model(name) for name in wanted)
+    model = model.removeprefix("whisper:")
+    if parakeet.is_parakeet(model):
+        if not parakeet.runtime_installed():
+            print(
+                f"{model} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again"
+            )
+            return 1
+        try:
+            path = parakeet.model_path(model, offline=True)
+            print(f"Already available offline: {model}")
+        except Exception:
+            print(f"Downloading {model} for offline use…")
+            path = parakeet.model_path(model, offline=False)
+        print(f"Ready: {path}")
+        return 0
+    from faster_whisper.utils import download_model
+
+    try:
+        path = download_model(model, local_files_only=True)
+        print(f"Already available offline: {model}")
+    except Exception:
+        print(f"Downloading {model} for offline use…")
+        path = download_model(model)
+    print(f"Ready: {path}")
+    return 0
 
 
 def import_wispr(args: argparse.Namespace) -> int:
@@ -527,17 +569,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return doctor()
     if args.command == "download-model":
-        from faster_whisper.utils import download_model
-
-        model = args.model or load_config().transcription.model
-        try:
-            path = download_model(model, local_files_only=True)
-            print(f"Already available offline: {model}")
-        except Exception:
-            print(f"Downloading {model} for offline use…")
-            path = download_model(model)
-        print(f"Ready: {path}")
-        return 0
+        return _download_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
         # On macOS the dashboard lives in the Talkies window rather than a browser tab.
         if IS_MACOS and not args.no_open and _show_app_window():

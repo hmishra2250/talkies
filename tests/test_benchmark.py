@@ -89,7 +89,7 @@ def test_model_failure_is_reported_without_raising(monkeypatch, tmp_path: Path) 
         def transcribe(self, audio: Path):
             raise RuntimeError(f"{self.config.model} cannot load")
 
-    monkeypatch.setattr(benchmark, "Transcriber", FailingTranscriber)
+    monkeypatch.setattr(benchmark, "make_transcriber", FailingTranscriber)
 
     result = benchmark._benchmark_model_result(
         "broken",
@@ -132,7 +132,7 @@ def test_benchmark_model_reports_load_time_rtf_and_raw_wer(monkeypatch, tmp_path
             return "hello brave world", {"duration": None}
 
     clock = iter([10.0, 10.5, 20.0, 21.0])
-    monkeypatch.setattr(benchmark, "Transcriber", FakeTranscriber)
+    monkeypatch.setattr(benchmark, "make_transcriber", FakeTranscriber)
     monkeypatch.setattr(benchmark.time, "perf_counter", lambda: next(clock))
 
     result = benchmark._benchmark_model(

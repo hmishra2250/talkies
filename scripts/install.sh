@@ -68,7 +68,7 @@ if [[ ! -x "$TALKIES_BIN" ]]; then
 fi
 
 printf 'Preparing the local speech model (one-time download when missing)…\n'
-"$TALKIES_BIN" download-model small.en
+"$TALKIES_BIN" download-model auto
 
 "$TALKIES_BIN" install --hotkey "${TALKIES_HOTKEY:-<Control><Super>space}"
 "$TALKIES_BIN" doctor

@@ -1,0 +1,231 @@
+"""NVIDIA Parakeet TDT: faster and more accurate than Whisper small for English dictation.
+
+Measured on a 10-core Apple Silicon Mac (48 clips of dictation-style speech in four English
+accents, with background noise): Parakeet TDT 0.6B v2 made 6.8% word errors against Whisper
+small.en's 9.3%, and took 0.11 s per clip against 0.73 s. On Apple Silicon it runs on the GPU
+with MLX (parakeet-mlx); elsewhere on the CPU with ONNX Runtime (onnx-asr, int8: 7.6% and
+0.30 s on the same Mac's CPU). Unlike Whisper it does not pad audio to 30 seconds, so a short
+dictation costs little, and it writes nothing for silence.
+
+Parakeet takes no prompt, so ``initial_prompt`` does not apply; the dictionary's replacements
+still do. Recordings longer than a stretch of speech are split where the speaker pauses.
+"""
+
+from __future__ import annotations
+
+import logging
+import platform
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from importlib.util import find_spec
+from pathlib import Path
+from threading import Lock
+from typing import Any
+
+LOG = logging.getLogger(__name__)
+
+SAMPLE_RATE = 16000
+# Parakeet attends over the whole input at once; past about 30 s memory and time grow fast,
+# so longer audio goes in stretches of speech at most this long.
+MAX_STRETCH_SECONDS = 25.0
+TRAILING_SILENCE = SAMPLE_RATE // 2
+
+# model name -> (MLX repo, ONNX repo); v3 adds 24 European languages to English.
+MODELS: dict[str, tuple[str, str]] = {
+    "parakeet-tdt-0.6b-v2": (
+        "mlx-community/parakeet-tdt-0.6b-v2",
+        "istupakov/parakeet-tdt-0.6b-v2-onnx",
+    ),
+    "parakeet-tdt-0.6b-v3": (
+        "mlx-community/parakeet-tdt-0.6b-v3",
+        "istupakov/parakeet-tdt-0.6b-v3-onnx",
+    ),
+}
+DEFAULT = "parakeet-tdt-0.6b-v2"
+# The files onnx-asr reads for the int8 model; the float32 weights (2.4 GB) are not needed.
+ONNX_FILES = ["config.json", "vocab.txt", "*.int8.onnx"]
+
+
+def is_parakeet(model: str) -> bool:
+    return model in MODELS
+
+
+def use_mlx() -> bool:
+    return sys.platform == "darwin" and platform.machine() == "arm64"
+
+
+def runtime_installed() -> bool:
+    return find_spec("parakeet_mlx" if use_mlx() else "onnx_asr") is not None
+
+
+def repo(model: str) -> str:
+    mlx_repo, onnx_repo = MODELS[model]
+    return mlx_repo if use_mlx() else onnx_repo
+
+
+def model_path(model: str, *, offline: bool = True) -> Path:
+    """The model's local folder, downloading it first unless ``offline``."""
+
+    from huggingface_hub import snapshot_download
+
+    patterns = None if use_mlx() else ONNX_FILES
+    return Path(snapshot_download(repo(model), allow_patterns=patterns, local_files_only=offline))
+
+
+def available(model: str) -> bool:
+    """Installed and downloaded, so it can load without the network."""
+
+    if not is_parakeet(model) or not runtime_installed():
+        return False
+    try:
+        model_path(model, offline=True)
+    except Exception:
+        return False
+    return True
+
+
+class ParakeetTranscriber:
+    """The Transcriber interface (load, transcribe, transcribe_samples) for Parakeet."""
+
+    def __init__(self, config: Any) -> None:
+        self.config = config
+        self._model: Any = None
+        self._lock = Lock()
+        # MLX binds its GPU streams to the thread that made them, and live transcription runs
+        # on its own thread: so every load and inference runs on this one worker, in turn.
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-parakeet")
+
+    @property
+    def loaded(self) -> bool:
+        return self._model is not None
+
+    @property
+    def backend(self) -> str:
+        return "mlx/gpu" if use_mlx() else "onnx/cpu-int8"
+
+    def load(self) -> None:
+        if self._model is not None:
+            return
+        with self._lock:
+            if self._model is None:
+                self._worker.submit(self._load).result()
+
+    def _load(self) -> None:
+        if self._model is not None:
+            return
+        path = model_path(self.config.model, offline=self.config.offline)
+        started = time.perf_counter()
+        if use_mlx():
+            from parakeet_mlx import from_pretrained
+
+            self._model = from_pretrained(str(path))
+        else:
+            import onnx_asr
+
+            from .transcriber import cpu_threads
+
+            options = None
+            try:
+                import onnxruntime
+
+                options = onnxruntime.SessionOptions()
+                options.intra_op_num_threads = cpu_threads(self.config.cpu_threads)
+            except ImportError:
+                pass
+            self._model = onnx_asr.load_model(
+                "nemo-parakeet-tdt-0.6b-v3"
+                if self.config.model.endswith("v3")
+                else "nemo-parakeet-tdt-0.6b-v2",
+                str(path),
+                quantization="int8",
+                sess_options=options,
+            )
+        # The first run compiles the GPU kernels (about a second); do it now, while the user
+        # is still speaking, rather than after they let go.
+        import numpy as np
+
+        self._recognise(np.zeros(SAMPLE_RATE, dtype=np.float32))
+        LOG.info("Parakeet ready in %.1f s", time.perf_counter() - started)
+
+    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+        from faster_whisper.audio import decode_audio
+
+        from .transcriber import TranscriptionError
+
+        try:
+            samples = decode_audio(str(audio_path), sampling_rate=SAMPLE_RATE)
+            segments = self.transcribe_samples(samples)
+        except Exception as exc:
+            raise TranscriptionError(f"Transcription failed: {exc}") from exc
+        text = " ".join(text for _start, _end, text in segments)
+        metadata: dict[str, object] = {
+            "language": self.config.language,
+            "duration": round(len(samples) / SAMPLE_RATE, 2),
+            "model": self.config.model,
+            "backend": self.backend,
+        }
+        return text.strip(), metadata
+
+    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+        """Mono float32 samples at 16 kHz -> (start, end, text) segments."""
+
+        from .transcriber import keep_heard
+
+        self.load()
+        segments = self._worker.submit(self._recognise_all, samples).result()
+        heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
+        return [(segment.start, segment.end, segment.text) for segment in heard]
+
+    def _recognise_all(self, samples: Any) -> list[tuple[float, float, str]]:
+        segments = []
+        for offset, stretch in _stretches(samples):
+            for start, end, text in self._recognise(stretch):
+                if text.strip():
+                    segments.append((offset + start, offset + end, text.strip()))
+        return segments
+
+    def _recognise(self, samples: Any) -> list[tuple[float, float, str]]:
+        import numpy as np
+
+        duration = len(samples) / SAMPLE_RATE
+        # Audio that stops mid-word (a key released early) made Parakeet on MLX invent an
+        # ending ("Thursday be-" became "Thursday because we're going to be able to do it").
+        # Half a second of silence after it lets the decoder stop where the speech stops.
+        samples = np.concatenate([samples, np.zeros(TRAILING_SILENCE, dtype=np.float32)])
+        if use_mlx():
+            import mlx.core as mx
+            from parakeet_mlx.audio import get_logmel
+
+            mel = get_logmel(mx.array(samples), self._model.preprocessor_config)
+            result = self._model.generate(mel)[0]
+            sentences = [
+                (float(item.start), float(item.end), item.text) for item in result.sentences
+            ]
+            return sentences or [(0.0, duration, result.text)]
+        return [(0.0, duration, str(self._model.recognize(samples, sample_rate=SAMPLE_RATE)))]
+
+
+class _Segment:
+    __slots__ = ("start", "end", "text")
+
+    def __init__(self, start: float, end: float, text: str) -> None:
+        self.start, self.end, self.text = start, end, text
+
+
+def _stretches(samples: Any) -> list[tuple[float, Any]]:
+    """(offset in seconds, samples) for each stretch of speech of at most 25 s.
+
+    Short audio goes in whole. Longer audio is split with the Silero voice detector that ships
+    with faster-whisper, which also leaves out the silences between stretches.
+    """
+
+    if len(samples) <= MAX_STRETCH_SECONDS * SAMPLE_RATE:
+        return [(0.0, samples)]
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    spans = get_speech_timestamps(
+        samples,
+        VadOptions(max_speech_duration_s=MAX_STRETCH_SECONDS, speech_pad_ms=200),
+    )
+    return [(span["start"] / SAMPLE_RATE, samples[span["start"] : span["end"]]) for span in spans]

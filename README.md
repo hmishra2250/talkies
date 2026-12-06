@@ -3,8 +3,10 @@
 [![CI](https://github.com/hmishra2250/talkies/actions/workflows/ci.yml/badge.svg)](https://github.com/hmishra2250/talkies/actions/workflows/ci.yml)
 
 Talkies is a dictation tool for Linux and macOS. Hold a key, speak, and let go: Talkies transcribes
-what you said on your own computer with Whisper (through
-[`faster-whisper`](https://github.com/SYSTRAN/faster-whisper)) and pastes the text where your cursor
+what you said on your own computer with NVIDIA's Parakeet model (through
+[`parakeet-mlx`](https://github.com/senstella/parakeet-mlx) on Apple Silicon and
+[`onnx-asr`](https://github.com/istupakov/onnx-asr) on Linux), or Whisper (through
+[`faster-whisper`](https://github.com/SYSTRAN/faster-whisper)), and pastes the text where your cursor
 is. It can also record voice notes and meetings (your microphone plus whatever your speakers play),
 transcribe them live, hand the conversation to Claude or ChatGPT mid-call, write up notes, and
 save everything as Markdown files (see [Meetings](#meetings)). Audio and transcripts stay in your home directory, and after the
@@ -23,7 +25,8 @@ when one is available and the CPU otherwise.
 - **Ubuntu or Debian with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the other
   system packages it needs with `apt`.
 - **Python 3.11 or newer.** The installer uses `uv`, which downloads a suitable Python if needed.
-- **About 1 GB of free memory** for the default `small.en` model.
+- **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet and Whisper
+  `small.en`, the fallback).
 - **GPU (optional).** Talkies works on the CPU without any extra setup. To use an NVIDIA GPU you also
   need the CUDA 12 libraries that `faster-whisper` uses (cuBLAS for CUDA 12 and cuDNN 9). The
   installer does not add them. If they are missing, Talkies falls back to the CPU on its own.
@@ -61,7 +64,7 @@ The installer:
 1. Installs missing Ubuntu/Debian audio and X11 packages with `apt` when necessary.
 2. Installs `uv` when it is missing.
 3. Installs Talkies as an isolated `uv tool`.
-4. Downloads the default `small.en` speech model once.
+4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
 5. Installs and starts the `talkies.service` systemd user service.
 6. Registers the GNOME fallback shortcut, then runs `talkies doctor`.
 
@@ -78,7 +81,8 @@ adds a menu bar icon and a window that shows the dashboard, so nothing opens in 
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's small
   launcher with `clang`.
 - **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
-- **About 1 GB of free memory** for the default `small.en` model.
+- **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet and Whisper
+  `small.en`, the fallback).
 
 ### Install
 
@@ -86,7 +90,7 @@ adds a menu bar icon and a window that shows the dashboard, so nothing opens in 
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/install-macos.sh
 ```
 
-The installer installs Talkies as an isolated `uv tool`, downloads the `small.en` model, builds
+The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
 `~/Applications/Talkies.app`, adds a login item that opens it when you log in, and opens it. A
 microphone icon appears in the menu bar, and the Talkies window opens. Run
 `talkies build-app` to rebuild only the app (it prints the path), and `talkies install` to rebuild
@@ -262,7 +266,7 @@ Useful defaults:
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
-| `transcription.model` | `"small.en"` | Local faster-whisper model |
+| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v2 for English where it is installed, otherwise Whisper `small.en`; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v3"` for 25 European languages |
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
@@ -280,6 +284,23 @@ To try another model, download it once and then change `transcription.model`:
 ```bash
 talkies download-model distil-large-v3
 ```
+
+### Speech models
+
+Measured on an Apple Silicon Mac with 48 dictation-style clips in four English accents with
+background noise (word error rate, and time per clip after the key is released):
+
+| Model | Word errors | Time |
+| --- | --- | --- |
+| Parakeet TDT 0.6B v2 on the GPU (MLX), the default on Apple Silicon | 6.8% | 0.11 s |
+| Parakeet TDT 0.6B v2 on the CPU (ONNX, int8), the default on Linux | 7.6% | 0.30 s |
+| Whisper large-v3-turbo (CPU, int8) | 8.0% | 3.4 s |
+| Whisper small.en (CPU, int8), the previous default | 9.3% | 0.73 s |
+
+Parakeet takes no vocabulary prompt, so rare technical words ("PostgreSQL") are spelled less
+reliably than with Whisper; add them to the dictionary. If Parakeet is not installed or not
+downloaded, Talkies uses Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to
+use Whisper anyway.
 
 ## Privacy and files
 

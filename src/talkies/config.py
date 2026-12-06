@@ -47,7 +47,10 @@ class AudioConfig:
 
 @dataclass(slots=True)
 class TranscriptionConfig:
-    model: str = "small.en"
+    # "auto": Parakeet for English where it is installed (faster, more accurate), else Whisper
+    # small.en. Or a Whisper model ("whisper:small.en", "large-v3-turbo") or a Parakeet one
+    # ("parakeet-tdt-0.6b-v2", or "parakeet-tdt-0.6b-v3" for 25 European languages).
+    model: str = "auto"
     device: str = "auto"
     compute_type: str = "auto"
     language: str | None = "en"
@@ -108,7 +111,8 @@ channels = 1
 
 [transcription]
 # Benchmark other models on corrected recordings before changing the default.
-model = "small.en"
+# "auto" uses Parakeet for English when installed (faster and more accurate), else Whisper.
+model = "auto"
 device = "auto"
 compute_type = "auto"
 language = "en"
@@ -157,8 +161,9 @@ def _section(source: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 # Installer-written values of an old default, replaced by the current default when read. Releasing
-# the model after 60 s idle meant most dictations started with a cold model (and a restart).
-_OLD_DEFAULTS = {"model_idle_timeout_seconds": 60}
+# the model after 60 s idle meant most dictations started with a cold model (and a restart), and
+# small.en was the default model before Parakeet; "whisper:small.en" chooses it explicitly.
+_OLD_DEFAULTS: dict[str, object] = {"model_idle_timeout_seconds": 60, "model": "small.en"}
 
 
 def _upgraded(section: dict[str, Any]) -> dict[str, Any]:

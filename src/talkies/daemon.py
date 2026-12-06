@@ -44,7 +44,7 @@ from .overlay import publish, start_overlay, stop_overlay
 from .platform import IS_MACOS
 from .store import TranscriptStore, is_private, write_note
 from .text import normalize_text, take_submit_command
-from .transcriber import Transcriber
+from .transcriber import make_transcriber
 from .writeup import DEFAULT_TEMPLATE, TEMPLATES, add_to_note, find_model, instructions, write_up
 
 LOG = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ class TalkiesService:
         ensure_user_dirs()
         self.config = config or load_config()
         self.recorder = AudioRecorder(self.config.audio)
-        self.transcriber = Transcriber(self.config.transcription)
+        self.transcriber = make_transcriber(self.config.transcription)
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
@@ -204,11 +204,18 @@ class TalkiesService:
         self._auto_stop_pending = False  # the call ended but the auto-stop couldn't run yet
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
 
+    @property
+    def _model_name(self) -> str:
+        """The model actually in use: "auto" resolved, or Whisper standing in for Parakeet."""
+
+        config = getattr(self.transcriber, "config", None)
+        return str(getattr(config, "model", None) or self.config.transcription.model)
+
     def warm_model(self) -> None:
         try:
             self.transcriber.load()
             self._last_model_activity = time.monotonic()
-            LOG.info("Loaded %s on %s", self.config.transcription.model, self.transcriber.backend)
+            LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
         except Exception as exc:
             LOG.exception("Model warm-up failed")
             notify("Talkies model error", str(exc), urgency="critical")
@@ -253,7 +260,7 @@ class TalkiesService:
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
-            "model": self.config.transcription.model,
+            "model": self._model_name,
             "model_loaded": self.transcriber.loaded,
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
@@ -330,7 +337,7 @@ class TalkiesService:
         metadata = {
             "language": self.config.transcription.language,
             "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
-            "model": self.config.transcription.model,
+            "model": self._model_name,
             "backend": self.transcriber.backend,
             "live": True,
             "segments": [segment.as_dict() for segment in segments],
@@ -520,7 +527,7 @@ class TalkiesService:
         self.active = None
         self._finishing = active
         timing["audio"] = time.perf_counter() - clock
-        notify("Transcribing locally…", self.config.transcription.model, urgency="low")
+        notify("Transcribing locally…", self._model_name, urgency="low")
         publish({"kind": "work", "message": "Transcribing"})
         try:
             live_result = self._finish_live(active)
@@ -1477,6 +1484,10 @@ class Daemon:
         LOG.info("Talkies listening at %s", path)
         if self.dashboard:
             LOG.info("Talkies dashboard listening at %s", self.dashboard.url)
+        if not os.environ.get("TALKIES_RECYCLED"):
+            # Ready for the first dictation after login or a restart. Not after an idle recycle,
+            # which exists to release the model: loading it again would undo that.
+            self.service.warm_model_in_background()
         try:
             while self.running:
                 self.service.prune_audio_if_due()
