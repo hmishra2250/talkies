@@ -33,8 +33,8 @@ must be measured on real devices before becoming defaults.
 3. **Memory:** measure cold and warm resident memory, peak inference memory and idle recycle.
    Choose model/backend per device budget. Avoid forcing one model onto laptops and phones.
 4. **Desktop portability:** isolate hotkey, capture and text injection behind platform adapters.
-   Build and test macOS permissions/hotkeys/clipboard separately. Wayland needs a supported
-   compositor integration; do not assume X11 hooks work there.
+   Build and test macOS permissions/hotkeys/clipboard separately. GNOME Wayland uses /dev/input
+   and the RemoteDesktop portal ([wayland.md](wayland.md)); KDE and wlroots are next.
 5. **Mobile:** design an on-device keyboard/share-sheet flow with a mobile-sized model and
    explicit local storage controls. Prototype Android and iOS independently; a web dashboard
    alone cannot provide system-wide mobile dictation.

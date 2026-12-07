@@ -49,6 +49,7 @@ GRANT_TIMEOUT_SECONDS = 120.0
 READ_TIMEOUT_SECONDS = 1.0
 SETTLE_SECONDS = 0.3
 KEY_GAP_SECONDS = 0.02
+SERVE_SECONDS = 0.3
 
 # X keysyms: the portal turns each into a key of the current layout, so Ctrl+V is Ctrl+V
 # whatever the layout.
@@ -89,6 +90,16 @@ def text_offer(text: str) -> dict[str, bytes]:
     return dict.fromkeys(TEXT_TYPES, data)
 
 
+def mime_types(value: Any) -> list[str]:
+    """The types in SelectionOwnerChanged: GNOME 46 sends them as a tuple holding the list."""
+
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, (list, tuple)):
+        return [kind for item in value for kind in mime_types(item)]
+    return []
+
+
 def pick_type(types: list[str]) -> str | None:
     """The type to read the clipboard as: its text, else its first real type (an image)."""
 
@@ -119,6 +130,9 @@ class Portal:
         self.counter = 0
         self.pending: dict[str, tuple[threading.Event, list[Any]]] = {}
         self.offer: dict[str, bytes] = {}
+        self.generation = 0  # one more for each SetSelection
+        self.served = threading.Event()
+        self.owner: str | None = None  # the portal's bus name when the session started
         self.owned_types: list[str] = []  # what the clipboard holds now, as the portal said
         self.own = False
         self.bus.signal_subscribe(
@@ -148,9 +162,11 @@ class Portal:
 
     def _on_owner(self, _bus, _sender, _path, _iface, _signal, params, _data) -> None:
         session, options = params.unpack()
+        if os.environ.get("TALKIES_WAYLAND_DEBUG"):
+            print(f"SelectionOwnerChanged {options}", file=sys.stderr)
         if session != self.session:
             return
-        self.owned_types = list(options.get("mime_types", []))
+        self.owned_types = mime_types(options.get("mime_types"))
         self.own = bool(options.get("session_is_owner", False))
 
     def _on_transfer(self, _bus, _sender, _path, _iface, _signal, params, _data) -> None:
@@ -158,14 +174,18 @@ class Portal:
         if session != self.session:
             return
         data = self.offer.get(kind)
-        threading.Thread(target=self._write, args=(serial, data), daemon=True).start()
+        generation = self.generation
+        threading.Thread(target=self._write, args=(serial, data, generation), daemon=True).start()
 
-    def _write(self, serial: int, data: bytes | None) -> None:
+    def _write(self, serial: int, data: bytes | None, generation: int) -> None:
         from gi.repository import GLib
 
         ok = False
         try:
-            if data is not None:
+            # GNOME reads each new selection at once, to keep it after its owner quits. A
+            # request for a selection already replaced must not be written: the portal
+            # (1.18) crashed on the error that comes back.
+            if data is not None and generation == self.generation:
                 fd = self._fd_call("SelectionWrite", GLib.Variant("(ou)", (self.session, serial)))
                 with os.fdopen(fd, "wb") as out:
                     out.write(data)
@@ -174,6 +194,8 @@ class Portal:
             ok = False
         with contextlib.suppress(PortalError):
             self._call(CLIPBOARD, "SelectionWriteDone", ("(oub)", (self.session, serial, ok)))
+        if generation == self.generation:
+            self.served.set()
 
     def _call(self, iface: str, method: str, args: tuple[str, tuple] | None) -> Any:
         from gi.repository import Gio, GLib
@@ -318,6 +340,7 @@ class Portal:
             options["restore_token"] = GLib.Variant("s", restore)
         self._request("SelectDevices", "(oa{sv})", (session,), options, CALL_TIMEOUT_MS / 1000)
         self.session = session
+        self.owner = self._portal_owner()
         try:
             results = self._request("Start", "(osa{sv})", (session, ""), {}, GRANT_TIMEOUT_SECONDS)
         except PortalError:
@@ -370,46 +393,94 @@ class Portal:
                     None,
                 )
 
+    def _portal_owner(self) -> str | None:
+        from gi.repository import Gio, GLib
+
+        try:
+            reply = self.bus.call_sync(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetNameOwner",
+                GLib.Variant("(s)", (PORTAL,)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                CALL_TIMEOUT_MS,
+                None,
+            )
+        except GLib.Error:
+            return None
+        return reply.unpack()[0]
+
+    def _again(self, work):
+        """Run ``work`` in the session; if the portal restarted meanwhile (its session went
+        with it), start a new one (the restore token: no dialog) and run it once more."""
+
+        self.start()
+        try:
+            return work()
+        except Refused:
+            raise
+        except PortalError:
+            if self._portal_owner() == self.owner:
+                raise
+            self.session = None
+            self.clipboard = False
+            self.start()
+            return work()
+
     def keys(self, combo: str) -> None:
         codes = keysyms(combo)
-        self.start()
-        pressed: list[int] = []
-        try:
-            for code in codes:
-                self._send(code, 1)
-                pressed.append(code)
-                time.sleep(KEY_GAP_SECONDS)
-        finally:
-            for code in reversed(pressed):
-                self._send(code, 0)
+
+        def press() -> None:
+            pressed: list[int] = []
+            try:
+                for code in codes:
+                    self._send(code, 1)
+                    pressed.append(code)
+                    time.sleep(KEY_GAP_SECONDS)
+            finally:
+                for code in reversed(pressed):
+                    self._send(code, 0)
+
+        self._again(press)
 
     def set_clipboard(self, offer: dict[str, bytes]) -> None:
-        self.start()
-        if not self.clipboard:
-            raise PortalError("The desktop portal did not share the clipboard")
-        self.offer = dict(offer)
-        self._call(
-            CLIPBOARD,
-            "SetSelection",
-            ("(oa{sv})", (self.session, {"mime_types": _string_list(list(offer))})),
-        )
+        def offer_it() -> None:
+            if not self.clipboard:
+                raise PortalError("The desktop portal did not share the clipboard")
+            self.offer = dict(offer)
+            self.generation += 1
+            self.served.clear()
+            self._call(
+                CLIPBOARD,
+                "SetSelection",
+                ("(oa{sv})", (self.session, {"mime_types": _string_list(list(offer))})),
+            )
+            self.own = True
+            # Let GNOME take its copy before anything replaces it.
+            self.served.wait(SERVE_SECONDS)
+
+        self._again(offer_it)
 
     def get_clipboard(self) -> tuple[str, bytes] | None:
         """What the clipboard holds: (its type, its bytes), or None when empty or unknown."""
 
-        self.start()
-        if not self.clipboard:
-            raise PortalError("The desktop portal did not share the clipboard")
-        if self.own:
-            kind = pick_type(list(self.offer))
-            return (kind, self.offer[kind]) if kind else None
-        kind = pick_type(self.owned_types)
-        if not kind:
-            return None
-        from gi.repository import GLib
+        def read() -> tuple[str, bytes] | None:
+            if not self.clipboard:
+                raise PortalError("The desktop portal did not share the clipboard")
+            if self.own:
+                kind = pick_type(list(self.offer))
+                return (kind, self.offer[kind]) if kind else None
+            kind = pick_type(self.owned_types)
+            if not kind:
+                return None
+            from gi.repository import GLib
 
-        fd = self._fd_call("SelectionRead", GLib.Variant("(os)", (self.session, kind)))
-        return (kind, _read_all(fd))
+            fd = self._fd_call("SelectionRead", GLib.Variant("(os)", (self.session, kind)))
+            return (kind, _read_all(fd))
+
+        return self._again(read)
 
 
 def _string_list(values: list[str]):

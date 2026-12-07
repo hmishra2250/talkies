@@ -15,6 +15,8 @@ APT_PACKAGES=(
   libglib2.0-bin
   libnotify-bin
   pulseaudio-utils
+  python3-gi
+  gir1.2-atspi-2.0
   x11-utils
   x11-xserver-utils
   xclip
@@ -74,3 +76,10 @@ printf 'Preparing the local speech model (one-time download when missing)…\n'
 "$TALKIES_BIN" doctor
 
 printf '\nTalkies is ready. Press Ctrl+Super+Space to start, speak, then press it again.\n'
+if [[ "${XDG_SESSION_TYPE:-}" == wayland ]]; then
+  printf 'On Wayland, GNOME asks once to allow remote interaction: choose Share, so Talkies can paste.\n'
+  if ! id -nG | tr ' ' '\n' | grep -qx input; then
+    printf 'To hold a key instead (Right Ctrl), let Talkies read the keyboards, then log out and back in:\n'
+    printf '  sudo usermod -aG input $USER\n'
+  fi
+fi

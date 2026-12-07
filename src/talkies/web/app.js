@@ -1965,7 +1965,7 @@ function updateShortcuts() {
     <p class="note">${
       mac()
         ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
-        : "Hold keys work on X11. On Wayland, set a shortcut in Settings, Keyboard, that runs <code>talkies toggle</code>."
+        : "On Wayland, hold keys need you in the <code>input</code> group (<code>sudo usermod -aG input $USER</code>, then log in again). Until then, the shortcut that runs <code>talkies toggle</code> starts and stops instead."
     }</p>`;
   const talk = region("talk-key");
   const sig = JSON.stringify([binding, S.hotkey?.presets?.length, S.hotkey?.available]);

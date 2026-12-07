@@ -3196,7 +3196,7 @@ class TalkiesService:
             ),
         }
         if info["session"] == wayland.WAYLAND and not info["available"]:
-            info["problem"] = wayland.hold_key_advice()
+            info["recommendation_reason"] = "The hold key is off. " + wayland.hold_key_advice()
         return info
 
     def start_hotkey_capture(self) -> dict[str, Any]:

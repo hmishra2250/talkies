@@ -465,3 +465,24 @@ def test_doctor_says_which_session_and_what_is_missing(monkeypatch, capsys) -> N
     cli.doctor()
     assert "Session: X11" in capsys.readouterr().out
     assert "xdotool" in reports[-1] and "X11 session" in reports[-1]
+
+
+def test_helper_reads_gnomes_wrapped_mime_types() -> None:
+    assert wayland_helper.mime_types((["text/plain;charset=utf-8", "TEXT"],)) == [
+        "text/plain;charset=utf-8",
+        "TEXT",
+    ]
+    assert wayland_helper.mime_types(["image/png"]) == ["image/png"]
+    assert wayland_helper.mime_types(None) == []
+
+
+def test_settings_say_why_the_hold_key_is_off_on_wayland(monkeypatch) -> None:
+    from talkies.daemon import TalkiesService
+
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
+    fake = SimpleNamespace(config=Config(), hotkeys=None)
+    info = TalkiesService.hotkey_info(fake)
+    assert info["session"] == "wayland" and info["available"] is False
+    assert "sudo usermod -aG input $USER" in info["recommendation_reason"]
