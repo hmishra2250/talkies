@@ -425,7 +425,11 @@ every measurement are in [meetings.md](meetings.md).
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
-  The microphone and output chosen when the meeting starts are the ones recorded.
+  The microphone and output chosen when the meeting starts are the ones recorded. If one side
+  stops mid-call (a headset unplugged, the speaker capture ending), the other keeps recording
+  and the missing side is silence: a notification says so ("Your microphone stopped at 12:04;
+  the call kept recording", or Talkies isn't hearing the call), and History shows which side
+  stopped and when.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
   separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
   call each by itself instead of labelling each line by the louder side. Against AMI's human
@@ -845,7 +849,7 @@ Useful defaults:
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
-| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
+| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
@@ -934,6 +938,8 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
 rows; note and meeting audio is never pruned (see `keep_note_audio` and `keep_meeting_audio`).
+Nor is the audio of a dictation that failed or was recovered after a crash (it can still be
+transcribed again), or one with no transcript at all: it stays until you discard it.
 Talkies' folders are private to your account (0700, files 0600). The window's data is served on
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).

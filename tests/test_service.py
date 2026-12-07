@@ -3407,3 +3407,114 @@ def test_a_failure_after_the_voices_are_found_says_so(tmp_path, monkeypatch) -> 
     assert not instance._separate_voices(tid, tmp_path / "unused.wav")["ok"]
     metadata = json.loads(instance.store.get(tid)["metadata_json"])
     assert metadata["voices_status"] == "failed" and metadata["voices_error"] == "labels"
+
+
+# ---- capture integrity ---------------------------------------------------------------------------
+
+
+class SlowTranscriber(FakeTranscriber):
+    def transcribe(self, _path: Path):
+        time.sleep(0.3)
+        return super().transcribe(_path)
+
+
+@pytest.mark.parametrize("mode", ["dictation", "meeting"])
+def test_speaking_time_is_the_recording_not_the_transcription(
+    tmp_path: Path, monkeypatch, mode
+) -> None:
+    from datetime import timedelta
+
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = SlowTranscriber()
+    instance.handle({"command": "start", "mode": mode})
+    instance.active.started_at -= timedelta(seconds=1)  # a one-second recording
+    finished = instance.handle({"command": "stop"})
+    seconds = instance.store.get(finished["transcript_id"])["duration_seconds"]
+    assert 1.0 <= seconds < 1.2  # not 1.3 s: the 300 ms of transcription is no speaking time
+
+
+def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monkeypatch) -> None:
+    from datetime import timedelta
+
+    class SlowFailing(FakeTranscriber):
+        def transcribe(self, _path: Path):
+            time.sleep(0.3)
+            raise RuntimeError("model failed")
+
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = SlowFailing()
+    instance.handle({"command": "start", "mode": "note"})
+    instance.active.started_at -= timedelta(seconds=1)
+    with pytest.raises(RuntimeError):
+        instance.stop()
+    [failed] = instance.store.search(status="failed")
+    assert 1.0 <= failed["duration_seconds"] < 1.2
+
+
+def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch) -> None:
+    from datetime import datetime
+
+    instance = service(tmp_path, monkeypatch)
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _event: None)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_k: notes.append((title, body))
+    )
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": "meeting"})
+    active = instance.active
+    begun = active.started_at.timestamp()
+    instance.check_recording(now=begun + 1.0)
+    assert not [title for title, _ in notes if "microphone" in title.lower()]
+    ended = {"input": "microphone", "at": "2026-12-07T12:04:31+00:00", "error": "I/O error"}
+    instance.recorder.endings.append(ended)
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    stopped = [body for title, body in notes if title == "Your microphone stopped"]
+    clock = datetime.fromisoformat(ended["at"]).astimezone().strftime("%H:%M")
+    assert stopped == [f"Your microphone stopped at {clock}; the call kept recording."]
+    finished = instance.handle({"command": "stop"})
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["inputs_ended"] == [ended]  # History shows it
+    # The next recording starts with nothing ended.
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert "inputs_ended" not in metadata
+
+
+def test_a_recording_that_ended_by_itself_counts_only_what_it_captured(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    class EndedEarly(FakeRecorder):
+        endings: list = []
+
+        def stop(self) -> Path:
+            _write_wav(self.path, seconds=0.5)  # the microphone died half a second in
+            return self.path
+
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = EndedEarly()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.recorder.endings = [{"input": "microphone", "at": "2026-12-07T12:04:00+00:00"}]
+    instance.active.started_at -= timedelta(seconds=5)  # stopped minutes later, say
+    finished = instance.handle({"command": "stop"})
+    row = instance.store.get(finished["transcript_id"])
+    assert row["duration_seconds"] == pytest.approx(0.5)
+
+
+def test_transcribe_again_keeps_which_input_stopped(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    ended = [{"input": "microphone", "at": "2026-12-07T12:04:00+00:00", "error": None}]
+    instance.recorder.endings = ended
+    instance.handle({"command": "start", "mode": "meeting"})
+    finished = instance.handle({"command": "stop"})
+    retried = instance.handle(
+        {"command": "retry_transcript", "transcript_id": finished["transcript_id"]}
+    )
+    assert retried["ok"] is True
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["inputs_ended"] == ended

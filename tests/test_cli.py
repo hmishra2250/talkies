@@ -448,3 +448,121 @@ def test_folders_from_the_command_line(capsys) -> None:
     assert cli.main(["folders", "delete", "Clients"]) == 0
     assert "its 1 item stays in History" in capsys.readouterr().out
     assert store.get(second)["folder_id"] is None and store.get(first) is not None
+
+
+def test_autostart_replaces_an_abandoned_socket(monkeypatch) -> None:
+    import socket
+    import tempfile
+    import threading
+
+    # Short: a socket's path is limited to about 100 characters.
+    folder = Path(tempfile.mkdtemp(prefix="tk", dir="/tmp"))
+    path = folder / "talkies.sock"
+    abandoned = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    abandoned.bind(str(path))  # a daemon that crashed: the file is left, nothing listens
+    abandoned.close()
+    assert path.exists()
+    monkeypatch.setattr(cli, "socket_path", lambda: path)
+    started: list[bool] = []
+
+    def start_daemon() -> None:
+        assert not path.exists()  # the stale endpoint was removed first
+        started.append(True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(1)
+
+        def answer() -> None:
+            connection, _ = server.accept()
+            connection.recv(65536)
+            connection.sendall(b'{"ok": true, "state": "idle"}\n')
+            connection.close()
+            server.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+
+    monkeypatch.setattr(cli, "_start_daemon", start_daemon)
+    try:
+        response = cli.send_request({"command": "status"}, timeout=2)
+        assert started == [True]
+        assert response == {"ok": True, "state": "idle"}
+    finally:
+        path.unlink(missing_ok=True)
+        (folder / "autostart.lock").unlink(missing_ok=True)
+        folder.rmdir()
+
+
+def test_no_autostart_leaves_the_socket_alone(monkeypatch) -> None:
+    import socket
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="tk", dir="/tmp"))
+    path = folder / "talkies.sock"
+    abandoned = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    abandoned.bind(str(path))
+    abandoned.close()
+    monkeypatch.setattr(cli, "socket_path", lambda: path)
+    monkeypatch.setattr(cli, "_start_daemon", lambda: pytest.fail("not asked to start it"))
+    try:
+        response = cli.send_request({"command": "status"}, autostart=False, timeout=1)
+        assert response["unreachable"] is True and path.exists()
+    finally:
+        path.unlink(missing_ok=True)
+        (folder / "autostart.lock").unlink(missing_ok=True)
+        folder.rmdir()
+
+
+def test_two_clients_replace_an_abandoned_socket_once(monkeypatch) -> None:
+    import socket
+    import tempfile
+    import threading
+
+    folder = Path(tempfile.mkdtemp(prefix="tk", dir="/tmp"))
+    path = folder / "talkies.sock"
+    abandoned = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    abandoned.bind(str(path))
+    abandoned.close()
+    monkeypatch.setattr(cli, "socket_path", lambda: path)
+    started: list[bool] = []
+    servers = []
+
+    def start_daemon() -> None:
+        started.append(True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(path))
+        server.listen(8)
+        servers.append(server)
+
+        def answer() -> None:
+            while True:  # a probe that only connects is answered by nothing
+                try:
+                    connection, _ = server.accept()
+                except OSError:
+                    return
+                if connection.recv(65536):
+                    connection.sendall(b'{"ok": true}\n')
+                connection.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+
+    monkeypatch.setattr(cli, "_start_daemon", start_daemon)
+    responses: list[dict] = []
+    clients = [
+        threading.Thread(
+            target=lambda: responses.append(cli.send_request({"command": "status"}, timeout=3))
+        )
+        for _ in range(2)
+    ]
+    try:
+        for client in clients:
+            client.start()
+        for client in clients:
+            client.join(10)
+        assert started == [True]  # the second found the daemon the first started
+        assert responses == [{"ok": True}, {"ok": True}]
+    finally:
+        for server in servers:
+            server.close()
+        path.unlink(missing_ok=True)
+        (folder / "autostart.lock").unlink(missing_ok=True)
+        folder.rmdir()

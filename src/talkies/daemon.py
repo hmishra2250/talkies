@@ -116,6 +116,7 @@ from .overlay import (
 from .platform import IS_MACOS, python_command
 from .store import (
     TranscriptStore,
+    _wav_seconds,
     is_private,
     meeting_title,
     recording_sidecar,
@@ -200,6 +201,7 @@ PARTIAL_WRITE_UP = (
 # Metadata the user made, kept when a recording is transcribed again.
 KEPT_ON_RETRY = (
     "notes",
+    "inputs_ended",  # how it was recorded, which a new transcription doesn't change
     "title",
     "sends",
     "summary",
@@ -371,6 +373,15 @@ def _notify_linux(summary: str, body: str, urgency: str) -> None:
             LOG.info("%s: %s", summary, body)
 
 
+def _clock(stamp: Any) -> str:
+    """ "12:04" for an ISO time, in local time; "–" when it can't be read."""
+
+    try:
+        return datetime.fromisoformat(str(stamp)).astimezone().strftime("%H:%M")
+    except ValueError:
+        return "–"
+
+
 @dataclass(slots=True)
 class ActiveRecording:
     mode: str
@@ -389,6 +400,8 @@ class ActiveRecording:
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
+    endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
+    recorded: float | None = None  # seconds recorded, measured when the recording stopped
     selection: str | None = None  # Command Mode: the text selected when it started
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
@@ -1750,6 +1763,19 @@ class TalkiesService:
             )
             if peak < SILENT_PEAK or written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4:
                 warning = MIC_SILENT
+        endings = self._input_endings()
+        for ending in endings[active.endings_noticed :]:
+            # An input that ended by itself (unplugged, failed); the recording goes on.
+            active.endings_noticed += 1
+            if active.mode == "meeting" and ending.get("input") == "microphone":
+                active.silent_noticed = True  # this says more than "the microphone is silent"
+                call_gone = any(other.get("input") == "call" for other in endings)
+                notify(
+                    "Your microphone stopped",
+                    f"Your microphone stopped at {_clock(ending.get('at'))}"
+                    + ("." if call_gone else "; the call kept recording."),
+                    urgency="critical",
+                )
         if active.mode == "meeting" and warning is None:
             # The microphone check above can't see the other side of the call stop.
             speaker_problem = getattr(self.recorder, "speaker_problem", None)
@@ -1772,6 +1798,14 @@ class TalkiesService:
         if warning != active.warning:
             active.warning = warning
             publish(self._recording_state())
+
+    def _input_endings(self) -> list[dict[str, Any]]:
+        """The recorder's inputs that ended before it was stopped (capture.Capture.endings)."""
+
+        endings = getattr(self.recorder, "endings", None)
+        if not isinstance(endings, list):
+            return []
+        return [dict(ending) for ending in list(endings) if isinstance(ending, dict)]
 
     def set_hands_free(self) -> dict[str, Any]:
         """The hold key was locked mid-recording: keep recording after it is released."""
@@ -1850,6 +1884,8 @@ class TalkiesService:
         self.speakers.restore()  # the user's audio comes back while Talkies transcribes
         if self.config.behavior.sound_cues and active.mode != "meeting":
             self.speakers.play("stop")
+        # Speaking time: the recording up to now, before the transcription (and whatever
+        # follows it) takes its time.
         recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
         timing: dict[str, float] = {}
         try:
@@ -1869,6 +1905,12 @@ class TalkiesService:
             raise
         self.active = None
         self._finishing = active
+        # Inputs that ended before the stop (a microphone unplugged mid-call): History says so.
+        ended = {"inputs_ended": endings} if (endings := self._input_endings()) else {}
+        if endings and (captured := _wav_seconds(path)):
+            # Every input may have ended long before the stop: only what was captured counts.
+            recorded = min(recorded, captured)
+        active.recorded = recorded  # for a spoken edit kept unedited (_keep_unedited)
         if active.speakers is not None:
             active.speakers.hear_the_rest()  # while the last words are transcribed
         timing["audio"] = time.perf_counter() - clock
@@ -1899,9 +1941,10 @@ class TalkiesService:
                     **({"notes": notes} if notes else {}),
                     **({"private": True} if active.private else {}),
                     **({"calendar": active.calendar} if active.calendar else {}),
+                    **ended,
                 },
                 status="failed",
-                duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
+                duration_seconds=recorded,
                 app_name=active.app_name,
             )
             recording_sidecar(path).unlink(missing_ok=True)  # the row has what it held
@@ -1979,6 +2022,7 @@ class TalkiesService:
             metadata = {**metadata, "private": True}
         if calendar := active.calendar:  # read once: the row and the note name it alike
             metadata = {**metadata, "calendar": calendar}
+        metadata = {**metadata, **ended}
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
@@ -2000,9 +2044,7 @@ class TalkiesService:
                     metadata=metadata,
                     status="cancelled",
                     raw_text=raw_text,
-                    duration_seconds=(
-                        datetime.now().astimezone() - active.started_at
-                    ).total_seconds(),
+                    duration_seconds=recorded,
                     app_name=active.app_name,
                 )
             else:
@@ -2088,7 +2130,7 @@ class TalkiesService:
             metadata={**metadata, **temporary},
             status="cancelled" if cancelled else "saved" if text else "failed",
             raw_text=raw_text,
-            duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
+            duration_seconds=recorded,
             app_name=active.app_name,
         )
         if active.mode == "meeting":
@@ -2366,7 +2408,8 @@ class TalkiesService:
                 metadata={**metadata, "spoken_edit_refused": reason},
                 status="saved",
                 raw_text=raw_text,
-                duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
+                duration_seconds=active.recorded
+                or (datetime.now().astimezone() - active.started_at).total_seconds(),
                 app_name=active.app_name,
             )
         notify("Not edited", reason, urgency="low")

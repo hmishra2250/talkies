@@ -1239,7 +1239,7 @@ function detailCard(item) {
   if (failed) {
     return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
       <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
-      ${discarded}${player(item)}
+      ${inputsEnded(item)}${discarded}${player(item)}
       <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
@@ -1276,7 +1276,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -1285,6 +1285,22 @@ function detailCard(item) {
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+}
+
+// An input that ended while it recorded (a microphone unplugged mid-call), and what went on.
+function inputsEnded(item) {
+  const ended = item.metadata?.inputs_ended;
+  if (!Array.isArray(ended) || !ended.length) return "";
+  const meeting = item.mode === "meeting";
+  const gone = new Set(ended.map((e) => e?.input));
+  return ended.map((e) => {
+    const at = timeLabel(e?.at);
+    const when = at ? ` at ${at}` : "";
+    if (e?.input === "call") {
+      return `<p class="why">The other side of the call stopped recording${esc(when)}${gone.has("microphone") ? "." : "; your microphone kept recording."}</p>`;
+    }
+    return `<p class="why">Your microphone stopped${esc(when)}${meeting && !gone.has("call") ? "; the call kept recording." : "."}</p>`;
+  }).join("");
 }
 
 // A dictation the local model rewrote for its app (not one pasted as spoken, or put back).
