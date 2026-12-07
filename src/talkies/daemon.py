@@ -4292,11 +4292,12 @@ class TalkiesService:
                 "sources": [],
                 "message": ask.no_match_message(terms, question),
             }
-        chosen = ask.choose(ranked, notes, ask.excerpt_budget(provider.window_chars, question))
-        # Oldest meeting first, so a decision that changed reads in order; its passages in the
-        # order they were said, its notes first.
-        meetings = sorted({p.meeting_id for p in chosen}, key=lambda i: str(rows[i]["created_at"]))
-        refs = {f"M{number}": meeting_id for number, meeting_id in enumerate(meetings, start=1)}
+        # As much as fits the model's window whole, with room for its answer (ask.fit).
+        chosen, prompt, refs = ask.fit(question, ranked, notes, rows, provider.window_chars)
+        if not chosen:
+            raise ValueError(
+                "The model's window is too small to ask about meetings: choose another in Settings"
+            )
         sources = [
             {
                 "ref": ref,
@@ -4312,20 +4313,6 @@ class TalkiesService:
         answer["searched"] = len(rows)
         if preview:
             return {**answer, "answer": None, "preview": True}
-        prompt = ask.build_prompt(
-            question,
-            [
-                (
-                    ref,
-                    rows[meeting_id],
-                    sorted(
-                        (p for p in chosen if p.meeting_id == meeting_id),
-                        key=lambda p: p.position,
-                    ),
-                )
-                for ref, meeting_id in refs.items()
-            ],
-        )
         # Made private (or deleted) since it was searched: nothing is sent.
         for meeting_id in refs.values():
             current = self.store.get(meeting_id)
