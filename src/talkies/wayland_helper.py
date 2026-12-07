@@ -1,0 +1,584 @@
+"""Talkies' helper in a GNOME Wayland session: paste through the desktop portal, and name the
+app in front through AT-SPI.
+
+Wayland gives an ordinary program no way to press keys in another app, to own the clipboard
+without a focused window, or to ask which window is in front. GNOME offers each through a
+service on the session bus instead:
+
+- **Keys:** the RemoteDesktop portal (``org.freedesktop.portal.RemoteDesktop``) with only the
+  keyboard. GNOME asks once ("Allow remote interaction"); the portal then hands back a restore
+  token, kept in the token file, and later sessions start without asking until the user
+  revokes it (``persist_mode`` 2).
+- **Clipboard:** the same session's Clipboard portal (``org.freedesktop.portal.Clipboard``):
+  the helper offers the text, and writes it to each app that pastes it.
+- **The app in front:** AT-SPI, the accessibility bus every GTK and Qt app (and Firefox and
+  Chrome with accessibility on) registers with: the app whose window is active.
+
+Gio and Atspi come from PyGObject, which Talkies' own Python lacks, so this file runs under
+the system Python (python3-gi), like the window (gnome_window.py) and the top-bar icon
+(linux_tray.py). It imports only the standard library and gi. It speaks JSON lines: one
+request a line on stdin, one answer a line on stdout. Text passes through and is never logged.
+
+    python3 -I wayland_helper.py --token-file PATH
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import contextlib
+import json
+import os
+import select
+import sys
+import threading
+import time
+from typing import Any
+
+PORTAL = "org.freedesktop.portal.Desktop"
+PORTAL_PATH = "/org/freedesktop/portal/desktop"
+REMOTE_DESKTOP = "org.freedesktop.portal.RemoteDesktop"
+CLIPBOARD = "org.freedesktop.portal.Clipboard"
+REQUEST = "org.freedesktop.portal.Request"
+SESSION = "org.freedesktop.portal.Session"
+KEYBOARD = 1
+PERSIST_UNTIL_REVOKED = 2
+CALL_TIMEOUT_MS = 5000
+# Long enough to read the dialog and choose; a paste waiting on it waits this long at most.
+GRANT_TIMEOUT_SECONDS = 120.0
+READ_TIMEOUT_SECONDS = 1.0
+SETTLE_SECONDS = 0.3
+KEY_GAP_SECONDS = 0.02
+
+# X keysyms: the portal turns each into a key of the current layout, so Ctrl+V is Ctrl+V
+# whatever the layout.
+KEYSYMS = {
+    "ctrl": 0xFFE3,
+    "shift": 0xFFE1,
+    "alt": 0xFFE9,
+    "super": 0xFFEB,
+    "return": 0xFF0D,
+    "a": 0x61,
+    "c": 0x63,
+    "v": 0x76,
+    "z": 0x7A,
+}
+
+TEXT_TYPES = ("text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT")
+
+
+class PortalError(RuntimeError):
+    pass
+
+
+class Refused(PortalError):
+    """The user said no (or closed the dialog)."""
+
+
+def keysyms(combo: str) -> list[int]:
+    """``ctrl+shift+v`` as keysyms, in press order."""
+
+    names = [part.strip().casefold() for part in combo.split("+") if part.strip()]
+    if not names or any(name not in KEYSYMS for name in names):
+        raise ValueError(f"Unknown key combination: {combo}")
+    return [KEYSYMS[name] for name in names]
+
+
+def text_offer(text: str) -> dict[str, bytes]:
+    data = text.encode("utf-8")
+    return dict.fromkeys(TEXT_TYPES, data)
+
+
+def pick_type(types: list[str]) -> str | None:
+    """The type to read the clipboard as: its text, else its first real type (an image)."""
+
+    for kind in TEXT_TYPES:
+        if kind in types:
+            return kind
+    for kind in types:
+        if "/" in kind:
+            return kind
+    return None
+
+
+class Portal:
+    """One RemoteDesktop session with the keyboard and, when GNOME allows it, the clipboard."""
+
+    def __init__(self, token_file: str | None) -> None:
+        from gi.repository import Gio
+
+        self.token_file = token_file
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.sender = self.bus.get_unique_name()[1:].replace(".", "_")
+        self.session: str | None = None
+        self.clipboard = False
+        # Set when the user said no, or stopped the session from the top bar: nothing asks
+        # again until Talkies restarts or the user asks (start with ask=True).
+        self.stopped: str | None = None
+        self.lock = threading.Lock()
+        self.counter = 0
+        self.pending: dict[str, tuple[threading.Event, list[Any]]] = {}
+        self.offer: dict[str, bytes] = {}
+        self.owned_types: list[str] = []  # what the clipboard holds now, as the portal said
+        self.own = False
+        self.bus.signal_subscribe(
+            PORTAL, REQUEST, "Response", None, None, 0, self._on_response, None
+        )
+        self.bus.signal_subscribe(
+            PORTAL, CLIPBOARD, "SelectionTransfer", PORTAL_PATH, None, 0, self._on_transfer, None
+        )
+        self.bus.signal_subscribe(
+            PORTAL, CLIPBOARD, "SelectionOwnerChanged", PORTAL_PATH, None, 0, self._on_owner, None
+        )
+        self.bus.signal_subscribe(PORTAL, SESSION, "Closed", None, None, 0, self._on_closed, None)
+
+    # Signals arrive on the main loop (main thread); requests run on the worker thread.
+
+    def _on_response(self, _bus, _sender, path, _iface, _signal, params, _data) -> None:
+        waiter = self.pending.pop(path, None)
+        if waiter:
+            waiter[1].extend(params.unpack())
+            waiter[0].set()
+
+    def _on_closed(self, _bus, _sender, path, _iface, _signal, _params, _data) -> None:
+        if path == self.session:
+            self.session = None
+            self.clipboard = False
+            self.stopped = "Pasting was stopped from the top bar"
+
+    def _on_owner(self, _bus, _sender, _path, _iface, _signal, params, _data) -> None:
+        session, options = params.unpack()
+        if session != self.session:
+            return
+        self.owned_types = list(options.get("mime_types", []))
+        self.own = bool(options.get("session_is_owner", False))
+
+    def _on_transfer(self, _bus, _sender, _path, _iface, _signal, params, _data) -> None:
+        session, kind, serial = params.unpack()
+        if session != self.session:
+            return
+        data = self.offer.get(kind)
+        threading.Thread(target=self._write, args=(serial, data), daemon=True).start()
+
+    def _write(self, serial: int, data: bytes | None) -> None:
+        from gi.repository import GLib
+
+        ok = False
+        try:
+            if data is not None:
+                fd = self._fd_call("SelectionWrite", GLib.Variant("(ou)", (self.session, serial)))
+                with os.fdopen(fd, "wb") as out:
+                    out.write(data)
+                ok = True
+        except (OSError, PortalError, GLib.Error):
+            ok = False
+        with contextlib.suppress(PortalError):
+            self._call(CLIPBOARD, "SelectionWriteDone", ("(oub)", (self.session, serial, ok)))
+
+    def _call(self, iface: str, method: str, args: tuple[str, tuple] | None) -> Any:
+        from gi.repository import Gio, GLib
+
+        try:
+            result = self.bus.call_sync(
+                PORTAL,
+                PORTAL_PATH,
+                iface,
+                method,
+                GLib.Variant(*args) if args else None,
+                None,
+                Gio.DBusCallFlags.NONE,
+                CALL_TIMEOUT_MS,
+                None,
+            )
+        except GLib.Error as exc:
+            raise PortalError(exc.message) from exc
+        return result.unpack() if result is not None else None
+
+    def _fd_call(self, method: str, args) -> int:
+        from gi.repository import Gio, GLib
+
+        try:
+            result, fds = self.bus.call_with_unix_fd_list_sync(
+                PORTAL,
+                PORTAL_PATH,
+                CLIPBOARD,
+                method,
+                args,
+                GLib.VariantType("(h)"),
+                Gio.DBusCallFlags.NONE,
+                CALL_TIMEOUT_MS,
+                None,
+                None,
+            )
+        except GLib.Error as exc:
+            raise PortalError(exc.message) from exc
+        return fds.get(result.unpack()[0])
+
+    def _token(self) -> str:
+        self.counter += 1
+        return f"talkies{os.getpid()}_{self.counter}"
+
+    def _request(
+        self, method: str, signature: str, args: tuple, options: dict, timeout: float
+    ) -> dict:
+        """Call a portal method that answers with a Request, and wait for its Response."""
+
+        from gi.repository import GLib
+
+        token = self._token()
+        path = f"/org/freedesktop/portal/desktop/request/{self.sender}/{token}"
+        event = threading.Event()
+        answer: list[Any] = []
+        self.pending[path] = (event, answer)
+        options = {"handle_token": GLib.Variant("s", token), **options}
+        try:
+            self._call(REMOTE_DESKTOP, method, (signature, (*args, options)))
+        except PortalError:
+            self.pending.pop(path, None)
+            raise
+        if not event.wait(timeout):
+            self.pending.pop(path, None)
+            raise PortalError(f"No answer from the desktop portal to {method}")
+        code, results = answer
+        if code == 1:
+            raise Refused("Remote interaction was not allowed")
+        if code != 0:
+            raise PortalError(f"The desktop portal could not {method} ({code})")
+        return results
+
+    def _read_token(self) -> str | None:
+        if not self.token_file:
+            return None
+        try:
+            with open(self.token_file, encoding="utf-8") as handle:
+                return handle.read().strip() or None
+        except OSError:
+            return None
+
+    def _save_token(self, token: str | None) -> None:
+        if not self.token_file or not token:
+            return
+        folder = os.path.dirname(self.token_file)
+        if folder:
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+        temporary = f"{self.token_file}.tmp"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(token)
+        os.replace(temporary, self.token_file)
+
+    def start(self, ask: bool = False) -> dict[str, Any]:
+
+        with self.lock:
+            if self.session:
+                return self.status()
+            if self.stopped and not ask:
+                raise Refused(self.stopped)
+            self.stopped = None
+            try:
+                return self._start()
+            except Refused as exc:
+                self.stopped = str(exc)
+                raise
+
+    def _start(self) -> dict[str, Any]:
+        from gi.repository import GLib
+
+        for attempt in range(2):
+            try:
+                results = self._request(
+                    "CreateSession",
+                    "(a{sv})",
+                    (),
+                    {"session_handle_token": GLib.Variant("s", self._token())},
+                    CALL_TIMEOUT_MS / 1000,
+                )
+                break
+            except Refused:
+                raise
+            except PortalError:
+                if attempt:
+                    raise
+                time.sleep(1)  # GNOME's half of the portal may still be starting
+        session = str(results["session_handle"])
+        # Before SelectDevices: the portal takes it only on a new session.
+        try:
+            self._call(CLIPBOARD, "RequestClipboard", ("(oa{sv})", (session, {})))
+            asked_clipboard = True
+        except PortalError as exc:
+            asked_clipboard = False  # an older portal: keys only
+            if os.environ.get("TALKIES_WAYLAND_DEBUG"):
+                print(f"RequestClipboard: {exc}", file=sys.stderr)
+        options = {
+            "types": GLib.Variant("u", KEYBOARD),
+            "persist_mode": GLib.Variant("u", PERSIST_UNTIL_REVOKED),
+        }
+        restore = self._read_token()
+        if restore:
+            options["restore_token"] = GLib.Variant("s", restore)
+        self._request("SelectDevices", "(oa{sv})", (session,), options, CALL_TIMEOUT_MS / 1000)
+        self.session = session
+        try:
+            results = self._request("Start", "(osa{sv})", (session, ""), {}, GRANT_TIMEOUT_SECONDS)
+        except PortalError:
+            self.close()
+            raise
+        if os.environ.get("TALKIES_WAYLAND_DEBUG"):
+            shown = {k: v for k, v in results.items() if k != "restore_token"}
+            print(f"Start: asked clipboard {asked_clipboard}, {shown}", file=sys.stderr)
+        self.clipboard = asked_clipboard and bool(results.get("clipboard_enabled", False))
+        self._save_token(results.get("restore_token"))
+        if not int(results.get("devices", 0)) & KEYBOARD:
+            self.close()
+            raise Refused("The keyboard was not shared")
+        # GNOME adds the session's keyboard a moment after Start answers: a key sent
+        # sooner can be lost (tested: the Ctrl of the first Ctrl+A went missing).
+        # The first key of a new session sometimes loses its modifier anyway (1 in 15
+        # in a test): a tap of Ctrl, which does nothing alone, takes that place (0 in 45).
+        time.sleep(SETTLE_SECONDS)
+        self._send(KEYSYMS["ctrl"], 1)
+        self._send(KEYSYMS["ctrl"], 0)
+        time.sleep(SETTLE_SECONDS)
+        return self.status()
+
+    def _send(self, keysym: int, state: int) -> None:
+        self._call(
+            REMOTE_DESKTOP,
+            "NotifyKeyboardKeysym",
+            ("(oa{sv}iu)", (self.session, {}, keysym, state)),
+        )
+
+    def status(self) -> dict[str, Any]:
+        return {"session": bool(self.session), "clipboard": self.clipboard, "stopped": self.stopped}
+
+    def close(self) -> None:
+        from gi.repository import Gio
+
+        session, self.session = self.session, None
+        self.clipboard = False
+        if session:
+            with contextlib.suppress(Exception):  # it may be gone already
+                self.bus.call_sync(
+                    PORTAL,
+                    session,
+                    SESSION,
+                    "Close",
+                    None,
+                    None,
+                    Gio.DBusCallFlags.NONE,
+                    CALL_TIMEOUT_MS,
+                    None,
+                )
+
+    def keys(self, combo: str) -> None:
+        codes = keysyms(combo)
+        self.start()
+        pressed: list[int] = []
+        try:
+            for code in codes:
+                self._send(code, 1)
+                pressed.append(code)
+                time.sleep(KEY_GAP_SECONDS)
+        finally:
+            for code in reversed(pressed):
+                self._send(code, 0)
+
+    def set_clipboard(self, offer: dict[str, bytes]) -> None:
+        self.start()
+        if not self.clipboard:
+            raise PortalError("The desktop portal did not share the clipboard")
+        self.offer = dict(offer)
+        self._call(
+            CLIPBOARD,
+            "SetSelection",
+            ("(oa{sv})", (self.session, {"mime_types": _string_list(list(offer))})),
+        )
+
+    def get_clipboard(self) -> tuple[str, bytes] | None:
+        """What the clipboard holds: (its type, its bytes), or None when empty or unknown."""
+
+        self.start()
+        if not self.clipboard:
+            raise PortalError("The desktop portal did not share the clipboard")
+        if self.own:
+            kind = pick_type(list(self.offer))
+            return (kind, self.offer[kind]) if kind else None
+        kind = pick_type(self.owned_types)
+        if not kind:
+            return None
+        from gi.repository import GLib
+
+        fd = self._fd_call("SelectionRead", GLib.Variant("(os)", (self.session, kind)))
+        return (kind, _read_all(fd))
+
+
+def _string_list(values: list[str]):
+    from gi.repository import GLib
+
+    return GLib.Variant("as", values)
+
+
+def _read_all(fd: int) -> bytes:
+    """Read until the writer closes, giving up on an app that never finishes."""
+
+    chunks = []
+    deadline = time.monotonic() + READ_TIMEOUT_SECONDS
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                break
+            ready, _, _ = select.select([fd], [], [], left)
+            if not ready:
+                break
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(chunks)
+
+
+class Focus:
+    """The app in front, through AT-SPI."""
+
+    def __init__(self) -> None:
+        self.atspi = None
+        self.last: Any = None  # the app that was in front last time: checked first
+
+    def _load(self):
+        if self.atspi is None:
+            import gi
+
+            gi.require_version("Atspi", "2.0")
+            from gi.repository import Atspi
+
+            Atspi.init()
+            Atspi.set_timeout(250, 2000)  # a hung app must not hang a dictation
+            self.atspi = Atspi
+        return self.atspi
+
+    def _active(self, app) -> bool:
+        atspi = self.atspi
+        for index in range(min(app.get_child_count(), 50)):
+            window = app.get_child_at_index(index)
+            if window is not None and window.get_state_set().contains(atspi.StateType.ACTIVE):
+                return True
+        return False
+
+    def focused(self) -> dict[str, Any] | None:
+        atspi = self._load()
+        desktop = atspi.get_desktop(0)
+        apps = []
+        if self.last is not None:
+            apps.append(self.last)
+        apps.extend(desktop.get_child_at_index(i) for i in range(desktop.get_child_count()))
+        for app in apps:
+            try:
+                if app is None or not self._active(app):
+                    continue
+                name = app.get_name() or ""
+                if name == "gnome-shell":
+                    continue  # the top bar or overview, not an app to type into
+                self.last = app
+                return {"pid": int(app.get_process_id()), "name": name}
+            except Exception:  # noqa: BLE001 - an app quit or did not answer
+                continue
+        self.last = None
+        return None
+
+
+def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict[str, Any]:
+    op = request.get("op")
+    if op == "ping":
+        return {"ok": True}
+    if op == "focused":
+        return {"ok": True, "app": focus.focused()}
+    if portal is None:
+        return {"ok": False, "error": "No session bus", "kind": "unavailable"}
+    try:
+        if op == "start":
+            return {"ok": True, **portal.start(ask=bool(request.get("ask")))}
+        if op == "status":
+            return {"ok": True, **portal.status()}
+        if op == "keys":
+            portal.keys(str(request["combo"]))
+            return {"ok": True}
+        if op == "set_clipboard":
+            if "text" in request:
+                offer = text_offer(str(request["text"]))
+            else:
+                offer = {str(request["type"]): base64.b64decode(request["data"])}
+            portal.set_clipboard(offer)
+            return {"ok": True}
+        if op == "get_clipboard":
+            held = portal.get_clipboard()
+            if held is None:
+                return {"ok": True, "empty": True}
+            kind, data = held
+            if kind in TEXT_TYPES:
+                return {"ok": True, "text": data.decode("utf-8", errors="replace")}
+            return {"ok": True, "type": kind, "data": base64.b64encode(data).decode("ascii")}
+        if op == "close":
+            portal.close()
+            return {"ok": True}
+    except Refused as exc:
+        return {"ok": False, "error": str(exc), "kind": "refused"}
+    except (PortalError, ValueError, KeyError) as exc:
+        return {"ok": False, "error": str(exc), "kind": "failed"}
+    return {"ok": False, "error": f"Unknown request: {op}", "kind": "failed"}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--token-file")
+    parser.add_argument("--check", action="store_true", help="exit 0 when gi and Gio load")
+    args = parser.parse_args(argv)
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import GLib
+    except (ImportError, ValueError):
+        return 3
+    if args.check:
+        return 0
+    try:
+        portal: Portal | None = Portal(args.token_file)
+    except GLib.Error:
+        portal = None
+    focus = Focus()
+    loop = GLib.MainLoop()
+    out_lock = threading.Lock()
+
+    def answer(reply: dict[str, Any]) -> None:
+        with out_lock:
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
+
+    def serve() -> None:
+        for line in sys.stdin:
+            try:
+                request = json.loads(line)
+            except ValueError:
+                answer({"ok": False, "error": "Not JSON", "kind": "failed"})
+                continue
+            try:
+                reply = handle(portal, focus, request)
+            except Exception as exc:  # noqa: BLE001 - one bad request must not end the helper
+                reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "kind": "failed"}
+            reply["id"] = request.get("id")
+            answer(reply)
+        GLib.idle_add(loop.quit)
+
+    threading.Thread(target=serve, name="talkies-wayland-requests", daemon=True).start()
+    with contextlib.suppress(KeyboardInterrupt):
+        loop.run()
+    if portal is not None:
+        portal.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

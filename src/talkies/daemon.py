@@ -32,6 +32,7 @@ from . import (
     macos_window,
     speech_model,
     systap,
+    wayland,
 )
 from .audio import DEFAULT_MICROPHONE, AudioError, input_devices, make_recorder, tail_level
 from .companion import (
@@ -3184,15 +3185,19 @@ class TalkiesService:
                     or f"Allow Input Monitoring for {_permission_subject()}, then restart Talkies."
                 ),
             }
-        return {
+        info = {
             "binding": self.config.behavior.hold_key,
             "available": bool(listener and listener.running),
+            "session": wayland.session_type(),
             "recommendation": recommendation or "Capture your Copilot key",
             "recommendation_reason": (
                 "The X11 key map cannot confirm a physical key. Select Capture key press, then "
                 "press your Copilot key once to identify its actual signal."
             ),
         }
+        if info["session"] == wayland.WAYLAND and not info["available"]:
+            info["problem"] = wayland.hold_key_advice()
+        return info
 
     def start_hotkey_capture(self) -> dict[str, Any]:
         with self._operation_lock:
@@ -3201,7 +3206,13 @@ class TalkiesService:
             if not self.hotkeys or not self.hotkeys.running:
                 raise RuntimeError(
                     "Key detection requires a running hotkey listener"
-                    + (" (check Input Monitoring permission)" if IS_MACOS else " (X11 only)")
+                    + (
+                        " (check Input Monitoring permission)"
+                        if IS_MACOS
+                        else f" ({wayland.hold_key_advice()})"
+                        if wayland.is_wayland()
+                        else " (X11 only)"
+                    )
                 )
             return self.hotkeys.begin_capture()
 
@@ -3521,6 +3532,13 @@ def open_permissions() -> dict[str, Any]:
     return {"ok": True, "opened": ACCESSIBILITY_SETTINGS_URL}
 
 
+def _open_wayland_portal() -> None:
+    try:
+        wayland.start_portal()
+    except wayland.HelperError as exc:
+        LOG.warning("Pasting on Wayland is off: %s. Text will be copied only.", exc)
+
+
 def _mac_hotkey_reason(binding: str) -> str:
     keys = (
         "Hold Fn (Globe) to dictate, press Space while holding it for hands-free, Esc cancels "
@@ -3615,9 +3633,18 @@ class Daemon:
                 )
             )
             return listener[0]
-        x11_session = os.environ.get("XDG_SESSION_TYPE") in {None, "x11"}
-        if x11_session and os.environ.get("DISPLAY"):
+        session = wayland.session_type()
+        if session == wayland.X11:
             listener.append(XInputHotkeyListener(callback, hold_key=behavior.hold_key))
+            return listener[0]
+        if session == wayland.WAYLAND:
+            from .evdev_keys import EvdevHotkeyListener, readable_keyboards
+
+            if not readable_keyboards():
+                # The GNOME toggle shortcut (talkies toggle) still works meanwhile.
+                LOG.warning("Hold key off on Wayland: %s", wayland.hold_key_advice())
+                return None
+            listener.append(EvdevHotkeyListener(callback, hold_key=behavior.hold_key))
             return listener[0]
         return None
 
@@ -3689,6 +3716,11 @@ class Daemon:
             # The SwiftUI window, rebuilt after an update changed it (seconds of swiftc).
             threading.Thread(
                 target=macos_window.available, name="talkies-window-build", daemon=True
+            ).start()
+        if not IS_MACOS and wayland.is_wayland() and self.service.config.behavior.paste:
+            # GNOME asks the first time ever: better now than in the middle of a dictation.
+            threading.Thread(
+                target=_open_wayland_portal, name="talkies-wayland-portal", daemon=True
             ).start()
         self.hotkeys = self._create_hotkey_listener()
         if self.hotkeys:
