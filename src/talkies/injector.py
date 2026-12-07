@@ -85,6 +85,10 @@ FOCUS_CHANGED = (
     "Another app came to the front, so the result was not pasted there. "
     "It is on the clipboard and in History"
 )
+FIELD_CHANGED = (
+    "The selection moved to another window, field or place, so the result was not pasted "
+    "there. It is on the clipboard and in History"
+)
 
 
 # Mac terminals: their text is the session, not an editable field; keys there go to the shell.
@@ -182,10 +186,17 @@ class Destination:
 
     @property
     def known(self) -> bool:
-        """Whether anything beyond the app or window was read."""
+        """Whether anything beyond the app was read."""
 
         parts = (self.window, self.window_number, self.field, self.span)
         return any(part is not None for part in parts)
+
+    @property
+    def verifiable(self) -> bool:
+        """Whether the field and the place in it were both read: only then can the same words
+        selected in another field, or further on in this one, be told apart."""
+
+        return self.field is not None and self.span is not None
 
 
 def _mac_destination(pid: str) -> Destination:
@@ -304,7 +315,10 @@ def _run_bytes(command: list[str], *, data: bytes | None = None) -> bytes | None
             command, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False
         )
         return b"" if result.returncode == 0 else None
-    result = subprocess.run(command, capture_output=True, check=False)
+    try:  # an app that never hands its clipboard over must not hold up a paste
+        result = subprocess.run(command, capture_output=True, check=False, timeout=5)
+    except subprocess.TimeoutExpired:
+        return None
     return result.stdout if result.returncode == 0 else None
 
 
@@ -347,6 +361,28 @@ def _saved_text(saved: Saved) -> str | None:
 def _x11_text() -> str | None:
     text = _run([*_X11_CLIPBOARD, "-o"])
     return text.stdout if text.returncode == 0 else None
+
+
+def _lines(text: str | None) -> str | None:
+    return None if text is None else text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _holds_only(saved: Saved, text: str) -> bool:
+    """Whether a clipboard (as read now) holds just ``text``, as Talkies placed it: the same
+    text, and nothing besides (another copy of the same words with formatting is not it)."""
+
+    return saved is not None and saved[0] == "text" and _lines(str(saved[1])) == _lines(text)
+
+
+def _x11_holds_only(text: str) -> bool:
+    from .linux_clipboard import is_text
+
+    targets = _run([*_X11_CLIPBOARD, "-t", "TARGETS", "-o"])
+    names = targets.stdout.split() if targets.returncode == 0 else []
+    if any("/" in name and not is_text(name) for name in names):
+        return False
+    held = _x11_text()
+    return held is not None and _holds_only(("text", held), text)
 
 
 def _x11_clipboard() -> Saved:
@@ -494,9 +530,11 @@ def _wayland_terminal(target: str | None) -> bool:
     return active_window_paste_shortcut(target) != "ctrl+v"
 
 
-def _wayland_saved() -> Saved:
+def _wayland_saved(every: bool = True) -> Saved:
+    """The clipboard: every type (to put back), or its text alone (``every`` False)."""
+
     try:
-        return wayland.clipboard_get()
+        return wayland.clipboard_get(every=every)
     except wayland.HelperError:
         return None
 
@@ -535,8 +573,10 @@ class TextInjector:
     def confirm_destination(self, start: Destination | None) -> bool | None:
         """Whether the keyboard is still where ``start`` was taken: the same app or window in
         front, and the same window, control and selected range in it, each that could be read
-        then. False when any of them differs or can't be read now; None when nothing beyond the
-        app could be read at the start (nothing to compare)."""
+        then. False when any of them differs or can't be read now. True only when the control
+        and its range were both read and are the same; None when they weren't both read at the
+        start, so the same words selected elsewhere in the window can't be told apart (what
+        was read still matches: the caller decides, and says it wasn't verified)."""
 
         if start is None:
             return None
@@ -562,7 +602,14 @@ class TextInjector:
                 continue
             if after is None or not (equal(before, after) if equal else before == after):
                 return False
-        return True
+        return True if start.verifiable else None
+
+    def _still_there(self, destination: Destination | None) -> None:
+        """Just before the paste key of an edit of a selection: FocusChanged (the result left on
+        the clipboard) when the keyboard has moved from where the edit started."""
+
+        if destination is not None and self.confirm_destination(destination) is False:
+            raise FocusChanged(FIELD_CHANGED)
 
     def inject(
         self,
@@ -572,6 +619,7 @@ class TextInjector:
         target_window_id: str | None = None,
         submit: bool = False,
         same_target: bool = False,
+        destination: Destination | None = None,
     ) -> bool:
         """Paste the text (or only copy it), then press Return if ``submit``.
 
@@ -579,7 +627,9 @@ class TextInjector:
         Return there would send whatever draft that other window holds. A dictation follows
         the focus to whichever app is in front; with ``same_target`` (a command, which
         replaces a selection) a different app in front raises FocusChanged instead, with the
-        text left on the clipboard.
+        text left on the clipboard. With ``destination`` (from capture_destination, where an
+        edit of a selection started), the window, field and range are checked again just
+        before the paste key, after the clipboard has been prepared.
         """
 
         if not text:
@@ -591,6 +641,7 @@ class TextInjector:
                 target_app_id=target_window_id,
                 submit=submit,
                 same_target=same_target,
+                destination=destination,
             )
         if wayland.is_wayland():
             return self._inject_wayland(
@@ -599,6 +650,7 @@ class TextInjector:
                 target=target_window_id,
                 submit=submit,
                 same_target=same_target,
+                destination=destination,
             )
         if not shutil.which("xclip"):
             raise InjectionError("xclip is required for clipboard injection")
@@ -623,6 +675,12 @@ class TextInjector:
                 if current != target and same_target:
                     clipboard_changed = False  # the text stays there for the user to paste
                     raise FocusChanged(FOCUS_CHANGED)
+                if same_target and destination is not None:
+                    try:
+                        self._still_there(destination)
+                    except FocusChanged:
+                        clipboard_changed = False
+                        raise
                 moved = current != target
                 if moved:
                     LOG.warning(
@@ -652,7 +710,7 @@ class TextInjector:
             if self.restore_clipboard and clipboard_changed and paste:
                 time.sleep(self.restore_delay_ms / 1000)
                 # Only over the text placed here: a copy made meanwhile stays.
-                if _x11_text() == text:
+                if _x11_holds_only(text):
                     _x11_restore(previous)
                 else:
                     LOG.info("Something was copied meanwhile: the clipboard is left as it is")
@@ -919,6 +977,7 @@ class TextInjector:
         target: str | None,
         submit: bool = False,
         same_target: bool = False,
+        destination: Destination | None = None,
     ) -> bool:
         """Wayland: the clipboard and the keys go through the desktop portal (wayland.py).
 
@@ -943,6 +1002,12 @@ class TextInjector:
             if same_target and moved:
                 restore = False  # the text stays there for the user to paste
                 raise FocusChanged(FOCUS_CHANGED)
+            if same_target and destination is not None:
+                try:
+                    self._still_there(destination)
+                except FocusChanged:
+                    restore = False
+                    raise
             if moved:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active window instead"
@@ -961,7 +1026,7 @@ class TextInjector:
             if restore:
                 time.sleep(self.restore_delay_ms / 1000)
                 # Only over the text placed here: a copy made meanwhile stays.
-                if _saved_text(_wayland_saved()) == text:
+                if _holds_only(_wayland_saved(every=False), text):
                     wayland.clipboard_restore(previous)
                 else:
                     LOG.info("Something was copied meanwhile: the clipboard is left as it is")
@@ -983,7 +1048,7 @@ class TextInjector:
                 return None
             for _ in range(15):
                 time.sleep(0.02)
-                held = _saved_text(_wayland_saved())
+                held = _saved_text(_wayland_saved(every=False))
                 if held is not None and held != marker:
                     return held or None
             return None
@@ -1001,6 +1066,7 @@ class TextInjector:
         target_app_id: str | None,
         submit: bool = False,
         same_target: bool = False,
+        destination: Destination | None = None,
     ) -> bool:
         from . import macos
 
@@ -1018,15 +1084,21 @@ class TextInjector:
             # would see only the text, and the next paste would lose the formatting.
             board = _general_pasteboard()
             previous = _mac_pasteboard_items(board)
+        before = board.changeCount() if board is not None else None
         if not macos.write_clipboard(text):
             raise InjectionError("Could not update the clipboard")
         if not paste:
             return False
-        # The pasteboard counts each change: put back only over the text placed here.
+        # The pasteboard counts each change: put back only over the text placed here. pbcopy
+        # changes it once; more means something else was copied as it wrote.
         placed = board.changeCount() if board is not None else None
+        if placed is not None and placed != before + 1:
+            previous = []
         current, _name = macos.frontmost_app()
         if same_target and target_app_id and current != target_app_id:
             raise FocusChanged(FOCUS_CHANGED)  # the text stays on the clipboard
+        if same_target:
+            self._still_there(destination)  # the text stays on the clipboard
         try:
             moved = bool(target_app_id) and current != target_app_id
             if moved:

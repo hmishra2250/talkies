@@ -355,7 +355,9 @@ def test_the_linux_destination_asks_the_helper_for_the_app_dictated_into(monkeyp
     monkeypatch.setattr(
         linux_context,
         "focus",
-        lambda window=None, pid=None, **_k: asked.append((window, pid)) or {"field": "f"},
+        lambda window=None, pid=None, **_k: (
+            asked.append((window, pid)) or {"field": "f", "span": [3, 4]}
+        ),
         raising=False,
     )
     paster = injector.TextInjector()
@@ -364,6 +366,58 @@ def test_the_linux_destination_asks_the_helper_for_the_app_dictated_into(monkeyp
     assert paster.confirm_destination(start) is True
     x11.window = "11"
     assert paster.confirm_destination(start) is False
+
+
+def test_a_field_without_its_range_is_compared_but_not_called_verified(monkeypatch) -> None:
+    # The same words selected further on in the field can't be told apart: not True. A
+    # difference in what was read is still a difference.
+    X11World().install(monkeypatch)
+    now = {"window": "w1", "field": "f1"}
+    monkeypatch.setattr(linux_context, "focus", lambda *_a, **_k: dict(now), raising=False)
+    paster = injector.TextInjector()
+    start = paster.capture_destination("10")
+    assert start.known and not start.verifiable
+    assert paster.confirm_destination(start) is None
+    now["field"] = "f2"
+    assert paster.confirm_destination(start) is False
+    now.update(field="f1", window="w2")
+    assert paster.confirm_destination(start) is False
+
+
+def test_a_mac_transform_checks_again_after_the_clipboard_is_prepared(
+    tmp_path, monkeypatch
+) -> None:
+    # The keyboard moves after the daemon's last look, while the result goes on the
+    # clipboard: the injector's own check, just before Command+V, stops it.
+    instance = service(tmp_path, monkeypatch)
+    world = AXWorld("A", 1, "A-body", (10, 7))
+    seen = _mac(monkeypatch, instance, world)
+    _local(monkeypatch, "Send it today, please.")
+
+    def write(text: str) -> bool:
+        seen["clipboard"].append(text)
+        world.move("B", 2, "B-body", (10, 7))
+        return True
+
+    monkeypatch.setattr(macos, "write_clipboard", write)
+    done = instance.handle({"command": "transform", "name": "Make it formal"})
+    assert seen["pastes"] == 0 and seen["clipboard"] == ["Send it today, please."]
+    assert done["status"] == "saved" and "another window, field or place" in done["error"]
+
+
+def test_a_selection_read_while_the_keyboard_moved_is_not_used(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    world = AXWorld("A", 1, "A-body", (10, 7))
+    _mac(monkeypatch, instance, world)
+    asked = _local(monkeypatch, "Send it today, please.")
+
+    def copy(_self) -> str:
+        world.move("B", 2, "B-body", (10, 7))  # Command+C reached draft B, or A: unknown
+        return "send it"
+
+    monkeypatch.setattr(injector.TextInjector, "copy_selection", copy)
+    done = instance.handle({"command": "transform", "name": "Make it formal"})
+    assert done["ok"] is False and asked == []
 
 
 def test_the_atspi_helper_names_the_focused_field_and_its_selection() -> None:

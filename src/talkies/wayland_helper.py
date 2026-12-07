@@ -108,13 +108,17 @@ def pick_type(types: list[str]) -> str | None:
         if kind in types:
             return kind
     for kind in types:
-        if "/" in kind:
+        if is_text(kind) or "/" in kind:
             return kind
     return None
 
 
 MAX_TYPES = 12  # as linux_clipboard.py: what is put back of a clipboard besides its text
 MAX_BYTES = 32 * 1024 * 1024
+
+
+def is_text(kind: str) -> bool:
+    return kind in TEXT_TYPES or kind.casefold().startswith("text/plain")
 
 
 def keep_types(names: list[str]) -> list[str]:
@@ -124,7 +128,7 @@ def keep_types(names: list[str]) -> list[str]:
     kept: list[str] = []
     image = False
     for name in sorted(names, key=lambda kind: kind != "image/png"):
-        if "/" not in name or name in TEXT_TYPES or name.startswith("text/plain"):
+        if "/" not in name or is_text(name):
             continue
         if name.startswith("image/"):
             if image:
@@ -143,7 +147,9 @@ def held_reply(held: dict[str, bytes] | None) -> dict[str, Any]:
     if not held:
         return {"ok": True, "empty": True}
     text = next((held[kind] for kind in TEXT_TYPES if kind in held), None)
-    others = {kind: data for kind, data in held.items() if kind not in TEXT_TYPES}
+    if text is None:
+        text = next((data for kind, data in held.items() if is_text(kind)), None)
+    others = {kind: data for kind, data in held.items() if not is_text(kind)}
     if not others and text is not None:
         return {"ok": True, "text": text.decode("utf-8", errors="replace")}
     if text is not None:
@@ -547,6 +553,8 @@ class Portal:
 
             held: dict[str, bytes] = {}
             text = next((kind for kind in TEXT_TYPES if kind in self.owned_types), None)
+            if text is None:  # text/plain;charset=UTF-8 and the like
+                text = next((kind for kind in self.owned_types if is_text(kind)), None)
             if text is not None:
                 data = fetch(text)
                 if data is None:
@@ -554,11 +562,14 @@ class Portal:
                 held[TEXT_TYPES[0]] = data
             total = 0
             for kind in keep_types(self.owned_types):
-                data = fetch(kind)
+                try:
+                    data = fetch(kind)
+                except (PortalError, GLib.Error):
+                    data = None  # this type is left out; the others still come back
                 if not data:
                     continue
                 total += len(data)
-                if total > MAX_BYTES:
+                if held and total > MAX_BYTES:
                     break
                 held[kind] = data
             return held or None

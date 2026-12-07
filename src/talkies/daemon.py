@@ -375,6 +375,9 @@ class ActiveRecording:
     brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
 
 
+_MOVED = object()  # Command Mode: the keyboard moved while the selection was read
+
+
 @dataclass(slots=True)
 class LastPaste:
     at: float
@@ -1036,6 +1039,10 @@ class TalkiesService:
                 self.active.selection = self.injector.copy_selection()
             except InjectionError as exc:
                 LOG.warning("Could not read the selection: %s", exc)
+            if not self._read_where_taken(self.active.destination):
+                # Moved while the selection was read: the result is never pasted (the
+                # destination no longer matches anything that was read).
+                self.active.destination = _MOVED
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
@@ -2717,6 +2724,8 @@ class TalkiesService:
         except InjectionError as exc:
             LOG.warning("Could not read the selection: %s", exc)
             selection = None
+        if selection and not self._read_where_taken(destination):
+            selection = None  # moved while it was read: which text was copied is not known
         if not selection or not selection.strip():
             publish({"kind": "error", "message": "Select text first", "detail": name})
             return {
@@ -2769,7 +2778,13 @@ class TalkiesService:
             paste = False
         try:
             # As in Command Mode: only into the app it was selected in, or onto the clipboard.
-            self.injector.inject(result, paste=paste, target_window_id=target, same_target=True)
+            self.injector.inject(
+                result,
+                paste=paste,
+                target_window_id=target,
+                same_target=True,
+                **({"destination": destination} if destination is not None else {}),
+            )
             if paste:
                 self.store.set_status(transcript_id, "pasted")
             if paste or not self.config.behavior.paste:
@@ -2792,6 +2807,15 @@ class TalkiesService:
             "error": error,
             "status": "pasted" if error is None and paste else "saved",
         }
+
+    def _read_where_taken(self, destination: Any) -> bool:
+        """After the selection is copied at the start of an edit: False when the keyboard
+        moved while it was read (the words copied may be another field's)."""
+
+        confirm = getattr(self.injector, "confirm_destination", None)
+        if destination is None or confirm is None:
+            return True
+        return confirm(destination) is not False
 
     def _edit_destination(self, target: str | None) -> Any:
         """Where an edit of the selection starts (injector.Destination): the window, field and
@@ -2816,15 +2840,24 @@ class TalkiesService:
         except InjectionError as exc:
             LOG.warning("Could not read the selection again: %s", exc)
             return False
+        if destination is _MOVED:
+            return False
         confirm = getattr(self.injector, "confirm_destination", None)
-        if destination is None or confirm is None:
+        if confirm is None:
             return True
-        # Last, just before the paste: the copy keystroke above takes a moment.
+        if destination is None:
+            LOG.info(
+                "Replacing the selection: the window, field and selection were not verified "
+                "(no app could be named); only the selected words were checked"
+            )
+            return True
+        # After the copy keystroke above; the injector checks once more before the paste.
         same = confirm(destination)
         if same is None:
             LOG.info(
                 "Replacing the selection in %s: the field and selection were not verified "
-                "(the app shows neither); only the app and the selected words were checked",
+                "(the app shows them only in part); the app, what it shows and the selected "
+                "words were checked",
                 window_app_name(target) or "the app in front",
             )
             return True
@@ -3509,11 +3542,13 @@ class TalkiesService:
             # while: if another app came to the front meanwhile, the paste would replace
             # whatever is selected there, so the injector stops and leaves the result on the
             # clipboard (and it is in History).
+            destination = None if active.destination is _MOVED else active.destination
             self.injector.inject(
                 result,
                 paste=paste,
                 target_window_id=active.target_window_id,
                 same_target=True,
+                **({"destination": destination} if destination is not None else {}),
             )
             if paste:
                 self.store.set_status(transcript_id, "pasted")

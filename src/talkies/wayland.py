@@ -335,11 +335,12 @@ def _xclip_ready() -> bool:
     return bool(os.environ.get("DISPLAY") and shutil.which("xclip"))
 
 
-def clipboard_get() -> Saved:
-    """What the clipboard holds, to put back later (as the X11 path keeps it)."""
+def clipboard_get(every: bool = True) -> Saved:
+    """What the clipboard holds, to put back later (as the X11 path keeps it): every type, or
+    with ``every`` False its text alone (one read, for checking what is there)."""
 
     try:
-        reply = helper().request("get_clipboard", timeout=START_TIMEOUT, all=True)
+        reply = helper().request("get_clipboard", timeout=START_TIMEOUT, all=every)
     except HelperError:
         if _xclip_ready():
             from .injector import _x11_clipboard

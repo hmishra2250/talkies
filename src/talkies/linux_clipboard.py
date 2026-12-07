@@ -16,6 +16,7 @@ This file imports only the standard library (and gi, in the helper).
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import subprocess
 import sys
@@ -34,6 +35,12 @@ READY_TIMEOUT = 3.0  # the helper's start (Python and GTK) until it owns the cli
 _owners: list[subprocess.Popen[str]] = []
 
 
+def is_text(kind: str) -> bool:
+    """A name the clipboard's text goes by (text/plain in any charset or case, or X11's)."""
+
+    return kind in TEXT_TYPES or kind.casefold().startswith("text/plain")
+
+
 def keep_types(names: list[str]) -> list[str]:
     """The types worth putting back from a clipboard's list, besides its text: MIME types (not
     TARGETS, TIMESTAMP and the like), one image (PNG first: an app converts the rest from it),
@@ -42,7 +49,7 @@ def keep_types(names: list[str]) -> list[str]:
     kept: list[str] = []
     image = False
     for name in sorted(names, key=lambda kind: kind != "image/png"):
-        if "/" not in name or name in TEXT_TYPES or name.startswith("text/plain"):
+        if "/" not in name or is_text(name):
             continue
         if name.startswith("image/"):
             if image:
@@ -56,7 +63,8 @@ def keep_types(names: list[str]) -> list[str]:
 
 
 def read_types(names: list[str], read: Callable[[str], bytes | None]) -> dict[str, bytes]:
-    """Each type of keep_types(names) as ``read`` gives it, up to MAX_BYTES in all."""
+    """Each type of keep_types(names) as ``read`` gives it (None: it couldn't be read, and is
+    left out), up to MAX_BYTES in all beyond the first (a large copied image alone is kept)."""
 
     found: dict[str, bytes] = {}
     total = 0
@@ -65,7 +73,7 @@ def read_types(names: list[str], read: Callable[[str], bytes | None]) -> dict[st
         if not data:
             continue
         total += len(data)
-        if total > MAX_BYTES:
+        if found and total > MAX_BYTES:
             break
         found[name] = data
     return found
@@ -105,22 +113,27 @@ def own(
     except OSError:
         return False
     answer: list[str] = []
-    try:
-        encoded = {kind: base64.b64encode(data).decode("ascii") for kind, data in types.items()}
-        process.stdin.write(json.dumps({"types": encoded}) + "\n")
-        process.stdin.flush()
-        process.stdin.close()
-        reader = threading.Thread(
-            target=lambda: answer.append(next(iter(process.stdout), "")), daemon=True
-        )
-        reader.start()
-        reader.join(timeout)
-    except (OSError, ValueError):
-        pass
+    encoded = {kind: base64.b64encode(data).decode("ascii") for kind, data in types.items()}
+
+    def handshake() -> None:
+        # Writing too can block (a helper that stops reading): all of it under one deadline.
+        try:
+            process.stdin.write(json.dumps({"types": encoded}) + "\n")
+            process.stdin.flush()
+            process.stdin.close()
+            answer.append(next(iter(process.stdout), ""))
+        except (OSError, ValueError):
+            pass
+
+    talk = threading.Thread(target=handshake, name="talkies-clipboard-helper", daemon=True)
+    talk.start()
+    talk.join(timeout)
     if answer and answer[0].strip() == "ready":
         _owners.append(process)
         return True
     process.kill()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=1)
     return False
 
 
@@ -141,6 +154,9 @@ def serve(stdin: Any = None, stdout: Any = None) -> int:
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gdk, GLib, Gtk
 
+    # The X11 clipboard (also Xwayland's, when the portal's isn't shared): a windowless
+    # Wayland client can't take the Wayland one.
+    Gdk.set_allowed_backends("x11")
     if not Gtk.init_check():
         return 1
     display = Gdk.Display.get_default()
@@ -153,7 +169,8 @@ def serve(stdin: Any = None, stdout: Any = None) -> int:
         names = ("text/plain;charset=utf-8", "text/plain") if kind in TEXT_TYPES else (kind,)
         for name in names:
             offer.append(Gdk.ContentProvider.new_for_bytes(name, GLib.Bytes.new(data)))
-    clipboard.set_content(Gdk.ContentProvider.new_union(offer))
+    if not clipboard.set_content(Gdk.ContentProvider.new_union(offer)):
+        return 1
     loop = GLib.MainLoop()
 
     def changed(board: Any) -> None:

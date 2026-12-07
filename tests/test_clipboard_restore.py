@@ -241,3 +241,94 @@ def test_the_gtk_clipboard_helper_is_handed_every_type(monkeypatch, tmp_path: Pa
     assert '"text/html"' in sent["data"]
     monkeypatch.setattr(linux_clipboard, "helper_python", lambda: None)
     assert linux_clipboard.own({"text/html": b"<b>x</b>"}, popen=Process) is False
+
+
+def test_a_mac_copy_made_as_talkies_writes_is_kept(monkeypatch) -> None:
+    # Another copy lands between pbcopy and Talkies reading the change count.
+    board, _seen = _mac_board(monkeypatch, RICH)
+    pbcopy = macos.write_clipboard
+
+    def racing_write(text: str) -> bool:
+        pbcopy(text)
+        board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
+        board.count += 1
+        return True
+
+    monkeypatch.setattr(macos, "write_clipboard", racing_write)
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    injector.TextInjector().inject("hello there", target_window_id="42")
+    assert [item.kinds for item in board.items] == [{PLAIN: b"copied meanwhile"}]
+
+
+def test_an_x11_copy_of_the_same_words_with_formatting_is_kept(monkeypatch) -> None:
+    x11 = X11World(clipboard=X11_RICH).install(monkeypatch)
+    newer = {"UTF8_STRING": b"hello there", "text/html": b"<i>hello there</i>"}
+    x11.on_sleep = lambda: setattr(x11, "clipboard", dict(newer))
+    injector.TextInjector().inject("hello there", target_window_id="10")
+    assert x11.clipboard == newer
+
+
+def test_x11_text_with_windows_line_breaks_is_still_put_back(monkeypatch) -> None:
+    x11 = X11World(clipboard={"UTF8_STRING": b"before"}).install(monkeypatch)
+    real_run = x11.run
+
+    def run(command, *, input_text=None):  # xclip read in text mode: \r\n comes back as \n
+        done = real_run(command, input_text=input_text)
+        if command[-1] == "-o" and "-t" not in command:
+            done.stdout = done.stdout.replace("\r\n", "\n")
+        return done
+
+    monkeypatch.setattr(injector, "_run", run)
+    injector.TextInjector().inject("one\r\ntwo", target_window_id="10")
+    assert x11.clipboard == {"UTF8_STRING": b"before"}
+
+
+def test_a_large_copied_image_alone_is_still_kept() -> None:
+    from talkies import linux_clipboard
+
+    big = b"\x89PNG" + b"0" * (linux_clipboard.MAX_BYTES + 1)
+    found = linux_clipboard.read_types(
+        ["TARGETS", "image/png", "text/html"], {"image/png": big, "text/html": b"<b>x</b>"}.get
+    )
+    assert list(found) == ["image/png"]  # the image; the rest past the limit left out
+
+
+def test_text_names_in_any_case_count_as_text() -> None:
+    from talkies import linux_clipboard, wayland_helper
+
+    for module in (linux_clipboard, wayland_helper):
+        assert module.keep_types(["text/plain;charset=UTF-8", "text/html"]) == ["text/html"]
+    reply = wayland_helper.held_reply({"text/plain;charset=UTF-8": b"plan"})
+    assert reply == {"ok": True, "text": "plan"}
+
+
+def test_a_gtk_helper_that_never_answers_is_stopped(monkeypatch) -> None:
+    import threading
+
+    from talkies import linux_clipboard
+
+    stuck = threading.Event()
+    seen = {}
+
+    class Process:
+        def __init__(self, *_a, **_k) -> None:
+            self.stdin = self
+
+        def write(self, _data) -> None:
+            stuck.wait(5)  # a full pipe nobody reads
+            raise BrokenPipeError  # as it ends when the helper is killed
+
+        def kill(self) -> None:
+            seen["killed"] = True
+            stuck.set()
+
+        def wait(self, timeout=None) -> int:
+            seen["reaped"] = True
+            return -9
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(linux_clipboard, "helper_python", lambda: "/usr/bin/python3")
+    assert linux_clipboard.own({"text/html": b"x"}, popen=Process, timeout=0.1) is False
+    assert seen == {"killed": True, "reaped": True}
