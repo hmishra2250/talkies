@@ -4237,8 +4237,10 @@ class TalkiesService:
         def work() -> None:
             try:
                 watch_field(target, pasted, found, stop)
-            except Exception:  # noqa: BLE001 - learning is optional
-                LOG.debug("Watching for fixes failed", exc_info=True)
+            except Exception as exc:  # noqa: BLE001 - learning is optional
+                # Said in the log (the kind of failure, never the field's text): a watch that
+                # fails every time otherwise looks like one that found nothing.
+                LOG.warning("Watching for fixes failed: %s", type(exc).__name__)
 
         threading.Thread(target=work, name="talkies-edits", daemon=True).start()
 
