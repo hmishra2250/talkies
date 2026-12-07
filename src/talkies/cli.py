@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -14,7 +13,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from . import __version__, gnome_window
+from . import __version__, client, gnome_window
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -30,6 +29,7 @@ from .install import (
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
     install,
+    install_tray,
     launch_agent_path,
     launchd_domain,
     mark_user_setup,
@@ -161,7 +161,7 @@ def with_dashboard_key(url: str) -> str:
     return f"{url.split('#', 1)[0]}#t={token}" if token else url
 
 
-def open_dashboard(url: str) -> bool:
+def open_dashboard(url: str, page: str | None = None) -> bool:
     """Open the dashboard on Linux in the Talkies window, else in a window of its own, else in
     the default browser.
 
@@ -176,7 +176,9 @@ def open_dashboard(url: str) -> bool:
     # standard input, and the browser receives it in an Apple event: on no command line.
     if IS_MACOS:
         return webbrowser.open(with_dashboard_key(url))
-    if gnome_window.show(url, log=_window_log()):
+    # ``page`` (such as "shortcuts", for the top-bar menu's Shortcuts…) reaches only the Talkies
+    # window: a browser opens the dashboard on its home page.
+    if gnome_window.show(url, page, log=_window_log()):
         return True
     # On Linux every launcher below takes the address as an argument, which another account
     # can read in /proc: the browser opens an owner-only page that carries the key instead.
@@ -224,7 +226,6 @@ def send_request(
     not answer within ``timeout`` seconds, e.g. because it is transcribing a socket request.
     """
 
-    request = {**request, "request_time": time.monotonic()}
     path = socket_path()
     if not path.exists() and autostart:
         _start_daemon()
@@ -233,35 +234,7 @@ def send_request(
             if path.exists():
                 break
             time.sleep(0.1)
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(timeout)
-    try:
-        try:
-            client.connect(str(path))
-        except OSError as exc:
-            return {
-                "ok": False,
-                "error": f"Could not reach Talkies daemon: {exc}",
-                "unreachable": True,
-            }
-        client.sendall((json.dumps(request) + "\n").encode("utf-8"))
-        payload = b""
-        while not payload.endswith(b"\n"):
-            chunk = client.recv(65536)
-            if not chunk:
-                break
-            payload += chunk
-        return json.loads(payload.decode("utf-8"))
-    except TimeoutError:
-        return {
-            "ok": False,
-            "error": f"Talkies daemon did not answer within {timeout:g} s",
-            "timeout": True,
-        }
-    except (OSError, json.JSONDecodeError) as exc:
-        return {"ok": False, "error": f"Could not reach Talkies daemon: {exc}"}
-    finally:
-        client.close()
+    return client.request(request, timeout=timeout, path=path)
 
 
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
@@ -612,9 +585,19 @@ def _download_nemotron() -> None:
 
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
-# service itself, the setup and downloads, an assistant's MCP pipe (stdout is its protocol),
-# checks, and the macOS app.
-NO_SETUP = {"daemon", "install", "setup", "download-model", "mcp", "doctor", "app", "build-app"}
+# service itself and the top-bar icon (a service too), the setup and downloads, an assistant's
+# MCP pipe (stdout is its protocol), checks, and the macOS app.
+NO_SETUP = {
+    "daemon",
+    "install",
+    "setup",
+    "download-model",
+    "mcp",
+    "doctor",
+    "app",
+    "build-app",
+    "tray",
+}
 MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
 NEMOTRON_SIZE = "about 400 MB"
 
@@ -649,6 +632,9 @@ def _first_run(command: str | None) -> int | None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        # The top-bar icon came after the first packages: set it up for users who set up an
+        # earlier one, and restart it on this version.
+        install_tray()
         mark_user_setup()
         return None
     if sys.stdin.isatty() and sys.stdout.isatty():
@@ -864,6 +850,7 @@ def build_parser() -> argparse.ArgumentParser:
     undo.add_argument("transcript_id", nargs="?", type=int)
     dashboard = subparsers.add_parser("dashboard", help="open the local dashboard")
     dashboard.add_argument("--no-open", action="store_true", help="print the local URL only")
+    dashboard.add_argument("--page", help="the window's page to open, such as shortcuts")
     subparsers.add_parser("status", help="show daemon and recording state")
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
@@ -943,6 +930,7 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("mcp", help="serve Talkies to an AI assistant over MCP (stdio)")
     subparsers.add_parser("restart", help="restart the background daemon")
     subparsers.add_parser("daemon", help=argparse.SUPPRESS)
+    subparsers.add_parser("tray", help="show Talkies' icon and menu in the top bar (Linux)")
     app = subparsers.add_parser("app", help="run the Talkies menu bar app (macOS)")
     app.add_argument("--show-window", action="store_true", help="open the Talkies window")
     app.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
@@ -1051,6 +1039,13 @@ def main(argv: list[str] | None = None) -> int:
         from .macos_app import run_app
 
         return run_app(show_window=args.show_window, background=args.background)
+    if args.command == "tray":
+        if IS_MACOS:
+            print("talkies: on macOS, Talkies.app has the menu bar icon", file=sys.stderr)
+            return 2
+        from .linux_tray import launch
+
+        return launch(talkies_command())
     if args.command == "build-app":
         if not IS_MACOS:
             print("talkies: Talkies.app can only be built on macOS", file=sys.stderr)
@@ -1087,7 +1082,7 @@ def main(argv: list[str] | None = None) -> int:
             return print_response(response)
         url = response.get("dashboard_url") or "http://127.0.0.1:8765/"
         print(url)
-        if not args.no_open and not open_dashboard(str(url)):
+        if not args.no_open and not open_dashboard(str(url), args.page):
             print("Could not open a browser: open the address above")
         return 0
     if args.command == "transcribe":

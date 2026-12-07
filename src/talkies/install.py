@@ -75,6 +75,37 @@ WantedBy=graphical-session.target
 """
 
 
+TRAY_SERVICE = "talkies-tray.service"
+
+
+def tray_service_text(command: list[str] | None = None) -> str:
+    """The systemd user unit that runs ``command tray``: Talkies' icon in the top bar.
+
+    A unit of its own, not a thread of the daemon: the daemon's Python has no PyGObject, and
+    apart, the icon outlives a daemon restart (showing that Talkies isn't running meanwhile).
+    Like the daemon's unit it starts and stops with the desktop session, and systemd restarts
+    it if it crashes. scripts/package-linux.sh writes the packaged copy with
+    ``/usr/bin/talkies``.
+    """
+
+    command = command or python_command("talkies")
+    executable = " ".join(shlex.quote(part) for part in [*command, "tray"])
+    return f"""[Unit]
+Description=Talkies icon in the top bar
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart={executable}
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
+"""
+
+
 def setup_mark(directory: Path | None = None) -> Path:
     """Where a packaged install notes the version this user's setup was done for."""
 
@@ -318,6 +349,33 @@ def install_service(*, home: Path | None = None) -> Path:
     return service_path
 
 
+def install_tray(
+    command: list[str] | None = None, *, home: Path | None = None, run=None
+) -> Path | None:
+    """Show Talkies' icon in the top bar now and at every login (Linux): its systemd user unit,
+    enabled and (re)started. None when systemd would not start it; Talkies works without it.
+
+    A packaged install ships the unit in /usr/lib/systemd/user, as it does the daemon's.
+    """
+
+    run = run or _run
+    unit_path = (home or Path.home()) / ".config/systemd/user" / TRAY_SERVICE
+    packaged = package.info()
+    vendor = package.installed(packaged.get("tray_unit")) if packaged else None
+    if vendor:
+        # A per-user copy from an earlier install would shadow the package's unit.
+        unit_path.unlink(missing_ok=True)
+        unit_path = vendor
+    else:
+        unit_path.parent.mkdir(parents=True, exist_ok=True)
+        unit_path.write_text(tray_service_text(command or talkies_command()), encoding="utf-8")
+    run(["systemctl", "--user", "daemon-reload"], check=False)
+    enabled = run(["systemctl", "--user", "reenable", TRAY_SERVICE], check=False)
+    # restart, not start: after an upgrade the icon still runs the version before it.
+    started = run(["systemctl", "--user", "restart", TRAY_SERVICE], check=False)
+    return unit_path if enabled.returncode == 0 and started.returncode == 0 else None
+
+
 def install_hotkey(
     binding: str,
     command: str,
@@ -430,6 +488,7 @@ def install(binding: str) -> tuple[Path, str | None]:
     talkies = " ".join(shlex.quote(part) for part in talkies_parts)
     command = f"{talkies} toggle"
     install_desktop_entry(talkies_parts)
+    install_tray(talkies_parts)
     install_hotkey(binding, command)
     install_hotkey(
         CONTEXT_BINDING,
