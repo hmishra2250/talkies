@@ -21,6 +21,7 @@ from .companion import PRESETS
 from .config import state_dir
 from .live import format_segments
 from .store import TranscriptStore, is_private
+from .templates import all_templates, find
 from .writeup import TEMPLATES
 
 LOG = logging.getLogger("talkies.mcp")
@@ -72,7 +73,7 @@ PROMPTS: list[dict[str, Any]] = [
         "arguments": [
             {
                 "name": "template",
-                "description": "Kind of meeting: " + ", ".join(TEMPLATES),
+                "description": "Kind of meeting, a template's id or name: " + ", ".join(TEMPLATES),
                 "required": False,
             }
         ],
@@ -311,7 +312,7 @@ class Server:
         if method == "tools/call":
             return self.call_tool(params)
         if method == "prompts/list":
-            return {"prompts": PROMPTS}
+            return {"prompts": _prompts()}
         if method == "prompts/get":
             return self.get_prompt(params)
         raise JsonRpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
@@ -348,12 +349,11 @@ class Server:
             raise JsonRpcError(INVALID_PARAMS, "Prompt arguments must be an object")
         request: dict[str, Any] = {"command": "meeting_context"}
         if name == "write_up":
-            template = str(arguments.get("template") or "general")
-            if template not in TEMPLATES:
-                raise JsonRpcError(
-                    INVALID_PARAMS, "template must be one of " + ", ".join(TEMPLATES)
-                )
-            request["template"] = template
+            template = find(str(arguments.get("template") or "general"))
+            if template is None:
+                names = ", ".join(t.id for t in all_templates())
+                raise JsonRpcError(INVALID_PARAMS, "template must be one of " + names)
+            request["template"] = template.id
         else:
             request["preset"] = name
             minutes = arguments.get("minutes")
@@ -561,6 +561,20 @@ class Server:
             LOG.warning("Reading Talkies history failed: %s", exc)
             return None
         return _summary(rows[0]) if rows else None
+
+
+def _prompts() -> list[dict[str, Any]]:
+    """PROMPTS, with the user's own write-up templates named among the kinds of meeting."""
+
+    names = ", ".join(f"{t.id} ({t.name})" if not t.builtin else t.id for t in all_templates())
+    prompts = []
+    for prompt in PROMPTS:
+        if prompt["name"] == "write_up":
+            argument = {**prompt["arguments"][0]}
+            argument["description"] = f"Kind of meeting, a template's id or name: {names}"
+            prompt = {**prompt, "arguments": [argument]}
+        prompts.append(prompt)
+    return prompts
 
 
 def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:

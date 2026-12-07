@@ -424,6 +424,14 @@ def _write_owner_only(path: Path, text: str) -> Path:
     return path
 
 
+def write_private_file(path: Path, text: str) -> Path:
+    """Write a file of the user's own (templates, destinations and their keys) that only they
+    can read: 0600 from the start, and put in place whole. ``text`` must be ASCII (JSON written
+    with ensure_ascii, say)."""
+
+    return _write_owner_only(path, text)
+
+
 def write_dashboard_token(token: str) -> Path:
     return _write_owner_only(dashboard_token_path(), token + "\n")
 

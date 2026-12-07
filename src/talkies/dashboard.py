@@ -100,9 +100,12 @@ class DashboardHandle:
 
 
 class DashboardError(Exception):
-    def __init__(self, status: HTTPStatus, message: str) -> None:
+    def __init__(
+        self, status: HTTPStatus, message: str, body: dict[str, object] | None = None
+    ) -> None:
         self.status = status
         self.message = message
+        self.body = body  # more for the page than the message (which fields were wrong)
         super().__init__(message)
 
 
@@ -427,6 +430,39 @@ class _DashboardContext:
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
         }
 
+    def templates(self) -> dict[str, object]:
+        from .templates import all_templates
+
+        return {"ok": True, "templates": [t.as_dict() for t in all_templates()]}
+
+    def change_template(self, payload: dict[str, object]) -> dict[str, object]:
+        """Settings' write-up templates: add or save, duplicate, delete. The answer is the
+        list as it now is, with the template made or changed."""
+
+        from . import templates
+
+        action = str(payload.get("action") or "save")
+        template_id = str(payload.get("id") or "")
+        try:
+            made = None
+            if action == "save":
+                made = templates.save(
+                    template_id=template_id or None,
+                    name=payload.get("name"),
+                    instructions=payload.get("instructions"),
+                    sections=payload.get("sections"),
+                )
+            elif action == "duplicate":
+                made = templates.duplicate(template_id)
+            elif action == "delete":
+                templates.delete(template_id)
+            else:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        except templates.TemplateError as exc:
+            body = {"ok": False, "error": exc.message, "fields": exc.fields}
+            raise DashboardError(HTTPStatus.BAD_REQUEST, exc.message, body) from exc
+        return {**self.templates(), "template": made.as_dict() if made else None}
+
     def hotkey(self) -> dict[str, object]:
         if not hasattr(self.target, "hotkey_info"):
             return {
@@ -723,6 +759,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path == "/api/templates":
+                self._send_json(self.server.context.change_template(self._read_json()))
+                return
             if parsed.path == "/api/transforms":
                 payload = self._read_json()
                 instruction = payload.get("instruction")
@@ -914,6 +953,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return
+        if path == "/api/templates":
+            self._send_json(context.templates())
+            return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
             return
@@ -996,7 +1038,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
 
     def _send_error(self, exc: DashboardError) -> None:
-        payload: dict[str, object] = {"ok": False, "error": exc.message}
+        payload: dict[str, object] = {**(exc.body or {}), "ok": False, "error": exc.message}
         if isinstance(exc, _TokenRefused):
             payload["auth"] = exc.state
         self._send_json(payload, status=exc.status)

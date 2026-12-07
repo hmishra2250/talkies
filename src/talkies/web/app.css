@@ -875,3 +875,13 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   .btn:active, .keycap.lit { transform: none; }
   .det { animation-name: fade-in; }
 }
+
+/* Settings' forms that run down the page (a write-up template, a destination) rather than across. */
+.grp > .addform.stack { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
+.grp > .fr + .addform.stack { box-shadow: inset 0 1px 0 var(--hair); }
+.addform.stack textarea.field { height: auto; min-height: 84px; }
+.addform.stack .form-state { margin: 0; }
+.addform.stack .acts { justify-content: flex-start; }
+.addform label .s.err { color: var(--danger); }
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }
+.form-state.err { color: var(--danger); }

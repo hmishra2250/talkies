@@ -38,7 +38,7 @@ from .install import (
 )
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
-from .writeup import DEFAULT_TEMPLATE, TEMPLATES
+from .writeup import DEFAULT_TEMPLATE
 
 
 def _app_bundle() -> Path | None:
@@ -834,7 +834,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Claude or ChatGPT",
     )
     write.add_argument("transcript_id", nargs="?", type=int, help="meeting id (see history)")
-    write.add_argument("--template", choices=list(TEMPLATES), default=DEFAULT_TEMPLATE)
+    write.add_argument(
+        "--template",
+        default=DEFAULT_TEMPLATE,
+        help="a template's id or name: general, standup, one_on_one, interview, customer, or "
+        "one of yours (talkies templates)",
+    )
     write.add_argument(
         "--with",
         dest="assistant",
@@ -854,6 +859,32 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("status", help="show daemon and recording state")
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
+    templates = subparsers.add_parser(
+        "templates", help="list, add, change, duplicate or delete write-up templates"
+    )
+    templates_do = templates.add_subparsers(dest="action")
+    templates_do.add_parser("list", help="every template, built-in and yours (the default)")
+    show = templates_do.add_parser("show", help="what a template asks the notes model")
+    show.add_argument("template", help="id or name")
+    for verb, about in (("add", "make a template"), ("edit", "change one of your templates")):
+        made = templates_do.add_parser(verb, help=about)
+        if verb == "edit":
+            made.add_argument("template", help="id or name")
+        made.add_argument("--name", required=verb == "add")
+        made.add_argument(
+            "--instructions", help="what the notes should cover, and how (or - to read stdin)"
+        )
+        made.add_argument(
+            "--section",
+            action="append",
+            dest="sections",
+            metavar="NAME",
+            help="a section the notes should have, in order (repeat for more)",
+        )
+    copy = templates_do.add_parser("duplicate", help="copy any template into one of your own")
+    copy.add_argument("template", help="id or name")
+    remove = templates_do.add_parser("delete", help="delete one of your templates")
+    remove.add_argument("template", help="id or name")
     install_parser = subparsers.add_parser(
         "install",
         help="install Talkies.app and open it at login (macOS), or the user service and "
@@ -1138,6 +1169,8 @@ def main(argv: list[str] | None = None) -> int:
             preview = str(item["text"]).replace("\n", " ")[:100]
             print(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}")
         return 0
+    if args.command == "templates":
+        return _templates(args)
     request: dict[str, Any]
     if args.command in {None, "toggle"}:
         request = {"command": "toggle", "mode": "dictation"}
@@ -1166,6 +1199,16 @@ def main(argv: list[str] | None = None) -> int:
             "transcript_id": args.transcript_id,
         }
     elif args.command == "write-up":
+        from .templates import find
+
+        chosen = find(args.template)
+        if chosen is None:
+            print(
+                f"talkies: no template called {args.template!r}; see `talkies templates`",
+                file=sys.stderr,
+            )
+            return 2
+        args.template = chosen.id
         request = {
             "command": "write_up",
             "transcript_id": args.transcript_id,
@@ -1269,6 +1312,59 @@ def _speakers(args: argparse.Namespace) -> int:
     if not response.get("voices"):
         print("  No one on the call was heard.")
     return 0
+
+
+def _templates(args: argparse.Namespace) -> int:
+    from . import templates
+
+    action = args.action or "list"
+    try:
+        if action == "list":
+            for template in templates.all_templates():
+                kind = "built-in" if template.builtin else "yours"
+                sections = f", {len(template.sections)} sections" if template.sections else ""
+                print(f"  {template.id:<24} {template.name} ({kind}{sections})")
+            return 0
+        chosen = templates.find(args.template) if getattr(args, "template", None) else None
+        if action != "add" and chosen is None:
+            print(f"talkies: no template called {args.template!r}", file=sys.stderr)
+            return 2
+        if action == "show":
+            assert chosen is not None
+            print(f"{chosen.name} ({chosen.id})\n")
+            print(chosen.prompt())
+            return 0
+        if action == "duplicate":
+            assert chosen is not None
+            made = templates.duplicate(chosen.id)
+            print(f"Made {made.name} ({made.id}); change it with talkies templates edit {made.id}")
+            return 0
+        if action == "delete":
+            assert chosen is not None
+            templates.delete(chosen.id)
+            print(f"Deleted {chosen.name}")
+            return 0
+        instructions = args.instructions
+        if instructions == "-":
+            instructions = sys.stdin.read()
+        if action == "add":
+            made = templates.save(
+                name=args.name, instructions=instructions or "", sections=args.sections
+            )
+            print(f"Added {made.name} ({made.id}): talkies write-up --template {made.id}")
+            return 0
+        assert chosen is not None
+        made = templates.save(
+            template_id=chosen.id,
+            name=args.name if args.name is not None else chosen.name,
+            instructions=instructions if instructions is not None else chosen.instructions,
+            sections=args.sections if args.sections is not None else list(chosen.sections),
+        )
+        print(f"Saved {made.name} ({made.id})")
+        return 0
+    except ValueError as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
 
 
 def _context_summary(response: dict[str, Any]) -> str:

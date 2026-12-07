@@ -78,9 +78,14 @@ SYSTEM_PROMPT = (
 
 
 def instructions(template: str) -> str:
-    if template not in TEMPLATES:
-        raise ValueError(f"Unknown template: {template}")
-    return TEMPLATES[template][1] + GROUNDING
+    """What the notes model is asked for a template: a built-in one, or one of the user's own
+    (templates.py), by id or name."""
+
+    if template in TEMPLATES:
+        return TEMPLATES[template][1] + GROUNDING
+    from .templates import resolve  # templates.py builds on this module
+
+    return resolve(template).prompt()
 
 
 @dataclass(frozen=True, slots=True)

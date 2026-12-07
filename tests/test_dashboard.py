@@ -903,3 +903,41 @@ def test_settings_offer_words_as_you_speak_off_until_switched_on(tmp_path: Path)
         handle.shutdown()
     app = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.js").read_text()
     assert '["live_words", "Shows words as you speak"' in app  # in "While you dictate"
+
+
+def test_settings_add_change_duplicate_and_delete_templates(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    handle = start_dashboard(FakeService(store), port=0, token=TOKEN)
+    url = f"{handle.url}api/templates"
+    try:
+        listed = _read_json(url)["templates"]
+        assert [t["id"] for t in listed][:2] == ["general", "standup"]
+        made = _send_json(
+            url, "POST", {"name": "Retro", "instructions": "", "sections": ["Went well", ""]}
+        )
+        assert made["template"]["id"] == "retro" and made["template"]["builtin"] is False
+        assert made["templates"][-1]["sections"] == ["Went well"]
+        code, refused, _ = _status(_post(url, {"name": "General", "instructions": "x"}))
+        assert code == 400 and refused["fields"] == {"name": "Already used"}
+        copied = _send_json(url, "POST", {"action": "duplicate", "id": "standup"})
+        assert copied["template"]["label"] == "Standup copy"
+        saved = _send_json(
+            url, "POST", {"id": "retro", "name": "Retrospective", "instructions": "Brief."}
+        )
+        assert saved["template"] == {**saved["template"], "id": "retro", "label": "Retrospective"}
+        code, refused, _ = _status(_post(url, {"action": "delete", "id": "general"}))
+        assert code == 400 and "can't be deleted" in refused["error"]
+        left = _send_json(url, "POST", {"action": "delete", "id": "retro"})["templates"]
+        assert [t["id"] for t in left if not t["builtin"]] == ["standup-copy"]
+    finally:
+        handle.shutdown()
+
+
+def _post(url: str, payload: dict[str, object]) -> Request:
+    netloc = urlparse(url).netloc
+    return Request(
+        url,
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json", "Origin": f"http://{netloc}", **KEY},
+    )

@@ -89,6 +89,8 @@ from .store import (
     write_note,
     write_sidecar,
 )
+from .templates import all_templates
+from .templates import resolve as resolve_template
 from .text import (
     CATEGORIES,
     STYLES,
@@ -106,7 +108,6 @@ from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
     SYSTEM_PROMPT,
-    TEMPLATES,
     add_to_note,
     chat,
     command_prompt,
@@ -2716,7 +2717,8 @@ class TalkiesService:
         return {
             "ok": True,
             "model": provider.describe() if provider else None,
-            "templates": [{"id": key, "label": label} for key, (label, _) in TEMPLATES.items()],
+            # Built-in and the user's own, read afresh: one made in Settings is offered at once.
+            "templates": [template.as_dict() for template in all_templates()],
         }
 
     def write_up_meeting(
@@ -2729,7 +2731,9 @@ class TalkiesService:
         """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model or a
         subscription CLI (Claude Code, Codex)."""
 
-        question = instructions(template)
+        chosen = resolve_template(template)
+        template = chosen.id
+        question = chosen.prompt()
         if assistant:
             # The whole meeting: past the prefill limit it goes by clipboard, which has none.
             return self.ask_assistant(

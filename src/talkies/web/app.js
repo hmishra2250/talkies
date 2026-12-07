@@ -163,8 +163,11 @@ const S = {
   askWith: "claude",
   notesModel: undefined, // the model that writes up meetings: null when none is running
   notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
-  templates: [],
+  templates: [], // write-up templates: built in, then the user's own (/api/templates)
   template: "general",
+  // Settings' template form: open for a new one, or editing one of the user's (its id), with
+  // what is typed kept across redraws, and the service's complaints by field.
+  tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
   writing: [],
   mtgShape: "",
   reading: false, // at phone width: History shows the selected item's page instead of the list
@@ -259,7 +262,7 @@ async function load(page, { fresh = false } = {}) {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await loadSpeech();
+      await Promise.all([loadSpeech(), loadTemplates()]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -317,6 +320,8 @@ async function loadHealth() {
 function hasUnsavedWork() {
   if (S.editing || notesDraft) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
+  if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
+  if (S.tpl.editing) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -1184,7 +1189,7 @@ function detailCard(item) {
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
@@ -1309,9 +1314,12 @@ function player(item) {
 
 function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const templates = S.templates.length ? S.templates : [{ id: "general", label: "General" }];
+  const option = (t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`;
+  const own = templates.filter((t) => t.builtin === false);
   const select = `<select class="field sel" data-input="wu-template" aria-label="Kind of meeting">${templates
-    .map((t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`)
-    .join("")}</select>`;
+    .filter((t) => t.builtin !== false)
+    .map(option)
+    .join("")}${own.length ? `<optgroup label="Your templates">${own.map(option).join("")}</optgroup>` : ""}</select>`;
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
   // The model that writes them here: on this computer, or a subscription CLI (never for a
@@ -2053,6 +2061,8 @@ function settingsPage() {
   ]);
   const notes = notesGroup(settings);
   if (notes) groups.push(notes);
+  const tpls = templateGroup();
+  if (tpls) groups.push(tpls);
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -2260,6 +2270,87 @@ async function saveNotesProvider(value) {
     await loadNotesModel({ fresh: true });
   } catch (error) {
     showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Write-up templates: the five built in, which can be duplicated, and the user's own: a name,
+   what the notes should cover, and optionally their sections. Offered wherever a write-up is
+   asked for (the meeting page, History, talkies write-up --template, MCP). */
+async function loadTemplates() {
+  try {
+    const response = await getJson("/api/templates");
+    S.templates = response.templates || [];
+  } catch {
+    /* an older service: the templates the notes model listed */
+  }
+}
+
+function templateLabel(id) {
+  return S.templates.find((t) => t.id === id)?.label || "";
+}
+
+function templateGroup() {
+  if (!S.templates.length) return null;
+  const t = S.tpl;
+  const rows = S.templates
+    .filter((tpl) => tpl.id !== t.editing)
+    .map((tpl) => {
+      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : compact(tpl.instructions).slice(0, 140);
+      const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
+      const own = tpl.builtin
+        ? ""
+        : `<button type="button" class="btn" data-action="tpl-edit" data-id="${esc(tpl.id)}">Edit</button>`;
+      const remove = tpl.builtin
+        ? ""
+        : `<button type="button" class="icon-btn" data-action="tpl-delete" data-id="${esc(tpl.id)}" aria-label="Delete ${esc(tpl.label)}" title="Delete">${svg("x")}</button>`;
+      return `<div class="fr"><span><b>${esc(tpl.label)}${tpl.builtin ? "" : ' <span class="tag">Yours</span>'}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0">${own}${dup}${remove}</span></div>`;
+    });
+  if (t.open || t.editing) {
+    const err = (key) => (t.fields?.[key] ? `<span class="s err">${esc(t.fields[key])}</span>` : "");
+    rows.push(`<form class="addform stack" data-form="tpl">
+      <label>Name${err("name")}<input class="field" name="name" data-input="tpl-name" maxlength="60" required value="${esc(t.name)}" placeholder="Sales discovery" autocomplete="off" spellcheck="true"></label>
+      <label>What the notes should cover${err("instructions")}<textarea class="field" name="instructions" data-input="tpl-instructions" maxlength="4000" rows="4" placeholder="This is a first call with a customer. Note their budget, timeline and who decides, and quote any numbers exactly." spellcheck="true">${esc(t.instructions)}</textarea></label>
+      <label>Sections, one per line (optional)${err("sections")}<textarea class="field" name="sections" data-input="tpl-sections" rows="4" placeholder="Summary&#10;Budget and timeline&#10;Who decides&#10;Next steps" spellcheck="true">${esc(t.sections)}</textarea></label>
+      ${t.error ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save template" : "Add template"}</button><button type="button" class="btn" data-action="tpl-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>Your own template</b><span class="s">A name, what the notes should cover, and their sections</span></span><button type="button" class="btn" data-action="tpl-new">New template</button></div>`);
+  }
+  return ["Write-up templates", rows, "Templates say what a write-up covers and how it’s laid out. Built-in ones can’t be changed; duplicate one to start from it."];
+}
+
+function templateDraft(tpl) {
+  return {
+    open: !tpl,
+    editing: tpl?.id || "",
+    name: tpl?.label || "",
+    instructions: tpl?.instructions || "",
+    sections: (tpl?.sections || []).join("\n"),
+    error: "",
+    fields: {},
+  };
+}
+
+async function changeTemplate(body, done) {
+  try {
+    const response = await sendJson("/api/templates", "POST", body);
+    S.templates = response.templates || S.templates;
+    S.tpl = templateDraft(null);
+    S.tpl.open = false;
+    if (body.action === "duplicate" && response.template) {
+      // Straight on to changing the copy: that's why it was made.
+      S.tpl = templateDraft(response.template);
+    }
+    showToast(done(response.template));
+  } catch (error) {
+    if (body.action === "save") {
+      S.tpl.error = error.message;
+      S.tpl.fields = error.body?.fields || {};
+    } else {
+      showToast(error.message, "error");
+    }
   }
   updatePage();
 }
@@ -2605,6 +2696,27 @@ async function onClick(event) {
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
+    case "tpl-new":
+      S.tpl = templateDraft(null);
+      updatePage();
+      break;
+    case "tpl-edit":
+      S.tpl = templateDraft(S.templates.find((t) => t.id === target.dataset.id));
+      updatePage();
+      break;
+    case "tpl-cancel":
+      S.tpl = { ...templateDraft(null), open: false };
+      updatePage();
+      break;
+    case "tpl-duplicate":
+      await changeTemplate({ action: "duplicate", id: target.dataset.id }, (made) => `Made ${made?.label || "a copy"}: change it below`);
+      break;
+    case "tpl-delete": {
+      const label = templateLabel(target.dataset.id);
+      await changeTemplate({ action: "delete", id: target.dataset.id }, () => `Deleted ${label}`);
+      if (S.template === target.dataset.id) S.template = "general";
+      break;
+    }
     case "xform-edit":
       S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
       updatePage();
@@ -2648,6 +2760,8 @@ function onInput(event) {
     S.askMtg.question = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
+  } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
+    S.tpl[kind.slice(4)] = event.target.value;
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -2711,6 +2825,20 @@ async function onSubmit(event) {
   if (voiceForm) {
     event.preventDefault();
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  const tplForm = event.target.closest('[data-form="tpl"]');
+  if (tplForm) {
+    event.preventDefault();
+    const data = new FormData(tplForm);
+    const body = {
+      action: "save",
+      name: String(data.get("name") || ""),
+      instructions: String(data.get("instructions") || ""),
+      sections: String(data.get("sections") || "").split("\n"),
+    };
+    if (S.tpl.editing) body.id = S.tpl.editing;
+    await changeTemplate(body, (made) => (S.tpl.editing ? `Saved ${made.label}` : `Added ${made.label}: choose it when you write up a meeting`));
     return;
   }
   const rewrite = event.target.closest('[data-form="xform"]');
@@ -3244,7 +3372,11 @@ async function readResponse(response) {
     throw new Error(`Talkies returned an unexpected response (HTTP ${response.status})`);
   }
   if (response.status === 403 && payload.auth) keyRefused();
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+  if (!response.ok || payload.ok === false) {
+    const error = new Error(payload.error || `HTTP ${response.status}`);
+    error.body = payload; // what else the service said: which fields were wrong, say
+    throw error;
+  }
   return payload;
 }
 
