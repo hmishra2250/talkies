@@ -1112,9 +1112,40 @@ def test_an_edited_meeting_is_handed_over_as_edited(tmp_path: Path, monkeypatch)
     assert "redacted version" in context and "hello" not in context
 
 
-def test_auto_mode_never_stops_a_recording_the_user_started(tmp_path: Path, monkeypatch) -> None:
+def test_a_recording_the_user_started_stops_when_its_call_ends(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    notes: list[tuple] = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *a, **k: notes.append(a))
+    instance, sense = _detecting(tmp_path, monkeypatch, "notify")
+    instance.check_meetings()  # "Zoom call": offered
+    instance.handle({"command": "record_meeting"})  # recorded from the menu, by the user
+    sense.on = False
+    instance.check_meetings()
+    instance.check_meetings()
+    assert instance.active is None  # stopped and saved with the call
+    assert instance.store.search(mode="meeting")
+    assert not any("Something went wrong" in str(note) for note in notes)
+
+
+def test_a_second_start_while_a_meeting_records_is_not_an_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    notes: list[tuple] = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *a, **k: notes.append(a))
+    instance, _sense = _detecting(tmp_path, monkeypatch, "notify")
+    instance.handle({"command": "record_meeting"})
+    response = instance.handle({"command": "start", "mode": "dictation"})
+    assert response == {"ok": False, "error": "Already recording a meeting"}
+    assert not any("Something went wrong" in str(note) for note in notes)
+
+
+def test_without_stop_with_call_a_recording_the_user_started_keeps_on(
+    tmp_path: Path, monkeypatch
+) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.config.behavior.stop_with_call = False
     instance.check_meetings()  # recorded by detection
     instance.handle({"command": "stop"})
     instance.handle({"command": "start", "mode": "meeting"})  # then by the user, same call

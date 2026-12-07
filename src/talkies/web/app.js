@@ -3396,6 +3396,7 @@ const SWITCHES = [
   ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "recordings"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
+  ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
 ];

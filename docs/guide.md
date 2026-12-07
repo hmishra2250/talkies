@@ -827,6 +827,7 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
+| `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |

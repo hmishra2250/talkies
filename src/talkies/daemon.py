@@ -1230,13 +1230,15 @@ class TalkiesService:
         mode = self.config.behavior.meeting_detection
         # A recording detection started is stopped by detection when its call ends, whatever
         # the setting says since: it was started without the user, so it ends without them.
-        detected = self._detected_recording and bool(self.active and self.active.mode == "meeting")
+        recording = bool(self.active and self.active.mode == "meeting")
+        detected = recording and (self._detected_recording or self._ends_with_call())
         if mode not in {"notify", "auto"} and not detected:
             return None
         if self._auto_stop_pending:
             self._auto_stop()
         if self._auto_start_pending:
             self._auto_start()
+        tied = self._ends_with_call()  # before poll(), which forgets a call that ended
         event = self.meeting_watcher.poll()
         if event is None:
             return None
@@ -1262,12 +1264,25 @@ class TalkiesService:
                 }
             )
         elif event.kind == "ended" and active is not None and active.mode == "meeting":
-            if self._detected_recording:
+            if self._detected_recording or tied:
+                LOG.info("Stopping the meeting recording: the %s call ended", app)
                 self._auto_stop_pending = True
                 self._auto_stop()
             else:
                 notify(f"{app} call ended", "Stop the meeting recording to save it.")
         return event
+
+    def _ends_with_call(self) -> bool:
+        """Whether the meeting being recorded stops when the call detection is watching ends:
+        behavior.stop_with_call, for a recording that ran while that call did."""
+
+        active = self.active
+        return bool(
+            self.config.behavior.stop_with_call
+            and active is not None
+            and active.mode == "meeting"
+            and self.meeting_watcher.current is not None
+        )
 
     def _auto_start(self) -> None:
         """Record the call detection found, unless something is already recording."""
@@ -1289,7 +1304,7 @@ class TalkiesService:
         """Stop the recording detection started; if Talkies is busy, try again next poll."""
 
         active = self.active
-        if active is None or active.mode != "meeting" or not self._detected_recording:
+        if active is None or active.mode != "meeting":
             self._auto_stop_pending = False
             return
         response = self.handle({"command": "stop", "source": "detector"})
@@ -4972,6 +4987,10 @@ class TalkiesService:
                 return {"ok": True, "shutdown": True}
             return {"ok": False, "error": f"Unknown command: {command}"}
         except Exception as exc:
+            if isinstance(exc, RuntimeError) and str(exc).startswith("Already recording"):
+                # A second start while something records (a menu, a shortcut): not a fault.
+                LOG.info("Request refused: %s (%s)", command, exc)
+                return {"ok": False, "error": str(exc)}
             LOG.exception("Request failed: %s", command)
             notify("Something went wrong", str(exc), urgency="critical")
             return {"ok": False, "error": str(exc)}
