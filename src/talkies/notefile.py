@@ -1,0 +1,200 @@
+"""The Markdown file of a meeting or voice note: written whole once, then a section at a time.
+
+Talkies owns two sections of a note: "## Summary" (the write-up, the first section when there
+is one) and "## Transcript". Everything else, the title and facts at the top, "## My notes" and
+any section the user adds in their editor (a "## Follow-up", say), is left as it is.
+
+Every change to an existing note (a correction in History, Transcribe again, a write-up, a
+speaker's name) goes through ``update``: one writer at a time per file, the file read again
+inside that lock, and the new version written beside it then swapped in. Two writers can't
+each start from an older copy and undo the other, and a write that fails leaves the previous
+note whole (and says why, in a ``NoteWriteError``).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import re
+import threading
+from pathlib import Path
+from typing import Any
+
+SUMMARY_HEADING = "## Summary\n"
+TRANSCRIPT_MARKER = "## Transcript\n\n"
+# Said at the top of a write-up made from a transcript that has changed since (corrected in
+# History, or transcribed again): in the note, in History and in what Send-to sends.
+STALE_SUMMARY = "Summary written before the transcript was corrected"
+STALE_LINE = f"> {STALE_SUMMARY}. Write it up again in Talkies to bring it up to date."
+
+_SECTION = re.compile(r"^## ", re.MULTILINE)
+_locks: dict[str, threading.RLock] = {}
+_locks_guard = threading.Lock()
+
+
+class NoteWriteError(OSError):
+    """The note couldn't be read or written; the file on disk is as it was before."""
+
+    def __init__(self, path: Path, cause: OSError) -> None:
+        self.path = path
+        self.reason = cause.strerror or cause.__class__.__name__
+        super().__init__(f"Couldn't write {path.name}: {self.reason}")
+
+
+def lock(path: Path) -> threading.RLock:
+    """The lock every writer of this note holds, from reading it to swapping the new one in.
+    Re-entrant, so a caller may hold it around reading the history row it writes from."""
+
+    key = os.path.abspath(path)
+    with _locks_guard:
+        return _locks.setdefault(key, threading.RLock())
+
+
+def fingerprint(text: object) -> str:
+    """A short digest of a transcript's text: a write-up keeps the one it was made from."""
+
+    return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()[:16]
+
+
+def summary_is_stale(row: dict[str, Any] | None) -> bool:
+    """Whether the row's write-up was made from text that has changed since. A write-up from
+    before Talkies kept track has no fingerprint, and is taken as current."""
+
+    if not row:
+        return False
+    try:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    except ValueError:
+        return False
+    if not isinstance(metadata, dict) or not metadata.get("summary"):
+        return False
+    basis = metadata.get("summary_basis")
+    return bool(basis) and basis != fingerprint(row.get("text"))
+
+
+def transcript_body(text: str) -> str:
+    """A transcript as the note holds it: a line of it that would read as a section heading
+    ("## ...", typed in a correction) is escaped, so the section always ends where it should.
+    Markdown shows "\\## " as "## "."""
+
+    return re.sub(r"^(?=## )", "\\\\", text, flags=re.MULTILINE)
+
+
+def summary_section(summary: str, *, stale: bool = False) -> str:
+    # Headings in the write-up go below ## Summary (# -> ###), so a later write-up replaces it all.
+    body = re.sub(r"^(#{1,4}) ", r"##\1 ", summary.strip(), flags=re.MULTILINE)
+    return SUMMARY_HEADING + "\n" + (f"{STALE_LINE}\n\n" if stale else "") + f"{body}\n\n"
+
+
+def with_summary(note: str, summary: str, *, stale: bool = False) -> str:
+    """The note with this write-up as its first section, in place of an earlier one."""
+
+    first = _SECTION.search(note)
+    start = end = first.start() if first else len(note)
+    # A write-up always goes first, so only a Summary that is the note's first section is an
+    # earlier one to replace; a "## Summary" further down is the user's own, in My notes.
+    if note.startswith(SUMMARY_HEADING, start):
+        following = _SECTION.search(note, start + 1)
+        end = following.start() if following else len(note)
+    if start == len(note) and note and not note.endswith("\n\n"):
+        note = note.rstrip("\n") + "\n\n"
+        start = end = len(note)
+    return note[:start] + summary_section(summary, stale=stale) + note[end:]
+
+
+def with_transcript(note: str, text: str) -> str:
+    """The note with a new transcript; what follows it (the user's own sections) stays.
+    A note whose Transcript section the user took out is left without one."""
+
+    if TRANSCRIPT_MARKER not in note:
+        return note
+    start = note.index(TRANSCRIPT_MARKER) + len(TRANSCRIPT_MARKER)
+    end = note.find("\n## ", start)
+    after = note[end + 1 :] if end >= 0 else ""
+    return note[:start] + transcript_body(text) + "\n" + ("\n" + after if after else "")
+
+
+def write(path: Path, content: str) -> None:
+    """Write a whole note: beside it, then swapped in, so it is never left half written."""
+
+    with lock(path):
+        partial = path.with_name(path.name + ".partial")
+        try:
+            partial.write_text(content, encoding="utf-8")
+            partial.replace(path)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                partial.unlink()
+            raise NoteWriteError(path, exc) from exc
+
+
+def update(
+    path: Path,
+    *,
+    transcript: str | None = None,
+    summary: str | None = None,
+    stale: bool = False,
+) -> bool:
+    """Put a new transcript and/or write-up in an existing note, keeping everything else.
+
+    False if there is no note there (the user deleted or moved it): nothing is written.
+    Raises NoteWriteError if it can't be read or written; the note is then as it was."""
+
+    with lock(path):
+        try:
+            note = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            raise NoteWriteError(path, exc) from exc
+        changed = note
+        if summary:
+            changed = with_summary(changed, summary, stale=stale)
+        if transcript is not None:
+            changed = with_transcript(changed, transcript)
+        if changed != note:
+            write(path, changed)
+    return True
+
+
+def delete_meeting_assets(row: dict[str, Any]) -> list[Path]:
+    """Remove a recording's files: its audio and the sidecar beside it, its Markdown note and
+    any file kept beside the note under the same name (``<note>.partial``, a chat thread's
+    ``<note>.chat.json``...). Other features that keep a file with a meeting name it after the
+    note or the audio, and so are removed here too. Returns what couldn't be removed."""
+
+    paths: set[Path] = set()
+    try:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    except ValueError:
+        metadata = {}
+    named = [row.get("audio_path"), row.get("note_path")]
+    if isinstance(metadata, dict):
+        named.append(metadata.get("voices_audio"))
+    for value in named:
+        if not value:
+            continue
+        path = Path(str(value))
+        paths.add(path)
+        # Beside it, under its name: the recording's .json sidecar, the note's .partial...
+        paths.update(path.parent.glob(glob_escape(path.stem) + ".*"))
+        paths.update(path.parent.glob(glob_escape(path.name) + ".*"))
+    left: list[Path] = []
+    for path in sorted(paths):
+        try:
+            if path.is_dir():
+                continue
+            if path.suffix == ".md":
+                with lock(path):
+                    path.unlink(missing_ok=True)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError:
+            left.append(path)
+    return left
+
+
+def glob_escape(name: str) -> str:
+    return re.sub(r"([*?\[])", r"[\1]", name)

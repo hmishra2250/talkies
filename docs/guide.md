@@ -345,6 +345,17 @@ dates, numbers, case and punctuation, rewrites, and words the dictionary already
 suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over the
 benchmark's misheard terms it suggested only the right words.
 
+A fix to a meeting or voice note reaches its Markdown note too, and what Send to sends. Talkies
+owns two sections of that note, `## Summary` and `## Transcript`, and changes only those: a fix,
+**Transcribe again**, a write-up and a speaker's name each replace their section and leave the
+rest of the file (My notes, a `## Follow-up` you added in your editor) as it is. Changes to one
+note are made one at a time, each reading the file again first, so two of them at once can't
+undo each other. A write-up made before the transcript was corrected (or transcribed again) is
+marked "Summary written before the transcript was corrected", in History, in the note and in
+what is sent, with **Rewrite** beside it in History. If the note can't be written (a full disk,
+a read-only folder), the fix is kept in History, the note keeps its earlier version whole, and
+Talkies says which file still has it.
+
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
 (Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
 it pasted into once more a few seconds after the paste, and again when you move to another field

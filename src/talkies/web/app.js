@@ -1256,8 +1256,13 @@ function detailCard(item) {
   const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
+  // Written up from a transcript corrected since: said here as in the Markdown note.
+  const rewrite = S.notesModel && !(S.notesModel.cloud && item.metadata?.private)
+    ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
+    : "";
+  const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
@@ -2270,7 +2275,8 @@ async function nameVoice(item, voice, name) {
   try {
     const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
     if (response.item) replaceItem(response.item);
-    if (response.merged_into) showToast(`${name}: one person now`);
+    if (response.note_error) showToast(response.note_error, "error");
+    else if (response.merged_into) showToast(`${name}: one person now`);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -4304,7 +4310,9 @@ async function saveEdit(item) {
     S.learned = response.learned?.length ? { id: item.id, pairs: response.learned } : null;
     S.editing = false;
     S.insights.clear();
-    showToast("Saved");
+    // History has it; the Markdown note may not (a full disk, a read-only folder): say so.
+    if (response.item.note_error) showToast(response.item.note_error, "error");
+    else showToast("Saved");
   });
 }
 
@@ -4324,7 +4332,8 @@ async function retry(item) {
     replaceItem(response.item);
     S.insights.clear();
     const words = response.item.words || 0;
-    showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
+    if (response.item.note_error) showToast(response.item.note_error, "error");
+    else showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
     await loadStats();
   });
 }

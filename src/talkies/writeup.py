@@ -23,7 +23,7 @@ from typing import Any
 from urllib.parse import urlparse, urlsplit
 from urllib.request import Request
 
-from . import port_owner
+from . import notefile, port_owner
 
 # Template -> (label, what to write). Every template asks for the same skeleton, so write-ups of
 # different kinds of meetings still read alike.
@@ -304,25 +304,9 @@ def chat(
     return text
 
 
-_SECTION = re.compile(r"^## ", re.MULTILINE)
-
-
 def add_to_note(path: Path, summary: str) -> None:
-    """Put the write-up in the Markdown note, above My notes and the transcript."""
+    """Put the write-up in the Markdown note, above My notes and the transcript (see
+    notefile.update, which every writer of a note goes through)."""
 
-    text = path.read_text(encoding="utf-8")
-    # Headings in the write-up go below ## Summary (# -> ###), so a later write-up replaces it all.
-    body = re.sub(r"^(#{1,4}) ", r"##\1 ", summary.strip(), flags=re.MULTILINE)
-    section = f"## Summary\n\n{body}\n\n"
-    first = _SECTION.search(text)
-    start = end = first.start() if first else len(text)
-    # A write-up always goes first, so only a Summary that is the note's first section is an
-    # earlier one to replace; a "## Summary" further down is the user's own, in My notes.
-    if text.startswith("## Summary\n", start):
-        following = _SECTION.search(text, start + 1)
-        end = following.start() if following else len(text)
-    text = text[:start] + section + text[end:]
-    # Write beside it and swap, so an interrupted write never leaves half a note.
-    partial = path.with_name(path.name + ".partial")
-    partial.write_text(text, encoding="utf-8")
-    partial.replace(path)
+    if not notefile.update(path, summary=summary):
+        raise FileNotFoundError(path)

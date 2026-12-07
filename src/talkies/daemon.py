@@ -37,6 +37,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    notefile,
     speech_model,
     systap,
     wayland,
@@ -116,7 +117,6 @@ from .store import (
     is_private,
     meeting_title,
     recording_sidecar,
-    replace_note_transcript,
     write_note,
     write_sidecar,
 )
@@ -155,7 +155,6 @@ from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
     SYSTEM_PROMPT,
-    add_to_note,
     chat,
     command_prompt,
     find_model,
@@ -197,6 +196,9 @@ KEPT_ON_RETRY = (
     "summary_template",
     "summary_model",
     "summary_partial",
+    # The transcript a write-up was made from (its fingerprint): a new transcription that
+    # differs marks the write-up as made before the transcript was corrected.
+    "summary_basis",
     "private",
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
@@ -2882,20 +2884,26 @@ class TalkiesService:
             metadata = {**metadata, "segments": _carry_voices(segments, previous.get("segments"))}
             if not segments:
                 del metadata["segments"]
+        if kept.get("summary") and not kept.get("summary_basis"):
+            # A write-up from before Talkies kept track: made from the text being replaced.
+            kept["summary_basis"] = notefile.fingerprint(current.get("text"))
         note_path = None
+        existing = Path(str(current["note_path"])) if current.get("note_path") else None
         if mode in {"note", "meeting"} and text:
-            started_at = datetime.fromisoformat(str(item["created_at"]))
-            labelled = format_segments(metadata.get("segments") or [], kept.get("voices"))
-            note_path = write_note(
-                mode,
-                labelled or text,
-                path,
-                started_at,
-                notes=str(kept.get("notes") or ""),
-                calendar=kept.get("calendar"),
-            )
-            if kept.get("summary"):
-                add_to_note(note_path, str(kept["summary"]))
+            if existing is not None and existing.exists():
+                # Only its transcript (and write-up) change below: the user's own sections stay.
+                note_path = existing
+            else:
+                started_at = datetime.fromisoformat(str(item["created_at"]))
+                labelled = format_segments(metadata.get("segments") or [], kept.get("voices"))
+                note_path = write_note(
+                    mode,
+                    labelled or text,
+                    path,
+                    started_at,
+                    notes=str(kept.get("notes") or ""),
+                    calendar=kept.get("calendar"),
+                )
         updated = self.store.update_transcription(
             transcript_id,
             text=text,
@@ -2905,11 +2913,22 @@ class TalkiesService:
             note_path=note_path,
             keep=KEPT_ON_RETRY,
         )
-        if text:
+        note_error = self._sync_note(transcript_id) if note_path else ""
+        if note_error:
+            publish({"kind": "error", "message": "Couldn’t update the note", "detail": note_error})
+        elif text:
             publish({"kind": "done", "message": _words(len(text.split())), "detail": "Transcribed"})
         else:
             publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
-        return {"ok": True, "transcript_id": transcript_id, "text": text, "item": updated}
+        if note_error:
+            updated = self.store.get(transcript_id) or updated
+        return {
+            "ok": True,
+            "transcript_id": transcript_id,
+            "text": text,
+            "item": updated,
+            **({"note_error": note_error} if note_error else {}),
+        }
 
     # ---- Command Mode ----------------------------------------------------------------------
 
@@ -3124,9 +3143,12 @@ class TalkiesService:
         self.store.update_metadata(transcript_id, {"voices": voices, "segments": segments})
         if self.config.behavior.remember_voices:
             self._learn_voices(transcript_id, voices, named={same or voice})
-        if row.get("note_path") and not row.get("edited_at"):
-            replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
-        return {**self.voices(transcript_id), "merged_into": same}
+        note_error = self._sync_note(transcript_id)
+        return {
+            **self.voices(transcript_id),
+            "merged_into": same,
+            **({"note_error": note_error} if note_error else {}),
+        }
 
     def _your_voice(self) -> list[float] | None:
         """The user's voice: learned once from their kept dictation audio, then remembered."""
@@ -3367,8 +3389,12 @@ class TalkiesService:
         )
         timing = {**(metadata.get("timing") or {}), "voices": seconds}
         self.store.update_metadata(transcript_id, {"timing": timing})
-        if segments and row.get("note_path") and not row.get("edited_at"):
-            replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
+        if segments:
+            note_error = self._sync_note(transcript_id)
+            if note_error:
+                publish(
+                    {"kind": "error", "message": "Couldn’t update the note", "detail": note_error}
+                )
         LOG.info(
             "Meeting %s: %d voices on the call, in %.1f s", transcript_id, len(voices), seconds
         )
@@ -4054,11 +4080,21 @@ class TalkiesService:
                         "summary_model": provider.summary_label,
                         "summary_partial": partial,
                         **({"summary_parts": len(parts)} if parts else {}),
+                        # What it was made from: a correction meanwhile marks it (notefile).
+                        "summary_basis": notefile.fingerprint(row.get("text")),
                     },
                 )
-                if row.get("note_path") and Path(str(row["note_path"])).exists():
-                    add_to_note(Path(str(row["note_path"])), summary)
-                publish({"kind": "done", "message": "Notes written", "detail": provider.name})
+                note_error = self._sync_note(meeting_id)
+                if note_error:
+                    publish(
+                        {
+                            "kind": "error",
+                            "message": "Couldn’t update the note",
+                            "detail": note_error,
+                        }
+                    )
+                else:
+                    publish({"kind": "done", "message": "Notes written", "detail": provider.name})
                 self._auto_send(meeting_id)
             except Exception as exc:
                 LOG.exception("Write-up failed")
@@ -4098,7 +4134,7 @@ class TalkiesService:
             created_at=str(row.get("created_at") or ""),
             duration_seconds=row.get("duration_seconds"),
             folder=str(row["folder_name"]) if row.get("folder_name") else None,
-            notes=str(metadata.get("summary") or ""),
+            notes=self._summary_as_kept(row),
             my_notes=str(metadata.get("notes") or ""),
             transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
         )
@@ -4222,6 +4258,69 @@ class TalkiesService:
                         "detail": "Open the meeting to see why, and retry",
                     }
                 )
+
+    def _summary_as_kept(self, row: dict[str, Any]) -> str:
+        """A meeting's write-up as its note shows it: said to be from an earlier transcript
+        when it is one (a correction or a new transcription since)."""
+
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        summary = str(metadata.get("summary") or "")
+        if summary and notefile.summary_is_stale(row):
+            return f"{notefile.STALE_LINE}\n\n{summary}"
+        return summary
+
+    def _sync_note(self, transcript_id: int) -> str:
+        """Bring a meeting's or voice note's Markdown file in line with its History row: its
+        transcript as History shows it and its write-up, the rest of the file as it is.
+
+        Every writer of a note calls this after changing the row. It holds the note's lock
+        (notefile.lock) and reads the row again inside it, so whichever writer is last writes
+        the newest of everything: a write-up that finishes after a speaker was named keeps the
+        name. "" when done (or there is no note); otherwise a sentence for the user saying that
+        History has the change and the Markdown file still has the earlier version."""
+
+        row = self.store.get(transcript_id)
+        if row is None or not row.get("note_path") or row.get("mode") not in SHAREABLE_MODES:
+            return ""
+        path = Path(str(row["note_path"]))
+        with notefile.lock(path):
+            row = self.store.get(transcript_id)
+            if row is None:
+                return ""
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            try:
+                notefile.update(
+                    path,
+                    transcript=self._labelled_transcript(row),
+                    summary=str(metadata.get("summary") or "") or None,
+                    stale=notefile.summary_is_stale(row),
+                )
+            except notefile.NoteWriteError as exc:
+                LOG.warning("Updating the note of #%s failed: %s", transcript_id, exc.reason)
+                return (
+                    f"Saved in History, but its Markdown note couldn’t be updated "
+                    f"({exc.reason}): {path.name} still has the earlier version."
+                )
+        return ""
+
+    def correct_text(self, transcript_id: int, text: str) -> dict[str, Any] | None:
+        """The user's correction in History, kept in History and in the meeting's or voice
+        note's Markdown file alike. None if there is no such transcript."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            return None
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        if metadata.get("summary") and not metadata.get("summary_basis"):
+            # A write-up from before Talkies kept track: made from the text being corrected.
+            self.store.update_metadata(
+                transcript_id, {"summary_basis": notefile.fingerprint(row.get("text"))}
+            )
+        updated = self.store.update_text(transcript_id, text)
+        if updated is None:
+            return None
+        note_error = self._sync_note(transcript_id)
+        return {"item": updated, **({"note_error": note_error} if note_error else {})}
 
     def _labelled_transcript(self, row: dict[str, Any]) -> str:
         """A saved meeting's transcript as its write-up reads it: one line per turn, with who

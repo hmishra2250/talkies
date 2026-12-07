@@ -16,7 +16,7 @@ the matching excerpts through that CLI. Private meetings are never sent.
 | Live transcription in pause-aligned chunks, "You"/"Them" by the louder channel | `live.py` |
 | Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
 | Who said what: the people on the call told apart by voice after the meeting, on this machine | `diarize.py` |
-| Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `writeup.py` |
+| Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `notefile.py`, `writeup.py` |
 | Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
 | Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
@@ -408,6 +408,18 @@ invented owners or dates.
   assistant; its answer stays there and is not saved with the meeting.
 
 A new transcription of the recording keeps the user's notes, the write-up and the private flag.
+
+**One note, one story.** History, the Markdown note and Send-to read the same transcript: the
+user's edited text if they fixed it, otherwise the timed lines with the speakers' names. Every
+change to an existing note (a fix in History, Transcribe again, a write-up, telling voices apart,
+a speaker's name) goes through `notefile.update` by way of `TalkiesService._sync_note`: a lock
+per note file, the history row and the file read again inside it, only `## Summary` and
+`## Transcript` replaced, and the result written beside the note then swapped in. Whichever
+writer is last writes the newest of everything, so a write-up finishing after a rename keeps the
+name, and sections the user added survive. A write-up keeps a fingerprint of the text it was
+made from (`summary_basis`); once the text differs, History, the note and Send-to say "Summary
+written before the transcript was corrected". A note that can't be written stays as it was and
+the user is told which file still has the earlier version.
 
 ### 7. Private meetings (done)
 

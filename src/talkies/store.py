@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import notefile
 from .config import data_dir, state_dir
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
@@ -1036,14 +1037,14 @@ def write_note(
         f"- Invited: {', '.join(name for name in invited if name)}\n" if any(invited) else ""
     )
     audio_line = f"- Audio: `{audio_path}`\n" if audio_path else ""
-    path.write_text(
+    notefile.write(
+        path,
         f"# {title}\n\n"
         f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
         f"{invited_line}"
         f"{audio_line}\n"
         + (f"## My notes\n\n{notes.strip()}\n\n" if notes.strip() else "")
-        + f"## Transcript\n\n{text}\n",
-        encoding="utf-8",
+        + f"{notefile.TRANSCRIPT_MARKER}{notefile.transcript_body(text)}\n",
     )
     return path
 
@@ -1052,20 +1053,10 @@ def replace_note_transcript(path: Path, text: str) -> None:
     """Put a new transcript in a note written by write_note, keeping the rest of it.
 
     Only the transcript section changes: a section the user added after it (a "## Follow-up"
-    heading in their editor) stays. Transcript lines start with a time, never with "## ".
+    heading in their editor) stays. See notefile.update, which every writer goes through.
     """
 
-    marker = "## Transcript\n\n"
-    try:
-        note = path.read_text(encoding="utf-8")
-    except OSError:
-        return
-    if marker not in note:
-        return
-    start = note.index(marker) + len(marker)
-    end = note.find("\n## ", start)
-    after = note[end + 1 :] if end >= 0 else ""
-    path.write_text(note[:start] + text + "\n" + ("\n" + after if after else ""), encoding="utf-8")
+    notefile.update(path, transcript=text)
 
 
 def recording_sidecar(audio: Path) -> Path:
