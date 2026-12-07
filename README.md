@@ -237,6 +237,9 @@ Short versions here; the full reference is [docs/guide.md](docs/guide.md).
 - Say **"scratch that"** to take back the last sentence; "meet Tuesday, no, Wednesday" is written
   "meet Wednesday".
 - End with **"press enter"** to paste and press Return.
+- Turn on **spoken edits** in Settings, then say only **"change Tuesday to Wednesday"**, **"delete
+  that"** or **"make that a list"** to edit the dictation you just pasted
+  ([all of them](docs/guide.md#spoken-edits)).
 - **"First, milk. Second, eggs."** or **"bullet point …"** becomes a list.
 - "Um" and "uh" are left out; so are "you know", "I mean" and filler "like" in dictations and
   notes.

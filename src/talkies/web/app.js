@@ -1171,7 +1171,7 @@ function detailCard(item) {
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
-  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(item.raw_text, item.text) : null;
+  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? wordDiff(item.raw_text, item.text) : null;
   const body = diff && diff.pairs.length ? diff.html : esc(item.text);
   let note = "";
   if (diff && diff.pairs.length) {
@@ -1187,6 +1187,7 @@ function detailCard(item) {
     ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
+  if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.</p>`;
   }
@@ -1232,6 +1233,17 @@ function rewriteNote(item, busy) {
     buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
   }
   return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;
+}
+
+// Edited by voice after it was pasted ("change Tuesday to Wednesday"): what was said, and the
+// text as first pasted, to put back here.
+function spokenEditNote(item, busy) {
+  const e = item.metadata.spoken_edit;
+  const said = (e.edits || []).map((command) => `“${esc(command)}”`).join(", then ");
+  if (e.undone) return `<p class="why">Edited by voice (${said}), then put back as you said it here.</p>`;
+  const what = e.deleted ? `Deleted by voice (${said}). Restore pastes it again.` : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
+  const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
+  return `<p class="why">${what}</p>${undo}`;
 }
 
 /* Run the recording through another installed model, beside what was written */
@@ -1966,7 +1978,7 @@ function updateShortcuts() {
       mac()
         ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
         : "Hold keys work on X11. On Wayland, set a shortcut in Settings, Keyboard, that runs <code>talkies toggle</code>."
-    }</p>`;
+    }</p>${spokenEdits()}`;
   const talk = region("talk-key");
   const sig = JSON.stringify([binding, S.hotkey?.presets?.length, S.hotkey?.available]);
   if (talk.dataset.sig === sig) {
@@ -1992,6 +2004,27 @@ function updateShortcuts() {
       </div></div>
       <p class="form-state" data-region="key-state" role="status"></p>`;
   paintCapture();
+}
+
+// Said as a dictation of its own, each edits the dictation just pasted (edits.py).
+const SPOKEN_EDITS = [
+  ["“Change Tuesday to Wednesday”", "Or “replace … with …”: those words, wherever they are in it"],
+  ["“Delete that”", "Or “scratch that”: takes it out"],
+  ["“Undo that”", "Takes back the last edit, or else the paste"],
+  ["“Delete the last word”", "Or “the last sentence”"],
+  ["“Capitalize that”", "Or “all caps that”, “lowercase that”"],
+  ["“Make that a list”", "Or “a numbered list”: an item for each sentence, or each part between commas"],
+];
+
+function spokenEdits() {
+  const on = S.settings?.switches?.spoken_edits;
+  if (on === undefined) return ""; // an older service has no spoken edits
+  const rows = SPOKEN_EDITS.map(([said, what]) => `<div class="fr"><span><b>${esc(said)}</b><span class="s">${esc(what)}</span></span><span></span></div>`).join("");
+  const state = on
+    ? "On."
+    : `Off: turn on “Edits your last dictation” in <button type="button" class="link" data-page-link="settings">${pageLabel("settings")}</button>.`;
+  return `<div class="sh"><h2>Spoken edits</h2></div><div class="grp">${rows}</div>
+    <p class="note">${state} Say one on its own, within 2 minutes of a dictation and into the same app; “that” or “this” alike, in English. Talkies first checks that what it pasted is still just before the cursor, and never edits in a terminal; if it can’t, your words go in as you said them.</p>`;
 }
 
 function paintCapture() {
@@ -2381,6 +2414,7 @@ const SWITCHES = [
   ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice"],
   ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words"],
   ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting"],
+  ["spoken_edits", "Edits your last dictation when you say so", "Say only “change … to …”, “replace … with …”, “delete that”, “undo that”, “delete the last word” or “sentence”, “capitalize that” or “make that a list”, within 2 minutes, in the same app"],
   ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”"],
   ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little"],
   ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored"],
@@ -2615,6 +2649,9 @@ async function onClick(event) {
       break;
     case "xform-remove":
       await saveRewrite(target.dataset.app, null);
+      break;
+    case "edit-undo":
+      if (item) await transformItem(item, "undo_edit");
       break;
     case "xform-undo":
     case "xform-retry":
@@ -2886,7 +2923,7 @@ async function transformItem(item, action) {
     const response = await sendJson(`/api/transcripts/${item.id}/transform`, "POST", { action });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(action === "undo" ? "Back as you said it" : "Rewritten again");
+    showToast(action === "retry" ? "Rewritten again" : "Back as you said it");
   });
 }
 

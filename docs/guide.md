@@ -43,6 +43,57 @@ arrives.
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
 - Set `behavior.paste = false` for clipboard-only operation.
 
+### Spoken edits
+
+Turn on "Edits your last dictation" in Settings (`behavior.spoken_edits`; off by default, see
+below). Then a dictation that is only one of these phrases edits the dictation Talkies pasted
+just before, instead of being pasted itself. The Shortcuts page lists them too.
+
+| Say | What happens |
+| --- | --- |
+| "change Tuesday to Wednesday", "replace the meeting with a call" | Those words become the new ones wherever they are in it (whole words, any case; a capital at a sentence start stays). Up to 5 words to find and 6 to write. If they aren't in it, what you said is pasted as a dictation |
+| "delete that", "scratch that" | Deletes it |
+| "undo that", "undo" | Takes back the last spoken edit; with none, the paste |
+| "delete the last word", "delete the last sentence" | Deletes the end of it |
+| "capitalize that", "all caps that", "lowercase that" | Capitals on every word, all capitals, or none |
+| "make that a list", "make that a numbered list" | An item for each sentence, or else each part between commas ("milk, eggs and bread") |
+
+"That" or "this" alike. The phrase has to be the whole dictation, in English: "please delete
+that", "change it to blue", "delete that file" and "can you change Tuesday to Wednesday?" are
+dictations. The pill says what was done ("Changed “Tuesday” to “Wednesday”").
+
+**When it acts.** Only on the last dictation, pasted into the same app (on Linux, the same
+window) less than 2 minutes before: long enough to read back a few sentences and say what to
+fix, short enough that it is still what you are looking at. After that, or after the dictation
+was sent with "press enter", taken back with the pill's Undo, or followed by another paste from
+Talkies, the phrase is a dictation again. Before changing anything, Talkies checks that the text
+it pasted is still just before the cursor, with nothing selected:
+
+- **macOS:** through Accessibility, reading the focused field's text. Talkies selects the text by
+  its range, then pastes the new text over it (or presses Delete).
+- **Apps that show no text through Accessibility, and Linux:** Talkies selects back over the text
+  with Shift+Left, one press per character, copies the selection and compares it with what it
+  pasted. If they differ, Right puts the cursor back where it was and nothing else changes. The
+  check is the same as on the Mac (the selection must be exactly what was pasted), so this is a
+  guarded fallback rather than a refusal; what it costs is a moment of visible selection, and
+  text on several lines (a list) is not checked this way, so it is not edited.
+- Never in a terminal (its text is the shell's, not a field) or a password field.
+
+If the check fails, your words are pasted as a dictation and the pill says "Not edited" and why.
+("Delete that" on its own was always taken back as a correction, so then nothing is pasted.)
+
+**History.** The dictation's row takes the edited text, lists the edits said, and keeps the text
+as first pasted: "Use what you said" puts that back in History (the app keeps the edited text).
+A deleted dictation stays as cancelled, so Restore (or `talkies undo`) pastes it again. The edit
+command itself is not saved, and its audio is deleted.
+
+**Why it is off by default.** The bar set before building it was at most 1 ordinary dictation in
+2,000 taken for a command. The dictation history it was checked on held only 52 dictations: none
+matched, which meets the bar as written but cannot show a rate that low. As a proxy, on the AMI
+meeting corpus (111,094 spoken sentences, not dictations) the parser matched 2, "Undo" and
+"Change channel to eight" (0.002%), and each would also have needed a matching dictation just
+before in the same app.
+
 ### Spoken lists
 
 Say a list and it is written as one: "I need three things. First, milk. Second, eggs. Third,
@@ -437,6 +488,7 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
 | `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500". Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
 | `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS when you start) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
