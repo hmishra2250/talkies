@@ -62,6 +62,8 @@ def test_call_links_and_people() -> None:
         {"name": "Ben Okafor", "email": "ben.okafor@example.com"},
     ]
     assert meta["link"] == "https://meet.google.com/abc-defg-hij"
+    zoom = event("Zoom", 0, url="https://us02web.zoom.us/j/123456789?pwd=secret")
+    assert calendars.as_meta(zoom, source="ics")["link"] == "https://us02web.zoom.us/j/123456789"
     assert meta["title"] == "Launch" and meta["source"] == "ics" and meta["matched_by"] == "link"
 
 
@@ -424,7 +426,16 @@ def test_addresses_are_checked_and_masked(tmp_path: Path) -> None:
     assert calendars.normalise_address("webcal://p01-caldav.icloud.com/published/2/xyz") == (
         "https://p01-caldav.icloud.com/published/2/xyz"
     )
-    assert calendars.masked(secret) == "https://calendar.google.com/…/basic.ics"
+    assert calendars.masked(secret) == "https://calendar.google.com/…"
+    icloud = "https://p01-caldav.icloud.com/published/2/token123"
+    assert "token123" not in calendars.masked(icloud)
+    assert calendars.masked(str(tmp_path / "work.ics")) == str(tmp_path / "work.ics")
+    with pytest.raises(ValueError, match="spaces"):
+        calendars.normalise_address("https://example.com/a b.ics?key=secret")
+    with pytest.raises(CalendarError, match="https") as refused:
+        calendars.fetch("http://example.com/a.ics?key=secret")
+    assert "secret" not in str(refused.value)
+    assert calendars.stored_address("webcal://example.com/a.ics") == "https://example.com/a.ics"
     assert "private-abc123" not in calendars.masked(secret)
     with pytest.raises(ValueError, match="https"):
         calendars.normalise_address("http://example.com/cal.ics")
@@ -560,3 +571,79 @@ def test_the_real_helper_compiles_and_answers_without_asking(tmp_path: Path) -> 
         [str(helper), "events", "x"], capture_output=True, text=True, check=False
     )
     assert json.loads(usage.stdout)["status"] == "error"
+
+
+def test_eds_leaves_out_calendars_of_a_disabled_account() -> None:
+    sources = {
+        "account": "[Data Source]\nDisplayName=Work\nEnabled=false\n[Collection]\n",
+        "work-cal": "[Data Source]\nDisplayName=Team\nEnabled=true\nParent=account\n"
+        "[Calendar]\nSelected=true\n",
+        "local": "[Data Source]\nDisplayName=Personal\nParent=local-stub\n[Calendar]\n",
+        "local-stub": "[Data Source]\nDisplayName=On this computer\n",
+    }
+    assert not eds_calendar.ancestors_enabled("work-cal", sources)
+    assert eds_calendar.ancestors_enabled("local", sources)
+
+
+def test_another_meet_call_or_a_finished_event_is_not_the_meeting() -> None:
+    other = event("Planning", -2, url="https://meet.google.com/abc-defg-hij")
+    tab = "Meet - xyz-wxyz-abc"  # a different Meet code
+    assert calendars.match_event([other], NOW, app="Google Meet", window_title=tab) is None
+    assert calendars.match_event([other], NOW, app="Google Meet").reason == "link"
+    just_ended = event("Standup", -31, length=30)  # ended a minute ago, started 31 min ago
+    running = event("Design review", -40, length=60)
+    assert calendars.match_event([just_ended, running], NOW).event.title == "Design review"
+
+
+def test_forgetting_never_waits_for_a_slow_fetch_nor_keeps_its_result(tmp_path: Path) -> None:
+    import threading
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow(address: str) -> str:
+        started.set()
+        release.wait(5)
+        return FEED
+
+    settings = SimpleNamespace(
+        calendar_names=True, calendar_source="ics", calendar_ics="https://example.com/a.ics"
+    )
+    cache = FeedCache(tmp_path / "calendar")
+    reader = CalendarReader(lambda: settings, cache=cache, fetcher=slow)
+    reading = threading.Thread(
+        target=reader.events, args=(NOW - timedelta(hours=1), NOW + timedelta(hours=1))
+    )
+    reading.start()
+    assert started.wait(5)
+    settings.calendar_ics = ""  # the address removed in Settings while it was being fetched
+    done = threading.Event()
+    threading.Thread(target=lambda: (reader.forget(), done.set())).start()
+    assert done.wait(1)  # not blocked behind the fetch
+    cache.clear()
+    release.set()
+    reading.join(5)
+    assert not (tmp_path / "calendar" / "feed.ics").exists()  # the old address's copy not kept
+    assert reader._snapshot is None
+
+
+def test_settings_say_when_an_older_copy_is_in_use(tmp_path: Path) -> None:
+    clock = SimpleNamespace(now=1_000_000.0)
+    failing = {"on": False}
+
+    def fetcher(address: str) -> str:
+        if failing["on"]:
+            raise CalendarError("The calendar address answered 404 Not Found")
+        return FEED
+
+    settings = SimpleNamespace(
+        calendar_names=True, calendar_source="ics", calendar_ics="https://example.com/a.ics"
+    )
+    reader = CalendarReader(
+        lambda: settings, cache=FeedCache(tmp_path), clock=lambda: clock.now, fetcher=fetcher
+    )
+    assert "refresh_error" not in calendars.describe(reader, NOW)
+    clock.now += 3600
+    failing["on"] = True
+    reader._snapshot = None
+    info = calendars.describe(reader, NOW)
+    assert info["state"] == "ok" and info["refresh_error"].endswith("404 Not Found")

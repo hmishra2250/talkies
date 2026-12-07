@@ -488,3 +488,29 @@ def test_history_is_read_from_the_default_database(tmp_path: Path) -> None:
     save(TranscriptStore(database), "meeting", "Pricing review.")
     result = call("list_meetings")
     assert result["isError"] is False and "Pricing review." in result["content"][0]["text"]
+
+
+def test_an_assistant_gets_the_calendar_event_without_addresses_or_link(
+    store: TranscriptStore,
+) -> None:
+    calendar = {
+        "title": "Launch sync",
+        "start": "2026-12-07T10:00:00+00:00",
+        "uid": "launch@example.com",
+        "organizer": "Ana Lopez",
+        "attendees": [
+            {"name": "Ana Lopez", "email": "ana@example.com"},
+            {"email": "x@example.com"},
+        ],
+        "link": "https://us02web.zoom.us/j/123456789",
+    }
+    transcript_id = store.save(
+        mode="meeting", text="Hello.", audio_path=None, note_path=None,
+        metadata={"calendar": calendar},
+    )  # fmt: skip
+    result = call("get_transcript", {"id": transcript_id}, store=store)
+    assert result["structuredContent"]["metadata"]["calendar"] == {
+        "title": "Launch sync",
+        "start": "2026-12-07T10:00:00+00:00",
+        "attendees": ["Ana Lopez"],
+    }

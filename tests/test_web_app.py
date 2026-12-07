@@ -1649,12 +1649,14 @@ H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
 H.routes["/api/options"] = ({ body }) => {
   const key = { calendar_names: "names", calendar_source: "source", calendar_ics: "address",
     meeting_brief: "brief" }[body.key];
-  calendar[key] = body.key === "calendar_ics" ? "https://calendar.example.com/…/a.ics" : body.value;
+  calendar[key] = body.key === "calendar_ics" ? "https://calendar.example.com/…" : body.value;
   return { ok: true, settings: settings() };
 };
 H.routes["/api/calendar"] = () => ({ ok: true,
   state: calendar.source === "ics" ? "ok" : "permission", source: calendar.source, events: 3,
   next: { title: "Launch sync", start: new Date().toISOString() },
+  ...(calendar.address ? { refresh_error: "The calendar address answered 404 Not Found",
+    fetched_at: new Date().toISOString() } : {}),
   message: "Talkies needs access to your calendars" });
 H.routes["/api/calendar/allow"] = () => ({ ok: true, asking: true });
 go("settings");
@@ -1670,9 +1672,20 @@ await click({ action: "calendar-allow" });
 onChange({ target: { dataset: { input: "calendar-source" }, value: "ics" } });
 await H.advance(0);
 const ics = allHtml(nodes.page);
+calendar.address = "https://calendar.example.com/…";
+await loadSettings();
+await loadCalendar();
+await H.advance(0);
+const saved = allHtml(nodes.page);
+await click({ action: "calendar-remove" });
+await H.advance(0);
 return {
   offOnlySwitch: off.includes("Names meetings from your calendar")
+    && off.includes('data-input="calendar-source"') // chosen before turning it on
     && !off.includes("Briefs you before meetings"),
+  saved: saved.includes("Using https://calendar.example.com/….")
+    && saved.includes('data-action="calendar-remove"')
+    && saved.includes("404 Not Found: using the copy from"),
   onRows: ["Briefs you before meetings", "Allow access", 'data-input="calendar-source"']
     .every((text) => on.includes(text)),
   icsRows: ics.includes('data-form="calendar-ics"')
@@ -1685,9 +1698,22 @@ return {
         "offOnlySwitch": True,
         "onRows": True,
         "icsRows": True,
+        "saved": True,
         "sent": [
             ["/api/options", {"key": "calendar_names", "value": True}],
             ["/api/calendar/allow", {}],
             ["/api/options", {"key": "calendar_source", "value": "ics"}],
+            ["/api/options", {"key": "calendar_ics", "value": ""}],
         ],
     }
+
+
+def test_a_live_call_without_a_calendar_event_is_named_after_its_app(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+return [meetingTitle({ app: "Zoom" }), meetingTitle({ app_name: "Teams" }), meetingTitle({})];
+""",
+    )
+    assert result == ["Zoom call", "Teams call", "Meeting"]

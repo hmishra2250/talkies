@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
@@ -21,6 +22,7 @@ MAX_DECISIONS = 6
 MAX_ACTIONS = 8
 # Sharing one person with a big meeting (an all-hands) says little about it.
 SMALL_MEETING = 6
+YOURSELF_MEETINGS, YOURSELF_SHARE = 3, 0.8
 
 DECISION_HEADINGS = {"decisions", "decisions made", "key decisions", "decided"}
 ACTION_HEADINGS = {
@@ -159,6 +161,27 @@ def _shared(event: dict[str, Any], metadata: dict[str, Any]) -> list[str]:
     return shared
 
 
+def _your_addresses(rows: list[dict[str, Any]]) -> set[str]:
+    """The user's own address, guessed when the calendar doesn't say: on nearly every invitation.
+
+    Needs at least three earlier meetings from the calendar with addresses, and exactly one
+    address on nearly all of them (a weekly team meeting can put several there); else nothing.
+    """
+
+    counts: Counter[str] = Counter()
+    meetings = 0
+    for row in rows:
+        attendees = (_metadata(row).get("calendar") or {}).get("attendees") or []
+        emails = {str(p.get("email") or "").casefold() for p in attendees if p.get("email")}
+        if emails:
+            meetings += 1
+            counts.update(emails)
+    if meetings < YOURSELF_MEETINGS:
+        return set()
+    found = {email for email, seen in counts.items() if seen >= YOURSELF_SHARE * meetings}
+    return found if len(found) == 1 else set()
+
+
 def _metadata(row: dict[str, Any]) -> dict[str, Any]:
     try:
         value = json.loads(str(row.get("metadata_json") or "{}"))
@@ -181,9 +204,22 @@ def build(
     """
 
     skip = set(exclude)
+    rows = list(rows)
     title = normalise_title(str(event.get("title") or ""))
     uid = str(event.get("uid") or "")
-    invited = len(event.get("attendees") or [])
+    yourself = set() if event.get("self_known") else _your_addresses(rows)
+    event = {
+        **event,
+        "attendees": [
+            person
+            for person in event.get("attendees") or []
+            if str(person.get("email") or "").casefold() not in yourself
+        ],
+    }
+    invited = len(event["attendees"])
+    # One person in common is enough for a small meeting only when the user can't be that
+    # person: an .ics lists the user among the invitees without saying which one.
+    one_will_do = bool(event.get("self_known") or yourself) and invited <= SMALL_MEETING
     scored: list[tuple[int, str, dict[str, Any], dict[str, Any], str]] = []
     for row in rows:
         if row.get("mode") != "meeting" or row.get("status") == "cancelled":
@@ -203,7 +239,7 @@ def build(
         elif title and normalise_title(str(calendar.get("title") or "")) == title:
             score, why = 3, "Same name"
         shared = _shared(event, metadata)
-        if shared and (score or invited <= SMALL_MEETING or len(shared) >= 2):
+        if shared and (score or one_will_do or len(shared) >= 2):
             score += 1 + len(shared)
             why = why or "With " + _names(shared)
         if score:
@@ -254,6 +290,23 @@ def _names(names: list[str]) -> str:
     if len(names) <= 2:
         return " and ".join(names)
     return f"{names[0]}, {names[1]} and {len(names) - 2} more"
+
+
+def without(brief: dict[str, Any], meeting_ids: Iterable[int]) -> dict[str, Any]:
+    """The brief with these meetings, and their decisions and action items, left out (made
+    private or deleted since it was built)."""
+
+    gone = set(meeting_ids)
+    meetings = [meeting for meeting in brief["meetings"] if meeting["id"] not in gone]
+    decisions = [item for item in brief["decisions"] if item.get("meeting_id") not in gone]
+    actions = [item for item in brief["actions"] if item.get("meeting_id") not in gone]
+    return {
+        **brief,
+        "meetings": meetings,
+        "decisions": decisions,
+        "actions": actions,
+        "headline": headline(meetings, actions),
+    }
 
 
 def headline(meetings: list[dict[str, Any]], actions: list[dict[str, Any]]) -> str:

@@ -165,8 +165,9 @@ def test_a_brief_from_the_same_series_title_and_people() -> None:
 
 
 def test_people_alone_find_meetings_for_a_small_meeting() -> None:
-    one_on_one = {
+    one_on_one = {  # from Calendar on a Mac, which says which invitee is the user
         "title": "Catch-up",
+        "self_known": True,
         "attendees": [{"name": "Ana Lopez", "email": "ana@example.com"}],
     }
     rows = [
@@ -206,3 +207,22 @@ def test_nothing_known_yet() -> None:
 def test_meetings_after_now_are_left_out() -> None:
     rows = [row(3, "2026-12-08T10:00:00+00:00", calendar=SYNC)]
     assert brief.build(SYNC, rows, now=datetime(2026, 12, 7, 10, tzinfo=UTC))["meetings"] == []
+
+
+def test_from_an_ics_the_user_is_not_someone_two_meetings_share() -> None:
+    me = {"name": "Sam Rivera", "email": "sam@example.com"}
+    ana = {"name": "Ana Lopez", "email": "ana@example.com"}
+    ben = {"name": "Ben Okafor", "email": "ben@example.com"}
+    rows = [
+        row(9, "2026-11-28T09:00:00+00:00", calendar={"title": "Pricing", "attendees": [me, ben]}),
+        row(8, "2026-11-27T09:00:00+00:00", calendar={"title": "Hiring", "attendees": [me, ana]}),
+    ]
+    with_ana = {"title": "Catch-up", "attendees": [me, ana]}  # no self_known: an .ics
+    # Too little history to tell who the user is: Sam alone in common is not enough (Ben's
+    # meeting), Sam and Ana are.
+    assert [m["id"] for m in brief.build(with_ana, rows)["meetings"]] == [8]
+    rows.append(
+        row(7, "2026-11-26T09:00:00+00:00", calendar={"title": "Design", "attendees": [me, ben]})
+    )
+    # Sam is on every invitation, so Sam is the user: Ana's meeting is found, Ben's aren't.
+    assert [m["id"] for m in brief.build(with_ana, rows)["meetings"]] == [8]

@@ -918,6 +918,8 @@ class TalkiesService:
         # Command Mode instruction is the user's own input, not something to share.
         if active is None or live is None or active.mode not in SHAREABLE_MODES:
             upcoming = self._upcoming if self.config.behavior.calendar_names else None
+            if upcoming and upcoming.get("brief"):
+                upcoming = {**upcoming, "brief": self._shown_brief(upcoming["brief"])}
             return {
                 "ok": True,
                 "active": False,
@@ -950,7 +952,7 @@ class TalkiesService:
             "app": active.app_name,
             "detected": detected,
             **({"calendar": active.calendar} if active.calendar else {}),
-            **({"brief": active.brief} if active.brief else {}),
+            **({"brief": self._shown_brief(active.brief)} if active.brief else {}),
         }
 
     def _check_system_audio_permission(self) -> None:
@@ -1063,10 +1065,13 @@ class TalkiesService:
             match.event, source=self.calendar.source_name(), matched_by=match.reason
         )
         brief = self._brief_for(meta, now) if self.config.behavior.meeting_brief else None
+        # Saving reads active.calendar once, for the history row and the note alike, so a
+        # match that lands as the meeting stops names both or neither.
         active.calendar, active.brief = meta, brief
+        if self.active is not active or self._finishing is not None:
+            return  # stopped meanwhile: nothing to announce
         LOG.info("Meeting named from the calendar (by %s)", match.reason)
-        if self.active is active and self._finishing is None:
-            publish(self._recording_state())
+        publish(self._recording_state())
         if brief and brief["meetings"] and self._first_brief(meta):
             notify(meta["title"], brief["headline"])
 
@@ -1077,6 +1082,17 @@ class TalkiesService:
         except Exception:  # noqa: BLE001 - a brief is a nicety; the meeting goes on
             LOG.exception("Building the meeting brief failed")
             return None
+
+    def _shown_brief(self, brief: dict[str, Any]) -> dict[str, Any]:
+        """The brief as it may be shown now: a meeting made private (or deleted) since it was
+        built is left out, with its decisions and action items."""
+
+        gone = []
+        for meeting in brief.get("meetings") or []:
+            row = self.store.get(int(meeting["id"]))
+            if row is None or is_private(row):
+                gone.append(meeting["id"])
+        return briefs.without(brief, gone) if gone else brief
 
     def _first_brief(self, event: dict[str, Any]) -> bool:
         """Whether the brief for this event (this occurrence) is announced for the first time."""
@@ -1493,8 +1509,8 @@ class TalkiesService:
             metadata = {**metadata, "notes": active.notes.strip()}
         if active.private:
             metadata = {**metadata, "private": True}
-        if active.calendar:
-            metadata = {**metadata, "calendar": active.calendar}
+        if calendar := active.calendar:  # read once: the row and the note name it alike
+            metadata = {**metadata, "calendar": calendar}
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
@@ -1583,7 +1599,7 @@ class TalkiesService:
                 saved_audio,
                 active.started_at,
                 notes=active.notes,
-                calendar=active.calendar,
+                calendar=metadata.get("calendar"),
             )
         # Voices on the call are told apart after the meeting is saved; the audio stays until
         # that is done, even when the user keeps no meeting audio. The row names that audio, so

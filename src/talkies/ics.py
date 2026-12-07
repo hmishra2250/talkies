@@ -24,8 +24,9 @@ invited. It is a reader for that, not a full implementation:
 from __future__ import annotations
 
 import calendar as _calendar
+import contextlib
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
@@ -34,6 +35,10 @@ from zoneinfo import ZoneInfo
 # 1990 is about 13,000, so this only stops a rule that never reaches the window.
 MAX_PERIODS = 60_000
 DESCRIPTION_CHARS = 4000
+
+# Rule parts this reader doesn't apply: an event with one counts on its first date only, rather
+# than on days the rule wouldn't pick.
+UNEXPANDED = frozenset({"BYWEEKNO", "BYYEARDAY", "BYHOUR", "BYMINUTE", "BYSECOND"})
 
 WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
 
@@ -324,7 +329,10 @@ def parse_duration(value: str) -> timedelta | None:
     if not match or value.strip().rstrip("T").endswith("P"):
         return None
     weeks, days, hours, minutes, seconds = (int(part or 0) for part in match.groups()[1:])
-    span = timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
+    try:
+        span = timedelta(weeks=weeks, days=days, hours=hours, minutes=minutes, seconds=seconds)
+    except OverflowError:
+        return None
     return -span if match.group(1) == "-" else span
 
 
@@ -407,12 +415,16 @@ def _period_days(rule: dict[str, str], start: datetime, period: int) -> list[dat
 
     frequency = rule.get("FREQ", "")
     interval = max([1, *_ints(rule.get("INTERVAL", "1"))[:1]])
-    months = set(_ints(rule.get("BYMONTH", "")))
+    months = {month for month in _ints(rule.get("BYMONTH", "")) if 1 <= month <= 12}
     weekdays = {weekday for _ordinal, weekday in _bydays(rule.get("BYDAY", ""))}
     first = start.date()
     if frequency == "DAILY":
         day = first + timedelta(days=period * interval)
         keep = (not weekdays or day.weekday() in weekdays) and (not months or day.month in months)
+        if keep and "BYMONTHDAY" in rule:
+            length = _calendar.monthrange(day.year, day.month)[1]
+            wanted = {d if d > 0 else length + d + 1 for d in _ints(rule["BYMONTHDAY"])}
+            keep = day.day in wanted
         return [day] if keep else []
     if frequency == "WEEKLY":
         week_start = WEEKDAYS.get(rule.get("WKST", "MO"), 0)
@@ -452,7 +464,7 @@ def _rule_starts(
     yield start
     if remaining is not None:
         remaining -= 1
-    if _period_days(rule, start, 0) is None:
+    if UNEXPANDED & rule.keys() or _period_days(rule, start, 0) is None:
         return  # a rule this reader doesn't expand: the first occurrence only
     for period in range(MAX_PERIODS):
         days = _period_days(rule, start, period) or []
@@ -573,10 +585,13 @@ def events(text: str, start: datetime, end: datetime, *, calendar: str = "") -> 
     overrides: dict[str, list[tuple[datetime | date, _Master]]] = {}
     for component in _walk(roots, "VEVENT"):
         found = component.first("DTSTART")
-        first = parse_when(found[1], found[0], offsets) if found else None
-        if first is None:
-            continue
-        master = _Master(component, first, _length(component, first, offsets))
+        try:
+            first = parse_when(found[1], found[0], offsets) if found else None
+            if first is None:
+                continue
+            master = _Master(component, first, _length(component, first, offsets))
+        except (ValueError, OverflowError, ArithmeticError):
+            continue  # one broken event, not the whole calendar
         recurrence = component.first("RECURRENCE-ID")
         if recurrence is not None:
             moved = parse_when(recurrence[1], recurrence[0], offsets)
@@ -593,54 +608,78 @@ def events(text: str, start: datetime, end: datetime, *, calendar: str = "") -> 
             found_events.append(replace(event, calendar=calendar) if calendar else event)
 
     for master in masters:
-        component = master.component
-        uid = component.value("UID").strip()
-        replaced = {instant for instant, _ in overrides.get(uid, [])}
-        excluded: set[datetime | date] = set()
-        for params, value in component.all("EXDATE"):
-            for part in value.split(","):
-                when = parse_when(part, params, offsets)
-                if when is not None:
-                    excluded.add(_instant(when))
-        rule_text = component.value("RRULE")
-        rdates = [
-            when
-            for params, value in component.all("RDATE")
-            if params.get("VALUE", "").upper() != "PERIOD"
-            for part in value.split(",")
-            if (when := parse_when(part, params, offsets)) is not None
-        ]
-        recurring = bool(rule_text or rdates)
-        walls: Iterable[datetime]
-        if rule_text:
-            rule = parse_rule(rule_text)
-            until = _until(rule.get("UNTIL", ""), master.first, offsets)
-            walls = _rule_starts(master.first.wall, rule, until)
-        else:
-            walls = [master.first.wall]
-        extra = [
-            # An RDATE in another zone than DTSTART: its instant, on the event's wall clock.
-            when.wall
-            if when.all_day or when.zone is master.first.zone
-            else when.aware().astimezone(master.first.zone).replace(tzinfo=None)
-            if master.first.zone is not None
-            else when.aware().astimezone().replace(tzinfo=None)
-            for when in rdates
-        ]
-        seen: set[datetime] = set()
-        for wall in [*walls, *extra] if extra else walls:
-            if wall in seen:
-                continue
-            seen.add(wall)
-            event = _occurrence(master, wall, recurring=recurring)
-            if not extra and event.start >= end:
-                break  # the rule's starts only grow from here
-            instant: datetime | date = wall.date() if master.first.all_day else event.start
-            if instant in excluded or instant in replaced:
-                continue
-            keep(event)
+        try:
+            _expand(master, overrides, offsets, start, end, keep)
+        except (ValueError, OverflowError, ArithmeticError, _calendar.IllegalMonthError):
+            continue  # a rule this reader can't follow: leave that event out, keep the others
     for moved in overrides.values():
         for _instant_key, master in moved:
-            keep(_occurrence(master, master.first.wall, recurring=True))
+            with contextlib.suppress(ValueError, OverflowError, ArithmeticError):
+                keep(_occurrence(master, master.first.wall, recurring=True))
     found_events.sort(key=lambda event: (event.start, event.title))
     return found_events
+
+
+def _expand(
+    master: _Master,
+    overrides: dict[str, list[tuple[datetime | date, _Master]]],
+    offsets: dict[str, tzinfo],
+    start: datetime,
+    end: datetime,
+    keep: Callable[[Event], None],
+) -> None:
+    """Each occurrence of one event that may fall in [start, end), handed to ``keep``."""
+
+    component = master.component
+    uid = component.value("UID").strip()
+    replaced = {instant for instant, _ in overrides.get(uid, [])}
+    excluded: set[datetime | date] = set()
+    for params, value in component.all("EXDATE"):
+        for part in value.split(","):
+            when = parse_when(part, params, offsets)
+            if when is not None:
+                excluded.add(_instant(when))
+    rule_text = component.value("RRULE")
+    rdates = [
+        when
+        for params, value in component.all("RDATE")
+        if params.get("VALUE", "").upper() != "PERIOD"
+        for part in value.split(",")
+        if (when := parse_when(part, params, offsets)) is not None
+    ]
+    recurring = bool(rule_text or rdates)
+    walls: Iterable[datetime]
+    if rule_text:
+        rule = parse_rule(rule_text)
+        until = _until(rule.get("UNTIL", ""), master.first, offsets)
+        walls = _rule_starts(master.first.wall, rule, until)
+    else:
+        walls = [master.first.wall]
+    extra = [
+        # An RDATE in another zone than DTSTART: its instant, on the event's wall clock.
+        when.wall
+        if when.all_day or when.zone is master.first.zone
+        else when.aware().astimezone(master.first.zone).replace(tzinfo=None)
+        if master.first.zone is not None
+        else when.aware().astimezone().replace(tzinfo=None)
+        for when in rdates
+    ]
+
+    def occurrences() -> Iterator[tuple[datetime, Event]]:
+        for wall in walls:
+            event = _occurrence(master, wall, recurring=recurring)
+            if event.start >= end:
+                break  # the rule's starts only grow from here
+            yield wall, event
+        for wall in extra:  # RDATEs, in any order
+            yield wall, _occurrence(master, wall, recurring=recurring)
+
+    seen: set[datetime] = set()
+    for wall, event in occurrences():
+        if wall in seen:
+            continue
+        seen.add(wall)
+        instant: datetime | date = wall.date() if master.first.all_day else event.start
+        if instant in excluded or instant in replaced:
+            continue
+        keep(event)

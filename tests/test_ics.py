@@ -329,3 +329,39 @@ def test_line_parsing_and_durations() -> None:
     assert ics.parse_duration("P") is None
     assert ics.resolve_zone("Not/A_Zone") is None
     assert ics.resolve_zone("../../etc/passwd") is None
+
+
+def _one(body: str) -> str:
+    return (
+        f"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:a\nSUMMARY:Sync\n{body}\nEND:VEVENT\nEND:VCALENDAR\n"
+    )
+
+
+def test_daily_rules_keep_their_day_filters_and_unexpanded_parts_count_once() -> None:
+    window = (datetime(2026, 11, 1, tzinfo=UTC), datetime(2027, 3, 1, tzinfo=UTC))
+    monthly_ish = ics.events(
+        _one("DTSTART:20261201T100000Z\nRRULE:FREQ=DAILY;BYMONTHDAY=1;COUNT=3"), *window
+    )
+    assert [event.start.date().isoformat() for event in monthly_ish] == [
+        "2026-12-01",
+        "2027-01-01",
+        "2027-02-01",
+    ]
+    by_hour = ics.events(_one("DTSTART:20261201T100000Z\nRRULE:FREQ=DAILY;BYHOUR=9,10"), *window)
+    assert len(by_hour) == 1  # documented: such an event counts on its first date only
+
+
+def test_one_broken_event_leaves_the_others_and_rdates_dont_run_away() -> None:
+    text = (
+        "BEGIN:VCALENDAR\n"
+        "BEGIN:VEVENT\nUID:a\nSUMMARY:Bad month\nDTSTART:20200101T100000Z\n"
+        "RRULE:FREQ=YEARLY;BYMONTH=13\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:b\nSUMMARY:Long\nDTSTART:20261202T100000Z\nDURATION:P99999999W\n"
+        "END:VEVENT\n"
+        "BEGIN:VEVENT\nUID:c\nSUMMARY:Birthday\nDTSTART:20200101T100000Z\nRRULE:FREQ=YEARLY\n"
+        "RDATE:20261205T100000Z\nEND:VEVENT\n"
+        "BEGIN:VEVENT\nUID:d\nSUMMARY:Review\nDTSTART:20261203T100000Z\nEND:VEVENT\n"
+        "END:VCALENDAR\n"
+    )
+    found = ics.events(text, datetime(2026, 12, 1, tzinfo=UTC), datetime(2027, 1, 1, tzinfo=UTC))
+    assert [event.title for event in found] == ["Review", "Birthday"]  # the broken ones left out

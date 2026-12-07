@@ -177,7 +177,7 @@ def test_calendar_settings_are_checked_and_saved(tmp_path: Path, monkeypatch) ->
     assert refused["ok"] is False and "https" in refused["error"]
     secret = "https://calendar.example.com/ical/private-abc123/basic.ics"
     saved = instance.handle({"command": "set_option", "key": "calendar_ics", "value": secret})
-    assert saved["ok"] and saved["value"] == "https://calendar.example.com/…/basic.ics"
+    assert saved["ok"] and saved["value"] == "https://calendar.example.com/…"
     assert instance.handle({"command": "set_option", "key": "calendar_source", "value": "ics"})[
         "ok"
     ]
@@ -200,7 +200,11 @@ def test_calendar_settings_are_checked_and_saved(tmp_path: Path, monkeypatch) ->
     )
     assert behavior.calendar_names is False
     status = instance.handle({"command": "calendar_status"})
-    assert status["ok"] and status["state"] == "off" and status["address"].endswith("/…/basic.ics")
+    assert (
+        status["ok"]
+        and status["state"] == "off"
+        and status["address"] == "https://calendar.example.com/…"
+    )
     assert "private-abc123" not in json.dumps(status)
 
 
@@ -217,3 +221,24 @@ def test_the_next_meeting_on_request(tmp_path: Path, monkeypatch) -> None:
     assert answer["next"]["event"]["title"] == "Launch sync"
     assert answer["next"]["brief"]["headline"].startswith("No earlier meetings")
     assert notes == []  # asking never announces
+
+
+def test_a_meeting_made_private_leaves_the_brief_at_once(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.notify", lambda *_a, **_k: None)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.calendar_names = True
+    instance.config.behavior.meeting_brief = True
+    earlier = instance.store.save(
+        mode="meeting", text="last week", audio_path=None, note_path=None,
+        metadata={"calendar": {"title": "Launch sync", "uid": "sync@example.com"},
+                  "summary": ACTIONS},
+        created_at=datetime.now().astimezone() - timedelta(days=7),
+    )  # fmt: skip
+    with_calendar(instance, [sync_event(datetime.now().astimezone() + timedelta(minutes=20))])
+    instance.check_calendar(announce=False)
+    before = instance.handle({"command": "live_transcript"})["upcoming"]["brief"]
+    assert before["meetings"][0]["id"] == earlier and before["actions"]
+    instance.handle({"command": "set_private", "private": True, "transcript_id": earlier})
+    after = instance.handle({"command": "live_transcript"})["upcoming"]["brief"]
+    assert after["meetings"] == [] and after["actions"] == [] and after["decisions"] == []
+    assert after["headline"].startswith("No earlier meetings")

@@ -63,6 +63,36 @@ def source_calendar(data: str) -> str | None:
     return parser.get("Data Source", "DisplayName", fallback="Calendar").strip() or "Calendar"
 
 
+def _data_source(data: str) -> tuple[bool, str]:
+    """(enabled, parent uid) from a source's key file."""
+
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str  # type: ignore[assignment,method-assign]
+    try:
+        parser.read_string(data)
+    except configparser.Error:
+        return False, ""
+    enabled = parser.get("Data Source", "Enabled", fallback="true").strip().lower()
+    return enabled in {"true", "1", "yes"}, parser.get("Data Source", "Parent", fallback="").strip()
+
+
+def ancestors_enabled(uid: str, data_by_uid: dict[str, str]) -> bool:
+    """Whether every source above ``uid`` (its account, the account's collection) is enabled.
+
+    EDS treats a calendar under a disabled account as disabled, whatever its own Enabled says.
+    """
+
+    seen = {uid}
+    parent = _data_source(data_by_uid.get(uid, ""))[1]
+    while parent and parent not in seen and parent in data_by_uid:
+        seen.add(parent)
+        enabled, parent_of_parent = _data_source(data_by_uid[parent])
+        if not enabled:
+            return False
+        parent = parent_of_parent
+    return True
+
+
 def time_range(start: datetime, end: datetime) -> str:
     """EDS's query for events that occur in [start, end)."""
 
@@ -96,12 +126,15 @@ def read(bus: Any, glib: Any, start: datetime, end: datetime) -> dict[str, Any]:
     managed = call(
         sources, SOURCE_MANAGER, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects"
     )[0]
+    data_by_uid = {
+        str(source["UID"]): str(source.get("Data") or "")
+        for interfaces in managed.values()
+        if (source := interfaces.get(PREFIX + "Source") or {}).get("UID")
+    }
     found = []
-    for interfaces in managed.values():
-        source = interfaces.get(PREFIX + "Source") or {}
-        uid, data = source.get("UID"), source.get("Data")
-        name = source_calendar(str(data or "")) if uid else None
-        if name is None:
+    for uid, data in data_by_uid.items():
+        name = source_calendar(data)
+        if name is None or not ancestors_enabled(uid, data_by_uid):
             continue
         try:
             path, bus_name = call(

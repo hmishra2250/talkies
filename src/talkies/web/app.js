@@ -2343,7 +2343,9 @@ function calendarGroup(settings) {
   const rows = [
     sw("calendar_names", calendar.names, "Names meetings from your calendar", `Reads the event under way when a meeting starts: its name and who’s invited. Read on ${where()}; nothing is sent anywhere.`),
   ];
-  if (calendar.names) {
+  // The source can be chosen before the switch is on, so choosing an address never shows
+  // macOS's Calendar prompt first.
+  {
     const sources = [
       ["system", mac() ? "Calendar (its accounts on this Mac)" : "GNOME Calendar (its accounts)"],
       ["ics", "A calendar address (iCal)"],
@@ -2355,9 +2357,11 @@ function calendarGroup(settings) {
     );
     if (calendar.source === "ics") {
       rows.push(
-        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button></span></form>`,
+        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button>${calendar.address ? `<button type="button" class="btn" data-action="calendar-remove">Remove</button>` : ""}</span></form>`,
       );
     }
+  }
+  if (calendar.names) {
     rows.push(calendarState(status, system));
     rows.push(sw("meeting_brief", calendar.brief, "Briefs you before meetings", "Earlier meetings with the same name or people, with their decisions and open action items, from write-ups on this device. Five minutes before, and on the Meetings page."));
   }
@@ -2369,7 +2373,8 @@ function calendarState(status, system) {
   if (!status.state || status.state === "off") return line("Checking the calendar…");
   if (status.state === "ok") {
     const next = status.next ? ` Next: ${status.next.title}, ${timeLabel(status.next.start)}.` : "";
-    return line(`Reading ${status.source === "ics" ? "your calendar address" : system}: ${status.events} ${plural(status.events, "event")} today.${next}`);
+    const stale = status.refresh_error ? ` ${status.refresh_error}: using the copy from ${status.fetched_at ? whenLong(status.fetched_at) : "earlier"}.` : "";
+    return line(`Reading ${status.source === "ics" ? "your calendar address" : system}: ${status.events} ${plural(status.events, "event")} today.${next}${stale}`);
   }
   if (status.state === "permission") {
     return line(status.message || "Talkies needs access to your calendars", `<button type="button" class="btn" data-action="calendar-allow">Allow access</button>`);
@@ -2734,6 +2739,9 @@ async function onClick(event) {
       break;
     case "calendar-allow":
       await allowCalendar();
+      break;
+    case "calendar-remove":
+      await setCalendar("calendar_ics", ""); // the service deletes its copy too
       break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
@@ -3273,7 +3281,8 @@ function spark(values, from, to) {
 function meetingTitle(item, fallback = "Meeting") {
   const title = (item?.metadata?.calendar?.title || item?.calendar?.title || "").trim();
   if (title) return title;
-  return item?.app_name ? `${item.app_name} call` : fallback;
+  const app = item?.app_name || item?.app; // a saved meeting, or the live one
+  return app ? `${app} call` : fallback;
 }
 
 function appName(item) {

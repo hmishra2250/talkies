@@ -161,14 +161,12 @@ def test_calendar_status_and_the_next_meeting(monkeypatch, capsys) -> None:
         monkeypatch,
         capsys,
         ["calendar"],
-        {"ok": True, "state": "ok", "source": "ics", "address": "https://example.com/…/a.ics",
+        {"ok": True, "state": "ok", "source": "ics", "address": "https://example.com/…",
          "events": 4, "brief": True,
          "next": {"title": "Launch sync", "start": "2026-12-07T10:00:00+00:00"}},
     )  # fmt: skip
     assert code == 0 and sent == [{"command": "calendar_status"}]
-    assert (
-        "reading the address https://example.com/…/a.ics, 4 events today; next: Launch" in out.out
-    )
+    assert "reading the address https://example.com/…, 4 events today; next: Launch" in out.out
     assert "Briefs before meetings: on" in out.out
     code, _sent, out = run(
         monkeypatch,

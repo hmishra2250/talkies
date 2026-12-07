@@ -277,9 +277,10 @@ every measurement are in [meetings.md](meetings.md).
   - **GNOME Calendar** (Linux), the accounts it shows, through the session's calendar service;
     no prompt;
   - **a calendar address**: an `https://` iCal link (Google Calendar's "secret address in iCal
-    format", Outlook, Fastmail) or an `.ics` file's path. Talkies fetches it itself at most every
-    15 minutes and keeps a copy on this computer. A private address lets anyone who has it read
-    your calendar.
+    format", Outlook, Fastmail) or an `.ics` file's path. Choose it before turning the switch on,
+    and macOS never asks about Calendar. Talkies fetches it itself at most every 15 minutes and
+    keeps a copy on this computer; **Remove** deletes both. A private address lets anyone who has
+    it read your calendar, so Settings shows only its host.
 
   Events are read on this computer and never sent. `talkies calendar` says whether the calendar
   can be read and what's next; `--next` prints the next meeting's brief. Details and limits (time

@@ -369,8 +369,8 @@ next; `talkies calendar --next` prints the next meeting's brief.
 | | macOS | Linux |
 | --- | --- | --- |
 | `"system"` (the default source) | The accounts in Calendar, through EventKit | The accounts in GNOME Calendar (Evolution Data Server) |
-| How it is read | A Swift helper, `talkies-calendar` (`native/calendar.swift`), built at install into `~/.local/share/talkies/bin` with the Command Line Tools, or shipped in a packaged app's `Contents/Helpers`. pyobjc's EventKit binding is not a dependency | `eds_calendar.py` under the system Python, over D-Bus (`Sources5`, `Calendar8`) with Gio. It does not need the ECal typelibs (`gir1.2-ecal-2.0`), which Ubuntu does not install. Only calendars enabled and shown in GNOME Calendar are read |
-| Permission | macOS asks once, as Talkies, when the switch is turned on (or **Allow access**, or `talkies calendar --allow`); never while reading | None: the session's own calendar service |
+| How it is read | A Swift helper, `talkies-calendar` (`native/calendar.swift`), built at install into `~/.local/share/talkies/bin` with the Command Line Tools, or shipped in a packaged app's `Contents/Helpers`. pyobjc's EventKit binding is not a dependency | `eds_calendar.py` under the system Python, over D-Bus (`Sources5`, `Calendar8`) with Gio. It does not need the ECal typelibs (`gir1.2-ecal-2.0`), which Ubuntu does not install. Only calendars enabled and shown in GNOME Calendar, under an enabled account, are read |
+| Permission | macOS asks once, as Talkies, when the switch is turned on with Calendar as the source (or **Allow access**, or `talkies calendar --allow`); never while reading. The source can be chosen before the switch is on, so choosing an address never asks | None: the session's own calendar service |
 | `"ics"` | An address the user types | Same |
 
 The helper's contract, tested with a fake helper: `status` and `request` print
@@ -389,8 +389,10 @@ The address (`behavior.calendar_ics`) is an `https://` link (a `webcal://` one i
 `https://`; plain `http://` is refused, and so is a redirect away from `https`), or the path of
 an `.ics` file. Talkies fetches it itself, at most every 15 minutes while the calendar is on,
 keeps the copy in `~/.local/state/talkies/calendar/` (0600), and uses the last copy for up to 7
-days when a fetch fails. Settings and `talkies calendar` show the address shortened, because a
-private address is a password to the calendar. Emptying the field deletes the copy.
+days when a fetch fails, saying so in Settings; a failed fetch is not tried again for 5 minutes.
+Settings and `talkies calendar` show only the address's host, because any part of a private
+address can be its password, and a failed fetch's message never quotes it. **Remove** in
+Settings deletes the address and the copy.
 
 `ics.py` reads iCalendar with the standard library. A tested subset, documented in the module:
 UTC, floating and TZID times (IANA names, Outlook's Windows names, and an unknown zone's
@@ -398,17 +400,22 @@ VTIMEZONE standard offset, without daylight saving); all-day events; DTEND or DU
 with DAILY, WEEKLY, MONTHLY or YEARLY and INTERVAL, COUNT, UNTIL, BYDAY (with ordinals),
 BYMONTHDAY, BYMONTH, BYSETPOS and WKST, repeated in the event's own time zone; EXDATE, RDATE,
 RECURRENCE-ID and STATUS:CANCELLED. Not expanded: BYWEEKNO, BYYEARDAY, BYHOUR and finer, and
-HOURLY or finer repeats (such an event counts on its first date only). The EDS source hands its
-VEVENTs to the same reader.
+HOURLY or finer repeats (such an event counts on its first date only). A start that daylight
+saving skips (02:30 on the spring-forward day) keeps its instant, as RFC 5545 says, and a
+DTEND gives every occurrence the same elapsed length. An event the reader can't follow is left
+out; the rest of the calendar is still read. The EDS source hands its VEVENTs to the same reader.
 
 **Matching.** When a meeting starts, detected or by hand, the events from 15 minutes before
 their start to 10 minutes after their end are candidates; all-day, declined and cancelled
 events are not, nor ones with nobody else invited and no call link. A detected call app picks
 the event whose link is for that app (a Zoom meeting in the calendar is not a Meet call); a
-browser tab whose title has the Meet code, or the event's name, picks that event; otherwise the
-event under way that started nearest to now. The meeting takes the event's title (History, the
-pill, the note's heading) and keeps `calendar` metadata: title, times, organiser, invitees'
-names and emails, the call link and how it matched. The note gets an `Invited:` line.
+browser tab whose title has the Meet code, or the event's name, picks that event, and a tab
+with another Meet code rules it out; otherwise an event under way comes before one about to
+start or just ended, the one that started nearest to now first. The meeting takes the event's
+title (History, the pill, the note's heading) and keeps `calendar` metadata: title, times,
+organiser, invitees' names and emails, the call link without its query (where Zoom puts the
+passcode) and how it matched. The note gets an `Invited:` line. A match that arrives as the
+meeting stops names both the history row and the note, or neither.
 
 **Speaker names.** The Speakers list offers the invitees whose names no voice has yet, first in
 its name suggestions, with "Invited: …" under it. When exactly one voice is unnamed and exactly
@@ -417,18 +424,25 @@ applied without a click. `talkies speakers` lists them too.
 
 **Brief.** No model: `brief.py` reads earlier meetings in the history database (private ones
 never) with the same calendar event or series, the same title, or people in common (invitees or
-named voices; people alone count when six or fewer are invited, or two or more are shared). Up
+named voices). People alone count when two or more are shared, or when one is and six or fewer
+are invited, but one is enough only when the user can't be that one: Calendar on a Mac says
+which invitee is the user; for an `.ics` or GNOME Calendar, the user is taken to be the one
+address on at least 80% of three or more earlier meetings' invitations, and until then two in
+common are needed. Up
 to three meetings, with the decisions and open action items (`- [ ]` items, or plain bullets
 under Action items or Next steps) from their write-ups. The Meetings page shows it as **Up
 next** in the hour before a meeting, and beside the live transcript while it records. Five
 minutes before, a notification says "Up next: <title>" and the brief's one line ("2 earlier
 meetings, 3 open action items"), and the pill shows it when nothing is recording: once per
-event, and only when there is an earlier meeting.
+event, and only when there is an earlier meeting. A meeting made private after a brief was
+built is left out of it the next time the window asks.
 
 **Privacy.** Events are read on this computer and are never sent anywhere; the only network
 request is Talkies fetching the address the user typed. Only the matched event's details are
 saved, with the meeting; its title and the invitees' names are also in the meeting's note, so
-an assistant handed the meeting or the note can see them (never for a private meeting).
+an assistant handed the meeting or the note can see them (never for a private meeting). MCP
+hands an assistant the event's title, times and invitees' names only, not their addresses or
+the call link.
 
 **Verified.** Unit tests cover the reader, matching, suggestions, the brief, the feed cache, the
 EDS D-Bus reader (with a fake bus) and the helper's JSON (with a fake helper); on a Mac the real

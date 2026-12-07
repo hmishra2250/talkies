@@ -34,6 +34,7 @@ import urllib.request
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPException
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,7 @@ MAX_FEED_BYTES = 20 * 1024 * 1024
 REFRESH_SECONDS = 15 * 60  # a calendar address is fetched at most this often
 STALE_SECONDS = 7 * 24 * 3600  # a cached copy older than this is not used when a fetch fails
 EVENTS_SECONDS = 120  # events read from the calendar are reused this long
+RETRY_SECONDS = 5 * 60  # after a failed fetch, the address isn't tried again sooner than this
 # An event is the meeting being recorded from shortly before it starts until a little after it
 # ends: people join early, and meetings run over.
 EARLY = timedelta(minutes=15)
@@ -146,6 +148,9 @@ def as_meta(event: Event, *, source: str, matched_by: str = "") -> dict[str, Any
         "source": source,
         **({"calendar": event.calendar} if event.calendar else {}),
         **({"organizer": event.organizer} if event.organizer else {}),
+        # Whether the calendar said which invitee is the user (EventKit does; an .ics doesn't),
+        # so that the user isn't taken for someone two meetings share.
+        "self_known": any(attendee.current_user for attendee in event.attendees),
         "attendees": [
             {
                 "name": display_name(attendee),
@@ -153,7 +158,12 @@ def as_meta(event: Event, *, source: str, matched_by: str = "") -> dict[str, Any
             }
             for attendee in people(event)
         ],
-        **({"link": links[0][1]} if (links := call_links(event)) else {}),
+        # The call's link without its query: Zoom puts the passcode there (?pwd=...).
+        **(
+            {"link": links[0][1].split("?", 1)[0].split("#", 1)[0]}
+            if (links := call_links(event))
+            else {}
+        ),
         **({"matched_by": matched_by} if matched_by else {}),
     }
 
@@ -197,15 +207,18 @@ def match_event(
             continue  # a Zoom meeting in the calendar, a Meet call on the computer
         score, reason = 0.0, "time"
         codes = {code for _service, link in links for code in MEET_CODE.findall(link.lower())}
-        if codes and codes & set(MEET_CODE.findall(title_text)):
+        tab_codes = set(MEET_CODE.findall(title_text))
+        if codes and tab_codes and not codes & tab_codes and not named:
+            continue  # another Meet call than this event's
+        if codes and codes & tab_codes:
             score, reason = score + 300, "link"
         elif app and app in services:
             score, reason = score + 100, "link"
         if named:
             score += 150
             reason = reason if reason == "link" else "title"
-        if event.start <= now:
-            score += 30
+        if event.start <= now < event.end:
+            score += 30  # under way, ahead of one about to start or just ended
         score -= abs((now - event.start).total_seconds()) / 120  # half a point a minute
         if best is None or score > best[0]:
             best = (score, event, reason)
@@ -534,8 +547,13 @@ def normalise_address(value: str) -> str:
         value = "https://" + value[len("webcal://") :]
         lowered = value.lower()
     if lowered.startswith("https://"):
-        parts = urlsplit(value)
-        if not parts.hostname:
+        if any(char.isspace() or ord(char) < 32 for char in value):
+            raise ValueError("That address has spaces in it: paste it again")
+        try:
+            host = urlsplit(value).hostname
+        except ValueError:
+            host = None
+        if not host:
             raise ValueError("That isn’t a calendar address")
         return value
     if lowered.startswith("http://"):
@@ -550,16 +568,31 @@ def normalise_address(value: str) -> str:
     return str(path)
 
 
+def stored_address(value: str) -> str:
+    """An address as config.toml has it, read the way Settings would have saved it."""
+
+    value = value.strip()
+    lowered = value.lower()
+    if lowered.startswith("webcal://"):
+        return "https://" + value[len("webcal://") :]
+    if lowered.startswith("file://"):
+        return urlsplit(value).path
+    return value
+
+
 def masked(address: str) -> str:
-    """The address as Settings shows it: its host and file name, the secret part hidden."""
+    """The address as Settings shows it: only its host, since any part of the path can be the
+    secret (Google's private-… folder, iCloud's /published/2/<token>)."""
 
     if not address:
         return ""
-    if not address.lower().startswith("https://"):
-        return address
-    parts = urlsplit(address)
-    name = parts.path.rstrip("/").rsplit("/", 1)[-1]
-    return f"https://{parts.hostname}/…/{name}" if name else f"https://{parts.hostname}/…"
+    if not re.match(r"[a-z][a-z0-9+.-]*://", address, re.IGNORECASE):
+        return address  # a file's path
+    try:
+        host = urlsplit(address).hostname
+    except ValueError:
+        host = None
+    return f"https://{host}/…" if host else "a web address"
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -572,6 +605,10 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 def fetch(address: str, *, timeout: float = FETCH_TIMEOUT) -> str:
     """The calendar at an https address, or in a file."""
 
+    if re.match(r"[a-z][a-z0-9+.-]*://", address, re.IGNORECASE) and not address.lower().startswith(
+        "https://"
+    ):
+        raise CalendarError("Use the calendar’s https:// address")
     if not address.lower().startswith("https://"):
         try:
             with open(address, "rb") as handle:
@@ -587,10 +624,13 @@ def fetch(address: str, *, timeout: float = FETCH_TIMEOUT) -> str:
             with opener.open(request, timeout=timeout) as response:
                 data = response.read(MAX_FEED_BYTES + 1)
         except urllib.error.HTTPError as exc:
-            raise CalendarError(f"The calendar address answered {exc.code} {exc.reason}") from exc
+            raise CalendarError(f"The calendar address answered {exc.code} {exc.reason}") from None
         except (urllib.error.URLError, OSError, TimeoutError) as exc:
             reason = getattr(exc, "reason", exc)
-            raise CalendarError(f"Couldn’t fetch the calendar: {reason}") from exc
+            raise CalendarError(f"Couldn’t fetch the calendar: {reason}") from None
+        except (ValueError, HTTPException):
+            # Never the exception's own text: it can quote the address, secret and all.
+            raise CalendarError("Couldn’t fetch the calendar: that address isn’t valid") from None
     if len(data) > MAX_FEED_BYTES:
         raise CalendarError("The calendar is larger than 20 MB")
     text = data.decode("utf-8", errors="replace")
@@ -673,10 +713,15 @@ class CalendarReader:
         self.clock = clock
         self.fetcher = fetcher
         self.system = system or (eventkit_events if IS_MACOS else eds_events)
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # the state below; never held while reading
+        self._reading = threading.Lock()  # one read of the calendar at a time
+        self._generation = 0  # forget() bumps it: a read started before is not kept
         self._snapshot: Snapshot | None = None
         self._feed: tuple[str, str, float] | None = None  # (address, text, fetched_at)
+        self._failed: tuple[str, float, CalendarError] | None = None  # the last failed fetch
         self.last_error: CalendarError | None = None
+        # The address couldn't be fetched, so an older copy is in use: Settings says so.
+        self.refresh_error: CalendarError | None = None
 
     @property
     def enabled(self) -> bool:
@@ -692,15 +737,24 @@ class CalendarReader:
         return "eventkit" if IS_MACOS else "eds"
 
     def address(self) -> str:
-        return str(getattr(self.settings(), "calendar_ics", "") or "").strip()
+        return stored_address(str(getattr(self.settings(), "calendar_ics", "") or ""))
 
     def forget(self) -> None:
-        """Drop what was read: the source or address changed."""
+        """Drop what was read: the source or address changed. Never waits for a read."""
 
         with self._lock:
+            self._generation += 1
             self._snapshot = None
             self._feed = None
+            self._failed = None
             self.last_error = None
+            self.refresh_error = None
+
+    def _fresh(self, key: tuple[str, str, int, int]) -> list[Event] | None:
+        snapshot = self._snapshot
+        if snapshot and snapshot.key == key and self.clock() - snapshot.read_at < EVENTS_SECONDS:
+            return list(snapshot.events)
+        return None
 
     def events(self, start: datetime, end: datetime) -> list[Event]:
         """Events in [start, end), from the cache when read in the last couple of minutes."""
@@ -708,44 +762,71 @@ class CalendarReader:
         source = self.source()
         key = (source, self.address(), int(start.timestamp()) // 60, int(end.timestamp()) // 60)
         with self._lock:
-            now = self.clock()
-            snapshot = self._snapshot
-            if snapshot and snapshot.key == key and now - snapshot.read_at < EVENTS_SECONDS:
-                return list(snapshot.events)
+            if (found := self._fresh(key)) is not None:
+                return found
+        with self._reading:
+            with self._lock:
+                if (found := self._fresh(key)) is not None:
+                    return found  # read by another thread meanwhile
+                generation = self._generation
             try:
-                found = self._ics_events(start, end) if source == "ics" else self.system(start, end)
+                if source == "ics":
+                    found = self._ics_events(start, end, generation)
+                else:
+                    found = self.system(start, end)
             except CalendarError as exc:
-                self.last_error = exc
+                with self._lock:
+                    if generation == self._generation:
+                        self.last_error = exc
                 raise
-            self.last_error = None
-            self._snapshot = Snapshot(key, found, now)
+            with self._lock:
+                if generation == self._generation:  # the settings didn't change meanwhile
+                    self.last_error = None
+                    self._snapshot = Snapshot(key, found, self.clock())
             return list(found)
 
-    def _ics_events(self, start: datetime, end: datetime) -> list[Event]:
+    def _ics_events(self, start: datetime, end: datetime, generation: int) -> list[Event]:
         address = self.address()
         if not address:
             raise CalendarError("Paste your calendar’s address in Settings", "unavailable")
-        text = self._feed_text(address)
+        text = self._feed_text(address, generation)
         return ics.events(text, start, end)
 
-    def _feed_text(self, address: str) -> str:
+    def _feed_text(self, address: str, generation: int) -> str:
         now = self.clock()
-        if self._feed and self._feed[0] == address and now - self._feed[2] < REFRESH_SECONDS:
-            return self._feed[1]
+        with self._lock:
+            feed, failed = self._feed, self._failed
+        if feed and feed[0] == address and now - feed[2] < REFRESH_SECONDS:
+            return feed[1]
         cached = self.cache.load(address)
+        usable = cached if cached and now - cached[1] < STALE_SECONDS else None
         if cached and now - cached[1] < REFRESH_SECONDS:
-            self._feed = (address, cached[0], cached[1])
+            with self._lock:
+                if generation == self._generation:
+                    self._feed = (address, cached[0], cached[1])
             return cached[0]
+        if failed and failed[0] == address and now - failed[1] < RETRY_SECONDS:
+            if usable:
+                return usable[0]  # failed a moment ago: not tried again on every look
+            raise failed[2]
         try:
             text = self.fetcher(address)
-        except CalendarError:
-            if cached and now - cached[1] < STALE_SECONDS:
-                LOG.info("Using the calendar fetched %d min ago", (now - cached[1]) // 60)
-                self._feed = (address, cached[0], now)  # try the address again later, not now
-                return cached[0]
+        except CalendarError as exc:
+            with self._lock:
+                if generation == self._generation:
+                    self._failed = (address, now, exc)
+                    self.refresh_error = exc if usable else None
+            if usable:
+                LOG.info("Using the calendar fetched %d min ago", (now - usable[1]) // 60)
+                return usable[0]
             raise
-        self.cache.save(address, text, now)
-        self._feed = (address, text, now)
+        with self._lock:
+            if generation != self._generation:
+                return text  # the address changed or was removed meanwhile: keep nothing
+            self._failed = None
+            self.refresh_error = None
+            self.cache.save(address, text, now)
+            self._feed = (address, text, now)
         return text
 
     def fetched_at(self) -> float | None:
@@ -791,6 +872,8 @@ def describe(reader: CalendarReader, now: datetime | None = None) -> dict[str, A
         return {**info, "state": exc.state, "message": str(exc)}
     coming = upcoming(today, now, within=timedelta(hours=12))
     info["state"] = "ok"
+    if reader.source() == "ics" and reader.refresh_error is not None:
+        info["refresh_error"] = str(reader.refresh_error)  # reading an older copy
     info["events"] = len(today)
     if coming:
         info["next"] = {"title": coming[0].title, "start": coming[0].start.isoformat()}
