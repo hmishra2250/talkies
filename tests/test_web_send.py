@@ -16,7 +16,7 @@ H.routes["/api/destinations"] = ({ method, body }) => {
   if (method === "GET") return { ok: true, destinations: dests };
   if (body.action === "save" && !body.url && !body.id)
     return { ok: false, error: "Paste the address to send to",
-      fields: { url: "Paste the address" } };
+      fields: { url: "Paste the address to send to" } };
   if (body.action === "save") {
     const made = { ...SLACK, id: body.id || "d2", kind: body.kind, name: body.name,
       kind_label: body.kind === "notion" ? "Notion" : "Webhook", where: "hooks.example" };
@@ -79,7 +79,7 @@ change("dest-kind", "webhook");
 onInput({ target: { dataset: { input: "dest-url" }, value: "https://hooks.example/abc" } });
 const unsaved = hasUnsavedWork();
 await form("dest", { name: "Zapier", url: "" });
-const refused = page().includes("Paste the address to send to");
+const refused = page().split("Paste the address to send to").length - 1 === 1;
 await form("dest", { name: "Zapier", url: "https://hooks.example/abc" });
 const sent = H.sent("/api/destinations").pop().body;
 change("dest-auto", "notes,transcript", { id: "d1" });

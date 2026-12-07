@@ -1525,7 +1525,7 @@ function destinationGroup() {
       <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
       ${fields}
       <p class="note">${esc(DEST_HELP[d.kind])}</p>
-      ${d.error ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
+      ${d.error && !Object.keys(d.fields || {}).length ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${d.editing ? "Save" : "Add"}</button><button type="button" class="btn" data-action="dest-cancel">Cancel</button></span>
     </form>`);
   } else {
@@ -2727,7 +2727,7 @@ function templateGroup() {
       <label>Name${err("name")}<input class="field" name="name" data-input="tpl-name" maxlength="60" required value="${esc(t.name)}" placeholder="Sales discovery" autocomplete="off" spellcheck="true"></label>
       <label>What the notes should cover${err("instructions")}<textarea class="field" name="instructions" data-input="tpl-instructions" maxlength="4000" rows="4" placeholder="This is a first call with a customer. Note their budget, timeline and who decides, and quote any numbers exactly." spellcheck="true">${esc(t.instructions)}</textarea></label>
       <label>Sections, one per line (optional)${err("sections")}<textarea class="field" name="sections" data-input="tpl-sections" rows="4" placeholder="Summary&#10;Budget and timeline&#10;Who decides&#10;Next steps" spellcheck="true">${esc(t.sections)}</textarea></label>
-      ${t.error ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
+      ${t.error && !Object.keys(t.fields || {}).length ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save template" : "Add template"}</button><button type="button" class="btn" data-action="tpl-cancel">Cancel</button></span>
     </form>`);
   } else {
