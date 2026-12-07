@@ -3782,7 +3782,8 @@ class Daemon:
     def _watch_calendar(self) -> None:
         """The next meeting and its brief, once a minute while the calendar is on."""
 
-        if IS_MACOS and self.service.config.behavior.calendar_names:
+        behavior = self.service.config.behavior
+        if IS_MACOS and behavior.calendar_names and behavior.calendar_source == "system":
             calendars.helper_available()  # rebuilt after an update, before the first meeting
         while self.running:
             try:

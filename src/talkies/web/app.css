@@ -886,4 +886,4 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .brief .sect { margin: 14px 0 6px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
 .brief ul { margin: 0; padding-left: 18px; }
 .brief li { margin: 2px 0; line-height: 20px; }
-.brief .row { margin: 0 -16px; }
+.brief .row { margin: 0 -16px; width: calc(100% + 32px); }

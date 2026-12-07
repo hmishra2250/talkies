@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -523,3 +524,39 @@ def test_eds_helper_script_runs_standalone(tmp_path: Path) -> None:
         check=False,
     )
     assert json.loads(done.stdout)["status"] == "error"
+
+
+@pytest.mark.skipif(
+    not (calendars.IS_MACOS and shutil.which("swiftc")), reason="builds the helper with swiftc"
+)
+def test_the_real_helper_compiles_and_answers_without_asking(tmp_path: Path) -> None:
+    """Only ``status`` and ``events`` run: ``request`` would show macOS's prompt."""
+
+    from talkies.systap import _developer_tools, compile_command
+
+    if not _developer_tools():
+        pytest.skip("no Xcode command line tools")
+    source = tmp_path / "calendar.swift"
+    from importlib import resources
+
+    source.write_bytes(resources.files("talkies").joinpath("native/calendar.swift").read_bytes())
+    helper = tmp_path / "talkies-calendar"
+    built = subprocess.run(
+        compile_command(str(shutil.which("swiftc")), source, helper),
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    assert built.returncode == 0, built.stderr
+    state = calendars.eventkit_permission(helper)
+    assert state in {"ok", "permission", "denied"}
+    if state == "ok":
+        calendars.eventkit_events(NOW, NOW + timedelta(hours=1), helper)  # parses
+    else:
+        with pytest.raises(CalendarError):
+            calendars.eventkit_events(NOW, NOW + timedelta(hours=1), helper)
+    usage = subprocess.run(
+        [str(helper), "events", "x"], capture_output=True, text=True, check=False
+    )
+    assert json.loads(usage.stdout)["status"] == "error"
