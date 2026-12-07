@@ -214,7 +214,8 @@ does the edit: by default a local model server, [Ollama](https://ollama.com) or 
 any chat model (set `behavior.notes_model` to pick one), so the text never leaves the computer;
 or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
 button (Esc does not cancel it: the key goes to the app). The recording is not kept; History
-keeps the instruction, the result, and who edited it.
+keeps the instruction, the result, and who edited it. As with transforms, the result goes in
+only [where you selected the text](#only-where-you-selected-it).
 
 ## Cleanup levels
 
@@ -252,6 +253,20 @@ Make it formal and Make it shorter; none has a shortcut until you give it one.
   pasted as spoken.
 - **Menu:** Transform Selection in the Mac menu bar or the Linux top-bar menu.
 - **Terminal:** `talkies transform "Make it formal"`; `talkies transform` lists them.
+
+### Only where you selected it
+
+The model takes seconds, and you may move on meanwhile. Talkies notes where the selection is
+when a transform or Command Mode starts: the app and window, the field, and the place in the
+field. When the result is ready it replaces the selection only if all of them are the same and
+the same words are still selected. If you went to another document, another field, or another
+part of the text (even one with the same words selected), nothing is replaced: the result is on
+the clipboard and in History, and a notification says so.
+
+On a Mac this is read through Accessibility; on Linux through AT-SPI, which most GTK and Qt apps,
+Firefox and LibreOffice provide (Chromium and Electron apps once their accessibility is on). An
+app that shows neither is checked as before, by app (and window, on Xorg) and by the selected
+words, and the log says the field was not verified.
 
 A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
 function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The
@@ -774,8 +789,8 @@ Two things need you once:
 - **Pasting.** When Talkies starts, GNOME asks to allow remote interaction. Turn on **Allow
   Remote Interaction**, keep **Allow Clipboard Access** and **Remember This Selection** on, and
   choose **Share**. GNOME remembers it, so later starts don't ask. Talkies then puts the text on
-  the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back,
-  as on Xorg. If you choose Cancel, each dictation is only copied, with a message saying so,
+  the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
+  with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a message saying so,
   until `talkies restart`.
 - **The hold key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
@@ -847,7 +862,7 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
-| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds |
+| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |

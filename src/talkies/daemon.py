@@ -403,6 +403,7 @@ class ActiveRecording:
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
     selection: str | None = None  # Command Mode: the text selected when it started
+    destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
@@ -411,6 +412,9 @@ class ActiveRecording:
     # next recording.
     sample_rate: int = 16000
     channels: int = 1
+
+
+_MOVED = object()  # Command Mode: the keyboard moved while the selection was read
 
 
 @dataclass(slots=True)
@@ -1116,10 +1120,15 @@ class TalkiesService:
         self._start_words(self.active)
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
+            self.active.destination = self._edit_destination(target_window_id)
             try:
                 self.active.selection = self.injector.copy_selection()
             except InjectionError as exc:
                 LOG.warning("Could not read the selection: %s", exc)
+            if not self._read_where_taken(self.active.destination):
+                # Moved while the selection was read: the result is never pasted (the
+                # destination no longer matches anything that was read).
+                self.active.destination = _MOVED
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
@@ -2825,11 +2834,14 @@ class TalkiesService:
         clock = time.perf_counter()
         target = self.injector.capture_target()
         app = window_app_name(target)
+        destination = self._edit_destination(target)
         try:
             selection = self.injector.copy_selection()
         except InjectionError as exc:
             LOG.warning("Could not read the selection: %s", exc)
             selection = None
+        if selection and not self._read_where_taken(destination):
+            selection = None  # moved while it was read: which text was copied is not known
         if not selection or not selection.strip():
             publish({"kind": "error", "message": "Select text first", "detail": name})
             return {
@@ -2877,12 +2889,18 @@ class TalkiesService:
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
-        if paste and not self._still_selected(selection, target):
+        if paste and not self._still_selected(selection, target, destination):
             # Another selection since (the model took seconds): never pasted over it.
             paste = False
         try:
             # As in Command Mode: only into the app it was selected in, or onto the clipboard.
-            self.injector.inject(result, paste=paste, target_window_id=target, same_target=True)
+            self.injector.inject(
+                result,
+                paste=paste,
+                target_window_id=target,
+                same_target=True,
+                **({"destination": destination} if destination is not None else {}),
+            )
             if paste:
                 self.store.set_status(transcript_id, "pasted")
             if paste or not self.config.behavior.paste:
@@ -2906,18 +2924,62 @@ class TalkiesService:
             "status": "pasted" if error is None and paste else "saved",
         }
 
-    def _still_selected(self, selection: str, target: str | None) -> bool:
+    def _read_where_taken(self, destination: Any) -> bool:
+        """After the selection is copied at the start of an edit: False when the keyboard
+        moved while it was read (the words copied may be another field's)."""
+
+        confirm = getattr(self.injector, "confirm_destination", None)
+        if destination is None or confirm is None:
+            return True
+        return confirm(destination) is not False
+
+    def _edit_destination(self, target: str | None) -> Any:
+        """Where an edit of the selection starts (injector.Destination): the window, field and
+        selected range, as far as the platform shows them; None from an injector without it."""
+
+        capture = getattr(self.injector, "capture_destination", None)
+        return capture(target) if capture is not None and target else None
+
+    def _still_selected(self, selection: str, target: str | None, destination: Any = None) -> bool:
         """Whether the text the model was given (empty: none, a bare cursor) is still what is
-        selected in the window it came from, read again (the clipboard is left as it was).
-        Another window in front is not sent the copy keystroke: the answer is no."""
+        selected in the window it came from, read again (the clipboard is left as it was),
+        and in the same field and place (``destination``): the same words selected in another
+        document, field or paragraph are not it. Another window in front is not sent the copy
+        keystroke: the answer is no. Where the field can't be told (no Accessibility or
+        AT-SPI there), the app and the words are all that is checked, and the log says so."""
 
         try:
             if target and self.injector.capture_target() != target:
                 return False
-            return (self.injector.copy_selection() or "") == selection
+            if (self.injector.copy_selection() or "") != selection:
+                return False
         except InjectionError as exc:
             LOG.warning("Could not read the selection again: %s", exc)
             return False
+        if destination is _MOVED:
+            return False
+        confirm = getattr(self.injector, "confirm_destination", None)
+        if confirm is None:
+            return True
+        if destination is None:
+            LOG.info(
+                "Replacing the selection: the window, field and selection were not verified "
+                "(no app could be named); only the selected words were checked"
+            )
+            return True
+        # After the copy keystroke above; the injector checks once more before the paste.
+        same = confirm(destination)
+        if same is None:
+            LOG.info(
+                "Replacing the selection in %s: the field and selection were not verified "
+                "(the app shows them only in part); the app, what it shows and the selected "
+                "words were checked",
+                window_app_name(target) or "the app in front",
+            )
+            return True
+        if not same:
+            LOG.info("The selection moved to another window, field or place: not replaced")
+        return same
 
     def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
@@ -3586,7 +3648,9 @@ class TalkiesService:
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
-        if paste and not self._still_selected(selection, active.target_window_id):
+        if paste and not self._still_selected(
+            selection, active.target_window_id, active.destination
+        ):
             # Another selection since (the model took seconds): never pasted over it.
             paste = False
         try:
@@ -3594,11 +3658,13 @@ class TalkiesService:
             # while: if another app came to the front meanwhile, the paste would replace
             # whatever is selected there, so the injector stops and leaves the result on the
             # clipboard (and it is in History).
+            destination = None if active.destination is _MOVED else active.destination
             self.injector.inject(
                 result,
                 paste=paste,
                 target_window_id=active.target_window_id,
                 same_target=True,
+                **({"destination": destination} if destination is not None else {}),
             )
             if paste:
                 self.store.set_status(transcript_id, "pasted")

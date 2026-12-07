@@ -129,7 +129,13 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Audio startup checks that `ffmpeg` remains alive before reporting recording state.
 - Failed transcriptions are saved with status `failed`, and the raw audio path is kept.
 - Cancelled dictations are transcribed and saved before returning control to the user.
-- Clipboard restoration is delayed until the target application has consumed the paste.
+- Clipboard restoration is delayed until the target application has consumed the paste, keeps
+  every format (macOS: each pasteboard item and type; X11: several types through a GTK 4 helper,
+  `linux_clipboard.py`; Wayland: the portal), and is skipped if something else was copied
+  meanwhile (macOS: the pasteboard's change count; Linux: the clipboard's text).
+- An edit of a selection (a transform, Command Mode) records the window, field and selected
+  range where it started (Accessibility on macOS, AT-SPI on Linux) and pastes only if they are
+  unchanged when the model answers; otherwise its result stays on the clipboard.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.

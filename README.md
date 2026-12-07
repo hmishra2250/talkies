@@ -380,7 +380,9 @@ Notion itself.**
 - **Transforms** (Settings › Transforms): a name and an instruction, such as "Make it formal",
   with an optional shortcut. Select text and tap the shortcut to rewrite it in place; hold it and
   speak to dictate, then rewrite. Also in the menu bar or top-bar menu, and `talkies transform`.
-  Three come ready: Fix grammar, Make it formal, Make it shorter.
+  Three come ready: Fix grammar, Make it formal, Make it shorter. The rewrite replaces the
+  selection only in the field and place you selected it; if you moved elsewhere meanwhile, it is
+  left on the clipboard.
 - **Edit text with** (Settings › AI editing): who does Command Mode, transforms, Rewrite by app
   and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude Code or
   Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits for
