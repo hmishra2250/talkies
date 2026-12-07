@@ -881,7 +881,7 @@ def test_without_gtk_the_tk_pill_is_used(tmp_path: Path) -> None:
     env = {"TALKIES_GNOME_PYTHON": str(python)}
     pill = _FakePill(b"unavailable\n")
     assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=lambda *a, **k: pill) is None
-    assert pill.killed
+    assert pill.returncode is not None  # stopped and reaped, not left a zombie
     silent = _FakePill(b"")
     assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=lambda *a, **k: silent) is None
 
@@ -914,3 +914,92 @@ def test_the_gtk_pill_script_says_unavailable_without_gi(tmp_path: Path) -> None
     )
     assert done.returncode == 0
     assert done.stdout.splitlines()[0] == "unavailable"
+
+
+def test_the_daemon_never_waits_for_the_gtk_pill_and_falls_back_to_tk(tmp_path: Path) -> None:
+    import threading
+
+    python = tmp_path / "python3"
+    python.write_text("")
+    pill = _FakePill(b"unavailable\n")
+    fell_back = threading.Event()
+    handed: list[Any] = []
+
+    def fallback(handle: Any) -> None:
+        handed.append(handle)
+        fell_back.set()
+
+    handle = overlay._start_gtk_pill(
+        lambda _a: None,
+        env={"TALKIES_GNOME_PYTHON": str(python)},
+        popen=lambda *a, **k: pill,
+        fallback=fallback,
+    )
+    assert handle is not None  # at once, before the pill has answered
+    assert fell_back.wait(2) and handed == [handle]
+    handle.stop()
+
+
+def test_lines_to_the_gtk_pill_are_whole_and_levels_go_first_when_it_is_behind() -> None:
+    import json
+    import threading
+
+    class Stuck:
+        def __init__(self) -> None:
+            self.lines: list[bytes] = []
+            self.closed = False
+            self.release = threading.Event()
+
+        def write(self, data: bytes) -> None:
+            self.release.wait(2)
+            self.lines.append(data)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    pipe = Stuck()
+    lines = overlay._PipeQueue(pipe)
+    for _ in range(overlay._PipeQueue.LIMIT):
+        lines.put({"kind": "level", "level": 0.5})
+    lines.put({"kind": "work", "message": "Transcribing"})  # never dropped for levels
+    assert lines.lines.qsize() <= overlay._PipeQueue.LIMIT // 2 + 2
+    pipe.release.set()
+    lines.put(overlay._STOP)
+    lines.writer.join(2)
+    assert pipe.closed
+    assert all(line.endswith(b"\n") for line in pipe.lines)
+    assert json.loads(pipe.lines[-1])["kind"] == "work"
+
+
+def test_a_helper_that_ignores_terminate_is_killed_and_reaped() -> None:
+    import subprocess
+
+    class Stubborn:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.returncode: int | None = None
+
+        def terminate(self) -> None:
+            self.calls.append("terminate")
+
+        def kill(self) -> None:
+            self.calls.append("kill")
+            self.returncode = -9
+
+        def wait(self, timeout: float | None = None) -> int:
+            self.calls.append("wait")
+            if self.returncode is None:
+                raise subprocess.TimeoutExpired("pill", timeout or 0)
+            return self.returncode
+
+        def poll(self) -> int | None:
+            return self.returncode
+
+    process = Stubborn()
+    helper = overlay._HelperProcess(process)
+    helper.terminate()
+    assert process.calls == ["terminate", "wait", "kill", "wait"]
+    assert not helper.is_alive()

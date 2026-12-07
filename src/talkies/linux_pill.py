@@ -7,8 +7,9 @@ Design: docs/design-system/v2/index.html, "The pill", for GNOME. The Mac pill's 
 and words (overlay.pill_content decides them for both pills): a microphone and live level bars
 while listening, three dots while working, a check and where the words went once pasted, a
 clipboard when copied, a coral dot for an error, a round stop button for hands-free, a meeting or
-a voice note. GTK can't blur, so it is a 78 % #1C2729 capsule with the Mac pill's rim (opaque
-where there is no compositor).
+a voice note. The spec's 78 % #1C2729 assumes a blur behind it, which GTK can't do: unblurred,
+a window title showed through. So it is #1C2729 at 94 %, with the Mac pill's rim: nothing behind
+it is legible, and the anti-aliased edge stays (opaque where there is no compositor).
 
 Size: the Mac pill is 26 pt. This one is 32 px tall, the height of GNOME Shell's top bar (2.2 em
 of 11 pt Cantarell), which it sits just under, and its type is 14 px, GNOME's 11 pt interface
@@ -75,7 +76,7 @@ def rgba(hex_colour: str, alpha: float = 1.0) -> Rgba:
     return red, green, blue, alpha
 
 
-FILL = rgba("#1C2729", 0.78)  # the spec's GNOME capsule
+FILL = rgba("#1C2729", 0.94)  # nothing behind it legible: there is no blur
 FILL_OPAQUE = rgba("#1C2729")  # without a compositor
 RIM = rgba("#FFFFFF", 0.14)  # inset 0 0 0 .5px at 22 %: 1 px, a little lighter
 HIGHLIGHT = rgba("#FFFFFF", 0.16)  # inset 0 1px 0, softened: GNOME's chrome has no gloss

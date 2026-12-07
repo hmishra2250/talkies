@@ -9,7 +9,7 @@ daemon then uses the Tk pill (overlay._run_overlay) instead.
 
 The window is a GTK popup (override-redirect: it never takes focus), above other windows, with
 an RGBA visual where there is a compositor (GNOME always has one): its capsule is the design's
-78 % #1C2729 with anti-aliased ends and a soft shadow, and only the capsule takes the pointer.
+94 % #1C2729 with anti-aliased ends and a soft shadow, and only the capsule takes the pointer.
 Without a compositor it is opaque and cut to a capsule with a shape mask. It runs on X11, and on
 GNOME's Wayland session through Xwayland (GDK_BACKEND=x11), which lets it place itself and stay
 on top. Geometry and words are linux_pill.py's and overlay.pill_content's, shared and tested.
@@ -395,6 +395,8 @@ class Pill:
         window.connect("enter-notify-event", self._enter)
         window.connect("leave-notify-event", self._leave)
         self.window = window
+        # A monitor plugged in or out: a pill that is up goes where it would now open.
+        screen.connect("monitors-changed", lambda *_args: self.back_to_default())
         settings = Gtk.Settings.get_default()
         self.animated = bool(settings is None or settings.props.gtk_enable_animations)
         self.motion = lp.BarMotion()
@@ -405,7 +407,7 @@ class Pill:
         self.heard = {"level": 0.0, "at": 0.0}
         self.placed: dict[str, Any] = {}
         self.drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False}
-        self.pressed_control = False
+        self.pressed_action = ""  # the control's action when it was pressed
         self.hovering = False
         self.hide_id = 0
         self.frame_id = 0
@@ -474,13 +476,16 @@ class Pill:
             window.resize(*size)
             self.size = size
             cairo = self.cairo
+            rows = [
+                cairo.RectangleInt(x + margin, y + margin, w, h)
+                for x, y, w, h in _capsule_rects(width, lp.HEIGHT)
+            ]
             if self.composited:
-                # Only the capsule takes the pointer: the shadow's margin clicks through.
-                capsule = cairo.RectangleInt(margin, margin, width, lp.HEIGHT)
-                window.input_shape_combine_region(cairo.Region(capsule))
+                # Only the capsule takes the pointer: its rounded ends' corners and the
+                # shadow's margin click through to what is behind.
+                window.input_shape_combine_region(cairo.Region(rows))
             else:
-                rects = [cairo.RectangleInt(*r) for r in _capsule_rects(width, lp.HEIGHT)]
-                window.shape_combine_region(cairo.Region(rects))
+                window.shape_combine_region(cairo.Region(rows))
         window.move(x - margin, y - margin)
         if not window.get_visible():
             window.show()
@@ -527,7 +532,13 @@ class Pill:
                 return False
             if text != self.clock:
                 self.clock = text
-                view.layout = lay_out(view.content, self.type, now - self.clock_base)
+                floor = self.words["floor"] if view.content.partial else 0
+                laid = lay_out(view.content, self.type, now - self.clock_base, floor)
+                if laid.width != view.layout.width:
+                    self.frame_id = 0
+                    self.show(dict(self.current))
+                    return False
+                view.layout = laid
         self.window.queue_draw()
         return True
 
@@ -590,6 +601,9 @@ class Pill:
         if event.button != 1:
             return False
         if event.type == self.Gdk.EventType._2BUTTON_PRESS:
+            # GDK sent the second press first: that gesture is this double-click, not a drag.
+            self.drag.update(start=None, moved=False)
+            self.pressed_action = ""
             if not self._on_control(event):
                 reset_pill_spots()  # double-click: back to its own place
                 self.back_to_default()
@@ -598,7 +612,9 @@ class Pill:
             return True
         x, y = self.window.get_position()
         self.drag.update(start=(event.x_root, event.y_root), origin=(x, y), moved=False)
-        self.pressed_control = self._on_control(event)
+        view = self.view
+        on_control = view is not None and self._on_control(event)
+        self.pressed_action = view.content.action if on_control else ""
         return True
 
     def _motion(self, _widget: Any, event: Any) -> bool:
@@ -635,7 +651,7 @@ class Pill:
             return False
         start, moved = self.drag["start"], self.drag["moved"]
         self.drag.update(start=None, moved=False)
-        pressed, self.pressed_control = self.pressed_control, False
+        pressed, self.pressed_action = self.pressed_action, ""
         if start is None or self.view is None:
             return True
         if moved:
@@ -645,9 +661,9 @@ class Pill:
                 spot = pill_spot(self.placed["area"], origin, (width, lp.HEIGHT))
                 save_pill_spot(self.placed["name"], spot)
             return True
-        action = self.view.content.action
-        if pressed and action and self._on_control(event):
-            self.send(action)
+        # Only the control that was pressed, and only if it is still the one shown.
+        if pressed and pressed == self.view.content.action and self._on_control(event):
+            self.send(pressed)
         return True
 
     def _enter(self, _widget: Any, _event: Any) -> bool:
@@ -693,6 +709,10 @@ def load_gi() -> dict[str, Any] | None:
             gi.require_version(name, version)
         import cairo
         from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
+
+        # python3-gi-cairo: without it pycairo imports but no Cairo context reaches a draw
+        # handler, and the pill would say "ready" and never draw.
+        gi.require_foreign("cairo")
     except (ImportError, ValueError) as exc:
         LOG.info("The GTK pill is unavailable: %s", exc)
         return None

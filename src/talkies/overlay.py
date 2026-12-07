@@ -224,23 +224,45 @@ class OverlayHandle:
                 self.process.join(timeout=0.5)
 
 
+def _spawn_overlay_process() -> tuple[Any, Any, BaseProcess]:
+    context = multiprocessing.get_context("spawn")
+    state_queue = context.Queue()
+    action_queue = context.Queue()
+    process = context.Process(
+        target=_overlay_target(),
+        args=(state_queue, action_queue),
+        daemon=True,
+    )
+    process.start()
+    return state_queue, action_queue, process
+
+
+def _use_tk_pill(handle: OverlayHandle) -> None:
+    """The GTK pill didn't start: the Tk pill takes over the same handle (its reader thread
+    reads whichever action queue the handle has)."""
+
+    if handle._closed:
+        return
+    try:
+        state_queue, action_queue, process = _spawn_overlay_process()
+    except Exception:
+        LOG.info("Talkies overlay is unavailable", exc_info=True)
+        handle.state_queue, handle.process = _NullQueue(), None
+        return
+    handle.state_queue, handle.action_queue, handle.process = state_queue, action_queue, process
+
+
 def _create_overlay(callback: ActionCallback) -> OverlayHandle:
     from .platform import IS_MACOS
 
     if not IS_MACOS:
-        handle = _start_gtk_pill(callback)
+        # Returns at once: the GTK pill says whether it can draw on a thread of its own, so
+        # a slow one never holds up the daemon's start, and the Tk pill steps in if it can't.
+        handle = _start_gtk_pill(callback, fallback=_use_tk_pill)
         if handle is not None:
             return handle
     try:
-        context = multiprocessing.get_context("spawn")
-        state_queue = context.Queue()
-        action_queue = context.Queue()
-        process = context.Process(
-            target=_overlay_target(),
-            args=(state_queue, action_queue),
-            daemon=True,
-        )
-        process.start()
+        state_queue, action_queue, process = _spawn_overlay_process()
     except Exception:
         LOG.info("Talkies overlay is unavailable", exc_info=True)
         return OverlayHandle(
@@ -283,36 +305,41 @@ def gtk_pill_command(env: dict[str, str]) -> list[str] | None:
 
 
 class _PipeQueue:
-    """The state queue's put(), as JSON lines on the GTK pill's standard input. It never
-    blocks the daemon: a pill that has stopped reading loses levels, not the service."""
+    """The state queue's put(), as JSON lines on the GTK pill's standard input, written by a
+    thread of its own so a publish never waits on the pill. A line is written whole or not at
+    all; while the pill is behind, levels are the first to go."""
+
+    LIMIT = 256
 
     def __init__(self, pipe: Any) -> None:
         self.pipe = pipe
-        self.lock = threading.Lock()
-        with suppress(OSError, ValueError):
-            os.set_blocking(pipe.fileno(), False)
+        self.lines: queue.Queue = queue.Queue(maxsize=self.LIMIT)
+        self.writer = threading.Thread(target=self._write, daemon=True)
+        self.writer.start()
 
     def put(self, item: object, *, block: bool = True) -> None:
-        with self.lock:
-            if item == _STOP:
-                with suppress(OSError, ValueError):
-                    self.pipe.close()
-                return
-            data = (json.dumps(item, ensure_ascii=False, default=str) + "\n").encode()
-            deadline = time.monotonic() + 0.5
+        if item == _STOP:
+            with suppress(queue.Full):
+                self.lines.put(None, timeout=0.5)  # closes the pipe once what is queued is sent
+            return
+        if level_update(item) is not None and self.lines.qsize() > self.LIMIT // 2:
+            return  # behind: a level now is worth little
+        line = (json.dumps(item, ensure_ascii=False, default=str) + "\n").encode()
+        with suppress(queue.Full):
+            self.lines.put_nowait(line)
+
+    def _write(self) -> None:
+        while True:
+            line = self.lines.get()
+            if line is None:
+                break
             try:
-                fd = self.pipe.fileno()
-                while data:
-                    try:
-                        written = os.write(fd, data)
-                    except BlockingIOError:
-                        if len(data) <= 4096 or time.monotonic() > deadline:
-                            return  # a whole line or none: dropped
-                        time.sleep(0.01)
-                        continue
-                    data = data[written:]
+                self.pipe.write(line)
+                self.pipe.flush()
             except (OSError, ValueError):
-                return
+                break
+        with suppress(OSError, ValueError):
+            self.pipe.close()
 
 
 class _HelperProcess:
@@ -329,8 +356,17 @@ class _HelperProcess:
             self.process.wait(timeout)
 
     def terminate(self) -> None:
+        """Stop it, killing it if it won't, and reap it: never a zombie or a stray pill."""
+
         with suppress(OSError):
             self.process.terminate()
+        try:
+            self.process.wait(1.0)
+        except subprocess.TimeoutExpired:
+            with suppress(OSError):
+                self.process.kill()
+            with suppress(subprocess.TimeoutExpired):
+                self.process.wait(1.0)
 
 
 def _first_line(stream: Any, timeout: float) -> bytes:
@@ -356,8 +392,11 @@ def _start_gtk_pill(
     env: dict[str, str] | None = None,
     popen: Callable[..., Any] = subprocess.Popen,
     timeout: float = GTK_PILL_READY_SECONDS,
+    fallback: Callable[[OverlayHandle], None] | None = None,
 ) -> OverlayHandle | None:
-    """Start the GTK pill; None (and the Tk pill is used) when it can't say "ready"."""
+    """Start the GTK pill. Without ``fallback`` it waits for "ready" and returns None if the
+    pill can't draw. With one it returns the handle at once and calls ``fallback(handle)`` on a
+    thread if the pill then doesn't say "ready" (what the daemon does)."""
 
     env = dict(os.environ if env is None else env)
     command = gtk_pill_command(env)
@@ -371,26 +410,46 @@ def _start_gtk_pill(
     except OSError:
         LOG.info("The GTK pill could not start", exc_info=True)
         return None
-    first = _first_line(process.stdout, timeout)
-    if first != b"ready":
-        LOG.info(
-            "The GTK pill is unavailable (%s): using the Tk pill", first.decode() or "no answer"
-        )
-        with suppress(OSError):
-            process.kill()
-        return None
     actions: queue.Queue = queue.Queue()
+    helper = _HelperProcess(process)
     handle = OverlayHandle(
         state_queue=_PipeQueue(process.stdin),
         action_queue=actions,
-        process=_HelperProcess(process),  # type: ignore[arg-type]
+        process=helper,  # type: ignore[arg-type]
         reader_thread=None,
         callback=callback,
     )
-    threading.Thread(target=_pump_actions, args=(process.stdout, actions), daemon=True).start()
-    reader = threading.Thread(target=_read_actions, args=(handle,), daemon=True)
-    handle.reader_thread = reader
-    reader.start()
+
+    def handshake() -> bool:
+        first = _first_line(process.stdout, timeout)
+        if first == b"ready":
+            pump = threading.Thread(target=_pump_actions, args=(process.stdout, actions))
+            pump.daemon = True
+            pump.start()
+            return True
+        LOG.info(
+            "The GTK pill is unavailable (%s): using the Tk pill", first.decode() or "no answer"
+        )
+        helper.terminate()
+        return False
+
+    def start_reader() -> None:
+        reader = threading.Thread(target=_read_actions, args=(handle,), daemon=True)
+        handle.reader_thread = reader
+        reader.start()
+
+    if fallback is None:
+        if not handshake():
+            return None
+        start_reader()
+        return handle
+    start_reader()
+
+    def settle() -> None:
+        if not handshake():
+            fallback(handle)
+
+    threading.Thread(target=settle, name="talkies-pill-start", daemon=True).start()
     return handle
 
 
@@ -1416,7 +1475,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     # It stays there between states (a meeting's pill doesn't follow the pointer about).
     placed: dict[str, Any] = {}
     # A press on the pill: where, where the window was, and whether it has become a drag.
-    drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False, "button": False}
+    drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False, "button": ""}
 
     def glyph_point(ox: float, oy: float, x: float, y: float) -> tuple[float, float]:
         scale = _OSD_GLYPH / 16
@@ -1696,6 +1755,9 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         the screen with the pointer, else the default place there."""
 
         size = (width, _OSD_HEIGHT)
+        screens = current_screens()[0]
+        if placed and screens and placed["name"] not in {name for name, _m in screens}:
+            placed.clear()  # its monitor was unplugged: start again on one that is there
         if placed:
             origin = (placed["cx"] - width / 2, placed["y"])
             return clamp_origin(placed["area"], origin, size)
@@ -1717,7 +1779,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             start=(event.x_root, event.y_root),
             origin=(window.winfo_x(), window.winfo_y()),
             moved=False,
-            button=on_button(event),
+            # The action pressed, so a release after the state changed acts on nothing.
+            button=current.get("action", "") if on_button(event) else "",
         )
 
     def move(event: Any) -> None:
@@ -1738,7 +1801,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
 
     def release(event: Any) -> None:
         start, moved, button = drag["start"], drag["moved"], drag["button"]
-        drag.update(start=None, moved=False, button=False)
+        drag.update(start=None, moved=False, button="")
         if start is None:
             return
         if moved:
@@ -1749,9 +1812,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                     placed["name"], pill_spot(placed["area"], origin, (width, _OSD_HEIGHT))
                 )
             return
-        action = current.get("action")
-        if button and action and on_button(event):
-            action_queue.put(action)
+        if button and button == current.get("action") and on_button(event):
+            action_queue.put(button)
 
     def back_to_default() -> None:
         """Double-click, or Settings' Reset: the pill goes back to its own place."""

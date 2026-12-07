@@ -315,3 +315,15 @@ def test_the_pill_is_dragged_remembered_and_put_back(controller, monkeypatch, tm
         assert width == controller.width
     finally:
         controller.visible = False
+
+
+def test_a_result_held_in_a_drag_does_not_vanish_until_let_go(controller, monkeypatch) -> None:
+    monkeypatch.setattr(controller, "place", lambda _width: None)
+    controller.show({"kind": "done", "message": "42 words", "detail": "Copied"})
+    assert controller.hide_timer is not None
+    controller.drag_begin((10.0, 10.0))
+    assert controller.hide_timer is None  # not while it is held
+    controller.drag_end()
+    assert controller.hide_timer is not None  # hides again once let go
+    controller.hide_timer.invalidate()
+    controller.hide_timer = None
