@@ -455,7 +455,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
 - **Audio retention.** Dictation audio is pruned after 14 days (Settings › Recordings: from a
-  day to always). Note and meeting audio is kept until you delete it, or not at all (the
+  day to always), except a failed or untranscribed dictation's, which can still be transcribed again. Note and meeting audio is kept until you delete it, or not at all (the
   **Keeps voice note audio** and **Keeps meeting audio** switches).
 - **Reading the screen.** Names are read from the window you dictate into through Accessibility
   (macOS) or AT-SPI (Linux). On a Mac, **Reads the screen when an app shows no text** (off by

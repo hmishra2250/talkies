@@ -822,7 +822,7 @@ Useful defaults:
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
-| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
+| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
@@ -904,6 +904,8 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
 rows; note and meeting audio is never pruned (see `keep_note_audio` and `keep_meeting_audio`).
+Nor is the audio of a dictation that failed or was recovered after a crash (it can still be
+transcribed again), or one with no transcript at all: it stays until you discard it.
 Talkies' folders are private to your account (0700, files 0600). The window's data is served on
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).

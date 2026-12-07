@@ -901,13 +901,19 @@ class TranscriptStore:
         return counts
 
     def prune_audio(self, retention_days: int) -> int:
+        """Delete dictation audio older than ``retention_days``, the text staying. Never the
+        audio of one that failed (it can still be transcribed again; a recording recovered
+        after a crash is one) or that has no transcript at all: it is all there is of it."""
+
         if retention_days <= 0:
             return 0
         cutoff = (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
         with self._connect() as connection:
             rows = connection.execute(
                 """SELECT id, audio_path FROM transcripts
-                   WHERE mode = 'dictation' AND created_at < ? AND audio_path IS NOT NULL""",
+                   WHERE mode = 'dictation' AND created_at < ? AND audio_path IS NOT NULL
+                     AND status != 'failed'
+                     AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')""",
                 (cutoff,),
             ).fetchall()
             for transcript_id, audio_path in rows:

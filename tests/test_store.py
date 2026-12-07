@@ -496,3 +496,33 @@ def test_a_recording_cut_off_before_its_header_was_finished_has_its_real_length(
     )
     path.write_bytes(header + b"\0\0" * samples)
     assert abs(_wav_seconds(path) - 2.0) < 0.01
+
+
+def test_retention_keeps_the_only_copy_of_what_was_never_transcribed(tmp_path: Path) -> None:
+    import sqlite3
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+
+    def dictation(name: str, **row) -> tuple[int, Path]:
+        audio = tmp_path / f"{name}.wav"
+        audio.write_bytes(b"audio")
+        fields = {"text": "words", "raw_text": "words", **row}
+        return store.save(
+            mode="dictation", audio_path=audio, note_path=None, metadata={}, **fields
+        ), audio
+
+    pasted, pasted_audio = dictation("pasted", status="pasted")
+    failed, failed_audio = dictation("failed", text="", raw_text="", status="failed")
+    # Recovered after a crash: failed too, until it is transcribed again.
+    recovered, recovered_audio = dictation("recovered", text="", raw_text="", status="failed")
+    unheard, unheard_audio = dictation("unheard", text="", raw_text="", status="cancelled")
+    with sqlite3.connect(store.database) as connection:
+        connection.execute("UPDATE transcripts SET created_at = '2020-01-01T00:00:00+00:00'")
+    assert store.prune_audio(14) == 1
+    assert store.get(pasted)["audio_path"] is None and not pasted_audio.exists()
+    for kept, audio in [
+        (failed, failed_audio),
+        (recovered, recovered_audio),
+        (unheard, unheard_audio),
+    ]:
+        assert store.get(kept)["audio_path"] == str(audio) and audio.exists()
