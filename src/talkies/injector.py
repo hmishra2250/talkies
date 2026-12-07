@@ -311,30 +311,80 @@ def _run_bytes(command: list[str], *, data: bytes | None = None) -> bytes | None
 _X11_CLIPBOARD = ["xclip", "-selection", "clipboard"]
 
 
-def _x11_clipboard() -> tuple[str, str | bytes] | None:
-    """What the X11 clipboard holds, to put back later: ("text", its text), or (a MIME type,
-    its bytes) when it holds no text (a copied image); None when it is empty."""
+# What a Linux clipboard held, to put back: ("text", its text); (a MIME type, its bytes) for
+# one other type (a copied image); ("types", {MIME type: bytes}) for several, the text under
+# linux_clipboard.TEXT (text with HTML from a browser, a file list); None when empty.
+Saved = tuple[str, "str | bytes | dict[str, bytes]"] | None
 
-    text = _run([*_X11_CLIPBOARD, "-o"])
-    if text.returncode == 0:
-        return ("text", text.stdout)
-    targets = _run([*_X11_CLIPBOARD, "-t", "TARGETS", "-o"])
-    if targets.returncode != 0:
+
+def _saved(text: str | None, others: dict[str, bytes]) -> Saved:
+    from .linux_clipboard import TEXT
+
+    if not others:
+        return ("text", text) if text is not None else None
+    if text is None and len(others) == 1:
+        return next(iter(others.items()))
+    if text is not None:
+        others = {TEXT: text.encode("utf-8"), **others}
+    return ("types", others)
+
+
+def _saved_text(saved: Saved) -> str | None:
+    """The text of what a clipboard held, or None when it held none."""
+
+    from .linux_clipboard import TEXT
+
+    if saved is None:
         return None
-    for target in targets.stdout.split():
-        if "/" not in target:
-            continue  # TARGETS, TIMESTAMP, MULTIPLE: about the selection, not data
-        data = _run_bytes([*_X11_CLIPBOARD, "-t", target, "-o"])
-        if data:
-            return (target, data)
+    kind, data = saved
+    if kind == "text":
+        return str(data)
+    if kind == "types" and isinstance(data, dict) and TEXT in data:
+        return bytes(data[TEXT]).decode("utf-8", errors="replace")
     return None
 
 
-def _x11_restore(saved: tuple[str, str | bytes] | None) -> None:
+def _x11_text() -> str | None:
+    text = _run([*_X11_CLIPBOARD, "-o"])
+    return text.stdout if text.returncode == 0 else None
+
+
+def _x11_clipboard() -> Saved:
+    """What the X11 clipboard holds, to put back later (Saved): its text and every other type
+    it offers (linux_clipboard.keep_types), not only the text."""
+
+    from .linux_clipboard import read_types
+
+    targets = _run([*_X11_CLIPBOARD, "-t", "TARGETS", "-o"])
+    names = targets.stdout.split() if targets.returncode == 0 else []
+    others = read_types(names, lambda kind: _run_bytes([*_X11_CLIPBOARD, "-t", kind, "-o"]))
+    return _saved(_x11_text(), others)
+
+
+def _own_clipboard(types: dict[str, bytes]) -> bool:
+    from . import linux_clipboard
+
+    return linux_clipboard.own(types)
+
+
+def _x11_restore(saved: Saved) -> None:
+    if saved is not None and saved[0] == "types":
+        types = dict(saved[1])  # type: ignore[arg-type]
+        if _own_clipboard(types):
+            return
+        # No GTK 4 helper: the text alone (or the first type) goes back, through xclip.
+        text = _saved_text(saved)
+        saved = ("text", text) if text is not None else next(iter(types.items()))
     if saved is not None and saved[0] != "text":
-        _run_bytes([*_X11_CLIPBOARD, "-t", saved[0], "-in"], data=bytes(saved[1]))
+        _run_bytes([*_X11_CLIPBOARD, "-t", saved[0], "-in"], data=bytes(saved[1]))  # type: ignore[arg-type]
         return
     _run([*_X11_CLIPBOARD, "-in"], input_text=str(saved[1]) if saved else "")
+
+
+def _general_pasteboard():
+    from AppKit import NSPasteboard
+
+    return NSPasteboard.generalPasteboard()
 
 
 def _mac_pasteboard_items(board) -> list[dict[str, object]]:
@@ -444,7 +494,7 @@ def _wayland_terminal(target: str | None) -> bool:
     return active_window_paste_shortcut(target) != "ctrl+v"
 
 
-def _wayland_saved() -> tuple[str, str | bytes] | None:
+def _wayland_saved() -> Saved:
     try:
         return wayland.clipboard_get()
     except wayland.HelperError:
@@ -601,7 +651,11 @@ class TextInjector:
         finally:
             if self.restore_clipboard and clipboard_changed and paste:
                 time.sleep(self.restore_delay_ms / 1000)
-                _x11_restore(previous)
+                # Only over the text placed here: a copy made meanwhile stays.
+                if _x11_text() == text:
+                    _x11_restore(previous)
+                else:
+                    LOG.info("Something was copied meanwhile: the clipboard is left as it is")
         return pressed
 
     def press_return(self, target: str | None = None) -> bool:
@@ -811,13 +865,13 @@ class TextInjector:
             _x11_restore(previous)
 
     def _copy_selection_macos(self) -> str | None:
-        from AppKit import NSPasteboard, NSPasteboardTypeString
+        from AppKit import NSPasteboardTypeString
 
         from . import macos
 
         if not macos.permissions()["accessibility"]:
             raise AccessibilityRequired("Reading the selection needs Accessibility permission")
-        board = NSPasteboard.generalPasteboard()
+        board = _general_pasteboard()
         before = board.changeCount()
         # Every type, not only text: a copied screenshot must survive reading the selection.
         previous = _mac_pasteboard_items(board)
@@ -906,7 +960,11 @@ class TextInjector:
         finally:
             if restore:
                 time.sleep(self.restore_delay_ms / 1000)
-                wayland.clipboard_restore(previous)
+                # Only over the text placed here: a copy made meanwhile stays.
+                if _saved_text(_wayland_saved()) == text:
+                    wayland.clipboard_restore(previous)
+                else:
+                    LOG.info("Something was copied meanwhile: the clipboard is left as it is")
         return pressed
 
     def _copy_selection_wayland(self) -> str | None:
@@ -925,9 +983,9 @@ class TextInjector:
                 return None
             for _ in range(15):
                 time.sleep(0.02)
-                held = _wayland_saved()
-                if held and held[0] == "text" and held[1] != marker:
-                    return str(held[1]) or None
+                held = _saved_text(_wayland_saved())
+                if held is not None and held != marker:
+                    return held or None
             return None
         finally:
             wayland.clipboard_restore(previous)
@@ -953,18 +1011,19 @@ class TextInjector:
                 if macos.write_clipboard(text)
                 else "Pasting needs Accessibility permission"
             )
-        previous = macos.read_clipboard() if self.restore_clipboard else None
-        board = image = None
-        if self.restore_clipboard and not previous:
-            # pbpaste sees only text; a copied image is read whole from the pasteboard instead.
-            from AppKit import NSPasteboard
-
-            board = NSPasteboard.generalPasteboard()
-            image = _mac_pasteboard_items(board)
+        board = None
+        previous: list[dict[str, object]] = []
+        if self.restore_clipboard and paste:
+            # Every item with every type (plain text, HTML, RTF, an image, a file): pbpaste
+            # would see only the text, and the next paste would lose the formatting.
+            board = _general_pasteboard()
+            previous = _mac_pasteboard_items(board)
         if not macos.write_clipboard(text):
             raise InjectionError("Could not update the clipboard")
         if not paste:
             return False
+        # The pasteboard counts each change: put back only over the text placed here.
+        placed = board.changeCount() if board is not None else None
         current, _name = macos.frontmost_app()
         if same_target and target_app_id and current != target_app_id:
             raise FocusChanged(FOCUS_CHANGED)  # the text stays on the clipboard
@@ -986,7 +1045,7 @@ class TextInjector:
             # An empty clipboard is left holding the dictated text rather than wiped.
             if previous:
                 time.sleep(self.restore_delay_ms / 1000)
-                macos.write_clipboard(previous)
-            elif image:
-                time.sleep(self.restore_delay_ms / 1000)
-                _mac_restore_pasteboard(board, image)
+                if board.changeCount() == placed:
+                    _mac_restore_pasteboard(board, previous)
+                else:
+                    LOG.info("Something was copied meanwhile: the clipboard is left as it is")

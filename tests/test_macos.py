@@ -368,11 +368,27 @@ class FakeMac:
         monkeypatch.setattr(macos, "write_clipboard", self.write)
         monkeypatch.setattr(macos, "frontmost_app", lambda: ("42", "Notes"))
         monkeypatch.setattr(macos, "send_paste", self.paste)
+        # The pasteboard as AppKit shows it: never the real one in a test.
+        monkeypatch.setattr(injector, "_general_pasteboard", lambda: self)
+        monkeypatch.setattr(injector, "_mac_pasteboard_items", lambda _board: self.items())
+        monkeypatch.setattr(injector, "_mac_restore_pasteboard", self.restore)
+        self.count = 0
 
     def write(self, text: str) -> bool:
         self.writes.append(text)
         self.clipboard = text
+        self.count += 1
         return True
+
+    def changeCount(self) -> int:  # noqa: N802 - NSPasteboard's name
+        return self.count
+
+    def items(self) -> list[dict[str, object]]:
+        return [{"public.utf8-plain-text": self.clipboard}] if self.clipboard else []
+
+    def restore(self, _board, saved) -> None:
+        self.clipboard = saved[0]["public.utf8-plain-text"] if saved else ""
+        self.count += 1
 
     def paste(self) -> None:
         self.pastes += 1
@@ -383,7 +399,7 @@ def test_mac_paste_restores_the_clipboard(monkeypatch) -> None:
     fake.install(monkeypatch)
     injector.TextInjector(restore_delay_ms=0).inject("hello", target_window_id="42")
     assert fake.pastes == 1
-    assert fake.writes == ["hello", "previous"]
+    assert fake.writes == ["hello"] and fake.clipboard == "previous"
 
 
 def test_mac_paste_without_accessibility_leaves_text_on_clipboard(monkeypatch) -> None:

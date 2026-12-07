@@ -327,7 +327,8 @@ def is_terminal(target: str | None) -> bool:
 
 # The clipboard: through the portal when GNOME shares it, else xclip through Xwayland.
 
-Saved = tuple[str, "str | bytes"] | None
+# As injector.Saved: ("text", text), (a type, its bytes), or ("types", {type: bytes}).
+Saved = tuple[str, "str | bytes | dict[str, bytes]"] | None
 
 
 def _xclip_ready() -> bool:
@@ -338,7 +339,7 @@ def clipboard_get() -> Saved:
     """What the clipboard holds, to put back later (as the X11 path keeps it)."""
 
     try:
-        reply = helper().request("get_clipboard", timeout=START_TIMEOUT)
+        reply = helper().request("get_clipboard", timeout=START_TIMEOUT, all=True)
     except HelperError:
         if _xclip_ready():
             from .injector import _x11_clipboard
@@ -347,6 +348,8 @@ def clipboard_get() -> Saved:
         return None
     if reply.get("empty"):
         return None
+    if "types" in reply:
+        return ("types", {str(k): base64.b64decode(v) for k, v in reply["types"].items()})
     if "text" in reply:
         return ("text", str(reply["text"]))
     return (str(reply["type"]), base64.b64decode(reply["data"]))
@@ -373,6 +376,9 @@ def clipboard_restore(saved: Saved) -> None:
     try:
         if kind == "text":
             helper().request("set_clipboard", timeout=START_TIMEOUT, text=str(data))
+        elif kind == "types":
+            encoded = {k: base64.b64encode(bytes(v)).decode("ascii") for k, v in data.items()}
+            helper().request("set_clipboard", timeout=START_TIMEOUT, types=encoded)
         else:
             encoded = base64.b64encode(bytes(data)).decode("ascii")
             helper().request("set_clipboard", timeout=START_TIMEOUT, type=kind, data=encoded)

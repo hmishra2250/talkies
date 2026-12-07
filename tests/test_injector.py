@@ -35,16 +35,20 @@ def test_window_app_name_uses_x11_class(monkeypatch) -> None:
 
 def test_paste_failure_restores_clipboard(monkeypatch) -> None:
     writes = []
+    clipboard = {"value": "previous"}
 
     def run(command, *, input_text=None):
+        if command[-3:] == ["-t", "TARGETS", "-o"]:
+            return result("TARGETS\nUTF8_STRING\n")
         if command[-1] == "-o":
-            return result("previous")
+            return result(clipboard["value"])
         if command[-1] == "getactivewindow":
             return result("10")
         if command[:2] == ["xdotool", "key"]:
             return result(returncode=1)
         if input_text is not None:
             writes.append(input_text)
+            clipboard["value"] = input_text
         return result()
 
     monkeypatch.setattr(injector, "_run", run)
@@ -99,10 +103,13 @@ def test_linux_undo_needs_xdotool(monkeypatch) -> None:
 
 def test_linux_submit_presses_return_after_the_paste_and_before_restoring(monkeypatch) -> None:
     events = []
+    clipboard = {"value": "previous"}
 
     def run(command, *, input_text=None):
+        if command[-3:] == ["-t", "TARGETS", "-o"]:
+            return result("TARGETS\nUTF8_STRING\n")
         if command[-1] == "-o":
-            return result("previous")
+            return result(clipboard["value"])
         if command[-1] == "getactivewindow":
             return result("10")
         if command[0] == "xprop":
@@ -111,6 +118,7 @@ def test_linux_submit_presses_return_after_the_paste_and_before_restoring(monkey
             events.append(command[-1])
         elif input_text is not None:
             events.append(f"clipboard:{input_text}")
+            clipboard["value"] = input_text
         return result()
 
     monkeypatch.setattr(injector, "_run", run)
@@ -190,6 +198,7 @@ def test_mac_paste_kept_to_its_app_stops_when_another_came_to_the_front(monkeypa
     monkeypatch.setattr(macos, "write_clipboard", lambda text: writes.append(text) or True)
     monkeypatch.setattr(macos, "frontmost_app", lambda: ("77", "Mail"))
     monkeypatch.setattr(macos, "send_paste", lambda: pastes.append(True))
+    monkeypatch.setattr(injector, "_general_pasteboard", lambda: _FakeBoard([]))
     instance = injector.TextInjector(restore_delay_ms=0)
     with pytest.raises(injector.FocusChanged, match="clipboard"):
         instance.inject("rewritten", target_window_id="42", same_target=True)
