@@ -13,6 +13,10 @@ class ToolUseAttempted(ProviderError):
     """A CLI tried to use a tool (run a command, read a file): the run was stopped."""
 
 
+class SessionMissing(ProviderError):
+    """A CLI couldn't resume a chat's session: it was deleted, expired, or isn't in its folder."""
+
+
 class Provider(Protocol):
     id: str  # "local" | "claude-cli" | "codex-cli"
     name: str  # what the pill and the window call it: "llama3.2", "Claude", "Codex"

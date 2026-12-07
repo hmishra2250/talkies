@@ -59,6 +59,13 @@ MEETING_COMMANDS = {
     "/api/meeting/private": "set_private",
     # Ask about your meetings: a question answered from past meetings (preview: which).
     "/api/meetings/ask": "ask_meetings",
+    # A meeting's chat (a saved one by transcript_id, the one recording by started_at): read it,
+    # ask it a question ({"question"} or {"preset"}, {"consent": true} once), stop the answer,
+    # or delete the chat.
+    "/api/meeting/chat": "chat_thread",
+    "/api/meeting/chat/ask": "chat_turn",
+    "/api/meeting/chat/cancel": "chat_cancel",
+    "/api/meeting/chat/clear": "chat_clear",
     # The Voice notes page's Record a voice note and Stop and save.
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
@@ -1002,6 +1009,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "preview",
                     "voice",
                     "name",
+                    "consent",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

@@ -22,6 +22,12 @@ class LocalProvider:
     def complete(self, system: str, prompt: str, *, timeout: float) -> str:
         return chat(self.local, system, prompt, timeout=timeout)
 
+    def converse(
+        self, system: str, prompt: str, *, history: list[tuple[str, str]], timeout: float
+    ) -> str:
+        """A chat's next reply: the model keeps nothing, so its earlier turns go every time."""
+        return chat(self.local, system, prompt, timeout=timeout, history=history)
+
     def describe(self) -> dict[str, Any]:
         return {
             "provider": self.id,
