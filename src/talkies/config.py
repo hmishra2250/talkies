@@ -130,6 +130,13 @@ class BehaviorConfig:
     remove_verbal_tics: bool = True
     # Spell names and terms as the window dictated into shows them (read locally, not kept).
     context_awareness: bool = True
+    # A dictation fixed by hand where it was pasted (in the message, the email) suggests a
+    # dictionary entry, as a fix in History does. The field is read again a few seconds after
+    # the paste and when the focus leaves it, through the same Accessibility (macOS) or AT-SPI
+    # (Linux) reading as context_awareness; only the dictation is compared and nothing is kept
+    # but the suggestion, which waits for the user to add it. Two reads of one field per
+    # dictation, so on by default.
+    learn_from_edits: bool = True
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
@@ -169,6 +176,7 @@ SWITCHES = (
     "spoken_commands",
     "spell_vocabulary",
     "context_awareness",
+    "learn_from_edits",
     "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
@@ -312,6 +320,10 @@ separate_channels = false
 remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
+# Spell names as the window you dictate into shows them (read there, never stored).
+context_awareness = true
+# Fixing a dictation where it was pasted suggests adding the word to your dictionary.
+learn_from_edits = true
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = false
 # A short tone when a dictation or note starts and stops.

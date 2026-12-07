@@ -151,3 +151,63 @@ def _labels(window: Any, until: float) -> list[str]:
         queue[:0] = first  # the page itself before what's around it
         queue.extend(c for c in children if c not in first)
     return found
+
+
+class MacField:
+    """The focused text field of the app ``pid`` (edits.Field), through Accessibility: the one
+    a dictation was just pasted into. Its text is read only to find the dictation in it."""
+
+    def __init__(self, pid: str) -> None:
+        import ApplicationServices as AX
+
+        self.pid = str(pid)
+        self._app = AX.AXUIElementCreateApplication(int(pid))
+        AX.AXUIElementSetMessagingTimeout(self._app, AX_TIMEOUT * 4)
+        self._element = _get(self._app, AX.kAXFocusedUIElementAttribute)
+
+    def read(self) -> str | None:
+        import ApplicationServices as AX
+
+        if self._element is None or _secure(self._element):
+            return None
+        value = _get(self._element, AX.kAXValueAttribute)
+        if not isinstance(value, str) or len(value) > VALUE_LIMIT:
+            return None
+        return value
+
+    def cursor(self) -> int | None:
+        import ApplicationServices as AX
+
+        if self._element is None:
+            return None
+        selected = _get(self._element, AX.kAXSelectedTextRangeAttribute)
+        if selected is None:
+            return None
+        ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
+        return int(span.location) if ok else None
+
+    def focused(self) -> bool:
+        import ApplicationServices as AX
+        import CoreFoundation as CF
+
+        from .macos import frontmost_app
+
+        if self._element is None or frontmost_app()[0] != self.pid:
+            return False
+        now = _get(self._app, AX.kAXFocusedUIElementAttribute)
+        return now is not None and bool(CF.CFEqual(now, self._element))
+
+
+def field(target: str | None) -> Any:
+    """The text field a dictation went into, to watch for fixes (edits.watch); None when it
+    can't be read here (no Accessibility permission, or no app)."""
+
+    if not target:
+        return None
+    if IS_MACOS:
+        import ApplicationServices as AX
+
+        if not AX.AXIsProcessTrusted():
+            return None
+        return MacField(target)
+    return None  # Linux: linux_context.watch_edits runs the watch in its AT-SPI helper

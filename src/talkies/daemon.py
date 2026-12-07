@@ -26,6 +26,7 @@ from . import (
     ask,
     context,
     diarize,
+    edits,
     languages,
     macos_notify,
     macos_pasteboard,
@@ -107,6 +108,7 @@ from .text import (
     apply_backtrack,
     apply_snippets,
     context_terms,
+    learn_corrections,
     normalize_text,
     style_for,
     take_submit_command,
@@ -414,6 +416,26 @@ SILENT_PEAK = 0.00025
 LIMIT_WARNING_SECONDS = 30
 # How often Automatic looks again at the microphones connected, between recordings.
 MICROPHONE_RANK_SECONDS = 20.0
+# Suggestions from fixes made in other apps, kept until answered (the newest this many).
+LEARNED_KEPT = 20
+
+
+def watch_field(
+    target: str | None, pasted: str, on_region: Callable[[str], None], stop: threading.Event
+) -> None:
+    """Watch the field a dictation was pasted into (edits.watch): through Accessibility on a
+    Mac, through AT-SPI in the Linux helper (linux_context.watch_edits)."""
+
+    if IS_MACOS:
+        field = context.field(target)
+        if field is not None:
+            edits.watch(field, pasted, on_region, stop)
+        return
+    from .linux_context import watch_edits
+
+    watch_edits(pasted, on_region, stop)
+
+
 MIC_SILENT = "Microphone is silent"
 CALL_LOST = "Not hearing the call"
 _MIC_HINT = (
@@ -491,6 +513,11 @@ class TalkiesService:
         self._ranking = threading.Lock()
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
+        # Dictionary entries suggested by fixes made where a dictation was pasted (edits.py),
+        # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
+        self._learned: list[dict[str, Any]] = []
+        self._learned_lock = threading.Lock()
+        self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
 
     @property
     def _model_name(self) -> str:
@@ -728,6 +755,8 @@ class TalkiesService:
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
             "writing_up": sorted(self._writing_up),
+            # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
+            "learned": len(self._learned),
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
@@ -1518,6 +1547,10 @@ class TalkiesService:
                         target=self.injector.capture_target(),
                         transcript_id=transcript_id,
                     )
+                    if not (submit and pressed):  # a message sent: nothing left to fix
+                        self._watch_edits(
+                            text, transcript_id, active.app_name, self._last_paste.target
+                        )
             except InjectionError as exc:
                 injection_error = str(exc)
                 needs_accessibility = isinstance(exc, AccessibilityRequired)
@@ -3073,6 +3106,78 @@ class TalkiesService:
             self.injector.inject(text, paste=False)
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
+    def _watch_edits(
+        self, pasted: str, transcript_id: int, app: str | None, target: str | None
+    ) -> None:
+        """Watch the field a dictation went into for fixes (edits.py), in the background; the
+        previous watch looks once more and ends."""
+
+        self._edit_watch.set()
+        if not self.config.behavior.learn_from_edits or not pasted.strip():
+            return
+        stop = threading.Event()
+        self._edit_watch = stop
+
+        def found(region: str) -> None:
+            self._learn_from_edit(pasted, region, transcript_id, app)
+
+        def work() -> None:
+            try:
+                watch_field(target, pasted, found, stop)
+            except Exception:  # noqa: BLE001 - learning is optional
+                LOG.debug("Watching for fixes failed", exc_info=True)
+
+        threading.Thread(target=work, name="talkies-edits", daemon=True).start()
+
+    def _learn_from_edit(
+        self, pasted: str, region: str, transcript_id: int, app: str | None
+    ) -> list[dict[str, Any]]:
+        """Suggestions from a dictation as the user left it in the app; new ones are kept for
+        Settings' Dictionary and History, and said in a notification."""
+
+        replacements = dict(self.config.replacements)
+        pairs = learn_corrections(
+            pasted,
+            region,
+            replacements,
+            vocabulary_terms(self.config.transcription.initial_prompt, replacements),
+        )
+        added = []
+        with self._learned_lock:
+            known = {(item["heard"], item["written"]) for item in self._learned}
+            for pair in pairs:
+                if (pair["heard"], pair["written"]) in known:
+                    continue
+                item = {**pair, "transcript_id": transcript_id, "app": app}
+                self._learned.append(item)
+                added.append(item)
+            del self._learned[:-LEARNED_KEPT]
+        # Counts only: what was written in the app is never logged.
+        LOG.info("Fixed in the app: %d new suggestion(s)", len(added))
+        if added:
+            first = added[0]
+            where = f" in {app}" if app else ""
+            notify(
+                f"Add “{first['written']}” to your dictionary?",
+                f"You fixed it{where}. Talkies › Dictionary adds it, so it’s right next time.",
+            )
+        return added
+
+    def learned(self) -> dict[str, Any]:
+        with self._learned_lock:
+            return {"ok": True, "suggestions": [dict(item) for item in self._learned]}
+
+    def dismiss_learned(self, heard: str, written: str) -> dict[str, Any]:
+        """A suggestion answered: added to the dictionary, or not wanted."""
+
+        with self._learned_lock:
+            self._learned = [
+                item
+                for item in self._learned
+                if (item["heard"].casefold(), item["written"]) != (heard.casefold(), written)
+            ]
+        return self.learned()
+
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, Any]:
         phrase = phrase.strip()
         if not phrase or len(phrase) > 100 or "\n" in phrase:
@@ -3087,6 +3192,11 @@ class TalkiesService:
             values[phrase] = replacement.strip()
         save_replacements(values)
         self.config.replacements = values
+        if replacement is not None:
+            with self._learned_lock:  # suggested from an edit, and now added
+                self._learned = [
+                    item for item in self._learned if item["heard"].casefold() != phrase.casefold()
+                ]
         return {"ok": True, "replacements": values}
 
     def _vocabulary(self) -> list[str] | None:
@@ -3585,6 +3695,12 @@ class TalkiesService:
                 return self.copy_transcript(
                     int(request["transcript_id"]),
                     "notes" if request.get("what") == "notes" else "text",
+                )
+            if command == "learned":
+                return self.learned()
+            if command == "dismiss_learned":
+                return self.dismiss_learned(
+                    str(request.get("heard", "")), str(request.get("written", ""))
                 )
             if command == "set_replacement":
                 return self.update_replacement(

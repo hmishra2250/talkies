@@ -146,6 +146,10 @@ const S = {
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
+  // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
+  // service said it had when they were fetched.
+  appLearned: [],
+  appLearnedCount: 0,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
@@ -299,6 +303,7 @@ async function loadHealth() {
   // Whether the recording that is being saved now was a note, for the Voice notes page.
   if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
   else if (!S.service?.busy) S.noteRecording = false;
+  if ((S.service?.learned || 0) !== S.appLearnedCount) loadAppLearned();
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions,
@@ -763,6 +768,7 @@ function mountPage() {
   } else if (S.page === "dictionary") {
     nodes.page.innerHTML = `
       ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
+      <div data-region="app-learned"></div>
       <div class="sh"><h2>Add a word</h2></div>
       <form class="grp addform" data-form="dict">
         <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="cube control (optional)" autocomplete="off" spellcheck="false"></label>
@@ -772,7 +778,7 @@ function mountPage() {
       <p class="form-state" data-region="dict-state" role="status"></p>
       <div class="sh"><h2>Your words</h2><span class="aside" data-region="dict-cap"></span></div>
       <div data-region="dict"></div>
-      <p class="note">Talkies spells these your way. Fixing a transcript in History suggests words to add here.${
+      <p class="note">Talkies spells these your way. Fixing a dictation in History, or where you dictated it, suggests words to add here.${
         mac() ? " Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over." : ""
       }</p>
       <div class="sh"><h2>Snippets</h2></div>
@@ -1276,8 +1282,54 @@ async function runCompare(item) {
   updateHistory();
 }
 
+// A fix made where a dictation was pasted suggests the same entries (edits.py).
+async function loadAppLearned() {
+  S.appLearnedCount = S.service?.learned || 0;
+  try {
+    const response = await getJson("/api/learned");
+    S.appLearned = response.suggestions || [];
+  } catch {
+    S.appLearned = []; /* an older service */
+  }
+  if (S.page === "dictionary") updateDictionary();
+  if (S.page === "history") updateHistory();
+}
+
+function suggestionText(pair) {
+  return pair.heard === pair.written
+    ? `Always spell it <b>${esc(pair.written)}</b>`
+    : `When it hears “${esc(pair.heard)}”, write <b>${esc(pair.written)}</b>`;
+}
+
+// The suggestions from fixes made in apps (all of them, or one dictation's), with Add and Not now.
+function appLearnedCard(transcriptId = null) {
+  const shown = S.appLearned.map((pair, i) => [pair, i]).filter(([pair]) => transcriptId === null || pair.transcript_id === transcriptId);
+  if (!shown.length) return "";
+  const rows = shown
+    .map(([pair, i]) => `<div class="learn-row"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="app-learn-add" data-index="${i}">Add</button><button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
+    .join("");
+  return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. Add to your dictionary, so it’s right next time?</p>${rows}</div>`;
+}
+
+async function answerAppLearned(index, add) {
+  const pair = S.appLearned[index];
+  if (!pair) return;
+  if (add && !(await updateReplacement(pair.heard, pair.written))) return;
+  try {
+    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written });
+    S.appLearned = response.suggestions || [];
+  } catch {
+    S.appLearned = S.appLearned.filter((p) => p !== pair);
+  }
+  S.appLearnedCount = S.appLearned.length;
+  if (add) showToast(`Added ${pair.written} to your dictionary`);
+  if (S.page === "dictionary") updateDictionary();
+  if (S.page === "history") updateHistory();
+}
+
 function learnedCard(item) {
-  if (!S.learned || S.learned.id !== item.id || !S.learned.pairs.length) return "";
+  const fromApps = appLearnedCard(item.id);
+  if (!S.learned || S.learned.id !== item.id || !S.learned.pairs.length) return fromApps;
   const rows = S.learned.pairs
     .map((p, i) => {
       const what = p.heard === p.written
@@ -1286,7 +1338,7 @@ function learnedCard(item) {
       return `<div class="learn-row"><span>${what}</span><button type="button" class="btn pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
     })
     .join("");
-  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>`;
+  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>${fromApps}`;
 }
 
 function statusButton(item) {
@@ -1883,6 +1935,8 @@ async function meetingCommand(path, body, done) {
 function updateDictionary() {
   const list = region("dict");
   if (!list) return;
+  const suggested = region("app-learned");
+  if (suggested) suggested.innerHTML = appLearnedCard();
   const all = S.settings?.replacements || [];
   region("dict-cap").textContent = all.length ? `${fmt(all.length)} ${plural(all.length, "word")}` : "";
   const q = S.dictQuery.trim().toLowerCase();
@@ -2411,6 +2465,7 @@ const SWITCHES = [
   ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
   ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
   ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
+  ["learn_from_edits", "Learns from your fixes", "Fix a dictation where you dictated it, and Talkies offers to add the word to your dictionary; only the dictation is compared", "dictate"],
   ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
   ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
   ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription", "dictate"],
@@ -2649,6 +2704,10 @@ async function onClick(event) {
           showToast(`Now using what ${model} heard`);
         });
       }
+      break;
+    case "app-learn-add":
+    case "app-learn-dismiss":
+      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add");
       break;
     case "learn-dismiss":
       S.learned = null;

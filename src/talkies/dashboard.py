@@ -765,6 +765,19 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/learned/dismiss":
+                # A suggestion from a fix made in another app, answered: added, or not now.
+                payload = self._read_json()
+                self._send_json(
+                    self.server.context.service_call(
+                        {
+                            "command": "dismiss_learned",
+                            "heard": str(payload.get("heard") or ""),
+                            "written": str(payload.get("written") or ""),
+                        }
+                    )
+                )
+                return
             if parsed.path == "/api/people/forget":
                 name = str(self._read_json().get("name") or "")
                 self._send_json(
@@ -906,6 +919,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/people":
             self._send_json(self.server.context.service_call({"command": "people"}))
+            return
+        if path == "/api/learned":
+            # Dictionary entries suggested by fixes made where dictations were pasted.
+            self._send_json(context.service_call({"command": "learned"}))
             return
         if path == "/api/models":
             self._send_json(context.service_call({"command": "models"}))

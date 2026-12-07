@@ -1,0 +1,399 @@
+"""What the window being dictated into shows, on Linux, through AT-SPI (the desktop's
+accessibility bus): the Linux side of context.py, and of learning from fixes (edits.py).
+
+GNOME, KDE and most toolkits (GTK, Qt, Firefox, LibreOffice; Chromium and Electron apps once
+accessibility is on) describe their windows on the AT-SPI bus, under X11 and Wayland alike.
+Talkies reads the active window there when a dictation starts: the text around the cursor in
+the focused field, the window's title, and the text it shows (labels, headings, paragraphs),
+nearest first, within a time limit. As on the Mac, only the names and terms in it are used,
+for that one dictation, and nothing is stored, logged or sent. Password fields are never read.
+
+AT-SPI comes from PyGObject (``gi``, Atspi 2.0), which Talkies' own Python usually lacks, so
+this file runs as a helper under the system Python (python3-gi and gir1.2-atspi-2.0, as on
+Ubuntu by default), the way linux_tray.py does: it imports only the standard library, gi and
+edits.py. A helper per dictation also keeps a slow or hung app from stalling the service.
+
+    python3 -I linux_context.py read     # prints the parts as a JSON list
+    python3 -I linux_context.py watch    # stdin: {"pasted": ...}, then "stop"; prints regions
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+if __name__ == "__main__" and not __package__:
+    # As linux_tray.py: never let this folder's modules shadow the standard library, and load
+    # the talkies package from here without Talkies' site-packages.
+    import importlib.util
+
+    _here = os.path.dirname(os.path.abspath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != _here]
+    _spec = importlib.util.spec_from_file_location(
+        "talkies", os.path.join(_here, "__init__.py"), submodule_search_locations=[_here]
+    )
+    assert _spec and _spec.loader
+    _package = importlib.util.module_from_spec(_spec)
+    sys.modules["talkies"] = _package
+    _spec.loader.exec_module(_package)
+    from talkies.linux_context import main as _main
+
+    sys.exit(_main(sys.argv[1:]))
+
+import importlib.util
+import json
+import logging
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+LOG = logging.getLogger(__name__)
+
+SYSTEM_PYTHON = "/usr/bin/python3"
+AROUND_CURSOR = 512
+VALUE_LIMIT = 200_000
+LABELS = 60
+LABEL_CHARACTERS = 4000
+AREA_CHARACTERS = 1500
+NODES = 400  # elements read for labels, at most
+FOCUS_NODES = 3000  # elements looked through for the focused one
+DEADLINE = 0.6  # seconds of reading in the helper
+READ_TIMEOUT = 3.0  # the whole helper, Python's start included
+
+# AT-SPI role names (Atspi.Role.*.value_nick) whose name or text is what a window shows.
+TEXT_ROLES = frozenset(
+    {
+        "text",
+        "entry",
+        "paragraph",
+        "static",
+        "label",
+        "heading",
+        "caption",
+        "document-text",
+        "list-item",
+        "table-cell",
+        "link",
+        "page-tab",
+        "terminal",
+    }
+)
+SKIP_ROLES = frozenset({"password-text", "menu-bar", "menu", "tool-tip", "application"})
+
+
+# ---- the daemon's side ------------------------------------------------------------------------
+
+
+def helper_python(env: dict[str, str] | None = None) -> str | None:
+    """A Python with PyGObject: this one, TALKIES_GNOME_PYTHON, or the system's; None if none."""
+
+    env = os.environ if env is None else env
+    if importlib.util.find_spec("gi") is not None:
+        return sys.executable
+    python = env.get("TALKIES_GNOME_PYTHON") or SYSTEM_PYTHON
+    return python if os.path.exists(python) else None
+
+
+def helper_command(python: str, action: str) -> list[str]:
+    return [python, "-I", str(Path(__file__).resolve()), action]
+
+
+def read(*, timeout: float = READ_TIMEOUT, run: Callable[..., Any] = subprocess.run) -> list[str]:
+    """The active window's text parts (see the module's description); [] when AT-SPI or the
+    system Python's gi is missing, or the helper takes too long."""
+
+    python = helper_python()
+    if python is None:
+        return []
+    try:
+        done = run(
+            helper_command(python, "read"),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        parts = json.loads(done.stdout or "[]") if done.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    return [str(part) for part in parts if part] if isinstance(parts, list) else []
+
+
+def watch_edits(
+    pasted: str,
+    on_region: Callable[[str], None],
+    stop: threading.Event,
+    *,
+    popen: Callable[..., Any] = subprocess.Popen,
+) -> None:
+    """edits.watch on the focused AT-SPI field, in the helper: each region it reports goes to
+    ``on_region``. Setting ``stop`` makes it look once more and finish."""
+
+    python = helper_python()
+    if python is None:
+        return
+    try:
+        process = popen(
+            helper_command(python, "watch"),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+    except OSError:
+        return
+    try:
+        process.stdin.write(json.dumps({"pasted": pasted}) + "\n")
+        process.stdin.flush()
+    except (OSError, ValueError):
+        process.kill()
+        return
+
+    def stopper() -> None:
+        stop.wait()
+        try:
+            process.stdin.write("stop\n")
+            process.stdin.flush()
+        except (OSError, ValueError):
+            pass
+
+    threading.Thread(target=stopper, name="talkies-edits-stop", daemon=True).start()
+    try:
+        for line in process.stdout:
+            try:
+                region = json.loads(line).get("region")
+            except (ValueError, AttributeError):
+                continue
+            if isinstance(region, str):
+                on_region(region)
+    finally:
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+        stop.set()  # lets the stopper thread end
+
+
+# ---- the helper's side (system Python, gi) ----------------------------------------------------
+
+
+def _atspi() -> Any:
+    import gi
+
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+
+    return Atspi
+
+
+def _role(element: Any) -> str:
+    try:
+        return element.get_role().value_nick
+    except Exception:  # noqa: BLE001 - a vanished element
+        return ""
+
+
+def _has(element: Any, state: Any) -> bool:
+    try:
+        return bool(element.get_state_set().contains(state))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _children(element: Any) -> list[Any]:
+    try:
+        count = min(element.get_child_count(), 500)
+        return [child for i in range(count) if (child := element.get_child_at_index(i))]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+# GNOME's window manager draws X11 title bars in a process of its own, whose frame windows
+# are ACTIVE beside the app's: never the window dictated into.
+FRAME_APPS = frozenset({"mutter-x11-frames"})
+
+
+def active_window(Atspi: Any) -> Any:
+    """The window with the ACTIVE state (the one in front), or None."""
+
+    desktop = Atspi.get_desktop(0)
+    for app in _children(desktop):
+        try:
+            if (app.get_name() or "") in FRAME_APPS:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        for window in _children(app):
+            if _has(window, Atspi.StateType.ACTIVE):
+                return window
+    return None
+
+
+def focused_element(Atspi: Any, window: Any, until: float) -> Any:
+    """The element with the keyboard focus in ``window`` (depth first, showing ones only)."""
+
+    stack = [window]
+    seen = 0
+    while stack and seen < FOCUS_NODES and time.monotonic() < until:
+        element = stack.pop()
+        seen += 1
+        if element is not window and _has(element, Atspi.StateType.FOCUSED):
+            return element
+        if _role(element) in SKIP_ROLES - {"application"}:
+            continue
+        stack.extend(reversed([c for c in _children(element) if _has(c, Atspi.StateType.SHOWING)]))
+    return None
+
+
+def _text(element: Any) -> str | None:
+    """All of an element's text, through its Text interface; None without one (or the part
+    around the cursor of a very long one)."""
+
+    try:
+        if element.get_text_iface() is None:
+            return None
+        Text = _atspi().Text
+        count = Text.get_character_count(element)
+        if count > VALUE_LIMIT:
+            caret = max(0, Text.get_caret_offset(element))
+            return Text.get_text(element, max(0, caret - AROUND_CURSOR), caret + AROUND_CURSOR)
+        return Text.get_text(element, 0, count)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _caret(element: Any) -> int | None:
+    try:
+        return int(_atspi().Text.get_caret_offset(element))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _around_cursor(element: Any) -> str:
+    value = _text(element) or ""
+    if len(value) <= 2 * AROUND_CURSOR:
+        return value
+    caret = _caret(element)
+    cursor = len(value) if caret is None else max(0, min(caret, len(value)))
+    return value[max(0, cursor - AROUND_CURSOR) : cursor + AROUND_CURSOR]
+
+
+def _labels(Atspi: Any, window: Any, until: float, skip: Any = None) -> list[str]:
+    """Text the window shows, breadth first, nearest the top of the tree first."""
+
+    found: list[str] = []
+    characters = visited = 0
+    queue = [window]
+    while queue and time.monotonic() < until and visited < NODES:
+        element = queue.pop(0)
+        visited += 1
+        role = _role(element)
+        if role in SKIP_ROLES:
+            continue
+        if role in TEXT_ROLES and element is not skip:
+            piece = _text(element) if role not in {"label", "heading", "link", "page-tab"} else ""
+            piece = (piece or "").strip() or (element.get_name() or "").strip()
+            if piece:
+                # A terminal's or editor's text: the end is what was written last.
+                piece = piece[-AREA_CHARACTERS:] if role in {"text", "terminal"} else piece
+                found.append(piece[:AREA_CHARACTERS])
+                characters += len(found[-1])
+                if len(found) >= LABELS or characters >= LABEL_CHARACTERS:
+                    break
+                continue  # its own text says it: its children would say it again
+        queue.extend(c for c in _children(element) if _has(c, Atspi.StateType.SHOWING))
+    return found
+
+
+def read_here(deadline: float = DEADLINE) -> list[str]:
+    """In the helper: the active window's text near the cursor, title, then what it shows."""
+
+    Atspi = _atspi()
+    until = time.monotonic() + deadline
+    window = active_window(Atspi)
+    if window is None:
+        return []
+    parts: list[str] = []
+    focused = focused_element(Atspi, window, until)
+    if focused is not None and _role(focused) != "password-text":
+        parts.append(_around_cursor(focused))
+    parts.append(window.get_name() or "")
+    parts.extend(_labels(Atspi, window, until, skip=focused))
+    return [part for part in parts if part]
+
+
+class AtspiField:
+    """The focused AT-SPI text field (edits.Field) in the active window."""
+
+    def __init__(self, Atspi: Any) -> None:
+        self.Atspi = Atspi
+        window = active_window(Atspi)
+        until = time.monotonic() + DEADLINE
+        self._element = focused_element(Atspi, window, until) if window is not None else None
+
+    def read(self) -> str | None:
+        if self._element is None or _role(self._element) == "password-text":
+            return None
+        try:
+            if self.Atspi.Text.get_character_count(self._element) > VALUE_LIMIT:
+                return None
+        except Exception:  # noqa: BLE001
+            return None
+        return _text(self._element)
+
+    def cursor(self) -> int | None:
+        return _caret(self._element) if self._element is not None else None
+
+    def focused(self) -> bool:
+        return self._element is not None and _has(self._element, self.Atspi.StateType.FOCUSED)
+
+
+def watch_here(stdin: Any = None, stdout: Any = None) -> int:
+    """In the helper: watch the focused field for fixes to the pasted text (edits.watch)."""
+
+    from talkies import edits
+
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    try:
+        pasted = str(json.loads(stdin.readline())["pasted"])
+    except (ValueError, KeyError, TypeError):
+        return 2
+    stop = threading.Event()
+
+    def listen() -> None:
+        for line in stdin:
+            if line.strip() == "stop":
+                break
+        stop.set()  # "stop", or the service closed the pipe
+
+    threading.Thread(target=listen, daemon=True).start()
+
+    def report(region: str) -> None:
+        stdout.write(json.dumps({"region": region}) + "\n")
+        stdout.flush()
+
+    edits.watch(AtspiField(_atspi()), pasted, report, stop)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    action = args[0] if args else "read"
+    try:
+        if action == "read":
+            print(json.dumps(read_here()))
+            return 0
+        if action == "watch":
+            return watch_here()
+    except Exception as exc:  # noqa: BLE001 - no context, never a crash the service sees
+        print(f"talkies: no AT-SPI context: {exc}", file=sys.stderr)
+        if action == "read":
+            print("[]")
+        return 1
+    print(f"talkies: unknown action {action}", file=sys.stderr)
+    return 2
