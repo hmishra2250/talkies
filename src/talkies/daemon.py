@@ -33,7 +33,15 @@ from . import (
     speech_model,
     systap,
 )
-from .audio import DEFAULT_MICROPHONE, AudioError, input_devices, make_recorder, tail_level
+from .audio import (
+    AUTOMATIC_MICROPHONE,
+    DEFAULT_MICROPHONE,
+    AudioError,
+    automatic_microphone,
+    input_devices,
+    make_recorder,
+    tail_level,
+)
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -399,6 +407,8 @@ LEVEL_INTERVAL_SECONDS = 0.08
 # on a MacBook microphone peaked at -50 to -60 dBFS, so a quiet room never counts as silent.
 SILENT_PEAK = 0.00025
 LIMIT_WARNING_SECONDS = 30
+# How often Automatic looks again at the microphones connected, between recordings.
+MICROPHONE_RANK_SECONDS = 20.0
 MIC_SILENT = "Microphone is silent"
 CALL_LOST = "Not hearing the call"
 _MIC_HINT = (
@@ -489,6 +499,10 @@ class TalkiesService:
         self._switch_checked = float("-inf")
         # Transcribers replaced by a newly downloaded model, closed once nothing uses them.
         self._retired: list[Any] = []
+        # Automatic's microphone: {"device": the one chosen or None, "reason", "at": monotonic},
+        # looked up again now and then in the background (listing them takes ~0.1-0.2 s).
+        self._automatic: dict[str, Any] | None = None
+        self._ranking = threading.Lock()
 
     @property
     def _model_name(self) -> str:
@@ -745,12 +759,13 @@ class TalkiesService:
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
+        microphone = self._recording_microphone()
         try:
-            self.recorder.start(destination, include_system_audio=mode == "meeting")
+            self._start_recorder(destination, mode, microphone)
         except AudioError:
-            if not self._microphone_gone():
+            if not self._microphone_gone(microphone):
                 raise
-            self._record_with_default_microphone(destination, mode)
+            self._record_with_default_microphone(destination, mode, microphone)
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
@@ -828,30 +843,100 @@ class TalkiesService:
         publish(self._recording_state())
         return self.status()
 
-    def _microphone_gone(self) -> bool:
-        """The microphone chosen in Settings isn't connected now (asked only once opening it
-        failed, so a recording doesn't wait for the device list)."""
+    def _recording_microphone(self) -> str:
+        """The device a recording opens: the one chosen in Settings, or Automatic's pick."""
 
-        chosen = self.config.audio.microphone
-        if not chosen or chosen == DEFAULT_MICROPHONE:
-            return False
-        try:
-            return chosen not in {device["value"] for device in input_devices()}
-        except Exception:  # noqa: BLE001 - no list: the error stands as it is
-            LOG.debug("Listing the microphones failed", exc_info=True)
-            return False
+        chosen = self.config.audio.microphone or DEFAULT_MICROPHONE
+        if chosen != AUTOMATIC_MICROPHONE:
+            return chosen
+        snapshot = self._automatic
+        if snapshot is None:
+            snapshot = self.rank_microphones()  # once, before the first recording knows
+        else:
+            self.rank_microphones_if_due()
+        device = snapshot.get("device")
+        return str(device["value"]) if device else DEFAULT_MICROPHONE
 
-    def _record_with_default_microphone(self, destination: Path, mode: str) -> None:
-        """Record with the system's microphone instead of the missing one, and say so; the
-        setting stays, so the chosen one is used again once it is back."""
+    def rank_microphones(self, devices: list[dict] | None = None) -> dict[str, Any]:
+        """Look at the microphones connected and pick Automatic's (audio.automatic_microphone)."""
 
-        chosen = self.config.audio.microphone
+        if devices is None:
+            try:
+                devices = input_devices()
+            except Exception:  # noqa: BLE001 - no list: the system default
+                LOG.debug("Listing the microphones failed", exc_info=True)
+                devices = []
+        device, reason = automatic_microphone(devices)
+        snapshot = {"device": device, "reason": reason, "at": time.monotonic()}
+        previous = self._automatic
+        self._automatic = snapshot
+        before = (previous or {}).get("device") or {}
+        if (device or {}).get("value") != before.get("value"):
+            LOG.info(
+                "Automatic microphone: %s (%s)",
+                (device or {}).get("label", "system default"),
+                reason,
+            )
+        return snapshot
+
+    def rank_microphones_if_due(self, now: float | None = None) -> None:
+        """With Automatic chosen, look at the microphones again in the background now and then
+        (a headset plugged in is used from the next recording), never during a recording."""
+
+        if (self.config.audio.microphone or DEFAULT_MICROPHONE) != AUTOMATIC_MICROPHONE:
+            return
+        current = time.monotonic() if now is None else now
+        snapshot = self._automatic
+        if snapshot is not None and current - snapshot["at"] < MICROPHONE_RANK_SECONDS:
+            return
+        if self.active is not None or not self._ranking.acquire(blocking=False):
+            return
+
+        def work() -> None:
+            try:
+                self.rank_microphones()
+            finally:
+                self._ranking.release()
+
+        threading.Thread(target=work, name="talkies-microphones", daemon=True).start()
+
+    def _start_recorder(self, destination: Path, mode: str, microphone: str) -> None:
+        """Start the recorder on ``microphone``; the [audio] settings stay as they are."""
+
         saved = getattr(self.recorder, "config", None)
-        self.recorder.config = replace(self.config.audio, microphone=DEFAULT_MICROPHONE)
+        if saved is None or microphone == getattr(saved, "microphone", None):
+            self.recorder.start(destination, include_system_audio=mode == "meeting")
+            return
+        self.recorder.config = replace(self.config.audio, microphone=microphone)
         try:
             self.recorder.start(destination, include_system_audio=mode == "meeting")
         finally:
-            self.recorder.config = saved if saved is not None else self.config.audio
+            self.recorder.config = saved
+
+    def _microphone_gone(self, microphone: str | None = None) -> bool:
+        """The microphone a recording tried isn't connected now (asked only once opening it
+        failed, so a recording doesn't wait for the device list)."""
+
+        chosen = microphone or self.config.audio.microphone
+        if not chosen or chosen in {DEFAULT_MICROPHONE, AUTOMATIC_MICROPHONE}:
+            return False
+        try:
+            devices = input_devices()
+        except Exception:  # noqa: BLE001 - no list: the error stands as it is
+            LOG.debug("Listing the microphones failed", exc_info=True)
+            return False
+        if self.config.audio.microphone == AUTOMATIC_MICROPHONE:
+            self.rank_microphones(devices)  # it was unplugged: the next recording picks anew
+        return chosen not in {device["value"] for device in devices}
+
+    def _record_with_default_microphone(
+        self, destination: Path, mode: str, microphone: str | None = None
+    ) -> None:
+        """Record with the system's microphone instead of the missing one, and say so; the
+        setting stays, so the chosen one is used again once it is back."""
+
+        chosen = microphone or self.config.audio.microphone
+        self._start_recorder(destination, mode, DEFAULT_MICROPHONE)
         LOG.warning("%s isn't connected; recording with the system default microphone", chosen)
         notify("Using the system default microphone", f"{chosen} isn’t connected", urgency="low")
 
@@ -3092,18 +3177,20 @@ class TalkiesService:
         return {"ok": True, "key": key, "value": value, "model": config.model}
 
     def _set_microphone(self, value: object) -> dict[str, Any]:
-        """The microphone from Settings: the system default, or one connected now. Used from
-        the next recording (the recorder reads [audio] as each one starts)."""
+        """The microphone from Settings: Automatic, the system default, or one connected now,
+        which stays chosen (sticky) until another is. Used from the next recording."""
 
         if not isinstance(value, str) or not value.strip() or len(value) > 300:
             raise ValueError("Choose a microphone from the list")
         value = value.strip()
-        if value != DEFAULT_MICROPHONE and value not in {
+        if value not in {DEFAULT_MICROPHONE, AUTOMATIC_MICROPHONE} and value not in {
             device["value"] for device in input_devices()
         }:
             raise ValueError(f"{value} isn’t connected")
         save_setting("audio", "microphone", value)
         self.config.audio.microphone = value
+        if value == AUTOMATIC_MICROPHONE:
+            self._automatic = None  # looked at afresh for the next recording
         return {"ok": True, "key": "microphone", "value": value}
 
     def speech_settings(self) -> dict[str, Any]:
@@ -3113,6 +3200,8 @@ class TalkiesService:
         config = self.config.transcription
         devices = input_devices()
         chosen = self.config.audio.microphone or DEFAULT_MICROPHONE
+        picked = self.rank_microphones(devices)  # what Automatic would use, and why
+        device = picked["device"]
         return {
             "ok": True,
             "language": config.language or "",
@@ -3123,9 +3212,19 @@ class TalkiesService:
             # Chosen during a recording: applied once it ends.
             "pending": self._speech_pending,
             "microphone": chosen,
-            "microphones": [{"value": DEFAULT_MICROPHONE, "label": "System default"}, *devices],
+            # Best for dictation first (audio.rank_microphones), each with its "kind".
+            "microphones": [
+                {"value": AUTOMATIC_MICROPHONE, "label": "Automatic"},
+                {"value": DEFAULT_MICROPHONE, "label": "System default"},
+                *devices,
+            ],
+            "automatic": {
+                "value": device["value"] if device else DEFAULT_MICROPHONE,
+                "label": device["label"] if device else "System default",
+                "reason": picked["reason"],
+            },
             # Saved but not connected now: recordings use the system default meanwhile.
-            "microphone_missing": chosen != DEFAULT_MICROPHONE
+            "microphone_missing": chosen not in {DEFAULT_MICROPHONE, AUTOMATIC_MICROPHONE}
             and chosen not in {device["value"] for device in devices},
         }
 
@@ -3721,6 +3820,7 @@ class Daemon:
         try:
             while self.running:
                 self.service.prune_audio_if_due()
+                self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
                 try:
                     self.service.switch_to_downloaded_model()

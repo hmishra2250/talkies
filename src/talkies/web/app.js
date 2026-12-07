@@ -2121,11 +2121,17 @@ function speechRows(speech, service, loaded) {
   }));
   const chosenModel = models.find((choice) => choice.value === speech.model);
   const microphones = speech.microphones || [];
-  const micChoices = microphones.map((choice) => ({ value: choice.value, text: choice.label }));
+  const auto = speech.automatic;
+  const micChoices = microphones.map((choice) => ({
+    value: choice.value,
+    text: choice.value === "auto" && auto ? `Automatic (${auto.label})` : MIC_KINDS[choice.kind] ? `${choice.label} (${MIC_KINDS[choice.kind]})` : choice.label,
+  }));
   const microphone = speech.microphone_missing ? "default" : speech.microphone;
   const micDetail = speech.microphone_missing
     ? `${speech.microphone} isn’t connected. Talkies uses the system default until it is.`
-    : "Used from the next recording";
+    : speech.microphone === "auto" && auto
+      ? `Using ${auto.label}: ${auto.reason}`
+      : "Used from the next recording, whenever it’s connected";
   const fr = (label, detail, control, tone = "") =>
     `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s${tone}">${esc(detail)}</span>` : ""}</span>${control}</div>`;
   const rows = [
@@ -2146,6 +2152,9 @@ function speechRows(speech, service, loaded) {
   rows.push(fr("Microphone", micDetail, pick("speech-microphone", "Microphone", micChoices, microphone), speech.microphone_missing ? " warn" : ""));
   return rows;
 }
+
+// Microphones Automatic never picks, said so in the list (audio.rank_microphones).
+const MIC_KINDS = { virtual: "virtual", phone: "iPhone, only when chosen", unplugged: "not plugged in", bluetooth: "Bluetooth" };
 
 // What a choice still needs, in a sentence; "" when it can be used now.
 function speechNeeds(speech, { key, value }) {

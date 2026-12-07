@@ -45,7 +45,10 @@ def runtime_dir() -> Path:
 
 @dataclass(slots=True)
 class AudioConfig:
-    microphone: str = "default"
+    # "auto": the best microphone connected (a headset, then an external one, then the built-in;
+    # see audio.rank_microphones). "default": the one the system has chosen. Or a device by name,
+    # used whenever it is connected.
+    microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
     # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
@@ -183,7 +186,10 @@ class Config:
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
 
 [audio]
-microphone = "default"
+# "auto" picks the best microphone connected: a headset, then an external microphone, then the
+# built-in one (never a virtual device or an iPhone). "default" uses the system's choice; or
+# name one, as Settings lists it.
+microphone = "auto"
 sample_rate = 16000
 channels = 1
 

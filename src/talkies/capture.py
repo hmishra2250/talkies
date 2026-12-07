@@ -167,6 +167,8 @@ class DeviceSource:
             raise AudioError(f"This PyAV build cannot record from {kind}")
         # As on ffmpeg's command line: avfoundation names inputs "<video>:<audio>", and an
         # empty video part means audio only. "default" is the system's default input.
+        if device == "auto":  # audio.AUTOMATIC_MICROPHONE, which the daemon resolves
+            device = "default"
         name = (device if device.startswith(":") else f":{device}") if macos else device
         try:
             self._container = av.open(name, format=kind)
