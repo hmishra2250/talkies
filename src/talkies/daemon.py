@@ -53,6 +53,10 @@ from .companion import (
     part_prompts,
 )
 from .config import (
+    CHOICES,
+    NUMBERS,
+    SWITCHES,
+    TEXTS,
     Config,
     dashboard_port_path,
     dashboard_token_path,
@@ -120,6 +124,7 @@ from .writeup import (
     command_prompt,
     find_model,
     instructions,
+    is_loopback,
 )
 
 LOG = logging.getLogger(__name__)
@@ -419,25 +424,6 @@ _MIC_HINT = (
     "microphone isn’t muted."
 )
 
-# Behaviour settings the window can switch without a restart (read each time they are used).
-SWITCHES = (
-    "paste",
-    "remove_fillers",
-    "remove_verbal_tics",
-    "separate_speakers",
-    "remember_voices",
-    "backtrack",
-    "press_enter_command",
-    "spoken_lists",
-    "spell_vocabulary",
-    "context_awareness",
-    "mute_while_dictating",
-    "sound_cues",
-    "keep_dictation_audio",
-    "live_words",
-    "separate_channels",
-)
-
 
 class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
@@ -503,6 +489,8 @@ class TalkiesService:
         # looked up again now and then in the background (listing them takes ~0.1-0.2 s).
         self._automatic: dict[str, Any] | None = None
         self._ranking = threading.Lock()
+        # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
+        self.hold_hotkey_changed: Callable[[bool], None] | None = None
 
     @property
     def _model_name(self) -> str:
@@ -3128,6 +3116,8 @@ class TalkiesService:
             return self._set_speech(key, value)
         if key == "microphone":
             return self._set_microphone(value)
+        if key in CHOICES or key in NUMBERS or key in TEXTS:
+            return self._set_value(key, value)
         if key not in SWITCHES:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
@@ -3138,6 +3128,53 @@ class TalkiesService:
             self.speakers.restore()
         if key == "sound_cues" and value:
             self.speakers.prepare()
+        if key == "restore_clipboard":
+            self.injector.restore_clipboard = value
+        if key == "hold_hotkey" and self.hold_hotkey_changed is not None:
+            self.hold_hotkey_changed(value)
+        return {"ok": True, "key": key, "value": value}
+
+    def _set_value(self, key: str, value: object) -> dict[str, Any]:
+        """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
+        from now on."""
+
+        section = NUMBERS[key][0] if key in NUMBERS else "behavior"
+        if key in CHOICES:
+            if value not in CHOICES[key]:
+                raise ValueError(f"{key}: one of " + ", ".join(CHOICES[key]))
+        elif key in NUMBERS:
+            _section, kind, low, high = NUMBERS[key]
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ValueError(f"{key} is a number")
+            if kind is int and value != int(value):
+                raise ValueError(f"{key} is a whole number")
+            if not low <= value <= high:
+                raise ValueError(f"{key}: from {low:g} to {high:g}")
+            value = kind(value)
+        else:
+            if not isinstance(value, str) or "\n" in value or len(value.strip()) > TEXTS[key]:
+                raise ValueError(f"{key}: one line, at most {TEXTS[key]} characters")
+            value = value.strip()
+            if key == "notes_model_url" and value:
+                if not value.startswith(("http://", "https://")) or not is_loopback(value):
+                    raise ValueError(
+                        "The notes model must run on this computer: http://127.0.0.1:<port>/v1 "
+                        "or http://localhost:<port>/v1"
+                    )
+                value = value.rstrip("/")
+            if key == "note_key":
+                value = value.lower()
+                if value and not (value.isascii() and value.isalnum()):
+                    raise ValueError("The voice note key is a letter or a digit")
+                setter = getattr(self.hotkeys, "set_note_key", None)
+                if setter is not None:
+                    setter(value or None)  # raises for a key the Mac's tap can't name
+        save_setting(section, key, value)
+        setattr(getattr(self.config, section), key, value)
+        if key == "clipboard_restore_delay_ms":
+            self.injector.restore_delay_ms = value
+        if key == "dictation_audio_retention_days":
+            self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         return {"ok": True, "key": key, "value": value}
 
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:
@@ -3684,6 +3721,18 @@ class Daemon:
             self.dashboard = None
         stop_overlay()
 
+    def _hold_hotkey_changed(self, _on: bool) -> None:
+        """Start the hold-key listener, or stop it, as behavior.hold_hotkey now says."""
+
+        if self.hotkeys:
+            self.hotkeys.stop()
+            self.hotkeys = None
+            self.service.hotkeys = None
+        self.hotkeys = self._create_hotkey_listener()
+        if self.hotkeys:
+            self.service.hotkeys = self.hotkeys
+            self.hotkeys.start()
+
     def _create_hotkey_listener(self) -> HotkeyListener | None:
         behavior = self.service.config.behavior
         if not behavior.hold_hotkey:
@@ -3770,10 +3819,9 @@ class Daemon:
         self.server.listen(64)
         self.server.settimeout(1)
         start_overlay(lambda action: self.service.handle({"command": action}))
-        if self.service.config.behavior.meeting_detection in {"notify", "auto"}:
-            threading.Thread(
-                target=self._watch_meetings, name="talkies-meetings", daemon=True
-            ).start()
+        # Always watching: Settings can turn detection on (check_meetings does nothing while
+        # behavior.meeting_detection is "off").
+        threading.Thread(target=self._watch_meetings, name="talkies-meetings", daemon=True).start()
         if IS_MACOS:
             # After an update changes the helper's source, rebuild it now rather than inside the
             # first meeting's start (which holds every other request while swiftc runs).
@@ -3789,10 +3837,8 @@ class Daemon:
             threading.Thread(
                 target=macos_window.available, name="talkies-window-build", daemon=True
             ).start()
-        self.hotkeys = self._create_hotkey_listener()
-        if self.hotkeys:
-            self.service.hotkeys = self.hotkeys
-            self.hotkeys.start()
+        self.service.hold_hotkey_changed = self._hold_hotkey_changed
+        self._hold_hotkey_changed(True)
         try:
             token = self._dashboard_token()
             write_dashboard_token(token)

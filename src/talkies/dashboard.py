@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import gnome_window
+from .config import SWITCHES, option_values
 from .llm import notes_providers
 
 WEB_ROOT = resources.files("talkies") / "web"
@@ -384,23 +385,7 @@ class _DashboardContext:
             "notes_providers": notes_providers(notes_provider),
             "switches": {
                 key: getattr(behavior, key)
-                for key in (
-                    "paste",
-                    "remove_fillers",
-                    "remove_verbal_tics",
-                    "separate_speakers",
-                    "remember_voices",
-                    "backtrack",
-                    "press_enter_command",
-                    "spoken_lists",
-                    "spell_vocabulary",
-                    "context_awareness",
-                    "mute_while_dictating",
-                    "sound_cues",
-                    "live_words",
-                    "keep_dictation_audio",
-                    "separate_channels",
-                )
+                for key in SWITCHES
                 if isinstance(getattr(behavior, key, None), bool)
             },
             "replacements": [
@@ -425,6 +410,8 @@ class _DashboardContext:
             ],
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
+            # Settings with a value (meeting detection, retention, the notes model, ...).
+            "options": option_values(config),
         }
 
     def hotkey(self) -> dict[str, object]:

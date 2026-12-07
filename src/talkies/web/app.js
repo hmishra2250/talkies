@@ -177,6 +177,7 @@ const S = {
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },
+  optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
 function go(page) {
@@ -2022,11 +2023,9 @@ function settingsPage() {
     ["Transcription", S.speech ? speechRows(S.speech, service, loaded) : [row("Speech model", esc(modelName(model)), "", loaded)]],
   ];
   const switches = settings.switches || {};
-  const toggles = SWITCHES.filter(([key]) => key in switches).map(([key, label, detail]) => {
-    const on = Boolean(switches[key]);
-    return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
-  });
-  if (toggles.length) groups.push(["While you dictate", toggles]);
+  const options = settings.options || {};
+  const dictating = [...switchRows(switches, "dictate"), ...optionRows(options, ["max_dictation_minutes"])];
+  if (dictating.length) groups.push(["While you dictate", dictating]);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
     groups.push([
@@ -2051,6 +2050,17 @@ function settingsPage() {
       `<div class="fr"><span><b>Every shortcut</b><span class="s">Change the talk key, or see the others</span></span><button type="button" class="link" data-page-link="shortcuts">Shortcuts</button></div>`,
     ],
   ]);
+  const keys = groups[groups.length - 1][1];
+  keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key"] : []));
+  const recordings = [...switchRows(switches, "recordings")];
+  if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
+  if (recordings.length) groups.push(["Recordings", recordings]);
+  const meetings = [...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings")];
+  if (switches.separate_speakers) {
+    const at = meetings.findIndex((row) => row.includes('data-key="separate_speakers"'));
+    meetings.splice(at + 1, 0, ...optionRows(options, ["speaker_separation"]));
+  }
+  if (meetings.length) groups.push(["Meetings", meetings]);
   const notes = notesGroup(settings);
   if (notes) groups.push(notes);
   const background = settings.background || "rich";
@@ -2064,6 +2074,8 @@ function settingsPage() {
   ]);
   const people = peopleGroup();
   if (people) groups.push(people);
+  const advanced = [...switchRows(switches, "advanced"), ...optionRows(options, ["clipboard_restore_delay_ms", "model_idle_timeout_seconds"])];
+  if (advanced.length) groups.push(["Advanced", advanced]);
   if (service.permissions) {
     groups.push([
       "Permissions",
@@ -2083,7 +2095,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once. The recorder, sample rate and the speech model’s compute settings are in <code>~/.config/talkies/config.toml</code>; run <code>talkies restart</code> after changing them.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -2228,7 +2240,11 @@ async function saveSpeech(key, value, { download = false } = {}) {
    (Claude Code, Codex). Choosing a CLI says where meetings will go and waits for one click. */
 function notesGroup(settings) {
   const choices = settings.notes_providers || [];
-  if (choices.length < 2 && (settings.notes_provider || "local") === "local") return null;
+  const values = settings.options || {};
+  const provider = settings.notes_provider || "local";
+  // The model on this computer, or the subscription's model: typed, saved when the field is left.
+  const models = provider === "local" ? optionRows(values, ["notes_model_url", "notes_model"]) : optionRows(values, ["notes_provider_model"]);
+  if (choices.length < 2 && provider === "local") return models.length ? ["Meeting notes", models] : null;
   const current = S.notesPending || settings.notes_provider || "local";
   const options = choices
     .map((choice) => {
@@ -2248,7 +2264,7 @@ function notesGroup(settings) {
     const chosen = choices.find((choice) => choice.id === settings.notes_provider && choice.consent);
     if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
   }
-  return ["Meeting notes", rows];
+  return ["Meeting notes", [...rows, ...models]];
 }
 
 async function chooseNotesProvider(value) {
@@ -2357,6 +2373,7 @@ function rewriteGroup(settings) {
   } else if (!saved.length) {
     rows.push(`<div class="fr"><span><b>No apps yet</b><span class="s">Dictate into an app, and you can choose it here.</span></span><span></span></div>`);
   }
+  rows.push(...optionRows(settings.options || {}, ["transform_timeout_seconds"]));
   const seconds = Number(settings.transform_timeout) || 4;
   const note = `A model on ${where()} (Ollama or LM Studio) rewrites what you dictate into these apps before it’s pasted. If none is running, or it takes over ${fmt(seconds)} ${plural(seconds, "second")}, your words go in as you said them.`;
   return ["Rewrite by app", rows, note];
@@ -2383,24 +2400,87 @@ async function setStyle(select) {
   }
 }
 
-// Each switch says what happens when it is on.
+// Each switch says what happens when it is on, in the group Settings shows it in.
 const SWITCHES = [
-  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead"],
-  ["remove_fillers", "Leaves out “um” and “uh”", ""],
-  ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice"],
-  ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words"],
-  ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting"],
-  ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”"],
-  ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little"],
-  ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored"],
-  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note"],
-  ["sound_cues", "Plays a tone when recording starts and stops", ""],
-  ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription"],
-  ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label"],
-  ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device"],
-  ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time"],
-  ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History"],
+  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead", "dictate"],
+  ["remove_fillers", "Leaves out “um” and “uh”", "", "dictate"],
+  ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice", "dictate"],
+  ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words", "dictate"],
+  ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting", "dictate"],
+  ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”", "dictate"],
+  ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
+  ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
+  ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
+  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
+  ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
+  ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription", "dictate"],
+  ["hold_hotkey", "Listens for the talk key", "When off, only the shortcuts start a dictation", "keys"],
+  ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History", "recordings"],
+  ["keep_note_audio", "Keeps voice note audio", "Beside the note’s text, to listen to again", "recordings"],
+  ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
+  ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "recordings"],
+  ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
+  ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
+  ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
+  ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
 ];
+
+function switchRows(switches, group) {
+  return SWITCHES.filter(([key, , , where]) => where === group && key in switches).map(([key, label, detail]) => {
+    const on = Boolean(switches[key]);
+    return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+  });
+}
+
+const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
+// Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
+// field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
+const OPTIONS = {
+  max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
+  note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
+  dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
+  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["auto", "Record it"], ["off", "Do nothing"]]],
+  speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
+  transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
+  notes_model_url: ["Model server", "Empty finds Ollama, LM Studio or llama-server by itself", "http://127.0.0.1:11434/v1"],
+  notes_model: ["Model", "Empty uses the server’s first model", "llama3.2"],
+  notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
+  clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
+  model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+};
+
+function optionRows(options, keys) {
+  return keys
+    .filter((key) => key in options && OPTIONS[key])
+    .map((key) => {
+      const [label, detail, choices] = OPTIONS[key];
+      const value = options[key];
+      let control;
+      if (Array.isArray(choices)) {
+        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value)]];
+        control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
+          .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)
+          .join("")}</select>`;
+      } else {
+        const typed = key in S.optDraft ? S.optDraft[key] : value || "";
+        control = `<input class="field" data-input="option-text" data-key="${key}" value="${esc(typed)}" placeholder="${esc(choices)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off">`;
+      }
+      return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span>${control}</div>`;
+    });
+}
+
+async function setValue(key, value) {
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+    delete S.optDraft[key];
+    if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+    showToast("Saved");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
 
 async function setOption(button) {
   const key = button.dataset.key;
@@ -2409,6 +2489,8 @@ async function setOption(button) {
   try {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
+    // These show or hide a setting of their own.
+    if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
   } catch (error) {
     button.setAttribute("aria-checked", String(!value));
     showToast(error.message, "error");
@@ -2657,6 +2739,8 @@ function onInput(event) {
     S.askMtg.question = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
+  } else if (kind === "option-text") {
+    S.optDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -2677,6 +2761,15 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "notes-provider") {
     chooseNotesProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "option") {
+    const { key, number } = event.target.dataset;
+    setValue(key, number === "true" ? Number(event.target.value) : event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "option-text") {
+    setValue(event.target.dataset.key, event.target.value.trim());
     return;
   }
   const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone" }[event.target.dataset.input];

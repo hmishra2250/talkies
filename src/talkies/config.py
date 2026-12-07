@@ -154,6 +154,65 @@ class BehaviorConfig:
     transform_timeout_seconds: float = 4.0
 
 
+# Settings the window changes without a restart (daemon.set_option), by kind. Each is read
+# where it is used, so the next dictation, recording or meeting has it.
+SWITCHES = (
+    "paste",
+    "restore_clipboard",
+    "remove_fillers",
+    "remove_verbal_tics",
+    "separate_speakers",
+    "remember_voices",
+    "backtrack",
+    "press_enter_command",
+    "spoken_lists",
+    "spoken_commands",
+    "spell_vocabulary",
+    "context_awareness",
+    "mute_while_dictating",
+    "sound_cues",
+    "keep_dictation_audio",
+    "keep_note_audio",
+    "keep_meeting_audio",
+    "live_transcription",
+    "live_words",
+    "separate_channels",
+    "hold_hotkey",
+)
+# One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it).
+CHOICES: dict[str, tuple[str, ...]] = {
+    "meeting_detection": ("notify", "auto", "off"),
+    "speaker_separation": ("auto", "nemotron", "classic"),
+}
+# A number: (section, int or float, lowest, highest).
+NUMBERS: dict[str, tuple[str, type, float, float]] = {
+    "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "max_dictation_minutes": ("behavior", int, 0, 240),
+    "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
+    "transform_timeout_seconds": ("behavior", float, 1, 60),
+    "model_idle_timeout_seconds": ("transcription", int, 0, 7 * 86400),
+}
+# A line of text, at most this long.
+TEXTS: dict[str, int] = {
+    "notes_model_url": 300,
+    "notes_model": 200,
+    "notes_provider_model": 200,
+    "note_key": 1,
+}
+
+
+def option_values(config: Any) -> dict[str, Any]:
+    """The current value of each setting in CHOICES, NUMBERS and TEXTS, for the window (those
+    the configuration has)."""
+
+    values: dict[str, Any] = {}
+    for key in (*CHOICES, *NUMBERS, *TEXTS):
+        section = getattr(config, NUMBERS[key][0] if key in NUMBERS else "behavior", None)
+        if hasattr(section, key):
+            values[key] = getattr(section, key)
+    return values
+
+
 # The field of colour behind the window (design system v2, "Glass and gradient"): the rich
 # shoreline gradient, a quieter one, or a flat colour. Reduce Transparency and Increase Contrast
 # turn it off whatever is chosen here.
@@ -503,8 +562,10 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     _atomic_write_toml(path, updated)
 
 
-def save_setting(section_name: str, key: str, value: str | bool, path: Path | None = None) -> None:
-    """Persist one string or boolean setting without rewriting unrelated TOML settings."""
+def save_setting(
+    section_name: str, key: str, value: str | bool | int | float, path: Path | None = None
+) -> None:
+    """Persist one string, boolean or number setting without rewriting unrelated TOML settings."""
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
