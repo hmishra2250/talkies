@@ -85,6 +85,8 @@ def run_cancellable(
     """``work()``'s result, on a thread of its own; TimeoutError past ``timeout`` seconds, and
     EditCancelled as soon as ``cancel`` is set. What it returns after either is never used."""
 
+    if cancel is not None and cancel.is_set():
+        raise EditCancelled  # cancelled before it began: nothing is asked
     outcome: list[tuple[bool, Any]] = []
     finished = threading.Event()
 
@@ -155,11 +157,11 @@ def edit_consent(company: str, program: str, caveat: str = "") -> str:
     """What choosing a CLI to edit text sends, and to whom, in the words Settings shows."""
 
     consent = (
-        f"Text you ask Talkies to edit is sent to {company} through {program}: the selection "
-        "and your spoken instruction in Command Mode, the selection or dictation for a "
-        "transform, dictations into apps you set a rewrite for, every dictation at the "
-        "Polished cleanup level, and what you said in a dictation you rewrite again from "
-        "History. Nothing else is sent: no audio, meetings or other history."
+        f"Text you ask Talkies to edit is sent to {company} through {program}, with the "
+        "instruction for it: the selection and your spoken instruction in Command Mode, the "
+        "selection or dictation for a transform, dictations into apps you set a rewrite for, "
+        "every dictation at the Polished cleanup level, and what you said in a dictation you "
+        "rewrite again from History. Nothing else is sent: no audio, meetings or other history."
     )
     return f"{consent} {caveat}" if caveat else consent
 

@@ -1750,12 +1750,14 @@ class TalkiesService:
         return False, None
 
     @contextlib.contextmanager
-    def _editing(self, label: str, *, detail: str = "", announce: bool = True) -> Any:
+    def _editing(
+        self, label: str, *, detail: str = "", announce: bool = True, edit: _Edit | None = None
+    ) -> Any:
         """While a model edits: the pill says what is happening, counts the seconds once it
         takes a while, and offers Cancel. Yields the edit: its cancel event, and the gate its
         CLI passes before sending anything."""
 
-        edit = _Edit()
+        edit = edit or _Edit()
         cancel = edit.cancel
         with self._edit_lock:
             self._edits.add(edit)
@@ -1803,7 +1805,13 @@ class TalkiesService:
         return bool(edits)
 
     def _edit_text(
-        self, system: str, prompt: str, *, label: str, timeout: float = COMMAND_TIMEOUT
+        self,
+        system: str,
+        prompt: str,
+        *,
+        label: str,
+        timeout: float = COMMAND_TIMEOUT,
+        edit: _Edit | None = None,
     ) -> tuple[str, dict[str, Any]]:
         """One edit asked for by the user (Command Mode, a transform of the selection): the
         reply and who gave it. Raises ValueError with what the pill and the caller should say,
@@ -1827,7 +1835,7 @@ class TalkiesService:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
             work = lambda _gate: chat(local, system, prompt, timeout=timeout)  # noqa: E731
-        with self._editing(label) as edit:
+        with self._editing(label, edit=edit) as edit:
             cancel = edit.cancel
             try:
                 reply = run_cancellable(lambda: work(edit.gate), timeout=timeout + 1, cancel=cancel)
@@ -1968,7 +1976,8 @@ class TalkiesService:
         if IS_MACOS:
             from .macos import MAC_RESERVED_SHORTCUTS, mac_knows_key
 
-            taken.update(MAC_RESERVED_SHORTCUTS)
+            for command, binding in MAC_RESERVED_SHORTCUTS.items():
+                taken[command if command not in taken else f"{command} (Talkies)"] = binding
             known = mac_knows_key
         return check_shortcut(key, hold_key=self.config.behavior.hold_key, taken=taken, known=known)
 
@@ -1989,22 +1998,30 @@ class TalkiesService:
         if setter is not None:
             setter(dict(accepted))
 
-    def _transform_later(self, name: str) -> None:
+    def _transform_later(self, name: str, edit: _Edit) -> None:
         """transform_selection on its own thread, once the request that asked for it (which
-        holds the operation lock) has been answered."""
+        holds the operation lock) has been answered. ``edit`` is already listed, so Cancel
+        reaches it from the start."""
 
-        if not self._operation_lock.acquire(timeout=5):
-            publish({"kind": "error", "message": "Talkies is busy", "detail": name})
-            return
         try:
-            self.transform_selection(name)
-        except Exception:
-            LOG.exception("Transform %s failed", name)
-            publish({"kind": "error", "message": "Not changed", "detail": name})
+            if not self._operation_lock.acquire(timeout=5):
+                publish({"kind": "error", "message": "Talkies is busy", "detail": name})
+                return
+            try:
+                done = self.transform_selection(name, edit=edit)
+                if not done.get("ok") and done.get("status") != "cancelled":
+                    notify(f"{name} didn’t run", str(done.get("error") or ""), urgency="normal")
+            except Exception:
+                LOG.exception("Transform %s failed", name)
+                publish({"kind": "error", "message": "Not changed", "detail": name})
+            finally:
+                self._operation_lock.release()
         finally:
-            self._operation_lock.release()
+            with self._edit_lock:
+                self._edits.discard(edit)
+            edit.close()
 
-    def transform_selection(self, name: str) -> dict[str, Any]:
+    def transform_selection(self, name: str, *, edit: _Edit | None = None) -> dict[str, Any]:
         """A transform applied to the text selected in the app in front: the selection is
         replaced by the edit provider's rewrite (Wispr Flow's transforms). Pressing a
         transform's shortcut does this; so do the menu, `talkies transform` and MCP."""
@@ -2015,6 +2032,9 @@ class TalkiesService:
         name, instruction = found
         if self.active:
             return {"ok": False, "error": f"Already recording a {self.active.mode}"}
+        if edit is not None and edit.cancel.is_set():
+            publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
+            return {"ok": False, "error": "Cancelled", "status": "cancelled"}
         started_at = datetime.now().astimezone()
         clock = time.perf_counter()
         target = self.injector.capture_target()
@@ -2040,7 +2060,7 @@ class TalkiesService:
             return {"ok": False, "error": message}
         try:
             result, who = self._edit_text(
-                EDIT_SYSTEM, command_prompt(instruction, selection), label=name
+                EDIT_SYSTEM, command_prompt(instruction, selection), label=name, edit=edit
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
@@ -2070,7 +2090,7 @@ class TalkiesService:
         )
         error = None
         paste = self.config.behavior.paste
-        if paste and not self._still_selected(selection):
+        if paste and not self._still_selected(selection, target):
             # Another selection since (the model took seconds): never pasted over it.
             paste = False
         try:
@@ -2099,12 +2119,15 @@ class TalkiesService:
             "status": "pasted" if error is None and paste else "saved",
         }
 
-    def _still_selected(self, selection: str) -> bool:
-        """Whether the text the model was given is still what is selected, read again (the
-        clipboard is left as it was)."""
+    def _still_selected(self, selection: str, target: str | None) -> bool:
+        """Whether the text the model was given (empty: none, a bare cursor) is still what is
+        selected in the window it came from, read again (the clipboard is left as it was).
+        Another window in front is not sent the copy keystroke: the answer is no."""
 
         try:
-            return self.injector.copy_selection() == selection
+            if target and self.injector.capture_target() != target:
+                return False
+            return (self.injector.copy_selection() or "") == selection
         except InjectionError as exc:
             LOG.warning("Could not read the selection again: %s", exc)
             return False
@@ -2704,7 +2727,7 @@ class TalkiesService:
         )
         error = None
         paste = self.config.behavior.paste
-        if paste and selection and not self._still_selected(selection):
+        if paste and not self._still_selected(selection, active.target_window_id):
             # Another selection since (the model took seconds): never pasted over it.
             paste = False
         try:
@@ -3504,7 +3527,9 @@ class TalkiesService:
         save_setting("behavior", key, value)
         setattr(self.config.behavior, key, value)
         if key in cleanup.CLEANUP_SWITCHES and self.config.behavior.cleanup_level != cleanup.CUSTOM:
-            # One switch changed by itself: the cleanup is the user's own now (Custom).
+            # One switch changed by itself: the cleanup is the user's own now (Custom), with
+            # the other five as the level had them.
+            self._save_cleanup_switches()
             save_setting("behavior", "cleanup_level", cleanup.CUSTOM)
             self.config.behavior.cleanup_level = cleanup.CUSTOM
         if key == "mute_while_dictating" and not value:
@@ -3619,12 +3644,18 @@ class TalkiesService:
             raise ValueError("Cleanup: " + ", ".join(cleanup.CHOICES))
         behavior = self.config.behavior
         for key, on in cleanup.LEVEL_SWITCHES.get(str(value), {}).items():
-            if getattr(behavior, key) != on:
-                save_setting("behavior", key, on)
-                setattr(behavior, key, on)
+            setattr(behavior, key, on)
+        self._save_cleanup_switches()
         save_setting("behavior", "cleanup_level", str(value))
         behavior.cleanup_level = str(value)
         return {"ok": True, "key": "cleanup_level", "value": value}
+
+    def _save_cleanup_switches(self) -> None:
+        """All six cleanup switches as they are now, written out: a level in config.toml sets
+        them without saying each, and Custom must keep what they were."""
+
+        for key in cleanup.CLEANUP_SWITCHES:
+            save_setting("behavior", key, bool(getattr(self.config.behavior, key)))
 
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, Any]:
         """Add, change (same trigger, any case) or remove a snippet, and save it."""
@@ -3699,15 +3730,16 @@ class TalkiesService:
         from .hotkeys import TALK_KEY_TAKEN, check_shortcut, normalize_binding
 
         binding = normalize_binding(binding)
-        for name, key in self.config.transform_keys.items():
-            try:
-                check_shortcut(key, hold_key=binding)
-            except ValueError as exc:
-                if str(exc) == TALK_KEY_TAKEN:
-                    raise ValueError(f"{name} uses that key: change its shortcut first") from None
         with self._operation_lock:
             if self.active:
                 raise RuntimeError("Finish the current recording before changing the hotkey")
+            for name, key in self.config.transform_keys.items():
+                try:
+                    check_shortcut(key, hold_key=binding)
+                except ValueError as exc:
+                    if str(exc) == TALK_KEY_TAKEN:
+                        message = f"{name} uses that key: change its shortcut first"
+                        raise ValueError(message) from None
             previous = self.config.behavior.hold_key
             if self.hotkeys:
                 self.hotkeys.set_hold_key(binding)
@@ -3832,7 +3864,7 @@ class TalkiesService:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
-        if command == "cancel" and self.cancel_edit():
+        if command == "cancel" and not self.active and self.cancel_edit():
             # A model editing text holds the operation lock: Cancel reaches it without.
             return {"ok": True, "cancelled": "edit"}
         if command == "toggle":
@@ -3908,9 +3940,15 @@ class TalkiesService:
                 # Editing) stays free while the model works.
                 if find_transform(name, self.config.named_transforms) is None:
                     return {"ok": False, "error": f"No transform called {name}"}
+                if self.active:
+                    return {"ok": False, "error": f"Already recording a {self.active.mode}"}
+                # Cancel reaches it from now on, before it has even read the selection.
+                edit = _Edit()
+                with self._edit_lock:
+                    self._edits.add(edit)
                 threading.Thread(
                     target=self._transform_later,
-                    args=(name,),
+                    args=(name, edit),
                     name="talkies-transform",
                     daemon=True,
                 ).start()
@@ -4127,6 +4165,10 @@ class Daemon:
 
         listener: list[HotkeyListener] = []
 
+        # Whether the transform shortcut held now started the recording: only then do its
+        # release and Esc stop or cancel one (a meeting it was refused beside carries on).
+        held_started = [False]
+
         def callback(action: str) -> None:
             kind, _, name = action.partition(":")
             if kind == "transform_start":
@@ -4134,11 +4176,17 @@ class Daemon:
                 response = self.service.handle(
                     {"command": "start", "mode": "dictation", "transform": name, "source": "hotkey"}
                 )
-                if not response.get("ok") and listener:
-                    # Refused (a meeting is recording, say): this press's release, or Esc,
-                    # must not stop or cancel what is running.
+                held_started[0] = bool(response.get("ok"))
+                if not held_started[0] and listener:
                     listener[0].shortcuts.cancel()
                 return
+            if kind in {"transform_stop", "transform_cancel"}:
+                started, held_started[0] = held_started[0], False
+                if not started:
+                    return
+                if kind == "transform_cancel":
+                    self.service.handle({"command": "cancel", "source": "hotkey"})
+                    return
             if kind in {"transform_tap", "transform_stop"}:
                 # The model may take seconds: off the key thread, so Esc and the talk key
                 # still work meanwhile (Cancel on the pill stops it).

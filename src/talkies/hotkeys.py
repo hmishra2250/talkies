@@ -312,6 +312,10 @@ class ShortcutMachine:
         return self._active is not None
 
     @property
+    def active_name(self) -> str:
+        return self._active or ""
+
+    @property
     def shortcuts(self) -> dict[str, str]:
         return {
             name: "+".join([*sorted(mods), key]) for (mods, key), name in self._shortcuts.items()
@@ -760,15 +764,20 @@ class HotkeyListener:
         the shortcuts' (else the hold key's machine sees it as before)."""
 
         actions = self.shortcuts.tick(event.when)
+        if self.machine.recording and not self.shortcuts.active:
+            # Dictating with the talk key: its keys are the talk key's until it ends.
+            return actions, False
         cancel = self.machine.cancel_key
+        active = self.shortcuts.active_name
         if (
             event.kind == KEY_PRESS
             and cancel is not None
             and event.key == cancel
             and self.shortcuts.recording
         ):
+            # Its own action: the service cancels only a recording this shortcut started.
             self.shortcuts.cancel()
-            return [*actions, HotkeyAction("cancel", event.when)], True
+            return [*actions, HotkeyAction(f"transform_cancel:{active}", event.when)], True
         was_active = self.shortcuts.active
         actions += self.shortcuts.feed(event)
         if self.shortcuts.active and not was_active:
@@ -778,9 +787,8 @@ class HotkeyListener:
             return actions, True
         if actions:
             # The shortcut's own release (or a tick's start) also goes to the hold machine,
-            # which only tracks it.
-            self.machine.feed(event)
-            return actions, True
+            # whose own actions (the talk key let go meanwhile) still count.
+            return actions + self.machine.feed(event), True
         return actions, False
 
     def _track_pressed(self, event: KeyEvent) -> None:

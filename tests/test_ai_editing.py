@@ -701,7 +701,10 @@ def test_the_listener_runs_shortcuts_beside_the_talk_key() -> None:
         (5.6, KEY_RELEASE, "f"),
     ]:
         listener.feed(kind, key, when)
-    assert listener.commands == ["transform_start:Make it formal", "cancel"]
+    assert listener.commands == [
+        "transform_start:Make it formal",
+        "transform_cancel:Make it formal",
+    ]
     assert not listener.recording
 
     # The talk key alone still dictates.
@@ -936,6 +939,16 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     assert machine.recording is False  # Esc is not taken as "cancel" for it
     released = machine.feed(hotkeys.KeyEvent(hotkeys.KEY_RELEASE, "g", 1.1))
     assert released == []
+    # Start and release (or Esc) queued together: the refused start still sends nothing more.
+    sent: list[dict] = []
+    instance.service.handle = lambda request: (sent.append(request), {"ok": False})[1]
+    for batch in (["transform_start:Fix grammar", "transform_stop:Fix grammar"],
+                  ["transform_start:Fix grammar", "transform_cancel:Fix grammar"]):  # fmt: skip
+        sent.clear()
+        for action in batch:
+            made[0].callback(action)
+        time.sleep(0.05)
+        assert [r["command"] for r in sent] == ["start"]
 
 
 def test_pill_buttons_other_than_cancel_run_off_the_pills_thread(monkeypatch) -> None:
@@ -1060,3 +1073,104 @@ def test_transforms_and_their_keys_are_saved_in_one_write(tmp_path: Path, monkey
     loaded = load_config(path)
     assert loaded.named_transforms == {"Spanish": "Translate to Spanish"}
     assert loaded.transform_keys == {"Spanish": "F8"}
+
+
+def test_a_shortcut_pressed_while_dictating_leaves_the_talk_key_in_charge() -> None:
+    # Dictating with Control_R; Control+G pressed; Control_R let go first: that is the stop.
+    listener = Recorder(hold_key="Control_R", cancel_key="Escape")
+    listener.set_shortcuts({"Fix grammar": "Control+g"})
+    for when, kind, key in [
+        (0.0, KEY_PRESS, "Control_R"),
+        (0.5, KEY_RELEASE, "x"),  # time passes: the dictation has started
+        (1.0, KEY_PRESS, "g"),
+        (1.1, KEY_RELEASE, "Control_R"),
+        (1.2, KEY_RELEASE, "g"),
+    ]:
+        listener.feed(kind, key, when)
+    assert listener.commands == ["start", "stop"]
+
+
+def test_esc_while_dictating_cancels_the_dictation_not_a_history_edit(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    with instance._editing("Rewriting", announce=False) as edit:
+        done = instance.handle({"command": "cancel"})
+        assert done.get("cancelled") != "edit" and not edit.cancel.is_set()
+    assert instance.active is None
+
+
+def test_a_background_transform_is_refused_while_recording_and_cancellable_at_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    asked = _local(monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    refused = instance.handle({"command": "transform", "name": "Fix grammar", "background": True})
+    assert refused["ok"] is False and "Already recording" in refused["error"]
+    instance.handle({"command": "cancel"})
+    # Acknowledged, then cancelled while it is still reading the selection: nothing is asked.
+    reading = threading.Event()
+    cancelled = threading.Event()
+
+    def slow_target():
+        reading.set()
+        assert cancelled.wait(5)
+        return "window"
+
+    instance.injector.capture_target = slow_target
+    instance.injector.copy_selection = lambda: "some text"
+    working = instance.handle({"command": "transform", "name": "Fix grammar", "background": True})
+    assert working["working"] is True and instance.status()["editing"] is True
+    assert reading.wait(5)
+    assert instance.handle({"command": "cancel"}) == {"ok": True, "cancelled": "edit"}
+    cancelled.set()
+    for _ in range(100):
+        if not instance.status()["editing"]:
+            break
+        time.sleep(0.02)
+    assert asked == [] and instance.status()["editing"] is False
+
+
+def test_command_mode_at_a_bare_cursor_does_not_replace_a_later_selection(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    _local(monkeypatch, "A polite no.")
+    instance.injector.copy_selection = lambda: None
+    instance.transcriber.transcribe = lambda _p: ("write a polite no", {})
+    instance.handle({"command": "start", "mode": "command"})
+    instance.injector.copy_selection = lambda: "a paragraph selected meanwhile"
+    pasted: list[bool] = []
+    inject = instance.injector.inject
+    instance.injector.inject = lambda text, **kw: (pasted.append(kw["paste"]), inject(text, **kw))
+    done = instance.handle({"command": "stop"})
+    assert done["text"] == "A polite no." and pasted == [False]
+
+
+def test_custom_keeps_what_a_toml_level_set(tmp_path: Path, monkeypatch) -> None:
+    # cleanup_level = "none" alone in config.toml: choosing Custom (or flipping one switch)
+    # must not bring the other switches back on after a restart.
+    instance = service(tmp_path, monkeypatch)
+    path = config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('[behavior]\ncleanup_level = "none"\n')
+    instance.config = load_config(path)
+    instance.set_option("remove_fillers", True)
+    behavior = load_config(path).behavior
+    assert cleanup.level_of(behavior) == "custom"
+    assert cleanup.switches_of(behavior) == {
+        **cleanup.LEVEL_SWITCHES["none"],
+        "remove_fillers": True,
+    }
+
+
+def test_a_transform_named_like_a_mac_shortcut_keeps_its_key(tmp_path: Path, monkeypatch) -> None:
+    from talkies import macos
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
+    command = next(iter(macos.MAC_RESERVED_SHORTCUTS))
+    with pytest.raises(ValueError, match="already has that shortcut"):
+        instance._transform_key("F8", others={command: "F8"})
