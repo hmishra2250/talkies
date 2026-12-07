@@ -69,9 +69,29 @@ The installer:
 3. Installs Talkies as an isolated `uv tool`.
 4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
 5. Installs and starts the `talkies.service` systemd user service.
-6. Registers the GNOME fallback shortcut, then runs `talkies doctor`.
+6. Starts the top-bar icon (`talkies-tray.service`), which also starts at every login.
+7. Registers the GNOME fallback shortcut, then runs `talkies doctor`.
 
 System packages may require your `sudo` password. The Talkies daemon runs as your normal user.
+
+### The top bar
+
+Talkies puts its icon at the right of the top bar, beside the other status icons: three
+waveform bars and a text caret, the mark of the Mac's menu bar icon. The bars turn aqua while
+Talkies records, dim while it transcribes, and the whole mark dims when the daemon isn't
+running. Click it for the Mac's menu: the status line (with the time while recording),
+**Start Dictation** (or **Stop and Paste**), **Record Voice Note**, **Record Meeting**,
+**Cancel Recording**, **Paste Meeting So Far**, **Ask About This Meeting**, **Paste Last
+Transcript**, **Copy Last Transcript**, **Open Talkies…** (the window), **Shortcuts…**, and
+**Quit Talkies**, which also stops the background service until the next login.
+
+The icon is a StatusNotifierItem. Ubuntu's GNOME shows those through its **Ubuntu
+AppIndicators** extension, which is on by default; KDE Plasma and most other desktops show them
+too. Plain GNOME without the AppIndicator extension, and other desktops without
+StatusNotifierItem support, show no icon. Talkies works the same without it: use the shortcuts,
+`talkies dashboard`, or Talkies in the app grid. The icon runs as its own user service, so it
+stays when the daemon restarts; `systemctl --user disable --now talkies-tray` turns it off and
+`talkies tray` runs it by hand.
 
 ## macOS
 
@@ -183,7 +203,8 @@ talkies write-up        # write up the latest meeting (--template, --with local|
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies mcp             # MCP server for Claude Desktop / Claude Code (see docs/mcp.md)
-talkies dashboard       # open the localhost dashboard
+talkies dashboard       # open the localhost dashboard (--page shortcuts, …)
+talkies tray            # the top-bar icon on Linux (normally talkies-tray.service runs it)
 talkies status
 talkies history
 talkies doctor

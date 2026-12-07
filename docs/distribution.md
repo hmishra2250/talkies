@@ -236,7 +236,9 @@ AppArmor profile for the window. Nothing else needs to be set up.
 Open **Talkies** from the app grid, or run `talkies` in a terminal. The first time, Talkies sets
 itself up for you:
 
-1. It enables and starts the background service (`systemctl --user status talkies`).
+1. It enables and starts the background service (`systemctl --user status talkies`), and the
+   top-bar icon (`talkies-tray`), which Ubuntu's AppIndicator extension shows at the right of
+   the top bar. Without that extension (plain GNOME) there is no icon; Talkies works the same.
 2. It adds the GNOME shortcuts: Ctrl+Super+Space to dictate (press, speak, press again),
    Ctrl+Super+N for a voice note and Ctrl+Super+M to paste the meeting so far.
 3. The speech model. From the app grid, Talkies opens its window, whose Home page shows
@@ -250,7 +252,7 @@ itself up for you:
 
 If a download fails, for example when you're offline, press Retry in the window, or run
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
-next `talkies` command restarts the service on the new version.
+next `talkies` command restarts the service and the top-bar icon on the new version.
 
 Dictation pastes with xdotool and xclip, so it needs an **Xorg** session ("Ubuntu on Xorg" on
 the login screen). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12
@@ -258,10 +260,10 @@ cuBLAS library is installed, and falls back to the CPU without it or when the GP
 
 ### Uninstalling
 
-First, each user who ran Talkies stops its service, while the unit is still installed:
+First, each user who ran Talkies stops its services, while the units are still installed:
 
 ```bash
-systemctl --user disable --now talkies.service
+systemctl --user disable --now talkies.service talkies-tray.service
 ```
 
 Then remove the package:
