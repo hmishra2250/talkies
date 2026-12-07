@@ -368,6 +368,7 @@ class ActiveRecording:
     silent_noticed: bool = False  # the silent-microphone notification was shown
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     selection: str | None = None  # Command Mode: the text selected when it started
+    destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
@@ -1030,6 +1031,7 @@ class TalkiesService:
         self._start_words(self.active)
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
+            self.active.destination = self._edit_destination(target_window_id)
             try:
                 self.active.selection = self.injector.copy_selection()
             except InjectionError as exc:
@@ -2709,6 +2711,7 @@ class TalkiesService:
         clock = time.perf_counter()
         target = self.injector.capture_target()
         app = window_app_name(target)
+        destination = self._edit_destination(target)
         try:
             selection = self.injector.copy_selection()
         except InjectionError as exc:
@@ -2761,7 +2764,7 @@ class TalkiesService:
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
-        if paste and not self._still_selected(selection, target):
+        if paste and not self._still_selected(selection, target, destination):
             # Another selection since (the model took seconds): never pasted over it.
             paste = False
         try:
@@ -2790,18 +2793,44 @@ class TalkiesService:
             "status": "pasted" if error is None and paste else "saved",
         }
 
-    def _still_selected(self, selection: str, target: str | None) -> bool:
+    def _edit_destination(self, target: str | None) -> Any:
+        """Where an edit of the selection starts (injector.Destination): the window, field and
+        selected range, as far as the platform shows them; None from an injector without it."""
+
+        capture = getattr(self.injector, "capture_destination", None)
+        return capture(target) if capture is not None and target else None
+
+    def _still_selected(self, selection: str, target: str | None, destination: Any = None) -> bool:
         """Whether the text the model was given (empty: none, a bare cursor) is still what is
-        selected in the window it came from, read again (the clipboard is left as it was).
-        Another window in front is not sent the copy keystroke: the answer is no."""
+        selected in the window it came from, read again (the clipboard is left as it was),
+        and in the same field and place (``destination``): the same words selected in another
+        document, field or paragraph are not it. Another window in front is not sent the copy
+        keystroke: the answer is no. Where the field can't be told (no Accessibility or
+        AT-SPI there), the app and the words are all that is checked, and the log says so."""
 
         try:
             if target and self.injector.capture_target() != target:
                 return False
-            return (self.injector.copy_selection() or "") == selection
+            if (self.injector.copy_selection() or "") != selection:
+                return False
         except InjectionError as exc:
             LOG.warning("Could not read the selection again: %s", exc)
             return False
+        confirm = getattr(self.injector, "confirm_destination", None)
+        if destination is None or confirm is None:
+            return True
+        # Last, just before the paste: the copy keystroke above takes a moment.
+        same = confirm(destination)
+        if same is None:
+            LOG.info(
+                "Replacing the selection in %s: the field and selection were not verified "
+                "(the app shows neither); only the app and the selected words were checked",
+                window_app_name(target) or "the app in front",
+            )
+            return True
+        if not same:
+            LOG.info("The selection moved to another window, field or place: not replaced")
+        return same
 
     def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
@@ -3470,7 +3499,9 @@ class TalkiesService:
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
-        if paste and not self._still_selected(selection, active.target_window_id):
+        if paste and not self._still_selected(
+            selection, active.target_window_id, active.destination
+        ):
             # Another selection since (the model took seconds): never pasted over it.
             paste = False
         try:

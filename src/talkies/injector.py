@@ -165,6 +165,76 @@ def _mac_focused_element(pid: str) -> object | None:
     return _get(app, AX.kAXFocusedUIElementAttribute)
 
 
+@dataclass(frozen=True, slots=True)
+class Destination:
+    """Where an edit of a selection started, to paste its result only there: the app or window
+    (``target``, from capture_target), and what the platform shows of the rest. On macOS, the
+    focused control's window (an Accessibility element and the window server's number for it),
+    the control, and its selected range; on Linux, through AT-SPI, the window and the focused
+    object (keys naming them on the bus) and the selection. None where it couldn't be read."""
+
+    target: str | None
+    window: object | None = None
+    window_number: int | None = None
+    field: object | None = None
+    span: tuple[int, int] | None = None
+    title: str = ""  # the window's, for the log only: a title can change as one types
+
+    @property
+    def known(self) -> bool:
+        """Whether anything beyond the app or window was read."""
+
+        parts = (self.window, self.window_number, self.field, self.span)
+        return any(part is not None for part in parts)
+
+
+def _mac_destination(pid: str) -> Destination:
+    """The focused control of the app ``pid``: its window, the control and its selection."""
+
+    import ApplicationServices as AX
+
+    from .context import _get, front_window, selected_range
+
+    app = AX.AXUIElementCreateApplication(int(pid))
+    AX.AXUIElementSetMessagingTimeout(app, 0.25)
+    focused = _get(app, AX.kAXFocusedUIElementAttribute)
+    window = None
+    if focused is not None:
+        window = _get(focused, AX.kAXWindowAttribute)
+    if window is None:
+        window = _get(app, AX.kAXFocusedWindowAttribute)
+    title = _get(window, AX.kAXTitleAttribute) if window is not None else None
+    return Destination(
+        target=str(pid),
+        window=window,
+        window_number=front_window(str(pid)),
+        field=focused,
+        span=selected_range(focused) if focused is not None else None,
+        title=str(title or ""),
+    )
+
+
+def _linux_destination(target: str | None) -> Destination:
+    """The focused AT-SPI object of the window ``target`` (X11) or app (Wayland)."""
+
+    from . import linux_context
+
+    if target and target.startswith("wayland:"):
+        found = linux_context.focus(pid=wayland.target_pid(target))
+    else:
+        found = linux_context.focus(target)
+    if not isinstance(found, dict):
+        return Destination(target=target)
+    span = found.get("span")
+    return Destination(
+        target=target,
+        window=found.get("window") or None,
+        field=found.get("field") or None,
+        span=(int(span[0]), int(span[1])) if isinstance(span, list) and len(span) == 2 else None,
+        title=str(found.get("title") or ""),
+    )
+
+
 def _mac_selected_text(element: object) -> str | None:
     import ApplicationServices as AX
 
@@ -396,6 +466,53 @@ class TextInjector:
         if wayland.is_wayland():
             return wayland.active_target()
         return active_window_id() if shutil.which("xdotool") else None
+
+    def capture_destination(self, target: str | None) -> Destination:
+        """Where the keyboard is in ``target`` (from capture_target), as far as can be told:
+        taken as an edit of the selection starts, and checked with confirm_destination before
+        its result replaces the selection."""
+
+        if not target:
+            return Destination(target=target)
+        try:
+            if IS_MACOS:
+                return _mac_destination(target)
+            return _linux_destination(target)
+        except Exception:  # noqa: BLE001 - nothing more known; confirm_destination says so
+            LOG.debug("Could not read the focused field", exc_info=True)
+            return Destination(target=target)
+
+    def confirm_destination(self, start: Destination | None) -> bool | None:
+        """Whether the keyboard is still where ``start`` was taken: the same app or window in
+        front, and the same window, control and selected range in it, each that could be read
+        then. False when any of them differs or can't be read now; None when nothing beyond the
+        app could be read at the start (nothing to compare)."""
+
+        if start is None:
+            return None
+        if self.capture_target() != start.target:
+            return False
+        if not start.known:
+            return None
+        now = self.capture_destination(start.target)
+        if IS_MACOS:
+            same = _same_element
+        else:
+
+            def same(first: object, second: object) -> bool:
+                return first is not None and first == second
+
+        for before, after, equal in (
+            (start.window, now.window, same),
+            (start.field, now.field, same),
+            (start.window_number, now.window_number, None),
+            (start.span, now.span, None),
+        ):
+            if before is None:
+                continue
+            if after is None or not (equal(before, after) if equal else before == after):
+                return False
+        return True
 
     def inject(
         self,
