@@ -181,23 +181,13 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
     }
 
-    // Only Talkies' own dashboard on this Mac: Talkies promises nothing leaves this Mac, so a
-    // talkies-window:// link naming any other address must not load a page under it.
-    static func localDashboard(_ url: URL?) -> URL? {
-        guard let url, url.scheme == "http", let host = url.host,
-            host == "127.0.0.1" || host == "localhost", url.port != nil,
-            url.user == nil, url.password == nil
-        else { return nil }
-        return url
-    }
-
-    func open(base newBase: URL?, page newPage: String?) {
+    // Only the page comes from a caller. The address is never taken from one: any web page can
+    // open a talkies-window:// link, and a listener another account left on some loopback port
+    // could relay the health check and then read the key from the page's address. load() reads
+    // the port the daemon wrote for its owner alone (dashboardBase).
+    func open(page newPage: String?) {
         let wanted = newPage.flatMap { key in allSections.contains { $0.id == key } ? key : nil }
-        if let newBase = Self.localDashboard(newBase), newBase != base || web.url == nil {
-            base = newBase
-            if let wanted { page = wanted }
-            load()
-        } else if web.url == nil {
+        if web.url == nil || Self.dashboardBase() != base {
             if let wanted { page = wanted }
             load()
         } else if let wanted, wanted != page {
@@ -217,7 +207,15 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         pending = nil  // this load shows `page`, the last one asked for
         loads += 1
         let attempt = loads
-        let base = base
+        guard let base = Self.dashboardBase() else {
+            // The daemon hasn't started (or has stopped): no port, and no key either.
+            offline()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                if self?.ready == false && self?.loads == attempt { self?.load() }
+            }
+            return
+        }
+        self.base = base
         Task { @MainActor [weak self] in
             let ok = await Self.isDashboard(base)
             guard let self, attempt == self.loads else { return }  // a newer load took over
@@ -246,14 +244,30 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         }
     }
 
-    // The dashboard's key for this launch of Talkies, which the daemon writes for its owner alone
-    // (config.dashboard_token_path): $XDG_STATE_HOME/talkies, else ~/.local/state/talkies.
-    nonisolated static func token() -> String? {
+    // Talkies' state folder, which the daemon keeps for its owner alone:
+    // $XDG_STATE_HOME/talkies, else ~/.local/state/talkies.
+    nonisolated static func statePath(_ name: String) -> String {
         let environment = ProcessInfo.processInfo.environment
         let state = environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : $0 }
             ?? (NSHomeDirectory() as NSString).appendingPathComponent(".local/state")
-        let path = (state as NSString).appendingPathComponent("talkies/dashboard-token")
-        guard let text = try? String(contentsOfFile: path, encoding: .ascii) else { return nil }
+        return ((state as NSString).appendingPathComponent("talkies") as NSString)
+            .appendingPathComponent(name)
+    }
+
+    // The dashboard of this launch of Talkies, at the port the daemon wrote next to its key
+    // (config.dashboard_port_path).
+    nonisolated static func dashboardBase() -> URL? {
+        guard let text = try? String(contentsOfFile: statePath("dashboard-port"), encoding: .ascii),
+            let port = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+            (1...65535).contains(port)
+        else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)/")
+    }
+
+    // The dashboard's key for this launch of Talkies (config.dashboard_token_path).
+    nonisolated static func token() -> String? {
+        guard let text = try? String(contentsOfFile: statePath("dashboard-token"), encoding: .ascii)
+        else { return nil }
         let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let allowed = CharacterSet(charactersIn:
             "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
@@ -264,10 +278,11 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     }
 
     // Talkies' health check, straight from this Mac (no proxy, no redirect): the answer must
-    // carry the HMAC of a fresh nonce under the dashboard key. A program that took Talkies'
-    // port, another user's included, can't make it, so its page never shows in this window.
+    // carry the HMAC of a fresh nonce and the port asked, under the dashboard key. A program
+    // that took Talkies' port, another user's included, can't make it, and one on another port
+    // that relays the check gets the real port's proof, so its page never shows in this window.
     nonisolated static func isDashboard(_ base: URL) async -> Bool {
-        guard let token = token() else { return false }
+        guard let token = token(), let port = base.port else { return false }
         let nonce = UUID().uuidString + UUID().uuidString
         var parts = URLComponents(
             url: base.appendingPathComponent("api/health"), resolvingAgainstBaseURL: false)!
@@ -287,7 +302,8 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         // Checked as a MAC, in constant time.
         guard let given = Data(hexString: proof) else { return false }
         return HMAC<SHA256>.isValidAuthenticationCode(
-            given, authenticating: Data(nonce.utf8), using: SymmetricKey(data: Data(token.utf8)))
+            given, authenticating: Data((nonce + ":" + String(port)).utf8),
+            using: SymmetricKey(data: Data(token.utf8)))
     }
 
     func go(_ key: String) {
@@ -941,12 +957,12 @@ struct TalkiesWindowApp: App {
                 .environmentObject(bridge)
                 .onAppear {
                     delegate.bridge = bridge
-                    bridge.open(base: Self.argument("--base"), page: Self.argument("--page"))
+                    bridge.open(page: Self.argument("--page"))
                 }
                 .onOpenURL { url in
                     let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                     let value = { (name: String) in items.first { $0.name == name }?.value }
-                    bridge.open(base: value("base").flatMap { URL(string: $0) }, page: value("page"))
+                    bridge.open(page: value("page"))
                     NSApp.activate()
                 }
         }
@@ -969,11 +985,5 @@ struct TalkiesWindowApp: App {
         let args = CommandLine.arguments
         guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
         return args[index + 1]
-    }
-}
-
-extension Bridge {
-    func open(base: String?, page: String?) {
-        open(base: base.flatMap { URL(string: $0) }, page: page)
     }
 }

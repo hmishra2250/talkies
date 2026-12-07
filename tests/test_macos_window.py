@@ -7,11 +7,12 @@ import pytest
 from talkies import macos_window
 
 
-def test_open_url_carries_the_page_and_the_dashboard() -> None:
+def test_open_url_carries_the_page_alone() -> None:
+    # The window takes the dashboard's address from the daemon's owner-only file, not the link.
     url = macos_window.open_url("http://127.0.0.1:8765/", "history")
     parsed = urlparse(url)
     assert parsed.scheme == "talkies-window"
-    assert parse_qs(parsed.query) == {"base": ["http://127.0.0.1:8765/"], "page": ["history"]}
+    assert parse_qs(parsed.query) == {"page": ["history"]}
 
 
 def test_the_window_app_claims_its_url_scheme() -> None:
@@ -97,9 +98,12 @@ def test_build_stages_per_process(monkeypatch, tmp_path) -> None:
 
 def test_the_window_loads_only_the_local_dashboard() -> None:
     source = macos_window._source().decode()
-    # A talkies-window:// link can't put another site under "Nothing leaves this Mac".
-    assert 'host == "127.0.0.1" || host == "localhost", url.port != nil' in source
-    assert "Self.localDashboard(newBase)" in source
+    # A talkies-window:// link (any web page can open one) or `open --args --base` names no
+    # address: the window reads the port the daemon wrote for its owner alone.
+    assert 'statePath("dashboard-port")' in source
+    assert 'URL(string: "http://127.0.0.1:\\(port)/")' in source
+    assert 'value("base")' not in source and '"--base"' not in source
+    assert "localDashboard" not in source
     # Nor can any navigation away from it, clicked or not.
     assert "decisionHandler(.cancel)" in source
     # Only a click opens a link outside, and only a web page, mail or System Settings.
@@ -116,8 +120,10 @@ def test_the_window_loads_an_address_only_once_it_answers_as_talkies() -> None:
     assert 'base.appendingPathComponent("api/health")' in source
     # It must prove it holds this launch's key: the HMAC of a fresh nonce, no redirects.
     assert "HMAC<SHA256>.isValidAuthenticationCode(" in source
+    # ...for the port it asked: a relay on another port gets the real port's proof.
+    assert 'Data((nonce + ":" + String(port)).utf8)' in source
     assert "completionHandler(nil)" in source and "delegate: refuse" in source
-    assert 'appendingPathComponent("talkies/dashboard-token")' in source
+    assert 'statePath("dashboard-token")' in source
     assert "guard ok else {" in source and "self.offline()" in source
     # A page queued for an earlier load isn't replayed over this one.
     assert "pending = nil  // this load shows `page`" in source

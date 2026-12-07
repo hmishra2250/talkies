@@ -122,7 +122,10 @@ def rewrite(
         except HTTPException as exc:
             return spoken(FAILED, repr(exc))
         if local is None:
-            return spoken(NO_MODEL)
+            # Looking ran out the time (each request ends at its deadline): a server too
+            # slow to list its models, not none at all.
+            out_of_time = time.perf_counter() - started >= min(FIND_TIMEOUT, timeout)
+            return spoken(TOO_SLOW if out_of_time else NO_MODEL)
         record.update(model=local.model, server=local.server)
         left = timeout - (time.perf_counter() - started)
         if left <= 0.05:

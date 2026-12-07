@@ -9,15 +9,21 @@ leaves the machine without the user handing it over themselves.
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import ipaddress
 import json
 import re
+import socket
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.parse import urlparse, urlsplit
+from urllib.request import Request
+
+from . import port_owner
 
 # Template -> (label, what to write). Every template asks for the same skeleton, so write-ups of
 # different kinds of meetings still read alike.
@@ -112,19 +118,80 @@ def is_cloud_model(model: str) -> bool:
 Fetch = Callable[[Request, float], Any]
 
 
-class _NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
-        raise ValueError("The local model server redirected elsewhere; not following it")
+# A model's answer, or its list of models, is far smaller: a server sending more is not to be
+# read into the daemon's memory.
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+FOREIGN_SERVER = (
+    "The local model server on port {port} isn't yours: another account on this computer runs "
+    "it, so Talkies won't send it your words. Start Ollama, LM Studio or llama.cpp yourself"
+)
 
 
-# Straight to the loopback server: never through a system or environment proxy (which would
-# see the transcript), and never on to wherever a redirect points.
-_OPENER = build_opener(ProxyHandler({}), _NoRedirects())
+class ForeignServerError(ValueError):
+    """A loopback model server that another account runs (port_owner)."""
 
 
 def _fetch_json(request: Request, timeout: float) -> Any:
-    with _OPENER.open(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    """``request``'s JSON answer from the loopback server, within ``timeout`` seconds in all.
+
+    Straight to the server with http.client: never through a system or environment proxy
+    (which would see the transcript), and never on to wherever a redirect points. Only to a
+    listener this user runs (port_owner), checked on the connection itself. The connection is
+    closed at the deadline, so a server trickling bytes isn't read on in the background, and
+    an answer over MAX_RESPONSE_BYTES is refused.
+    """
+
+    parts = urlsplit(request.full_url)
+    if parts.scheme != "http" or not parts.hostname:
+        raise ValueError("The local model server must be an http:// address on this computer")
+    connection = http.client.HTTPConnection(parts.hostname, parts.port or 80, timeout=timeout)
+    expired = threading.Event()
+    # The socket itself: a response that closes the connection takes it over from
+    # ``connection`` (whose ``sock`` is then None) while it is still being read.
+    opened: list[socket.socket] = []
+
+    def hang_up() -> None:
+        expired.set()
+        for sock in opened:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+
+    timer = threading.Timer(timeout, hang_up)
+    timer.daemon = True
+    timer.start()
+    try:
+        connection.connect()
+        opened.append(connection.sock)
+        if expired.is_set():
+            hang_up()  # the deadline passed while it connected
+        peer, port = connection.sock.getpeername()[:2]
+        if not port_owner.owned_by_me(port, peer):
+            raise ForeignServerError(FOREIGN_SERVER.format(port=port))
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        headers = {"Host": parts.netloc, **dict(request.header_items())}
+        connection.request(request.get_method(), target, body=request.data, headers=headers)
+        response = connection.getresponse()
+        if 300 <= response.status < 400:
+            raise ValueError("The local model server redirected elsewhere; not following it")
+        if response.status >= 400:
+            raise OSError(f"The local model server answered {response.status} {response.reason}")
+        data = b""
+        while chunk := response.read(65536):
+            data += chunk
+            if len(data) > MAX_RESPONSE_BYTES:
+                raise ValueError("The local model server's answer is too long")
+        if response.length:  # it ended before the length it promised
+            raise http.client.IncompleteRead(data, response.length)
+        if expired.is_set():
+            raise TimeoutError("timed out")
+        return json.loads(data.decode("utf-8"))
+    except (OSError, http.client.HTTPException):
+        if expired.is_set():
+            raise TimeoutError("timed out") from None
+        raise
+    finally:
+        timer.cancel()
+        connection.close()
 
 
 def find_model(
@@ -140,11 +207,15 @@ def find_model(
     if model and is_cloud_model(model):
         raise ValueError(CLOUD_MODEL_REFUSAL.format(model=model))
     servers = [("Custom", url.rstrip("/"))] if url else list(LOCAL_SERVERS)
+    foreign: ForeignServerError | None = None
     for name, base in servers:
         try:
             listing = fetch(
                 Request(f"{base}/models", headers={"Accept": "application/json"}), timeout
             )
+        except ForeignServerError as exc:
+            foreign = foreign or exc  # said only if no server of the user's own answers
+            continue
         except (OSError, ValueError):
             continue
         ids = [str(item.get("id")) for item in (listing or {}).get("data", []) if item.get("id")]
@@ -154,6 +225,8 @@ def find_model(
         chosen = model or (usable[0] if usable else "")
         if chosen:
             return LocalModel(name, base, chosen)
+    if foreign is not None:
+        raise foreign
     return None
 
 

@@ -163,7 +163,16 @@ def is_dashboard(base: str, token: str | None = None, timeout: float = 3.0) -> b
     if not isinstance(body, dict) or body.get("ok") is not True:
         return False
     proof = body.get("proof")
-    expected = hmac.new(token.encode(), nonce.encode(), hashlib.sha256).hexdigest()
+    # The proof covers the port the dashboard is bound to (dashboard.health_proof): a listener
+    # on another port relaying this check to the real dashboard can't pass for it.
+    try:
+        port = urlsplit(base).port
+    except ValueError:
+        return False
+    if port is None:
+        return False
+    message = f"{nonce}:{port}".encode()
+    expected = hmac.new(token.encode(), message, hashlib.sha256).hexdigest()
     return isinstance(proof, str) and hmac.compare_digest(proof.encode(), expected.encode())
 
 

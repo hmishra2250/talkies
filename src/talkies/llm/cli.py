@@ -8,7 +8,8 @@ every run is boxed in:
 - the transcript goes on stdin, never in argv, which other users on the computer can see;
 - every tool is turned off (Claude), or the run is killed the moment one is used (Codex, whose
   tools can't be turned off; its sandbox is read-only);
-- API keys are taken out of its environment, so the subscription is used and not a stray key;
+- its environment is built from an allowlist (ALLOWED_ENV), so the subscription is used, and
+  not a stray API key or another provider (Bedrock, Vertex, Foundry) configured for other work;
 - it has a time limit, and its whole process group is killed when that runs out.
 
 Errors carry what the CLI said on stderr or in its JSON, never the prompt.
@@ -30,8 +31,49 @@ from typing import Any
 
 from .base import ProviderError, ToolUseAttempted
 
+# Called with the run's kill, just before the prompt goes to the CLI; returns what to call when
+# the run ends (see run_cli).
+Gate = Callable[[Callable[[], None]], Callable[[], None]]
+
+# The CLI's environment holds these variables alone. Anything else could change where the
+# transcript goes or who pays for it: an API key in place of the subscription, another server
+# (ANTHROPIC_BASE_URL), or another company altogether (CLAUDE_CODE_USE_BEDROCK with AWS_*
+# credentials, CLAUDE_CODE_USE_VERTEX, CLAUDE_CODE_USE_FOUNDRY), unlike what Settings says.
+ALLOWED_ENV = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "TMPDIR",
+        "TERM",
+        "TZ",
+        # Where each CLI keeps its sign-in, when its owner moved it.
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        # Linux: the keyring (Secret Service, over D-Bus) a sign-in may be kept in.
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        # A network that reaches Anthropic or OpenAI only through a proxy, or that inspects
+        # TLS with its own certificate authority. Neither changes where the request goes.
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "NODE_EXTRA_CA_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    }
+)
+ALLOWED_ENV_PREFIXES: tuple[str, ...] = ("LC_",)
 # Keys that would make a CLI bill an API account (or talk to another server) in place of the
-# subscription it is signed in with.
+# subscription it is signed in with; none is in ALLOWED_ENV.
 SCRUBBED_ENV = (
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -74,13 +116,13 @@ def find_cli(
 
 
 def child_env(executable: str, environ: dict[str, str] | None = None) -> dict[str, str]:
-    """The CLI's environment: ours without API keys, and with its own folder on PATH (Codex is
-    a node script that needs ``node`` from beside it)."""
+    """The CLI's environment: ours, ALLOWED_ENV alone, with its own folder on PATH (Codex is a
+    node script that needs ``node`` from beside it)."""
 
     env = {
         key: value
         for key, value in (os.environ if environ is None else environ).items()
-        if key not in SCRUBBED_ENV
+        if (key in ALLOWED_ENV or key.startswith(ALLOWED_ENV_PREFIXES)) and key not in SCRUBBED_ENV
     }
     folders = [str(Path(executable).parent)]
     folders += [str(Path(folder).expanduser()) for folder in INSTALL_DIRS]
@@ -102,11 +144,15 @@ def run_cli(
     env: dict[str, str],
     timeout: float,
     on_line: Callable[[str], None] | None = None,
+    gate: Gate | None = None,
 ) -> tuple[int, str, str]:
     """Run ``argv`` in ``cwd`` with ``prompt`` on stdin; (exit code, stdout, stderr).
 
     ``on_line`` sees each line of stdout as it arrives; if it raises, the run is killed and the
     error raised here. Past ``timeout`` seconds the run is killed and ProviderError raised.
+    ``gate`` is called with a function that kills the run, once the CLI has started and just
+    before the prompt is written to it: it raises to stop the run there (the meeting was made
+    private as the CLI started), and returns what to call when the run ends.
     """
 
     process = subprocess.Popen(
@@ -147,6 +193,14 @@ def run_cli(
         assert process.stderr is not None
         errors.append(process.stderr.read())
 
+    release: Callable[[], None] | None = None
+    if gate is not None:
+        try:
+            release = gate(kill)
+        except BaseException:
+            kill()
+            process.wait()
+            raise
     timer = threading.Timer(timeout, expire)
     timer.daemon = True
     writer = threading.Thread(target=feed, name="talkies-llm-stdin", daemon=True)
@@ -168,6 +222,8 @@ def run_cli(
         raise
     finally:
         timer.cancel()
+        if release is not None:
+            release()
         writer.join(timeout=5)
         reader.join(timeout=5)
     if timed_out.is_set():
@@ -209,13 +265,15 @@ class _CLIProvider:
         model = f" {self.model}" if self.model else ""
         return f"{self.name}{model} via {self.program}"
 
-    def complete(self, system: str, prompt: str, *, timeout: float) -> str:
+    def complete(
+        self, system: str, prompt: str, *, timeout: float, gate: Gate | None = None
+    ) -> str:
         # A fresh, empty folder per run: nothing of the user's for the agent to find.
         base = Path(tempfile.mkdtemp(prefix="talkies-llm-"))
         try:
             work = base / "work"
             work.mkdir(mode=0o700)
-            text = self._run(system, prompt, base=base, work=work, timeout=timeout)
+            text = self._run(system, prompt, base=base, work=work, timeout=timeout, gate=gate)
         finally:
             shutil.rmtree(base, ignore_errors=True)
         text = text.strip()
@@ -223,7 +281,16 @@ class _CLIProvider:
             raise ProviderError(f"{self.program} returned an empty reply")
         return text
 
-    def _run(self, system: str, prompt: str, *, base: Path, work: Path, timeout: float) -> str:
+    def _run(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        base: Path,
+        work: Path,
+        timeout: float,
+        gate: Gate | None = None,
+    ) -> str:
         raise NotImplementedError
 
 
@@ -252,6 +319,11 @@ class ClaudeCLI(_CLIProvider):
             "--strict-mcp-config",
             # No user hooks, plugins, CLAUDE.md or skills; the login still works.
             "--safe-mode",
+            # No settings files either: an "env" in the user's settings.json (Bedrock for work,
+            # say) would send the transcript to another company than Settings names. Managed
+            # (policy) settings still apply, as an organisation intends.
+            "--setting-sources",
+            "",
             "--disable-slash-commands",
             "--no-session-persistence",
             # Anything that would ask permission is denied: nobody is there to answer.
@@ -266,13 +338,23 @@ class ClaudeCLI(_CLIProvider):
             argv += ["--model", self.model]
         return argv
 
-    def _run(self, system: str, prompt: str, *, base: Path, work: Path, timeout: float) -> str:
+    def _run(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        base: Path,
+        work: Path,
+        timeout: float,
+        gate: Gate | None = None,
+    ) -> str:
         code, out, err = run_cli(
             self.argv(system),
             prompt,
             cwd=work,
             env=child_env(self.executable),
             timeout=timeout,
+            gate=gate,
         )
         result = None
         # One JSON object; if anything printed before it, the object is the last line.
@@ -297,13 +379,34 @@ class ClaudeCLI(_CLIProvider):
 # What Codex may do in a run; anything else (a command, a file change, an MCP tool, a web
 # search) stops it at once.
 CODEX_SAFE_ITEMS = frozenset({"agent_message", "reasoning", "todo_list", "error"})
+# Codex has no switch for "no tools", but these features are its tools: its shell (the
+# read-only sandbox still lets a command read any file of the user's), code mode (whose calls
+# raise no event for the tripwire to see), apps, plugins, the browser and computer use, images,
+# sub-agents. Turned off as -c settings, which a Codex that doesn't know one ignores (--disable
+# refuses to start). Checked with codex-cli 0.174: asked to run a command, it can't.
+CODEX_FEATURES_OFF = (
+    "shell_tool",
+    "unified_exec",
+    "code_mode_host",
+    "apps",
+    "plugins",
+    "browser_use",
+    "computer_use",
+    "in_app_browser",
+    "image_generation",
+    "view_image",
+    "multi_agent",
+    "multi_agent_v2",
+    "tool_suggest",
+)
 
 
 class CodexCLI(_CLIProvider):
     """``codex exec``: OpenAI Codex, signed in with the owner's ChatGPT plan.
 
-    Codex's tools can't be turned off, only sandboxed (read-only): its JSON events are watched
-    and the run is killed on the first tool call."""
+    Codex's tools can't all be turned off: the known ones are (CODEX_FEATURES_OFF), the run is
+    sandboxed (read-only), and its JSON events are watched and the run killed on the first
+    tool call. A tool the list misses could act before that kill; the consent says so."""
 
     id = "codex-cli"
     name = "Codex"
@@ -311,7 +414,16 @@ class CodexCLI(_CLIProvider):
     company = "OpenAI"
     plan = "ChatGPT plan"
 
+    @property
+    def consent(self) -> str:
+        return (
+            super().consent + " Codex's tools can't be turned off entirely: Talkies turns off "
+            "the ones it knows and stops Codex the moment it tries one, but a new one could act "
+            "on this computer first."
+        )
+
     def argv(self, work: Path, last_message: Path) -> list[str]:
+        features = [arg for name in CODEX_FEATURES_OFF for arg in ("-c", f"features.{name}=false")]
         argv = [
             self.executable,
             "exec",
@@ -322,6 +434,9 @@ class CodexCLI(_CLIProvider):
             'approval_policy="never"',
             "-c",
             'model_reasoning_effort="low"',
+            "-c",
+            'web_search="disabled"',
+            *features,
             "--skip-git-repo-check",
             "--ephemeral",
             # No config.toml (and its MCP servers) or execpolicy rules; the login still works.
@@ -336,7 +451,16 @@ class CodexCLI(_CLIProvider):
             argv += ["-m", self.model]
         return argv + ["-"]  # the prompt, from stdin
 
-    def _run(self, system: str, prompt: str, *, base: Path, work: Path, timeout: float) -> str:
+    def _run(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        base: Path,
+        work: Path,
+        timeout: float,
+        gate: Gate | None = None,
+    ) -> str:
         # The final message goes beside the empty folder, not in it.
         last_message = base / "last-message.txt"
         failures: list[str] = []
@@ -371,6 +495,7 @@ class CodexCLI(_CLIProvider):
             env=child_env(self.executable),
             timeout=timeout,
             on_line=watch,
+            gate=gate,
         )
         if code != 0 or failures:
             detail = (failures[-1] if failures else "") or _last_line(err) or f"exit {code}"

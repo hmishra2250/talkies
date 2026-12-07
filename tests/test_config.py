@@ -218,6 +218,25 @@ def test_the_dashboard_key_is_written_for_the_owner_alone(tmp_path, monkeypatch)
     assert [p.name for p in path.parent.iterdir()] == ["dashboard-token"]  # no temporary left
 
 
+def test_the_dashboard_port_is_written_for_the_owner_alone(tmp_path, monkeypatch) -> None:
+    # The Mac window takes the dashboard's address from this file, never from a caller.
+    import os
+    import stat
+
+    from talkies import config
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    previous = os.umask(0o022)
+    try:
+        path = config.write_dashboard_port(51234)
+    finally:
+        os.umask(previous)
+    assert path == tmp_path / "state" / "talkies" / "dashboard-port"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_text() == "51234\n"
+    assert [p.name for p in path.parent.iterdir()] == ["dashboard-port"]  # no temporary left
+
+
 def test_rewrites_by_app_are_off_until_one_is_saved_and_keep_the_rest(tmp_path: Path) -> None:
     from talkies.config import DEFAULT_CONFIG, save_transforms
 

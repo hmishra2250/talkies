@@ -788,7 +788,11 @@ def test_health_says_nothing_private_without_the_key_and_proves_it_holds_it(
         code, public, _ = _status(Request(f"{handle.url}api/health?nonce=abc123"))
         assert code == 200
         assert set(public) == {"ok", "build", "proof"}
-        expected = hmac.new(TOKEN.encode(), b"abc123", hashlib.sha256).hexdigest()
+        # The proof covers the port this server is bound to: a listener on another port that
+        # relays the check gets a proof for this port, which a window asking it won't accept.
+        port = handle.server.server_address[1]
+        message = f"abc123:{port}".encode()
+        expected = hmac.new(TOKEN.encode(), message, hashlib.sha256).hexdigest()
         assert public["proof"] == expected
         code, keyed, _ = _status(Request(f"{handle.url}api/health", headers=KEY))
         assert keyed["service"]["state"] == "idle" and "proof" not in keyed

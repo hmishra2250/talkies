@@ -1,4 +1,5 @@
 import json
+import time
 from urllib.request import Request
 
 import pytest
@@ -178,3 +179,99 @@ def test_a_write_up_leaves_a_summary_heading_in_my_notes_alone(tmp_path) -> None
     assert text.index("## Summary\n\na newer write-up") < text.index("## My notes")
     assert "the write-up" not in text.replace("a newer write-up", "")
     assert "## My notes\n\nagenda\n\n## Summary\n\nmy own summary\n\n## Transcript\n\nhi" in text
+
+
+class _Model:
+    """A local OpenAI-compatible server for the transport's tests."""
+
+    def __init__(self, body: bytes = b'{"data": [{"id": "m"}]}', trickle: bool = False) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        outer = self
+        self.closed = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                try:
+                    if trickle:
+                        for byte in body:
+                            self.wfile.write(bytes([byte]))
+                            self.wfile.flush()
+                            time.sleep(0.05)
+                    else:
+                        self.wfile.write(body)
+                except OSError:
+                    outer.closed.set()  # the client hung up
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_port}/v1"
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_a_local_server_another_account_runs_is_refused(monkeypatch) -> None:
+    # Loopback has no per-user boundary: another account can listen on Ollama's port while
+    # Ollama isn't running. Talkies sends only to a listener that is this user's own.
+    from talkies import writeup
+
+    model = _Model()
+    seen: list[tuple[int, str]] = []
+    monkeypatch.setattr(
+        writeup.port_owner, "owned_by_me", lambda port, peer: seen.append((port, peer)) and False
+    )
+    try:
+        with pytest.raises(ValueError, match="another account"):
+            writeup.find_model(model.url)
+        assert seen == [(model.server.server_port, "127.0.0.1")]
+        local = LocalModel("Custom", model.url, "m")
+        with pytest.raises(ValueError, match="another account"):
+            writeup.chat(local, "system", "the private transcript")
+        # Found by looking at the usual ports: skipped, and said why when it is the only one.
+        monkeypatch.setattr(writeup, "LOCAL_SERVERS", (("Ollama", model.url),))
+        with pytest.raises(ValueError, match="another account"):
+            writeup.find_model()
+        monkeypatch.setattr(writeup.port_owner, "owned_by_me", lambda port, peer: True)
+        assert writeup.find_model() == LocalModel("Ollama", model.url, "m")
+    finally:
+        model.stop()
+
+
+def test_a_local_server_answer_is_capped(monkeypatch) -> None:
+    from urllib.request import Request
+
+    from talkies import writeup
+
+    model = _Model(body=b'{"data": "' + b"x" * (writeup.MAX_RESPONSE_BYTES + 10) + b'"}')
+    try:
+        with pytest.raises(ValueError, match="too long"):
+            writeup._fetch_json(Request(f"{model.url}/models"), 5)
+    finally:
+        model.stop()
+
+
+def test_a_local_server_is_hung_up_on_at_the_deadline() -> None:
+    # Each byte comes well within the socket's timeout: only a deadline for the whole request
+    # stops it, and the connection is closed then rather than read on in the background.
+    from urllib.request import Request
+
+    from talkies import writeup
+
+    model = _Model(body=b'{"data": [{"id": "' + b"m" * 200 + b'"}]}', trickle=True)
+    try:
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            writeup._fetch_json(Request(f"{model.url}/models"), 0.4)
+        assert time.monotonic() - started < 1.0
+        assert model.closed.wait(3)
+    finally:
+        model.stop()

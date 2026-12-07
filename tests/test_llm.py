@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -14,6 +15,7 @@ import pytest
 
 from talkies import llm
 from talkies.llm import ClaudeCLI, CodexCLI, LocalProvider, ProviderError, ToolUseAttempted
+from talkies.llm import cli as llm_cli
 from talkies.llm.cli import SCRUBBED_ENV, child_env, find_cli
 from talkies.writeup import LocalModel
 
@@ -60,6 +62,8 @@ def fake_cli(tmp_path: Path, monkeypatch, name: str, **env: str) -> tuple[str, P
     monkeypatch.setenv("FAKE_RECORD", str(record))
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+    # The fake's own settings reach it (Talkies passes an allowlist of variables alone).
+    monkeypatch.setattr(llm_cli, "ALLOWED_ENV_PREFIXES", (*llm_cli.ALLOWED_ENV_PREFIXES, "FAKE_"))
     # Stray keys that would bill an API account in place of the subscription.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-stray")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stray")
@@ -93,6 +97,8 @@ def test_claude_gets_the_prompt_on_stdin_in_an_empty_folder_without_keys(
     assert argv[argv.index("--model") + 1] == "sonnet"
     for flag in ("--strict-mcp-config", "--safe-mode", "--no-session-persistence"):
         assert flag in argv
+    # No settings files: an "env" in them (CLAUDE_CODE_USE_BEDROCK) would route it elsewhere.
+    assert argv[argv.index("--setting-sources") + 1] == ""
 
 
 def test_claude_errors_say_what_the_cli_said_not_the_prompt(tmp_path: Path, monkeypatch) -> None:
@@ -143,6 +149,13 @@ def test_codex_runs_read_only_with_the_prompt_on_stdin(tmp_path: Path, monkeypat
     assert Path(argv[argv.index("-o") + 1]).resolve().parent != work  # beside it, not in it
     for flag in ("--skip-git-repo-check", "--ephemeral", "--ignore-user-config"):
         assert flag in argv
+    # Its tools are turned off where Codex allows it, so a command a transcript asks for
+    # can't run before the tripwire sees it. As -c, which an older Codex ignores when it
+    # doesn't know a feature (--disable refuses to start).
+    settings = [argv[i + 1] for i, arg in enumerate(argv) if arg == "-c"]
+    for feature in ("shell_tool", "unified_exec", "code_mode_host", "apps", "plugins"):
+        assert f"features.{feature}=false" in settings
+    assert 'web_search="disabled"' in settings and "--disable" not in argv
     assert not Path(seen["cwd"]).parent.exists()  # all of it removed
 
 
@@ -200,6 +213,48 @@ def test_the_environment_loses_api_keys_and_finds_node_beside_the_cli() -> None:
     assert env["PATH"].endswith("/usr/bin:/bin")
 
 
+def test_the_environment_is_built_from_an_allowlist() -> None:
+    # Inherited Bedrock, Vertex or Foundry settings would send the transcript to another
+    # company, billed to another account, than the plan Settings names: none of it passes.
+    other_providers = {
+        "CLAUDE_CODE_USE_BEDROCK": "1",
+        "CLAUDE_CODE_USE_VERTEX": "1",
+        "CLAUDE_CODE_USE_FOUNDRY": "1",
+        "AWS_PROFILE": "work",
+        "AWS_ACCESS_KEY_ID": "AKIA",
+        "AWS_SECRET_ACCESS_KEY": "s",
+        "AWS_BEARER_TOKEN_BEDROCK": "b",
+        "AWS_REGION": "us-east-1",
+        "ANTHROPIC_MODEL": "x",
+        "ANTHROPIC_VERTEX_PROJECT_ID": "p",
+        "ANTHROPIC_FOUNDRY_RESOURCE": "r",
+        "CLOUD_ML_REGION": "us-east5",
+        "GOOGLE_APPLICATION_CREDENTIALS": "/k.json",
+        "OPENAI_ORG_ID": "o",
+        "AZURE_OPENAI_API_KEY": "k",
+        "CODEX_SANDBOX": "x",
+        "NODE_OPTIONS": "--require /tmp/evil.js",
+        "SOMETHING_ELSE": "x",
+    }
+    kept = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": "/h",
+        "USER": "me",
+        "LANG": "en_GB.UTF-8",
+        "LC_ALL": "en_GB.UTF-8",
+        "TMPDIR": "/t",
+        "TERM": "xterm",
+        "CLAUDE_CONFIG_DIR": "/h/.claude-work",
+        "CODEX_HOME": "/h/.codex",
+        "HTTPS_PROXY": "http://proxy:3128",
+    }
+    env = child_env("/usr/local/bin/claude", other_providers | kept)
+    assert not set(other_providers) & set(env)
+    assert {key: env[key] for key in kept if key != "PATH"} == {
+        key: value for key, value in kept.items() if key != "PATH"
+    }
+
+
 def test_clis_are_found_off_a_minimal_path(tmp_path: Path) -> None:
     folder = tmp_path / "bin"
     folder.mkdir()
@@ -225,6 +280,10 @@ def test_the_choices_list_only_installed_clis() -> None:
     gone = llm.notes_providers("codex-cli", find=only_claude)
     assert gone[-1]["id"] == "codex-cli" and gone[-1]["installed"] is False
     assert llm.cli_provider("codex-cli", find=only_claude) is None
+    # What Codex can still do before it is stopped is said where it is chosen.
+    codex = CodexCLI("/x/codex").consent
+    assert codex.startswith("Meeting transcripts are sent to OpenAI (Codex)")
+    assert "can't be turned off entirely" in codex
     claude = llm.cli_provider("claude-cli", model="opus", find=only_claude)
     assert isinstance(claude, ClaudeCLI) and claude.model == "opus" and claude.cloud
 
@@ -241,3 +300,32 @@ def test_the_local_provider_is_todays_chat(monkeypatch) -> None:
     assert asked == [(local, SYSTEM, TRANSCRIPT)]
     assert not provider.cloud and provider.window_chars < ClaudeCLI("claude").window_chars
     assert provider.summary_label == "Ollama · llama3.2"
+
+
+def test_the_gate_can_stop_a_run_before_the_prompt_is_written(tmp_path: Path, monkeypatch) -> None:
+    # The meeting was made private while the CLI started: it never gets the transcript.
+    executable, record = fake_cli(tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result())
+
+    def closed(_cancel):
+        raise ValueError("This meeting is private")
+
+    with pytest.raises(ValueError, match="private"):
+        ClaudeCLI(executable).complete(SYSTEM, TRANSCRIPT, timeout=30, gate=closed)
+    assert not record.exists()
+
+
+def test_the_gate_keeps_a_way_to_stop_the_run_until_it_ends(tmp_path: Path, monkeypatch) -> None:
+    executable, record = fake_cli(tmp_path, monkeypatch, "claude", FAKE_SLEEP="30")
+    held: list[object] = []
+    released: list[bool] = []
+
+    def gate(cancel):
+        held.append(cancel)
+        threading.Timer(0.5, cancel).start()  # made private while it runs
+        return lambda: released.append(True)
+
+    started = time.monotonic()
+    with pytest.raises(ProviderError):
+        ClaudeCLI(executable).complete(SYSTEM, TRANSCRIPT, timeout=30, gate=gate)
+    assert time.monotonic() - started < 10 and held and released == [True]
+    assert not Path(str(record) + ".finished").exists()

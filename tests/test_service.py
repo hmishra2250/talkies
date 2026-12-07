@@ -207,6 +207,41 @@ def test_a_meetings_notes_alone_are_copied(tmp_path: Path, monkeypatch) -> None:
     assert instance.injector.value == notes  # nothing else was copied
 
 
+def test_a_private_meetings_copy_stays_on_this_mac(tmp_path: Path, monkeypatch) -> None:
+    # Universal Clipboard would hand the general pasteboard to the user's other devices: a
+    # private meeting's notes or transcript go on it as this Mac's alone.
+    from talkies import daemon
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    local: list[str] = []
+    monkeypatch.setattr(
+        daemon.macos_pasteboard, "copy_this_mac_only", lambda text: local.append(text) or True
+    )
+    meta = {"private": True, "summary": "the private notes"}
+    private = instance.store.save(
+        mode="meeting", text="the private words", audio_path=None, note_path=None, metadata=meta
+    )
+    for what, text in (("text", "the private words"), ("notes", "the private notes")):
+        request = {"command": "paste_transcript", "transcript_id": private, "what": what}
+        assert instance.handle(request)["delivery"] == "clipboard"
+        assert local[-1] == text
+    assert instance.injector.value == ""  # never the shared pasteboard
+    # It fails closed: not copied rather than copied where it can sync.
+    monkeypatch.setattr(daemon.macos_pasteboard, "copy_this_mac_only", lambda text: False)
+    refused = instance.handle({"command": "paste_transcript", "transcript_id": private})
+    assert refused["ok"] is False and instance.injector.value == ""
+    # Others are copied as before.
+    shared = instance.store.save(
+        mode="meeting", text="open words", audio_path=None, note_path=None, metadata={}
+    )
+    instance.handle({"command": "paste_transcript", "transcript_id": shared})
+    assert instance.injector.value == "open words" and local == [
+        "the private words",
+        "the private notes",
+    ]
+
+
 def test_dictionary_updates_persist_and_apply_to_dictation(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     result = instance.handle(
@@ -2668,14 +2703,32 @@ class FakeCloudProvider:
     window_chars = 150_000
     summary_label = "Claude sonnet via Claude Code"
 
-    def __init__(self, on_call=None) -> None:
+    def __init__(self, on_call=None, *, on_start=None, while_sending=None) -> None:
         self.prompts: list[str] = []
         self.on_call = on_call
+        self.on_start = on_start  # while the CLI starts, before the prompt goes to it
+        self.while_sending = while_sending  # once it has the prompt, before it answers
+        self.cancelled = False
 
-    def complete(self, system: str, prompt: str, *, timeout: float) -> str:
-        self.prompts.append(prompt)
-        if self.on_call:
-            self.on_call(len(self.prompts))
+    def complete(self, system: str, prompt: str, *, timeout: float, gate=None) -> str:
+        # As run_cli does: the CLI starts, then the gate is passed just before the prompt is
+        # written to it, and the run may be cancelled until it ends.
+        if self.on_start:
+            self.on_start()
+        release = gate(lambda: setattr(self, "cancelled", True)) if gate else None
+        try:
+            self.prompts.append(prompt)
+            if self.on_call:
+                self.on_call(len(self.prompts))
+            if self.while_sending:
+                self.while_sending()
+        finally:
+            if release:
+                release()
+        if self.cancelled:  # killed: no answer
+            from talkies.llm import ProviderError
+
+            raise ProviderError("Claude Code didn't answer: exit status -9")
         return f"- note {len(self.prompts)}"
 
     def describe(self) -> dict[str, object]:
@@ -2761,6 +2814,48 @@ def test_a_meeting_made_private_midway_stops_before_the_next_part(
         "Writing up notes with Claude, part 1 of" in str(state.get("message")) for state in states
     )
     assert states[-1]["kind"] == "error"
+    assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
+
+
+def test_a_meeting_made_private_as_the_cli_starts_is_not_sent(tmp_path: Path, monkeypatch) -> None:
+    # "Make private" acknowledged while the CLI was starting: the transcript never reaches it.
+    from talkies.daemon import PRIVATE_REFUSAL
+
+    states: list[dict[str, object]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    meeting_id = instance.handle({"command": "stop"})["transcript_id"]
+    made: list[dict[str, object]] = []
+
+    def go_private() -> None:
+        made.append(instance.handle({"command": "set_private", "transcript_id": meeting_id}))
+
+    provider = FakeCloudProvider(on_start=go_private)
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert made[0]["ok"] and provider.prompts == []
+    assert states[-1]["kind"] == "error" and PRIVATE_REFUSAL in str(states[-1])
+
+
+def test_making_a_meeting_private_cancels_a_send_under_way(tmp_path: Path, monkeypatch) -> None:
+    # Already handed to the CLI: the run is stopped before "Make private" is acknowledged.
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    meeting_id = instance.handle({"command": "stop"})["transcript_id"]
+    seen: list[bool] = []
+
+    def go_private() -> None:
+        assert instance.handle({"command": "set_private", "transcript_id": meeting_id})["ok"]
+        seen.append(provider.cancelled)
+
+    provider = FakeCloudProvider(while_sending=go_private)
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: provider)
+    instance.config.behavior.notes_provider = "claude-cli"
+    assert instance.handle({"command": "write_up"})["ok"]
+    _wait_written(instance)
+    assert seen == [True]
     assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
 
 

@@ -24,6 +24,7 @@ from .config import (
     state_dir,
 )
 from .daemon import Daemon, socket_path
+from .dashboard import write_launch_page
 from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
@@ -142,6 +143,17 @@ def _window_log() -> Path | None:
         return None
 
 
+# Run detached, so it outlives `talkies dashboard`: the browser may take a while to start.
+_REMOVE_LATER = "import os, sys, time; time.sleep(float(sys.argv[1])); os.unlink(sys.argv[2])"
+
+
+def _remove_later(path: Path, delay: float = 60.0) -> None:
+    """Remove a launch page once the browser has had time to load it (and the next launch
+    removes any left behind)."""
+
+    _launch([sys.executable, "-I", "-c", _REMOVE_LATER, str(delay), str(path)])
+
+
 def with_dashboard_key(url: str) -> str:
     """``url`` with this launch's dashboard key in its fragment (``#t=``), when it can be read."""
 
@@ -160,13 +172,23 @@ def open_dashboard(url: str) -> bool:
 
     # The Talkies window reads the dashboard's key itself; a browser is given it in the
     # address's fragment, which it never sends to a server (app.js keeps it for the tab and
-    # takes it out of the address). It is on the browser's command line while that starts.
-    keyed = with_dashboard_key(url)
+    # takes it out of the address). On macOS webbrowser hands the address to osascript on its
+    # standard input, and the browser receives it in an Apple event: on no command line.
     if IS_MACOS:
-        return webbrowser.open(keyed)
+        return webbrowser.open(with_dashboard_key(url))
     if gnome_window.show(url, log=_window_log()):
         return True
-    url = keyed
+    # On Linux every launcher below takes the address as an argument, which another account
+    # can read in /proc: the browser opens an owner-only page that carries the key instead.
+    token = read_dashboard_token()
+    if token:
+        try:
+            page = write_launch_page(url, token)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not write the dashboard's launch page")
+        else:
+            url = page.as_uri()
+            _remove_later(page)
     default = _default_browser()
     if any(name in default for name in ("chrom", "brave", "edge")):
         for name in CHROMIUM_BROWSERS:

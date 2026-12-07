@@ -121,10 +121,42 @@ class _TokenRefused(DashboardError):
         self.state = state
 
 
-def health_proof(token: str, nonce: str) -> str:
-    """HMAC-SHA256 of the window's nonce under the dashboard key, in hex."""
+def health_proof(token: str, nonce: str, port: int) -> str:
+    """HMAC-SHA256 of the window's nonce and the port this server is bound to, under the
+    dashboard key, in hex. The port binds the proof to where it was made: a listener on another
+    port that relays a window's check to the real dashboard gets a proof for the real port,
+    which the window (asking the relay's port) refuses, and the key never reaches the relay."""
 
-    return hmac.new(token.encode("utf-8"), nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+    message = f"{nonce}:{int(port)}".encode()
+    return hmac.new(token.encode("utf-8"), message, hashlib.sha256).hexdigest()
+
+
+LAUNCH_PAGE_PREFIX = "dashboard-open-"
+
+
+def write_launch_page(url: str, token: str) -> Path:
+    """A page, readable by its owner alone, that sends a browser on to ``url`` with the key in
+    the fragment (``#t=``). A browser started with the key in its address has it on its command
+    line, which another account can read (``ps``, /proc/<pid>/cmdline); this page's path is all
+    the command line carries. The pages of earlier launches are removed first."""
+
+    from .config import ensure_user_dirs, runtime_dir
+
+    ensure_user_dirs()
+    folder = runtime_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for old in folder.glob(f"{LAUNCH_PAGE_PREFIX}*.html"):
+        old.unlink(missing_ok=True)
+    target = json.dumps(f"{url.split('#', 1)[0]}#t={token}").replace("<", "\\u003c")
+    html = (
+        '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+        f"<title>Talkies</title><script>location.replace({target})</script>\n"
+    )
+    path = folder / f"{LAUNCH_PAGE_PREFIX}{secrets.token_hex(8)}.html"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as handle:
+        handle.write(html)
+    return path
 
 
 DEFAULT_PORT = 8765
@@ -178,9 +210,10 @@ def start_dashboard(
     if open_browser:
         url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
         # On Linux the Talkies window when it can be shown (gnome_window.py), else a browser,
-        # given the key in the fragment (app.js keeps it and takes it out of the address).
+        # given the key in the fragment (app.js keeps it and takes it out of the address)
+        # through an owner-only page, never on its command line (write_launch_page).
         if not gnome_window.show(url):
-            webbrowser.open(f"{url}#t={server.token}")
+            webbrowser.open(write_launch_page(url, server.token).as_uri())
     return DashboardHandle(server=server, thread=thread)
 
 
@@ -866,7 +899,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if nonce:
             if len(nonce) > 256:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "The nonce is too long")
-            body["proof"] = health_proof(self.server.token, nonce)
+            port = self.server.server_address[1]
+            body["proof"] = health_proof(self.server.token, nonce, port)
         state = self._token_state()
         if state == "wrong":
             raise _TokenRefused(state)

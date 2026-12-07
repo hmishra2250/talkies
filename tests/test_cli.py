@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -182,13 +183,78 @@ def test_talkies_dashboard_gives_a_browser_the_key_in_the_fragment(monkeypatch, 
     assert cli.with_dashboard_key("http://127.0.0.1:8765/#home") == (
         "http://127.0.0.1:8765/#t=" + "k" * 43
     )
+    # macOS: webbrowser hands the address to osascript on its standard input, and the browser
+    # gets it in an Apple event: on no command line.
     opened: list[str] = []
-    monkeypatch.setattr(cli.gnome_window, "show", lambda url, page=None, log=None: False)
-    monkeypatch.setattr(cli, "_default_browser", lambda: "firefox")
-    monkeypatch.setattr(cli.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cli, "IS_MACOS", True)
     monkeypatch.setattr(cli.webbrowser, "open", lambda url: opened.append(url) or True)
     assert cli.open_dashboard("http://127.0.0.1:8765/")
     assert opened == ["http://127.0.0.1:8765/#t=" + "k" * 43]
+
+
+def _launch_page(url: str) -> Path:
+    from urllib.parse import unquote, urlsplit
+
+    assert url.startswith("file://")
+    return Path(unquote(urlsplit(url).path))
+
+
+@pytest.mark.usefixtures("linux")
+def test_a_browser_on_linux_gets_the_key_from_an_owner_only_page_not_its_command_line(
+    monkeypatch, tmp_path
+) -> None:
+    # Another account can read a process's command line in /proc: the browser is given a
+    # page in Talkies' own runtime folder that sends it on to the dashboard with the key.
+    import stat
+
+    from talkies import config
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    config.write_dashboard_token("k" * 43)
+    launched: list[list[str]] = []
+    monkeypatch.setattr(cli.gnome_window, "show", lambda url, page=None, log=None: False)
+    monkeypatch.setattr(cli, "_default_browser", lambda: "chromium_chromium.desktop")
+    monkeypatch.setattr(cli.shutil, "which", _fake_which({"chromium"}))
+    monkeypatch.setattr(cli, "_launch", lambda command: launched.append(command) or True)
+    monkeypatch.setattr(cli, "_remove_later", lambda path: None)
+    assert cli.open_dashboard(URL)
+    assert len(launched) == 1 and "k" * 43 not in " ".join(launched[0])
+    flag = launched[0][1]
+    assert flag.startswith("--app=")
+    page = _launch_page(flag.removeprefix("--app="))
+    assert page.parent == tmp_path / "run" / "talkies"
+    assert stat.S_IMODE(page.stat().st_mode) == 0o600
+    html = page.read_text()
+    assert 'location.replace("http://127.0.0.1:8765/#t=' + "k" * 43 + '")' in html
+    assert '<meta name="referrer" content="no-referrer">' in html
+
+    # Through xdg-open: the same, and the page of the launch before is gone.
+    ran: list[list[str]] = []
+
+    class Result:
+        returncode = 0
+
+    monkeypatch.setattr(cli, "_default_browser", lambda: "firefox.desktop")
+    monkeypatch.setattr(cli.shutil, "which", _fake_which({"xdg-open"}))
+    monkeypatch.setattr(cli.subprocess, "run", lambda command, **_: ran.append(command) or Result())
+    assert cli.open_dashboard(URL)
+    assert ran[0][0] == "xdg-open" and "k" * 43 not in " ".join(ran[0])
+    assert _launch_page(ran[0][1]).exists() and not page.exists()
+
+
+def test_a_launch_page_is_removed_once_the_browser_has_had_time_to_load_it(
+    monkeypatch, tmp_path
+) -> None:
+    launched: list[list[str]] = []
+    monkeypatch.setattr(cli, "_launch", lambda command: launched.append(command) or True)
+    page = tmp_path / "dashboard-open-x.html"
+    page.write_text("x")
+    cli._remove_later(page, delay=0)
+    assert launched and launched[0][0] == cli.sys.executable and launched[0][-1] == str(page)
+    import subprocess
+
+    subprocess.run(launched[0], check=True, timeout=10)
+    assert not page.exists()
 
 
 def test_doctor_names_the_cli_that_writes_up_meetings(monkeypatch) -> None:

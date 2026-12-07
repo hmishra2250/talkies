@@ -299,8 +299,13 @@ def available(*, retry: bool = False) -> Path | None:
 
 
 def open_url(base: str, view: str | None = None) -> str:
-    query = {"base": base, **({"page": view} if view else {})}
-    return f"{SCHEME}://open?{urlencode(query)}"
+    """The link that opens the window on ``view``. It names no address: the window takes the
+    dashboard's port from the daemon's owner-only file (config.dashboard_port_path), because
+    any web page can open a talkies-window:// link. ``base`` is kept for the callers' sake."""
+
+    del base
+    query = {"page": view} if view else {}
+    return f"{SCHEME}://open" + (f"?{urlencode(query)}" if query else "")
 
 
 def show(base: str, view: str | None = None) -> bool:

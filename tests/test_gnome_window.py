@@ -515,6 +515,40 @@ def test_is_dashboard_knows_talkies_from_another_local_server() -> None:
         raw.close()
 
 
+def test_is_dashboard_refuses_a_listener_that_relays_the_health_check() -> None:
+    # Another account's listener on another loopback port forwards the window's check to the
+    # real dashboard: the proof it relays covers the real port, not the relay's.
+    import http.server
+    import threading
+    import urllib.request
+
+    token = "k" * 43
+    talkies = dashboard.start_dashboard(object(), port=0, token=token)
+    real = talkies.server.server_address[1]
+
+    class Relay(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            with urllib.request.urlopen(f"http://127.0.0.1:{real}{self.path}") as answer:
+                body = answer.read()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args) -> None:
+            pass
+
+    relay = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        assert gnome_window.is_dashboard(talkies.url, token)
+        assert not gnome_window.is_dashboard(f"http://127.0.0.1:{relay.server_address[1]}/", token)
+    finally:
+        talkies.shutdown()
+        relay.shutdown()
+        relay.server_close()
+
+
 def test_receive_takes_counts_status_and_the_optional_fields() -> None:
     bridge, _, _ = make_bridge()
     changes: list[bool] = []

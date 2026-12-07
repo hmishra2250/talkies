@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Collection
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -21,7 +22,17 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
-from . import ask, context, diarize, languages, macos_notify, macos_window, speech_model, systap
+from . import (
+    ask,
+    context,
+    diarize,
+    languages,
+    macos_notify,
+    macos_pasteboard,
+    macos_window,
+    speech_model,
+    systap,
+)
 from .audio import DEFAULT_MICROPHONE, AudioError, input_devices, make_recorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -35,6 +46,7 @@ from .companion import (
 )
 from .config import (
     Config,
+    dashboard_port_path,
     dashboard_token_path,
     data_dir,
     ensure_user_dirs,
@@ -48,13 +60,14 @@ from .config import (
     save_transforms,
     secure_user_dirs,
     state_dir,
+    write_dashboard_port,
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
 from .live import LiveTranscript, LiveWords, format_segments, speaker_label, wav_data_offset
-from .llm import CLI_PROVIDERS, PROVIDERS, LocalProvider, Provider, cli_provider
+from .llm import CLI_PROVIDERS, PROVIDERS, LocalProvider, Provider, ProviderError, cli_provider
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import (
@@ -450,6 +463,11 @@ class TalkiesService:
         self._writing_up: set[int] = set()  # meetings being written up now
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._writing_lock = threading.Lock()
+        # Making a saved meeting private and handing it to a cloud CLI take turns: a send checks
+        # privacy and registers how to cancel itself under this lock (_send_gate), and
+        # set_private marks the meeting and cancels its sends under it before it answers.
+        self._privacy_lock = threading.Lock()
+        self._sending: dict[int, set[Callable[[], None]]] = {}
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
         self._held_until = 0.0  # monotonic: no new recording before this (an update's quit)
@@ -2623,8 +2641,43 @@ class TalkiesService:
         row = self.store.get(transcript_id)
         if not row or row["mode"] not in {"meeting", "note"}:
             raise ValueError("Only meetings and voice notes can be private")
-        self.store.update_metadata(transcript_id, {"private": private})
+        with self._privacy_lock:
+            self.store.update_metadata(transcript_id, {"private": private})
+            # A send already handed to a CLI is stopped before the change is acknowledged.
+            for cancel in self._sending.pop(transcript_id, set()) if private else ():
+                cancel()
         return {"ok": True, "private": private, "transcript_id": transcript_id}
+
+    def _send_gate(
+        self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
+    ) -> Callable[[Callable[[], None]], Callable[[], None]]:
+        """The gate a cloud CLI passes just before the prompt is written to it (run_cli): the
+        meetings are checked under the privacy lock, and the run's ``cancel`` kept until it
+        ends (the callable returned), so making one private stops it."""
+
+        ids = list(meeting_ids)
+
+        def gate(cancel: Callable[[], None]) -> Callable[[], None]:
+            with self._privacy_lock:
+                for meeting_id in ids:
+                    current = self.store.get(meeting_id)
+                    if current is None or is_private(current):
+                        raise ValueError(refusal if current else "The meeting was deleted")
+                for meeting_id in ids:
+                    self._sending.setdefault(meeting_id, set()).add(cancel)
+
+            def release() -> None:
+                with self._privacy_lock:
+                    for meeting_id in ids:
+                        sends = self._sending.get(meeting_id)
+                        if sends is not None:
+                            sends.discard(cancel)
+                            if not sends:
+                                del self._sending[meeting_id]
+
+            return release
+
+        return gate
 
     def _notes_provider(self) -> Provider | None:
         """Who writes up meetings now: the local model (None if none is running), or the CLI
@@ -2710,13 +2763,19 @@ class TalkiesService:
         )
 
         def write(prompt: str) -> str:
-            # Made private while it was being written up (in parts, it takes a while): stop
-            # before the next part is sent.
-            if provider.cloud:
+            # Made private while it was being written up (in parts, it takes a while, and a
+            # CLI takes a moment to start): stop before the next part is sent, or the one
+            # being sent (_send_gate).
+            if not provider.cloud:
+                return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
+            gate = self._send_gate([meeting_id])
+            try:
+                return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT, gate=gate)
+            except ProviderError:
                 current = self.store.get(meeting_id)
-                if current is None or is_private(current):
-                    raise ValueError(PRIVATE_REFUSAL if current else "The meeting was deleted")
-            return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
+                if current is not None and is_private(current):
+                    raise ValueError(PRIVATE_REFUSAL) from None  # cancelled: made private
+                raise
 
         def run() -> None:
             try:
@@ -2882,7 +2941,19 @@ class TalkiesService:
             current = self.store.get(meeting_id)
             if current is None or is_private(current):
                 raise ValueError("A meeting changed while it was searched: ask again")
-        reply = provider.complete(ask.SYSTEM_PROMPT, prompt, timeout=ASK_TIMEOUT)
+        if provider.cloud:
+            # Checked again, and kept, as the CLI is handed the prompt (_send_gate).
+            changed = "A meeting changed while it was searched: ask again"
+            gate = self._send_gate(list(refs.values()), changed)
+            try:
+                reply = provider.complete(ask.SYSTEM_PROMPT, prompt, timeout=ASK_TIMEOUT, gate=gate)
+            except ProviderError:
+                current = [self.store.get(meeting_id) for meeting_id in refs.values()]
+                if any(row is None or is_private(row) for row in current):
+                    raise ValueError(changed) from None  # cancelled: made private
+                raise
+        else:
+            reply = provider.complete(ask.SYSTEM_PROMPT, prompt, timeout=ASK_TIMEOUT)
         text, cited = ask.cite(reply, refs)
         for source in sources:
             source["cited"] = source["ref"] in cited
@@ -2894,14 +2965,20 @@ class TalkiesService:
         item = self.store.get(transcript_id)
         if what == "notes":
             metadata = json.loads(item["metadata_json"] or "{}") if item else {}
-            notes = str(metadata.get("summary") or "").strip()
-            if not notes:
+            text = str(metadata.get("summary") or "").strip()
+            if not text:
                 raise ValueError("This meeting has no notes written up")
-            self.injector.inject(notes, paste=False)
-            return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
-        if not item or not str(item["text"]):
-            raise ValueError("Transcript is unavailable or empty")
-        self.injector.inject(str(item["text"]), paste=False)
+        else:
+            if not item or not str(item["text"]):
+                raise ValueError("Transcript is unavailable or empty")
+            text = str(item["text"])
+        if IS_MACOS and item is not None and is_private(item):
+            # Not through pbcopy: Universal Clipboard would offer it to the user's other
+            # devices. On this Mac alone, or not at all.
+            if not macos_pasteboard.copy_this_mac_only(text):
+                raise ValueError("Couldn't copy this private meeting on this Mac alone")
+        else:
+            self.injector.inject(text, paste=False)
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, Any]:
@@ -3603,6 +3680,7 @@ class Daemon:
             write_dashboard_token(token)
             self.dashboard = start_dashboard(self.service, background=True, token=token)
             self.service.dashboard_url = self.dashboard.url
+            write_dashboard_port(self.dashboard.server.server_address[1])
         except OSError:
             LOG.exception("Could not start the local dashboard")
         # A mute left behind by a crash or a forced quit.
@@ -3658,6 +3736,7 @@ class Daemon:
             self.service.speakers.restore().result(timeout=10)
             path.unlink(missing_ok=True)
             dashboard_token_path().unlink(missing_ok=True)
+            dashboard_port_path().unlink(missing_ok=True)
 
     @staticmethod
     def _dashboard_token() -> str:

@@ -94,8 +94,10 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   launch (`X-Talkies-Token`), which the daemon writes 0600 to `~/.local/state/talkies/dashboard-token`.
   The windows read it and give it to the page in the address's fragment (`#t=…`), never sent to
   a server; writes also need the page's own Origin and a JSON body. The unauthenticated
-  `/api/health` says only the build and, for a window's nonce, an HMAC of it under the key, so a
-  window shows only this user's Talkies. The Unix socket refuses any peer that isn't its owner.
+  `/api/health` says only the build and, for a window's nonce, an HMAC of the nonce and the
+  server's own port under the key, so a window shows only this user's Talkies (a listener on
+  another port that relays the check can't pass). The Mac window takes the port from
+  `dashboard-port`, written 0600 next to the key, never from its talkies-window:// link. The Unix socket refuses any peer that isn't its owner.
 - **History:** `TranscriptStore` stores transcript text, raw text, status, duration, app name,
   retained audio path, note path, and edit timestamp in SQLite.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected

@@ -385,22 +385,38 @@ def dashboard_token_path() -> Path:
     return state_dir() / "dashboard-token"
 
 
-def write_dashboard_token(token: str) -> Path:
-    """Write the token, created 0600 from the start (never readable to anyone else, not even
+def dashboard_port_path() -> Path:
+    """The port the dashboard is bound to for this launch, next to its key. The Mac window
+    takes the dashboard's address from here alone: a talkies-window:// link can come from any
+    web page, and must not point the window (and the key it hands the page) at a listener
+    another account left on some loopback port."""
+
+    return state_dir() / "dashboard-port"
+
+
+def _write_owner_only(path: Path, text: str) -> Path:
+    """Write ``text``, created 0600 from the start (never readable to anyone else, not even
     for a moment), and put in place whole."""
 
-    path = dashboard_token_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}")
     temporary.unlink(missing_ok=True)
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="ascii") as handle:
-            handle.write(token + "\n")
+            handle.write(text)
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
     return path
+
+
+def write_dashboard_token(token: str) -> Path:
+    return _write_owner_only(dashboard_token_path(), token + "\n")
+
+
+def write_dashboard_port(port: int) -> Path:
+    return _write_owner_only(dashboard_port_path(), f"{int(port)}\n")
 
 
 def read_dashboard_token() -> str | None:

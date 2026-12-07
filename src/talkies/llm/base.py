@@ -22,7 +22,8 @@ class Provider(Protocol):
     window_chars: int
 
     def complete(self, system: str, prompt: str, *, timeout: float) -> str:
-        """One reply to ``prompt``, with ``system`` as its instructions."""
+        """One reply to ``prompt``, with ``system`` as its instructions. A cloud provider also
+        takes ``gate`` (see cli.run_cli), passed just before the prompt leaves."""
         ...
 
     def describe(self) -> dict[str, Any]:

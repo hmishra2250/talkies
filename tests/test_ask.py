@@ -23,9 +23,17 @@ class FakeProvider:
         self.company = "Anthropic" if cloud else ""
         self.window_chars = 150_000 if cloud else 24_000
         self.calls: list[tuple[str, str]] = []
+        self.on_start = None  # while a CLI starts, before the prompt goes to it
 
-    def complete(self, system: str, prompt: str, *, timeout: float) -> str:
-        self.calls.append((system, prompt))
+    def complete(self, system: str, prompt: str, *, timeout: float, gate=None) -> str:
+        if self.on_start:
+            self.on_start()
+        release = gate(lambda: None) if gate else None
+        try:
+            self.calls.append((system, prompt))
+        finally:
+            if release:
+                release()
         return self.reply
 
     def describe(self) -> dict[str, object]:
@@ -171,6 +179,17 @@ def test_a_meeting_made_private_while_searched_is_not_sent(tmp_path: Path, monke
     refused = instance.handle({"command": "ask_meetings", "question": "launch date"})
     assert refused["ok"] is False and "ask again" in refused["error"]
     assert provider.calls == []
+
+
+def test_a_meeting_made_private_as_the_cli_starts_is_not_sent(tmp_path: Path, monkeypatch) -> None:
+    provider = FakeProvider()
+    instance = _asking(tmp_path, monkeypatch, provider)
+    meeting = _meeting(instance, "The launch date is 3 March.")
+    provider.on_start = lambda: instance.handle(
+        {"command": "set_private", "transcript_id": meeting}
+    )
+    refused = instance.handle({"command": "ask_meetings", "question": "launch date"})
+    assert refused["ok"] is False and provider.calls == []
 
 
 def test_no_match_says_so_without_asking_the_model(tmp_path: Path, monkeypatch) -> None:
