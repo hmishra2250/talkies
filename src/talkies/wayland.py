@@ -329,6 +329,16 @@ def is_terminal(target: str | None) -> bool:
 
 # As injector.Saved: ("text", text), (a type, its bytes), or ("types", {type: bytes}).
 Saved = tuple[str, "str | bytes | dict[str, bytes]"] | None
+# The clipboard holds something and none of it could be read: it must not be replaced.
+UNREADABLE: Saved = ("unreadable", b"")
+_owned: bool | None = None  # whether the last clipboard_get found Talkies' own clipboard
+
+
+def last_owned() -> bool | None:
+    """From the last clipboard_get: whether Talkies' portal session still owned the clipboard
+    (None: unknown, as through xclip)."""
+
+    return _owned
 
 
 def _xclip_ready() -> bool:
@@ -339,14 +349,20 @@ def clipboard_get(every: bool = True) -> Saved:
     """What the clipboard holds, to put back later (as the X11 path keeps it): every type, or
     with ``every`` False its text alone (one read, for checking what is there)."""
 
+    global _owned
+    _owned = None
     try:
         reply = helper().request("get_clipboard", timeout=START_TIMEOUT, all=every)
-    except HelperError:
+    except HelperError as exc:
+        if exc.kind == "unreadable":
+            return UNREADABLE
         if _xclip_ready():
             from .injector import _x11_clipboard
 
             return _x11_clipboard()
         return None
+    if isinstance(reply.get("own"), bool):
+        _owned = reply["own"]
     if reply.get("empty"):
         return None
     if "types" in reply:
@@ -371,7 +387,7 @@ def clipboard_set(text: str) -> None:
 
 
 def clipboard_restore(saved: Saved) -> None:
-    if saved is None:
+    if saved is None or saved == UNREADABLE:
         return  # an empty clipboard stays holding the text rather than wiped
     kind, data = saved
     try:

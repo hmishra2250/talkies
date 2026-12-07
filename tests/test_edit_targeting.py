@@ -13,7 +13,7 @@ import types
 
 import pytest
 from test_ai_editing import LOCAL, _local
-from test_injector import result
+from test_injector import _FakeBoard, result
 from test_service import service
 
 from talkies import context, injector, linux_context, macos
@@ -95,10 +95,19 @@ def _mac(monkeypatch, instance, world: AXWorld, *, selected: str = "send it") ->
     selected wherever the focus is. Returns what happened: pastes and clipboard writes."""
 
     seen: dict = {"pastes": 0, "clipboard": []}
+    board = _FakeBoard([])  # pbcopy moves its change count by one, as the real one does
+    seen["board"] = board
+
+    def pbcopy(text: str) -> bool:
+        seen["clipboard"].append(text)
+        board.count += 1
+        return True
+
     monkeypatch.setattr(injector, "IS_MACOS", True)
+    monkeypatch.setattr(injector, "_general_pasteboard", lambda: board)
     monkeypatch.setattr(macos, "permissions", lambda prompt=False: {"accessibility": True})
     monkeypatch.setattr(macos, "frontmost_app", lambda: ("42", "TextEdit"))
-    monkeypatch.setattr(macos, "write_clipboard", lambda text: seen["clipboard"].append(text) or 1)
+    monkeypatch.setattr(macos, "write_clipboard", pbcopy)
     monkeypatch.setattr(macos, "send_paste", lambda: seen.update(pastes=seen["pastes"] + 1))
     monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "TextEdit")
     real = injector.TextInjector(restore_clipboard=False, restore_delay_ms=0)
@@ -247,7 +256,7 @@ class X11World:
             return b""
         return self.clipboard.get(kind)
 
-    def own(self, offered: dict[str, bytes]) -> bool:
+    def own(self, offered: dict[str, bytes], expect=None) -> bool:
         # The GTK helper, holding every type at once.
         self.clipboard = {
             ("UTF8_STRING" if kind.startswith("text/plain") else kind): data
@@ -396,6 +405,7 @@ def test_a_mac_transform_checks_again_after_the_clipboard_is_prepared(
 
     def write(text: str) -> bool:
         seen["clipboard"].append(text)
+        seen["board"].count += 1
         world.move("B", 2, "B-body", (10, 7))
         return True
 

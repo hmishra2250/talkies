@@ -430,6 +430,21 @@ class ActiveRecording:
 
 
 _MOVED = object()  # Command Mode: the keyboard moved while the selection was read
+_UNREAD = object()  # Command Mode: text was selected, and copying it gave nothing
+
+
+def _has_selection(destination: Any) -> bool:
+    """Whether the platform shows text selected where an edit starts (not a bare cursor)."""
+
+    span = getattr(destination, "span", None)
+    return span is not None and int(span[1]) > 0
+
+
+def _at_bare_cursor(destination: Any) -> bool:
+    """Whether an edit starts with only the cursor placed, nothing selected (as far as the
+    platform shows it)."""
+
+    return bool(getattr(destination, "bare_cursor", False))
 
 
 @dataclass(slots=True)
@@ -1155,13 +1170,24 @@ class TalkiesService:
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             self.active.destination = self._edit_destination(target_window_id)
-            try:
-                self.active.selection = self.injector.copy_selection()
-            except InjectionError as exc:
-                LOG.warning("Could not read the selection: %s", exc)
-            if not self._read_where_taken(self.active.destination):
-                # Moved while the selection was read: the result is never pasted (the
-                # destination no longer matches anything that was read).
+            if _at_bare_cursor(self.active.destination):
+                # Nothing selected (VS Code would copy the whole line): typed at the cursor.
+                self.active.selection = None
+            else:
+                try:
+                    self.active.selection = self.injector.copy_selection()
+                except InjectionError as exc:
+                    LOG.warning("Could not read the selection: %s", exc)
+                if not self.active.selection and _has_selection(self.active.destination):
+                    # Text is selected and the copy didn't give it: the answer would replace
+                    # words the model never saw. Stopped at the end, nothing sent.
+                    self.active.destination = _UNREAD
+            if self.active.destination is _UNREAD:
+                pass
+            elif not self._read_where_taken(self.active.destination):
+                # Moved while the selection was read: the words may be another field's. They
+                # are dropped here and never sent to a model; the command stops at the end.
+                self.active.selection = None
                 self.active.destination = _MOVED
         self._last_paste = None
         self._last_model_activity = time.monotonic()
@@ -2878,7 +2904,8 @@ class TalkiesService:
         app = window_app_name(target)
         destination = self._edit_destination(target)
         try:
-            selection = self.injector.copy_selection()
+            # At a bare cursor some apps (VS Code) copy the whole line: not a selection.
+            selection = None if _at_bare_cursor(destination) else self.injector.copy_selection()
         except InjectionError as exc:
             LOG.warning("Could not read the selection: %s", exc)
             selection = None
@@ -2990,17 +3017,33 @@ class TalkiesService:
         keystroke: the answer is no. Where the field can't be told (no Accessibility or
         AT-SPI there), the app and the words are all that is checked, and the log says so."""
 
+        if destination is _MOVED:
+            return False
         try:
             if target and self.injector.capture_target() != target:
-                return False
-            if (self.injector.copy_selection() or "") != selection:
                 return False
         except InjectionError as exc:
             LOG.warning("Could not read the selection again: %s", exc)
             return False
-        if destination is _MOVED:
-            return False
         confirm = getattr(self.injector, "confirm_destination", None)
+        same: bool | None = True
+        if confirm is not None and destination is not None:
+            same = confirm(destination)
+            if same is False:
+                LOG.info("The selection moved to another window, field or place: not replaced")
+                return False
+        # The words last, right before the paste (the injector checks the field once more as
+        # it pastes). Still a gap: the same words selected at the same place in a field the
+        # platform can't tell apart from the first would be replaced.
+        if not selection and same is True and _at_bare_cursor(destination):
+            pass  # still the bare cursor it started at: copying would give VS Code's line
+        else:
+            try:
+                if (self.injector.copy_selection() or "") != selection:
+                    return False
+            except InjectionError as exc:
+                LOG.warning("Could not read the selection again: %s", exc)
+                return False
         if confirm is None:
             return True
         if destination is None:
@@ -3009,8 +3052,6 @@ class TalkiesService:
                 "(no app could be named); only the selected words were checked"
             )
             return True
-        # After the copy keystroke above; the injector checks once more before the paste.
-        same = confirm(destination)
         if same is None:
             LOG.info(
                 "Replacing the selection in %s: the field and selection were not verified "
@@ -3019,9 +3060,7 @@ class TalkiesService:
                 window_app_name(target) or "the app in front",
             )
             return True
-        if not same:
-            LOG.info("The selection moved to another window, field or place: not replaced")
-        return same
+        return True
 
     def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
@@ -3697,6 +3736,24 @@ class TalkiesService:
                 }
             )
             return empty
+        if active.destination is _MOVED:
+            # The keyboard moved while the selection was read: which text was copied is not
+            # known, so none of it goes to a model and nothing is pasted.
+            message = (
+                "The keyboard moved to another window or field as the selection was read, so "
+                "nothing was sent. Select the text again and retry"
+            )
+            notify("Command Mode stopped", message, urgency="critical")
+            publish({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
+            return {**empty, "ok": False, "error": message, "status": "moved"}
+        if active.destination is _UNREAD:
+            message = (
+                "Text is selected, and copying it gave nothing, so nothing was sent. Select it "
+                "again and retry"
+            )
+            notify("Command Mode stopped", message, urgency="critical")
+            publish({"kind": "error", "message": "Not changed", "detail": "Couldn’t copy"})
+            return {**empty, "ok": False, "error": message, "status": "unread"}
         selection = active.selection or ""
         if len(selection) > COMMAND_SELECTION_CHARS:
             # Cutting it would let the reply replace text the model never saw: refuse instead.

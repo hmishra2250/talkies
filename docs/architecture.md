@@ -140,10 +140,17 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Clipboard restoration is delayed until the target application has consumed the paste, keeps
   every format (macOS: each pasteboard item and type; X11: several types through a GTK 4 helper,
   `linux_clipboard.py`; Wayland: the portal), and is skipped if something else was copied
-  meanwhile (macOS: the pasteboard's change count; Linux: the clipboard's text).
+  meanwhile (macOS: the pasteboard's change count, which pbcopy must move by exactly one or
+  nothing is pasted; X11: the clipboard's text and targets, checked again by the GTK helper just
+  before it takes the clipboard; Wayland: every type, and whether the portal session still owns
+  it). A clipboard that can't be read stops the paste instead of being treated as empty. Every
+  `xclip` call has a timeout.
 - An edit of a selection (a transform, Command Mode) records the window, field and selected
   range where it started (Accessibility on macOS, AT-SPI on Linux) and pastes only if they are
-  unchanged when the model answers; otherwise its result stays on the clipboard.
+  unchanged when the model answers (the window last, after the field and range are read; the
+  selected words compared last of all); otherwise its result stays on the clipboard. If the
+  keyboard moved while Command Mode read the selection, nothing is sent to the model. At a bare
+  cursor, a transform is refused and Command Mode types at the cursor.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
