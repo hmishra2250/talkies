@@ -887,6 +887,28 @@ def build_parser() -> argparse.ArgumentParser:
             "--minutes", type=float, help="only the last N minutes (default: all of it)"
         )
         meeting_parser.add_argument("--preset", choices=sorted(PRESETS), help="question to add")
+    chat = subparsers.add_parser(
+        "chat",
+        help="ask about a meeting in its chat, which remembers what was asked (the meeting being "
+        "recorded, else the latest)",
+    )
+    chat.add_argument("question", nargs="*", help="what to ask")
+    chat.add_argument("--meeting", type=int, help="a saved meeting's id (see talkies history)")
+    chat.add_argument(
+        "--preset",
+        choices=sorted(key for key, (_label, asked) in PRESETS.items() if asked),
+        help="ask a starter question instead",
+    )
+    chat.add_argument(
+        "--yes",
+        action="store_true",
+        help="agree to send it to Claude Code or Codex (asked once for each)",
+    )
+    chat_do = chat.add_mutually_exclusive_group()
+    chat_do.add_argument("--show", action="store_true", help="print the chat so far")
+    chat_do.add_argument(
+        "--clear", action="store_true", help="delete the chat, and Claude Code's or Codex's copy"
+    )
     private = subparsers.add_parser(
         "private",
         help="keep the meeting being recorded (or a saved one) away from AI assistants",
@@ -1311,6 +1333,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": command, **options}
     elif args.command == "speakers":
         return _speakers(args)
+    elif args.command == "chat":
+        return _chat(args)
     elif args.command == "transform":
         return _transform(" ".join(args.name))
     elif args.command == "calendar":
@@ -1368,6 +1392,74 @@ def main(argv: list[str] | None = None) -> int:
         print(_context_summary(response))
         return 0
     return print_response(response, quiet=False)
+
+
+def _print_chat(thread: dict[str, Any] | None) -> None:
+    for message in (thread or {}).get("messages") or []:
+        if message["role"] == "you":
+            print(f"> {message['text']}")
+        elif message["role"] == "assistant":
+            print(f"{message['text']}\n")
+        else:
+            print(f"({message['text']})")
+
+
+def _chat(args: argparse.Namespace) -> int:
+    """`talkies chat "question"`: the meeting's chat, answered by the model that writes up notes."""
+
+    if args.meeting is not None and args.meeting <= 0:
+        print("talkies: --meeting takes a meeting's number from History", file=sys.stderr)
+        return 2
+    which: dict[str, Any] = {"transcript_id": args.meeting} if args.meeting is not None else {}
+    if args.show or args.clear:
+        response = send_request({"command": "chat_clear" if args.clear else "chat_thread", **which})
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+        if args.clear:
+            kept = response.get("kept") or []
+            print(
+                "Chat cleared." + (f" {' and '.join(kept)} still has a copy of it." if kept else "")
+                if response.get("cleared")
+                else "There is no chat about this meeting."
+            )
+            return 1 if kept else 0
+        if not response.get("thread"):
+            print(response.get("unavailable") or "No chat about this meeting yet.")
+        _print_chat(response.get("thread"))
+        return 0
+    question = " ".join(args.question).strip()
+    if not question and not args.preset:
+        print("talkies: ask a question, or choose a --preset", file=sys.stderr)
+        return 2
+    request = {"command": "chat_turn", "question": question, "preset": args.preset, **which}
+    response = send_request(request)
+    if response.get("ok") and response.get("needs_consent"):
+        print(response["consent"])
+        agreed = bool(args.yes)
+        if not agreed and sys.stdin.isatty():
+            with contextlib.suppress(EOFError):
+                agreed = input("Send it? [y/N] ").strip().lower() in {"y", "yes"}
+        if not agreed:
+            print("Nothing was sent. Run it again with --yes to agree.", file=sys.stderr)
+            return 1
+        # Agreed to that CLI, about that meeting: if either changed meanwhile, it asks again.
+        pinned = {key: response[key] for key in ("transcript_id", "started_at") if key in response}
+        request = {k: v for k, v in request.items() if k != "transcript_id"} | pinned
+        response = send_request({**request, "consent": response.get("provider") or ""})
+        if response.get("ok") and response.get("needs_consent"):
+            print("Settings changed meanwhile: nothing was sent. Ask again.", file=sys.stderr)
+            return 1
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    if response.get("stopped"):
+        print("Stopped.")
+        return 1
+    events = [m for m in response["thread"]["messages"][-4:] if m["role"] == "event"]
+    for event in events[-1:]:
+        if "new one" in event["text"]:
+            print(f"({event['text']})", file=sys.stderr)
+    print(response["answer"])
+    return 0
 
 
 def _transform(name: str) -> int:

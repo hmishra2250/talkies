@@ -13,23 +13,34 @@ every run is boxed in:
 - it has a time limit, and its whole process group is killed when that runs out.
 
 Errors carry what the CLI said on stderr or in its JSON, never the prompt.
+
+A meeting's chat (chat.py) is the one use that keeps a session between runs: each chat has a
+folder of its own (0700, empty, the CLIs key their sessions by folder), the first turn starts a
+session and later turns resume it (``converse``), and clearing the chat deletes the session
+from the CLI's history (``forget_session``). Every other part of the box above still holds.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
+import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import threading
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .base import ProviderError, ToolUseAttempted
+from .base import ProviderError, SessionMissing, ToolUseAttempted
+
+LOG = logging.getLogger(__name__)
 
 # Called with the run's kill, just before the prompt goes to the CLI; returns what to call when
 # the run ends (see run_cli).
@@ -188,6 +199,83 @@ def child_env(executable: str, environ: dict[str, str] | None = None) -> dict[st
 def _last_line(text: str, limit: int = 300) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1][:limit] if lines else ""
+
+
+# What a CLI says when the session it was asked to resume isn't there (deleted, expired, or
+# made in another folder): Claude Code "No conversation found with session ID: ...", Codex
+# "thread/resume failed: no rollout found for thread id ...".
+SESSION_MISSING = re.compile(
+    r"no conversation found|no rollout found|thread not found|session not found", re.IGNORECASE
+)
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def claude_home(environ: dict[str, str] | None = None) -> Path:
+    """Where Claude Code keeps its sessions: $CLAUDE_CONFIG_DIR, or ~/.claude."""
+
+    env = os.environ if environ is None else environ
+    return Path(env.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser()
+
+
+def codex_home(environ: dict[str, str] | None = None) -> Path:
+    """Where Codex keeps its sessions: $CODEX_HOME, or ~/.codex."""
+
+    env = os.environ if environ is None else environ
+    return Path(env.get("CODEX_HOME") or "~/.codex").expanduser()
+
+
+def claude_project_dir(folder: Path, environ: dict[str, str] | None = None) -> Path:
+    """The folder Claude Code keeps the sessions started in ``folder`` in: its real path with
+    every character but letters and digits made a dash (/Users/a/.x -> -Users-a--x)."""
+
+    slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(folder))
+    return claude_home(environ) / "projects" / slug
+
+
+def _same_folder(cwd: object, folder: Path) -> bool:
+    return isinstance(cwd, str) and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(folder)
+
+
+def _file_cwd(path: Path, lines: int = 40) -> str | None:
+    """The folder a CLI's session file says it ran in (the first line that names one)."""
+
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for _ in range(lines):
+                line = handle.readline()
+                if not line:
+                    break
+                with contextlib.suppress(ValueError):
+                    item = json.loads(line)
+                    if isinstance(item, dict):
+                        found = item.get("cwd") or (item.get("payload") or {}).get("cwd")
+                        if isinstance(found, str) and found:
+                            return found
+    except (OSError, AttributeError):
+        return None
+    return None
+
+
+def _codex_rows(session_id: str, home: Path) -> list[str]:
+    """The folders Codex's session list says ``session_id`` ran in (read-only)."""
+
+    found: list[str] = []
+    for database in sorted(home.glob("state_*.sqlite")):
+        try:
+            with contextlib.closing(
+                sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=2)
+            ) as db:
+                found += [
+                    str(row[0])
+                    for row in db.execute("SELECT cwd FROM threads WHERE id = ?", (session_id,))
+                ]
+        except sqlite3.Error:
+            continue
+    return found
+
+
+def _session_missing(*texts: str) -> bool:
+    return any(SESSION_MISSING.search(text or "") for text in texts)
 
 
 def run_cli(
@@ -353,6 +441,93 @@ class _CLIProvider:
     ) -> str:
         raise NotImplementedError
 
+    # A meeting's chat: a session kept between runs -----------------------------------------
+
+    @property
+    def chat_consent(self) -> str:
+        """What the user agrees to before a meeting's first chat with this CLI."""
+
+        consent = (
+            f"The meeting's transcript, your notes and your questions are sent to "
+            f"{self.company} ({self.name}) when you chat about it."
+        )
+        return " ".join(part for part in (consent, self.caveat, self.history_note) if part)
+
+    @property
+    def history_note(self) -> str:
+        """Where the CLI keeps a chat's session on this computer."""
+        return ""
+
+    def converse(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        session_id: str | None,
+        folder: Path,
+        timeout: float,
+        gate: Gate | None = None,
+        started: Callable[[str], None] | None = None,
+    ) -> tuple[str, str]:
+        """One turn of a chat: (the reply, the session's id). With ``session_id`` the session
+        is resumed (SessionMissing if it can't be); without, a new one is started, with
+        ``system`` as its instructions, and ``started`` told its id as soon as it is known
+        (so a run stopped halfway still leaves a session that can be deleted). ``folder`` is
+        the chat's own: the same every turn."""
+
+        if session_id is not None and not UUID.match(session_id):
+            raise SessionMissing(f"{self.program} has no session {session_id[:40]!r}")
+        text, session = self._converse(
+            system,
+            prompt,
+            session_id=session_id,
+            folder=folder,
+            timeout=timeout,
+            gate=gate,
+            started=started or (lambda _session: None),
+        )
+        text = text.strip()
+        if not text:
+            raise ProviderError(f"{self.program} returned an empty reply")
+        return text, session
+
+    def _converse(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        session_id: str | None,
+        folder: Path,
+        timeout: float,
+        gate: Gate | None,
+        started: Callable[[str], None],
+    ) -> tuple[str, str]:
+        raise NotImplementedError
+
+    def forget_session(self, session_id: str, folder: Path) -> bool:
+        """Delete a chat's session from the CLI's history on this computer; whether it is gone
+        (or was never there)."""
+        raise NotImplementedError
+
+
+def _run_quietly(argv: list[str], executable: str, timeout: float = 30) -> tuple[int, str]:
+    """A CLI's housekeeping command (no prompt): (exit code, what it said)."""
+
+    try:
+        done = subprocess.run(
+            argv,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=child_env(executable),
+            cwd=tempfile.gettempdir(),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return -1, str(exc)
+    return done.returncode, f"{done.stdout}\n{done.stderr}"
+
 
 class ClaudeCLI(_CLIProvider):
     """``claude -p``: Claude Code, signed in with the owner's Claude plan.
@@ -367,7 +542,16 @@ class ClaudeCLI(_CLIProvider):
     # Quick and plenty for notes, and lighter on the plan's limits than Opus.
     default_model = "sonnet"
 
-    def argv(self, system: str) -> list[str]:
+    def argv(
+        self, system: str, *, session_id: str | None = None, resume: bool = False
+    ) -> list[str]:
+        """The command line; with ``session_id`` the run starts (or ``resume``s) that session
+        and it is kept, as a chat's is. Without, nothing of the run is kept."""
+
+        if session_id is None:
+            session = ["--no-session-persistence"]
+        else:
+            session = ["--resume" if resume else "--session-id", session_id]
         argv = [
             self.executable,
             "-p",
@@ -385,7 +569,7 @@ class ClaudeCLI(_CLIProvider):
             "--setting-sources",
             "",
             "--disable-slash-commands",
-            "--no-session-persistence",
+            *session,
             # Anything that would ask permission is denied: nobody is there to answer.
             "--permission-mode",
             "dontAsk",
@@ -416,6 +600,72 @@ class ClaudeCLI(_CLIProvider):
             timeout=timeout,
             gate=gate,
         )
+        return self._answer(code, out, err)
+
+    @property
+    def history_note(self) -> str:
+        where = claude_project_dir(Path("chat")).parent
+        return (
+            f"Claude Code keeps the chat in its own history on this computer ({_tilde(where)}), "
+            "until you clear the chat."
+        )
+
+    def _converse(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        session_id: str | None,
+        folder: Path,
+        timeout: float,
+        gate: Gate | None,
+        started: Callable[[str], None],
+    ) -> tuple[str, str]:
+        session = session_id or str(uuid.uuid4())
+        if session_id is None:
+            started(session)
+        code, out, err = run_cli(
+            self.argv(system, session_id=session, resume=session_id is not None),
+            prompt,
+            cwd=folder,
+            env=child_env(self.executable),
+            timeout=timeout,
+            gate=gate,
+        )
+        if session_id is not None and code != 0 and _session_missing(err, out[-500:]):
+            raise SessionMissing(f"Claude Code no longer has this chat's session ({session})")
+        return self._answer(code, out, err), session
+
+    def forget_session(self, session_id: str, folder: Path) -> bool:
+        if not UUID.match(session_id):
+            return True
+        # Claude Code's own way: everything it kept for the chat's folder (a folder of the
+        # chat's own, which only its sessions use), and the folder's entry in ~/.claude.json.
+        if os.access(self.executable, os.X_OK) and folder.is_dir():
+            _run_quietly([self.executable, "purge", "-y", str(folder)], self.executable)
+        # An older Claude Code without purge: the session's file alone, where it is kept (a
+        # long folder's name is cut short and hashed, so it is looked for by the session's
+        # name too), and only if it ran in the chat's folder.
+        projects = claude_home() / "projects"
+        candidates = {claude_project_dir(folder) / f"{session_id}.jsonl"}
+        if projects.is_dir():
+            candidates |= set(projects.glob(f"*/{session_id}.jsonl"))
+        left = False
+        for kept in candidates:
+            if not kept.exists():
+                continue
+            cwd = _file_cwd(kept)
+            if cwd is not None and not _same_folder(cwd, folder):
+                LOG.warning("Not deleting Claude Code session %s: it ran elsewhere", session_id)
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                kept.unlink()
+            with contextlib.suppress(OSError):
+                kept.parent.rmdir()  # only if nothing else is in it
+            left = left or kept.exists()
+        return not left
+
+    def _answer(self, code: int, out: str, err: str) -> str:
         result = None
         # One JSON object; if anything printed before it, the object is the last line.
         for candidate in (out, out.strip().splitlines()[-1] if out.strip() else ""):
@@ -481,14 +731,26 @@ class CodexCLI(_CLIProvider):
             "stops Codex the moment it tries one, but a new one could act on this computer first."
         )
 
-    def argv(self, work: Path, last_message: Path) -> list[str]:
+    def argv(
+        self,
+        work: Path,
+        last_message: Path,
+        *,
+        keep: bool = False,
+        resume: str | None = None,
+    ) -> list[str]:
+        """The command line. ``keep`` keeps the session (a chat's first turn); ``resume`` is the
+        session a later turn continues (``codex exec resume``, which runs in the folder it is
+        started in and takes the sandbox as a setting)."""
+
         features = [arg for name in CODEX_FEATURES_OFF for arg in ("-c", f"features.{name}=false")]
+        if resume is None:
+            head = ["exec", "--json", "-s", "read-only"]
+        else:
+            head = ["exec", "resume", "--json", "-c", 'sandbox_mode="read-only"']
         argv = [
             self.executable,
-            "exec",
-            "--json",
-            "-s",
-            "read-only",
+            *head,
             "-c",
             'approval_policy="never"',
             "-c",
@@ -497,18 +759,26 @@ class CodexCLI(_CLIProvider):
             'web_search="disabled"',
             *features,
             "--skip-git-repo-check",
-            "--ephemeral",
+            *([] if keep or resume else ["--ephemeral"]),
             # No config.toml (and its MCP servers) or execpolicy rules; the login still works.
             "--ignore-user-config",
             "--ignore-rules",
-            "-C",
-            str(work),
+            *(["-C", str(work)] if resume is None else []),
             "-o",
             str(last_message),
         ]
         if self.model:
             argv += ["-m", self.model]
+        if resume is not None:
+            argv.append(resume)
         return argv + ["-"]  # the prompt, from stdin
+
+    @property
+    def history_note(self) -> str:
+        return (
+            f"Codex keeps the chat in its own history on this computer "
+            f"({_tilde(codex_home() / 'sessions')} and its session list), until you clear the chat."
+        )
 
     def _run(
         self,
@@ -521,9 +791,101 @@ class CodexCLI(_CLIProvider):
         gate: Gate | None = None,
     ) -> str:
         # The final message goes beside the empty folder, not in it.
-        last_message = base / "last-message.txt"
+        text, _thread = self._exec(
+            self.argv(work, base / "last-message.txt"),
+            f"{system}\n\n{prompt}",  # Codex has no system prompt flag: the instructions first
+            work=work,
+            last_message=base / "last-message.txt",
+            timeout=timeout,
+            gate=gate,
+        )
+        return text
+
+    def _converse(
+        self,
+        system: str,
+        prompt: str,
+        *,
+        session_id: str | None,
+        folder: Path,
+        timeout: float,
+        gate: Gate | None,
+        started: Callable[[str], None],
+    ) -> tuple[str, str]:
+        # The final message goes in a folder of its own, not the chat's.
+        base = Path(tempfile.mkdtemp(prefix="talkies-chat-"))
+        try:
+            last_message = base / "last-message.txt"
+            if session_id is None:
+                argv = self.argv(folder, last_message, keep=True)
+                stdin = f"{system}\n\n{prompt}"  # the instructions stay in the session
+            else:
+                argv = self.argv(folder, last_message, resume=session_id)
+                stdin = prompt
+            text, thread = self._exec(
+                argv,
+                stdin,
+                work=folder,
+                last_message=last_message,
+                timeout=timeout,
+                gate=gate,
+                resuming=session_id is not None,
+                started=started if session_id is None else None,
+            )
+        finally:
+            shutil.rmtree(base, ignore_errors=True)
+        thread = thread or session_id or ""
+        if not UUID.match(thread):
+            raise ProviderError("Codex didn't say which session it started")
+        return text, thread
+
+    def forget_session(self, session_id: str, folder: Path) -> bool:
+        if not UUID.match(session_id):
+            return True
+        home = codex_home()
+        sessions = home / "sessions"
+
+        def found() -> tuple[list[Path], list[str]]:
+            pattern = f"*/*/*/rollout-*-{session_id}.jsonl"
+            files = list(sessions.glob(pattern)) if sessions.is_dir() else []
+            return files, _codex_rows(session_id, home)
+
+        files, rows = found()
+        if not files and not rows:
+            return True  # nothing of it is kept
+        # Codex deletes by id, wherever it ran: only a session that ran in the chat's own
+        # folder is deleted.
+        folders = [_file_cwd(kept) for kept in files] + rows
+        if not all(_same_folder(cwd, folder) for cwd in folders if cwd is not None):
+            LOG.warning("Not deleting Codex session %s: it ran elsewhere", session_id)
+            return True  # not this chat's session: none of the chat's is kept
+        # Codex's own way: the session's file and its entries in Codex's session list.
+        if os.access(self.executable, os.X_OK):
+            _run_quietly([self.executable, "delete", "--force", session_id], self.executable)
+        # An older Codex without delete: the session's file alone (its list keeps an entry).
+        for kept in found()[0]:
+            with contextlib.suppress(FileNotFoundError):
+                kept.unlink()
+        files, rows = found()
+        return not files and not rows
+
+    def _exec(
+        self,
+        argv: list[str],
+        stdin: str,
+        *,
+        work: Path,
+        last_message: Path,
+        timeout: float,
+        gate: Gate | None,
+        resuming: bool = False,
+        started: Callable[[str], None] | None = None,
+    ) -> tuple[str, str]:
+        """Run Codex, stopping it at its first tool: (its final message, its session's id)."""
+
         failures: list[str] = []
         messages: list[str] = []
+        threads: list[str] = []
 
         def watch(line: str) -> None:
             try:
@@ -532,6 +894,10 @@ class CodexCLI(_CLIProvider):
                 return
             if not isinstance(event, dict):
                 return
+            if event.get("type") == "thread.started" and event.get("thread_id"):
+                threads.append(str(event["thread_id"]))
+                if started is not None and len(threads) == 1 and UUID.match(threads[0]):
+                    started(threads[0])
             item = event.get("item")
             if isinstance(item, dict):
                 kind = str(item.get("type") or item.get("item_type") or "")
@@ -546,10 +912,9 @@ class CodexCLI(_CLIProvider):
                 message = error.get("message") if isinstance(error, dict) else event.get("message")
                 failures.append(str(message or event.get("type"))[:300])
 
-        # Codex has no system prompt flag: the instructions go first in the prompt.
         code, out, err = run_cli(
-            self.argv(work, last_message),
-            f"{system}\n\n{prompt}",
+            argv,
+            stdin,
             cwd=work,
             env=child_env(self.executable),
             timeout=timeout,
@@ -557,10 +922,22 @@ class CodexCLI(_CLIProvider):
             gate=gate,
         )
         if code != 0 or failures:
+            if resuming and _session_missing(err, *failures):
+                raise SessionMissing("Codex no longer has this chat's session")
             detail = (failures[-1] if failures else "") or _last_line(err) or f"exit {code}"
             raise ProviderError(f"Codex didn't answer: {detail}")
         try:
             text = last_message.read_text(encoding="utf-8")
         except OSError:
             text = ""
-        return text or (messages[-1] if messages else "")
+        return text or (messages[-1] if messages else ""), threads[0] if threads else ""
+
+
+def _tilde(path: Path) -> str:
+    """``path`` as the user would type it: ~/.claude/projects."""
+
+    home = Path.home()
+    try:
+        return f"~/{path.relative_to(home)}"
+    except ValueError:
+        return str(path)

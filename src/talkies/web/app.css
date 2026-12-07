@@ -757,6 +757,22 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 .speakers .vrow .hint { grid-column: 3; justify-self: start; font-size: 12px; color: var(--ink2); }
 .notes { min-height: 170px; }
 .ask { display: flex; flex-wrap: wrap; gap: 6px; }
+/* A meeting's chat: the user's questions on the right, answers full width, notes between. */
+.chat-log { display: flex; flex-direction: column; gap: 10px; max-height: 480px; overflow-y: auto; }
+.chat-log:empty { display: none; }
+.msg.you { align-self: flex-end; max-width: 85%; }
+.msg.you span { display: inline-block; padding: 7px 11px; border-radius: 12px 12px 4px 12px; background: var(--sel); color: var(--ink1); line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.you.dim span { opacity: 0.6; }
+.msg.bot .answer { margin: 0; overflow-wrap: anywhere; }
+.msg .msg-meta { margin: 4px 0 0; }
+.msg-ev { margin: 0; font-style: italic; }
+.chat-wait { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.chat-consent { margin-top: 12px; padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--hair); }
+.chat-starters { margin-top: 12px; }
+.chat-starters .chip { height: 26px; }
+.chat-starters .chip:disabled { opacity: 0.5; }
+.chat .askq { margin-top: 10px; }
+.chat-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 10px; }
 .panel-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; font-weight: var(--ui-strong); }
 .panel-h .acts { font-weight: 400; }
 .chip { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; font-size: 12px; font-weight: 500; background: var(--grp); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink1); white-space: nowrap; }

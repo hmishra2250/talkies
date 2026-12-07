@@ -267,8 +267,10 @@ def chat(
     fetch: Fetch = _fetch_json,
     timeout: float = 600,
     temperature: float = 0.2,
+    history: list[tuple[str, str]] | None = None,
 ) -> str:
-    """One reply from the local model, its thinking left out."""
+    """One reply from the local model, its thinking left out. ``history`` is a conversation's
+    earlier turns, (role, text) with role "user" or "assistant", sent before ``prompt``."""
 
     if not is_loopback(local.url):
         raise ValueError("The notes model must run on this computer")
@@ -278,6 +280,7 @@ def chat(
         "model": local.model,
         "messages": [
             {"role": "system", "content": system},
+            *({"role": role, "content": text} for role, text in history or ()),
             {"role": "user", "content": prompt},
         ],
         "temperature": temperature,

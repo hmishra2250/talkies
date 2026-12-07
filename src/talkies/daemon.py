@@ -44,6 +44,7 @@ from . import (
     wayland,
 )
 from . import brief as briefs
+from . import chat as meeting_chat
 from . import ocr as screen_ocr
 from .audio import (
     AUTOMATIC_MICROPHONE,
@@ -100,7 +101,16 @@ from .injector import (
     window_app_name,
 )
 from .live import LiveTranscript, LiveWords, format_segments, speaker_label, wav_data_offset
-from .llm import CLI_PROVIDERS, PROVIDERS, LocalProvider, Provider, ProviderError, cli_provider
+from .llm import (
+    CLI_PROVIDERS,
+    PROVIDERS,
+    LocalProvider,
+    Provider,
+    ProviderError,
+    SessionMissing,
+    cli_provider,
+)
+from .llm.cli import find_cli
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
 from .overlay import (
@@ -193,6 +203,7 @@ WRITE_UP_TIMEOUT = 600
 # long the model may take to answer.
 ASK_MEETINGS_PER_WORD = 100
 ASK_TIMEOUT = 300
+CHAT_TIMEOUT = meeting_chat.CHAT_TIMEOUT
 PARTIAL_WRITE_UP = (
     "_Written from the later part of the meeting only: all of it is more than the local model "
     "can read. Claude or ChatGPT can write up the whole meeting._\n\n"
@@ -211,6 +222,7 @@ KEPT_ON_RETRY = (
     # differs marks the write-up as made before the transcript was corrected.
     "summary_basis",
     "private",
+    "chat_thread",  # the meeting's chat goes on with the new transcript
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
     "voices",
@@ -410,6 +422,7 @@ class ActiveRecording:
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
     brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
+    chat_thread: str | None = None  # its chat (chat.py), kept with the meeting when it is saved
     # The [audio] rate and channels it records with: Settings may change them meanwhile, for the
     # next recording.
     sample_rate: int = 16000
@@ -682,6 +695,18 @@ class TalkiesService:
         self._edit_lock = threading.Lock()
         self._edits: set[_Edit] = set()  # the edits a model is doing now (Cancel stops them)
         self._sending: dict[int, set[Callable[[], None]]] = {}
+        # The same for the meeting being recorded: its chat's CLI runs, stopped when it is made
+        # private.
+        self._live_sending: set[Callable[[], None]] = set()
+        # Chats about meetings (chat.py): one turn at a time per thread, which Cancel stops.
+        self.chats = meeting_chat.ThreadStore(state_dir() / "chats", state_dir() / "chat-sessions")
+        self._chat_locks: dict[str, threading.Lock] = {}
+        self._chat_runs: dict[str, Callable[[], None]] = {}  # thread -> kill its CLI's run
+        self._chat_stopped: set[str] = set()  # threads whose turn Cancel stopped
+        self._chat_create = threading.Lock()  # one thread per meeting, made once
+        # Threads whose meeting was made private while a turn might be under way: the gate is
+        # checked by thread too, as a live meeting's turn outlives the recording (it is saved).
+        self._private_chats: set[str] = set()
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
         self._held_until = 0.0  # monotonic: no new recording before this (an update's quit)
@@ -1959,6 +1984,7 @@ class TalkiesService:
                     **({"notes": notes} if notes else {}),
                     **({"private": True} if active.private else {}),
                     **({"calendar": active.calendar} if active.calendar else {}),
+                    **({"chat_thread": active.chat_thread} if active.chat_thread else {}),
                     **ended,
                 },
                 status="failed",
@@ -2038,6 +2064,8 @@ class TalkiesService:
             metadata = {**metadata, "notes": active.notes.strip()}
         if active.private:
             metadata = {**metadata, "private": True}
+        if active.chat_thread:  # the chat goes on with the saved meeting
+            metadata = {**metadata, "chat_thread": active.chat_thread}
         if calendar := active.calendar:  # read once: the row and the note name it alike
             metadata = {**metadata, "calendar": calendar}
         metadata = {**metadata, **ended}
@@ -2046,6 +2074,11 @@ class TalkiesService:
             # A silent note or meeting with its audio kept is saved as failed, to retry.
             # The recording's sidecar (Private, notes, for recovery) is done with either way.
             recording_sidecar(path).unlink(missing_ok=True)
+            if active.chat_thread:
+                # A chat about a meeting in which nothing was said is not kept either.
+                threading.Thread(
+                    target=self._drop_chat, args=(active.chat_thread,), daemon=True
+                ).start()
             retracted = normalize_text(
                 raw_text, fillers=self.config.behavior.remove_fillers, spoken_commands=False
             )
@@ -3160,7 +3193,12 @@ class TalkiesService:
         if recording.mode not in {"note", "meeting"}:
             return
         try:
-            write_sidecar(recording.path, private=recording.private, notes=recording.notes)
+            write_sidecar(
+                recording.path,
+                private=recording.private,
+                notes=recording.notes,
+                chat_thread=recording.chat_thread,
+            )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
@@ -4117,7 +4155,12 @@ class TalkiesService:
             target = self.active or self._finishing
             if target is None or target.mode == "dictation":
                 raise ValueError("Nothing is being recorded: name the meeting to mark")
-            target.private = private
+            with self._privacy_lock:
+                target.private = private
+                self._mark_chat_private(target.chat_thread, private)
+                # A chat's turn already handed to a CLI is stopped before this answers.
+                for cancel in list(self._live_sending) if private else ():
+                    cancel()
             self._write_sidecar(target)
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
@@ -4125,10 +4168,26 @@ class TalkiesService:
             raise ValueError("Only meetings and voice notes can be private")
         with self._privacy_lock:
             self.store.update_metadata(transcript_id, {"private": private})
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            self._mark_chat_private(metadata.get("chat_thread"), private)
             # A send already handed to a CLI is stopped before the change is acknowledged.
             for cancel in self._sending.pop(transcript_id, set()) if private else ():
                 cancel()
         return {"ok": True, "private": private, "transcript_id": transcript_id}
+
+    def _mark_chat_private(self, thread_id: object, private: bool) -> None:
+        """Under the privacy lock: a meeting's chat follows it to private, and its turn handed
+        to a CLI is stopped, whichever way the turn reached the meeting (live, then saved)."""
+
+        if not isinstance(thread_id, str) or not thread_id:
+            return
+        if not private:
+            self._private_chats.discard(thread_id)
+            return
+        self._private_chats.add(thread_id)
+        kill = self._chat_runs.get(thread_id)
+        if kill is not None:
+            kill()
 
     def delete_permanently(self, transcript_id: int) -> dict[str, Any]:
         """Delete a discarded item for good: its History row and voice samples, its recording
@@ -4164,16 +4223,49 @@ class TalkiesService:
         for key in [key for key in self._compared if key[0] == transcript_id]:
             self._compared.pop(key, None)  # its id may be given to the next recording
         left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
+        # Its chat goes too, as Clear chat deletes it: the thread, and the copy Claude Code or
+        # Codex kept (a copy that can't be deleted now is tried again at the next clear).
+        kept = self._drop_meeting_chat(deleted)
         LOG.info("Deleted #%s permanently", transcript_id)
+        chat = f" {' and '.join(kept)} still has a copy of its chat." if kept else ""
         if left:
             names = ", ".join(str(path) for path in left)
             return {
                 "ok": True,
                 "deleted": True,
                 "left": [str(path) for path in left],
-                "message": f"Deleted from History, but couldn’t remove {names}: delete it yourself",
+                **({"kept": kept} if kept else {}),
+                "message": f"Deleted from History, but couldn’t remove {names}: delete it "
+                f"yourself.{chat}",
             }
-        return {"ok": True, "deleted": True, "message": "Deleted permanently"}
+        return {
+            "ok": True,
+            "deleted": True,
+            **({"kept": kept} if kept else {}),
+            "message": f"Deleted permanently.{chat}" if kept else "Deleted permanently",
+        }
+
+    def _drop_meeting_chat(self, row: dict[str, Any]) -> list[str]:
+        """Delete a deleted meeting's chat; the CLIs that still have a copy of it."""
+
+        try:
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        except ValueError:
+            return []
+        thread_id = metadata.get("chat_thread") if isinstance(metadata, dict) else None
+        if not isinstance(thread_id, str) or not thread_id:
+            return []
+        try:
+            return self._drop_chat(thread_id)
+        except (RuntimeError, ValueError, OSError) as exc:
+            LOG.warning("Couldn't delete the chat of a deleted meeting: %s", exc)
+            thread = self.chats.load(thread_id)
+            programs = {
+                CLI_PROVIDERS[s["provider"]][0].program
+                for s in (thread.sessions if thread else [])
+                if s.get("provider") in CLI_PROVIDERS
+            }
+            return sorted(programs)
 
     def _send_gate(
         self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
@@ -4701,6 +4793,527 @@ class TalkiesService:
         for source in sources:
             source["cited"] = source["ref"] in cited
         return {**answer, "answer": text, "cited": cited}
+
+    # Chat about a meeting (chat.py) -------------------------------------------------------------
+
+    def _chat_target(
+        self, transcript_id: int | None, started_at: str | None, *, discarded: bool = False
+    ) -> ActiveRecording | dict[str, Any]:
+        """The meeting a chat is about: a saved one, or the one being recorded (or saved now);
+        with neither named, the one being recorded, else the latest. A discarded meeting has
+        no chat (``discarded``: but its chat can be cleared)."""
+
+        if transcript_id is not None:
+            if transcript_id <= 0:
+                raise ValueError("Not a meeting: give a meeting's number from History")
+            row = self.store.get(transcript_id)
+            if not row or row["mode"] not in {"meeting", "note"}:
+                raise ValueError("That isn't a meeting or voice note")
+            if row.get("status") == "cancelled" and not discarded:
+                raise ValueError("This meeting was discarded: restore it to chat about it")
+            return row  # with or without text: its chat can still be read and cleared
+        recording = next(
+            (
+                target
+                for target in (self.active, self._finishing)
+                if target is not None and target.mode in SHAREABLE_MODES
+            ),
+            None,
+        )
+        if recording is not None and _same_recording(recording, {"started_at": started_at}):
+            return recording
+        if started_at:
+            raise ValueError("That meeting has ended: open it from Meetings to chat about it")
+        return self._saved_meeting(None)
+
+    def _chat_private(
+        self, target: ActiveRecording | dict[str, Any], thread_id: str | None = None
+    ) -> bool:
+        if thread_id and thread_id in self._private_chats:
+            return True
+        if isinstance(target, ActiveRecording):
+            return target.private
+        current = self.store.get(int(target["id"]))
+        return current is None or is_private(current)
+
+    def _chat_view(self, target: ActiveRecording | dict[str, Any]) -> meeting_chat.MeetingView:
+        def plain(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [{k: v for k, v in s.items() if k != "words"} for s in segments]
+
+        if isinstance(target, ActiveRecording):
+            segments = self._clean_segments(target.live.segments()) if target.live else []
+            voices = None
+            if target.speakers is not None:
+                known = target.known_voices if self.config.behavior.remember_voices else None
+                segments, voices = target.speakers.label(segments, known)
+            metadata = {"calendar": target.calendar} if target.calendar else {}
+            row = {
+                "mode": target.mode,
+                "app_name": target.app_name,
+                "metadata_json": json.dumps(metadata),
+            }
+            return meeting_chat.MeetingView(
+                title=meeting_title(row),
+                started_at=target.started_at,
+                live=target is self.active,
+                segments=plain(segments),
+                voices=voices,
+                notes=target.notes,
+                mode=target.mode,
+            )
+        row = self.store.get(int(target["id"])) or target
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        segments = (
+            []
+            if row.get("edited_at")
+            else self._kept_segments(
+                str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
+            )
+        )
+        return meeting_chat.MeetingView(
+            title=meeting_title(row),
+            started_at=datetime.fromisoformat(str(row["created_at"])).astimezone(),
+            live=False,
+            segments=plain(segments),
+            voices=metadata.get("voices"),
+            plain_text=str(row.get("text") or ""),
+            notes=str(metadata.get("notes") or ""),
+            mode=str(row["mode"]),
+        )
+
+    def _chat_thread_id(
+        self, target: ActiveRecording | dict[str, Any], *, create: bool = False
+    ) -> str | None:
+        def current() -> str | None:
+            if isinstance(target, ActiveRecording):
+                return target.chat_thread
+            row = self.store.get(int(target["id"])) or target
+            found = json.loads(str(row.get("metadata_json") or "{}")).get("chat_thread")
+            return str(found) if found else None
+
+        if not create:
+            return current()
+        with self._chat_create:  # two first questions at once make one thread, not two
+            found = current()
+            if found:
+                return found
+            thread = meeting_chat.Thread.new()
+            self.chats.save(thread)
+            if isinstance(target, ActiveRecording):
+                target.chat_thread = thread.id
+                self._write_sidecar(target)  # recovered after a crash, it keeps its chat
+            else:
+                self.store.update_metadata(int(target["id"]), {"chat_thread": thread.id})
+            return thread.id
+
+    def _chat_provider(self, private: bool) -> tuple[Provider | None, str]:
+        """Who answers a meeting's chat, or None and why nobody can: the model that writes up
+        notes, or for a private meeting the model on this computer alone."""
+
+        behavior = self.config.behavior
+        if private:
+            local = find_model(behavior.notes_model_url, behavior.notes_model)
+            if local:
+                return LocalProvider(local), ""
+            return None, (
+                "This meeting is private, so Talkies won't send it to Claude Code or Codex. "
+                "Run Ollama or LM Studio to chat about it on this computer"
+            )
+        provider = self._notes_provider()
+        if provider is not None:
+            return provider, ""
+        if behavior.notes_provider in CLI_PROVIDERS:
+            return None, (
+                "The CLI chosen for meeting notes isn't installed. Choose another in Settings "
+                "to chat about meetings"
+            )
+        return None, (
+            "To chat about a meeting, run Ollama or LM Studio, or choose Claude Code or Codex "
+            "for meeting notes in Settings"
+        )
+
+    def chat_thread(
+        self, *, transcript_id: int | None = None, started_at: str | None = None
+    ) -> dict[str, Any]:
+        """A meeting's chat as the window shows it, and who would answer the next question."""
+
+        target = self._chat_target(transcript_id, started_at)
+        private = self._chat_private(target)
+        provider, why = self._chat_provider(private)
+        thread_id = self._chat_thread_id(target)
+        thread = self.chats.load(thread_id) if thread_id else None
+        lock = self._chat_locks.get(thread_id or "")
+        cloud = bool(provider and provider.cloud)
+        return {
+            "ok": True,
+            "thread": thread.public() if thread else None,
+            "busy": bool(lock and lock.locked()),
+            "private": private,
+            "model": provider.describe() if provider else None,
+            "unavailable": why,
+            "consent": (
+                provider.chat_consent  # type: ignore[union-attr]
+                if cloud and provider and not self.chats.consented(provider.id)
+                else ""
+            ),
+            "provider": provider.id if provider else "",
+            "history_note": provider.history_note if cloud else "",  # type: ignore[union-attr]
+            **(
+                {"transcript_id": int(target["id"])}
+                if isinstance(target, dict)
+                else {"started_at": target.started_at.isoformat()}
+            ),
+        }
+
+    def chat_turn(
+        self,
+        question: str = "",
+        *,
+        preset: str | None = None,
+        transcript_id: int | None = None,
+        started_at: str | None = None,
+        consent: str = "",
+    ) -> dict[str, Any]:
+        """Ask the meeting's chat a question (typed, or a starter such as Catch me up) and wait
+        for the answer. A CLI's first use for chat asks for consent first (``needs_consent``);
+        ``consent`` is the provider the user agreed to, which must be the one that answers."""
+
+        shown, asked = meeting_chat.question_text(str(question or ""), preset or None)
+        target = self._chat_target(transcript_id, started_at)
+        private = self._chat_private(target)
+        provider, why = self._chat_provider(private)
+        if provider is None:
+            raise ValueError(why)
+        if provider.cloud and not self.chats.consented(provider.id):
+            if consent != provider.id:  # none, or agreed to another CLI than answers now
+                return {
+                    "ok": True,
+                    "needs_consent": True,
+                    "consent": provider.chat_consent,  # type: ignore[attr-defined]
+                    "provider": provider.id,
+                    "model": provider.describe(),
+                    **(
+                        {"transcript_id": int(target["id"])}
+                        if isinstance(target, dict)
+                        else {"started_at": target.started_at.isoformat()}
+                    ),
+                }
+            self.chats.consent(provider.id)
+        thread_id = self._chat_thread_id(target, create=True)
+        assert thread_id is not None
+        lock = self._chat_locks.setdefault(thread_id, threading.Lock())
+        if not lock.acquire(blocking=False):
+            raise RuntimeError("Still answering the last question: wait, or press Cancel")
+        try:
+            thread = self.chats.load(thread_id)
+            if thread is None:  # cleared while this question waited for the last one
+                raise ValueError("This chat was just cleared: ask again")
+            self._chat_stopped.discard(thread_id)
+            asking = thread.add("you", shown, pending=True, **({"asked": asked} if preset else {}))
+            self.chats.save(thread)
+            clock = time.monotonic()
+            try:
+                reply = self._chat_reply(thread, target, provider, asked)
+                if thread_id in self._chat_stopped:
+                    raise ProviderError("Stopped")
+            except Exception as exc:
+                stopped = thread_id in self._chat_stopped
+                asking.pop("pending", None)
+                asking["failed"] = True
+                # A resumed session may have seen the question: the next turn says to drop it.
+                thread.abandoned = bool(thread.session_id) or thread.abandoned
+                if stopped:
+                    thread.add("event", "Stopped.")
+                else:
+                    thread.add("event", f"Couldn't answer: {exc}", error=True)
+                self.chats.save(thread)
+                if stopped:
+                    return {"ok": True, "stopped": True, "thread": thread.public()}
+                if isinstance(exc, (ValueError, RuntimeError, OSError)):
+                    raise
+                raise RuntimeError(str(exc)) from exc
+            seconds = round(time.monotonic() - clock, 1)
+            asking.pop("pending", None)
+            thread.abandoned = False
+            by = provider.name if not provider.cloud else getattr(provider, "program", "")
+            thread.add("assistant", reply, by=by, seconds=seconds)
+            self.chats.save(thread)
+            return {"ok": True, "thread": thread.public(), "answer": reply, "seconds": seconds}
+        finally:
+            self._chat_stopped.discard(thread_id)
+            lock.release()
+
+    def _chat_reply(
+        self,
+        thread: meeting_chat.Thread,
+        target: ActiveRecording | dict[str, Any],
+        provider: Provider,
+        asked: str,
+    ) -> str:
+        """The answer to ``asked``, from the session ``thread`` holds with ``provider`` (resumed
+        with what is new), or a new one. Updates what the thread says was sent."""
+
+        view = self._chat_view(target)
+        answered = any(m["role"] == "assistant" for m in thread.messages)
+        switched = answered and thread.provider and thread.provider != provider.id
+        if not provider.cloud:
+            if switched:
+                thread.add("event", f"Now answered by {provider.name} on this computer.")
+            prompt, history = meeting_chat.local_turn(
+                thread, view, asked, window_chars=provider.window_chars
+            )
+            reply = self._chat_local(
+                thread.id,
+                lambda: provider.converse(  # type: ignore[attr-defined]
+                    meeting_chat.SYSTEM_PROMPT, prompt, history=history, timeout=CHAT_TIMEOUT
+                ),
+            )
+            thread.provider, thread.session_id, thread.abandoned = provider.id, "", False
+            return str(reply).strip()
+        program = getattr(provider, "program", provider.name)
+        if switched:
+            thread.add(
+                "event",
+                f"Now answered by {program}, which was sent the whole transcript and this chat.",
+            )
+        folder = self.chats.folder(thread.id)
+
+        def started(session: str) -> None:
+            if not any(kept["id"] == session for kept in thread.sessions):
+                thread.sessions.append({"provider": provider.id, "id": session})
+                self.chats.save(thread)
+
+        def ask(resume: bool) -> tuple[str, str, meeting_chat.Turn]:
+            turn = meeting_chat.build_turn(
+                thread,
+                view,
+                asked,
+                resume=resume,
+                max_chars=provider.window_chars,
+                recap="" if resume else meeting_chat.recap(thread),
+            )
+            reply, session = provider.converse(  # type: ignore[attr-defined]
+                meeting_chat.SYSTEM_PROMPT,
+                turn.prompt,
+                session_id=thread.session_id if resume else None,
+                folder=folder,
+                timeout=CHAT_TIMEOUT,
+                gate=self._chat_gate(target, thread.id),
+                started=started,
+            )
+            return reply, session, turn
+
+        resume = thread.provider == provider.id and bool(thread.session_id)
+        try:
+            try:
+                reply, session, turn = ask(resume)
+            except SessionMissing:
+                thread.add(
+                    "event",
+                    f"{program} no longer had this chat's session, so Talkies started a new one "
+                    "and sent it the whole transcript again.",
+                )
+                thread.session_id = ""
+                reply, session, turn = ask(False)
+        except ProviderError:
+            if self._chat_private(target, thread.id):
+                raise ValueError(PRIVATE_REFUSAL) from None  # stopped: made private
+            raise
+        started(session)
+        thread.provider, thread.session_id = provider.id, session
+        thread.sent_until, thread.sent_text = turn.sent_until, turn.sent_text
+        thread.sent_lines = turn.sent_lines
+        thread.sent_notes, thread.names = turn.sent_notes, turn.names
+        return reply
+
+    def _chat_local(self, thread_id: str, work: Callable[[], str]) -> str:
+        """A local model's answer, which Cancel can stop: its request has no process to kill,
+        so the turn stops waiting for it (and what it writes is dropped)."""
+
+        done = threading.Event()
+        stop = threading.Event()
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["reply"] = work()
+            except BaseException as exc:  # noqa: BLE001 - handed to the turn
+                box["error"] = exc
+            finally:
+                done.set()
+
+        with self._privacy_lock:
+            if thread_id in self._chat_stopped:
+                raise ProviderError("Stopped")
+            self._chat_runs[thread_id] = stop.set
+        try:
+            threading.Thread(target=run, name="talkies-chat-local", daemon=True).start()
+            while not done.wait(0.1):
+                if stop.is_set():
+                    raise ProviderError("Stopped")
+        finally:
+            with self._privacy_lock:
+                if self._chat_runs.get(thread_id) == stop.set:
+                    del self._chat_runs[thread_id]
+        if "error" in box:
+            raise box["error"]
+        return str(box.get("reply") or "")
+
+    def _chat_gate(
+        self, target: ActiveRecording | dict[str, Any], thread_id: str
+    ) -> Callable[[Callable[[], None]], Callable[[], None]]:
+        """As _send_gate, for a chat: the meeting is checked (still not private) as the CLI is
+        handed the prompt, and the run's kill kept, for Private and for Cancel, until it ends."""
+
+        def gate(kill: Callable[[], None]) -> Callable[[], None]:
+            meeting_id = None if isinstance(target, ActiveRecording) else int(target["id"])
+            with self._privacy_lock:
+                if thread_id in self._chat_stopped:
+                    raise ValueError("Stopped")
+                if thread_id in self._private_chats:  # made private (live, or once saved)
+                    raise ValueError(PRIVATE_REFUSAL)
+                if isinstance(target, ActiveRecording):
+                    if target.private:
+                        raise ValueError(PRIVATE_REFUSAL)
+                    self._live_sending.add(kill)
+                else:
+                    current = self.store.get(int(target["id"]))
+                    if current is None or current.get("status") == "cancelled":
+                        raise ValueError("The meeting was discarded meanwhile")
+                    if is_private(current):
+                        raise ValueError(PRIVATE_REFUSAL)
+                    self._sending.setdefault(int(target["id"]), set()).add(kill)
+                self._chat_runs[thread_id] = kill
+
+            def release() -> None:
+                with self._privacy_lock:
+                    self._live_sending.discard(kill)
+                    if meeting_id is not None and meeting_id in self._sending:
+                        self._sending[meeting_id].discard(kill)
+                        if not self._sending[meeting_id]:
+                            del self._sending[meeting_id]
+                    if self._chat_runs.get(thread_id) is kill:
+                        del self._chat_runs[thread_id]
+
+            return release
+
+        return gate
+
+    def chat_cancel(
+        self, *, transcript_id: int | None = None, started_at: str | None = None
+    ) -> dict[str, Any]:
+        """Stop the answer being written in a meeting's chat."""
+
+        target = self._chat_target(transcript_id, started_at, discarded=True)
+        thread_id = self._chat_thread_id(target)
+        if not thread_id:
+            return {"ok": True, "stopped": False}
+        lock = self._chat_locks.get(thread_id)
+        if lock is None or not lock.locked():
+            return {"ok": True, "stopped": False}
+        with self._privacy_lock:
+            self._chat_stopped.add(thread_id)
+            kill = self._chat_runs.get(thread_id)
+        if kill is not None:
+            kill()
+        return {"ok": True, "stopped": True}
+
+    def chat_clear(
+        self, *, transcript_id: int | None = None, started_at: str | None = None
+    ) -> dict[str, Any]:
+        """Delete a meeting's chat: its messages, and the session the CLI kept of it."""
+
+        target = self._chat_target(transcript_id, started_at, discarded=True)
+        thread_id = self._chat_thread_id(target)
+        if not thread_id:
+            return {"ok": True, "cleared": False}
+
+        def unlink() -> None:
+            if isinstance(target, ActiveRecording):
+                target.chat_thread = None
+                self._write_sidecar(target)
+            else:
+                self.store.update_metadata(int(target["id"]), {}, drop=("chat_thread",))
+
+        kept = self._drop_chat(thread_id, unlink)
+        return {"ok": True, "cleared": True, **({"kept": kept} if kept else {})}
+
+    def _drop_chat(self, thread_id: str, unlink: Callable[[], None] | None = None) -> list[str]:
+        """Stop a thread's turn, wait for it, then delete the thread and the CLIs' copies of it
+        (``unlink`` first takes it off its meeting); the CLIs that still have one."""
+
+        lock = self._chat_locks.setdefault(thread_id, threading.Lock())
+        with self._privacy_lock:
+            self._chat_stopped.add(thread_id)
+            kill = self._chat_runs.get(thread_id)
+        if kill is not None:
+            kill()
+        if not lock.acquire(timeout=15):
+            raise RuntimeError("Couldn't stop the answer being written: clear the chat again")
+        try:
+            if unlink is not None:
+                unlink()
+            return self._forget_chat(thread_id)
+        finally:
+            self._chat_stopped.discard(thread_id)
+            self._private_chats.discard(thread_id)
+            lock.release()
+            self._chat_locks.pop(thread_id, None)
+
+    def chat_copy(
+        self, index: int, *, transcript_id: int | None = None, started_at: str | None = None
+    ) -> dict[str, Any]:
+        """Put one answer from a meeting's chat on the clipboard."""
+
+        target = self._chat_target(transcript_id, started_at)
+        thread_id = self._chat_thread_id(target)
+        thread = self.chats.load(thread_id) if thread_id else None
+        messages = thread.messages if thread else []
+        if not 0 <= index < len(messages) or messages[index]["role"] != "assistant":
+            raise ValueError("That answer is no longer in the chat")
+        text = str(messages[index]["text"])
+        if IS_MACOS and self._chat_private(target):
+            # As a private meeting's transcript: on this Mac alone (copy_transcript).
+            if not macos_pasteboard.copy_this_mac_only(text):
+                raise ValueError("Couldn't copy this private meeting's answer on this Mac alone")
+        else:
+            self.injector.inject(text, paste=False)
+        return {"ok": True, "delivery": "clipboard"}
+
+    def _forget_chat(self, thread_id: str) -> list[str]:
+        """Delete a thread, and each session a CLI kept of it; the CLIs that still have one."""
+
+        thread = self.chats.load(thread_id)
+        sessions = [
+            {**session, "thread": thread_id} for session in (thread.sessions if thread else [])
+        ]
+        # Sessions an earlier clear couldn't delete are tried again now.
+        sessions += self.chats.leftovers()
+        kept: list[str] = []
+        left: list[dict[str, str]] = []
+        for session in sessions:
+            provider_id = session.get("provider", "")
+            if provider_id not in CLI_PROVIDERS:
+                continue
+            cls, command = CLI_PROVIDERS[provider_id]
+            provider = cls(find_cli(command) or command)
+            try:
+                folder = self.chats.sessions / str(session.get("thread") or "")
+                gone = provider.forget_session(str(session.get("id") or ""), folder)
+            except Exception:
+                LOG.exception("Deleting a chat's %s session failed", provider_id)
+                gone = False
+            if not gone:
+                left.append(session)
+                if session.get("thread") == thread_id and provider.program not in kept:
+                    kept.append(provider.program)
+        self.chats.keep_leftovers(left)
+        # A folder stays while a CLI still keeps a session by it, to find it again.
+        waiting = {str(session.get("thread")) for session in left}
+        self.chats.delete(thread_id, keep_folder=thread_id in waiting)
+        for earlier in {str(s.get("thread")) for s in sessions} - waiting - {thread_id}:
+            self.chats.delete_folder(earlier)
+        return kept
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
         """Put a transcript, or a meeting's written notes (``what="notes"``), on the clipboard."""
@@ -5240,6 +5853,27 @@ class TalkiesService:
             return self.ask_meetings(
                 str(request.get("question") or ""), preview=bool(request.get("preview"))
             )
+        if command in {"chat_thread", "chat_turn", "chat_cancel", "chat_clear", "chat_copy"}:
+            which = {
+                "transcript_id": int(request["transcript_id"])
+                if request.get("transcript_id") is not None
+                else None,
+                "started_at": str(request["started_at"]) if request.get("started_at") else None,
+            }
+            if command == "chat_turn":
+                return self.chat_turn(
+                    str(request.get("question") or ""),
+                    preset=str(request["preset"]) if request.get("preset") else None,
+                    consent=str(request.get("consent") or ""),
+                    **which,
+                )
+            if command == "chat_cancel":
+                return self.chat_cancel(**which)
+            if command == "chat_clear":
+                return self.chat_clear(**which)
+            if command == "chat_copy":
+                return self.chat_copy(int(request.get("index", -1)), **which)
+            return self.chat_thread(**which)
         if command == "voices":
             return self.voices(_meeting_id(request))
         if command == "name_voice":
@@ -5352,6 +5986,11 @@ class TalkiesService:
             "notes_model",
             "write_up",
             "ask_meetings",
+            "chat_thread",
+            "chat_turn",
+            "chat_cancel",
+            "chat_clear",
+            "chat_copy",
             "meeting_context",
             "set_private",
             "models",

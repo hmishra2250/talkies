@@ -90,7 +90,8 @@ choose them. File meetings in folders and send the notes to Slack, Notion or a w
 ### Ask about your meetings
 
 Ask a question in plain words. Talkies finds the meetings that bear on it and answers with
-citations you can click to open each meeting.
+citations you can click to open each meeting. Or chat with one meeting, during the call or after:
+it remembers what you asked.
 
 </td>
 </tr>
@@ -319,6 +320,14 @@ written up and made private like meetings.
   open Claude or ChatGPT with the conversation and a request: catch me up, suggest a reply,
   explain terms, decisions and actions, draft a follow-up. Claude Desktop gets it prefilled;
   otherwise it is on the clipboard. Nothing is sent until you press Return.
+- **Chat about one meeting:** the meeting's own chat, on the Meetings page during the call and
+  after it, and on the meeting in History. It remembers what you asked: type a question (Return
+  sends) or press a starter (catch me up, suggest a reply, ...). The model that writes up notes
+  answers: Claude Code or Codex keep a session of the chat, so each question sends only what was
+  said since the last one; a model on your computer is sent the chat each time. Thinking… shows
+  the seconds, with Cancel; each answer has Copy; **Clear chat** deletes the chat and Claude
+  Code's or Codex's copy of it. A private meeting's chat stays on this computer (a local model,
+  or none). `talkies chat "question"` asks from the terminal.
 - **Across past meetings:** type a question under **Ask about your meetings**. Talkies searches
   your meetings on this computer (ignoring case and accents), sends only the matching excerpts
   that fit the model's window, with room for its answer, to the model that writes up notes, and
@@ -420,6 +429,7 @@ talkies note            # start/stop a voice note
 talkies meeting         # start/stop a meeting (microphone + speakers)
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
+talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear)
 talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
 talkies templates       # your write-up templates: list, show, add, edit, duplicate, delete
 talkies folders         # list, create, rename, rule, delete; move IDs --to FOLDER
@@ -446,7 +456,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | --- | --- |
 | Audio of dictations, notes and meetings | The speech model download (from Hugging Face), only when you ask: **Download the speech model** on Home or in the Mac menu bar, `talkies download-model`, or `talkies setup` |
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
-| Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, and **Ask about your meetings** sends the matching excerpts, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it |
+| Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
 | What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
 | Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
