@@ -97,6 +97,23 @@ def _secure(element: Any) -> bool:
     return any(str(role or "") == "AXSecureTextField" for role in roles)
 
 
+def selected_range(element: Any) -> tuple[int, int] | None:
+    """The control's selection as (location, length) in UTF-16 units; length 0 is the cursor."""
+
+    import ApplicationServices as AX
+
+    selected = _get(element, AX.kAXSelectedTextRangeAttribute)
+    if selected is None:
+        return None
+    ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
+    if not ok or span is None:
+        return None
+    # PyObjC gives a CFRange, or (as on macOS 26) a plain (location, length) tuple.
+    if hasattr(span, "location"):
+        return int(span.location), int(span.length)
+    return int(span[0]), int(span[1])
+
+
 def _around_cursor(element: Any) -> str:
     import ApplicationServices as AX
 
@@ -104,11 +121,9 @@ def _around_cursor(element: Any) -> str:
     if not isinstance(value, str) or not value:
         return ""
     cursor = len(value)
-    selected = _get(element, AX.kAXSelectedTextRangeAttribute)
-    if selected is not None:
-        ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
-        if ok:
-            cursor = min(int(span.location), len(value))
+    span = selected_range(element)
+    if span is not None:
+        cursor = min(span[0], len(value))
     if len(value) > VALUE_LIMIT or len(value) > 2 * AROUND_CURSOR:
         return value[max(0, cursor - AROUND_CURSOR) : cursor + AROUND_CURSOR]
     return value

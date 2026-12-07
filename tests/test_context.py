@@ -23,3 +23,24 @@ def test_window_traversal_never_reads_a_password_field(monkeypatch) -> None:
         context, "_get", lambda element, attribute: elements[element].get(attribute)
     )
     assert context._labels("window", until=float("inf")) == ["Priya Raman"]
+
+
+def test_the_cursor_is_read_from_a_range_in_either_shape(monkeypatch) -> None:
+    # PyObjC on macOS 26 gives the range as a plain (location, length) tuple, not a CFRange:
+    # reading .location raised, and the whole context was lost.
+    shapes = {
+        "tuple": (5, 0),
+        "struct": types.SimpleNamespace(location=5, length=0),
+    }
+    fake = types.SimpleNamespace(
+        kAXSelectedTextRangeAttribute="range",
+        kAXValueAttribute="value",
+        kAXValueCFRangeType="cfrange",
+        AXValueGetValue=lambda value, _kind, _none: (True, shapes[value]),
+    )
+    monkeypatch.setitem(sys.modules, "ApplicationServices", fake)
+    for shape in shapes:
+        element = {"range": shape, "value": "Hello world"}
+        monkeypatch.setattr(context, "_get", lambda element, attribute: element.get(attribute))
+        assert context.selected_range(element) == (5, 0)
+        assert context._around_cursor(element) == "Hello world"

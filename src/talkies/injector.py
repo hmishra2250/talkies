@@ -142,7 +142,7 @@ def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
 
     import ApplicationServices as AX
 
-    from .context import _get, _secure
+    from .context import _get, _secure, selected_range
 
     app = AX.AXUIElementCreateApplication(int(pid))
     AX.AXUIElementSetMessagingTimeout(app, 0.25)
@@ -152,13 +152,10 @@ def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
     if _secure(focused):
         raise EditRefused("Not in a password field")
     value = _get(focused, AX.kAXValueAttribute)
-    selected = _get(focused, AX.kAXSelectedTextRangeAttribute)
-    if not isinstance(value, str) or not value or selected is None:
+    span = selected_range(focused)
+    if not isinstance(value, str) or not value or span is None:
         return None
-    ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
-    if not ok:
-        return None
-    return focused, value, int(span.location), int(span.length)
+    return focused, value, span[0], span[1]
 
 
 def _mac_select(element: object, location: int, length: int) -> bool:
