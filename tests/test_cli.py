@@ -269,3 +269,71 @@ def test_doctor_names_the_cli_that_writes_up_meetings(monkeypatch) -> None:
     assert "Claude sonnet via Claude Code" in line and "Anthropic" in line
     monkeypatch.setattr("talkies.llm.cli_provider", lambda pid, model="": None)
     assert "not installed" in _write_up_line(config)
+
+
+def _voice_download_fakes(monkeypatch, tmp_path, *, setting: str = "auto"):
+    from talkies import cli, diarize
+    from talkies.config import BehaviorConfig, Config
+
+    monkeypatch.setattr(
+        diarize, "model_files", lambda offline=True: (tmp_path / "s", tmp_path / "e")
+    )
+    config = Config(behavior=BehaviorConfig(speaker_separation=setting))
+    monkeypatch.setattr(cli, "load_config", lambda: config)
+    return cli
+
+
+def _nemotron_stand_in(monkeypatch, model_files):
+    import sys
+    import types
+
+    import talkies
+
+    module = types.ModuleType("talkies.nemotron")
+    module.model_files = model_files
+    monkeypatch.setitem(sys.modules, "talkies.nemotron", module)
+    monkeypatch.setattr(talkies, "nemotron", module, raising=False)
+
+
+def test_the_voice_models_bring_nemotron_along(monkeypatch, tmp_path, capsys) -> None:
+    cli = _voice_download_fakes(monkeypatch, tmp_path)
+    asked: list[bool] = []
+
+    def model_files(*, offline=True):
+        asked.append(offline)
+        if offline:
+            raise FileNotFoundError("not in the cache")
+        return tmp_path / "nemotron"
+
+    _nemotron_stand_in(monkeypatch, model_files)
+    assert cli._download_model("voices") == 0
+    assert asked == [True, False]
+    assert "about 120 MB more" in capsys.readouterr().out
+
+
+def test_nemotron_missing_or_failing_never_breaks_the_voice_setup(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    import sys
+
+    import talkies
+
+    cli = _voice_download_fakes(monkeypatch, tmp_path)
+    monkeypatch.setitem(sys.modules, "talkies.nemotron", None)  # not in this install
+    monkeypatch.delattr(talkies, "nemotron", raising=False)
+    assert cli._download_model("voices") == 0
+
+    def offline_only(*, offline=True):
+        raise OSError("no network")
+
+    _nemotron_stand_in(monkeypatch, offline_only)
+    assert cli._download_model("voices") == 0
+    assert "classic way" in capsys.readouterr().out
+
+
+def test_the_classic_setting_downloads_no_nemotron(monkeypatch, tmp_path) -> None:
+    import pytest
+
+    cli = _voice_download_fakes(monkeypatch, tmp_path, setting="classic")
+    _nemotron_stand_in(monkeypatch, lambda **_: pytest.fail("Nemotron was fetched"))
+    assert cli._download_model("voices") == 0
