@@ -261,15 +261,101 @@ every measurement are in [meetings.md](meetings.md).
   Either way the write-up is saved in the meeting and at the top of its Markdown note.
   **With Claude** or **With ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
   the transcript, like Ask; its answer stays in the assistant and is not brought back.
+- **Your own templates.** Settings › Write-up templates lists the built-in templates and yours.
+  **New template** takes a name, instructions (what to write, for whom, how long) and, if you
+  like, sections, one per line, which the write-up uses as headings in that order. Built-in
+  templates can't be changed; **Duplicate** one to start from it. Yours are kept in
+  `~/.config/talkies/templates.json` and appear on the Meetings page, in the "Write up … notes
+  with" row in History, in `talkies write-up --template` (by id or name) and in MCP's Write Up
+  Notes prompt. `talkies templates` lists, shows, adds, edits, duplicates and deletes them:
+
+  ```bash
+  talkies templates add --name "Sales call" --instructions "Notes for the account team." \
+    --section "Pain points" --section "Budget" --section "Next steps"
+  talkies write-up --template "Sales call"
+  ```
+- **Titles.** A meeting is named after its call app ("Zoom call") until you **Rename** it in its
+  pane in History. The title is what folder rules, Send to and the history list use.
 - **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
-  ChatGPT, Claude Code or Codex write-up, Ask about your meetings, or MCP. A write-up on your
-  computer is still allowed.
+  ChatGPT, Claude Code or Codex write-up, Ask about your meetings, MCP, or Send to. A write-up on
+  your computer is still allowed.
 - **AI assistants (MCP).** `talkies mcp` lets Claude Desktop, Claude Code and other MCP clients
   read the live meeting and your history, and offers prompts such as "Catch me up". See
   [mcp.md](mcp.md).
 
 FaceTime calls aren't detected yet; record them from the menu bar.
+
+## Folders
+
+Dictations, voice notes and meetings can each be in one folder.
+
+- **Make, rename and delete** folders in Settings › Folders. Deleting a folder keeps what was in
+  it; those items are then in no folder.
+- **File an item** from its pane in History: choose a folder, or **New folder…** to make one and
+  put the item in it.
+- **Several at once.** ⌘-click (Ctrl-click on Linux) items in the list to choose them, or
+  Shift-click for a range; the pane then files them all together.
+- **Filter** History with the filter menu: a folder, or "Not in a folder". Search works within
+  the filter.
+- **Rules.** Give a folder a rule ("meetings whose title contains *Acme*"), and meetings whose
+  title contains it go into that folder when they are saved or renamed. Matching ignores case. A
+  meeting already in a folder isn't moved; if several rules match, the first folder by name wins.
+- **Terminal and MCP.**
+
+  ```bash
+  talkies folders                               # list, with counts and rules
+  talkies folders create Clients --rule Acme    # make one, with a rule
+  talkies folders move 12 14 --to Clients       # file items (--out takes them out)
+  talkies history --folder Clients --search launch
+  ```
+
+  MCP's `list_folders` lists them; `list_meetings` and `search_transcripts` take a `folder`.
+
+Folders are kept in the history database. Opening an older database adds the folder column and
+table to it and changes nothing else; older versions of Talkies can still read it.
+
+## Send to other tools
+
+Talkies can send a meeting's or voice note's notes and transcript to another tool. Nothing is set
+up at first, and nothing is sent until you press **Send** or turn on auto-send for a destination.
+
+**Set up a destination** in Settings › Send to other tools › **Add destination**:
+
+| Kind | What you paste | What Talkies sends |
+| --- | --- | --- |
+| Webhook (Zapier, Make, n8n, your own) | The hook's `https://` address (`http://` only on this computer) | One JSON `POST`: `source`, `type` (`meeting` or `voice_note`), `id`, `title`, `created_at`, `duration_seconds`, `folder`, and the parts you choose: `notes` and `my_notes`, `transcript` |
+| Slack | An incoming webhook address, `https://hooks.slack.com/services/…` | One message (`{"text": …}`): the title, date, length and folder, then the parts you choose, in Slack's formatting. Past about 40,000 characters it is cut and says so |
+| Notion | An internal integration's key, and the link to a page or database shared with that integration | A new page under it, titled after the meeting, with the parts you choose as headings, lists, to-dos and paragraphs. A long transcript is sent in batches of 100 blocks |
+
+For Notion, make an integration at notion.so/my-integrations, then on the page choose ••• ›
+Connections and add it. For a database, say which column is its title (usually "Name").
+
+**Send.** In History, open a meeting or voice note and press **Send to…**. Choose where, and
+**Notes**, **Transcript** or both; the pane shows exactly what will be sent (the method, address,
+headers and body, with the secret parts masked) before you press **Send**. The pane then says
+when it was sent, or why it wasn't ("Slack answered 404 Not Found: no_service", "Couldn't reach
+hooks.example.com: …") with **Retry**.
+
+**Auto-send.** Each destination has a menu: "Only when you press Send" (the default), "The
+notes, after each write-up", or "Notes and transcript, after each write-up". A notification says
+whether it was sent.
+
+**What is kept safe.**
+- Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
+- Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
+  (0600). They are not stored in the macOS Keychain. The window is only told where each
+  destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing
+  keeps what is saved.
+- They are taken out of logs and of any error message, and the log names only the kind of
+  destination.
+- Talkies sends straight to the address: it doesn't follow redirects, and gives up after 20
+  seconds.
+
+**What has been tested.** The webhook and Slack requests are tested against a local test server.
+The Notion requests follow Notion's public API reference (`POST /v1/pages` with
+`Notion-Version: 2026-03-11`, then `PATCH /v1/blocks/{id}/children`) and are unit-tested against
+a local server only; they have not been tried against Notion itself.
 
 ## macOS
 
@@ -484,6 +570,8 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | What | Where |
 | --- | --- |
 | Settings | `~/.config/talkies/config.toml` |
+| Your write-up templates | `~/.config/talkies/templates.json` |
+| Send-to destinations (addresses and keys, 0600) | `~/.config/talkies/destinations.json` |
 | History database | `~/.local/state/talkies/history.sqlite3` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
@@ -525,7 +613,9 @@ talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+S
 talkies meeting         # start/stop mic + default speaker capture
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
-talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
+talkies write-up        # write up the latest meeting (--template ID|NAME, --with local|claude|chatgpt)
+talkies templates       # write-up templates: list, show, add, edit, duplicate, delete
+talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies command         # Command Mode: run, say what to do, run again
@@ -539,7 +629,7 @@ talkies setup           # Linux: speech models, service and shortcuts for this u
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only
 talkies status
-talkies history
+talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
 talkies doctor
 talkies restart
 ```

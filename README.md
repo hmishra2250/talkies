@@ -77,8 +77,8 @@ people on the call are told apart by voice, on this computer, and you name them 
 ### Write-ups
 
 A summary, decisions and action items from a template (general, standup, 1:1, interview,
-customer call), written by a model on your computer, or by Claude Code or Codex if you choose
-them.
+customer call, or one you write), by a model on your computer, or by Claude Code or Codex if you
+choose them. File meetings in folders and send the notes to Slack, Notion or a webhook.
 
 </td>
 <td valign="top">
@@ -265,8 +265,13 @@ More: [Dictation reference](docs/guide.md#dictation).
   (Ollama, LM Studio or llama-server, on `localhost` only) or Claude Code or Codex writes it and
   it is saved at the top of the meeting's Markdown note. **With Claude** or **With ChatGPT** opens
   that assistant with the transcript instead; the answer stays there.
+- **Your own templates.** Settings › Write-up templates: give a template a name, instructions
+  and, if you like, the sections to use. Built-in templates can't be changed but can be
+  duplicated and edited. Yours appear wherever you choose a template: the Meetings page, History,
+  `talkies write-up --template` and MCP.
+- **Rename a meeting** from its pane in History (**Rename**), so you can find it again.
 - **Make private** and the meeting is never handed to an assistant: not through Ask, the paste
-  shortcut, a cloud write-up or MCP. A write-up on your computer is still allowed.
+  shortcut, a cloud write-up, MCP or Send to. A write-up on your computer is still allowed.
 
 More: [docs/meetings.md](docs/meetings.md) and the [Meetings guide](docs/guide.md#meetings).
 
@@ -295,6 +300,41 @@ written up and made private like meetings.
   notes, and shows the answer with clickable citations. Private meetings are never searched.
   With a local model, nothing leaves the computer; with Claude Code or Codex, the excerpts go to
   Anthropic or OpenAI.
+
+</details>
+
+<details>
+<summary><b>Folders</b>: file dictations, notes and meetings</summary>
+
+- Make folders in Settings › Folders, or from **New folder…** in an item's pane in History.
+- Put an item in a folder from its pane. To move several, ⌘-click (Ctrl-click on Linux) or
+  Shift-click them in the list.
+- Filter History by folder, or by "Not in a folder", with the filter menu.
+- A folder can have a rule: meetings whose title contains a phrase go into it when they are saved
+  or renamed. A meeting already in a folder stays where it is.
+- `talkies folders` and `talkies history --folder` do the same from the terminal; MCP can list
+  folders and search within one.
+
+</details>
+
+<details>
+<summary><b>Send to other tools</b>: a webhook, Slack or Notion</summary>
+
+Add a destination in Settings › Send to other tools:
+
+- **Webhook**: Talkies posts JSON to the address (Zapier Catch Hook, Make custom webhook, n8n
+  Webhook node, or your own server).
+- **Slack**: an incoming-webhook address; Talkies posts one message to that channel.
+- **Notion**: an integration key and the page (or database) to add pages under.
+
+Then press **Send to…** on a meeting or voice note in History, choose the notes, the transcript
+or both, and Talkies shows exactly what will be sent before you press Send. If it fails, the pane
+says why in plain words and offers **Retry**. Each destination can also send by itself after each
+write-up; that is off until you turn it on. Private items are never sent.
+
+The webhook and Slack formats are tested against a local test server. **The Notion requests are
+built from Notion's public API docs and unit-tested only; they have not been tried against
+Notion itself.**
 
 </details>
 
@@ -334,6 +374,8 @@ talkies meeting         # start/stop a meeting (microphone + speakers)
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
 talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
+talkies templates       # your write-up templates: list, show, add, edit, duplicate, delete
+talkies folders         # list, create, rename, rule, delete; move IDs --to FOLDER
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Maya, --again, --people)
 talkies command         # Command Mode: say what to do with the selected text
@@ -358,9 +400,14 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, and **Ask about your meetings** sends the matching excerpts, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it |
 | What Talkies reads on screen for spelling names (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
-| Rewrite by app and Command Mode (local models only, on `localhost`) | |
+| Rewrite by app and Command Mode (local models only, on `localhost`) | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
+| Your templates and folders | |
 
 - **Private meetings and notes are never sent**, by any of the routes above.
+- **Send-to addresses and keys** (a Slack webhook address and a Notion key let anyone holding
+  them post) are kept in `~/.config/talkies/destinations.json`, readable by your account only
+  (0600), not in the macOS Keychain. The window is told only where each one sends, and they are
+  taken out of logs and error messages.
 - **No telemetry, no account.** Transcribing never contacts the network
   (`transcription.offline`, on by default).
 - **The window's data is behind a key.** The dashboard binds to `127.0.0.1` only, and every API

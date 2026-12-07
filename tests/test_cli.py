@@ -428,6 +428,8 @@ def test_folders_from_the_command_line(capsys) -> None:
     assert cli.main(["folders", "create", "Work", "--rule", "acme"]) == 0
     assert cli.main(["folders", "move", str(second), "--to", "work"]) == 0
     assert "Moved 1 to Work" in capsys.readouterr().out
+    assert cli.main(["folders", "move", "999", "--to", "Work"]) == 1
+    assert "No item 999 in History" in capsys.readouterr().err
     cli.main(["folders", "list"])
     assert "Work" in (listed := capsys.readouterr().out) and "1 item, meetings titled" in listed
     cli.main(["history", "--folder", "Work"])
@@ -444,5 +446,5 @@ def test_folders_from_the_command_line(capsys) -> None:
     assert cli.main(["folders", "create", "clients"]) == 1
     assert "already a folder called Clients" in capsys.readouterr().err
     assert cli.main(["folders", "delete", "Clients"]) == 0
-    assert "its 1 item stay in History" in capsys.readouterr().out
+    assert "its 1 item stays in History" in capsys.readouterr().out
     assert store.get(second)["folder_id"] is None and store.get(first) is not None

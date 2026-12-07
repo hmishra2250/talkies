@@ -1383,6 +1383,10 @@ def _folders(args: argparse.Namespace) -> int:
             made = store.create_folder(args.name, args.rule)
             print(f"Made {made['name']} (folder {made['id']})")
             return 0
+        if action == "move":
+            missing = [i for i in args.ids if store.get(i) is None]
+            if missing:
+                raise ValueError(f"No item {', '.join(map(str, missing))} in History")
         if action == "move" and args.out:
             print(f"Took {store.move_to_folder(args.ids, None)} out of their folder")
             return 0
@@ -1405,7 +1409,8 @@ def _folders(args: argparse.Namespace) -> int:
         elif action == "delete":
             moved = store.delete_folder(folder_id)
             items = f"{moved} item{'s' if moved != 1 else ''}"
-            print(f"Deleted {folder['name']}; its {items} stay in History")
+            stay = "stays" if moved == 1 else "stay"
+            print(f"Deleted {folder['name']}; its {items} {stay} in History")
         elif action == "move":
             moved = store.move_to_folder(args.ids, folder_id)
             print(f"Moved {moved} to {folder['name']}")
