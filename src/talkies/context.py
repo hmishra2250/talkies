@@ -1,10 +1,13 @@
 """What the window being dictated into shows: text around the cursor, its title, its labels.
 
 Wispr Flow, Superwhisper and Aqua read the screen so names come out spelled as they appear
-there. Talkies reads it through Accessibility when a dictation starts, in a thread of its own
-while the microphone records, and keeps only the names and terms in it (``text.context_terms``)
-for that one dictation: nothing is stored, logged or sent anywhere. Password fields are never
-read. macOS only for now; elsewhere, and without Accessibility permission, there is no context.
+there. Talkies reads it when a dictation starts, in a thread of its own while the microphone
+records, and keeps only the names and terms in it (``text.context_terms``) for that one
+dictation: nothing is stored, logged or sent anywhere. Password fields are never read.
+
+macOS: through Accessibility (without the permission, no context); when an app exposes next
+to nothing there and the user has turned on screen reading, the window's pixels are read with
+Vision instead (ocr.py). Linux: through AT-SPI, in a helper (linux_context.py).
 """
 
 from __future__ import annotations
@@ -31,14 +34,14 @@ DEADLINE = 0.25  # seconds: a slow app gives less context, never a slower dictat
 AX_TIMEOUT = 0.05  # per Accessibility call
 
 
-def capture(pid: str | None) -> Future[list[str]]:
+def capture(pid: str | None, *, ocr: bool = False) -> Future[list[str]]:
     """Start reading the app's context in the background; the future holds its text parts."""
 
     future: Future[list[str]] = Future()
 
     def work() -> None:
         try:
-            future.set_result(read(pid))
+            future.set_result(read(pid, ocr=ocr))
         except Exception as exc:  # noqa: BLE001 - context is optional
             LOG.debug("No context: %s", exc)
             future.set_result([])
@@ -47,21 +50,64 @@ def capture(pid: str | None) -> Future[list[str]]:
     return future
 
 
-def read(pid: str | None, *, deadline: float = DEADLINE) -> list[str]:
-    """Text near the cursor, the window's title, then text the window shows, nearest first."""
+def read(pid: str | None, *, deadline: float = DEADLINE, ocr: bool = False) -> list[str]:
+    """Text near the cursor, the window's title, then text the window shows, nearest first.
 
-    if not IS_MACOS or not pid:
+    With ``ocr`` (macOS), an app whose Accessibility text is next to nothing has its window's
+    text read from the screen instead (ocr.py), when Talkies may record the screen.
+    """
+
+    if not IS_MACOS:
+        from . import linux_context
+
+        return linux_context.read(pid)
+    if not pid:
         return []
+    window = front_window(pid) if ocr else None  # the window dictated into, before all else
+    parts, title, capturable = _read_ax(pid, deadline)
+    if ocr and capturable and window is not None:
+        from . import ocr as screen
+
+        if screen.too_little(parts, title):
+            parts = [*parts, *screen.read(pid, window)]
+    return parts
+
+
+def front_window(pid: str) -> int | None:
+    """The window number of the app's frontmost normal window (the one dictated into), from
+    the window server's front-to-back list; None when it has none on screen."""
+
+    try:
+        import Quartz
+    except ImportError:
+        return None
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+        Quartz.kCGNullWindowID,
+    )
+    for window in windows or ():
+        if window.get(Quartz.kCGWindowLayer, 1) == 0:
+            if str(window.get(Quartz.kCGWindowOwnerPID)) == str(pid):
+                return int(window.get(Quartz.kCGWindowNumber))
+            return None  # another app's window is in front: not the one dictated into
+    return None
+
+
+def _read_ax(pid: str, deadline: float) -> tuple[list[str], str, bool]:
+    """(the parts Accessibility gives, the window's title, whether its pixels may be read): never
+    with a password field focused, nor when Accessibility can't say whether one is."""
+
     import ApplicationServices as AX
 
     if not AX.AXIsProcessTrusted():
-        return []
+        return [], "", False
     until = time.monotonic() + deadline
     app = AX.AXUIElementCreateApplication(int(pid))
     AX.AXUIElementSetMessagingTimeout(app, AX_TIMEOUT)
     parts: list[str] = []
     focused = _get(app, AX.kAXFocusedUIElementAttribute)
-    if focused is not None and not _secure(focused):
+    secure = focused is not None and _secure(focused)
+    if focused is not None and not secure:
         parts.append(_around_cursor(focused))
     # The control's own window first: for an app not in front macOS 26 can answer the
     # focused-window question with the application itself, which is no window at all.
@@ -75,10 +121,11 @@ def read(pid: str | None, *, deadline: float = DEADLINE) -> list[str]:
             window = candidate
             break
     if window is None:
-        return [p for p in parts if p]
-    parts.append(str(_get(window, AX.kAXTitleAttribute) or ""))
+        return [p for p in parts if p], "", not secure
+    title = str(_get(window, AX.kAXTitleAttribute) or "")
+    parts.append(title)
     parts.extend(_labels(window, until))
-    return [p for p in parts if p]
+    return [p for p in parts if p], title, not secure
 
 
 def _get(element: Any, attribute: str) -> Any:
@@ -168,3 +215,71 @@ def _labels(window: Any, until: float) -> list[str]:
         queue[:0] = first  # the page itself before what's around it
         queue.extend(c for c in children if c not in first)
     return found
+
+
+def python_offset(text: str, utf16: int) -> int:
+    """Accessibility counts UTF-16 code units (an emoji is two); Python counts characters."""
+
+    return len(text.encode("utf-16-le")[: 2 * max(0, utf16)].decode("utf-16-le", "ignore"))
+
+
+class MacField:
+    """The focused text field of the app ``pid`` (field_watch.Field), through Accessibility: the one
+    a dictation was just pasted into. Its text is read only to find the dictation in it."""
+
+    def __init__(self, pid: str) -> None:
+        import ApplicationServices as AX
+
+        self.pid = str(pid)
+        self._app = AX.AXUIElementCreateApplication(int(pid))
+        AX.AXUIElementSetMessagingTimeout(self._app, AX_TIMEOUT * 4)
+        self._element = _get(self._app, AX.kAXFocusedUIElementAttribute)
+
+    def read(self) -> str | None:
+        import ApplicationServices as AX
+
+        if self._element is None or _secure(self._element):
+            return None
+        value = _get(self._element, AX.kAXValueAttribute)
+        if not isinstance(value, str) or len(value) > VALUE_LIMIT:
+            return None
+        return value
+
+    def cursor(self) -> int | None:
+        import ApplicationServices as AX
+
+        if self._element is None:
+            return None
+        selected = _get(self._element, AX.kAXSelectedTextRangeAttribute)
+        if selected is None:
+            return None
+        ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
+        if not ok:
+            return None
+        return python_offset(self.read() or "", int(span.location))
+
+    def focused(self) -> bool:
+        import ApplicationServices as AX
+        import CoreFoundation as CF
+
+        from .macos import frontmost_app
+
+        if self._element is None or frontmost_app()[0] != self.pid:
+            return False
+        now = _get(self._app, AX.kAXFocusedUIElementAttribute)
+        return now is not None and bool(CF.CFEqual(now, self._element))
+
+
+def field(target: str | None) -> Any:
+    """The text field a dictation went into, to watch for fixes (field_watch.watch); None when it
+    can't be read here (no Accessibility permission, or no app)."""
+
+    if not target:
+        return None
+    if IS_MACOS:
+        import ApplicationServices as AX
+
+        if not AX.AXIsProcessTrusted():
+            return None
+        return MacField(target)
+    return None  # Linux: linux_context.watch_edits runs the watch in its AT-SPI helper

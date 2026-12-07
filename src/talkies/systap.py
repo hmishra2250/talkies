@@ -84,13 +84,19 @@ def build(*, force: bool = False) -> Path | None:
 
     if not supported():
         return None
+    return build_tool(HELPER_NAME, _source(), helper_path(), force=force)
+
+
+def build_tool(name: str, source: bytes, path: Path, *, force: bool = False) -> Path | None:
+    """Compile a Swift command-line helper (talkies-systap, talkies-ocr) to ``path`` in the
+    data folder, or use the signed copy in Talkies.app; None when there are no developer tools
+    or it doesn't compile (not tried again for the same source unless forced)."""
+
     from .macos_bundle import bundled_helper
 
-    bundled = bundled_helper(HELPER_NAME)
+    bundled = bundled_helper(name)
     if bundled is not None:
         return bundled  # signed with Talkies.app: never rebuilt in place
-    path = helper_path()
-    source = _source()
     digest = hashlib.sha256(source).hexdigest()
     stamp = path.with_suffix(".sha256")
     failed = path.with_suffix(".failed")
@@ -100,7 +106,7 @@ def build(*, force: bool = False) -> Path | None:
         return None
     swiftc = shutil.which("swiftc")
     if swiftc is None or not _developer_tools():
-        LOG.info("No developer tools (xcode-select --install); meetings need BlackHole instead")
+        LOG.info("No developer tools (xcode-select --install) to build %s", name)
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     source_path = path.with_suffix(".swift")
@@ -114,7 +120,7 @@ def build(*, force: bool = False) -> Path | None:
         check=False,
     )
     if result.returncode != 0:
-        LOG.warning("Could not build %s: %s", HELPER_NAME, result.stderr.strip()[-2000:])
+        LOG.warning("Could not build %s: %s", name, result.stderr.strip()[-2000:])
         building.unlink(missing_ok=True)
         failed.write_text(digest + "\n")
         return None

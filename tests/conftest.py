@@ -51,6 +51,14 @@ def not_a_wayland_session(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_real_microphones(monkeypatch):
+    """The service's Automatic microphone never lists this machine's devices (ffmpeg, pactl,
+    system_profiler) in a test: none are connected unless a test says so."""
+
+    monkeypatch.setattr(daemon, "input_devices", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def no_real_window(monkeypatch):
     """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
 

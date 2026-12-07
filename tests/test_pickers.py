@@ -179,20 +179,61 @@ PACTL_SHORT = (
     "50\talsa_input.usb-Shure_MV7-00.mono-fallback\tPipeWire\ts16le 1ch 48000Hz\tRUNNING\n"
 )
 PACTL_JSON = [
-    {"name": "alsa_input.pci-0000_00_1f.3.analog-stereo", "description": "Built-in Audio"},
-    {"name": "alsa_input.usb-Shure_MV7-00.mono-fallback", "description": "Shure MV7 Mono"},
+    {
+        "name": "alsa_input.pci-0000_00_1f.3.analog-stereo",
+        "description": "Built-in Audio",
+        "properties": {"device.bus": "pci", "device.class": "sound"},
+    },
+    {
+        "name": "alsa_input.usb-Shure_MV7-00.mono-fallback",
+        "description": "Shure MV7 Mono",
+        "properties": {"device.bus": "usb", "device.class": "sound"},
+    },
 ]
 
 
-def test_macos_lists_avfoundations_audio_inputs() -> None:
+SYSTEM_PROFILER = {
+    "SPAudioDataType": [
+        {
+            "_items": [
+                {
+                    "_name": "MacBook Air Microphone",
+                    "coreaudio_device_input": 1,
+                    "coreaudio_device_transport": "coreaudio_device_type_builtin",
+                },
+                {
+                    "_name": "Shure MV7",
+                    "coreaudio_device_input": 1,
+                    "coreaudio_device_transport": "coreaudio_device_type_usb",
+                },
+                {
+                    "_name": "BlackHole 2ch",
+                    "coreaudio_device_input": 2,
+                    "coreaudio_device_transport": "coreaudio_device_type_virtual",
+                },
+                {
+                    "_name": "MacBook Air Speakers",
+                    "coreaudio_device_output": 2,
+                    "coreaudio_device_transport": "coreaudio_device_type_builtin",
+                },
+            ]
+        }
+    ]
+}
+
+
+def test_macos_lists_avfoundations_audio_inputs_best_first() -> None:
     def run(command, **_kwargs):
+        if command[0] == "system_profiler":
+            return SimpleNamespace(returncode=0, stdout=json.dumps(SYSTEM_PROFILER), stderr="")
         assert command[:2] == ["ffmpeg", "-hide_banner"]
         return SimpleNamespace(returncode=1, stdout="", stderr=AVFOUNDATION)
 
+    # The USB microphone before the built-in one, the loopback device last.
     assert audio.input_devices(run, macos=True) == [
-        {"value": "MacBook Air Microphone", "label": "MacBook Air Microphone"},
-        {"value": "Shure MV7", "label": "Shure MV7"},
-        {"value": "BlackHole 2ch", "label": "BlackHole 2ch"},
+        {"value": "Shure MV7", "label": "Shure MV7", "kind": "external"},
+        {"value": "MacBook Air Microphone", "label": "MacBook Air Microphone", "kind": "builtin"},
+        {"value": "BlackHole 2ch", "label": "BlackHole 2ch", "kind": "virtual"},
     ]
 
 
@@ -204,9 +245,11 @@ def test_macos_without_ffmpeg_lists_them_through_pyav(monkeypatch) -> None:
     def run(_command, **_kwargs):
         raise FileNotFoundError("ffmpeg")
 
-    assert [device["value"] for device in audio.input_devices(run, macos=True)][:2] == [
-        "MacBook Air Microphone",
+    # No system_profiler answer either: the names alone still rank them.
+    assert [device["value"] for device in audio.input_devices(run, macos=True)] == [
         "Shure MV7",
+        "MacBook Air Microphone",
+        "BlackHole 2ch",
     ]
 
 
@@ -219,8 +262,16 @@ def test_linux_lists_sources_without_monitors_by_their_description() -> None:
         raise AssertionError(command)
 
     assert audio.input_devices(run, macos=False) == [
-        {"value": "alsa_input.pci-0000_00_1f.3.analog-stereo", "label": "Built-in Audio"},
-        {"value": "alsa_input.usb-Shure_MV7-00.mono-fallback", "label": "Shure MV7 Mono"},
+        {
+            "value": "alsa_input.usb-Shure_MV7-00.mono-fallback",
+            "label": "Shure MV7 Mono",
+            "kind": "external",
+        },
+        {
+            "value": "alsa_input.pci-0000_00_1f.3.analog-stereo",
+            "label": "Built-in Audio",
+            "kind": "builtin",
+        },
     ]
 
 
@@ -231,8 +282,8 @@ def test_linux_without_json_shows_source_names_and_without_pactl_nothing() -> No
         return SimpleNamespace(returncode=0, stdout=PACTL_SHORT, stderr="")
 
     assert [device["label"] for device in audio.input_devices(old_pactl, macos=False)] == [
-        "alsa_input.pci-0000_00_1f.3.analog-stereo",
         "alsa_input.usb-Shure_MV7-00.mono-fallback",
+        "alsa_input.pci-0000_00_1f.3.analog-stereo",
     ]
 
     def no_pactl(_command, **_kwargs):
@@ -405,11 +456,17 @@ def test_speech_settings_lists_the_choices_and_the_microphones(tmp_path: Path, m
     assert settings["language"] == "en" and settings["model"] == "auto"
     assert settings["languages"][0]["value"] == AUTO_LANGUAGE
     assert settings["models"][0]["value"] == "auto"
-    assert settings["microphone"] == "default" and settings["microphone_missing"] is False
+    assert settings["microphone"] == "auto" and settings["microphone_missing"] is False
     assert settings["microphones"] == [
+        {"value": "auto", "label": "Automatic"},
         {"value": "default", "label": "System default"},
         {"value": "Shure MV7", "label": "Shure"},
     ]
+    assert settings["automatic"] == {
+        "value": "Shure MV7",
+        "label": "Shure",
+        "reason": "an external microphone",
+    }
 
 
 def test_a_microphone_is_saved_and_used_from_the_next_recording(
@@ -508,3 +565,271 @@ def test_the_window_reads_the_pickers_and_sends_a_choice(tmp_path: Path) -> None
         {"command": "speech_settings"},
         {"command": "set_option", "key": "language", "value": "de"},
     ]
+
+
+# --- Automatic: the microphones ranked -----------------------------------------------------------
+
+
+def _ranked(devices: list[dict]) -> list[str]:
+    return [device["value"] for device in audio.rank_microphones(devices)]
+
+
+def test_a_mac_ranks_headset_then_external_then_built_in_bluetooth_and_virtual_last() -> None:
+    devices = [
+        {
+            "value": "MacBook Pro Microphone",
+            "label": "MacBook Pro Microphone",
+            "transport": "builtin",
+        },
+        {"value": "BlackHole 2ch", "label": "BlackHole 2ch", "transport": "virtual"},
+        {"value": "AirPods Pro", "label": "AirPods Pro", "transport": "bluetooth"},
+        {
+            "value": "Demo iPhone Microphone",
+            "label": "Demo iPhone Microphone",
+            "transport": "unknown",
+        },
+        {
+            "value": "Studio Display Microphone",
+            "label": "Studio Display Microphone",
+            "transport": "usb",
+        },
+        {"value": "Yeti Stereo Microphone", "label": "Yeti Stereo Microphone", "transport": "usb"},
+        {"value": "USB Headset", "label": "USB Headset", "transport": "usb"},
+        {"value": "Aggregate Device", "label": "Aggregate Device", "transport": "aggregate"},
+        {"value": "ZoomAudioDevice", "label": "ZoomAudioDevice", "transport": "virtual"},
+    ]
+    assert _ranked(devices) == [
+        "USB Headset",
+        "Yeti Stereo Microphone",
+        "Studio Display Microphone",
+        "MacBook Pro Microphone",
+        "AirPods Pro",
+        "BlackHole 2ch",
+        "Aggregate Device",
+        "ZoomAudioDevice",
+        "Demo iPhone Microphone",
+    ]
+    chosen, reason = audio.automatic_microphone(devices)
+    assert chosen["value"] == "USB Headset" and "headset" in reason
+
+
+def test_a_mac_without_transports_ranks_by_name() -> None:
+    names = [
+        "MacBook Air Microphone",
+        "AirPods",
+        "Loopback Audio",
+        "Demo iPhone Microphone",
+        "Shure MV7",
+    ]
+    devices = [{"value": name, "label": name} for name in names]
+    assert _ranked(devices) == [
+        "Shure MV7",
+        "MacBook Air Microphone",
+        "AirPods",
+        "Loopback Audio",
+        "Demo iPhone Microphone",
+    ]
+
+
+HDA = "alsa_input.pci-0000_00_1f.3-platform-skl_hda_dsp_generic.HiFi__hw_sofhdadsp"
+LINUX_SOURCES = [
+    {
+        "name": f"{HDA}__source",
+        "description": "Headphones Stereo Microphone",
+        "active_port": "[In] Mic2",
+        "ports": [{"name": "[In] Mic2", "availability": "not available"}],
+        "properties": {"device.bus": "pci", "device.class": "sound"},
+    },
+    {
+        "name": f"{HDA}_6__source",
+        "description": "Digital Microphone",
+        "active_port": "[In] Mic1",
+        "ports": [{"name": "[In] Mic1", "availability": "availability unknown"}],
+        "properties": {"device.bus": "pci", "device.class": "sound"},
+    },
+    {
+        "name": "bluez_input.00_11_22_33_44_55.0",
+        "description": "Demo Buds",
+        "properties": {"device.bus": "bluetooth", "device.form_factor": "headset"},
+    },
+    {
+        "name": "alsa_input.usb-Demo_Webcam-02.analog-stereo",
+        "description": "Demo Webcam Analog Stereo",
+        "properties": {"device.bus": "usb", "device.form_factor": "webcam"},
+    },
+    {
+        "name": "alsa_input.usb-Demo_Headset-00.mono-fallback",
+        "description": "Demo Headset Mono",
+        "properties": {"device.bus": "usb", "device.form_factor": "headset"},
+    },
+    {
+        "name": "echo-cancel-source",
+        "description": "Echo-Cancel Source",
+        "properties": {"media.class": "Audio/Source/Virtual", "device.class": "filter"},
+    },
+]
+
+
+def _linux_run(sources: list[dict]):
+    short = "".join(
+        f"{i}\t{s['name']}\tPipeWire\ts16le 1ch 48000Hz\tIDLE\n" for i, s in enumerate(sources)
+    )
+    short += "99\talsa_output.pci-0000_00_1f.3.analog-stereo.monitor\tPipeWire\ts32le\tIDLE\n"
+
+    def run(command, **_kwargs):
+        if command == ["pactl", "list", "short", "sources"]:
+            return SimpleNamespace(returncode=0, stdout=short, stderr="")
+        if command == ["pactl", "-f", "json", "list", "sources"]:
+            return SimpleNamespace(returncode=0, stdout=json.dumps(sources), stderr="")
+        raise AssertionError(command)
+
+    return run
+
+
+def test_linux_ranks_usb_headset_first_and_skips_an_empty_jack() -> None:
+    devices = audio.input_devices(_linux_run(LINUX_SOURCES), macos=False)
+    assert [(device["label"], device["kind"]) for device in devices] == [
+        ("Demo Headset Mono", "headset"),
+        ("Demo Webcam Analog Stereo", "camera"),
+        ("Digital Microphone", "builtin"),
+        ("Demo Buds", "bluetooth"),
+        ("Echo-Cancel Source", "virtual"),
+        ("Headphones Stereo Microphone", "unplugged"),  # nothing in the headset jack
+    ]
+    assert audio.automatic_microphone(devices)[0]["label"] == "Demo Headset Mono"
+    # Unplug the USB headset and the webcam: the laptop's own microphone, not the Bluetooth one.
+    rest = [s for s in LINUX_SOURCES if "usb" not in s["name"]]
+    chosen, reason = audio.automatic_microphone(audio.input_devices(_linux_run(rest), macos=False))
+    assert chosen["label"] == "Digital Microphone" and "built-in" in reason
+
+
+def test_a_plugged_in_jack_headset_ranks_first() -> None:
+    plugged = [dict(source) for source in LINUX_SOURCES[:2]]
+    plugged[0]["ports"] = [{"name": "[In] Mic2", "availability": "available"}]
+    devices = audio.input_devices(_linux_run(plugged), macos=False)
+    assert [device["kind"] for device in devices] == ["headset", "builtin"]
+
+
+def test_automatic_never_picks_a_virtual_or_iphone_microphone() -> None:
+    devices = [
+        {"value": "BlackHole 2ch", "label": "BlackHole 2ch"},
+        {"value": "Demo iPhone Microphone", "label": "Demo iPhone Microphone"},
+    ]
+    chosen, reason = audio.automatic_microphone(devices)
+    assert chosen is None and "choose one" in reason
+    assert audio.automatic_microphone([]) == (
+        None,
+        "no microphone was found, so the system default is used",
+    )
+    chosen, _ = audio.automatic_microphone([*devices, {"value": "AirPods", "label": "AirPods"}])
+    assert chosen["value"] == "AirPods"  # Bluetooth beats no microphone at all
+
+
+class DeviceRecorder(FakeRecorder):
+    """Records which device each recording opened."""
+
+    def __init__(self, config) -> None:
+        super().__init__()
+        self.config = config
+        self.opened: list[str] = []
+        self.missing: set[str] = set()
+
+    def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+        if self.config.microphone in self.missing:
+            raise AudioError(f"{self.config.microphone} is gone")
+        self.opened.append(self.config.microphone)
+        super().start(path, include_system_audio=include_system_audio)
+
+
+def _mic_service(tmp_path: Path, monkeypatch, devices: list[dict]):
+    instance, _warmed = _service(tmp_path, monkeypatch)
+    listing = [dict(device) for device in devices]
+    monkeypatch.setattr(daemon, "input_devices", lambda: audio.rank_microphones(listing))
+    instance.recorder = DeviceRecorder(instance.config.audio)
+    return instance, listing
+
+
+MAC_DEVICES = [
+    {"value": "MacBook Air Microphone", "label": "MacBook Air Microphone", "transport": "builtin"},
+    {"value": "USB Headset", "label": "USB Headset", "transport": "usb"},
+]
+
+
+def test_automatic_records_with_the_best_microphone_and_settings_say_why(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _listing = _mic_service(tmp_path, monkeypatch, MAC_DEVICES)
+    assert instance.config.audio.microphone == "auto"
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.recorder.opened == ["USB Headset"]
+    assert instance.config.audio.microphone == "auto"  # the setting itself stays Automatic
+    automatic = instance.handle({"command": "speech_settings"})["automatic"]
+    assert automatic["label"] == "USB Headset" and "nearest your mouth" in automatic["reason"]
+
+
+def test_a_microphone_chosen_by_name_stays_chosen_over_a_better_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _listing = _mic_service(tmp_path, monkeypatch, MAC_DEVICES)
+    assert _set(instance, "microphone", "MacBook Air Microphone")["ok"] is True
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.recorder.opened == ["MacBook Air Microphone"]
+    assert load_config().audio.microphone == "MacBook Air Microphone"
+    assert _set(instance, "microphone", "auto")["ok"] is True
+    assert load_config().audio.microphone == "auto"
+
+
+def test_automatics_pick_unplugged_falls_back_and_is_picked_again(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, listing = _mic_service(tmp_path, monkeypatch, MAC_DEVICES)
+    instance.rank_microphones()  # the headset, looked up a moment ago
+    listing.pop()  # and then unplugged
+    instance.recorder.missing.add("USB Headset")
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.recorder.opened == ["default"]
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.recorder.opened == ["default", "MacBook Air Microphone"]
+
+
+def test_automatic_never_falls_back_to_a_default_that_may_be_loopback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # BlackHole alone is listed (and may well be the system default): no recording at all,
+    # rather than one of the computer's own sound. No list at all still means the default.
+    instance, listing = _mic_service(
+        tmp_path, monkeypatch, [{"value": "BlackHole 2ch", "label": "BlackHole 2ch"}]
+    )
+    response = instance.handle({"command": "start", "mode": "dictation"})
+    assert response["ok"] is False and "Choose one in Settings" in response["error"]
+    assert instance.recorder.opened == []
+    listing.clear()
+    instance.rank_microphones()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.recorder.opened == ["default"]
+
+
+def test_automatic_looks_again_only_when_due_and_never_during_a_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _listing = _mic_service(tmp_path, monkeypatch, MAC_DEVICES)
+    looked: list[int] = []
+    monkeypatch.setattr(
+        daemon, "input_devices", lambda: looked.append(1) or audio.rank_microphones(MAC_DEVICES)
+    )
+    snapshot = instance.rank_microphones()
+    assert len(looked) == 1
+    instance.rank_microphones_if_due(now=snapshot["at"] + 1)
+    assert len(looked) == 1  # not due yet
+    instance.active = object()
+    instance.rank_microphones_if_due(now=snapshot["at"] + 999)
+    assert len(looked) == 1  # recording: not now
+    instance.active = None
+    instance.config.audio.microphone = "default"
+    instance.rank_microphones_if_due(now=snapshot["at"] + 999)
+    assert len(looked) == 1  # not Automatic: never

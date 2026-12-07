@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import gnome_window
 from .calendars import masked
+from .config import SWITCHES, option_values
 from .llm import notes_providers
 
 WEB_ROOT = resources.files("talkies") / "web"
@@ -400,24 +401,7 @@ class _DashboardContext:
             },
             "switches": {
                 key: getattr(behavior, key)
-                for key in (
-                    "paste",
-                    "remove_fillers",
-                    "remove_verbal_tics",
-                    "separate_speakers",
-                    "remember_voices",
-                    "backtrack",
-                    "press_enter_command",
-                    "spoken_edits",
-                    "spoken_lists",
-                    "spell_vocabulary",
-                    "context_awareness",
-                    "mute_while_dictating",
-                    "sound_cues",
-                    "live_words",
-                    "keep_dictation_audio",
-                    "separate_channels",
-                )
+                for key in SWITCHES
                 if isinstance(getattr(behavior, key, None), bool)
             },
             "replacements": [
@@ -442,6 +426,8 @@ class _DashboardContext:
             ],
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
+            # Settings with a value (meeting detection, retention, the notes model, ...).
+            "options": option_values(config),
         }
 
     def folders(self) -> dict[str, object]:
@@ -987,6 +973,19 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/learned/dismiss":
+                # A suggestion from a fix made in another app, answered: added, or not now.
+                payload = self._read_json()
+                self._send_json(
+                    self.server.context.service_call(
+                        {
+                            "command": "dismiss_learned",
+                            "heard": str(payload.get("heard") or ""),
+                            "written": str(payload.get("written") or ""),
+                        }
+                    )
+                )
+                return
             if parsed.path == "/api/people/forget":
                 name = str(self._read_json().get("name") or "")
                 self._send_json(
@@ -1141,6 +1140,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/calendar":
             # Settings' Calendar group: the source, and whether it can be read now.
             self._send_json(context.service_call({"command": "calendar_status"}))
+            return
+        if path == "/api/learned":
+            # Dictionary entries suggested by fixes made where dictations were pasted.
+            self._send_json(context.service_call({"command": "learned"}))
             return
         if path == "/api/models":
             self._send_json(context.service_call({"command": "models"}))

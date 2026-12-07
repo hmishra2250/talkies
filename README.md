@@ -103,7 +103,8 @@ citations you can click to open each meeting.
 ### Dictionary
 
 Names and terms spelled your way: "post gress" becomes PostgreSQL, and a name close to one of
-yours is fixed. Snippets turn a phrase into saved text.
+yours is fixed. Fix a misheard name in History, or right where you dictated it, and Talkies
+offers to add it. Snippets turn a phrase into saved text.
 
 </td>
 <td valign="top">
@@ -132,9 +133,10 @@ never pasted anywhere.
 
 ### Settings
 
-Speech model, language and microphone; filler and verbal-tic removal; spoken lists and
-corrections; speaker separation; who writes up meetings; your calendar; style and rewrite by
-app.
+Speech model, language and microphone (Automatic picks a headset over the built-in one); filler
+and verbal-tic removal; spoken lists and corrections; meeting detection, speaker separation and
+who writes up meetings; your calendar; how long audio is kept; style and rewrite by app. Every setting is here,
+and applies at once.
 
 </td>
 </tr>
@@ -411,7 +413,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Audio of dictations, notes and meetings | The speech model download (from Hugging Face), only when you ask: **Download the speech model** on Home or in the Mac menu bar, `talkies download-model`, or `talkies setup` |
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, and **Ask about your meetings** sends the matching excerpts, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it |
-| What Talkies reads on screen for spelling names (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
+| What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
 | Rewrite by app and Command Mode (local models only, on `localhost`) | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your templates and folders | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | |
@@ -428,9 +430,13 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   accounts can't read your transcripts through it.
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
-- **Audio retention.** Dictation audio is pruned after 14 days. Note and meeting audio is kept
-  until you delete it, or not at all with `behavior.keep_note_audio = false` and
-  `behavior.keep_meeting_audio = false`.
+- **Audio retention.** Dictation audio is pruned after 14 days (Settings › Recordings: from a
+  day to always). Note and meeting audio is kept until you delete it, or not at all (the
+  **Keeps voice note audio** and **Keeps meeting audio** switches).
+- **Reading the screen.** Names are read from the window you dictate into through Accessibility
+  (macOS) or AT-SPI (Linux). On a Mac, **Reads the screen when an app shows no text** (off by
+  default) reads an app's window from its pixels with Apple's Vision when Accessibility gives
+  nothing; it needs Screen Recording, and the picture is never kept.
 - **Meetings record other people.** Ask for their consent first.
 
 Where everything lives: [Files and folders](docs/guide.md#files-and-folders).
@@ -527,9 +533,13 @@ Known limits:
 - **Cleanup in meetings:** meeting lines keep verbal tics, backtracking and spoken commands as
   said, but "um"/"uh" are dropped (if that switch is on) and your dictionary's spellings apply.
 - **One operation at a time:** the service transcribes one stop at a time.
-- **Settings:** the switches, hotkey, language, speech model and microphone apply from the window
-  without a restart (speech changes between recordings). Other edits to `config.toml` need
-  `talkies restart`.
+- **Settings:** every behaviour setting is in the window and applies without a restart (speech
+  changes between recordings). Only the recorder, sample rate and the speech model's compute
+  settings (`device`, `compute_type`, `beam_size`, `cpu_threads`) are `config.toml` alone, and
+  need `talkies restart`.
+- **Screen reading from pixels (OCR) is Mac-only.** Linux reads windows through AT-SPI; apps
+  that don't describe themselves there (some Electron apps without accessibility turned on) give
+  no names.
 
 ## FAQ
 

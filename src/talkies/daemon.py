@@ -30,6 +30,7 @@ from . import (
     destinations,
     diarize,
     edits,
+    field_watch,
     languages,
     macos_notify,
     macos_pasteboard,
@@ -39,7 +40,16 @@ from . import (
     wayland,
 )
 from . import brief as briefs
-from .audio import DEFAULT_MICROPHONE, AudioError, input_devices, make_recorder, tail_level
+from . import ocr as screen_ocr
+from .audio import (
+    AUTOMATIC_MICROPHONE,
+    DEFAULT_MICROPHONE,
+    AudioError,
+    automatic_microphone,
+    input_devices,
+    make_recorder,
+    tail_level,
+)
 from .companion import (
     ASSISTANTS,
     DEFAULT_PRESET,
@@ -51,6 +61,10 @@ from .companion import (
     part_prompts,
 )
 from .config import (
+    CHOICES,
+    NUMBERS,
+    SWITCHES,
+    TEXTS,
     Config,
     dashboard_port_path,
     dashboard_token_path,
@@ -110,6 +124,7 @@ from .text import (
     apply_backtrack,
     apply_snippets,
     context_terms,
+    learn_corrections,
     normalize_text,
     style_for,
     take_submit_command,
@@ -126,6 +141,7 @@ from .writeup import (
     command_prompt,
     find_model,
     instructions,
+    is_loopback,
 )
 
 LOG = logging.getLogger(__name__)
@@ -437,6 +453,28 @@ LEVEL_INTERVAL_SECONDS = 0.08
 # on a MacBook microphone peaked at -50 to -60 dBFS, so a quiet room never counts as silent.
 SILENT_PEAK = 0.00025
 LIMIT_WARNING_SECONDS = 30
+# How often Automatic looks again at the microphones connected, between recordings.
+MICROPHONE_RANK_SECONDS = 20.0
+# Suggestions from fixes made in other apps, kept until answered (the newest this many).
+LEARNED_KEPT = 20
+
+
+def watch_field(
+    target: str | None, pasted: str, on_region: Callable[[str], None], stop: threading.Event
+) -> None:
+    """Watch the field a dictation was pasted into (field_watch.watch): through Accessibility on a
+    Mac, through AT-SPI in the Linux helper (linux_context.watch_edits)."""
+
+    if IS_MACOS:
+        field = context.field(target)
+        if field is not None:
+            field_watch.watch(field, pasted, on_region, stop)
+        return
+    from .linux_context import watch_edits
+
+    watch_edits(pasted, on_region, stop, window=target)
+
+
 MIC_SILENT = "Microphone is silent"
 CALL_LOST = "Not hearing the call"
 _MIC_HINT = (
@@ -445,26 +483,6 @@ _MIC_HINT = (
     if IS_MACOS
     else "Talkies hears nothing. Check the input device in Sound settings, and that the "
     "microphone isn’t muted."
-)
-
-# Behaviour settings the window can switch without a restart (read each time they are used).
-SWITCHES = (
-    "paste",
-    "remove_fillers",
-    "remove_verbal_tics",
-    "separate_speakers",
-    "remember_voices",
-    "backtrack",
-    "press_enter_command",
-    "spoken_edits",
-    "spoken_lists",
-    "spell_vocabulary",
-    "context_awareness",
-    "mute_while_dictating",
-    "sound_cues",
-    "keep_dictation_audio",
-    "live_words",
-    "separate_channels",
 )
 
 
@@ -533,6 +551,19 @@ class TalkiesService:
         self._switch_checked = float("-inf")
         # Transcribers replaced by a newly downloaded model, closed once nothing uses them.
         self._retired: list[Any] = []
+        # Automatic's microphone: {"device": the one chosen or None, "reason", "at": monotonic},
+        # looked up again now and then in the background (listing them takes ~0.1-0.2 s).
+        self._automatic: dict[str, Any] | None = None
+        self._ranking = threading.Lock()
+        # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
+        self.hold_hotkey_changed: Callable[[bool], None] | None = None
+        # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
+        # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
+        self._learned: list[dict[str, Any]] = []
+        self._learned_lock = threading.Lock()
+        self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
+        self._watch_token = 0  # changed when learning is turned off: watches running are void
+        self._learned_revision = 0  # changes with every change to the suggestions
 
     @property
     def _model_name(self) -> str:
@@ -770,9 +801,19 @@ class TalkiesService:
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
             "writing_up": sorted(self._writing_up),
+            # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
+            "learned": len(self._learned),
+            "learned_revision": self._learned_revision,
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
+            # Screen reading when an app shows no text (macOS): whether Talkies may record the
+            # screen, asked only once it is turned on.
+            **(
+                {"screen_recording": _screen_recording()}
+                if IS_MACOS and self.config.behavior.screen_ocr
+                else {}
+            ),
         }
 
     def start(self, mode: str, *, hands_free: bool = False) -> dict[str, Any]:
@@ -789,12 +830,13 @@ class TalkiesService:
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
+        microphone = self._recording_microphone()
         try:
-            self.recorder.start(destination, include_system_audio=mode == "meeting")
+            self._start_recorder(destination, mode, microphone)
         except AudioError:
-            if not self._microphone_gone():
+            if not self._microphone_gone(microphone):
                 raise
-            self._record_with_default_microphone(destination, mode)
+            self._record_with_default_microphone(destination, mode, microphone)
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
@@ -817,10 +859,11 @@ class TalkiesService:
                 by_channel=mode == "meeting" and self._channels_apart(),
             )
             live.start()
+        self._edit_watch.set()  # the last dictation's field: one last look, then no more
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None
         seen = (
-            context.capture(target_window_id)
+            context.capture(target_window_id, ocr=IS_MACOS and self.config.behavior.screen_ocr)
             if mode == "dictation" and self.config.behavior.context_awareness
             else None
         )
@@ -881,30 +924,107 @@ class TalkiesService:
         publish(self._recording_state())
         return self.status()
 
-    def _microphone_gone(self) -> bool:
-        """The microphone chosen in Settings isn't connected now (asked only once opening it
-        failed, so a recording doesn't wait for the device list)."""
+    def _recording_microphone(self) -> str:
+        """The device a recording opens: the one chosen in Settings, or Automatic's pick."""
 
-        chosen = self.config.audio.microphone
-        if not chosen or chosen == DEFAULT_MICROPHONE:
-            return False
-        try:
-            return chosen not in {device["value"] for device in input_devices()}
-        except Exception:  # noqa: BLE001 - no list: the error stands as it is
-            LOG.debug("Listing the microphones failed", exc_info=True)
-            return False
+        chosen = self.config.audio.microphone or DEFAULT_MICROPHONE
+        if chosen != AUTOMATIC_MICROPHONE:
+            return chosen
+        snapshot = self._automatic
+        if snapshot is None:
+            snapshot = self.rank_microphones()  # once, before the first recording knows
+        else:
+            self.rank_microphones_if_due()
+        device = snapshot.get("device")
+        if device is None and snapshot.get("listed"):
+            # A list with only loopback or phone inputs: the system default may be one of them.
+            raise AudioError(
+                "No microphone to record with: only virtual or iPhone microphones are "
+                "connected. Choose one in Settings › Microphone to use it."
+            )
+        return str(device["value"]) if device else DEFAULT_MICROPHONE
 
-    def _record_with_default_microphone(self, destination: Path, mode: str) -> None:
-        """Record with the system's microphone instead of the missing one, and say so; the
-        setting stays, so the chosen one is used again once it is back."""
+    def rank_microphones(self, devices: list[dict] | None = None) -> dict[str, Any]:
+        """Look at the microphones connected and pick Automatic's (audio.automatic_microphone)."""
 
-        chosen = self.config.audio.microphone
+        if devices is None:
+            try:
+                devices = input_devices()
+            except Exception:  # noqa: BLE001 - no list: the system default
+                LOG.debug("Listing the microphones failed", exc_info=True)
+                devices = []
+        device, reason = automatic_microphone(devices)
+        listed = bool(devices)  # a list came back: nothing in it qualified means none does
+        snapshot = {"device": device, "reason": reason, "listed": listed, "at": time.monotonic()}
+        previous = self._automatic
+        self._automatic = snapshot
+        before = (previous or {}).get("device") or {}
+        if (device or {}).get("value") != before.get("value"):
+            LOG.info(
+                "Automatic microphone: %s (%s)",
+                (device or {}).get("label", "system default"),
+                reason,
+            )
+        return snapshot
+
+    def rank_microphones_if_due(self, now: float | None = None) -> None:
+        """With Automatic chosen, look at the microphones again in the background now and then
+        (a headset plugged in is used from the next recording), never during a recording."""
+
+        if (self.config.audio.microphone or DEFAULT_MICROPHONE) != AUTOMATIC_MICROPHONE:
+            return
+        current = time.monotonic() if now is None else now
+        snapshot = self._automatic
+        if snapshot is not None and current - snapshot["at"] < MICROPHONE_RANK_SECONDS:
+            return
+        if self.active is not None or not self._ranking.acquire(blocking=False):
+            return
+
+        def work() -> None:
+            try:
+                self.rank_microphones()
+            finally:
+                self._ranking.release()
+
+        threading.Thread(target=work, name="talkies-microphones", daemon=True).start()
+
+    def _start_recorder(self, destination: Path, mode: str, microphone: str) -> None:
+        """Start the recorder on ``microphone``; the [audio] settings stay as they are."""
+
         saved = getattr(self.recorder, "config", None)
-        self.recorder.config = replace(self.config.audio, microphone=DEFAULT_MICROPHONE)
+        if saved is None or microphone == getattr(saved, "microphone", None):
+            self.recorder.start(destination, include_system_audio=mode == "meeting")
+            return
+        self.recorder.config = replace(self.config.audio, microphone=microphone)
         try:
             self.recorder.start(destination, include_system_audio=mode == "meeting")
         finally:
-            self.recorder.config = saved if saved is not None else self.config.audio
+            self.recorder.config = saved
+
+    def _microphone_gone(self, microphone: str | None = None) -> bool:
+        """The microphone a recording tried isn't connected now (asked only once opening it
+        failed, so a recording doesn't wait for the device list)."""
+
+        chosen = microphone or self.config.audio.microphone
+        if not chosen or chosen in {DEFAULT_MICROPHONE, AUTOMATIC_MICROPHONE}:
+            return False
+        try:
+            devices = input_devices()
+        except Exception:  # noqa: BLE001 - no list: the error stands as it is
+            LOG.debug("Listing the microphones failed", exc_info=True)
+            return False
+        if self.config.audio.microphone == AUTOMATIC_MICROPHONE:
+            self.rank_microphones(devices)  # it was unplugged: the next recording picks anew
+        return chosen not in {device["value"] for device in devices}
+
+    def _record_with_default_microphone(
+        self, destination: Path, mode: str, microphone: str | None = None
+    ) -> None:
+        """Record with the system's microphone instead of the missing one, and say so; the
+        setting stays, so the chosen one is used again once it is back."""
+
+        chosen = microphone or self.config.audio.microphone
+        self._start_recorder(destination, mode, DEFAULT_MICROPHONE)
         LOG.warning("%s isn't connected; recording with the system default microphone", chosen)
         notify("Using the system default microphone", f"{chosen} isn’t connected", urgency="low")
 
@@ -1007,7 +1127,10 @@ class TalkiesService:
         """Look for a call using the microphone; offer to record it, or record it (auto)."""
 
         mode = self.config.behavior.meeting_detection
-        if mode not in {"notify", "auto"}:
+        # A recording detection started is stopped by detection when its call ends, whatever
+        # the setting says since: it was started without the user, so it ends without them.
+        detected = self._detected_recording and bool(self.active and self.active.mode == "meeting")
+        if mode not in {"notify", "auto"} and not detected:
             return None
         if self._auto_stop_pending:
             self._auto_stop()
@@ -1019,6 +1142,8 @@ class TalkiesService:
         app = event.signal.app
         LOG.info("Meeting %s: %s", event.kind, app)
         active = self.active  # read once: requests change it from other threads
+        if mode not in {"notify", "auto"} and event.kind == "started":
+            return None  # off: only the end of the call detection recorded matters
         if event.kind == "started" and mode == "auto":
             # Busy, or a dictation is running: try again on each poll while the call lasts.
             self._auto_start_pending = True
@@ -1036,7 +1161,7 @@ class TalkiesService:
                 }
             )
         elif event.kind == "ended" and active is not None and active.mode == "meeting":
-            if mode == "auto" and self._detected_recording:
+            if self._detected_recording:
                 self._auto_stop_pending = True
                 self._auto_stop()
             else:
@@ -1714,6 +1839,10 @@ class TalkiesService:
                         if into and not submit
                         else None
                     )
+                    if not (submit and pressed):  # a message sent: nothing left to fix
+                        self._watch_edits(
+                            text, transcript_id, active.app_name, self._last_paste.target
+                        )
             except InjectionError as exc:
                 self._typed = None
                 injection_error = str(exc)
@@ -2276,7 +2405,10 @@ class TalkiesService:
         """What a dictation would read from the app in front (or ``pid``), as counts only."""
 
         clock = time.perf_counter()
-        parts = context.read(pid or self.injector.capture_target())
+        parts = context.read(
+            pid or self.injector.capture_target(),
+            ocr=IS_MACOS and self.config.behavior.screen_ocr,
+        )
         return {
             "ok": True,
             "parts": len(parts),
@@ -3594,6 +3726,85 @@ class TalkiesService:
             self.injector.inject(text, paste=False)
         return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
 
+    def _watch_edits(
+        self, pasted: str, transcript_id: int, app: str | None, target: str | None
+    ) -> None:
+        """Watch the field a dictation went into for fixes (field_watch.py), in the background; the
+        previous watch looks once more and ends."""
+
+        self._edit_watch.set()
+        if not self.config.behavior.learn_from_edits or not pasted.strip():
+            return
+        stop = threading.Event()
+        self._edit_watch = stop
+        token = self._watch_token
+
+        def found(region: str) -> None:
+            # Turned off since: what the field holds now is not looked at, let alone kept.
+            if token == self._watch_token and self.config.behavior.learn_from_edits:
+                self._learn_from_edit(pasted, region, transcript_id, app)
+
+        def work() -> None:
+            try:
+                watch_field(target, pasted, found, stop)
+            except Exception:  # noqa: BLE001 - learning is optional
+                LOG.debug("Watching for fixes failed", exc_info=True)
+
+        threading.Thread(target=work, name="talkies-edits", daemon=True).start()
+
+    def _learn_from_edit(
+        self, pasted: str, region: str, transcript_id: int, app: str | None
+    ) -> list[dict[str, Any]]:
+        """Suggestions from a dictation as the user left it in the app; new ones are kept for
+        Settings' Dictionary and History, and said in a notification."""
+
+        replacements = dict(self.config.replacements)
+        pairs = learn_corrections(
+            pasted,
+            region,
+            replacements,
+            vocabulary_terms(self.config.transcription.initial_prompt, replacements),
+        )
+        added = []
+        with self._learned_lock:
+            known = {(item["heard"], item["written"]) for item in self._learned}
+            for pair in pairs:
+                if (pair["heard"], pair["written"]) in known:
+                    continue
+                item = {**pair, "transcript_id": transcript_id, "app": app}
+                self._learned.append(item)
+                added.append(item)
+            del self._learned[:-LEARNED_KEPT]
+            if added:
+                self._learned_revision += 1
+        # Counts only: what was written in the app is never logged.
+        LOG.info("Fixed in the app: %d new suggestion(s)", len(added))
+        if added:
+            # Never the words themselves: a notification can be logged, and is seen by others.
+            where = f" in {app}" if app else ""
+            notify(
+                "Add a word to your dictionary?",
+                f"You fixed a dictation{where}. Talkies › Dictionary can add it, so it’s right "
+                "next time.",
+            )
+        return added
+
+    def learned(self) -> dict[str, Any]:
+        with self._learned_lock:
+            return {"ok": True, "suggestions": [dict(item) for item in self._learned]}
+
+    def dismiss_learned(self, heard: str, written: str) -> dict[str, Any]:
+        """A suggestion answered: added to the dictionary, or not wanted."""
+
+        with self._learned_lock:
+            self._learned = [
+                item
+                for item in self._learned
+                if (item["heard"].casefold(), item["written"]) != (heard.casefold(), written)
+            ]
+            self._learned_revision += 1
+        return self.learned()
+
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, Any]:
         phrase = phrase.strip()
         if not phrase or len(phrase) > 100 or "\n" in phrase:
@@ -3608,6 +3819,12 @@ class TalkiesService:
             values[phrase] = replacement.strip()
         save_replacements(values)
         self.config.replacements = values
+        if replacement is not None:
+            with self._learned_lock:  # suggested from an edit, and now added
+                self._learned = [
+                    item for item in self._learned if item["heard"].casefold() != phrase.casefold()
+                ]
+                self._learned_revision += 1
         return {"ok": True, "replacements": values}
 
     def _vocabulary(self) -> list[str] | None:
@@ -3639,6 +3856,8 @@ class TalkiesService:
             return self._set_speech(key, value)
         if key == "microphone":
             return self._set_microphone(value)
+        if key in CHOICES or key in NUMBERS or key in TEXTS:
+            return self._set_value(key, value)
         if key not in SWITCHES:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
@@ -3649,6 +3868,64 @@ class TalkiesService:
             self.speakers.restore()
         if key == "sound_cues" and value:
             self.speakers.prepare()
+        if key == "restore_clipboard":
+            self.injector.restore_clipboard = value
+        if key == "learn_from_edits" and not value:
+            self._watch_token += 1  # the watch running now reports nothing more
+            self._edit_watch.set()
+        if key == "hold_hotkey" and self.hold_hotkey_changed is not None:
+            self.hold_hotkey_changed(value)
+        if key == "screen_ocr" and value and IS_MACOS:
+            # Built now, and macOS asked for Screen Recording (its prompt names Talkies).
+            threading.Thread(
+                target=screen_ocr.request_permission, name="talkies-ocr", daemon=True
+            ).start()
+        return {"ok": True, "key": key, "value": value}
+
+    def _set_value(self, key: str, value: object) -> dict[str, Any]:
+        """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
+        from now on."""
+
+        section = NUMBERS[key][0] if key in NUMBERS else "behavior"
+        if key in CHOICES:
+            if value not in CHOICES[key]:
+                raise ValueError(f"{key}: one of " + ", ".join(CHOICES[key]))
+        elif key in NUMBERS:
+            _section, kind, low, high = NUMBERS[key]
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ValueError(f"{key} is a number")
+            if kind is int and value != int(value):
+                raise ValueError(f"{key} is a whole number")
+            if not low <= value <= high:
+                raise ValueError(f"{key}: from {low:g} to {high:g}")
+            value = kind(value)
+        else:
+            if not isinstance(value, str) or "\n" in value or len(value.strip()) > TEXTS[key]:
+                raise ValueError(f"{key}: one line, at most {TEXTS[key]} characters")
+            value = value.strip()
+            if key == "notes_model_url" and value:
+                # As writeup's requests allow: plain HTTP on the loopback interface only.
+                if not value.startswith("http://") or not is_loopback(value):
+                    raise ValueError(
+                        "The notes model must run on this computer: http://127.0.0.1:<port>/v1 "
+                        "or http://localhost:<port>/v1"
+                    )
+                value = value.rstrip("/")
+            if key == "note_key":
+                value = value.lower()
+                if value and not (value.isascii() and value.isalnum()):
+                    raise ValueError("The voice note key is a letter or a digit")
+                setter = getattr(self.hotkeys, "set_note_key", None)
+                if setter is not None:
+                    setter(value or None)  # raises for a key the Mac's tap can't name
+        save_setting(section, key, value)
+        setattr(getattr(self.config, section), key, value)
+        if key == "clipboard_restore_delay_ms":
+            self.injector.restore_delay_ms = value
+        if key == "dictation_audio_retention_days":
+            self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
+        if key == "meeting_detection" and value != "auto":
+            self._auto_start_pending = False  # a call waiting to be recorded: now it isn't
         return {"ok": True, "key": key, "value": value}
 
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:
@@ -3688,18 +3965,20 @@ class TalkiesService:
         return {"ok": True, "key": key, "value": value, "model": config.model}
 
     def _set_microphone(self, value: object) -> dict[str, Any]:
-        """The microphone from Settings: the system default, or one connected now. Used from
-        the next recording (the recorder reads [audio] as each one starts)."""
+        """The microphone from Settings: Automatic, the system default, or one connected now,
+        which stays chosen (sticky) until another is. Used from the next recording."""
 
         if not isinstance(value, str) or not value.strip() or len(value) > 300:
             raise ValueError("Choose a microphone from the list")
         value = value.strip()
-        if value != DEFAULT_MICROPHONE and value not in {
+        if value not in {DEFAULT_MICROPHONE, AUTOMATIC_MICROPHONE} and value not in {
             device["value"] for device in input_devices()
         }:
             raise ValueError(f"{value} isn’t connected")
         save_setting("audio", "microphone", value)
         self.config.audio.microphone = value
+        if value == AUTOMATIC_MICROPHONE:
+            self._automatic = None  # looked at afresh for the next recording
         return {"ok": True, "key": "microphone", "value": value}
 
     def speech_settings(self) -> dict[str, Any]:
@@ -3709,6 +3988,8 @@ class TalkiesService:
         config = self.config.transcription
         devices = input_devices()
         chosen = self.config.audio.microphone or DEFAULT_MICROPHONE
+        picked = self.rank_microphones(devices)  # what Automatic would use, and why
+        device = picked["device"]
         return {
             "ok": True,
             "language": config.language or "",
@@ -3719,9 +4000,19 @@ class TalkiesService:
             # Chosen during a recording: applied once it ends.
             "pending": self._speech_pending,
             "microphone": chosen,
-            "microphones": [{"value": DEFAULT_MICROPHONE, "label": "System default"}, *devices],
+            # Best for dictation first (audio.rank_microphones), each with its "kind".
+            "microphones": [
+                {"value": AUTOMATIC_MICROPHONE, "label": "Automatic"},
+                {"value": DEFAULT_MICROPHONE, "label": "System default"},
+                *devices,
+            ],
+            "automatic": {
+                "value": device["value"] if device else DEFAULT_MICROPHONE,
+                "label": device["label"] if device else "System default",
+                "reason": picked["reason"],
+            },
             # Saved but not connected now: recordings use the system default meanwhile.
-            "microphone_missing": chosen != DEFAULT_MICROPHONE
+            "microphone_missing": chosen not in {DEFAULT_MICROPHONE, AUTOMATIC_MICROPHONE}
             and chosen not in {device["value"] for device in devices},
         }
 
@@ -4078,6 +4369,12 @@ class TalkiesService:
                     int(request["transcript_id"]),
                     "notes" if request.get("what") == "notes" else "text",
                 )
+            if command == "learned":
+                return self.learned()
+            if command == "dismiss_learned":
+                return self.dismiss_learned(
+                    str(request.get("heard", "")), str(request.get("written", ""))
+                )
             if command == "set_replacement":
                 return self.update_replacement(
                     str(request.get("phrase", "")), str(request.get("replacement", ""))
@@ -4235,6 +4532,18 @@ class Daemon:
             self.dashboard = None
         stop_overlay()
 
+    def _hold_hotkey_changed(self, _on: bool) -> None:
+        """Start the hold-key listener, or stop it, as behavior.hold_hotkey now says."""
+
+        if self.hotkeys:
+            self.hotkeys.stop()
+            self.hotkeys = None
+            self.service.hotkeys = None
+        self.hotkeys = self._create_hotkey_listener()
+        if self.hotkeys:
+            self.service.hotkeys = self.hotkeys
+            self.hotkeys.start()
+
     def _create_hotkey_listener(self) -> HotkeyListener | None:
         behavior = self.service.config.behavior
         if not behavior.hold_hotkey:
@@ -4330,10 +4639,9 @@ class Daemon:
         self.server.listen(64)
         self.server.settimeout(1)
         start_overlay(lambda action: self.service.handle({"command": action}))
-        if self.service.config.behavior.meeting_detection in {"notify", "auto"}:
-            threading.Thread(
-                target=self._watch_meetings, name="talkies-meetings", daemon=True
-            ).start()
+        # Always watching: Settings can turn detection on (check_meetings does nothing while
+        # behavior.meeting_detection is "off").
+        threading.Thread(target=self._watch_meetings, name="talkies-meetings", daemon=True).start()
         threading.Thread(target=self._watch_calendar, name="talkies-calendar", daemon=True).start()
         if IS_MACOS:
             # After an update changes the helper's source, rebuild it now rather than inside the
@@ -4341,6 +4649,10 @@ class Daemon:
             threading.Thread(
                 target=systap.available, name="talkies-systap-build", daemon=True
             ).start()
+            if self.service.config.behavior.screen_ocr:  # rebuilt after an update changed it
+                threading.Thread(
+                    target=screen_ocr.available, name="talkies-ocr-build", daemon=True
+                ).start()
             # Talkies' notification bundle; until it is built, notifications use osascript.
             threading.Thread(
                 target=macos_notify.available, name="talkies-notify-build", daemon=True
@@ -4355,10 +4667,8 @@ class Daemon:
             threading.Thread(
                 target=_open_wayland_portal, name="talkies-wayland-portal", daemon=True
             ).start()
-        self.hotkeys = self._create_hotkey_listener()
-        if self.hotkeys:
-            self.service.hotkeys = self.hotkeys
-            self.hotkeys.start()
+        self.service.hold_hotkey_changed = self._hold_hotkey_changed
+        self._hold_hotkey_changed(True)
         try:
             token = self._dashboard_token()
             write_dashboard_token(token)
@@ -4386,6 +4696,7 @@ class Daemon:
         try:
             while self.running:
                 self.service.prune_audio_if_due()
+                self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
                 try:
                     self.service.switch_to_downloaded_model()
@@ -4434,6 +4745,21 @@ class Daemon:
 
 _PERMISSIONS_CACHE: tuple[float, dict[str, bool]] | None = None
 _PERMISSIONS_TTL_SECONDS = 5.0
+
+
+_SCREEN_CACHE: tuple[float, str] | None = None
+
+
+def _screen_recording() -> str:
+    """authorized | denied | unknown, for screen reading; cached as the other permissions."""
+
+    global _SCREEN_CACHE
+    now = time.monotonic()
+    if _SCREEN_CACHE and now - _SCREEN_CACHE[0] < _PERMISSIONS_TTL_SECONDS:
+        return _SCREEN_CACHE[1]
+    answer = screen_ocr.permission()
+    _SCREEN_CACHE = (now, answer)
+    return answer
 
 
 def _mac_permissions() -> dict[str, bool]:

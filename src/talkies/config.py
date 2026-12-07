@@ -46,7 +46,10 @@ def runtime_dir() -> Path:
 
 @dataclass(slots=True)
 class AudioConfig:
-    microphone: str = "default"
+    # "auto": the best microphone connected (a headset, then an external one, then the built-in;
+    # see audio.rank_microphones). "default": the one the system has chosen. Or a device by name,
+    # used whenever it is connected.
+    microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
     # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
@@ -143,6 +146,17 @@ class BehaviorConfig:
     remove_verbal_tics: bool = True
     # Spell names and terms as the window dictated into shows them (read locally, not kept).
     context_awareness: bool = True
+    # A dictation fixed by hand where it was pasted (in the message, the email) suggests a
+    # dictionary entry, as a fix in History does. The field is read again a few seconds after
+    # the paste and when the focus leaves it, through the same Accessibility (macOS) or AT-SPI
+    # (Linux) reading as context_awareness; only the dictation is compared and nothing is kept
+    # but the suggestion, which waits for the user to add it. Two reads of one field per
+    # dictation, so on by default.
+    learn_from_edits: bool = True
+    # macOS: when the app dictated into shows next to no text to Accessibility (Electron apps,
+    # remote desktops, PDFs), read its window's text from the screen with Vision, on this Mac.
+    # Needs the Screen Recording permission, so it is off until the user turns it on.
+    screen_ocr: bool = False
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
@@ -165,6 +179,68 @@ class BehaviorConfig:
     # How long a rewrite by app (see Config.transforms) may take, finding the local model
     # included, before the dictation is pasted as spoken instead.
     transform_timeout_seconds: float = 4.0
+
+
+# Settings the window changes without a restart (daemon.set_option), by kind. Each is read
+# where it is used, so the next dictation, recording or meeting has it.
+SWITCHES = (
+    "paste",
+    "restore_clipboard",
+    "remove_fillers",
+    "remove_verbal_tics",
+    "separate_speakers",
+    "remember_voices",
+    "backtrack",
+    "press_enter_command",
+    "spoken_edits",
+    "spoken_lists",
+    "spoken_commands",
+    "spell_vocabulary",
+    "context_awareness",
+    "learn_from_edits",
+    "screen_ocr",
+    "mute_while_dictating",
+    "sound_cues",
+    "keep_dictation_audio",
+    "keep_note_audio",
+    "keep_meeting_audio",
+    "live_transcription",
+    "live_words",
+    "separate_channels",
+    "hold_hotkey",
+)
+# One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it).
+CHOICES: dict[str, tuple[str, ...]] = {
+    "meeting_detection": ("notify", "auto", "off"),
+    "speaker_separation": ("auto", "nemotron", "classic"),
+}
+# A number: (section, int or float, lowest, highest).
+NUMBERS: dict[str, tuple[str, type, float, float]] = {
+    "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "max_dictation_minutes": ("behavior", int, 0, 240),
+    "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
+    "transform_timeout_seconds": ("behavior", float, 1, 60),
+    "model_idle_timeout_seconds": ("transcription", int, 0, 7 * 86400),
+}
+# A line of text, at most this long.
+TEXTS: dict[str, int] = {
+    "notes_model_url": 300,
+    "notes_model": 200,
+    "notes_provider_model": 200,
+    "note_key": 1,
+}
+
+
+def option_values(config: Any) -> dict[str, Any]:
+    """The current value of each setting in CHOICES, NUMBERS and TEXTS, for the window (those
+    the configuration has)."""
+
+    values: dict[str, Any] = {}
+    for key in (*CHOICES, *NUMBERS, *TEXTS):
+        section = getattr(config, NUMBERS[key][0] if key in NUMBERS else "behavior", None)
+        if hasattr(section, key):
+            values[key] = getattr(section, key)
+    return values
 
 
 # The field of colour behind the window (design system v2, "Glass and gradient"): the rich
@@ -199,7 +275,10 @@ class Config:
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
 
 [audio]
-microphone = "default"
+# "auto" picks the best microphone connected: a headset, then an external microphone, then the
+# built-in one (never a virtual device or an iPhone). "default" uses the system's choice; or
+# name one, as Settings lists it.
+microphone = "auto"
 sample_rate = 16000
 channels = 1
 
@@ -274,6 +353,13 @@ separate_channels = false
 remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
+# Spell names as the window you dictate into shows them (read there, never stored).
+context_awareness = true
+# Fixing a dictation where it was pasted suggests adding the word to your dictionary.
+learn_from_edits = true
+# On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
+# Screen Recording permission; the picture is never kept).
+screen_ocr = false
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = false
 # A short tone when a dictation or note starts and stops.
@@ -349,6 +435,11 @@ def load_config(path: Path | None = None) -> Config:
         if str(app).strip() and str(instruction).strip()
     }
     background = _section(raw, "window").get("background")
+    # Files from before these settings keep what they meant: the system default microphone,
+    # and no field reads for someone who turned context off (DEFAULT_CONFIG names both).
+    audio = {"microphone": "default", **audio}
+    if behavior.get("context_awareness") is False:
+        behavior = {"learn_from_edits": False, **behavior}
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -548,8 +639,10 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     _atomic_write_toml(path, updated)
 
 
-def save_setting(section_name: str, key: str, value: str | bool, path: Path | None = None) -> None:
-    """Persist one string or boolean setting without rewriting unrelated TOML settings."""
+def save_setting(
+    section_name: str, key: str, value: str | bool | int | float, path: Path | None = None
+) -> None:
+    """Persist one string, boolean or number setting without rewriting unrelated TOML settings."""
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG

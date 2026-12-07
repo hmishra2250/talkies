@@ -375,6 +375,7 @@ html[data-skin="gnome"] .tm { font-size: 13px; line-height: 21px; }
 .fr .s.warn, .fr .s.err { color: var(--danger); }
 /* Language and microphone names can be long: the row's text keeps its room. */
 .fr select.pop { max-width: 280px; text-overflow: ellipsis; }
+.fr input.field { width: 240px; max-width: 100%; }
 html[data-skin="gnome"] .fr { padding: 10px 12px; min-height: 50px; column-gap: 12px; }
 html[data-skin="gnome"] .fr .s { font-size: 13px; line-height: 18px; }
 

@@ -95,21 +95,177 @@ def _pactl_list(kind: str, run: callable) -> list[dict]:
 
 # audio.microphone for the input the system has chosen (System Settings, GNOME's Sound).
 DEFAULT_MICROPHONE = "default"
+# audio.microphone for Talkies' own choice among those connected (rank_microphones).
+AUTOMATIC_MICROPHONE = "auto"
+
+# What a microphone is, best for dictation first. A headset's microphone is nearest the mouth;
+# a USB or other external microphone is set up to be spoken into; a camera's or a display's
+# hears the room from further away; then the computer's own. A Bluetooth headset comes after
+# the built-in microphone: while its microphone is open it drops to the hands-free profile, and
+# whatever plays through it (music, the call) sounds like a phone line. Virtual devices
+# (BlackHole, aggregates, a call app's own device) carry other audio, not a voice, and an
+# iPhone's microphone (Continuity) or one not plugged in is only used when chosen by name.
+MICROPHONE_KINDS = (
+    "headset",
+    "external",
+    "camera",
+    "builtin",
+    "bluetooth",
+    "virtual",
+    "phone",
+    "unplugged",
+)
+# Never chosen by Automatic, only by name.
+_ONLY_IF_CHOSEN = frozenset({"virtual", "phone", "unplugged"})
+_KIND_REASONS = {
+    "headset": "a headset: its microphone is nearest your mouth",
+    "external": "an external microphone",
+    "camera": "a camera or display microphone, the nearest one connected",
+    "builtin": "the built-in microphone; no headset or external microphone is connected",
+    "bluetooth": "a Bluetooth headset, the only microphone connected",
+}
+
+_VIRTUAL_NAMES = re.compile(
+    r"blackhole|loopback|soundflower|aggregate|multi-output|zoomaudio|teams audio|"
+    r"webexmedia|krisp|background music|vb-cable|cable output|descript|audio hijack|"
+    r"ishowu|camtasia|\bobs\b|virtual|null|echo-cancel|easyeffects|\.monitor$",
+    re.IGNORECASE,
+)
+_PHONE_NAMES = re.compile(r"iphone|ipad|continuity", re.IGNORECASE)
+_BLUETOOTH_NAMES = re.compile(r"airpods|beats|bluetooth|\bbuds\b|bluez", re.IGNORECASE)
+_BUILTIN_NAMES = re.compile(
+    r"macbook|imac|mac mini|mac studio|mac pro|built-in|internal|digital microphone",
+    re.IGNORECASE,
+)
+_HEADSET_NAMES = re.compile(r"headset|headphone|earpods|earphone", re.IGNORECASE)
+_CAMERA_NAMES = re.compile(
+    r"camera|webcam|display|c9[0-9]{2}|brio|streamcam|facetime", re.IGNORECASE
+)
+# system_profiler's coreaudio_device_transport, without its "coreaudio_device_type_" prefix.
+_MAC_TRANSPORT_KINDS = {
+    "builtin": "builtin",
+    "bluetooth": "bluetooth",
+    "bluetoothle": "bluetooth",
+    "virtual": "virtual",
+    "aggregate": "virtual",
+    "autoaggregate": "virtual",
+    "continuitycapturewired": "phone",
+    "continuitycapturewireless": "phone",
+    "continuity": "phone",
+    "airplay": "virtual",
+}
+
+
+def classify_microphone(device: dict) -> str:
+    """One of MICROPHONE_KINDS for a device input_devices found, from what the system says of it
+    (Linux: its bus, form factor, class and port; macOS: its transport) and else its name."""
+
+    name = f"{device.get('value', '')} {device.get('label', '')}"
+    if device.get("available") is False:
+        return "unplugged"
+    transport = str(device.get("transport") or "").lower()
+    bus = str(device.get("bus") or "").lower()
+    if not bus:  # an older pactl, without JSON: the source's name says where it is
+        found = re.match(r"(?:alsa_input\.(pci|usb|platform)|(bluez)_)", str(device.get("value")))
+        bus = (found.group(1) or "bluetooth") if found else ""
+    form = str(device.get("form_factor") or "").lower()
+    if device.get("virtual") or _VIRTUAL_NAMES.search(name):
+        return "virtual"
+    if transport in _MAC_TRANSPORT_KINDS:
+        return _MAC_TRANSPORT_KINDS[transport]
+    if _PHONE_NAMES.search(name):
+        return "phone"
+    if bus == "bluetooth" or (not bus and not transport and _BLUETOOTH_NAMES.search(name)):
+        return "bluetooth"
+    if form in {"headset", "headphone", "handset"} or _HEADSET_NAMES.search(name):
+        return "headset"
+    if form == "webcam" or _CAMERA_NAMES.search(name):
+        return "camera"
+    if form == "internal" or (bus in {"", "pci", "platform"} and _BUILTIN_NAMES.search(name)):
+        return "builtin"
+    if bus in {"pci", "platform"}:
+        return "builtin"  # a sound card's own input that says nothing more of itself
+    return "external"
+
+
+def rank_microphones(devices: list[dict]) -> list[dict]:
+    """``devices``, each with its "kind", best for dictation first (MICROPHONE_KINDS); the
+    system's order is kept among those of one kind."""
+
+    kinds = [
+        {**device, "kind": device.get("kind") or classify_microphone(device)} for device in devices
+    ]
+    return sorted(kinds, key=lambda device: MICROPHONE_KINDS.index(device["kind"]))
+
+
+def automatic_microphone(devices: list[dict]) -> tuple[dict | None, str]:
+    """(the microphone Automatic records with, why), from rank_microphones' list; (None, why)
+    when none qualifies: with none listed the system default is used, with only virtual,
+    iPhone or unplugged ones listed nothing is (the default may well be one of them)."""
+
+    for device in rank_microphones(devices):
+        if device["kind"] not in _ONLY_IF_CHOSEN:
+            return device, _KIND_REASONS[device["kind"]]
+    if devices:
+        return (
+            None,
+            "only virtual or iPhone microphones are connected: choose one to record with it",
+        )
+    return None, "no microphone was found, so the system default is used"
+
+
+def mac_audio_transports(run: callable = subprocess.run) -> dict[str, str]:
+    """macOS: each audio input's transport ("builtin", "usb", "bluetooth", "virtual", ...) by
+    name, from system_profiler; {} when it can't say (about 0.1 s)."""
+
+    try:
+        result = run(
+            ["system_profiler", "SPAudioDataType", "-json"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        listing = json.loads(result.stdout or "{}") if result.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    transports: dict[str, str] = {}
+    for group in listing.get("SPAudioDataType", []) if isinstance(listing, dict) else []:
+        for item in group.get("_items", []) if isinstance(group, dict) else []:
+            if not isinstance(item, dict) or not item.get("coreaudio_device_input"):
+                continue
+            transport = str(item.get("coreaudio_device_transport") or "")
+            transports[str(item.get("_name"))] = transport.removeprefix("coreaudio_device_type_")
+    return transports
+
+
+def _port_available(source: dict) -> bool:
+    """Linux: False when the source's active port says nothing is plugged into it (a headset
+    jack with no headset in it)."""
+
+    active = source.get("active_port")
+    for port in source.get("ports") or []:
+        if isinstance(port, dict) and port.get("name") == active:
+            return port.get("availability") != "not available"
+    return True
 
 
 def input_devices(run: callable = subprocess.run, *, macos: bool | None = None) -> list[dict]:
-    """The microphones Settings offers, each {"value": audio.microphone, "label": its name}.
+    """The microphones Settings offers, best for dictation first (rank_microphones), each
+    {"value": audio.microphone, "label": its name, "kind": what it is, ...}.
 
     macOS: avfoundation's audio inputs, as ffmpeg (or PyAV in the packaged app) lists them; the
-    name is what opens the device. Linux: PulseAudio's or PipeWire's sources, without the
-    monitors of outputs (those are what a meeting records as the other side); the source name
-    opens it, its description is shown.
+    name is what opens the device; system_profiler says how each is connected. Linux:
+    PulseAudio's or PipeWire's sources, without the monitors of outputs (those are what a
+    meeting records as the other side); the source name opens it, its description is shown.
     """
 
     macos = IS_MACOS if macos is None else macos
+    described: dict[str, dict] = {}
     if macos:
         names = avfoundation_audio_devices(run)
-        described: dict[str, str] = {}
+        transports = mac_audio_transports(run) if names else {}
+        described = {name: {"transport": transport} for name, transport in transports.items()}
     else:
         try:
             result = run(
@@ -129,14 +285,30 @@ def input_devices(run: callable = subprocess.run, *, macos: bool | None = None) 
             name = parts[1].strip() if len(parts) > 1 else ""
             if name and not name.endswith(".monitor"):
                 names.append(name)
-        described = {
-            str(item.get("name")): str(item.get("description") or "")
-            for item in _pactl_list("sources", run)
-        }
+        for item in _pactl_list("sources", run):
+            properties = item.get("properties") or {}
+            if not isinstance(properties, dict):
+                properties = {}
+            media = str(properties.get("media.class") or "")
+            described[str(item.get("name"))] = {
+                "label": str(item.get("description") or ""),
+                "bus": properties.get("device.bus") or "",
+                "form_factor": properties.get("device.form_factor") or "",
+                "virtual": properties.get("device.class") in {"monitor", "filter"}
+                or "Virtual" in media
+                or str(properties.get("node.virtual") or "").lower() == "true",
+                "available": _port_available(item),
+            }
     devices: list[dict] = []
-    for name in dict.fromkeys(names):  # once each, in the system's order
-        devices.append({"value": name, "label": described.get(name) or name})
-    return devices
+    for name in dict.fromkeys(names):  # once each
+        about = described.get(name, {})
+        device = {"value": name, "label": about.get("label") or name}
+        device.update({k: v for k, v in about.items() if k != "label" and v not in ("", None)})
+        devices.append(device)
+    return [
+        {"value": d["value"], "label": d["label"], "kind": d["kind"]}
+        for d in rank_microphones(devices)
+    ]
 
 
 def call_monitor_source(run: callable = subprocess.run) -> str | None:
@@ -175,6 +347,8 @@ SYSTEM_AUDIO_PIPE = "pipe:0"
 
 
 def _input_args(device: str, macos: bool) -> list[str]:
+    if device == AUTOMATIC_MICROPHONE:
+        device = DEFAULT_MICROPHONE  # the daemon resolves Automatic; anything else gets this
     if device == SYSTEM_AUDIO_PIPE:  # talkies-systap: 16 kHz mono s16le
         return ["-f", "s16le", "-ar", "16000", "-ac", "1", "-i", SYSTEM_AUDIO_PIPE]
     if not macos:

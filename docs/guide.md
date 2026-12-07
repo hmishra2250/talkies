@@ -30,6 +30,31 @@ If the microphone delivers silence (muted, or the wrong input device) for 2.5 se
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
 arrives.
 
+### Which microphone
+
+Settings › Microphone lists the microphones connected, best for dictation first, and offers
+**Automatic** (the default for new installs), **System default**, or one by name:
+
+1. a headset (USB, or a wired one in the headset jack), whose microphone is nearest your mouth;
+2. another external microphone (USB, Thunderbolt);
+3. a camera's or a display's microphone;
+4. the computer's own microphone;
+5. a Bluetooth headset, after the built-in one: while its microphone is open it drops to the
+   hands-free profile, and whatever it plays (music, the call) sounds like a phone line;
+6. virtual devices (BlackHole, Loopback, aggregate devices, a call app's own device, PipeWire
+   filters), an iPhone's microphone (Continuity), and a headset jack with nothing in it. These
+   are only used when you choose them by name. When they are all that's connected, Automatic
+   doesn't record (the system default may well be one of them) and says to choose one.
+
+Automatic records with the first of 1–5 that is connected, and looks again every 20 seconds
+between recordings, so a headset plugged in is used from the next dictation. Settings shows which
+one it picked and why ("Using Jabra Evolve: a headset: its microphone is nearest your mouth").
+How each device is connected comes from `system_profiler` on a Mac and from PulseAudio or
+PipeWire on Linux; names fill in when they don't say. A microphone chosen by name stays chosen:
+while it is unplugged, recordings use the system default, and it is used again once it is back.
+An install made before Automatic keeps `microphone = "default"` (System default) until you
+choose Automatic.
+
 ### Spoken commands
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
@@ -220,8 +245,49 @@ dates, numbers, case and punctuation, rewrites, and words the dictionary already
 suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over the
 benchmark's misheard terms it suggested only the right words.
 
+Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
+(Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
+it pasted into once more a few seconds after the paste, and again when you move to another field
+or app (or the next dictation starts, or after a minute). It finds the dictation between the text
+that was around it, compares the two the same way, and offers what you fixed: a notification
+that names no word ("Add a word to your dictionary?"), and **Add** or **Not now** on the
+Dictionary page and on that item in History. Turning the switch off, or starting another
+recording, ends the watch at once. Only the
+dictation is compared; the rest of the field is read to find it and never kept, logged or sent,
+and neither is your edited text. Password fields are never read. A dictation you sent with
+"press enter" isn't watched. It reads the same field the same way as spelling names on screen
+does, twice per dictation, which is why it is on by default. On a Mac it needs Accessibility (as
+pasting does); on Linux, AT-SPI (see [Screen context](#screen-context)). Suggestions wait in
+memory until answered and are gone after a restart.
+
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
 and **Restore** change an item's history status.
+
+## Screen context
+
+Names and terms in the window you dictate into are spelled as it shows them ("Kriya" becomes
+Priya when Priya is on screen). When a dictation starts, Talkies reads the text around the cursor,
+the window's title and the text it shows, in the background, for that dictation only.
+
+- **macOS:** through Accessibility. Electron and other custom-drawn apps, remote desktops, PDFs
+  and images can show next to nothing there. Turn on **Reads the screen when an app shows no
+  text** (Settings › While you dictate, `behavior.screen_ocr`, off by default) and, when an app
+  gives only its title and a few words, the window you dictate into (the one in front when the
+  dictation starts, matched by its window number; none if it has gone or another app's is in
+  front) is captured with ScreenCaptureKit and read with Apple's Vision on your Mac (about
+  0.2–0.8 s, while you speak). With a password field focused the screen is never read. Turning it on asks for
+  **Screen Recording** once; Settings shows whether it is allowed, with **Open Settings** if not.
+  Without it nothing is read from the screen and everything else works as before. The picture is
+  never saved, and the text is used only for that dictation's spelling. The helper,
+  `talkies-ocr`, is built with the Xcode Command Line Tools like `talkies-systap`.
+- **Linux:** through AT-SPI, the desktop's accessibility bus, under X11 and Wayland alike. GTK,
+  Qt, Firefox and LibreOffice describe their windows there; Chromium and Electron apps do once
+  accessibility is on. Talkies' own Python usually lacks PyGObject, so a small helper runs under
+  the system Python (`python3-gi` and `gir1.2-atspi-2.0`, installed on Ubuntu by default; set
+  `TALKIES_GNOME_PYTHON` for another). It takes about 0.15–0.25 s. Under X11 it reads the
+  active window only while it still belongs to the app you dictate into (focus can move as the
+  helper starts); on Wayland, where Talkies can't tell which window that is, the active one. There is no OCR on Linux:
+  there is no built-in text recognition, and a screenshot on Wayland asks you each time.
 
 ## Compare models and benchmark your voice
 
@@ -495,7 +561,9 @@ The menu bar menu lists each permission with a check mark; choose a missing one 
 pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility,
 run `talkies restart` (or quit and reopen Talkies). `talkies doctor` reports what the running app
 has. **System Audio Recording** is asked for the first time a meeting records what your speakers
-play; Talkies checks for it when a meeting starts and says so if it is missing.
+play; Talkies checks for it when a meeting starts and says so if it is missing. **Screen
+Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
+[Screen context](#screen-context)).
 
 ### Keys
 
@@ -620,11 +688,15 @@ Python has GTK 4, libadwaita and WebKitGTK (the `.deb` brings them), otherwise y
 
 ## Configuration
 
-The window's switches (pasting, removing fillers, corrections, "press enter", muting the
-speakers, sound cues, keeping dictation audio, and the rest), the hotkey, the language, the
-speech model and the microphone apply from the window without a restart; a speech change made
-during a recording applies when it ends. Everything is saved to `~/.config/talkies/config.toml`.
-For other settings, edit that file and restart the service:
+Every behaviour setting is in Settings and applies without a restart: the switches, the
+language, speech model and microphone (a speech change made during a recording applies when it
+ends), the talk key and voice note key, **Recordings** (what audio is kept, and dictation audio
+for how long), **Meetings** (what happens when a call starts, and how voices are told apart),
+**Meeting notes** (the local model's server and name, or the subscription's model) and
+**Advanced** (clipboard restore and its delay, and when the speech model's memory is released).
+Everything is saved to `~/.config/talkies/config.toml`. Only the recorder, the sample rate and
+the speech model's compute settings (`device`, `compute_type`, `beam_size`, `cpu_threads`,
+`vad_filter`) are in that file alone; after editing it, restart the service:
 
 ```bash
 talkies restart    # systemctl --user restart talkies.service on Linux; the app's service on macOS
@@ -635,7 +707,11 @@ Useful defaults:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation (the same names on Wayland) |
-| `behavior.hold_hotkey` | `true` | Enables the hold listener: `xinput` on Xorg, the keyboards' device files on Wayland |
+| `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
+| `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
+| `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
+| `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
+| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |
@@ -645,7 +721,9 @@ Useful defaults:
 | `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
 | `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500". Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
-| `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS when you start) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
+| `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS and AT-SPI on Linux when you start; see [Screen context](#screen-context)) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
+| `behavior.learn_from_edits` | `true` | A dictation fixed where it was pasted suggests dictionary entries (see [Cancel, undo and corrections](#cancel-undo-and-corrections)) |
+| `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
@@ -664,6 +742,7 @@ Useful defaults:
 | `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
+| `behavior.notes_provider_model` | `""` | The subscription CLI's model (`"sonnet"`); empty uses its default |
 | `behavior.transform_timeout_seconds` | `4.0` | How long Rewrite by app may take before the dictation is pasted as spoken |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |

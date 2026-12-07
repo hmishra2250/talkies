@@ -1717,3 +1717,41 @@ return [meetingTitle({ app: "Zoom" }), meetingTitle({ app_name: "Teams" }), meet
 """,
     )
     assert result == ["Zoom call", "Teams call", "Meeting"]
+
+
+def test_automatic_microphone_says_which_one_it_picked_and_why(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+speech = { ...speech, microphone: "auto",
+  microphones: [{ value: "auto", label: "Automatic" },
+    { value: "default", label: "System default" },
+    { value: "USB Headset", label: "USB Headset", kind: "headset" },
+    { value: "MacBook Air Microphone", label: "MacBook Air Microphone", kind: "builtin" },
+    { value: "BlackHole 2ch", label: "BlackHole 2ch", kind: "virtual" },
+    { value: "Demo iPhone Microphone", label: "Demo iPhone Microphone", kind: "phone" }],
+  automatic: { value: "USB Headset", label: "USB Headset",
+    reason: "a headset: its microphone is nearest your mouth" } };
+go("settings");
+await H.advance(0);
+return { options: options("speech-microphone"),
+  why: page().includes("Using USB Headset: a headset: its microphone is nearest your mouth") };
+""",
+    )
+    assert result == {
+        "options": [
+            ["auto", "Automatic (USB Headset)", True, False],
+            ["default", "System default", False, False],
+            ["USB Headset", "USB Headset", False, False],
+            ["MacBook Air Microphone", "MacBook Air Microphone", False, False],
+            ["BlackHole 2ch", "BlackHole 2ch (virtual)", False, False],
+            [
+                "Demo iPhone Microphone",
+                "Demo iPhone Microphone (iPhone, only when chosen)",
+                False,
+                False,
+            ],
+        ],
+        "why": True,
+    }
