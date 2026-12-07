@@ -350,8 +350,10 @@ def _voices_line(config: Any) -> str:
     if diarize.uses_nemotron(method):
         problem = diarize.nemotron_problem()
         if not problem:
+            when = "during and after" if config.behavior.live_speakers else "after"
             return (
-                "Telling speakers apart: ready, with Nemotron (after each meeting, on this device)"
+                f"Telling speakers apart: ready, with Nemotron ({when} each meeting, "
+                "on this device)"
             )
         if not diarize.available("classic"):
             return (
@@ -1389,11 +1391,13 @@ def _speakers(args: argparse.Namespace) -> int:
     if not response.get("ok"):
         return print_response(response, quiet=False)
     status = response.get("status")
+    done = f" {round(float(response['progress']) * 100)}%" if response.get("progress") else ""
     print(
         f"Meeting {response['transcript_id']}"
-        + {"working": ": telling the voices apart…", "failed": ": telling voices apart failed"}.get(
-            str(status), ""
-        )
+        + {
+            "working": f": telling the voices apart…{done}",
+            "failed": ": telling voices apart failed",
+        }.get(str(status), "")
     )
     for voice in response.get("voices") or []:
         talk = f"{_clock(voice['seconds'])} talking, " if voice.get("seconds") else ""
@@ -1405,7 +1409,7 @@ def _speakers(args: argparse.Namespace) -> int:
         elif voice.get("invited"):
             hint = f"  ({voice['invited']}, the one person invited not named yet?)"
         print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
-    if not response.get("voices"):
+    if not response.get("voices") and status != "working":
         print("  No one on the call was heard.")
     if response.get("invited"):
         print(f"  Invited, not named yet: {', '.join(response['invited'])}")

@@ -208,3 +208,11 @@ def test_speakers_names_the_invitees(monkeypatch, capsys) -> None:
     assert code == 0
     assert "(Ben Okafor, the one person invited not named yet?)" in out.out
     assert "Invited, not named yet: Ben Okafor" in out.out
+
+
+def test_speakers_says_how_far_telling_them_apart_has_got(monkeypatch, capsys) -> None:
+    working = {**SPEAKERS, "status": "working", "progress": 0.4, "voices": []}
+    _code, _sent, out = run(monkeypatch, capsys, ["speakers"], working)
+    assert out.out.splitlines() == ["Meeting 7: telling the voices apart… 40%"]
+    _code, _sent, out = run(monkeypatch, capsys, ["speakers"], {**working, "progress": None})
+    assert out.out.splitlines() == ["Meeting 7: telling the voices apart…"]

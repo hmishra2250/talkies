@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 import wave
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
@@ -86,10 +87,38 @@ VOICEPRINT_MIN_TURN = 1.0  # turns shorter than this are too short to say much
 EMBED_SECONDS = 10.0
 TIMEOUT_SECONDS = 1800
 CHILD_LOG = "talkies.diarize"  # how the separating process marks its warnings on stderr
-# Both channels of a meeting are told apart at once when memory allows: each pass is its own
-# process at about 0.4 GB plus 13 MB a minute (1.2 GB for an hour), and two at once took a
-# 17-minute call from 71 s to 52 s.
-SIDE_BY_SIDE_MEMORY = 12 * 1024**3
+# Both channels of a meeting (the call, then the room on the microphone) are told apart in one
+# process, one after the other, the models loaded once. Two processes at once, one a channel,
+# each loaded both models (about 0.6 GB apiece) and fought over the cores: on a 20-core Linux
+# laptop, hot and in a call, a 16-minute meeting took 159 s that way.
+#
+# ONNX Runtime gets a quarter of the logical CPUs, 2 at least and 6 at most: on Apple silicon
+# Nemotron runs on the matrix unit and 4 threads gained nothing over 2 (0.012 vs 0.013 of real
+# time); on that Linux laptop 8 threads were 4x faster than 2 (the CPU was throttling, so
+# only roughly). numpy's own thread pool is held to one thread: its OpenBLAS starts a thread
+# per CPU (28 there) for the small mel product and made the front end 6x slower. The process
+# runs at a lower priority (``NICENESS``), so the call and the live transcript always come first.
+NICENESS = 10
+THREAD_POOLS = (
+    "OPENBLAS_NUM_THREADS",
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+)
+
+
+def separation_threads() -> int:
+    """Threads ONNX Runtime and the voiceprint model use while telling voices apart."""
+
+    return max(2, min(6, (os.cpu_count() or 2) // 4))
+
+
+def child_environment() -> dict[str, str]:
+    """The environment for a separating process: numpy's thread pools held to one thread."""
+
+    return {**os.environ, **dict.fromkeys(THREAD_POOLS, "1")}
+
+
 # Remembering voices across meetings. Measured on two AMI series (the same four people in three
 # meetings each, one series all women): with a minute of speech or more on both sides, the
 # same person matched across meetings at 0.81-0.95 and different people at 0.44 at most; with
@@ -152,16 +181,6 @@ class Turn:
     start: float
     end: float
     voice: int  # 1, 2, 3 ... in order of first speaking
-
-
-def side_by_side() -> bool:
-    """Room enough to separate the call's voices and the room's in two processes at once."""
-
-    try:
-        memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
-    except (AttributeError, OSError, ValueError):
-        return False
-    return memory >= SIDE_BY_SIDE_MEMORY
 
 
 def runtime_installed() -> bool:
@@ -436,12 +455,15 @@ def speech_turns(
     pad: float = SPEECH_PAD,
     bridge: float = SPEECH_BRIDGE,
     shortest: float = SPEECH_SHORTEST,
+    numbered: bool = True,
 ) -> list[Turn]:
     """Turns from Nemotron's speaker activity (a row per 10 ms, a column per speaker).
 
     Each speaker's frames above ``threshold`` are runs of speech, widened by ``pad`` on each
     side and kept within the recording's ``seconds``; runs less than ``bridge`` apart are one
-    turn, and a turn shorter than ``shortest`` is dropped.
+    turn, and a turn shorter than ``shortest`` is dropped. Voices are numbered in the order
+    they first speak, or, not ``numbered``, by their column (1-8), which a live meeting keeps
+    the same as more is heard.
     """
 
     import numpy as np
@@ -472,6 +494,11 @@ def speech_turns(
             for a, b in joined
             # Speech heard only in the last moment (or past the end) has no audio to print.
             if b - a >= shortest_n and a < last - round(0.05 / NEMOTRON_FRAME)
+        ]
+    if not numbered:
+        return [
+            Turn(round(start, 2), round(end, 2), speaker + 1)
+            for start, end, speaker in sorted(raw, key=lambda turn: turn[0])
         ]
     return _numbered(raw)
 
@@ -603,6 +630,7 @@ def separate(
     offline: bool = True,
     embedding_model: str = "",
     method: str = "auto",
+    progress: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """Who spoke when, and a voiceprint per voice. Runs in this process: see ``run``.
 
@@ -620,7 +648,11 @@ def separate(
     if uses_nemotron(method, num_speakers, threshold=threshold, offline=offline):
         try:
             return _separate_nemotron(
-                samples, threads=threads, offline=offline, embedding_model=embedding_model
+                samples,
+                threads=threads,
+                offline=offline,
+                embedding_model=embedding_model,
+                progress=progress,
             )
         except Exception as exc:  # noqa: BLE001 - the classic way still tells voices apart
             LOG.warning("Nemotron failed (%s): telling voices apart the classic way", exc)
@@ -636,29 +668,59 @@ def separate(
     )
 
 
+# Nemotron's share of the time, against the voiceprints after it (measured on AMI: about 0.75).
+NEMOTRON_SHARE = 0.75
+_LOADED: dict[tuple[Any, ...], Any] = {}  # models loaded in this process, kept for its next channel
+
+
+def _loaded(key: tuple[Any, ...], make: Callable[[], Any]) -> Any:
+    if key not in _LOADED:
+        _LOADED[key] = make()
+    return _LOADED[key]
+
+
+def _extractor(embedding: Path, threads: int) -> Any:
+    import sherpa_onnx
+
+    return _loaded(
+        ("campp", str(embedding), threads),
+        lambda: sherpa_onnx.SpeakerEmbeddingExtractor(
+            sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
+        ),
+    )
+
+
 def _separate_nemotron(
-    samples: Any, *, threads: int, offline: bool, embedding_model: str
+    samples: Any,
+    *,
+    threads: int,
+    offline: bool,
+    embedding_model: str,
+    progress: Callable[[float], None] | None = None,
 ) -> dict[str, Any]:
     """Nemotron's turns, its speakers split where they are two people, then voiceprints."""
-
-    import sherpa_onnx
 
     from . import nemotron
 
     embedding = embedding_file(offline=offline, embedding=embedding_model)
-    probs = nemotron.activity(samples, threads=threads, offline=offline)
-    turns = speech_turns(probs, len(samples) / SAMPLE_RATE)
-    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
-        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
+    session = _loaded(
+        ("nemotron", threads, offline), lambda: nemotron.load(threads=threads, offline=offline)
     )
+    heard = (lambda done: progress(done * NEMOTRON_SHARE)) if progress else None
+    probs = nemotron.activity(samples, session=session, progress=heard)
+    turns = speech_turns(probs, len(samples) / SAMPLE_RATE)
+    extractor = _extractor(embedding, threads)
     prints, alone = _turn_prints(extractor, samples, turns)
     turns = split_voices(
         turns, prints, alone, voiceprint=lambda own: _voiceprint(extractor, samples, own)
     )
-    return {
+    result = {
         "turns": [[t.start, t.end, t.voice] for t in turns],
         "voices": _voices(extractor, samples, turns),
     }
+    if progress is not None:
+        progress(1.0)
+    return result
 
 
 def _voices(extractor: Any, samples: Any, turns: list[Turn]) -> dict[str, Any]:
@@ -1200,28 +1262,104 @@ def run(
         command += ["--method", method]
     if not offline:
         command.append("--download")
-    done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    done = subprocess.run(
+        command, capture_output=True, text=True, timeout=timeout, env=child_environment()
+    )
     if done.returncode != 0:
         detail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
         raise RuntimeError(f"Telling voices apart failed: {detail[0]}")
+    _pass_on_warnings(done.stderr or "")
+    return json.loads(done.stdout)
+
+
+def _pass_on_warnings(stderr: str) -> None:
     # The process's own warnings (Nemotron failing and the classic way used instead) would
     # otherwise be lost with its stderr; the libraries' chatter is left out.
     prefix = f"{CHILD_LOG} WARNING "
-    for line in (done.stderr or "").splitlines():
+    for line in stderr.splitlines():
         if line.startswith(prefix):
             LOG.warning("Telling voices apart: %s", line.removeprefix(prefix))
-    return json.loads(done.stdout)
+
+
+def run_channels(
+    path: Path,
+    channels: tuple[int, ...] = (1, 0),
+    *,
+    progress: Callable[[int, float], None] | None = None,
+    timeout: float = TIMEOUT_SECONDS,
+) -> dict[int, dict[str, Any] | Exception]:
+    """``separate`` on each of ``channels`` in turn, in one process of its own.
+
+    Each channel's result, or the exception that stopped it: one channel failing leaves the
+    others' results. ``progress(channel, share)`` hears how far each has got.
+    """
+
+    import threading
+
+    command = python_command("talkies.diarize", str(path), "--lines")
+    for channel in channels:
+        command += ["--channel", str(channel)]
+    child = subprocess.Popen(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=child_environment(),
+    )
+    stderr: list[str] = []
+    reader = threading.Thread(
+        target=lambda: stderr.extend(child.stderr or []), name="talkies-voices-err", daemon=True
+    )
+    reader.start()
+    late: list[bool] = []
+    timer = threading.Timer(timeout, lambda: late.append(True) or child.kill())
+    timer.daemon = True
+    timer.start()
+    out: dict[int, dict[str, Any] | Exception] = {}
+    try:
+        for line in child.stdout or []:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            channel = int(message.get("channel", -1))
+            if "progress" in message and progress is not None:
+                progress(channel, float(message["progress"]))
+            elif "result" in message:
+                out[channel] = message["result"]
+            elif "error" in message:
+                out[channel] = RuntimeError(f"Telling voices apart failed: {message['error']}")
+        code = child.wait()
+    finally:
+        timer.cancel()
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        reader.join(timeout=5)
+    _pass_on_warnings("".join(stderr))
+    if any(channel not in out for channel in channels):
+        lines = "".join(stderr).strip().splitlines()[-1:] or [f"exit {code}"]
+        detail = "it took too long" if late else lines[0]
+        for channel in channels:
+            out.setdefault(channel, RuntimeError(f"Telling voices apart failed: {detail}"))
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m talkies.diarize")
     parser.add_argument("path", type=Path, nargs="+")
-    parser.add_argument("--channel", type=int, default=1, help="0 microphone, 1 the call")
+    parser.add_argument(
+        "--channel", type=int, action="append", help="0 microphone, 1 the call (default)"
+    )
     parser.add_argument("--speakers", type=int, default=0, help="how many, if known")
     parser.add_argument("--threshold", type=float, help=f"classic clustering ({THRESHOLD})")
     parser.add_argument("--download", action="store_true", help="fetch missing models")
     parser.add_argument("--method", choices=METHODS, help="who spoke when (default: the setting)")
+    parser.add_argument("--threads", type=int, default=0, help=argparse.SUPPRESS)
     parser.add_argument("--embedding", default="", help=argparse.SUPPRESS)  # for measuring
+    parser.add_argument(
+        "--lines", action="store_true", help="a JSON line per channel, and progress as it goes"
+    )
     parser.add_argument(
         "--enroll", action="store_true", help="one voice from these recordings of it alone"
     )
@@ -1229,22 +1367,54 @@ def main(argv: list[str] | None = None) -> int:
     if args.enroll:
         json.dump(enroll(args.path, offline=not args.download), sys.stdout)
         return 0
-    clock = time.perf_counter()
-    samples = read_channel(args.path[0], args.channel, pad=False)
-    result = separate(
-        samples,
-        threshold=args.threshold,
-        num_speakers=args.speakers,
-        offline=not args.download,
-        embedding_model=args.embedding,
-        method=args.method or configured_method(),
-    )
-    result["seconds"] = round(time.perf_counter() - clock, 2)
-    json.dump(result, sys.stdout)
+    channels = args.channel or [1]
+    method = args.method or configured_method()
+
+    def one(channel: int, progress: Callable[[float], None] | None = None) -> dict[str, Any]:
+        clock = time.perf_counter()
+        samples = read_channel(args.path[0], channel, pad=False)
+        result = separate(
+            samples,
+            threshold=args.threshold,
+            num_speakers=args.speakers,
+            threads=args.threads or separation_threads(),
+            offline=not args.download,
+            embedding_model=args.embedding,
+            method=method,
+            progress=progress,
+        )
+        result["seconds"] = round(time.perf_counter() - clock, 2)
+        return result
+
+    if not args.lines:
+        json.dump(one(channels[0]), sys.stdout)
+        return 0
+
+    def say(message: dict[str, Any]) -> None:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+    for channel in channels:
+        shown = [0.0]
+
+        def heard(done: float, channel: int = channel, shown: list[float] = shown) -> None:
+            if done - shown[0] >= 0.02 or done >= 1.0:
+                shown[0] = done
+                say({"channel": channel, "progress": round(done, 3)})
+
+        try:
+            say({"channel": channel, "result": one(channel, heard)})
+        except Exception as exc:  # noqa: BLE001 - the next channel may still be told apart
+            LOG.warning("Channel %d: %s", channel, exc)
+            say({"channel": channel, "error": str(exc) or type(exc).__name__})
     return 0
 
 
 if __name__ == "__main__":
     # Warnings (Nemotron failing, say) go to stderr in a form ``run`` passes on to the log.
     logging.basicConfig(level=logging.WARNING, format=f"{CHILD_LOG} %(levelname)s %(message)s")
+    for pool in THREAD_POOLS:  # before numpy is loaded (see ``child_environment``)
+        os.environ.setdefault(pool, "1")
+    if hasattr(os, "nice"):
+        os.nice(NICENESS)
     raise SystemExit(main())

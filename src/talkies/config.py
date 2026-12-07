@@ -134,6 +134,11 @@ class BehaviorConfig:
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
     separate_speakers: bool = True
+    # With separate_speakers, the call's voices are told apart during the meeting too, so the
+    # live transcript says Speaker 1, 2, ... (live_speakers.py); the separation after the
+    # meeting still replaces those labels. Off by default: it missed its memory gate (about
+    # 0.7 GB, against 0.6 allowed) and, on a hot laptop, its 5 s delay (docs/meetings.md).
+    live_speakers: bool = False
     # How: "nemotron" (Nemotron finds who spoke when, voiceprints split anyone it ran together),
     # "classic" (pyannote segmentation and clustering), or "auto": Nemotron once downloaded.
     speaker_separation: str = "auto"
@@ -214,6 +219,7 @@ SWITCHES = (
     "remove_fillers",
     "remove_verbal_tics",
     "separate_speakers",
+    "live_speakers",
     "remember_voices",
     "backtrack",
     "press_enter_command",
@@ -380,6 +386,9 @@ spoken_lists = true
 remove_verbal_tics = true
 # After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
 separate_speakers = true
+# And during the meeting: Speaker 1, 2, ... in the live transcript (needs Nemotron; about
+# 0.7 GB of memory while a meeting records).
+live_speakers = false
 # How: "auto" (Nemotron once downloaded, else the classic way), "nemotron" or "classic".
 speaker_separation = "auto"
 # Transcribe your microphone and the call each by itself: more of two people talking at once

@@ -9,6 +9,15 @@ import pytest
 from talkies import diarize
 
 
+@pytest.fixture(autouse=True)
+def _nothing_loaded():
+    """Models a test loaded (or faked) are not kept for the next test."""
+
+    diarize._LOADED.clear()
+    yield
+    diarize._LOADED.clear()
+
+
 def test_padding_makes_the_windows_cover_the_audio_exactly() -> None:
     # 10 s windows moving by 1 s: sherpa-onnx never pads a last window itself (#4288).
     for seconds, padded in ((0.5, 10.0), (5.0, 10.0), (10.0, 10.0), (10.25, 11.0), (23.5, 24.0)):
@@ -606,10 +615,14 @@ def _nemotron(monkeypatch, *, ready: bool = True, activity=None):
     module.model_files = lambda *, offline=True: Path("/nowhere/nemotron")
     module.calls = []
 
-    def fake_activity(samples, *, threads=2, offline=True):
-        module.calls.append({"threads": threads, "offline": offline})
+    module.load = lambda *, threads=2, offline=True: ("session", threads, offline)
+
+    def fake_activity(samples, *, session, progress=None):
+        module.calls.append({"threads": session[1], "offline": session[2]})
         if activity is None:
             raise AssertionError("Nemotron should not have run")
+        if progress is not None:
+            progress(1.0)
         return activity
 
     module.activity = fake_activity
@@ -917,3 +930,83 @@ def test_run_passes_the_childs_warnings_on(tmp_path: Path, monkeypatch, caplog) 
         assert diarize.run(tmp_path / "a.wav") == {"turns": [], "voices": {}}
     assert "Nemotron failed (bad graph)" in caplog.text
     assert "chatter" not in caplog.text
+
+
+# One process for both channels, progress as it goes (live-speakers).
+
+
+def test_both_channels_in_one_process_a_line_each(monkeypatch, capsys) -> None:
+    def separate(samples, **kwargs):
+        if samples[0] == 0:  # the microphone
+            raise ValueError("no room")
+        kwargs["progress"](0.5)
+        kwargs["progress"](0.51)  # too little more to say
+        kwargs["progress"](1.0)
+        assert kwargs["threads"] == diarize.separation_threads()
+        return {"turns": [[0.0, 1.0, 1]], "voices": {}}
+
+    monkeypatch.setattr(
+        diarize, "read_channel", lambda _p, channel, **k: np.full(16000, channel, np.float32)
+    )
+    monkeypatch.setattr(diarize, "separate", separate)
+    assert diarize.main(["a.wav", "--lines", "--channel", "1", "--channel", "0"]) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines[:2] == [{"channel": 1, "progress": 0.5}, {"channel": 1, "progress": 1.0}]
+    assert lines[2]["channel"] == 1 and lines[2]["result"]["turns"] == [[0.0, 1.0, 1]]
+    assert lines[3] == {"channel": 0, "error": "no room"}
+
+
+class _FakeChild:
+    def __init__(self, out: str, err: str = "", code: int = 0) -> None:
+        self.stdout, self.stderr, self.code = out.splitlines(True), err.splitlines(True), code
+
+    def wait(self) -> int:
+        return self.code
+
+    def poll(self) -> int:
+        return self.code
+
+    def kill(self) -> None:
+        pass
+
+
+def test_run_channels_hands_back_each_channel_and_its_progress(tmp_path, monkeypatch) -> None:
+    seen = []
+    lines = [
+        {"channel": 1, "progress": 0.4},
+        {"channel": 1, "result": {"turns": [], "voices": {}}},
+        {"channel": 0, "error": "no room"},
+    ]
+
+    def popen(command, **kwargs):
+        seen.append((command, kwargs["env"]))
+        return _FakeChild("\n".join(map(json.dumps, lines)) + "\nnot json\n")
+
+    monkeypatch.setattr(diarize.subprocess, "Popen", popen)
+    progress = []
+    found = diarize.run_channels(
+        tmp_path / "a.wav", (1, 0), progress=lambda c, d: progress.append((c, d))
+    )
+    assert found[1] == {"turns": [], "voices": {}}
+    assert isinstance(found[0], RuntimeError) and "no room" in str(found[0])
+    assert progress == [(1, 0.4)]
+    command, env = seen[0]
+    assert command[1].startswith("-I") and command[2:4] == ["-m", "talkies.diarize"]
+    assert command[-5:] == ["--lines", "--channel", "1", "--channel", "0"]
+    assert env["OPENBLAS_NUM_THREADS"] == "1" and env["OMP_NUM_THREADS"] == "1"
+
+
+def test_run_channels_says_why_when_the_process_dies(tmp_path, monkeypatch) -> None:
+    out = json.dumps({"channel": 1, "result": {"turns": [], "voices": {}}}) + "\n"
+    monkeypatch.setattr(
+        diarize.subprocess, "Popen", lambda *a, **k: _FakeChild(out, "chatter\nkilled\n", -9)
+    )
+    found = diarize.run_channels(tmp_path / "a.wav", (1, 0))
+    assert found[1] == {"turns": [], "voices": {}}  # the call, done before it died
+    assert "killed" in str(found[0])
+
+
+def test_separation_threads_are_a_quarter_of_the_cpus(monkeypatch) -> None:
+    for cpus, threads in ((4, 2), (10, 2), (16, 4), (28, 6), (64, 6), (None, 2)):
+        monkeypatch.setattr(diarize.os, "cpu_count", lambda cpus=cpus: cpus)
+        assert diarize.separation_threads() == threads

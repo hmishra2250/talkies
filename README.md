@@ -272,9 +272,10 @@ More: [Dictation reference](docs/guide.md#dictation).
   loopback device such as BlackHole). When Zoom, Teams, Meet in a browser or another call app
   starts using the microphone, Talkies offers to record it.
 - **Live transcript** on the Meetings page, with a **My notes** box saved with the meeting.
-- **Who said what.** Lines are "You" or "Them" by the louder channel while recording. After the
-  meeting, the people on the call are told apart by voice on this computer and shown as Speaker 1,
-  Speaker 2… Type a name once; a clear match in a later meeting is named for you ("Recognised by
+- **Who said what.** Lines are "You" or "Them" by the louder channel while recording. The people
+  on the call are told apart by voice on this computer and shown as Speaker 1, Speaker 2…: after
+  the meeting, and with Nemotron and Settings' **Labels the speakers during the call**, in the
+  live transcript too. Type a name once; a clear match in a later meeting is named for you ("Recognised by
   voice"), a likely one is offered ("It's Maya"). Recognition covers voices on the call; people in
   the room with you can be named but aren't recognised later.
 - **Write up** a summary, decisions and action items from a template. A model on your computer
@@ -545,8 +546,8 @@ Known limits:
   which asks once. Other Wayland desktops (KDE, wlroots) are untested. GNOME shortcuts have no
   key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
-  "You" and "Them" come from the louder channel while live; people on the call are told apart
-  after the meeting, not during it. A reply of a word or two over someone else stays in their
+  "You" and "Them" come from the louder channel while live; the labels people on the call get
+  during it are replaced by a more careful pass after it. A reply of a word or two over someone else stays in their
   line. FaceTime calls aren't detected; record them from the menu bar.
 - **Calendar:** macOS reads Calendar's accounts through EventKit; Linux reads GNOME Calendar's
   through Evolution Data Server; both can use an iCal address or `.ics` file instead. The

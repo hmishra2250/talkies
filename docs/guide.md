@@ -434,8 +434,9 @@ every measurement are in [meetings.md](meetings.md).
   Each meeting records which way it was transcribed (`channels`: `mixed` or `separate`).
 - **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
   this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
-  meeting's note and what Ask and write-ups hand to an assistant. It takes about a minute in the
-  background after a typical meeting; one voice on the call stays "Them". Type a name for each in
+  meeting's note and what Ask and write-ups hand to an assistant. It runs in the
+  background after the meeting, and History says how far it has got ("Telling 5 voices apart…
+  40%"); one voice on the call stays "Them". Type a name for each in
   the meeting's **Speakers** list in History (or `talkies speakers --name them-2=Priya`), and
   every line, the note and the assistant's copy use it; giving two speakers the same name makes
   them one person. **Tell Apart Again** keeps the names.
@@ -456,9 +457,16 @@ every measurement are in [meetings.md](meetings.md).
   in Settings. The voice models (about 30 MB) and Nemotron (about 400 MB, skipped when the
   setting is `"classic"`) come with `talkies download-model voices` during setup; if Nemotron's
   download fails, setup carries on and the classic way is used.
+- **During the call.** Turn on **Labels the speakers during the call** (`behavior.live_speakers`,
+  needs Nemotron) and the call's voices are told apart as the meeting records too: the live
+  transcript on the Meetings page says Speaker 1, Speaker 2 a few seconds behind the speech, and
+  a **Speakers** card lets you name them there. A remembered voice or the one invitee left is
+  offered, as in History. After the meeting the voices are told apart again, more
+  carefully, and the names you typed stay with their voices. It uses one core at most, at a low
+  priority, but about 0.7 GB of memory while the meeting records, which is why it is off
+  by default.
 - **Lines.** A line is split where the speaker changes (Parakeet times each word), but a reply of
-  a word or two over someone else stays in their line. People on the call are told apart after
-  the meeting, not while it is live.
+  a word or two over someone else stays in their line.
 - **Cleanup.** Meeting lines keep verbal tics, backtracking, spoken commands, lists and snippets
   as said. "Um" and "uh" are dropped when that switch is on, and your dictionary's spellings
   apply.
@@ -834,6 +842,7 @@ Useful defaults:
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |
+| `behavior.live_speakers` | `false` | With `separate_speakers` and Nemotron, labels the call's speakers during the meeting too |
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
 | `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
