@@ -28,7 +28,11 @@ macOS or later.
 
 ### Sending it to a teammate
 
-1. Run `scripts/package-macos.sh` and send them `dist/Talkies-<version>-arm64.dmg`.
+1. Run `scripts/package-macos.sh` and send them `dist/Talkies-<version>-arm64.dmg`, with its
+   checksum from `shasum -a 256 dist/Talkies-*.dmg` sent another way (a chat message, say).
+   They can compare it with `shasum -a 256 ~/Downloads/Talkies-*.dmg` before opening it. Check
+   the macOS the app needs first: `--min-macos` sets it, and a teammate on an older macOS can't
+   open it.
 2. They open the disk image and drag Talkies to Applications.
 3. The build is signed ad hoc, not by a registered developer, so macOS blocks the first open.
    They click Done, then go to System Settings → Privacy & Security and click "Open Anyway".
@@ -53,6 +57,10 @@ macOS or later.
    ```
 
    For telling speakers apart in meetings, run the same command with `voices` instead of `auto`.
+6. **Meeting notes.** Talkies writes up meetings with a local model server (Ollama, LM Studio
+   or llama.cpp) when one runs. A teammate who uses Claude Code or Codex can pick it instead
+   in Settings > Write meeting notes with; Talkies says that transcripts then go to Anthropic or
+   OpenAI and saves nothing until they confirm. Private meetings never leave the Mac.
 
 ### ffmpeg
 
@@ -212,7 +220,8 @@ The speech models aren't in the package. Each user downloads them on first run.
 
 ### Installing it (for a teammate)
 
-Copy the `.deb` over, then:
+Copy the `.deb` over with its checksum (`sha256sum dist/talkies_*.deb`, sent another way).
+They check it with `sha256sum talkies_*.deb`, then:
 
 ```bash
 sudo apt install ./talkies_0.1.0_amd64.deb
