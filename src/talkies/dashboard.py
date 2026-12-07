@@ -983,6 +983,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         except ValueError as exc:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Invalid content length") from exc
         if length <= 0 or length > limit:
+            # Read what was sent (up to the largest body any request may have) before
+            # refusing: closing with it unread resets the connection, so the page saw a
+            # network error, not this answer. A larger one is left unread and the
+            # connection closed.
+            if 0 < length <= MAX_NOTES_BODY_BYTES:
+                self.rfile.read(length)
+            else:
+                self.close_connection = True
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Invalid request body")
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
