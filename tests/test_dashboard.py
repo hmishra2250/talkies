@@ -1057,3 +1057,19 @@ def test_settings_reset_puts_the_pill_back(tmp_path: Path) -> None:
         handle.shutdown()
     assert response["ok"] is True
     assert service.requests == [{"command": "reset_pill"}]
+
+
+def test_a_window_gone_mid_request_prints_no_traceback(capsys) -> None:
+    from talkies import dashboard
+
+    server = dashboard._DashboardServer.__new__(dashboard._DashboardServer)
+    try:
+        raise BrokenPipeError(32, "Broken pipe")
+    except BrokenPipeError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+    try:
+        raise ValueError("a real fault")
+    except ValueError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert "a real fault" in capsys.readouterr().err

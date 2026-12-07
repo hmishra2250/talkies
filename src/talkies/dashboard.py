@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import secrets
+import sys
 import threading
 import webbrowser
 from dataclasses import dataclass
@@ -867,6 +868,13 @@ class _DashboardServer(ThreadingHTTPServer):
         super().__init__(server_address, handler)
         self.context = context
         self.token = token
+
+    def handle_error(self, request, client_address) -> None:  # type: ignore[no-untyped-def]
+        # A window that closed or reloaded mid-request (as on every restart) isn't an error:
+        # don't print a traceback for each request it had in flight.
+        if isinstance(sys.exc_info()[1], ConnectionError):
+            return
+        super().handle_error(request, client_address)
 
 
 class _DashboardRequestHandler(BaseHTTPRequestHandler):
