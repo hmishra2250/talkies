@@ -393,6 +393,25 @@ def test_partials_stop_before_the_final_and_none_is_shown_after_it(tmp_path) -> 
     assert len(words.lengths) == 1
 
 
+def test_a_key_let_go_while_the_audio_is_read_starts_no_partial(tmp_path, monkeypatch) -> None:
+    import talkies.live as live_module
+
+    path = dictation(tmp_path)
+    shown: list[str] = []
+    words = Words()
+    live = LiveWords(path, words, shown.append)
+    real_read_tail = live_module.read_tail
+
+    def let_go_while_reading(*args):
+        tail = real_read_tail(*args)
+        live.stop()  # the key is let go after the check, while the audio is read
+        return tail
+
+    monkeypatch.setattr(live_module, "read_tail", let_go_while_reading)
+    assert live.tick() is False
+    assert words.lengths == [] and shown == []  # the final transcription has the model at once
+
+
 def test_partials_run_on_their_own_thread_until_stopped(tmp_path) -> None:
     import time
 
@@ -519,6 +538,30 @@ def test_a_laugh_or_words_outside_the_hole_are_not_added(tmp_path) -> None:
     for reply, kept in (((0.0, 6.0, "Right in the middle."), True), ((0.0, 0.4, "it"), False)):
         _live, segments, _detected = fill_meeting(tmp_path, first, Careful([reply]))
         assert ("Right in the middle." in [s.text for s in segments]) is kept
+
+
+def test_words_found_inside_a_line_go_between_its_words(tmp_path) -> None:
+    # Parakeet skipped from "before" at 0 s to "after" at 9 s within one line.
+    first = [(0.0, 12.0, "We said before after", [0.0, 0.3, 0.6, 9.0])]
+    careful = Careful([(0.0, 8.0, "the middle part", [3.0, 3.5, 4.0])])  # heard from 1.3 s
+    _live, segments, _detected = fill_meeting(tmp_path, first, careful)
+    assert " ".join(s.text for s in segments) == "We said before the middle part after"
+    assert [s.words for s in segments] == pytest.approx([(0.0, 0.3, 0.6), (4.3, 4.8, 5.3), (9.0,)])
+    assert segments[0].end <= segments[1].start and segments[-1].end == 12.0
+    # Words found before a line's first word go before it, though the line starts earlier.
+    first = [(0.0, 12.0, "after", [9.0])]
+    careful = Careful([(0.0, 9.3, "the middle part", [3.0, 3.5, 4.0])])
+    _live, segments, _detected = fill_meeting(tmp_path, first, careful)
+    assert " ".join(s.text for s in segments) == "the middle part after"
+
+
+def test_a_word_said_twice_is_kept_twice_when_the_first_was_left_out(tmp_path) -> None:
+    # "Go, go" half a second apart: the first pass heard only the second "go", at 6 s.
+    first = [(0.0, 3.0, "We should", [0.0, 0.5]), (6.0, 12.0, "go now", [6.0, 6.5])]
+    # Heard from 1.2 s: the hole (1.5 to 6 s), and the second "go" again in the padding.
+    careful = Careful([(0.0, 5.0, "should leave, go, go", [0.0, 1.8, 4.4, 4.8])])
+    _live, segments, _detected = fill_meeting(tmp_path, first, careful)
+    assert [s.text for s in segments] == ["We should", "leave, go,", "go now"]
 
 
 def test_a_failing_careful_pass_keeps_what_was_heard(tmp_path, caplog) -> None:
@@ -685,3 +728,11 @@ def test_the_same_words_said_apart_or_different_words_together_stay() -> None:
     assert drop_echoes(you, other, echo_audio(0.3, 0.2), RATE) == (you, other)
     apart = [(3.5, 4.0, "we ship it")]  # not said at the same time
     assert drop_echoes(you, apart, echo_audio(0.3, 0.05), RATE) == (you, apart)
+
+
+def test_an_echo_takes_one_word_said_again_not_every_one_near_it() -> None:
+    # The user says "go" three times; the call, louder, says one "go" the microphone hears.
+    you = [(0.0, 3.0, "go, go, we go", [1.0, 1.4, 1.8, 2.2])]
+    them = [(1.0, 2.0, "go", [1.5])]
+    kept_you, kept_them = drop_echoes(you, them, echo_audio(0.05, 0.3), RATE)
+    assert kept_them == them and [r[2] for r in kept_you] == ["go, we go"]

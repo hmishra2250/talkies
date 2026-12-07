@@ -303,6 +303,54 @@ def _timed_words(result: tuple[Any, ...]) -> tuple[list[str], list[float] | None
     return words, times
 
 
+def _first_word(result: tuple[Any, ...]) -> float:
+    """When a transcriber result's first word starts (its start, without word times)."""
+
+    _words, times = _timed_words(result)
+    return float(times[0]) if times else float(result[0])
+
+
+def _split_at(result: tuple[Any, ...], cuts: list[float]) -> list[tuple[Any, ...]]:
+    """A transcriber result cut between two of its words wherever one of ``cuts`` falls
+    between them, each piece ending where the next begins (whole without word times)."""
+
+    words, times = _timed_words(result)
+    if times is None:
+        return [result]
+    bounds = [0]
+    for k in range(1, len(words)):
+        if any(times[k - 1] < cut < times[k] for cut in cuts):
+            bounds.append(k)
+    if len(bounds) == 1:
+        return [result]
+    bounds.append(len(words))
+    pieces = []
+    for number, (first, last) in enumerate(zip(bounds, bounds[1:], strict=False)):
+        end = result[1] if last == len(words) else min(c for c in cuts if c > times[last - 1])
+        pieces.append(
+            (
+                result[0] if number == 0 else times[first],
+                end,
+                " ".join(words[first:last]),
+                list(times[first:last]),
+            )
+        )
+    return pieces
+
+
+def _overlap(ours: list[tuple[float, str]], theirs: list[tuple[float, str]]) -> int:
+    """How many of the (start, bare word) ``ours`` begins with are the last of ``theirs``, word
+    for word and each within WORD_SECONDS of it."""
+
+    for size in range(min(len(ours), len(theirs)), 0, -1):
+        if all(
+            word == other and abs(start - when) < WORD_SECONDS
+            for (start, word), (when, other) in zip(ours[:size], theirs[-size:], strict=True)
+        ):
+            return size
+    return 0
+
+
 def _level(audio: Any, side: int, begin: float, end: float, rate: int) -> float:
     """The mean power of one side of ``audio`` from ``begin`` to ``end`` seconds."""
 
@@ -559,9 +607,15 @@ class LiveTranscript:
         results = list(self._transcribe(mono))
         if self._fill is not None:
             try:
-                results = sorted(results + self._fill_holes(mono, results), key=lambda r: r[0])
+                added = self._fill_holes(mono, results)
             except Exception:  # noqa: BLE001 - what was heard is kept; the holes stay holes
                 LOG.warning("Couldn't transcribe the stretches without words again", exc_info=True)
+                return results
+            # Words found inside a line go between its words, not after the whole line; and a
+            # line is placed by when its first word starts, which can be well after the line.
+            cuts = [float(result[0]) for result in added]
+            pieces = [piece for result in results for piece in _split_at(result, cuts)]
+            results = sorted(pieces + added, key=_first_word)
         return results
 
     def _by_channel(self, chunk: Any, start: float) -> list[Segment]:
@@ -689,17 +743,32 @@ class LiveTranscript:
         """The words heard from ``begin`` to ``end`` of ``mono``, transcribed again with a
         little of the audio either side, so the words at its edges are whole.
 
-        Only words that start inside the stretch are kept, and not one already ``said`` at
-        about that time, so a word of the padding is not written twice. A segment without word
-        times is kept when its middle is inside the stretch. Sounds alone (a laugh) are not.
+        Only words that start inside the stretch are kept, and not the words it begins or ends
+        with when they are the words ``said`` just before or after it, in the same order and at
+        about the same time: those are the padding heard again, a little earlier or later. (Not
+        every word said nearby: "go, go" with only the second "go" heard keeps the first.) A
+        segment without word times is kept when its middle is inside the stretch. Sounds alone
+        (a laugh) are not.
         """
 
         assert self._fill is not None
         first = max(0, int((begin - HOLE_PAD_SECONDS) * self.rate))
         last = min(len(mono), int((end + HOLE_PAD_SECONDS) * self.rate))
         offset = first / self.rate
+        replies = list(self._fill(mono[first:last]))
+        timed: list[tuple[float, str]] = []  # (start, bare word) of each word heard again
+        for result in replies:
+            words, times = _timed_words(result)
+            if times:
+                timed += [(offset + float(t), _bare(w)) for t, w in zip(times, words, strict=True)]
+        context = sorted(said)
+        before = [word for word in context if word[0] < begin]
+        after = [word for word in context if word[0] >= end]
+        echoes = _overlap(timed, before)
+        again = len(timed) - _overlap(timed[::-1], after[::-1])
         found: list[tuple[Any, ...]] = []
-        for seg_start, seg_end, text, *more in self._fill(mono[first:last]):
+        index = 0  # of the next timed word in ``timed``
+        for seg_start, seg_end, text, *more in replies:
             texts = str(text).split()
             words = more[0] if more and more[0] else None
             if not words or len(words) != len(texts):
@@ -708,14 +777,11 @@ class LiveTranscript:
                     found.append((offset + seg_start, offset + seg_end, str(text).strip()))
                 continue
             kept = [
-                (offset + word, texts[index])
-                for index, word in enumerate(words)
-                if begin <= offset + word < end
-                and not any(
-                    abs(start - offset - word) < WORD_SECONDS and bare == _bare(texts[index])
-                    for start, bare in said
-                )
+                (offset + word, texts[k])
+                for k, word in enumerate(words)
+                if begin <= offset + word < end and echoes <= index + k < again
             ]
+            index += len(words)
             if kept and not all(_SOUNDS.fullmatch(_bare(word)) for _start, word in kept):
                 found.append(
                     (
@@ -897,6 +963,12 @@ class LiveWords:
             self._heard = written
             if not len(samples) or float((samples**2).mean()) ** 0.5 < SILENCE_RMS:
                 return False
+            # The key may have been let go while the audio was read: then the final
+            # transcription must not wait for a partial. Decided under the lock stop() takes, so
+            # a stop either comes first and no partial starts, or after it has started.
+            with self._showing:
+                if self._stop.is_set():
+                    return False
             text = " ".join(
                 str(segment[2]).strip() for segment in self._transcribe(samples)
             ).strip()
