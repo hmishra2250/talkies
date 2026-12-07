@@ -35,7 +35,8 @@ import re
 import secrets
 import ssl
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager as ContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from http import HTTPStatus
@@ -713,7 +714,13 @@ def redact(text: str, destination: Destination) -> str:
     return text
 
 
-Opener = Callable[[str, str, dict[str, str], bytes, float], tuple[int, str, bytes]]
+# (method, url, headers, body, timeout, start) -> (status, reason, the start of the answer).
+# ``start`` is entered around the moment the request begins to go out (see deliver): an opener
+# connects first, then sends the request inside ``with start():``, then reads the answer.
+Opener = Callable[
+    [str, str, dict[str, str], bytes, float, Callable[[], ContextManager[None]]],
+    tuple[int, str, bytes],
+]
 
 
 def _context() -> ssl.SSLContext:
@@ -726,12 +733,22 @@ def _context() -> ssl.SSLContext:
 
 
 def _open(
-    method: str, url: str, headers: dict[str, str], body: bytes, timeout: float
+    method: str,
+    url: str,
+    headers: dict[str, str],
+    body: bytes,
+    timeout: float,
+    start: Callable[[], ContextManager[None]] = contextlib.nullcontext,
 ) -> tuple[int, str, bytes]:
-    """One request, straight to the address: (status, reason, the start of the answer)."""
+    """One request, straight to the address: (status, reason, the start of the answer).
+    Connected first (nothing of the item goes yet), then sent inside ``start``."""
 
     parts = urlsplit(url)
     host = parts.hostname or ""
+    try:
+        parts.port  # noqa: B018 - a port that isn't a number raises here, said plainly below
+    except ValueError:
+        raise SendError("The destination's address has a port that isn't a number") from None
     if parts.scheme == "https":
         connection: http.client.HTTPConnection = http.client.HTTPSConnection(
             host, parts.port, timeout=timeout, context=_context()
@@ -742,9 +759,11 @@ def _open(
         raise SendError("Talkies only sends to https:// addresses (http:// on this computer)")
     target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
     try:
-        connection.request(
-            method, target, body=body, headers={**headers, "Content-Length": str(len(body))}
-        )
+        connection.connect()
+        with start():
+            connection.request(
+                method, target, body=body, headers={**headers, "Content-Length": str(len(body))}
+            )
         response = connection.getresponse()
         answer = response.read(MAX_ANSWER_BYTES)
         return response.status, response.reason, answer
@@ -791,25 +810,35 @@ def deliver(
     opener: Opener = _open,
     notion_api: str = "",
     proceed: Callable[[], str] | None = None,
+    guard: Callable[[], ContextManager[Any]] | None = None,
 ) -> str:
     """Send it all; a sentence saying what was sent. A failure raises SendError, said plainly
     and with no secret in it (the caller logs and shows that, never the exception's cause).
 
     ``proceed`` is asked before every request, Notion's later batches included: anything
-    but "" (the item was made private or deleted meanwhile, say) stops the send there."""
+    but "" (the item was made private or deleted meanwhile, say) stops the send there. With
+    ``guard`` (the lock Make Private takes), that last check and the start of the request are
+    made inside it: Make Private either completes before a request starts, and that request
+    isn't sent, or waits until it has started. What has been sent can't be called back."""
 
     destination = outgoing.destination
     created = ""
-    for index, request in enumerate(_requests(outgoing, notion_api or NOTION_API)):
-        try:
+
+    @contextlib.contextmanager
+    def start() -> Iterator[None]:
+        with guard() if guard else contextlib.nullcontext():
             refusal = proceed() if proceed else ""
             if refusal:
                 raise SendError(refusal)
+            yield
+
+    for index, request in enumerate(_requests(outgoing, notion_api or NOTION_API)):
+        try:
             if index and destination.kind == "notion":
                 if not created:
                     raise SendError("Notion didn't say which page it made")
                 request.url = request.url.replace("{page}", created)
-            answer = _send_one(destination, request, opener)
+            answer = _send_one(destination, request, opener, start)
         except SendError as exc:
             if index:
                 # A Retry starts again with a new page; say so rather than leave a doubt.
@@ -824,11 +853,16 @@ def deliver(
     return f"Sent to {destination.name}"
 
 
-def _send_one(destination: Destination, request: Request, opener: Opener) -> bytes:
+def _send_one(
+    destination: Destination,
+    request: Request,
+    opener: Opener,
+    start: Callable[[], ContextManager[None]],
+) -> bytes:
     payload = json.dumps(request.body, ensure_ascii=False).encode("utf-8")
     try:
         status, reason, answer = opener(
-            request.method, request.url, request.headers, payload, TIMEOUT_SECONDS
+            request.method, request.url, request.headers, payload, TIMEOUT_SECONDS, start
         )
     except SendError:
         raise

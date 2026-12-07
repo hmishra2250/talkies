@@ -203,6 +203,7 @@ const S = {
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
   txState: "",
+  deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
@@ -1229,7 +1230,7 @@ function detailCard(item) {
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
     : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
-  const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
+  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
     return `<div class="det">${head}
@@ -1256,8 +1257,13 @@ function detailCard(item) {
   const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
+  // Written up from a transcript corrected since: said here as in the Markdown note.
+  const rewrite = S.notesModel && !(S.notesModel.cloud && item.metadata?.private)
+    ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
+    : "";
+  const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
@@ -1273,7 +1279,7 @@ function detailCard(item) {
   const menu = [
     item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
     item.status === "cancelled"
-      ? '<button type="button" role="menuitem" data-action="restore">Restore</button>'
+      ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
   return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${learnedCard(item)}
@@ -1447,8 +1453,16 @@ function learnedCard(item) {
 
 function statusButton(item) {
   return item.status === "cancelled"
-    ? '<button type="button" class="btn" data-action="restore">Restore</button>'
+    ? '<button type="button" class="btn" data-action="restore">Restore</button><button type="button" class="btn del" data-action="delete-ask">Delete permanently…</button>'
     : '<button type="button" class="btn del" data-action="discard">Discard</button>';
+}
+
+// Delete permanently, asked once more: Discard can be undone, this can't.
+function deleteCard(item) {
+  if (S.deleting !== item.id) return "";
+  const what = [item.audio_path ? "its recording" : "", item.note_path ? "its Markdown note" : "", "anything else Talkies keeps with it"].filter(Boolean);
+  const files = `${what.slice(0, -1).join(", ")}${what.length > 1 ? " and " : ""}${what[what.length - 1]}`;
+  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete permanently?</b> This deletes it from History, with ${files}. It can’t be undone or restored.</p><div class="acts" style="margin:0"><button type="button" class="btn del" data-action="delete-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Delete permanently</button><button type="button" class="btn" data-action="delete-cancel">Cancel</button></div></div>`;
 }
 
 function player(item) {
@@ -1492,7 +1506,10 @@ function sendRecords(item) {
 }
 
 function sendRow(item) {
-  if (item.metadata?.private) return '<p class="why">Private: Talkies doesn’t send it anywhere.</p>';
+  // Private stops what hasn't gone; a copy already sent stays where it was sent.
+  // Any attempt, not only the latest success: a failed retry may follow a copy that arrived.
+  const sentBefore = Object.keys(item.metadata?.sends || {}).length > 0;
+  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>${sendRecords(item)}`;
   const panel = S.send?.id === item.id ? sendPanel(item) : "";
   const button = S.destinations.length
     ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
@@ -1518,6 +1535,7 @@ function sendPanel(item) {
   const ready = x.preview && !x.loading && !x.busy;
   return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
     ${shown}${error}
+    <p class="note">Once sent, Talkies can’t take it back. Making it private or deleting it stops only what hasn’t gone yet.</p>
     <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
 }
 
@@ -2286,7 +2304,8 @@ async function nameVoice(item, voice, name) {
   try {
     const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
     if (response.item) replaceItem(response.item);
-    if (response.merged_into) showToast(`${name}: one person now`);
+    if (response.note_error) showToast(response.note_error, "error");
+    else if (response.merged_into) showToast(`${name}: one person now`);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -3779,7 +3798,20 @@ async function onClick(event) {
       break;
     case "discard":
     case "restore":
+      S.deleting = null;
       if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
+      break;
+    case "delete-ask":
+      if (item) S.deleting = item.id;
+      target.closest("details")?.removeAttribute("open");
+      updateHistory();
+      break;
+    case "delete-cancel":
+      S.deleting = null;
+      updateHistory();
+      break;
+    case "delete-confirm":
+      if (item && S.deleting === item.id) await deleteItem(item);
       break;
     case "retry":
       if (item) await retry(item);
@@ -4348,7 +4380,9 @@ async function saveEdit(item) {
     S.learned = response.learned?.length ? { id: item.id, pairs: response.learned } : null;
     S.editing = false;
     S.insights.clear();
-    showToast("Saved");
+    // History has it; the Markdown note may not (a full disk, a read-only folder): say so.
+    if (response.item.note_error) showToast(response.item.note_error, "error");
+    else showToast("Saved");
   });
 }
 
@@ -4357,7 +4391,22 @@ async function setStatus(item, status) {
     const response = await sendJson(`/api/transcripts/${item.id}/status`, "POST", { status });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats." : "Restored");
+    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats or in Ask." : "Restored");
+    await loadStats();
+  });
+}
+
+async function deleteItem(item) {
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
+    S.deleting = null;
+    S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
+    if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
+    S.insights.clear();
+    // Meetings and Voice notes list it too: they load afresh when next shown.
+    S.meetings = null;
+    S.notes = null;
+    showToast(response.message || "Deleted permanently", response.left?.length ? "error" : "ok");
     await loadStats();
   });
 }
@@ -4368,7 +4417,8 @@ async function retry(item) {
     replaceItem(response.item);
     S.insights.clear();
     const words = response.item.words || 0;
-    showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
+    if (response.item.note_error) showToast(response.item.note_error, "error");
+    else showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
     await loadStats();
   });
 }

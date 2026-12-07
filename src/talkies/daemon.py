@@ -38,6 +38,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    notefile,
     speech_model,
     systap,
     wayland,
@@ -120,7 +121,6 @@ from .store import (
     is_private,
     meeting_title,
     recording_sidecar,
-    replace_note_transcript,
     write_note,
     write_sidecar,
 )
@@ -165,7 +165,6 @@ from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
     SYSTEM_PROMPT,
-    add_to_note,
     chat,
     command_prompt,
     find_model,
@@ -208,6 +207,9 @@ KEPT_ON_RETRY = (
     "summary_template",
     "summary_model",
     "summary_partial",
+    # The transcript a write-up was made from (its fingerprint): a new transcription that
+    # differs marks the write-up as made before the transcript was corrected.
+    "summary_basis",
     "private",
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
@@ -689,6 +691,13 @@ class TalkiesService:
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
+        # A meeting's voices are read, changed and saved whole by naming one and by telling
+        # them apart: one at a time, or the later would save the voices the earlier replaced.
+        self._voices_lock = threading.RLock()
+        # Recordings being transcribed again, and ones being deleted permanently (under
+        # _writing_lock): one never runs while the other does.
+        self._retrying: set[int] = set()
+        self._deleting: set[int] = set()
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
         self._model_ready: bool | None = None
@@ -2987,6 +2996,16 @@ class TalkiesService:
         With ``model``, a comparison already made with it is used as it is (no second wait).
         """
 
+        with self._writing_lock:
+            if transcript_id in self._deleting:
+                raise RuntimeError("It is being deleted")
+            self._retrying.add(transcript_id)
+        try:
+            return self._retry_transcript(transcript_id, model)
+        finally:
+            self._retrying.discard(transcript_id)
+
+    def _retry_transcript(self, transcript_id: int, model: str | None) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
             raise RuntimeError("Transcript not found")
@@ -3052,7 +3071,9 @@ class TalkiesService:
         # What the user added survives a new transcription: their notes, any write-up, Private,
         # the names of the voices. Read again now: they may have changed while this ran (the
         # store keeps them from the row as it is when saving, too).
-        current = self.store.get(transcript_id) or item
+        current = self.store.get(transcript_id)
+        if current is None:  # deleted meanwhile: nothing to save, and no note to write
+            raise RuntimeError("Transcript not found")
         previous = json.loads(str(current.get("metadata_json") or "{}"))
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
@@ -3060,20 +3081,28 @@ class TalkiesService:
             metadata = {**metadata, "segments": _carry_voices(segments, previous.get("segments"))}
             if not segments:
                 del metadata["segments"]
+        if kept.get("summary") and not kept.get("summary_basis"):
+            # A write-up from before Talkies kept track: made from the text being replaced.
+            # Saved now: the new transcription keeps what the row has (KEPT_ON_RETRY).
+            kept["summary_basis"] = notefile.fingerprint(current.get("text"))
+            self.store.update_metadata(transcript_id, {"summary_basis": kept["summary_basis"]})
         note_path = None
+        existing = Path(str(current["note_path"])) if current.get("note_path") else None
         if mode in {"note", "meeting"} and text:
-            started_at = datetime.fromisoformat(str(item["created_at"]))
-            labelled = format_segments(metadata.get("segments") or [], kept.get("voices"))
-            note_path = write_note(
-                mode,
-                labelled or text,
-                path,
-                started_at,
-                notes=str(kept.get("notes") or ""),
-                calendar=kept.get("calendar"),
-            )
-            if kept.get("summary"):
-                add_to_note(note_path, str(kept["summary"]))
+            if existing is not None and existing.exists():
+                # Only its transcript (and write-up) change below: the user's own sections stay.
+                note_path = existing
+            else:
+                started_at = datetime.fromisoformat(str(item["created_at"]))
+                labelled = format_segments(metadata.get("segments") or [], kept.get("voices"))
+                note_path = write_note(
+                    mode,
+                    labelled or text,
+                    path,
+                    started_at,
+                    notes=str(kept.get("notes") or ""),
+                    calendar=kept.get("calendar"),
+                )
         updated = self.store.update_transcription(
             transcript_id,
             text=text,
@@ -3083,11 +3112,22 @@ class TalkiesService:
             note_path=note_path,
             keep=KEPT_ON_RETRY,
         )
-        if text:
+        note_error = self._sync_note(transcript_id) if note_path else ""
+        if note_error:
+            publish({"kind": "error", "message": "Couldn’t update the note", "detail": note_error})
+        elif text:
             publish({"kind": "done", "message": _words(len(text.split())), "detail": "Transcribed"})
         else:
             publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
-        return {"ok": True, "transcript_id": transcript_id, "text": text, "item": updated}
+        if note_error:
+            updated = self.store.get(transcript_id) or updated
+        return {
+            "ok": True,
+            "transcript_id": transcript_id,
+            "text": text,
+            "item": updated,
+            **({"note_error": note_error} if note_error else {}),
+        }
 
     # ---- Command Mode ----------------------------------------------------------------------
 
@@ -3262,6 +3302,10 @@ class TalkiesService:
     def name_voice(self, voice: str, name: str, transcript_id: int | None = None) -> dict[str, Any]:
         """Give a voice in a meeting a name; a name another voice has merges the two."""
 
+        with self._voices_lock:
+            return self._name_voice(voice, name, transcript_id)
+
+    def _name_voice(self, voice: str, name: str, transcript_id: int | None) -> dict[str, Any]:
         row = self._voiced_meeting(transcript_id)
         transcript_id = int(row["id"])
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -3302,9 +3346,12 @@ class TalkiesService:
         self.store.update_metadata(transcript_id, {"voices": voices, "segments": segments})
         if self.config.behavior.remember_voices:
             self._learn_voices(transcript_id, voices, named={same or voice})
-        if row.get("note_path") and not row.get("edited_at"):
-            replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
-        return {**self.voices(transcript_id), "merged_into": same}
+        note_error = self._sync_note(transcript_id)
+        return {
+            **self.voices(transcript_id),
+            "merged_into": same,
+            **({"note_error": note_error} if note_error else {}),
+        }
 
     def _your_voice(self) -> list[float] | None:
         """The user's voice: learned once from their kept dictation audio, then remembered."""
@@ -3503,6 +3550,17 @@ class TalkiesService:
     ) -> dict[str, Any]:
         """The meeting's lines labelled by the voices told apart, names carried and learned."""
 
+        with self._voices_lock:  # a name given meanwhile is read, and kept
+            return self._label_voices_now(transcript_id, result, room, you, clock)
+
+    def _label_voices_now(
+        self,
+        transcript_id: int,
+        result: dict[str, Any],
+        room: dict[str, Any] | None,
+        you: Any,
+        clock: float,
+    ) -> dict[str, Any]:
         # Read again: the meeting may have been edited or renamed while this ran.
         row = self.store.get(transcript_id)
         if row is None:
@@ -3545,8 +3603,12 @@ class TalkiesService:
         )
         timing = {**(metadata.get("timing") or {}), "voices": seconds}
         self.store.update_metadata(transcript_id, {"timing": timing})
-        if segments and row.get("note_path") and not row.get("edited_at"):
-            replace_note_transcript(Path(str(row["note_path"])), format_segments(segments, voices))
+        if segments:
+            note_error = self._sync_note(transcript_id)
+            if note_error:
+                publish(
+                    {"kind": "error", "message": "Couldn’t update the note", "detail": note_error}
+                )
         LOG.info(
             "Meeting %s: %d voices on the call, in %.1f s", transcript_id, len(voices), seconds
         )
@@ -3817,7 +3879,7 @@ class TalkiesService:
             if not row or row["mode"] not in {"meeting", "note"} or not str(row["text"] or ""):
                 raise ValueError("That isn't a meeting or voice note with a transcript")
             return row
-        for row in self.store.search(limit=50):
+        for row in self.store.search(limit=50, include_discarded=False):
             if row["mode"] in {"meeting", "note"} and str(row["text"] or "").strip():
                 return row
         raise ValueError("No meeting to write up yet: record a meeting or a voice note first")
@@ -3943,7 +4005,7 @@ class TalkiesService:
                 **sizing,
             )
         horizon = datetime.now().astimezone() - RECENT_MEETING
-        for row in self.store.search(limit=50):
+        for row in self.store.search(limit=50, include_discarded=False):
             if row["mode"] not in {"meeting", "note"} or not str(row["text"] or "").strip():
                 continue
             if datetime.fromisoformat(str(row["created_at"])).astimezone() < horizon:
@@ -4067,6 +4129,51 @@ class TalkiesService:
             for cancel in self._sending.pop(transcript_id, set()) if private else ():
                 cancel()
         return {"ok": True, "private": private, "transcript_id": transcript_id}
+
+    def delete_permanently(self, transcript_id: int) -> dict[str, Any]:
+        """Delete a discarded item for good: its History row and voice samples, its recording
+        and the sidecar beside it, its Markdown note and anything kept beside the note under
+        its name (notefile.delete_meeting_assets). Only a discarded item: Discard is the step
+        that can be undone (Restore), this is the one that can't."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise ValueError("That recording no longer exists")
+        if row.get("status") != "cancelled":
+            raise ValueError("Discard it first: only a discarded item can be deleted permanently")
+        with self._writing_lock:
+            busy = (
+                transcript_id in self._writing_up
+                or transcript_id in self._separating
+                or transcript_id in self._retrying
+            )
+            if busy:
+                raise ValueError("Talkies is still working on it: try again when that's done")
+            self._deleting.add(transcript_id)
+        try:
+            with self._privacy_lock:
+                # A send under way stops before its next request, as when it is made private.
+                for cancel in self._sending.pop(transcript_id, set()):
+                    cancel()
+                deleted = self.store.delete_discarded(transcript_id)
+        finally:
+            with self._writing_lock:
+                self._deleting.discard(transcript_id)
+        if deleted is None:
+            raise ValueError("It was restored meanwhile, so it wasn't deleted")
+        for key in [key for key in self._compared if key[0] == transcript_id]:
+            self._compared.pop(key, None)  # its id may be given to the next recording
+        left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
+        LOG.info("Deleted #%s permanently", transcript_id)
+        if left:
+            names = ", ".join(str(path) for path in left)
+            return {
+                "ok": True,
+                "deleted": True,
+                "left": [str(path) for path in left],
+                "message": f"Deleted from History, but couldn’t remove {names}: delete it yourself",
+            }
+        return {"ok": True, "deleted": True, "message": "Deleted permanently"}
 
     def _send_gate(
         self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
@@ -4236,11 +4343,21 @@ class TalkiesService:
                         "summary_model": provider.summary_label,
                         "summary_partial": partial,
                         **({"summary_parts": len(parts)} if parts else {}),
+                        # What it was made from: a correction meanwhile marks it (notefile).
+                        "summary_basis": notefile.fingerprint(row.get("text")),
                     },
                 )
-                if row.get("note_path") and Path(str(row["note_path"])).exists():
-                    add_to_note(Path(str(row["note_path"])), summary)
-                publish({"kind": "done", "message": "Notes written", "detail": provider.name})
+                note_error = self._sync_note(meeting_id)
+                if note_error:
+                    publish(
+                        {
+                            "kind": "error",
+                            "message": "Couldn’t update the note",
+                            "detail": note_error,
+                        }
+                    )
+                else:
+                    publish({"kind": "done", "message": "Notes written", "detail": provider.name})
                 self._auto_send(meeting_id)
             except Exception as exc:
                 LOG.exception("Write-up failed")
@@ -4280,7 +4397,7 @@ class TalkiesService:
             created_at=str(row.get("created_at") or ""),
             duration_seconds=row.get("duration_seconds"),
             folder=str(row["folder_name"]) if row.get("folder_name") else None,
-            notes=str(metadata.get("summary") or ""),
+            notes=self._summary_as_kept(row),
             my_notes=str(metadata.get("notes") or ""),
             transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
         )
@@ -4337,7 +4454,8 @@ class TalkiesService:
 
         def proceed() -> str:
             current = self.store.get(transcript_id)
-            if current is None:
+            # Deleted, its id may already name the next recording: same id, another item.
+            if current is None or current.get("created_at") != row.get("created_at"):
                 return "It was deleted, so the rest wasn't sent"
             return PRIVATE_SEND_REFUSAL if is_private(current) else ""
 
@@ -4352,7 +4470,10 @@ class TalkiesService:
                 "error": "What would be sent has changed since it was shown. Check it again",
             }
         try:
-            message = destinations.deliver(outgoing, proceed=proceed)
+            # The last check and the start of each request under the lock Make Private takes.
+            message = destinations.deliver(
+                outgoing, proceed=proceed, guard=lambda: self._privacy_lock
+            )
         except destinations.SendError as exc:
             # Said without secrets (deliver takes them out); the cause is not logged with it.
             LOG.warning(
@@ -4404,6 +4525,69 @@ class TalkiesService:
                         "detail": "Open the meeting to see why, and retry",
                     }
                 )
+
+    def _summary_as_kept(self, row: dict[str, Any]) -> str:
+        """A meeting's write-up as its note shows it: said to be from an earlier transcript
+        when it is one (a correction or a new transcription since)."""
+
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        summary = str(metadata.get("summary") or "")
+        if summary and notefile.summary_is_stale(row):
+            return f"{notefile.STALE_LINE}\n\n{summary}"
+        return summary
+
+    def _sync_note(self, transcript_id: int) -> str:
+        """Bring a meeting's or voice note's Markdown file in line with its History row: its
+        transcript as History shows it and its write-up, the rest of the file as it is.
+
+        Every writer of a note calls this after changing the row. It holds the note's lock
+        (notefile.lock) and reads the row again inside it, so whichever writer is last writes
+        the newest of everything: a write-up that finishes after a speaker was named keeps the
+        name. "" when done (or there is no note); otherwise a sentence for the user saying that
+        History has the change and the Markdown file still has the earlier version."""
+
+        row = self.store.get(transcript_id)
+        if row is None or not row.get("note_path") or row.get("mode") not in SHAREABLE_MODES:
+            return ""
+        path = Path(str(row["note_path"]))
+        with notefile.lock(path):
+            row = self.store.get(transcript_id)
+            if row is None:
+                return ""
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            try:
+                notefile.update(
+                    path,
+                    transcript=self._labelled_transcript(row),
+                    summary=str(metadata.get("summary") or "") or None,
+                    stale=notefile.summary_is_stale(row),
+                )
+            except notefile.NoteWriteError as exc:
+                LOG.warning("Updating the note of #%s failed: %s", transcript_id, exc.reason)
+                return (
+                    f"Saved in History, but its Markdown note couldn’t be updated "
+                    f"({exc.reason}): {path.name} still has the earlier version."
+                )
+        return ""
+
+    def correct_text(self, transcript_id: int, text: str) -> dict[str, Any] | None:
+        """The user's correction in History, kept in History and in the meeting's or voice
+        note's Markdown file alike. None if there is no such transcript."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            return None
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        if metadata.get("summary") and not metadata.get("summary_basis"):
+            # A write-up from before Talkies kept track: made from the text being corrected.
+            self.store.update_metadata(
+                transcript_id, {"summary_basis": notefile.fingerprint(row.get("text"))}
+            )
+        updated = self.store.update_text(transcript_id, text)
+        if updated is None:
+            return None
+        note_error = self._sync_note(transcript_id)
+        return {"item": updated, **({"note_error": note_error} if note_error else {})}
 
     def _labelled_transcript(self, row: dict[str, Any]) -> str:
         """A saved meeting's transcript as its write-up reads it: one line per turn, with who
@@ -4511,7 +4695,7 @@ class TalkiesService:
         # Made private (or deleted) since it was searched: nothing is sent.
         for meeting_id in refs.values():
             current = self.store.get(meeting_id)
-            if current is None or is_private(current):
+            if current is None or is_private(current) or current.get("status") == "cancelled":
                 raise ValueError("A meeting changed while it was searched: ask again")
         if provider.cloud:
             # Checked again, and kept, as the CLI is handed the prompt (_send_gate).
@@ -5100,6 +5284,8 @@ class TalkiesService:
                 return self.send_preview(transcript_id, destination_id, parts)
             fingerprint = str(request.get("fingerprint") or "")
             return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
+        if command == "delete_permanently":
+            return self.delete_permanently(int(request.get("transcript_id") or 0))
         if command == "transform_transcript":
             # Outside the lock: the model may take seconds, and a dictation needn't wait.
             return self.transform_transcript(
@@ -5192,6 +5378,7 @@ class TalkiesService:
             "transform_transcript",
             "send_preview",
             "send_to",
+            "delete_permanently",
             "calendar_status",
             "calendar_allow",
             "calendar_next",

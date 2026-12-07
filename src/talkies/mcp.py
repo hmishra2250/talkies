@@ -495,6 +495,8 @@ class Server:
             raise ToolError(f"No transcript with id {transcript_id}.")
         if is_private(row):
             raise ToolError(f"#{transcript_id} is private: the user keeps it away from assistants.")
+        if row.get("status") == "cancelled":
+            raise ToolError(f"#{transcript_id} was discarded by the user.")
         item = _summary(row)
         text = str(row["text"] or "")
         metadata = _metadata(row.get("metadata_json"))

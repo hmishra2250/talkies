@@ -16,7 +16,7 @@ the matching excerpts through that CLI. Private meetings are never sent.
 | Live transcription in pause-aligned chunks, "You"/"Them" by the louder channel | `live.py` |
 | Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
 | Who said what: the people on the call told apart by voice after the meeting, on this machine | `diarize.py` |
-| Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `writeup.py` |
+| Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `notefile.py`, `writeup.py` |
 | Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
 | Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
@@ -166,7 +166,15 @@ with everyone known: 0.7 or more names it (`named_by: "voice"`, shown as "Recogn
 0.55-0.7 offers the name (`suggestion`), and each person goes to one voice at most, best match
 first. Recognised voices become samples too; renaming or clearing a voice replaces its sample,
 so a corrected mistake doesn't stay in anyone's voice. A discarded meeting's samples stop
-counting. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
+counting (and a discarded meeting is left out of Ask and MCP); **Delete permanently** removes a
+discarded meeting's row, samples, recording, sidecar, Markdown note and the files kept beside the
+note or the recording under its name (`notefile.delete_meeting_assets`). A feature that keeps a
+file with a meeting names it `<note stem><suffix>` and adds the suffix to
+`notefile.ASSET_SUFFIXES`; nothing else beside the note (a user's `<note>.backup.md`) is touched,
+and a file another History row names stays. A retry, write-up or voice separation of the item
+holds deletion off until it ends, and a pending send checks the item's identity (its id and when
+it was recorded: SQLite can give a deleted item's id to the next recording) before each request.
+New notes never take an existing file's name: two recorded in the same second get `-2`. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
 and forget. MCP never returns embeddings.
 
 Measured on two AMI series (ES2004a-c, four people; IS1009a-c, four women), naming everyone in
@@ -414,12 +422,28 @@ invented owners or dates.
 
 A new transcription of the recording keeps the user's notes, the write-up and the private flag.
 
+**One note, one story.** History, the Markdown note and Send-to read the same transcript: the
+user's edited text if they fixed it, otherwise the timed lines with the speakers' names. Every
+change to an existing note (a fix in History, Transcribe again, a write-up, telling voices apart,
+a speaker's name) goes through `notefile.update` by way of `TalkiesService._sync_note`: a lock
+per note file, the history row and the file read again inside it, only `## Summary` and
+`## Transcript` replaced, and the result written beside the note then swapped in. Whichever
+writer is last writes the newest of everything, so a write-up finishing after a rename keeps the
+name, and sections the user added survive. A write-up keeps a fingerprint of the text it was
+made from (`summary_basis`); once the text differs, History, the note and Send-to say "Summary
+written before the transcript was corrected". A note that can't be written stays as it was and
+the user is told which file still has the earlier version.
+
 ### 7. Private meetings (done)
 
 `talkies private on|off [ID]`, or the Private switch in the window, during a meeting or after.
 A private meeting is never handed to an assistant: Ask, paste or copy for an assistant,
 write-ups with Claude, ChatGPT, Claude Code or Codex, Ask about your meetings, and MCP all leave
 it out, and say why. A write-up on this computer is still allowed.
+Send to rechecks Private before every request, and makes that last check and the start of the
+request under `_privacy_lock`, the lock `set_private` holds (`destinations.deliver(guard=...)`):
+Make Private finishes before a request starts, or waits until it has. A request already sent
+can't be recalled, and the window says so.
 
 ### 8. Ask about your meetings (done)
 

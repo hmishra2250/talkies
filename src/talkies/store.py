@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import notefile
 from .config import data_dir, state_dir
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
@@ -176,6 +177,8 @@ class TranscriptStore:
     _NOT_PRIVATE = (
         "NOT (json_valid(metadata_json) AND coalesce(json_extract(metadata_json, '$.private'), 0))"
     )
+    # Discarded (or a recording the user cancelled): kept for Restore, out of stats and Ask.
+    _NOT_DISCARDED = "status != 'cancelled'"
     _NOT_EMPTY = "NOT (mode = 'dictation' AND status != 'failed' AND trim(coalesce(text, '')) = '')"
 
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
@@ -191,8 +194,13 @@ class TranscriptStore:
         mode: str | None = "",
         include_private: bool = True,
         folder: int | str | None = None,
+        include_discarded: bool | None = None,
     ) -> list[dict[str, object]]:
-        """Newest first. ``folder``: a folder's id, or "none" for what is in no folder."""
+        """Newest first. ``folder``: a folder's id, or "none" for what is in no folder.
+
+        ``include_private=False`` is a search for an assistant (Ask, MCP): what the user
+        discarded is left out of it too, unless ``include_discarded`` says otherwise. History
+        lists both, so a discarded item can be restored."""
 
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
@@ -204,6 +212,8 @@ class TranscriptStore:
                 parameters.append(int(folder))
         if not include_private:
             clauses.append(self._NOT_PRIVATE)
+        if not (include_private if include_discarded is None else include_discarded):
+            clauses.append(self._NOT_DISCARDED)
         if mode:
             clauses.append("mode = ?")
             parameters.append(mode)
@@ -264,7 +274,7 @@ class TranscriptStore:
         """Every folder, by name, with how many items are in it (as History counts them;
         without private ones, for an assistant, when ``include_private`` is False)."""
 
-        hidden = "" if include_private else f" AND {self._NOT_PRIVATE}"
+        hidden = "" if include_private else f" AND {self._NOT_PRIVATE} AND {self._NOT_DISCARDED}"
         with self._connect() as connection:
             if not self._has_folders(connection):
                 return []
@@ -628,6 +638,38 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    def delete_discarded(self, transcript_id: int) -> dict[str, object] | None:
+        """Delete a discarded item's row and its voice samples, in one transaction; the row as
+        it was, for its files to be removed (notefile.delete_meeting_assets). None, and nothing
+        deleted, if it isn't there or isn't discarded (restored meanwhile, say)."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT * FROM transcripts WHERE id = ? AND status = 'cancelled'", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute(
+                "DELETE FROM voice_samples WHERE transcript_id = ?", (transcript_id,)
+            )
+            connection.execute("DELETE FROM transcripts WHERE id = ?", (transcript_id,))
+        return dict(row)
+
+    def files_in_use(self) -> set[str]:
+        """Every recording and note a History row names (with its voices audio): a file one
+        row shares with another is never removed with it."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT audio_path, note_path,
+                          CASE WHEN json_valid(metadata_json)
+                               THEN json_extract(metadata_json, '$.voices_audio') END
+                   FROM transcripts"""
+            ).fetchall()
+        return {str(value) for row in rows for value in row if value}
+
     def update_transcription(
         self,
         transcript_id: int,
@@ -737,7 +779,8 @@ class TranscriptStore:
         by_status: dict[str, int] = {}
         for created, value, duration, mode, status in rows:
             by_status[status] = by_status.get(status, 0) + 1
-            if mode != "dictation" or status == "failed":
+            # A discarded dictation is in History, to restore, but no longer counts.
+            if mode != "dictation" or status in {"failed", "cancelled"}:
                 continue
             words = len(value.split())
             stamp = datetime.fromisoformat(created)
@@ -774,7 +817,8 @@ class TranscriptStore:
         with self._connect() as connection:
             rows = connection.execute(
                 """SELECT created_at, text, duration_seconds, mode, status, app_name, edited_at
-                   FROM transcripts WHERE status != 'failed' AND mode IN ('dictation', 'note')
+                   FROM transcripts WHERE status NOT IN ('failed', 'cancelled')
+                   AND mode IN ('dictation', 'note')
                    AND """
                 + self._NOT_EMPTY
             ).fetchall()
@@ -887,7 +931,7 @@ class TranscriptStore:
             texts = [
                 row[0]
                 for row in connection.execute(
-                    "SELECT text FROM transcripts WHERE status != 'failed'"
+                    "SELECT text FROM transcripts WHERE status NOT IN ('failed', 'cancelled')"
                 )
             ]
         corpus = "\n".join(texts)
@@ -1032,9 +1076,7 @@ def write_note(
     calendar: dict[str, Any] | None = None,
 ) -> Path:
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
-    directory.mkdir(parents=True, exist_ok=True)
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-    path = directory / f"{stamp}-{mode}.md"
     title = "Meeting transcript" if mode == "meeting" else "Voice note"
     event_title = " ".join(str((calendar or {}).get("title") or "").split())
     if mode == "meeting" and event_title:
@@ -1048,36 +1090,27 @@ def write_note(
         f"- Invited: {', '.join(name for name in invited if name)}\n" if any(invited) else ""
     )
     audio_line = f"- Audio: `{audio_path}`\n" if audio_path else ""
-    path.write_text(
+    return notefile.create(
+        directory,
+        f"{stamp}-{mode}",
         f"# {title}\n\n"
         f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
         f"{invited_line}"
         f"{audio_line}\n"
-        + (f"## My notes\n\n{notes.strip()}\n\n" if notes.strip() else "")
-        + f"## Transcript\n\n{text}\n",
-        encoding="utf-8",
+        # Typed notes are escaped like the transcript: a "## " line in them is not a section.
+        + (f"## My notes\n\n{notefile.transcript_body(notes.strip())}\n\n" if notes.strip() else "")
+        + f"{notefile.TRANSCRIPT_MARKER}{notefile.transcript_body(text)}\n",
     )
-    return path
 
 
 def replace_note_transcript(path: Path, text: str) -> None:
     """Put a new transcript in a note written by write_note, keeping the rest of it.
 
     Only the transcript section changes: a section the user added after it (a "## Follow-up"
-    heading in their editor) stays. Transcript lines start with a time, never with "## ".
+    heading in their editor) stays. See notefile.update, which every writer goes through.
     """
 
-    marker = "## Transcript\n\n"
-    try:
-        note = path.read_text(encoding="utf-8")
-    except OSError:
-        return
-    if marker not in note:
-        return
-    start = note.index(marker) + len(marker)
-    end = note.find("\n## ", start)
-    after = note[end + 1 :] if end >= 0 else ""
-    path.write_text(note[:start] + text + "\n" + ("\n" + after if after else ""), encoding="utf-8")
+    notefile.update(path, transcript=text)
 
 
 def recording_sidecar(audio: Path) -> Path:

@@ -360,6 +360,18 @@ dates, numbers, case and punctuation, rewrites, and words the dictionary already
 suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over the
 benchmark's misheard terms it suggested only the right words.
 
+A fix to a meeting or voice note reaches its Markdown note too, and what Send to sends. Talkies
+owns two sections of that note, `## Summary` and `## Transcript`, and changes only those: a fix,
+**Transcribe again**, a write-up and a speaker's name each replace their section and leave the
+rest of the file (My notes, a `## Follow-up` you added in your editor) as it is. Changes to one
+note are made one at a time, each reading the file again first, so two of them at once can't
+undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
+Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or transcribed again) is
+marked "Summary written before the transcript was corrected", in History, in the note and in
+what is sent, with **Rewrite** beside it in History. If the note can't be written (a full disk,
+a read-only folder), the fix is kept in History, the note keeps its earlier version whole, and
+Talkies says which file still has it.
+
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
 (Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
 it pasted into once more a few seconds after the paste, and again when you move to another field
@@ -376,7 +388,12 @@ pasting does); on Linux, AT-SPI (see [Screen context](#screen-context)). Suggest
 memory until answered and are gone after a restart.
 
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
-and **Restore** change an item's history status.
+keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
+Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
+stay. **Restore** undoes that. A discarded item also has **Delete permanently…** (in its **More**
+menu): after you confirm, it removes the item from History together with its recording, the
+sidecar beside it, its Markdown note, its voice samples and anything else Talkies keeps with it
+under the same name. That can't be undone. A file another History item also names is kept.
 
 ## Screen context
 
@@ -621,7 +638,11 @@ whether it was sent.
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
   Making an item private, or deleting it, while it is being sent stops the send before its next
-  request (a request already under way can't be called back).
+  request. The last check and the start of each request are made under the same lock Make
+  Private takes, so Make Private either finishes before a request starts (and it isn't sent) or
+  waits until that request has been handed over (for a long transcript, until it has been
+  uploaded). What a destination has already received can't be called
+  back: Talkies can't delete it there, and says so beside Send and on a private item sent before.
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each
   destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing

@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window
+from . import cleanup, gnome_window, notefile
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -288,6 +288,16 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Transcript text cannot be empty")
         if not hasattr(self.store, "update_text"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store text updates are unavailable")
+        # The service keeps a meeting's or voice note's Markdown file in step (correct_text).
+        correct = getattr(self.target, "correct_text", None)
+        if callable(correct):
+            result = correct(transcript_id, text)
+            if not result:
+                raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+            item = self.get(transcript_id)
+            if result.get("note_error"):
+                item["note_error"] = str(result["note_error"])
+            return item
         updated = self.store.update_text(transcript_id, text)
         if not updated:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
@@ -702,7 +712,10 @@ class _DashboardContext:
                 HTTPStatus.CONFLICT,
                 str(response.get("error", "Retry failed")),
             )
-        return self.get(transcript_id)
+        item = self.get(transcript_id)
+        if response.get("note_error"):
+            item["note_error"] = str(response["note_error"])
+        return item
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
@@ -1080,6 +1093,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "result": result})
                 return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/delete"):
+                # Delete permanently: only a discarded item, after the window's confirm step.
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/delete"))
+                self._send_json(
+                    self.server.context.service_call(
+                        {"command": "delete_permanently", "transcript_id": transcript_id}
+                    )
+                )
+                return
             if parsed.path.endswith("/status"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/status"))
                 payload = self._read_json()
@@ -1402,6 +1424,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
+        "summary_stale": notefile.summary_is_stale(row),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,
         "folder": str(row["folder_name"]) if row.get("folder_name") else None,
     }
