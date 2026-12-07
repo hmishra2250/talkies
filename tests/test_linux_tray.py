@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -211,9 +212,11 @@ def test_the_icon_and_its_menu_are_on_the_bus_and_registered_with_the_watcher() 
             "/StatusNotifierWatcher",
             WATCHER_NAME,
             "RegisterStatusNotifierItem",
-            ("dev.talkies.Tray",),
+            (f"org.kde.StatusNotifierItem-{os.getpid()}-1",),
         )
     ]
+    # A name of its own for each process: a restarted icon must not share the old one's entry.
+    assert linux_tray.item_name(41) != linux_tray.item_name(42)
     assert tray.visible
     assert bus.get(ITEM_PATH, "Id") == "talkies"
     assert bus.get(ITEM_PATH, "Status") == "Active"

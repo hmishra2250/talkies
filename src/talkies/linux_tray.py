@@ -71,7 +71,7 @@ from .macos_app import (
 
 LOG = logging.getLogger("talkies.tray")
 
-BUS_NAME = "dev.talkies.Tray"  # also keeps a second copy from starting
+BUS_NAME = "dev.talkies.Tray"  # keeps a second copy from starting
 ITEM_PATH = "/StatusNotifierItem"
 MENU_PATH = "/MenuBar"
 ITEM_INTERFACE = "org.kde.StatusNotifierItem"
@@ -369,6 +369,16 @@ MENU_XML = f"""<node><interface name="{MENU_INTERFACE}">
 </interface></node>"""
 
 
+def item_name(pid: int | None = None) -> str:
+    """The name the item is registered under: a new one for each process, as KDE's own items
+    do. The watcher drops an item when its name leaves the bus, and keeps one entry per name:
+    under a fixed name, a restarted icon registered while the watcher still held the old
+    process's entry, which the watcher then dropped, and the icon was gone until the next
+    login."""
+
+    return f"org.kde.StatusNotifierItem-{os.getpid() if pid is None else pid}-1"
+
+
 class NoSupervisor:
     """AppCore's daemon supervisor on Linux, where systemd supervises the daemon instead."""
 
@@ -406,7 +416,7 @@ class TrayIcon:
         interface: Callable[[str], Any],
         open_window: Callable[[str | None], None],
         quit_app: Callable[[], None],
-        bus_name: str = BUS_NAME,
+        bus_name: str | None = None,
         icon_dir: Path = ICON_DIR,
     ) -> None:
         self.connection = connection
@@ -415,7 +425,7 @@ class TrayIcon:
         self.interface = interface
         self.open_window = open_window
         self.quit_app = quit_app
-        self.bus_name = bus_name
+        self.bus_name = bus_name or item_name()
         self.icon_dir = icon_dir
         self.menu = MenuModel()
         self.icon = "talkies-tray-off"
@@ -793,6 +803,8 @@ def main(argv: list[str] | None = None) -> int:
     if not own_name(connection, GLib.Variant):
         LOG.info("Talkies' icon is already in the top bar")
         return 0
+    name = item_name()
+    own_name(connection, GLib.Variant, name)
 
     loop = GLib.MainLoop()
 
@@ -811,6 +823,7 @@ def main(argv: list[str] | None = None) -> int:
         interface=lambda xml: Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0],
         open_window=lambda page: spawn(window_command(talkies, page)),
         quit_app=quit_app,
+        bus_name=name,
     )
     _poll_quietly(core)
     tray.refresh()
