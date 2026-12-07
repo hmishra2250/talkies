@@ -356,10 +356,13 @@ def test_a_gpu_that_fails_hands_dictation_to_the_cpu_choice(monkeypatch) -> None
 
     dictation = make_transcriber(TranscriptionConfig(), fallback=True)
     assert dictation.config.model == "small.en"
+    # Meetings treat it as the Whisper it is: no word times, no careful pass.
+    assert getattr(dictation, "transcribe_words", None) is None
 
     # The GPU fails at inference: the CPU's own choice (Parakeet v3) takes over, not Whisper.
     assert dictation.transcribe(Path("one.wav"))[0] == "parakeet"
     assert dictation.config.model == "parakeet-tdt-0.6b-v3"
+    assert callable(dictation.transcribe_words)
     assert dictation.transcribe(Path("two.wav"))[0] == "parakeet"
     assert parakeet_runs == [Path("one.wav"), Path("two.wav")]
 

@@ -326,14 +326,18 @@ class WhisperOnGpu:
     def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
         return self._run(lambda engine: engine.transcribe_samples(samples))
 
-    def transcribe_words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
-        """Parakeet's segments with word times once it has taken over; Whisper's, without."""
+    @property
+    def transcribe_words(self) -> Any:
+        """Parakeet's segments with word times, once it has taken over. None while Whisper
+        runs, as for a plain Whisper: a meeting then takes the segments without word times,
+        and no careful second pass."""
 
-        def words(engine: Any) -> Any:
-            words = getattr(engine, "transcribe_words", None)
-            return words(samples, careful=careful) if words else engine.transcribe_samples(samples)
+        if getattr(self._engine, "transcribe_words", None) is None:
+            return None
+        return self._words
 
-        return self._run(words)
+    def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
+        return self._run(lambda engine: engine.transcribe_words(samples, careful=careful))
 
     def close(self) -> None:
         self._engine.close()
