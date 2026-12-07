@@ -333,8 +333,8 @@ every measurement are in [meetings.md](meetings.md).
     --section "Pain points" --section "Budget" --section "Next steps"
   talkies write-up --template "Sales call"
   ```
-- **Titles.** A meeting is named after its call app ("Zoom call") until you **Rename** it in its
-  pane in History. The title is what folder rules, Send to and the history list use.
+- **Titles.** A meeting is named after its calendar event when Calendar is on, else after its
+  call app ("Zoom call"), until you **Rename** it in its pane in History. The title is what folder rules, Send to and the history list use.
 - **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
   ChatGPT, Claude Code or Codex write-up, Ask about your meetings, MCP, or Send to. A write-up on
