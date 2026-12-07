@@ -345,7 +345,12 @@ install. The helper writes silence whenever real audio stops (for example while 
 prompt is open), counting samples against the time since start so both sides stay the same
 length, and follows the output format when the device changes mid-call. If the helper dies,
 the microphone keeps recording (the speaker side is padded with silence), and the pill and a
-notification say Talkies is not hearing the call, so the user can record it again. Building needs Xcode
+notification say Talkies is not hearing the call, so the user can record it again. The other
+way round too: if the microphone ends first (unplugged, or its device fails), the call keeps
+recording against a silent left channel. The ffmpeg command pans each side to its channel and
+sums them with `amix=duration=longest:normalize=0` (bit for bit what `amerge` wrote, but it
+ends only when both sides have); ffmpeg's "[in#N/...] Error during demuxing" line, or PyAV's
+input thread, names the input that ended, which the notification and History show. Building needs Xcode
 or its Command Line Tools (checked with `xcode-select -p`, so Apple's install dialog never
 appears); a failed build is retried by `talkies install`, not by every meeting. When the permission is denied or not
 yet asked, Talkies says so as the meeting starts instead of quietly recording one side.

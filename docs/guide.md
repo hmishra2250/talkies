@@ -425,7 +425,11 @@ every measurement are in [meetings.md](meetings.md).
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
-  The microphone and output chosen when the meeting starts are the ones recorded.
+  The microphone and output chosen when the meeting starts are the ones recorded. If one side
+  stops mid-call (a headset unplugged, the speaker capture ending), the other keeps recording
+  and the missing side is silence: a notification says so ("Your microphone stopped at 12:04;
+  the call kept recording", or Talkies isn't hearing the call), and History shows which side
+  stopped and when.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
   separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
   call each by itself instead of labelling each line by the louder side. Against AMI's human
