@@ -136,6 +136,28 @@ def test_a_developer_id_build_keeps_library_validation() -> None:
     assert 'Helpers/Talkies Notifications.app"' in script
 
 
+def test_the_bundle_carries_the_calendar_reader_and_may_read_calendars() -> None:
+    script = (Path(__file__).parents[1] / "scripts/package-macos.sh").read_text()
+    assert '"$APP/Contents/Helpers/talkies-calendar"' in script
+    assert "native/calendar.swift" in script
+    assert "<key>com.apple.security.personal-information.calendars</key><true/>" in script
+
+
+def test_the_calendar_helper_in_the_bundle_comes_first(monkeypatch, tmp_path) -> None:
+    from talkies import calendars
+
+    app, python = _fake_bundle(tmp_path)
+    monkeypatch.setattr(calendars, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(calendars, "IS_MACOS", True)
+    _run_python_from(monkeypatch, python)
+    assert calendars.helper_path() == tmp_path / "data/bin" / calendars.HELPER_NAME
+    helper = app / "Contents/Helpers" / calendars.HELPER_NAME
+    helper.write_text("")
+    assert calendars.helper_path() == helper
+    _no_builds(monkeypatch)
+    assert calendars.build_helper(force=True) == helper
+
+
 def test_the_meeting_helper_in_the_bundle_comes_first(monkeypatch, tmp_path) -> None:
     app, python = _fake_bundle(tmp_path)
     monkeypatch.setattr(systap, "supported", lambda version=None: True)
@@ -175,6 +197,7 @@ def test_the_assembled_launcher_runs_the_python_inside_the_app(tmp_path) -> None
     assert plist["TalkiesPython"] == BUNDLED
     assert "NSAppleEventsUsageDescription" in plist
     assert "NSAudioCaptureUsageDescription" in plist
+    assert "NSCalendarsFullAccessUsageDescription" in plist
     # A stand-in Python that reports what the launcher gave it.
     report = tmp_path / "report.txt"
     python = app / BUNDLED

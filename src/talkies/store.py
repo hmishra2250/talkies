@@ -21,6 +21,12 @@ INSIGHT_DAYS = 30
 INSIGHT_WEEKS = 12
 INSIGHT_APPS = 6
 VOICE_NOTES_APP = "Voice notes"
+# PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
+# column, an index) in one transaction, so a database is never left half changed, and an older
+# Talkies can still open it: it reads the columns it knows and never sees the rest.
+SCHEMA_VERSION = 1
+MAX_FOLDER_NAME = 60
+MAX_FOLDER_RULE = 100
 
 
 class TranscriptStore:
@@ -28,6 +34,8 @@ class TranscriptStore:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
+            # All of it or none of it: a crash part way leaves the database as it was.
+            connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS transcripts (
@@ -48,6 +56,8 @@ class TranscriptStore:
                 "duration_seconds": "REAL",
                 "app_name": "TEXT",
                 "edited_at": "TEXT",
+                # The folder it is filed in (folders.id), or NULL: in none.
+                "folder_id": "INTEGER",
             }
             for name, definition in additions.items():
                 if name not in columns:
@@ -74,9 +84,53 @@ class TranscriptStore:
                 )
                 """
             )
+            # Folders the user files dictations, notes and meetings in. ``rule``: meetings whose
+            # title contains it (any case) are filed here when saved, if not filed already.
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS folders (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    rule TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS folders_name_idx ON folders(name COLLATE NOCASE)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS transcripts_folder_idx ON transcripts(folder_id)"
+            )
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version < SCHEMA_VERSION:
+                connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
+
+    # A row as the window and assistants read it: with the name of its folder. A database not
+    # brought up to date yet (opened read-only by the MCP server) has no folders to name.
+    _WITH_FOLDER = (
+        "SELECT *, (SELECT name FROM folders WHERE folders.id = transcripts.folder_id) "
+        "AS folder_name FROM transcripts"
+    )
+
+    def _has_folders(self, connection: sqlite3.Connection) -> bool:
+        known = getattr(self, "_folders_known", None)
+        if known is None:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}
+            tables = {
+                row[0]
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            known = "folder_id" in columns and "folders" in tables
+            if known:  # once there, it stays; until then, look again next time
+                self._folders_known = True
+        return known
+
+    def _select(self, connection: sqlite3.Connection) -> str:
+        return self._WITH_FOLDER if self._has_folders(connection) else "SELECT * FROM transcripts"
 
     def save(
         self,
@@ -136,9 +190,18 @@ class TranscriptStore:
         before_id: int | None = None,
         mode: str | None = "",
         include_private: bool = True,
+        folder: int | str | None = None,
     ) -> list[dict[str, object]]:
+        """Newest first. ``folder``: a folder's id, or "none" for what is in no folder."""
+
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
+        if folder not in (None, ""):
+            if folder == "none":
+                clauses.append("folder_id IS NULL")
+            else:
+                clauses.append("folder_id = ?")
+                parameters.append(int(folder))
         if not include_private:
             clauses.append(self._NOT_PRIVATE)
         if mode:
@@ -157,9 +220,15 @@ class TranscriptStore:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         parameters.append(max(1, min(limit, 500)))
         with self._connect() as connection:
+            if folder not in (None, "") and not self._has_folders(connection):
+                if folder != "none":
+                    return []  # no folders yet, so nothing is in one
+                # A database from before folders (read, not migrated): everything is in none.
+                clauses.remove("folder_id IS NULL")
+                where = " WHERE " + " AND ".join(clauses)
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                f"SELECT * FROM transcripts{where} ORDER BY id DESC LIMIT ?", parameters
+                f"{self._select(connection)}{where} ORDER BY id DESC LIMIT ?", parameters
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -185,9 +254,173 @@ class TranscriptStore:
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             row = connection.execute(
-                "SELECT * FROM transcripts WHERE id = ?", (transcript_id,)
+                f"{self._select(connection)} WHERE id = ?", (transcript_id,)
             ).fetchone()
         return dict(row) if row else None
+
+    # Folders -----------------------------------------------------------------------------------
+
+    def folders(self, *, include_private: bool = True) -> list[dict[str, object]]:
+        """Every folder, by name, with how many items are in it (as History counts them;
+        without private ones, for an assistant, when ``include_private`` is False)."""
+
+        hidden = "" if include_private else f" AND {self._NOT_PRIVATE}"
+        with self._connect() as connection:
+            if not self._has_folders(connection):
+                return []
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"""SELECT f.id, f.name, f.rule, f.created_at,
+                       (SELECT COUNT(*) FROM transcripts
+                        WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count
+                    FROM folders f ORDER BY f.name COLLATE NOCASE"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def folder(self, key: int | str) -> dict[str, object] | None:
+        """A folder by id, or by name in any case (as SQLite's NOCASE compares names, the
+        same comparison that keeps names unique)."""
+
+        if isinstance(key, str) and key.strip().isdigit():
+            key = int(key.strip())
+        with self._connect() as connection:
+            if not self._has_folders(connection):
+                return None
+            if isinstance(key, int):
+                found = connection.execute("SELECT id FROM folders WHERE id = ?", (key,))
+            else:
+                found = connection.execute(
+                    "SELECT id FROM folders WHERE name = ? COLLATE NOCASE", (key.strip(),)
+                )
+            row = found.fetchone()
+        if row is None:
+            return None
+        return next((f for f in self.folders() if f["id"] == row[0]), None)
+
+    @staticmethod
+    def _folder_name(name: object) -> str:
+        clean = " ".join(str(name or "").split())
+        if not clean:
+            raise ValueError("Give the folder a name")
+        if len(clean) > MAX_FOLDER_NAME:
+            raise ValueError(f"A folder's name is at most {MAX_FOLDER_NAME} characters")
+        return clean
+
+    @staticmethod
+    def _folder_rule(rule: object) -> str:
+        clean = " ".join(str(rule or "").split())
+        if len(clean) > MAX_FOLDER_RULE:
+            raise ValueError(f"A rule is at most {MAX_FOLDER_RULE} characters")
+        return clean
+
+    def _taken(self, name: str) -> ValueError:
+        existing = self.folder(name)
+        return ValueError(
+            f"There is already a folder called {existing['name'] if existing else name}"
+        )
+
+    def create_folder(self, name: object, rule: object = "") -> dict[str, object]:
+        clean, clean_rule = self._folder_name(name), self._folder_rule(rule)
+        try:
+            with self._connect() as connection:
+                cursor = connection.execute(
+                    "INSERT INTO folders (name, rule, created_at) VALUES (?, ?, ?)",
+                    (clean, clean_rule, datetime.now().astimezone().isoformat(timespec="seconds")),
+                )
+        except sqlite3.IntegrityError:
+            raise self._taken(clean) from None
+        made = self.folder(int(cursor.lastrowid))
+        assert made is not None
+        return made
+
+    def update_folder(
+        self, folder_id: int, *, name: object = None, rule: object = None
+    ) -> dict[str, object]:
+        """Rename a folder, or change its rule (None leaves either as it is)."""
+
+        changes: dict[str, str] = {}
+        if name is not None:
+            changes["name"] = self._folder_name(name)
+        if rule is not None:
+            changes["rule"] = self._folder_rule(rule)
+        if changes:
+            sets = ", ".join(f"{key} = ?" for key in changes)
+            try:
+                with self._connect() as connection:
+                    cursor = connection.execute(
+                        f"UPDATE folders SET {sets} WHERE id = ?", (*changes.values(), folder_id)
+                    )
+            except sqlite3.IntegrityError:
+                raise self._taken(changes["name"]) from None
+            if not cursor.rowcount:
+                raise ValueError("That folder no longer exists")
+        folder = self.folder(folder_id)
+        if folder is None:
+            raise ValueError("That folder no longer exists")
+        return folder
+
+    def delete_folder(self, folder_id: int) -> int:
+        """Delete a folder; what was in it stays in History, in no folder. How many items."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            moved = connection.execute(
+                "UPDATE transcripts SET folder_id = NULL WHERE folder_id = ?", (folder_id,)
+            ).rowcount
+            if not connection.execute("DELETE FROM folders WHERE id = ?", (folder_id,)).rowcount:
+                raise ValueError("That folder no longer exists")
+        return moved
+
+    def move_to_folder(self, transcript_ids: list[int], folder_id: int | None) -> int:
+        """File these items in a folder (None: take them out of theirs). How many moved."""
+
+        ids = sorted({int(item) for item in transcript_ids})
+        if not ids:
+            return 0
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if (
+                folder_id is not None
+                and not connection.execute(
+                    "SELECT 1 FROM folders WHERE id = ?", (folder_id,)
+                ).fetchone()
+            ):
+                raise ValueError("That folder no longer exists")
+            marks = ", ".join("?" for _ in ids)
+            found = {
+                row[0]
+                for row in connection.execute(
+                    f"SELECT id FROM transcripts WHERE id IN ({marks})", ids
+                )
+            }
+            if missing := [item for item in ids if item not in found]:
+                # All or none: the window and the CLI say every item moved.
+                raise ValueError(f"No item {', '.join(map(str, missing))} in History")
+            cursor = connection.execute(
+                f"UPDATE transcripts SET folder_id = ? WHERE id IN ({marks})", (folder_id, *ids)
+            )
+        return cursor.rowcount
+
+    def apply_folder_rules(self, transcript_id: int) -> dict[str, object] | None:
+        """File a meeting by the folder rules ("title contains ..."), unless it is filed
+        already: the folder it went in, or None. The first folder by name whose rule matches."""
+
+        row = self.get(transcript_id)
+        if row is None or row.get("mode") != "meeting" or row.get("folder_id") is not None:
+            return None
+        title = meeting_title(row).casefold()
+        for folder in self.folders():
+            rule = str(folder["rule"] or "").casefold()
+            if rule and rule in title:
+                with self._connect() as connection:
+                    # Only if still in no folder: a move by hand meanwhile wins.
+                    moved = connection.execute(
+                        "UPDATE transcripts SET folder_id = ? WHERE id = ? AND folder_id IS NULL"
+                        " AND EXISTS (SELECT 1 FROM folders WHERE id = ?)",
+                        (folder["id"], transcript_id, folder["id"]),
+                    ).rowcount
+                return folder if moved else None
+        return None
 
     def save_many(self, items: list[dict[str, Any]]) -> int:
         """Insert many finished transcripts in one transaction (an import)."""
@@ -229,13 +462,73 @@ class TranscriptStore:
                 ids.add(str(metadata["source_id"]))
         return ids
 
-    def update_text(self, transcript_id: int, text: str) -> dict[str, object] | None:
+    def update_text(
+        self, transcript_id: int, text: str, *, by_user: bool = True
+    ) -> dict[str, object] | None:
+        """New text for a transcript. ``by_user``: a fix the user made, marked as edited (and
+        learnt from); a spoken edit is not one, and leaves the mark as it was."""
+
         with self._connect() as connection:
+            if not by_user:
+                result = connection.execute(
+                    "UPDATE transcripts SET text = ? WHERE id = ?", (text, transcript_id)
+                )
+                return self.get(transcript_id) if result.rowcount else None
             result = connection.execute(
                 "UPDATE transcripts SET text = ?, edited_at = ? WHERE id = ?",
                 (text, datetime.now().astimezone().isoformat(timespec="seconds"), transcript_id),
             )
         return self.get(transcript_id) if result.rowcount else None
+
+    def record_spoken_edit(
+        self, transcript_id: int, text: str | None, record: dict[str, object]
+    ) -> dict[str, object] | None:
+        """A spoken edit, in one transaction: the new text (None: deleted, kept as cancelled)
+        and the record of the edits, which holds the text as first pasted. Not the user's own
+        fix: the edited mark (which teaches the dictionary) is left as it was."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            metadata = json.loads(row[0] or "{}")
+            metadata["spoken_edit"] = record
+            if text is None:
+                connection.execute(
+                    "UPDATE transcripts SET status = 'cancelled', metadata_json = ? WHERE id = ?",
+                    (json.dumps(metadata, sort_keys=True), transcript_id),
+                )
+            else:
+                connection.execute(
+                    "UPDATE transcripts SET text = ?, metadata_json = ? WHERE id = ?",
+                    (text, json.dumps(metadata, sort_keys=True), transcript_id),
+                )
+        return self.get(transcript_id)
+
+    def update_metadata_entry(
+        self, transcript_id: int, key: str, entry_key: str, value: object
+    ) -> dict[str, object] | None:
+        """Set one entry of a dictionary in a transcript's metadata (one destination's send
+        result in ``sends``, say) in one write transaction, keeping the others."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            metadata = json.loads(row[0] or "{}")
+            entries = metadata.get(key) if isinstance(metadata.get(key), dict) else {}
+            metadata[key] = {**entries, entry_key: value}
+            connection.execute(
+                "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                (json.dumps(metadata, sort_keys=True), transcript_id),
+            )
+        return metadata
 
     def update_metadata(
         self,
@@ -718,17 +1011,35 @@ def _valid_wpm_duration(value: object, word_count: int) -> float | None:
 
 
 def write_note(
-    mode: str, text: str, audio_path: Path | None, started_at: datetime, *, notes: str = ""
+    mode: str,
+    text: str,
+    audio_path: Path | None,
+    started_at: datetime,
+    *,
+    notes: str = "",
+    calendar: dict[str, Any] | None = None,
 ) -> Path:
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     directory.mkdir(parents=True, exist_ok=True)
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
     path = directory / f"{stamp}-{mode}.md"
     title = "Meeting transcript" if mode == "meeting" else "Voice note"
+    event_title = " ".join(str((calendar or {}).get("title") or "").split())
+    if mode == "meeting" and event_title:
+        title = event_title  # named after the calendar event it was
+    invited = [
+        " ".join(str(person.get("name") or "").split())
+        for person in (calendar or {}).get("attendees") or []
+        if isinstance(person, dict)
+    ]
+    invited_line = (
+        f"- Invited: {', '.join(name for name in invited if name)}\n" if any(invited) else ""
+    )
     audio_line = f"- Audio: `{audio_path}`\n" if audio_path else ""
     path.write_text(
         f"# {title}\n\n"
         f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
+        f"{invited_line}"
         f"{audio_line}\n"
         + (f"## My notes\n\n{notes.strip()}\n\n" if notes.strip() else "")
         + f"## Transcript\n\n{text}\n",
@@ -776,6 +1087,28 @@ def read_sidecar(audio: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return kept if isinstance(kept, dict) else None
+
+
+def meeting_title(row: dict[str, object]) -> str:
+    """What a meeting is called: the title the user gave it, else the call it was ("Zoom
+    call"), else "Meeting". A voice note is a "Voice note"."""
+
+    try:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    except ValueError:
+        metadata = {}
+    title = ""
+    if isinstance(metadata, dict):
+        calendar = metadata.get("calendar")
+        event = calendar.get("title") if isinstance(calendar, dict) else ""
+        # The title the user gave it, else its calendar event's.
+        title = " ".join(str(metadata.get("title") or event or "").split())
+    if title:
+        return title
+    if row.get("mode") == "note":
+        return "Voice note"
+    app = str(row.get("app_name") or "").strip()
+    return f"{app} call" if app else "Meeting"
 
 
 def is_private(row: dict[str, object] | None) -> bool:

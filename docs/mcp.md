@@ -13,9 +13,10 @@ history. It also offers prompts that put the meeting into the chat with a reques
 | Tool | What it returns |
 | --- | --- |
 | `live_meeting` `{minutes?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` / `Them: …` lines, optionally only the last N minutes, followed by the notes you have typed so far. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
-| `list_meetings` `{limit?}` | Recent meetings and voice notes, newest first: id, local time, duration, word count and the opening words. The default limit is 10. |
+| `list_meetings` `{limit?, folder?}` | Recent meetings and voice notes, newest first: id, local time, duration, word count, folder and the opening words. `folder` is a folder's name, or `none` for those in no folder. The default limit is 10. |
 | `get_transcript` `{id}` | The full text of one meeting, voice note or dictation, with its metadata. A meeting's write-up and your own notes come first. |
-| `search_transcripts` `{query, mode?, limit?}` | Saved transcripts that contain the text, with a snippet around each match. `mode` is `dictation`, `note` or `meeting`. The default limit is 20. |
+| `search_transcripts` `{query, mode?, folder?, limit?}` | Saved transcripts that contain the text, with a snippet around each match. `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
+| `list_folders` | Your folders, with how many items are in each and any title rule. |
 
 Meetings and voice notes you marked private (`talkies private`, or the Private switch in the
 window) are left out: lists and searches don't show them, and `get_transcript` and
@@ -35,7 +36,7 @@ the chat as your message, with a request:
 | Decisions & Actions | Decisions and action items so far, with owners and dates if said |
 | Draft Follow-up | A follow-up message to the other participants |
 | Meeting So Far | Just the transcript, to ask your own question |
-| Write Up Notes `{template}` | Summary, decisions and action items; template general, standup, one_on_one, interview or customer |
+| Write Up Notes `{template}` | Summary, decisions and action items; template general, standup, one_on_one, interview, customer, or the id or name of a template you made |
 
 The first five take an optional `minutes` argument for only the last N minutes. Nothing is
 sent until you send the message.

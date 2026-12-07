@@ -1,0 +1,435 @@
+"""Which Linux desktop session Talkies runs in, and the Wayland half of pasting.
+
+On X11 Talkies works as it always has: xinput for the hold key, xclip and xdotool to paste.
+In a Wayland session (Ubuntu's default) those tools see only Xwayland's windows, so:
+
+- the hold key is read from the keyboards' device files (evdev_keys.py), which needs the
+  ``input`` group;
+- keys and the clipboard go through the desktop's RemoteDesktop portal, and the app in front
+  is named through AT-SPI, both in a helper run by the system Python (wayland_helper.py),
+  which this module starts and talks to.
+
+docs/wayland.md has the design and what was tested where.
+"""
+
+from __future__ import annotations
+
+import base64
+import grp
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+from typing import Any
+
+from .config import state_dir
+
+LOG = logging.getLogger(__name__)
+
+X11 = "x11"
+WAYLAND = "wayland"
+NO_DESKTOP = "none"
+
+SYSTEM_PYTHON = "/usr/bin/python3"
+HELPER = Path(__file__).with_name("wayland_helper.py")
+REQUEST_TIMEOUT = 10.0
+# The first paste may wait for the user to answer GNOME's dialog.
+START_TIMEOUT = 130.0
+FOCUS_TIMEOUT = 2.0  # asked as a dictation starts: never hold it up for long
+INPUT_GROUP_COMMAND = "sudo usermod -aG input $USER"
+
+# Terminals as AT-SPI names them on Wayland (its process name): they paste with Ctrl+Shift+V.
+WAYLAND_TERMINALS = {
+    "alacritty",
+    "blackbox",
+    "foot",
+    "ghostty",
+    "gnome-terminal-server",
+    "kgx",
+    "kitty",
+    "konsole",
+    "ptyxis",
+    "ptyxis-agent",
+    "terminator",
+    "tilix",
+    "wezterm-gui",
+    "xterm",
+}
+
+
+def session_type(env: dict[str, str] | None = None) -> str:
+    """``x11``, ``wayland``, or ``none`` without a graphical session.
+
+    XDG_SESSION_TYPE decides when it says x11 or wayland (GNOME passes it to user services);
+    without it, a Wayland socket means Wayland, and a DISPLAY alone means X11.
+    """
+
+    env = os.environ if env is None else env
+    declared = env.get("XDG_SESSION_TYPE", "").strip().casefold()
+    if declared == X11:
+        return X11 if env.get("DISPLAY") else NO_DESKTOP
+    if declared == WAYLAND or env.get("WAYLAND_DISPLAY"):
+        return WAYLAND
+    if declared:  # tty, mir, unspecified: as before, no X11 listener for these
+        return NO_DESKTOP
+    if env.get("DISPLAY"):
+        return X11
+    return NO_DESKTOP
+
+
+def is_wayland(env: dict[str, str] | None = None) -> bool:
+    return session_type(env) == WAYLAND
+
+
+def in_input_group() -> bool:
+    """Whether this process may read the keyboards: it is in the ``input`` group now.
+
+    A user added to the group must log out and in again before their processes are.
+    """
+
+    try:
+        gid = grp.getgrnam("input").gr_gid
+    except KeyError:
+        return False
+    return gid in os.getgroups() or os.getgid() == gid
+
+
+def listed_in_input_group() -> bool:
+    """Whether the user is in the ``input`` group's list, logged in again or not."""
+
+    try:
+        members = grp.getgrnam("input").gr_mem
+    except KeyError:
+        return False
+    import pwd
+
+    return pwd.getpwuid(os.getuid()).pw_name in members
+
+
+def hold_key_advice() -> str:
+    """What to do when the keyboards can't be read on Wayland."""
+
+    if listed_in_input_group():
+        return "Log out and back in: you were added to the input group since this login."
+    return (
+        f"Run `{INPUT_GROUP_COMMAND}`, then log out and back in. Until then, use the "
+        "toggle shortcut (Ctrl+Super+Space) instead of holding a key."
+    )
+
+
+def token_path() -> Path:
+    return state_dir() / "wayland-portal-token"
+
+
+class HelperError(RuntimeError):
+    def __init__(self, message: str, kind: str = "failed") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+class Helper:
+    """The wayland_helper.py process, started on first use and again if it exits.
+
+    Requests carry an id, and a reader thread hands each answer to its caller, so a quick
+    request (the app in front) isn't held up by a slow one (GNOME's dialog, the first time).
+    """
+
+    TIMEOUTS_BEFORE_RESTART = 3
+
+    def __init__(self, python: str | None = None, script: Path = HELPER) -> None:
+        self.python = python
+        self.script = script
+        self.process: subprocess.Popen[str] | None = None
+        self.lock = threading.Lock()
+        self.counter = 0
+        self.pending: dict[int, tuple[threading.Event, list[dict[str, Any]]]] = {}
+        self.timeouts = 0
+
+    def _python(self) -> str | None:
+        if self.python:
+            return self.python
+        for candidate in (os.environ.get("TALKIES_GNOME_PYTHON"), SYSTEM_PYTHON):
+            if candidate and os.path.exists(candidate):
+                self.python = candidate
+                return candidate
+        found = shutil.which("python3")
+        self.python = found
+        return found
+
+    def _spawn(self) -> subprocess.Popen[str]:
+        python = self._python()
+        if not python:
+            raise HelperError("No system Python with PyGObject (python3-gi)", "unavailable")
+        path = token_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        process = subprocess.Popen(
+            [python, "-I", str(self.script), "--token-file", str(path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+        )
+        threading.Thread(
+            target=self._read, args=(process,), name="talkies-wayland-replies", daemon=True
+        ).start()
+        return process
+
+    def _read(self, process: subprocess.Popen[str]) -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                continue
+            with self.lock:
+                waiter = self.pending.pop(reply.get("id"), None)
+            if waiter:
+                waiter[1].append(reply)
+                waiter[0].set()
+        with self.lock:  # it exited: nobody waits for an answer that can't come
+            if self.process is process:
+                self.process = None
+            waiting, self.pending = self.pending, {}
+        for event, _answer in waiting.values():
+            event.set()
+
+    def request(self, op: str, timeout: float = REQUEST_TIMEOUT, **fields: Any) -> dict[str, Any]:
+        event = threading.Event()
+        answer: list[dict[str, Any]] = []
+        with self.lock:
+            if self.process is None or self.process.poll() is not None:
+                self.process = self._spawn()
+            process = self.process
+            self.counter += 1
+            ident = self.counter
+            self.pending[ident] = (event, answer)
+            try:
+                assert process.stdin is not None
+                process.stdin.write(json.dumps({"op": op, "id": ident, **fields}) + "\n")
+                process.stdin.flush()
+            except OSError as exc:
+                self.pending.pop(ident, None)
+                self._kill()
+                raise HelperError(f"The Wayland helper failed: {exc}", "unavailable") from exc
+        if not event.wait(timeout):
+            with self.lock:
+                self.pending.pop(ident, None)
+                self.timeouts += 1
+                if self.timeouts >= self.TIMEOUTS_BEFORE_RESTART:
+                    self._kill()  # stuck: the next request starts a fresh one
+            raise HelperError("The Wayland helper did not answer in time")
+        if not answer:
+            raise HelperError("The Wayland helper stopped", "unavailable")
+        self.timeouts = 0
+        reply = answer[0]
+        if not reply.get("ok"):
+            raise HelperError(str(reply.get("error") or "failed"), str(reply.get("kind")))
+        return reply
+
+    def _kill(self) -> None:
+        if self.process and self.process.poll() is None:
+            self.process.kill()
+        self.process = None
+
+    def close(self) -> None:
+        with self.lock:
+            process, self.process = self.process, None
+        if process and process.poll() is None:
+            try:
+                assert process.stdin is not None
+                process.stdin.close()
+                process.wait(timeout=6)
+            except (OSError, subprocess.TimeoutExpired):
+                process.kill()
+
+
+_helper: Helper | None = None
+_helper_lock = threading.Lock()
+
+
+def helper() -> Helper:
+    global _helper
+    with _helper_lock:
+        if _helper is None:
+            _helper = Helper()
+        return _helper
+
+
+def close_helper() -> None:
+    with _helper_lock:
+        current = _helper
+    if current is not None:
+        current.close()
+
+
+def start_portal(ask: bool = False) -> dict[str, Any]:
+    """Open the portal session; the first time ever, GNOME asks the user."""
+
+    return helper().request("start", timeout=START_TIMEOUT, ask=ask)
+
+
+def portal_status() -> dict[str, Any]:
+    try:
+        return helper().request("status")
+    except HelperError as exc:
+        return {"ok": False, "error": str(exc), "kind": exc.kind}
+
+
+def press(combo: str) -> None:
+    helper().request("keys", timeout=START_TIMEOUT, combo=combo)
+
+
+# The app in front: "wayland:<pid>:<name>" from AT-SPI, or an X window id when an Xwayland
+# app without accessibility is in front.
+
+
+def active_target() -> str | None:
+    try:
+        app = helper().request("focused", timeout=FOCUS_TIMEOUT).get("app")
+    except HelperError as exc:
+        LOG.debug("No focused app from AT-SPI: %s", exc)
+        app = None
+    if app and app.get("name"):
+        return f"wayland:{int(app.get('pid') or 0)}:{app['name']}"
+    if os.environ.get("DISPLAY") and shutil.which("xdotool"):
+        # An Xwayland window in front is the only one xdotool can see.
+        result = subprocess.run(
+            ["xdotool", "getactivewindow"], capture_output=True, text=True, check=False
+        )
+        window = result.stdout.strip()
+        if result.returncode == 0 and window:
+            return window
+    return None
+
+
+def target_name(target: str | None) -> str | None:
+    if target and target.startswith("wayland:"):
+        return target.split(":", 2)[2] or None
+    return None
+
+
+def target_pid(target: str | None) -> int | None:
+    if target and target.startswith("wayland:"):
+        pid = int(target.split(":", 2)[1] or 0)
+        return pid or None
+    return None
+
+
+def is_terminal(target: str | None) -> bool:
+    name = (target_name(target) or "").casefold()
+    return name in WAYLAND_TERMINALS
+
+
+# The clipboard: through the portal when GNOME shares it, else xclip through Xwayland.
+
+Saved = tuple[str, "str | bytes"] | None
+
+
+def _xclip_ready() -> bool:
+    return bool(os.environ.get("DISPLAY") and shutil.which("xclip"))
+
+
+def clipboard_get() -> Saved:
+    """What the clipboard holds, to put back later (as the X11 path keeps it)."""
+
+    try:
+        reply = helper().request("get_clipboard", timeout=START_TIMEOUT)
+    except HelperError:
+        if _xclip_ready():
+            from .injector import _x11_clipboard
+
+            return _x11_clipboard()
+        return None
+    if reply.get("empty"):
+        return None
+    if "text" in reply:
+        return ("text", str(reply["text"]))
+    return (str(reply["type"]), base64.b64decode(reply["data"]))
+
+
+def clipboard_set(text: str) -> None:
+    try:
+        helper().request("set_clipboard", timeout=START_TIMEOUT, text=text)
+        return
+    except HelperError as exc:
+        if not _xclip_ready():
+            raise
+        LOG.debug("Portal clipboard unavailable (%s); using xclip through Xwayland", exc)
+    from .injector import _run
+
+    if _run(["xclip", "-selection", "clipboard", "-in"], input_text=text).returncode != 0:
+        raise HelperError("Could not update the clipboard")
+
+
+def clipboard_restore(saved: Saved) -> None:
+    if saved is None:
+        return  # an empty clipboard stays holding the text rather than wiped
+    kind, data = saved
+    try:
+        if kind == "text":
+            helper().request("set_clipboard", timeout=START_TIMEOUT, text=str(data))
+        else:
+            encoded = base64.b64encode(bytes(data)).decode("ascii")
+            helper().request("set_clipboard", timeout=START_TIMEOUT, type=kind, data=encoded)
+        return
+    except HelperError:
+        if not _xclip_ready():
+            return
+    from .injector import _x11_restore
+
+    _x11_restore(saved)
+
+
+def helper_loads(python: str | None = None) -> bool:
+    """Whether the system Python can run the helper (python3-gi with Gio)."""
+
+    python = python or Helper()._python()
+    if not python:
+        return False
+    try:
+        done = subprocess.run(
+            [python, "-I", str(HELPER), "--check"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]:
+    """The Wayland checks for ``talkies doctor``, and lines of advice.
+
+    It does not open the portal itself: that is the running Talkies' to do (and a restore
+    token is good for one session only).
+    """
+
+    from .evdev_keys import find_keyboards, readable_keyboards
+
+    checks: dict[str, bool] = {}
+    advice: list[str] = []
+    # Optional, not a failed check: without it the toggle shortcut still dictates.
+    if hold_hotkey and not readable_keyboards(find_keyboards()):
+        advice.append("Hold key: off. " + hold_key_advice())
+    loads = helper_loads()
+    checks["paste: Wayland helper (python3-gi)"] = loads
+    if not loads:
+        advice.append(
+            "Paste: install python3-gi and gir1.2-atspi-2.0 (sudo apt install python3-gi "
+            "gir1.2-atspi-2.0); until then text is only copied."
+        )
+    # Not a check: a remembered grant can be revoked, and none is needed before the first
+    # start. The running Talkies says in its log, and on each paste, if pasting is off.
+    if not token_path().exists():
+        advice.append(
+            "Paste: when Talkies starts, GNOME asks once to allow remote interaction. "
+            "Choose Share, with Allow Clipboard Access on; it is remembered after that."
+        )
+    return checks, advice

@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/hmishra2250/talkies/actions/workflows/ci.yml"><img src="https://github.com/hmishra2250/talkies/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%2013%2B%20%7C%20Linux%20(X11)-lightgrey" alt="macOS 13+ and Linux on X11">
+  <img src="https://img.shields.io/badge/platforms-macOS%2013%2B%20%7C%20Linux%20(GNOME)-lightgrey" alt="macOS 13+ and Linux on GNOME">
 </p>
 
 <p align="center">
@@ -42,7 +42,8 @@
   your home folder. Anything that leaves the computer leaves only because you chose it; see
   [Privacy](#privacy).
 - **Mac and Linux, one app.** A menu bar app with its own window on macOS; a background service
-  with a GTK window (or your browser) on Ubuntu and Debian under X11. The same pages on both.
+  with a GTK window (or your browser) on Ubuntu and Debian with GNOME, on Xorg or Wayland. The
+  same pages on both.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
   past meetings, write-ups, a personal dictionary, and per-app styles.
 
@@ -63,7 +64,9 @@ for its app shows what you actually said, with a button to use that instead.
 ### Meetings with speakers
 
 Record a Zoom, Teams or Meet call without a bot. The transcript appears live; afterwards the
-people on the call are told apart by voice, on this computer, and you name them once.
+people on the call are told apart by voice, on this computer, and you name them once. If you
+turn it on, your calendar names the meeting, offers the invitees as names, and briefs you
+beforehand on earlier meetings' decisions and open action items.
 
 </td>
 </tr>
@@ -77,8 +80,8 @@ people on the call are told apart by voice, on this computer, and you name them 
 ### Write-ups
 
 A summary, decisions and action items from a template (general, standup, 1:1, interview,
-customer call), written by a model on your computer, or by Claude Code or Codex if you choose
-them.
+customer call, or one you write), by a model on your computer, or by Claude Code or Codex if you
+choose them. File meetings in folders and send the notes to Slack, Notion or a webhook.
 
 </td>
 <td valign="top">
@@ -100,7 +103,8 @@ citations you can click to open each meeting.
 ### Dictionary
 
 Names and terms spelled your way: "post gress" becomes PostgreSQL, and a name close to one of
-yours is fixed. Snippets turn a phrase into saved text.
+yours is fixed. Fix a misheard name in History, or right where you dictated it, and Talkies
+offers to add it. Snippets turn a phrase into saved text.
 
 </td>
 <td valign="top">
@@ -129,9 +133,11 @@ never pasted anywhere.
 
 ### Settings
 
-Speech model, language and microphone; one cleanup level (None, Light, Standard, Polished, or
-Custom for each switch); speaker separation; who writes up meetings and who edits text; style
-and rewrite by app; transforms with their shortcuts.
+Speech model, language and microphone (Automatic picks a headset over the built-in one); one
+cleanup level (None, Light, Standard, Polished, or Custom for each switch); meeting detection,
+speaker separation and who writes up meetings; who edits text; your calendar; how long audio is
+kept; style and rewrite by app; transforms with their shortcuts. Every setting is here, and
+applies at once.
 
 </td>
 </tr>
@@ -156,7 +162,7 @@ the Mac disk image or the Linux package yourself.
 | | From source | Self-contained package |
 | --- | --- | --- |
 | **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<version>-arm64.dmg` (macOS 14.2+, Apple silicon) |
-| **Ubuntu / Debian (X11)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
+| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
 
 ### macOS
 
@@ -176,17 +182,22 @@ key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you di
 **Microphone** (on your first recording). After granting the first two, run `talkies restart` or
 quit and reopen Talkies. Details: [macOS guide](docs/guide.md#macos).
 
-### Linux (Ubuntu or Debian, X11)
+### Linux (Ubuntu or Debian, GNOME)
 
 ```bash
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
 ```
 
-The installer adds missing audio and X11 packages with `apt`, installs `uv` and Talkies, downloads
-the speech models, starts the `talkies.service` user service and the top-bar icon
+The installer adds missing audio and desktop packages with `apt`, installs `uv` and Talkies,
+downloads the speech models, starts the `talkies.service` user service and the top-bar icon
 (`talkies-tray.service`), registers the GNOME fallback shortcut, and runs `talkies doctor`.
-Choose **Ubuntu on Xorg** on the login screen: the hold key and pasting need X11. Details:
-[Linux guide](docs/guide.md#linux).
+
+Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
+the default), GNOME asks once to allow remote interaction so Talkies can paste, and the hold key
+needs you in the `input` group: `sudo usermod -aG input $USER`, then log out and back in (until
+then, Ctrl+Super+Space starts and stops). Wayland support is new: pasting was tested in a headless
+GNOME 46 session, the hold key and the pill not yet on a real Wayland login. Details:
+[Linux guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
 as on the Mac: start and stop dictation, voice notes and meetings, paste or copy the last
@@ -198,7 +209,7 @@ window from **Talkies** in the app grid or with `talkies dashboard` instead.
 
 `scripts/package-macos.sh` makes a disk image with its own Python (about 97 MB); the build is
 signed ad hoc unless you have a Developer ID. `scripts/package-linux.sh` makes a `.deb` for
-Ubuntu 24.04 on GNOME with Xorg (about 90 MB) that installs with `sudo apt install ./talkies_*.deb`.
+Ubuntu 24.04 on GNOME (about 90 MB) that installs with `sudo apt install ./talkies_*.deb`.
 Neither bundles the speech model: it downloads on first run. See
 [docs/distribution.md](docs/distribution.md).
 
@@ -239,6 +250,9 @@ Short versions here; the full reference is [docs/guide.md](docs/guide.md).
 - Say **"scratch that"** to take back the last sentence; "meet Tuesday, no, Wednesday" is written
   "meet Wednesday".
 - End with **"press enter"** to paste and press Return.
+- Turn on **spoken edits** in Settings, then say only **"change Tuesday to Wednesday"**, **"delete
+  that"** or **"make that a list"** to edit the dictation you just pasted
+  ([all of them](docs/guide.md#spoken-edits)).
 - **"First, milk. Second, eggs."** or **"bullet point …"** becomes a list.
 - "Um" and "uh" are left out; so are "you know", "I mean" and filler "like" in dictations and
   notes.
@@ -267,8 +281,13 @@ More: [Dictation reference](docs/guide.md#dictation).
   (Ollama, LM Studio or llama-server, on `localhost` only) or Claude Code or Codex writes it and
   it is saved at the top of the meeting's Markdown note. **With Claude** or **With ChatGPT** opens
   that assistant with the transcript instead; the answer stays there.
+- **Your own templates.** Settings › Write-up templates: give a template a name, instructions
+  and, if you like, the sections to use. Built-in templates can't be changed but can be
+  duplicated and edited. Yours appear wherever you choose a template: the Meetings page, History,
+  `talkies write-up --template` and MCP.
+- **Rename a meeting** from its pane in History (**Rename**), so you can find it again.
 - **Make private** and the meeting is never handed to an assistant: not through Ask, the paste
-  shortcut, a cloud write-up or MCP. A write-up on your computer is still allowed.
+  shortcut, a cloud write-up, MCP or Send to. A write-up on your computer is still allowed.
 
 More: [docs/meetings.md](docs/meetings.md) and the [Meetings guide](docs/guide.md#meetings).
 
@@ -297,6 +316,41 @@ written up and made private like meetings.
   notes, and shows the answer with clickable citations. Private meetings are never searched.
   With a local model, nothing leaves the computer; with Claude Code or Codex, the excerpts go to
   Anthropic or OpenAI.
+
+</details>
+
+<details>
+<summary><b>Folders</b>: file dictations, notes and meetings</summary>
+
+- Make folders in Settings › Folders, or from **New folder…** in an item's pane in History.
+- Put an item in a folder from its pane. To move several, ⌘-click (Ctrl-click on Linux) or
+  Shift-click them in the list.
+- Filter History by folder, or by "Not in a folder", with the filter menu.
+- A folder can have a rule: meetings whose title contains a phrase go into it when they are saved
+  or renamed. A meeting already in a folder stays where it is.
+- `talkies folders` and `talkies history --folder` do the same from the terminal; MCP can list
+  folders and search within one.
+
+</details>
+
+<details>
+<summary><b>Send to other tools</b>: a webhook, Slack or Notion</summary>
+
+Add a destination in Settings › Send to other tools:
+
+- **Webhook**: Talkies posts JSON to the address (Zapier Catch Hook, Make custom webhook, n8n
+  Webhook node, or your own server).
+- **Slack**: an incoming-webhook address; Talkies posts one message to that channel.
+- **Notion**: an integration key and the page (or database) to add pages under.
+
+Then press **Send to…** on a meeting or voice note in History, choose the notes, the transcript
+or both, and Talkies shows exactly what will be sent before you press Send. If it fails, the pane
+says why in plain words and offers **Retry**. Each destination can also send by itself after each
+write-up; that is off until you turn it on. Private items are never sent.
+
+The webhook and Slack formats are tested against a local test server. **The Notion requests are
+built from Notion's public API docs and unit-tested only; they have not been tried against
+Notion itself.**
 
 </details>
 
@@ -356,6 +410,8 @@ talkies meeting         # start/stop a meeting (microphone + speakers)
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
 talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
+talkies templates       # your write-up templates: list, show, add, edit, duplicate, delete
+talkies folders         # list, create, rename, rule, delete; move IDs --to FOLDER
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Maya, --again, --people)
 talkies command         # Command Mode: say what to do with the selected text
@@ -380,10 +436,16 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Audio of dictations, notes and meetings | The speech model download (from Hugging Face), only when you ask: **Download the speech model** on Home or in the Mac menu bar, `talkies download-model`, or `talkies setup` |
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, and **Ask about your meetings** sends the matching excerpts, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it |
-| What Talkies reads on screen for spelling names (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
-| Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level) goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
+| What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
+| Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
+| Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
+| Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
 
 - **Private meetings and notes are never sent**, by any of the routes above.
+- **Send-to addresses and keys** (a Slack webhook address and a Notion key let anyone holding
+  them post) are kept in `~/.config/talkies/destinations.json`, readable by your account only
+  (0600), not in the macOS Keychain. The window is told only where each one sends, and they are
+  taken out of logs and error messages.
 - **No telemetry, no account.** Transcribing never contacts the network
   (`transcription.offline`, on by default).
 - **The window's data is behind a key.** The dashboard binds to `127.0.0.1` only, and every API
@@ -391,9 +453,13 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   accounts can't read your transcripts through it.
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
-- **Audio retention.** Dictation audio is pruned after 14 days. Note and meeting audio is kept
-  until you delete it, or not at all with `behavior.keep_note_audio = false` and
-  `behavior.keep_meeting_audio = false`.
+- **Audio retention.** Dictation audio is pruned after 14 days (Settings › Recordings: from a
+  day to always). Note and meeting audio is kept until you delete it, or not at all (the
+  **Keeps voice note audio** and **Keeps meeting audio** switches).
+- **Reading the screen.** Names are read from the window you dictate into through Accessibility
+  (macOS) or AT-SPI (Linux). On a Mac, **Reads the screen when an app shows no text** (off by
+  default) reads an app's window from its pixels with Apple's Vision when Accessibility gives
+  nothing; it needs Screen Recording, and the picture is never kept.
 - **Meetings record other people.** Ask for their consent first.
 
 Where everything lives: [Files and folders](docs/guide.md#files-and-folders).
@@ -467,25 +533,36 @@ Measure speech models on your own voice:
 
 | | macOS | Linux |
 | --- | --- | --- |
-| System | macOS 13+ (meetings' built-in system audio needs 14.2+), Apple silicon or Intel | Ubuntu or Debian with GNOME, in an **X11** session; PulseAudio or PipeWire |
+| System | macOS 13+ (meetings' built-in system audio needs 14.2+), Apple silicon or Intel | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
 | Memory and disk | About 1.5 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 
 Known limits:
 
-- **Wayland and mobile are not supported.** On Linux the hold key uses `xinput` and pasting uses
-  `xdotool`, which need X11. GNOME shortcuts have no key-up, so they act as toggles.
+- **Mobile is not supported. Wayland is GNOME only, and new:** the hold key reads the keyboards'
+  device files (the `input` group), and pasting goes through GNOME's remote desktop portal,
+  which asks once. Other Wayland desktops (KDE, wlroots) are untested. GNOME shortcuts have no
+  key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
   "You" and "Them" come from the louder channel while live; people on the call are told apart
   after the meeting, not during it. A reply of a word or two over someone else stays in their
   line. FaceTime calls aren't detected; record them from the menu bar.
+- **Calendar:** macOS reads Calendar's accounts through EventKit; Linux reads GNOME Calendar's
+  through Evolution Data Server; both can use an iCal address or `.ics` file instead. The
+  iCalendar reader covers common recurring rules and time zones, not all of them
+  ([limits](docs/meetings.md#9-calendar-names-and-briefs-done)). The macOS permission prompt
+  has not been tested in an installed app yet.
 - **Cleanup in meetings:** meeting lines keep verbal tics, backtracking and spoken commands as
   said, but "um"/"uh" are dropped (if that switch is on) and your dictionary's spellings apply.
 - **One operation at a time:** the service transcribes one stop at a time.
-- **Settings:** the switches, hotkey, language, speech model and microphone apply from the window
-  without a restart (speech changes between recordings). Other edits to `config.toml` need
-  `talkies restart`.
+- **Settings:** every behaviour setting is in the window and applies without a restart (speech
+  changes between recordings). Only the recorder, sample rate and the speech model's compute
+  settings (`device`, `compute_type`, `beam_size`, `cpu_threads`) are `config.toml` alone, and
+  need `talkies restart`.
+- **Screen reading from pixels (OCR) is Mac-only.** Linux reads windows through AT-SPI; apps
+  that don't describe themselves there (some Electron apps without accessibility turned on) give
+  no names.
 
 ## FAQ
 

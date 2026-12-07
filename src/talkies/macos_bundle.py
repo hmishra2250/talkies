@@ -52,6 +52,12 @@ AUDIO_CAPTURE_USAGE = (
     "Talkies records the other side of a meeting from what this Mac plays, when you start a "
     "meeting recording."
 )
+# Asked when the user turns on "Names meetings from your calendar" (calendars.py). The helper
+# that reads the calendar runs as Talkies' child, so macOS shows Talkies' own description.
+CALENDARS_USAGE = (
+    "Talkies names your meetings after your calendar's events and lists who was invited. "
+    "Events are read on this Mac and never sent anywhere."
+)
 
 
 def running_bundle(executable: str | None = None) -> Path | None:
@@ -117,6 +123,10 @@ def info_plist(
         "LSUIElement": True,
         "NSHighResolutionCapable": True,
         "NSMicrophoneUsageDescription": MICROPHONE_USAGE,
+        "NSAudioCaptureUsageDescription": AUDIO_CAPTURE_USAGE,
+        # macOS 14+ asks for full access; the older key is for macOS 13.
+        "NSCalendarsFullAccessUsageDescription": CALENDARS_USAGE,
+        "NSCalendarsUsageDescription": CALENDARS_USAGE,
         "NSHumanReadableCopyright": "MIT License",
     }
     if icon:
@@ -397,7 +407,6 @@ def assemble_bundled_app(
     plist = info_plist(version=version, python=python)
     plist["LSMinimumSystemVersion"] = min_macos
     plist["NSAppleEventsUsageDescription"] = APPLE_EVENTS_USAGE
-    plist["NSAudioCaptureUsageDescription"] = AUDIO_CAPTURE_USAGE
     contents = destination / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()

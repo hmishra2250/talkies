@@ -1174,3 +1174,21 @@ def test_a_transform_named_like_a_mac_shortcut_keeps_its_key(tmp_path: Path, mon
     command = next(iter(macos.MAC_RESERVED_SHORTCUTS))
     with pytest.raises(ValueError, match="already has that shortcut"):
         instance._transform_key("F8", others={command: "F8"})
+
+
+def test_transform_shortcuts_work_on_the_wayland_key_listener() -> None:
+    # evdev names only the keys it needs: a shortcut's keys and modifiers are among them.
+    from test_wayland import listener as evdev_listener
+
+    captured: list[str] = []
+    keys = evdev_listener(captured)
+    keys.set_shortcuts({"Fix grammar": "Control+Alt+g"})
+    keys.feed("kbd", 29, 1)  # KEY_LEFTCTRL
+    keys.feed("kbd", 56, 1)  # KEY_LEFTALT
+    keys.feed("kbd", 34, 1)  # KEY_G
+    keys.feed("kbd", 34, 0)
+    keys.feed("kbd", 56, 0)
+    keys.feed("kbd", 29, 0)
+    assert captured == ["transform_tap:Fix grammar"]
+    # Other keys stay anonymous.
+    assert keys.event_for(35, KEY_PRESS, 0.0).key != "h"

@@ -48,6 +48,7 @@ const IC = {
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   back: '<path d="m15 6-6 6 6 6"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  share: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
 };
 
 function svg(name, style = "", cls = "") {
@@ -143,9 +144,26 @@ const S = {
   recent: [],
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
+  multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
+  anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
+  folders: [], // { id, name, rule, count } (/api/folders)
+  // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
+  fold: { open: false, editing: null, name: "", rule: "", error: "" },
+  newFolder: null, // { ids, name }: "New folder…" chosen for these items, its name being typed
+  destinations: [], // send-to destinations, without their secrets (/api/destinations)
+  // Settings' destination form: open for a new one, or editing one (its id), with what is typed.
+  dest: { open: false, editing: "", kind: "webhook", name: "", url: "", token: "", parent_kind: "page", parent_id: "", title_property: "Name", error: "", fields: {} },
+  // The Send to panel of the item shown: where, which parts, what would go, and how it went.
+  send: null, // { id, destination, parts: [], preview, loading, busy, error }
+  titleEdit: null, // { id, text }: a meeting or note being renamed
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
+  // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
+  // service said it had when they were fetched.
+  appLearned: [],
+  appLearnedRevision: null, // the service's learned_revision the list was loaded at
+  appLearnedLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
@@ -163,8 +181,11 @@ const S = {
   askWith: "claude",
   notesModel: undefined, // the model that writes up meetings: null when none is running
   notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
-  templates: [],
+  templates: [], // write-up templates: built in, then the user's own (/api/templates)
   template: "general",
+  // Settings' template form: open for a new one, or editing one of the user's (its id), with
+  // what is typed kept across redraws, and the service's complaints by field.
+  tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
   writing: [],
   mtgShape: "",
   reading: false, // at phone width: History shows the selected item's page instead of the list
@@ -182,6 +203,7 @@ const S = {
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
   txState: "",
+  optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
 function go(page) {
@@ -255,7 +277,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -264,7 +286,7 @@ async function load(page, { fresh = false } = {}) {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await loadSpeech();
+      await Promise.all([loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -303,9 +325,11 @@ async function loadHealth() {
   // Whether the recording that is being saved now was a note, for the Voice notes page.
   if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
   else if (!S.service?.busy) S.noteRecording = false;
+  const learnedRevision = S.service?.learned_revision ?? S.service?.learned ?? 0;
+  if (learnedRevision !== S.appLearnedRevision && !S.appLearnedLoading) loadAppLearned(learnedRevision);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
-    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions,
+    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
     S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error,
   ]);
   if (sig !== S.serviceSig) {
@@ -323,6 +347,11 @@ function hasUnsavedWork() {
   if (S.editing || notesDraft) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
+  if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
+  if (S.tpl.editing) return true;
+  if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
+  if (S.newFolder?.name.trim() || S.titleEdit) return true;
+  if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -378,6 +407,7 @@ async function loadRecent() {
 function historyQuery(extra = {}) {
   const query = new URLSearchParams({ limit: "40", ...extra });
   if (S.hist.query) query.set("query", S.hist.query);
+  if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("status", "failed");
   return query;
@@ -397,9 +427,32 @@ async function loadHistory({ reset = false, append = false } = {}) {
     if (reset) S.hist.items = [];
   }
   S.hist.loaded = true;
+  if (!append) {
+    // Items chosen for a move that the filter or search now hides are no longer chosen: a
+    // move files only what is shown.
+    const shown = new Set(S.hist.items.map((item) => item.id));
+    for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
+    if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
+    if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
+    if (S.multi.size <= 1) S.multi.clear();
+  }
   if (!S.hist.items.some((item) => item.id === S.sel)) {
     S.sel = S.hist.items[0]?.id ?? null;
     S.editing = false;
+  }
+}
+
+async function loadFolders() {
+  try {
+    const response = await getJson("/api/folders");
+    S.folders = response.folders || [];
+  } catch {
+    S.folders = []; /* an older service: no folders */
+  }
+  // A folder chosen as History's filter and deleted since (elsewhere): show everything.
+  if (S.hist.filter.startsWith("folder:") && S.hist.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === S.hist.filter)) {
+    S.hist.filter = "all";
+    S.hist.stale = true;
   }
 }
 
@@ -558,6 +611,9 @@ function histFilters() {
     ["note", "Voice notes"],
     ["meeting", "Meetings"],
     ["failed", failed ? `Didn’t catch (${fmt(failed)})` : "Didn’t catch"],
+    // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
+    ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
+    ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
   ];
 }
 
@@ -768,6 +824,7 @@ function mountPage() {
   } else if (S.page === "dictionary") {
     nodes.page.innerHTML = `
       ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
+      <div data-region="app-learned"></div>
       <div class="sh"><h2>Add a word</h2></div>
       <form class="grp addform" data-form="dict">
         <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="cube control (optional)" autocomplete="off" spellcheck="false"></label>
@@ -777,7 +834,7 @@ function mountPage() {
       <p class="form-state" data-region="dict-state" role="status"></p>
       <div class="sh"><h2>Your words</h2><span class="aside" data-region="dict-cap"></span></div>
       <div data-region="dict"></div>
-      <p class="note">Talkies spells these your way. Fixing a transcript in History suggests words to add here.${
+      <p class="note">Talkies spells these your way. Fixing a dictation in History, or where you dictated it, suggests words to add here.${
         mac() ? " Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over." : ""
       }</p>
       <div class="sh"><h2>Snippets</h2></div>
@@ -1137,6 +1194,11 @@ function updateHistory() {
       .join("") +
     (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
   const shownId = detail.dataset.shown;
+  if (S.multi.size > 1) {
+    detail.innerHTML = bulkCard();
+    detail.dataset.shown = "";
+    return;
+  }
   detail.innerHTML = item ? detailCard(item) : "";
   // The pane fades in when it shows another item, not on every redraw of the same one.
   if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
@@ -1154,14 +1216,18 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
-    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${item.id === S.sel}"`
+    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
   return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
 }
 
 function detailCard(item) {
   const failed = item.status === "failed";
-  const head = `<div class="dh"><b>${esc(appName(item))}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+  const titled = item.mode === "meeting" || item.mode === "note";
+  const renaming = titled && S.titleEdit?.id === item.id;
+  const head = renaming
+    ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
+    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
   const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
@@ -1173,11 +1239,11 @@ function detailCard(item) {
     return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
       <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
       ${discarded}${player(item)}
-      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div></div>`;
+      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
-  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(item.raw_text, item.text) : null;
+  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? wordDiff(item.raw_text, item.text) : null;
   const body = diff && diff.pairs.length ? diff.html : esc(item.text);
   let note = "";
   if (diff && diff.pairs.length) {
@@ -1190,9 +1256,10 @@ function detailCard(item) {
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
+  if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.</p>`;
   }
@@ -1211,7 +1278,9 @@ function detailCard(item) {
   return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+    ${long ? sendRow(item) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    ${folderRow([item.id], item.folder_id)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
@@ -1240,6 +1309,19 @@ function rewriteNote(item, busy) {
     buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
   }
   return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;
+}
+
+// Edited by voice after it was pasted ("change Tuesday to Wednesday"): what was said, and the
+// text as first pasted, to put back here.
+function spokenEditNote(item, busy) {
+  const e = item.metadata.spoken_edit;
+  const said = (e.edits || []).map((command) => `“${esc(command)}”`).join(", then ");
+  if (e.undone) return `<p class="why">Edited by voice (${said}), then put back as you said it here.</p>`;
+  const what = e.deleted
+    ? `Deleted by voice (${said}).${item.status === "cancelled" ? " <code>talkies undo</code> pastes it again." : ""}`
+    : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
+  const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
+  return `<p class="why">${what}</p>${undo}`;
 }
 
 /* Run the recording through another installed model, beside what was written */
@@ -1283,8 +1365,58 @@ async function runCompare(item) {
   updateHistory();
 }
 
+// A fix made where a dictation was pasted suggests the same entries (field_watch.py).
+// Loaded again whenever the service's revision changes; a failed load keeps the last list and
+// is tried again with the next status.
+async function loadAppLearned(revision) {
+  S.appLearnedLoading = true;
+  try {
+    const response = await getJson("/api/learned");
+    S.appLearned = response.suggestions || [];
+    S.appLearnedRevision = revision;
+  } catch {
+    /* busy: the next status tries again */
+  } finally {
+    S.appLearnedLoading = false;
+  }
+  if (S.page === "dictionary") updateDictionary();
+  if (S.page === "history") updateHistory();
+}
+
+function suggestionText(pair) {
+  return pair.heard === pair.written
+    ? `Always spell it <b>${esc(pair.written)}</b>`
+    : `When it hears “${esc(pair.heard)}”, write <b>${esc(pair.written)}</b>`;
+}
+
+// The suggestions from fixes made in apps (all of them, or one dictation's), with Add and Not now.
+function appLearnedCard(transcriptId = null) {
+  const shown = S.appLearned.map((pair, i) => [pair, i]).filter(([pair]) => transcriptId === null || pair.transcript_id === transcriptId);
+  if (!shown.length) return "";
+  const rows = shown
+    .map(([pair, i]) => `<div class="learn-row"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="app-learn-add" data-index="${i}">Add</button><button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
+    .join("");
+  return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. Add to your dictionary, so it’s right next time?</p>${rows}</div>`;
+}
+
+async function answerAppLearned(index, add) {
+  const pair = S.appLearned[index];
+  if (!pair) return;
+  if (add && !(await updateReplacement(pair.heard, pair.written))) return;
+  try {
+    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written });
+    S.appLearned = response.suggestions || [];
+  } catch {
+    S.appLearned = S.appLearned.filter((p) => p !== pair);
+  }
+  if (add) showToast(`Added ${pair.written} to your dictionary`);
+  if (S.page === "dictionary") updateDictionary();
+  if (S.page === "history") updateHistory();
+}
+
 function learnedCard(item) {
-  if (!S.learned || S.learned.id !== item.id || !S.learned.pairs.length) return "";
+  const fromApps = appLearnedCard(item.id);
+  if (!S.learned || S.learned.id !== item.id || !S.learned.pairs.length) return fromApps;
   const rows = S.learned.pairs
     .map((p, i) => {
       const what = p.heard === p.written
@@ -1293,7 +1425,7 @@ function learnedCard(item) {
       return `<div class="learn-row"><span>${what}</span><button type="button" class="btn pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
     })
     .join("");
-  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>`;
+  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>${fromApps}`;
 }
 
 function statusButton(item) {
@@ -1313,13 +1445,365 @@ function player(item) {
   return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
 }
 
+/* Send to other tools: a webhook (Zapier, Make, n8n), Slack or Notion, set up in Settings.
+   Nothing goes until the user presses Send, after seeing exactly what will go; or by itself
+   after a write-up, for a destination they set to. Private meetings never go. */
+
+async function loadDestinations() {
+  try {
+    const response = await getJson("/api/destinations");
+    S.destinations = response.destinations || [];
+  } catch {
+    S.destinations = []; /* an older service */
+  }
+}
+
+const SEND_PARTS = [["notes", "Notes"], ["transcript", "Transcript"]];
+
+function sendRecords(item) {
+  const sends = item.metadata?.sends || {};
+  return Object.entries(sends)
+    .map(([id, record]) => {
+      const dest = S.destinations.find((d) => d.id === id);
+      const name = esc(dest?.name || record.name || "a destination");
+      const when = esc(timeLabel(record.at));
+      if (record.ok) return `<p class="why">${record.auto ? "Sent by itself" : "Sent"} to <b>${name}</b> at ${when}.</p>`;
+      const retry = dest ? ` <button type="button" class="link" data-action="send-retry" data-dest="${esc(id)}" data-parts="${esc((record.parts || []).join(","))}">Retry</button>` : "";
+      return `<p class="why err">Couldn’t send to <b>${name}</b> at ${when}: ${esc(record.error || "it failed")}.${retry}</p>`;
+    })
+    .join("");
+}
+
+function sendRow(item) {
+  if (item.metadata?.private) return '<p class="why">Private: Talkies doesn’t send it anywhere.</p>';
+  const panel = S.send?.id === item.id ? sendPanel(item) : "";
+  const button = S.destinations.length
+    ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
+    : `<button type="button" class="link" data-page-link="settings">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
+  return `<div class="acts send-row">${button}</div>${sendRecords(item)}${panel}`;
+}
+
+function sendPanel(item) {
+  const x = S.send;
+  const dest = S.destinations.find((d) => d.id === x.destination) || S.destinations[0];
+  const options = S.destinations.map((d) => `<option value="${esc(d.id)}"${d.id === dest?.id ? " selected" : ""}>${esc(d.name)} (${esc(d.kind_label)})</option>`).join("");
+  const parts = SEND_PARTS.map(([key, label]) => `<button type="button" class="chip" data-action="send-part" data-part="${key}" aria-pressed="${x.parts.includes(key)}">${label}</button>`).join("");
+  let shown = '<p class="note">Choose what to send.</p>';
+  if (x.loading) shown = '<p class="note">Putting it together…</p>';
+  else if (x.problem) shown = `<p class="note">${esc(x.problem)}</p>`;
+  else if (x.preview) {
+    const p = x.preview;
+    const headers = Object.entries(p.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
+    const later = (p.follow_on || []).map((r) => `<pre>${esc(`${r.method} ${r.address}\n${headers}\n\n${r.body}`)}</pre>`).join("");
+    shown = `<details class="preview" open><summary>Exactly what will be sent</summary><pre>${esc(`${p.method} ${p.address}\n${headers}\n\n${p.body}`)}</pre>${p.more ? `<p class="note">${esc(p.more)}</p>` : ""}${later}</details>`;
+  }
+  const error = x.error ? `<p class="why err" role="alert">Couldn’t send: ${esc(x.error)}</p>` : "";
+  const ready = x.preview && !x.loading && !x.busy;
+  return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
+    ${shown}${error}
+    <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
+}
+
+async function sendPreview() {
+  const x = S.send;
+  if (!x) return;
+  x.preview = null;
+  x.problem = "";
+  x.error = "";
+  if (!x.parts.length) {
+    updateHistory();
+    return;
+  }
+  x.loading = true;
+  updateHistory();
+  const asked = JSON.stringify([x.destination, x.parts]);
+  try {
+    const response = await sendJson(`/api/transcripts/${x.id}/send`, "POST", { destination: x.destination, parts: x.parts, preview: true });
+    if (S.send === x && asked === JSON.stringify([x.destination, x.parts])) x.preview = response.preview;
+  } catch (error) {
+    if (S.send === x) x.problem = error.message;
+  }
+  if (S.send === x) x.loading = false;
+  if (S.page === "history") updateHistory();
+}
+
+async function sendNow(id) {
+  const x = S.send?.id === id ? S.send : null;
+  if (!x?.preview) return;
+  x.busy = true;
+  x.error = "";
+  updateHistory();
+  try {
+    // The preview's fingerprint: what was shown is what goes, or nothing does.
+    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination: x.destination, parts: x.parts, fingerprint: x.preview.fingerprint });
+    if (response.item) replaceItem(response.item);
+    if (S.send === x) S.send = null;
+    showToast(response.message || "Sent");
+  } catch (error) {
+    x.busy = false;
+    if (error.body?.changed) {
+      await sendPreview();
+      x.problem = "";
+      x.error = "";
+      showToast(error.message, "error");
+    } else x.error = error.message;
+    // The pane says how it went: read the item again for the failure it kept.
+    try {
+      replaceItem((await getJson(`/api/transcripts/${id}`)).item);
+    } catch {
+      /* deleted meanwhile */
+    }
+  }
+  if (S.page === "history") updateHistory();
+}
+
+function openSend(item, destination = "", parts = null) {
+  const hasNotes = Boolean(item.metadata?.summary || item.metadata?.notes);
+  const known = S.destinations.some((d) => d.id === destination);
+  S.send = { id: item.id, destination: known ? destination : S.destinations[0]?.id || "", parts: parts?.length ? parts : hasNotes ? ["notes"] : ["transcript"], preview: null, loading: false, busy: false, error: "", problem: "" };
+  sendPreview();
+}
+
+/* Settings: the destinations, each with what it sends by itself after a write-up. */
+const DEST_KINDS = [
+  ["webhook", "Webhook (Zapier, Make, n8n)"],
+  ["slack", "Slack"],
+  ["notion", "Notion"],
+];
+const DEST_AUTO = [
+  ["", "Only when you press Send"],
+  ["notes", "The notes, after each write-up"],
+  ["notes,transcript", "Notes and transcript, after each write-up"],
+];
+const DEST_HELP = {
+  webhook: "Talkies posts JSON to this address: the title, date, length and folder, with the notes and transcript you choose. Zapier’s Catch Hook, Make’s custom webhook and n8n’s Webhook node take it.",
+  slack: "In Slack, add an incoming webhook for the channel (Apps, Incoming WebHooks), and paste its address here. Talkies posts one message.",
+  notion: "Make an internal integration at notion.so/my-integrations, connect it to the page (its ••• menu, Connections), and paste the integration’s key and the page’s link. Talkies adds a page under it. For a database with several data sources, choose A data source and paste that source’s id.",
+};
+
+function destinationGroup() {
+  const d = S.dest;
+  const rows = S.destinations
+    .filter((dest) => dest.id !== d.editing)
+    .map((dest) => {
+      const auto = dest.auto_send ? dest.auto_parts.join(",") : "";
+      const select = `<select class="pop" data-input="dest-auto" data-id="${esc(dest.id)}" aria-label="When ${esc(dest.name)} gets meetings">${DEST_AUTO.map(([value, label]) => `<option value="${value}"${value === auto ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+      return `<div class="fr"><span><b>${esc(dest.name)} <span class="tag">${esc(dest.kind_label)}</span></b><span class="s">Sends to ${esc(dest.where)}</span></span><span class="acts" style="margin:0">${select}<button type="button" class="btn" data-action="dest-edit" data-id="${esc(dest.id)}">Edit</button><button type="button" class="icon-btn" data-action="dest-delete" data-id="${esc(dest.id)}" aria-label="Remove ${esc(dest.name)}" title="Remove">${svg("x")}</button></span></div>`;
+    });
+  if (d.open || d.editing) {
+    const err = (key) => (d.fields?.[key] ? `<span class="s err">${esc(d.fields[key])}</span>` : "");
+    const kept = d.editing ? "Saved. Paste a new one to change it" : "";
+    const kind = d.editing
+      ? ""
+      : `<label>Send to${err("kind")}<select class="pop" name="kind" data-input="dest-kind" aria-label="Kind">${DEST_KINDS.map(([value, label]) => `<option value="${value}"${value === d.kind ? " selected" : ""}>${label}</option>`).join("")}</select></label>`;
+    const fields = d.kind === "notion"
+      ? `<label>Integration key${err("token")}<input class="field" type="password" name="token" data-input="dest-token" maxlength="300" value="${esc(d.token)}" placeholder="${esc(kept || "ntn_…")}" autocomplete="off" spellcheck="false"></label>
+        <label>Add pages under${err("parent")}<select class="pop" name="parent_kind" data-input="dest-parent-kind" aria-label="Add pages under"><option value="page"${d.parent_kind !== "database" ? " selected" : ""}>A page</option><option value="database"${d.parent_kind === "database" ? " selected" : ""}>A database</option><option value="data_source"${d.parent_kind === "data_source" ? " selected" : ""}>A data source of a database</option></select></label>
+        <label>Its link or id<input class="field" name="parent_id" data-input="dest-parent-id" maxlength="400" value="${esc(d.parent_id)}" placeholder="${esc(kept ? "Saved. Paste another to change it" : "https://www.notion.so/…")}" autocomplete="off" spellcheck="false"></label>
+        ${d.parent_kind !== "page" ? `<label>The database’s title column<input class="field" name="title_property" data-input="dest-title-property" maxlength="100" value="${esc(d.title_property)}" placeholder="Name" autocomplete="off" spellcheck="false"></label>` : ""}`
+      : `<label>Address${err("url")}<input class="field" type="password" name="url" data-input="dest-url" maxlength="2000" value="${esc(d.url)}" placeholder="${esc(kept || (d.kind === "slack" ? "https://hooks.slack.com/services/…" : "https://hooks.zapier.com/…"))}" autocomplete="off" spellcheck="false"></label>`;
+    rows.push(`<form class="addform stack" data-form="dest">${kind}
+      <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
+      ${fields}
+      <p class="note">${esc(DEST_HELP[d.kind])}</p>
+      ${d.error && !Object.keys(d.fields || {}).length ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${d.editing ? "Save" : "Add"}</button><button type="button" class="btn" data-action="dest-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
+  }
+  return ["Send to other tools", rows, `Nothing is sent until you press Send on a meeting or voice note, or choose above to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`];
+}
+
+function destDraft(dest) {
+  return { open: !dest, editing: dest?.id || "", kind: dest?.kind || "webhook", name: dest?.name || "", url: "", token: "", parent_kind: dest?.parent_kind || "page", parent_id: "", title_property: dest?.title_property || "Name", error: "", fields: {} };
+}
+
+async function changeDestination(body, done) {
+  try {
+    const response = await sendJson("/api/destinations", "POST", body);
+    S.destinations = response.destinations || S.destinations;
+    if (body.action === "save") S.dest = { ...destDraft(null), open: false };
+    showToast(done(response.destination));
+  } catch (error) {
+    if (body.action === "save") {
+      S.dest.error = error.message;
+      S.dest.fields = error.body?.fields || {};
+    } else showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Folders: where an item is filed, chosen in its pane, or for several chosen in the list. */
+
+function folderOptions(current) {
+  // undefined: several items in different folders, so none of these is chosen ("Choose…" is).
+  return `<option value=""${current === null ? " selected" : ""}>None</option>${S.folders
+    .map((f) => `<option value="${f.id}"${f.id === current ? " selected" : ""}>${esc(f.name)}</option>`)
+    .join("")}<option value="new">New folder…</option>`;
+}
+
+function newFolderForm(ids) {
+  const nf = S.newFolder;
+  if (!nf || nf.ids.join() !== ids.join()) return "";
+  return `<form class="askq" data-form="new-folder"><input class="field" name="name" data-input="new-folder-name" maxlength="60" required value="${esc(nf.name)}" placeholder="Folder name" aria-label="New folder’s name" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Make and move</button><button type="button" class="btn" data-action="new-folder-cancel">Cancel</button></form>`;
+}
+
+function folderRow(ids, current) {
+  const several = mac() ? "⌘-click" : "Ctrl-click";
+  return `<div class="acts folder-row"><span class="note">Folder</span><select class="field sel" data-input="item-folder" aria-label="Folder" title="To file several at once, ${several} or Shift-click them in the list">${folderOptions(current ?? null)}</select></div>${newFolderForm(ids)}`;
+}
+
+function bulkCard() {
+  const ids = [...S.multi];
+  const chosen = S.hist.items.filter((item) => S.multi.has(item.id));
+  const folders = new Set(chosen.map((item) => item.folder_id ?? null));
+  const current = folders.size === 1 ? [...folders][0] : undefined;
+  return `<div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
+    <p class="why">${current === undefined ? "They’re in different folders." : current == null ? "None of them is in a folder." : `They’re in ${esc(S.folders.find((f) => f.id === current)?.name || "a folder")}.`} Choose a folder to move them all there.</p>
+    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}</div>`;
+}
+
+// Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
+function selectMany(id, range) {
+  if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
+  const from = S.anchor ?? S.sel;
+  if (range && from != null) {
+    const ids = S.hist.items.map((item) => item.id);
+    const [a, b] = [ids.indexOf(from), ids.indexOf(id)].sort((x, y) => x - y);
+    if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
+  } else {
+    if (S.multi.has(id)) S.multi.delete(id);
+    else S.multi.add(id);
+    S.anchor = id;
+  }
+  if (S.multi.size <= 1) {
+    S.sel = S.multi.size ? [...S.multi][0] : id;
+    S.multi.clear();
+  }
+  S.newFolder = null;
+  S.editing = false;
+  updateHistory();
+}
+
+async function moveToFolder(ids, folderId, name = "") {
+  try {
+    const response = await sendJson("/api/folders/move", "POST", { ids, folder_id: folderId });
+    S.folders = response.folders || S.folders;
+    const folder = S.folders.find((f) => f.id === folderId);
+    for (const item of S.hist.items) {
+      if (ids.includes(item.id)) {
+        item.folder_id = folderId;
+        item.folder = folder?.name || null;
+      }
+    }
+    const what = ids.length > 1 ? `${fmt(ids.length)} items` : "It";
+    showToast(folderId == null ? `${what} ${ids.length > 1 ? "are" : "is"} in no folder now` : `Moved ${ids.length > 1 ? what.toLowerCase() : "it"} to ${folder?.name || name}`);
+    S.multi.clear();
+    if (S.hist.filter.startsWith("folder:")) await loadHistory({ reset: true });
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.newFolder = null;
+  if (S.page === "history") updateHistory();
+}
+
+async function chooseFolder(select, ids) {
+  if (select.value === "new") {
+    S.newFolder = { ids, name: "" };
+    updateHistory();
+    return;
+  }
+  if (select.value === "-") return;
+  await moveToFolder(ids, select.value ? Number(select.value) : null);
+}
+
+async function makeFolder(name) {
+  const ids = S.newFolder?.ids || [];
+  try {
+    const response = await sendJson("/api/folders", "POST", { action: "create", name, move: ids });
+    S.folders = response.folders || S.folders;
+    for (const item of S.hist.items) {
+      if (ids.includes(item.id)) {
+        item.folder_id = response.folder.id;
+        item.folder = response.folder.name;
+      }
+    }
+    S.newFolder = null;
+    S.multi.clear();
+    showToast(`Made ${response.folder.name}${ids.length ? ` and moved ${ids.length > 1 ? `${fmt(ids.length)} items` : "it"} there` : ""}`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+async function saveTitle(id, title) {
+  try {
+    const response = await sendJson(`/api/transcripts/${id}/title`, "POST", { title });
+    const before = S.hist.items.find((item) => item.id === id)?.folder_id;
+    replaceItem(response.item);
+    for (const list of [S.meetings || [], S.notes || []]) {
+      const at = list.findIndex((candidate) => candidate.id === id);
+      if (at >= 0) list[at] = response.item;
+    }
+    S.titleEdit = null;
+    if (response.item.folder_id != null && response.item.folder_id !== before) {
+      await loadFolders();
+      showToast(`Renamed, and filed in ${response.item.folder} by its rule`);
+    } else showToast("Renamed");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Settings, Folders: make, rename and delete them, and give one a rule that files meetings. */
+function folderGroup() {
+  const f = S.fold;
+  const rows = S.folders
+    .filter((folder) => folder.id !== f.editing)
+    .map((folder) => {
+      const what = `${fmt(folder.count)} ${plural(folder.count, "item")}${folder.rule ? `. Meetings whose title contains “${folder.rule}” go here` : ""}`;
+      return `<div class="fr"><span><b>${esc(folder.name)}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="fold-edit" data-id="${folder.id}">Edit</button><button type="button" class="icon-btn" data-action="fold-delete" data-id="${folder.id}" aria-label="Delete ${esc(folder.name)}" title="Delete the folder; what’s in it stays in History">${svg("x")}</button></span></div>`;
+    });
+  if (f.open || f.editing != null) {
+    rows.push(`<form class="addform stack" data-form="folder">
+      <label>Name<input class="field" name="name" data-input="fold-name" maxlength="60" required value="${esc(f.name)}" placeholder="Clients" autocomplete="off" spellcheck="true"></label>
+      <label>File meetings here whose title contains (optional)<input class="field" name="rule" data-input="fold-rule" maxlength="100" value="${esc(f.rule)}" placeholder="Acme" autocomplete="off" spellcheck="false"></label>
+      ${f.error ? `<p class="form-state err" role="status">${esc(f.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${f.editing != null ? "Save folder" : "Make folder"}</button><button type="button" class="btn" data-action="fold-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>${S.folders.length ? "Another folder" : "No folders yet"}</b><span class="s">File dictations, notes and meetings from their pane in History</span></span><button type="button" class="btn" data-action="fold-new">New folder</button></div>`);
+  }
+  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder."];
+}
+
+async function changeFolder(body, done) {
+  try {
+    const response = await sendJson("/api/folders", "POST", body);
+    S.folders = response.folders || S.folders;
+    S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+    S.hist.stale = true;
+    showToast(done(response));
+  } catch (error) {
+    if (body.action === "delete") showToast(error.message, "error");
+    else S.fold.error = error.message;
+  }
+  updatePage();
+}
+
 /* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
 
 function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const templates = S.templates.length ? S.templates : [{ id: "general", label: "General" }];
+  const option = (t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`;
+  const own = templates.filter((t) => t.builtin === false);
   const select = `<select class="field sel" data-input="wu-template" aria-label="Kind of meeting">${templates
-    .map((t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`)
-    .join("")}</select>`;
+    .filter((t) => t.builtin !== false)
+    .map(option)
+    .join("")}${own.length ? `<optgroup label="Your templates">${own.map(option).join("")}</optgroup>` : ""}</select>`;
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
   // The model that writes them here: on this computer, or a subscription CLI (never for a
@@ -1558,7 +2042,7 @@ function mountMeetings() {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
         <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="lines" data-region="mtg-lines"></div></div></div>
-        <div>${askPanel("Ask about this meeting")}
+        <div><div data-region="mtg-brief"></div>${askPanel("Ask about this meeting")}
           <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
       </div>${past}`;
@@ -1612,7 +2096,7 @@ function askWho() {
 function askSources(sources) {
   return `<div class="grp srcs">${sources
     .map((source) => {
-      const what = [source.app_name ? `${source.app_name} call` : "Meeting", source.duration_seconds ? fmtSeconds(source.duration_seconds) : ""].filter(Boolean).join(", ");
+      const what = [meetingTitle(source), source.duration_seconds ? fmtSeconds(source.duration_seconds) : ""].filter(Boolean).join(", ");
       return `<button type="button" class="row" data-action="open-item" data-id="${source.id}"><span><span class="say"><b class="ref">${esc(source.ref)}</b>${esc(source.text || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(source.created_at))}</span></button>`;
     })
     .join("")}</div>`;
@@ -1731,10 +2215,12 @@ function speakersCard(item) {
   const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
   if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
   if (!rows.length) return "";
+  const invitation = invitedNames(meta.calendar, voices);
   const known = new Set((S.people || []).map((person) => person.name));
   for (const other of S.hist.items) {
     for (const value of Object.values(other.metadata?.voices || {})) if (value.name) known.add(value.name);
   }
+  for (const name of invitation.invited) known.delete(name); // listed first, below
   const busy = meta.voices_status === "working";
   const again = item.audio_path && !busy
     ? `<button type="button" class="btn" data-action="voices-again">Tell apart again</button>`
@@ -1749,13 +2235,32 @@ function speakersCard(item) {
           ? `<span class="hint">Recognised by voice</span>`
           : row.suggestion && !row.name
             ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(row.suggestion.name)}" title="Sounds like ${esc(row.suggestion.name)} from earlier meetings">It’s ${esc(row.suggestion.name)}</button>`
-            : "";
+            : invitation.byVoice[row.key] && !row.name
+              ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(invitation.byVoice[row.key])}" title="The one person invited who isn’t named yet">It’s ${esc(invitation.byVoice[row.key])}</button>`
+              : "";
         return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
       })
       .join("")}
-    <datalist id="voice-names">${[...known].sort().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
-    <p class="note" style="margin:0">Type a name; the same name twice makes them one person.</p>
+    <datalist id="voice-names">${[...invitation.invited, ...[...known].sort()].map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <p class="note" style="margin:0">Type a name; the same name twice makes them one person.${invitation.invited.length ? ` Invited: ${esc(invitation.invited.join(", "))}.` : ""}</p>
     ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
+}
+
+// Names from the meeting's calendar invitation to offer (calendars.attendee_suggestions):
+// those no voice has yet, and, with one unnamed voice and one person left, that voice's.
+function invitedNames(calendar, voices) {
+  const taken = new Set(Object.values(voices || {}).map((value) => String(value.name || "").toLowerCase()));
+  const invited = [];
+  for (const person of calendar?.attendees || []) {
+    const name = String(person.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 60);
+    if (name && !taken.has(name.toLowerCase()) && !invited.includes(name)) invited.push(name);
+  }
+  let open = Object.entries(voices || {})
+    .filter(([key, value]) => !value.name && !value.suggestion && !key.startsWith("room-"))
+    .map(([key]) => key);
+  if (!Object.keys(voices || {}).length) open = ["them"];
+  const byVoice = open.length === 1 && invited.length === 1 ? { [open[0]]: invited[0] } : {};
+  return { invited, byVoice };
 }
 
 async function nameVoice(item, voice, name) {
@@ -1803,7 +2308,9 @@ function updateMeetings() {
   }
   if (live.active) {
     const title = region("mtg-title");
-    if (title) title.innerHTML = `<span class="live-dot"></span>${esc(live.app ? `${live.app} call` : live.mode === "note" ? "Voice note" : "Meeting")}`;
+    if (title) title.innerHTML = `<span class="live-dot"></span>${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`;
+    const brief = region("mtg-brief");
+    if (brief) brief.innerHTML = live.brief ? briefCard(live.brief, "Before this meeting") : "";
     const clock = region("mtg-clock");
     if (clock) {
       const pending = Number(live.pending_seconds || 0);
@@ -1820,9 +2327,10 @@ function updateMeetings() {
   } else {
     const idle = region("mtg-idle");
     if (idle) {
-      idle.innerHTML = live.detected
-        ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
-        : "";
+      idle.innerHTML =
+        (live.detected
+          ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
+          : "") + upcomingCard(live.upcoming);
     }
   }
   const pastRegion = region("mtg-past");
@@ -1831,7 +2339,7 @@ function updateMeetings() {
     pastRegion.innerHTML = items.length
       ? `<div class="grp">${items
           .map((item) => {
-            const what = [item.app_name ? `${item.app_name} call` : "Meeting", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
+            const what = [meetingTitle(item), item.folder ? `in ${item.folder}` : "", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
             return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
@@ -1839,6 +2347,47 @@ function updateMeetings() {
   }
   updateAskMeetings();
   renderHeader();
+}
+
+/* The calendar's next meeting and its brief: earlier meetings with the same name or people,
+   their decisions and open action items, built on this device from saved write-ups. */
+
+function upcomingCard(upcoming) {
+  const event = upcoming?.event;
+  if (!event) return "";
+  const start = new Date(event.start);
+  const end = new Date(event.end);
+  const now = Date.now();
+  const when = start.getTime() <= now
+    ? `Started at ${timeLabel(event.start)}`
+    : `${timeLabel(event.start)}${Number.isNaN(end.getTime()) ? "" : `–${timeLabel(event.end)}`}`;
+  const names = (event.attendees || []).map((person) => person.name).filter(Boolean);
+  const who = names.length ? `, with ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}` : "";
+  const head = `<div class="sh"><h2>Up next: ${esc(event.title || "Meeting")}</h2><span class="aside">${esc(when)}</span></div>`;
+  const brief = upcoming.brief ? briefBody(upcoming.brief) : "";
+  return `${head}<div class="grp pad brief"><p class="dim" style="margin:0">From your calendar${esc(who)}.</p>${brief}</div>`;
+}
+
+function briefCard(brief, heading) {
+  return `<div class="sh"><h2>${esc(heading)}</h2></div><div class="grp pad brief">${briefBody(brief)}</div>`;
+}
+
+function briefBody(brief) {
+  const meetings = brief.meetings || [];
+  if (!meetings.length) return `<p class="note" style="margin:8px 0 0">${esc(brief.headline || "No earlier meetings with this name or these people")}.</p>`;
+  const list = (items) => `<ul>${items.map((item) => `<li>${esc(item.text)}</li>`).join("")}</ul>`;
+  const parts = [`<p class="note" style="margin:8px 0 0">${esc(brief.headline)}.</p>`];
+  if (brief.actions?.length) parts.push(`<div class="sect">Open action items</div>${list(brief.actions)}`);
+  if (brief.decisions?.length) parts.push(`<div class="sect">Decisions</div>${list(brief.decisions)}`);
+  parts.push(
+    `<div class="sect">Earlier meetings</div>${meetings
+      .map((meeting) => {
+        const what = [meeting.why, meeting.written ? "" : "no notes written up"].filter(Boolean).join(", ");
+        return `<button type="button" class="row" data-action="open-item" data-id="${meeting.id}"><span><span class="say">${esc(meeting.title)}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(meeting.created_at))}</span></button>`;
+      })
+      .join("")}`,
+  );
+  return parts.join("");
 }
 
 // Notes typed on this page and not yet saved. They name the meeting they were typed for, so a
@@ -1890,6 +2439,8 @@ async function meetingCommand(path, body, done) {
 function updateDictionary() {
   const list = region("dict");
   if (!list) return;
+  const suggested = region("app-learned");
+  if (suggested) suggested.innerHTML = appLearnedCard();
   const all = S.settings?.replacements || [];
   region("dict-cap").textContent = all.length ? `${fmt(all.length)} ${plural(all.length, "word")}` : "";
   const q = S.dictQuery.trim().toLowerCase();
@@ -1976,8 +2527,8 @@ function updateShortcuts() {
     <p class="note">${
       mac()
         ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
-        : "Hold keys work on X11. On Wayland, set a shortcut in Settings, Keyboard, that runs <code>talkies toggle</code>."
-    }</p>`;
+        : "On Wayland, hold keys need you in the <code>input</code> group (<code>sudo usermod -aG input $USER</code>, then log in again). Until then, the shortcut that runs <code>talkies toggle</code> starts and stops instead."
+    }</p>${spokenEdits()}`;
   const talk = region("talk-key");
   const sig = JSON.stringify([binding, S.hotkey?.presets?.length, S.hotkey?.available]);
   if (talk.dataset.sig === sig) {
@@ -2003,6 +2554,27 @@ function updateShortcuts() {
       </div></div>
       <p class="form-state" data-region="key-state" role="status"></p>`;
   paintCapture();
+}
+
+// Said as a dictation of its own, each edits the dictation just pasted (edits.py).
+const SPOKEN_EDITS = [
+  ["“Change Tuesday to Wednesday”", "Or “replace … with …”: those words, wherever they are in it"],
+  ["“Delete that”", "Or “scratch that”: takes it out"],
+  ["“Undo that”", "Takes back the last edit, or else the paste"],
+  ["“Delete the last word”", "Or “the last sentence”"],
+  ["“Capitalize that”", "Or “all caps that”, “lowercase that”"],
+  ["“Make that a list”", "Or “a numbered list”: an item for each sentence, or each part between commas"],
+];
+
+function spokenEdits() {
+  const on = S.settings?.switches?.spoken_edits;
+  if (on === undefined) return ""; // an older service has no spoken edits
+  const rows = SPOKEN_EDITS.map(([said, what]) => `<div class="fr"><span><b>${esc(said)}</b><span class="s">${esc(what)}</span></span><span></span></div>`).join("");
+  const state = on
+    ? "On."
+    : `Off: turn on “Edits your last dictation” in <button type="button" class="link" data-page-link="settings">${pageLabel("settings")}</button>.`;
+  return `<div class="sh"><h2>Spoken edits</h2></div><div class="grp">${rows}</div>
+    <p class="note">${state} Say one on its own, within 2 minutes of a dictation and into the same app; “that” or “this” alike, in English. Talkies first checks that what it pasted is still just before the cursor, and never edits in a terminal; if it can’t, your words go in as you said them.</p>`;
 }
 
 function paintCapture() {
@@ -2033,12 +2605,13 @@ function settingsPage() {
     ["Transcription", S.speech ? speechRows(S.speech, service, loaded) : [row("Speech model", esc(modelName(model)), "", loaded)]],
   ];
   const switches = settings.switches || {};
+  const options = settings.options || {};
   const cleanupGroup = cleanupSettings(settings);
   if (cleanupGroup) groups.push(cleanupGroup);
   // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
-  const toggles = SWITCHES.filter(([key]) => key in switches && !underCleanup.has(key)).map((spec) => switchRow(spec, switches));
-  if (toggles.length) groups.push(["While you dictate", toggles]);
+  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes"])];
+  if (dictating.length) groups.push(["While you dictate", dictating]);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
     groups.push([
@@ -2067,8 +2640,25 @@ function settingsPage() {
       `<div class="fr"><span><b>Every shortcut</b><span class="s">Change the talk key, or see the others</span></span><button type="button" class="link" data-page-link="shortcuts">Shortcuts</button></div>`,
     ],
   ]);
+  const keys = groups[groups.length - 1][1];
+  keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key"] : []));
+  const recordings = [...switchRows(switches, "recordings")];
+  if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
+  if (recordings.length) groups.push(["Recordings", recordings]);
+  const meetings = [...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings")];
+  if (switches.separate_speakers) {
+    const at = meetings.findIndex((row) => row.includes('data-key="separate_speakers"'));
+    meetings.splice(at + 1, 0, ...optionRows(options, ["speaker_separation"]));
+  }
+  if (meetings.length) groups.push(["Meetings", meetings]);
   const notes = notesGroup(settings);
   if (notes) groups.push(notes);
+  const tpls = templateGroup();
+  if (tpls) groups.push(tpls);
+  groups.push(folderGroup());
+  groups.push(destinationGroup());
+  const calendar = calendarGroup(settings);
+  if (calendar) groups.push(calendar);
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -2080,6 +2670,8 @@ function settingsPage() {
   ]);
   const people = peopleGroup();
   if (people) groups.push(people);
+  const advanced = [...switchRows(switches, "advanced"), ...optionRows(options, ["clipboard_restore_delay_ms", "model_idle_timeout_seconds"])];
+  if (advanced.length) groups.push(["Advanced", advanced]);
   if (service.permissions) {
     groups.push([
       "Permissions",
@@ -2099,7 +2691,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">${privacyNote(settings)} Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+    <p class="note">${privacyNote(settings)} Changes here apply at once. The recorder, sample rate and the speech model’s compute settings are in <code>~/.config/talkies/config.toml</code>; run <code>talkies restart</code> after changing them.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -2137,11 +2729,17 @@ function speechRows(speech, service, loaded) {
   }));
   const chosenModel = models.find((choice) => choice.value === speech.model);
   const microphones = speech.microphones || [];
-  const micChoices = microphones.map((choice) => ({ value: choice.value, text: choice.label }));
+  const auto = speech.automatic;
+  const micChoices = microphones.map((choice) => ({
+    value: choice.value,
+    text: choice.value === "auto" && auto ? `Automatic (${auto.label})` : MIC_KINDS[choice.kind] ? `${choice.label} (${MIC_KINDS[choice.kind]})` : choice.label,
+  }));
   const microphone = speech.microphone_missing ? "default" : speech.microphone;
   const micDetail = speech.microphone_missing
     ? `${speech.microphone} isn’t connected. Talkies uses the system default until it is.`
-    : "Used from the next recording";
+    : speech.microphone === "auto" && auto
+      ? `Using ${auto.label}: ${auto.reason}`
+      : "Used from the next recording, whenever it’s connected";
   const fr = (label, detail, control, tone = "") =>
     `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s${tone}">${esc(detail)}</span>` : ""}</span>${control}</div>`;
   const rows = [
@@ -2162,6 +2760,9 @@ function speechRows(speech, service, loaded) {
   rows.push(fr("Microphone", micDetail, pick("speech-microphone", "Microphone", micChoices, microphone), speech.microphone_missing ? " warn" : ""));
   return rows;
 }
+
+// Microphones Automatic never picks, said so in the list (audio.rank_microphones).
+const MIC_KINDS = { virtual: "virtual", phone: "iPhone, only when chosen", unplugged: "not plugged in", bluetooth: "Bluetooth" };
 
 // What a choice still needs, in a sentence; "" when it can be used now.
 function speechNeeds(speech, { key, value }) {
@@ -2235,7 +2836,11 @@ async function saveSpeech(key, value, { download = false } = {}) {
    (Claude Code, Codex). Choosing a CLI says where meetings will go and waits for one click. */
 function notesGroup(settings) {
   const choices = settings.notes_providers || [];
-  if (choices.length < 2 && (settings.notes_provider || "local") === "local") return null;
+  const values = settings.options || {};
+  const provider = settings.notes_provider || "local";
+  // The model on this computer, or the subscription's model: typed, saved when the field is left.
+  const models = provider === "local" ? optionRows(values, ["notes_model_url", "notes_model"]) : optionRows(values, ["notes_provider_model"]);
+  if (choices.length < 2 && provider === "local") return models.length ? ["Meeting notes", models] : null;
   const current = S.notesPending || settings.notes_provider || "local";
   const options = choices
     .map((choice) => {
@@ -2255,7 +2860,7 @@ function notesGroup(settings) {
     const chosen = choices.find((choice) => choice.id === settings.notes_provider && choice.consent);
     if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
   }
-  return ["Meeting notes", rows];
+  return ["Meeting notes", [...rows, ...models]];
 }
 
 async function chooseNotesProvider(value) {
@@ -2278,6 +2883,182 @@ async function saveNotesProvider(value) {
     showToast(error.message, "error");
   }
   updatePage();
+}
+
+/* Write-up templates: the five built in, which can be duplicated, and the user's own: a name,
+   what the notes should cover, and optionally their sections. Offered wherever a write-up is
+   asked for (the meeting page, History, talkies write-up --template, MCP). */
+async function loadTemplates() {
+  try {
+    const response = await getJson("/api/templates");
+    S.templates = response.templates || [];
+  } catch {
+    /* an older service: the templates the notes model listed */
+  }
+}
+
+function templateLabel(id) {
+  return S.templates.find((t) => t.id === id)?.label || "";
+}
+
+/* A template's instructions in a line: without the Markdown marks and the "Write up … in
+   Markdown:" opening every built-in shares, cut at a word with an ellipsis. */
+function templateSummary(text, limit = 140) {
+  let line = compact(text).replace(/\*\*/g, "").replace(/^Write up [^:]{0,80}? in Markdown:\s*/i, "");
+  line = line.charAt(0).toUpperCase() + line.slice(1);
+  if (line.length <= limit) return line;
+  const cut = line.slice(0, limit);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), limit - 20)).replace(/[\s,;:.]+$/, "")}…`;
+}
+
+function templateGroup() {
+  if (!S.templates.length) return null;
+  const t = S.tpl;
+  const rows = S.templates
+    .filter((tpl) => tpl.id !== t.editing)
+    .map((tpl) => {
+      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : templateSummary(tpl.instructions);
+      const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
+      const own = tpl.builtin
+        ? ""
+        : `<button type="button" class="btn" data-action="tpl-edit" data-id="${esc(tpl.id)}">Edit</button>`;
+      const remove = tpl.builtin
+        ? ""
+        : `<button type="button" class="icon-btn" data-action="tpl-delete" data-id="${esc(tpl.id)}" aria-label="Delete ${esc(tpl.label)}" title="Delete">${svg("x")}</button>`;
+      return `<div class="fr"><span><b>${esc(tpl.label)}${tpl.builtin ? "" : ' <span class="tag">Yours</span>'}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0">${own}${dup}${remove}</span></div>`;
+    });
+  if (t.open || t.editing) {
+    const err = (key) => (t.fields?.[key] ? `<span class="s err">${esc(t.fields[key])}</span>` : "");
+    rows.push(`<form class="addform stack" data-form="tpl">
+      <label>Name${err("name")}<input class="field" name="name" data-input="tpl-name" maxlength="60" required value="${esc(t.name)}" placeholder="Sales discovery" autocomplete="off" spellcheck="true"></label>
+      <label>What the notes should cover${err("instructions")}<textarea class="field" name="instructions" data-input="tpl-instructions" maxlength="4000" rows="4" placeholder="This is a first call with a customer. Note their budget, timeline and who decides, and quote any numbers exactly." spellcheck="true">${esc(t.instructions)}</textarea></label>
+      <label>Sections, one per line (optional)${err("sections")}<textarea class="field" name="sections" data-input="tpl-sections" rows="4" placeholder="Summary&#10;Budget and timeline&#10;Who decides&#10;Next steps" spellcheck="true">${esc(t.sections)}</textarea></label>
+      ${t.error && !Object.keys(t.fields || {}).length ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save template" : "Add template"}</button><button type="button" class="btn" data-action="tpl-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>Your own template</b><span class="s">A name, what the notes should cover, and their sections</span></span><button type="button" class="btn" data-action="tpl-new">New template</button></div>`);
+  }
+  return ["Write-up templates", rows, "Templates say what a write-up covers and how it’s laid out. Built-in ones can’t be changed; duplicate one to start from it."];
+}
+
+function templateDraft(tpl) {
+  return {
+    open: !tpl,
+    editing: tpl?.id || "",
+    name: tpl?.label || "",
+    instructions: tpl?.instructions || "",
+    sections: (tpl?.sections || []).join("\n"),
+    error: "",
+    fields: {},
+  };
+}
+
+async function changeTemplate(body, done) {
+  try {
+    const response = await sendJson("/api/templates", "POST", body);
+    S.templates = response.templates || S.templates;
+    S.tpl = templateDraft(null);
+    S.tpl.open = false;
+    if (body.action === "duplicate" && response.template) {
+      // Straight on to changing the copy: that's why it was made.
+      S.tpl = templateDraft(response.template);
+    }
+    showToast(done(response.template));
+  } catch (error) {
+    if (body.action === "save") {
+      S.tpl.error = error.message;
+      S.tpl.fields = error.body?.fields || {};
+    } else {
+      showToast(error.message, "error");
+    }
+  }
+  updatePage();
+}
+
+/* Calendar: off by default. Names meetings after the event under way and offers who was invited
+   as speaker names; the brief needs it. Read on this device; an address is fetched by Talkies. */
+function calendarGroup(settings) {
+  const calendar = settings.calendar;
+  if (!calendar) return null; // an older service
+  const status = S.calendar || {};
+  const sw = (key, on, label, detail) =>
+    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="calendar-option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+  const system = mac() ? "Calendar on this Mac" : "GNOME Calendar";
+  const rows = [
+    sw("calendar_names", calendar.names, "Names meetings from your calendar", `Reads the event under way when a meeting starts: its name and who’s invited. Read on ${where()}; nothing is sent anywhere.`),
+  ];
+  // The source can be chosen before the switch is on, so choosing an address never shows
+  // macOS's Calendar prompt first.
+  {
+    const sources = [
+      ["system", mac() ? "Calendar (its accounts on this Mac)" : "GNOME Calendar (its accounts)"],
+      ["ics", "A calendar address (iCal)"],
+    ];
+    rows.push(
+      `<div class="fr"><span><b>Calendar</b><span class="s">${calendar.source === "ics" ? "Talkies fetches this address itself, at most every 15 minutes, and keeps a copy here" : mac() ? "macOS asks once for access to your calendars" : "The calendars shown in GNOME Calendar"}</span></span><select class="pop" data-input="calendar-source" aria-label="Calendar">${sources
+        .map(([value, label]) => `<option value="${value}"${calendar.source === value ? " selected" : ""}>${esc(label)}</option>`)
+        .join("")}</select></div>`,
+    );
+    if (calendar.source === "ics") {
+      rows.push(
+        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button>${calendar.address ? `<button type="button" class="btn" data-action="calendar-remove">Remove</button>` : ""}</span></form>`,
+      );
+    }
+  }
+  if (calendar.names) {
+    rows.push(calendarState(status, system));
+    rows.push(sw("meeting_brief", calendar.brief, "Briefs you before meetings", "Earlier meetings with the same name or people, with their decisions and open action items, from write-ups on this device. Five minutes before, and on the Meetings page."));
+  }
+  return ["Calendar", rows];
+}
+
+function calendarState(status, system) {
+  const line = (text, action = "") => `<div class="fr"><span><span class="s">${esc(text)}</span></span>${action}</div>`;
+  if (!status.state || status.state === "off") return line("Checking the calendar…");
+  if (status.state === "ok") {
+    const next = status.next ? ` Next: ${status.next.title}, ${timeLabel(status.next.start)}.` : "";
+    const stale = status.refresh_error ? ` ${status.refresh_error}: using the copy from ${status.fetched_at ? whenLong(status.fetched_at) : "earlier"}.` : "";
+    return line(`Reading ${status.source === "ics" ? "your calendar address" : system}: ${status.events} ${plural(status.events, "event")} today.${next}${stale}`);
+  }
+  if (status.state === "permission") {
+    return line(status.message || "Talkies needs access to your calendars", `<button type="button" class="btn" data-action="calendar-allow">Allow access</button>`);
+  }
+  return line(status.message || "The calendar couldn’t be read");
+}
+
+async function loadCalendar() {
+  try {
+    S.calendar = await getJson("/api/calendar");
+  } catch {
+    S.calendar = null; /* an older service */
+  }
+  if (S.page === "settings") updatePage();
+}
+
+async function setCalendar(key, value) {
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    showToast(error.message, "error");
+    updatePage();
+    return false;
+  }
+  updatePage();
+  await loadCalendar();
+  return true;
+}
+
+async function allowCalendar() {
+  try {
+    await sendJson("/api/calendar/allow", "POST", {});
+    showToast("macOS asks for access to your calendars");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  // The prompt stays up until answered: look again in a moment.
+  window.setTimeout(loadCalendar, 4000);
 }
 
 const BACKGROUNDS = [
@@ -2365,7 +3146,9 @@ function rewriteGroup(settings) {
     rows.push(`<div class="fr"><span><b>No apps yet</b><span class="s">Dictate into an app, and you can choose it here.</span></span><span></span></div>`);
   }
   const cloud = editor(settings);
-  const seconds = Number(cloud ? settings.cloud_edit_timeout : settings.transform_timeout) || (cloud ? 30 : 4);
+  rows.push(...optionRows(settings.options || {}, [cloud ? "cloud_edit_timeout_seconds" : "transform_timeout_seconds"]));
+  const timeout = cloud ? settings.options?.cloud_edit_timeout_seconds ?? settings.cloud_edit_timeout : settings.options?.transform_timeout_seconds ?? settings.transform_timeout;
+  const seconds = Number(timeout) || (cloud ? 30 : 4);
   const who = cloud ? `${cloud.name} (${cloud.company})` : `A model on ${where()} (Ollama or LM Studio)`;
   const note = `${who} rewrites what you dictate into these apps before it’s pasted. If ${cloud ? "it doesn’t answer" : "none is running, or it takes over"}${cloud ? ` within ${fmt(seconds)} seconds` : ` ${fmt(seconds)} ${plural(seconds, "second")}`}, or you press Cancel, your words go in as you said them.`;
   return ["Rewrite by app", rows, note];
@@ -2393,8 +3176,8 @@ function privacyNote(settings) {
     const company = notes === "claude-cli" ? "Anthropic" : notes === "codex-cli" ? "OpenAI" : notes;
     sent.push(`meetings you write up or ask about go to ${esc(company)}`);
   }
-  if (!sent.length) return `Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally.`;
-  return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above.`;
+  if (!sent.length) return `Audio and text stay on ${where()} unless you send them somewhere, and the speech model runs locally.`;
+  return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above. Other text stays here unless you send it somewhere.`;
 }
 
 /* Cleanup: one level for the cleanup switches (cleanup.py). None, Light and Standard are sets of
@@ -2408,11 +3191,6 @@ const CLEANUP_LEVELS = [
   ["custom", "Custom", "Choose each part below"],
 ];
 
-function switchRow([key, label, detail], switches) {
-  const on = Boolean(switches[key]);
-  return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
-}
-
 function cleanupSettings(settings) {
   const level = settings.cleanup_level;
   if (!level) return null; // an older service: the switches, as before
@@ -2421,11 +3199,7 @@ function cleanupSettings(settings) {
   const rows = [
     `<div class="fr"><span><b>Cleanup</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="cleanup-level" aria-label="Cleanup">${options}</select></div>`,
   ];
-  if (level === "custom") {
-    const switches = settings.switches || {};
-    const own = new Set(settings.cleanup_switches || []);
-    rows.push(...SWITCHES.filter(([key]) => own.has(key) && key in switches).map((spec) => switchRow(spec, switches)));
-  }
+  if (level === "custom") rows.push(...switchRows(settings.switches || {}, null, { only: new Set(settings.cleanup_switches || []) }));
   let note = "";
   if (level === "polished") {
     const cloud = editor(settings);
@@ -2475,7 +3249,7 @@ function editGroup(settings) {
     );
   } else {
     const chosen = choices.find((choice) => choice.id === settings.edit_provider && choice.consent);
-    if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
+    if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`, ...optionRows(settings.options || {}, ["edit_provider_model"]));
   }
   const note =
     (settings.edit_provider || "local") === "local"
@@ -2592,24 +3366,110 @@ async function setStyle(select) {
   }
 }
 
-// Each switch says what happens when it is on.
+// Each switch says what happens when it is on, in the group Settings shows it in.
 const SWITCHES = [
-  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead"],
-  ["remove_fillers", "Leaves out “um” and “uh”", ""],
-  ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice"],
-  ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words"],
-  ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting"],
-  ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”"],
-  ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little"],
-  ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored"],
-  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note"],
-  ["sound_cues", "Plays a tone when recording starts and stops", ""],
-  ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription"],
-  ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label"],
-  ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device"],
-  ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time"],
-  ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History"],
+  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead", "dictate"],
+  ["remove_fillers", "Leaves out “um” and “uh”", "", "dictate"],
+  ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice", "dictate"],
+  ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words", "dictate"],
+  ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting", "dictate"],
+  ["spoken_edits", "Edits your last dictation when you say so", "Say only “change … to …”, “replace … with …”, “delete that”, “undo that”, “delete the last word” or “sentence”, “capitalize that” or “make that a list”, within 2 minutes, in the same app", "dictate"],
+  ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”", "dictate"],
+  ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
+  ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
+  ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
+  ["screen_ocr", "Reads the screen when an app shows no text", "For names in apps Accessibility can’t read. Needs Screen Recording; the picture is read on this Mac and never kept", "dictate"],
+  ["learn_from_edits", "Learns from your fixes", "Fix a dictation where you dictated it, and Talkies offers to add the word to your dictionary; only the dictation is compared", "dictate"],
+  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
+  ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
+  ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription", "dictate"],
+  ["hold_hotkey", "Listens for the talk key", "When off, only the shortcuts start a dictation", "keys"],
+  ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History", "recordings"],
+  ["keep_note_audio", "Keeps voice note audio", "Beside the note’s text, to listen to again", "recordings"],
+  ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
+  ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "recordings"],
+  ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
+  ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
+  ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
+  ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
 ];
+
+// Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
+const MAC_SWITCHES = new Set(["screen_ocr"]);
+// On the Mac one listener hears the talk key and the Control+Command shortcuts alike.
+const MAC_DETAILS = { hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill" };
+
+// A group's switches; ``skip`` leaves some out (the cleanup switches, under Cleanup), and
+// ``only`` draws just those, whatever their group (Cleanup's Custom).
+function switchRows(switches, group, { skip = null, only = null } = {}) {
+  const wanted = ([key, , , where]) => (only ? only.has(key) : where === group && !skip?.has(key));
+  return SWITCHES.filter((spec) => wanted(spec) && spec[0] in switches && (mac() || !MAC_SWITCHES.has(spec[0]))).flatMap(([key, label, detail]) => {
+    if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
+    const on = Boolean(switches[key]);
+    const row = `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+    const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;
+    if (!screen || screen === "unknown") return [row];
+    // Without Screen Recording there is simply no screen reading: say so, and where to allow it.
+    return [
+      row,
+      screen === "authorized"
+        ? `<div class="fr"><span><b>Screen Recording</b><span class="s">Talkies may read the window you dictate into</span></span><span class="v ok">Allowed</span></div>`
+        : `<div class="fr"><span><b>Screen Recording</b><span class="s warn">Needed to read the screen. Allow Talkies in System Settings, then quit and reopen it.</span></span><a class="btn" href="x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture">Open Settings</a></div>`,
+    ];
+  });
+}
+
+const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
+// Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
+// field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
+const OPTIONS = {
+  max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
+  note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
+  dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
+  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["auto", "Record it"], ["off", "Do nothing"]]],
+  speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
+  transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
+  cloud_edit_timeout_seconds: ["Waits for the rewrite", "Claude Code or Codex; then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],
+  edit_provider_model: ["Model", "Empty uses the CLI’s default", "sonnet"],
+  notes_model_url: ["Model server", "Empty finds Ollama, LM Studio or llama-server by itself", "http://127.0.0.1:11434/v1"],
+  notes_model: ["Model", "Empty uses the server’s first model", "llama3.2"],
+  notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
+  clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
+  model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+};
+
+function optionRows(options, keys) {
+  return keys
+    .filter((key) => key in options && OPTIONS[key])
+    .map((key) => {
+      const [label, detail, choices] = OPTIONS[key];
+      const value = options[key];
+      let control;
+      if (Array.isArray(choices)) {
+        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value)]];
+        control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
+          .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)
+          .join("")}</select>`;
+      } else {
+        const typed = key in S.optDraft ? S.optDraft[key] : value || "";
+        control = `<input class="field" data-input="option-text" data-key="${key}" value="${esc(typed)}" placeholder="${esc(choices)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off">`;
+      }
+      return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span>${control}</div>`;
+    });
+}
+
+async function setValue(key, value) {
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+    delete S.optDraft[key];
+    if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+    showToast("Saved");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
 
 async function setOption(button) {
   const key = button.dataset.key;
@@ -2618,6 +3478,9 @@ async function setOption(button) {
   try {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
+    // These show or hide a setting of their own.
+    if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
+    if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
   } catch (error) {
     button.setAttribute("aria-checked", String(!value));
     showToast(error.message, "error");
@@ -2690,7 +3553,16 @@ async function onClick(event) {
       await openItem(Number(target.dataset.id));
       break;
     case "select":
+      if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
+        selectMany(Number(target.dataset.id), event.shiftKey);
+        break;
+      }
+      S.multi.clear();
+      S.newFolder = null;
+      S.titleEdit = null;
+      S.send = null;
       S.sel = Number(target.dataset.id);
+      S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
       S.backTo = "";
@@ -2777,6 +3649,10 @@ async function onClick(event) {
         });
       }
       break;
+    case "app-learn-add":
+    case "app-learn-dismiss":
+      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add");
+      break;
     case "learn-dismiss":
       S.learned = null;
       updateHistory();
@@ -2799,6 +3675,15 @@ async function onClick(event) {
       break;
     case "option":
       await setOption(target);
+      break;
+    case "calendar-option":
+      await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
+      break;
+    case "calendar-allow":
+      await allowCalendar();
+      break;
+    case "calendar-remove":
+      await setCalendar("calendar_ics", ""); // the service deletes its copy too
       break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
@@ -2849,6 +3734,102 @@ async function onClick(event) {
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
+    case "send-open":
+      if (item) openSend(item);
+      break;
+    case "send-close":
+      S.send = null;
+      updateHistory();
+      break;
+    case "send-part":
+      if (S.send) {
+        const part = target.dataset.part;
+        S.send.parts = S.send.parts.includes(part) ? S.send.parts.filter((p) => p !== part) : SEND_PARTS.map(([key]) => key).filter((key) => key === part || S.send.parts.includes(key));
+        await sendPreview();
+      }
+      break;
+    case "send-go":
+      if (item && S.send?.preview) await sendNow(item.id);
+      break;
+    case "send-retry":
+      // Opens Send with what failed, showing what will go again before it goes.
+      if (item) openSend(item, target.dataset.dest, String(target.dataset.parts || "").split(",").filter(Boolean));
+      break;
+    case "dest-new":
+      S.dest = destDraft(null);
+      updatePage();
+      break;
+    case "dest-edit":
+      S.dest = destDraft(S.destinations.find((d) => d.id === target.dataset.id));
+      updatePage();
+      break;
+    case "dest-cancel":
+      S.dest = { ...destDraft(null), open: false };
+      updatePage();
+      break;
+    case "dest-delete": {
+      const name = S.destinations.find((d) => d.id === target.dataset.id)?.name || "it";
+      await changeDestination({ action: "delete", id: target.dataset.id }, () => `Removed ${name}`);
+      break;
+    }
+    case "multi-clear":
+      S.multi.clear();
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "new-folder-cancel":
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "title-edit":
+      if (item) S.titleEdit = { id: item.id, text: String(item.metadata?.title || "") };
+      updateHistory();
+      break;
+    case "title-cancel":
+      S.titleEdit = null;
+      updateHistory();
+      break;
+    case "fold-new":
+      S.fold = { open: true, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-edit": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (folder) S.fold = { open: false, editing: folder.id, name: folder.name, rule: folder.rule || "", error: "" };
+      updatePage();
+      break;
+    }
+    case "fold-cancel":
+      S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-delete": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (S.hist.filter === `folder:${target.dataset.id}`) S.hist.filter = "all";
+      await changeFolder({ action: "delete", id: Number(target.dataset.id) }, (r) => `Deleted ${folder?.name || "the folder"}${r.moved ? `; its ${fmt(r.moved)} ${plural(r.moved, "item")} stay in History` : ""}`);
+      break;
+    }
+    case "tpl-new":
+      S.tpl = templateDraft(null);
+      updatePage();
+      break;
+    case "tpl-edit":
+      S.tpl = templateDraft(S.templates.find((t) => t.id === target.dataset.id));
+      updatePage();
+      break;
+    case "tpl-cancel":
+      S.tpl = { ...templateDraft(null), open: false };
+      updatePage();
+      break;
+    case "tpl-duplicate":
+      await changeTemplate({ action: "duplicate", id: target.dataset.id }, (made) => `Made ${made?.label || "a copy"}: change it below`);
+      break;
+    case "tpl-delete": {
+      const label = templateLabel(target.dataset.id);
+      await changeTemplate({ action: "delete", id: target.dataset.id }, () => `Deleted ${label}`);
+      if (S.template === target.dataset.id) S.template = "general";
+      break;
+    }
     case "xform-edit":
       S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
       updatePage();
@@ -2859,6 +3840,9 @@ async function onClick(event) {
       break;
     case "xform-remove":
       await saveRewrite(target.dataset.app, null);
+      break;
+    case "edit-undo":
+      if (item) await transformItem(item, "undo_edit");
       break;
     case "xform-undo":
     case "xform-retry":
@@ -2898,6 +3882,19 @@ function onInput(event) {
     S.tx.text = event.target.value;
   } else if (kind === "tx-key") {
     S.tx.key = event.target.value;
+  } else if (kind?.startsWith("dest-") && kind !== "dest-auto" && kind !== "dest-kind" && kind !== "dest-parent-kind") {
+    const key = { "dest-name": "name", "dest-url": "url", "dest-token": "token", "dest-parent-id": "parent_id", "dest-title-property": "title_property" }[kind];
+    if (key) S.dest[key] = event.target.value;
+  } else if (kind === "fold-name" || kind === "fold-rule") {
+    S.fold[kind.slice(5)] = event.target.value;
+  } else if (kind === "new-folder-name") {
+    if (S.newFolder) S.newFolder.name = event.target.value;
+  } else if (kind === "title-text") {
+    if (S.titleEdit) S.titleEdit.text = event.target.value;
+  } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
+    S.tpl[kind.slice(4)] = event.target.value;
+  } else if (kind === "option-text") {
+    S.optDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -2928,6 +3925,19 @@ function onChange(event) {
     setCleanupLevel(event.target.value);
     return;
   }
+  if (event.target.dataset.input === "calendar-source") {
+    setCalendar("calendar_source", event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "option") {
+    const { key, number } = event.target.dataset;
+    setValue(key, number === "true" ? Number(event.target.value) : event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "option-text") {
+    setValue(event.target.dataset.key, event.target.value.trim());
+    return;
+  }
   const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone" }[event.target.dataset.input];
   if (speechKey) {
     chooseSpeech(speechKey, event.target.value);
@@ -2940,6 +3950,33 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "style") {
     setStyle(event.target);
+    return;
+  }
+  if (event.target.dataset.input === "send-dest" && S.send) {
+    S.send.destination = event.target.value;
+    sendPreview();
+    return;
+  }
+  if (event.target.dataset.input === "dest-kind" || event.target.dataset.input === "dest-parent-kind") {
+    S.dest[event.target.dataset.input === "dest-kind" ? "kind" : "parent_kind"] = event.target.value;
+    S.dest.fields = {};
+    updatePage();
+    return;
+  }
+  if (event.target.dataset.input === "dest-auto") {
+    const value = event.target.value;
+    const name = S.destinations.find((d) => d.id === event.target.dataset.id)?.name || "It";
+    changeDestination({ action: "auto", id: event.target.dataset.id, on: Boolean(value), parts: value ? value.split(",") : undefined }, () =>
+      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after each write-up` : `${name} gets meetings only when you press Send`,
+    );
+    return;
+  }
+  if (event.target.dataset.input === "item-folder" && S.sel != null) {
+    chooseFolder(event.target, [S.sel]);
+    return;
+  }
+  if (event.target.dataset.input === "bulk-folder") {
+    chooseFolder(event.target, [...S.multi]);
     return;
   }
   if (event.target.dataset.input === "xform-app") {
@@ -2971,6 +4008,60 @@ async function onSubmit(event) {
     voiceForm.querySelector("input")?.blur(); // the change event saves it
     return;
   }
+  const destForm = event.target.closest('[data-form="dest"]');
+  if (destForm) {
+    event.preventDefault();
+    const data = new FormData(destForm);
+    const body = { action: "save", kind: S.dest.kind, name: String(data.get("name") || "") };
+    for (const key of ["url", "token", "parent_id", "title_property", "parent_kind"]) {
+      const value = data.get(key);
+      if (value !== null && value !== undefined) body[key] = String(value);
+    }
+    if (S.dest.editing) body.id = S.dest.editing;
+    // Editing, a field left blank keeps what is saved (the page never has the secret).
+    if (S.dest.editing && !body.parent_id) delete body.parent_id;
+    await changeDestination(body, (made) => (S.dest.editing ? `Saved ${made.name}` : `Added ${made.name}: send a meeting there from its pane in History`));
+    return;
+  }
+  const folderForm = event.target.closest('[data-form="folder"]');
+  if (folderForm) {
+    event.preventDefault();
+    const data = new FormData(folderForm);
+    const body = { name: String(data.get("name") || ""), rule: String(data.get("rule") || "") };
+    if (S.fold.editing != null) {
+      await changeFolder({ action: "update", id: S.fold.editing, ...body }, (r) => `Saved ${r.folder.name}`);
+    } else {
+      await changeFolder({ action: "create", ...body }, (r) => `Made ${r.folder.name}`);
+    }
+    return;
+  }
+  const newFolder = event.target.closest('[data-form="new-folder"]');
+  if (newFolder) {
+    event.preventDefault();
+    const name = String(new FormData(newFolder).get("name") || "").trim();
+    if (name) await makeFolder(name);
+    return;
+  }
+  const titleForm = event.target.closest('[data-form="title"]');
+  if (titleForm) {
+    event.preventDefault();
+    if (S.titleEdit) await saveTitle(S.titleEdit.id, String(new FormData(titleForm).get("title") || ""));
+    return;
+  }
+  const tplForm = event.target.closest('[data-form="tpl"]');
+  if (tplForm) {
+    event.preventDefault();
+    const data = new FormData(tplForm);
+    const body = {
+      action: "save",
+      name: String(data.get("name") || ""),
+      instructions: String(data.get("instructions") || ""),
+      sections: String(data.get("sections") || "").split("\n"),
+    };
+    if (S.tpl.editing) body.id = S.tpl.editing;
+    await changeTemplate(body, (made) => (S.tpl.editing ? `Saved ${made.label}` : `Added ${made.label}: choose it when you write up a meeting`));
+    return;
+  }
   const rewrite = event.target.closest('[data-form="xform"]');
   if (rewrite) {
     event.preventDefault();
@@ -2987,6 +4078,13 @@ async function onSubmit(event) {
     const name = String(data.get("name") || "").trim();
     const instruction = String(data.get("instruction") || "").trim();
     if (name && instruction) await saveTransform(name, instruction, String(data.get("key") || "").trim());
+    return;
+  }
+  const calendarForm = event.target.closest('[data-form="calendar-ics"]');
+  if (calendarForm) {
+    event.preventDefault();
+    const address = String(new FormData(calendarForm).get("address") || "").trim();
+    if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
     return;
   }
   const snip = event.target.closest('[data-form="snip"]');
@@ -3153,7 +4251,7 @@ async function transformItem(item, action) {
     const response = await sendJson(`/api/transcripts/${item.id}/transform`, "POST", { action });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(action === "undo" ? "Back as you said it" : "Rewritten again");
+    showToast(action === "retry" ? "Rewritten again" : "Back as you said it");
   });
 }
 
@@ -3372,9 +4470,18 @@ function spark(values, from, to) {
   return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M${points.join(" L")}" fill="none" stroke="var(--barNow)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${esc(from)}</span><b>${esc(to)}</b></div>`;
 }
 
+// A meeting's name: its calendar event's, else the call app's ("Zoom call"), else "Meeting".
+function meetingTitle(item, fallback = "Meeting") {
+  const title = (item?.metadata?.calendar?.title || item?.calendar?.title || "").trim();
+  if (title) return title;
+  const app = item?.app_name || item?.app; // a saved meeting, or the live one
+  return app ? `${app} call` : fallback;
+}
+
 function appName(item) {
-  if (item.mode === "note") return "Voice note";
-  if (item.mode === "meeting") return "Meeting";
+  const title = String(item.metadata?.title || item.metadata?.calendar?.title || "").trim();
+  if (item.mode === "note") return title || "Voice note";
+  if (item.mode === "meeting") return title || (item.app_name ? `${item.app_name} call` : "Meeting");
   if (item.mode === "command") return item.app_name ? `Command in ${appLabel(item.app_name)}` : "Command";
   return appLabel(item.app_name) || "Dictation";
 }
@@ -3513,7 +4620,11 @@ async function readResponse(response) {
     throw new Error(`Talkies returned an unexpected response (HTTP ${response.status})`);
   }
   if (response.status === 403 && payload.auth) keyRefused();
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+  if (!response.ok || payload.ok === false) {
+    const error = new Error(payload.error || `HTTP ${response.status}`);
+    error.body = payload; // what else the service said: which fields were wrong, say
+    throw error;
+  }
   return payload;
 }
 

@@ -315,6 +315,17 @@ class ShortcutMachine:
     def active_name(self) -> str:
         return self._active or ""
 
+    def key_names(self) -> set[str]:
+        """Every key name the shortcuts need to see: their keys and each side of their
+        modifiers (a listener that names only the keys it needs, as evdev's does)."""
+
+        names: set[str] = set()
+        for mods, key in self._shortcuts:
+            names.add(key)
+            for modifier in mods:
+                names.update(GENERIC_MODIFIERS.get(modifier, ()))
+        return names
+
     @property
     def shortcuts(self) -> dict[str, str]:
         return {

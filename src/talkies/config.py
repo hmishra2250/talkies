@@ -7,6 +7,7 @@ import re
 import stat
 import tempfile
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,10 @@ def runtime_dir() -> Path:
 
 @dataclass(slots=True)
 class AudioConfig:
-    microphone: str = "default"
+    # "auto": the best microphone connected (a headset, then an external one, then the built-in;
+    # see audio.rank_microphones). "default": the one the system has chosen. Or a device by name,
+    # used whenever it is connected.
+    microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
     # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
@@ -101,6 +105,17 @@ class BehaviorConfig:
     # CLI's name for one ("sonnet"); empty for its default (Sonnet for Claude Code).
     notes_provider: str = "local"
     notes_provider_model: str = ""
+    # Name meetings after the calendar event they are, and keep who was invited (offered as
+    # speaker names). Off by default. Read on this computer: "system" is Calendar on a Mac
+    # (EventKit; macOS asks once) or GNOME Calendar on Linux (Evolution Data Server); "ics" is
+    # the address in calendar_ics (https, e.g. a Google Calendar secret address, or an .ics
+    # file's path), which Talkies fetches itself at most every 15 minutes.
+    calendar_names: bool = False
+    calendar_source: str = "system"
+    calendar_ics: str = ""
+    # With the calendar on: a brief before each meeting (earlier meetings with the same name or
+    # people, their decisions and open action items), from history on this computer.
+    meeting_brief: bool = False
     spoken_commands: bool = True
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
@@ -109,6 +124,10 @@ class BehaviorConfig:
     backtrack: bool = True
     # Ending a dictation with "press enter" pastes it and then presses Return.
     press_enter_command: bool = True
+    # A dictation that is only "change X to Y", "delete that", "make that a list" (edits.py)
+    # edits the dictation pasted just before, when Talkies can check it is still there. Off
+    # until it has been measured against more real dictations; see docs/guide.md.
+    spoken_edits: bool = False
     # "First, milk. Second, eggs." and "bullet point ..." are written as lists.
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
@@ -128,6 +147,17 @@ class BehaviorConfig:
     remove_verbal_tics: bool = True
     # Spell names and terms as the window dictated into shows them (read locally, not kept).
     context_awareness: bool = True
+    # A dictation fixed by hand where it was pasted (in the message, the email) suggests a
+    # dictionary entry, as a fix in History does. The field is read again a few seconds after
+    # the paste and when the focus leaves it, through the same Accessibility (macOS) or AT-SPI
+    # (Linux) reading as context_awareness; only the dictation is compared and nothing is kept
+    # but the suggestion, which waits for the user to add it. Two reads of one field per
+    # dictation, so on by default.
+    learn_from_edits: bool = True
+    # macOS: when the app dictated into shows next to no text to Accessibility (Electron apps,
+    # remote desktops, PDFs), read its window's text from the screen with Vision, on this Mac.
+    # Needs the Screen Recording permission, so it is off until the user turns it on.
+    screen_ocr: bool = False
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
@@ -174,6 +204,70 @@ DEFAULT_NAMED_TRANSFORMS = {
 }
 
 
+# Settings the window changes without a restart (daemon.set_option), by kind. Each is read
+# where it is used, so the next dictation, recording or meeting has it.
+SWITCHES = (
+    "paste",
+    "restore_clipboard",
+    "remove_fillers",
+    "remove_verbal_tics",
+    "separate_speakers",
+    "remember_voices",
+    "backtrack",
+    "press_enter_command",
+    "spoken_edits",
+    "spoken_lists",
+    "spoken_commands",
+    "spell_vocabulary",
+    "context_awareness",
+    "learn_from_edits",
+    "screen_ocr",
+    "mute_while_dictating",
+    "sound_cues",
+    "keep_dictation_audio",
+    "keep_note_audio",
+    "keep_meeting_audio",
+    "live_transcription",
+    "live_words",
+    "separate_channels",
+    "hold_hotkey",
+)
+# One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it).
+CHOICES: dict[str, tuple[str, ...]] = {
+    "meeting_detection": ("notify", "auto", "off"),
+    "speaker_separation": ("auto", "nemotron", "classic"),
+}
+# A number: (section, int or float, lowest, highest).
+NUMBERS: dict[str, tuple[str, type, float, float]] = {
+    "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "max_dictation_minutes": ("behavior", int, 0, 240),
+    "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
+    "transform_timeout_seconds": ("behavior", float, 1, 60),
+    "cloud_edit_timeout_seconds": ("behavior", float, 5, 300),
+    "model_idle_timeout_seconds": ("transcription", int, 0, 7 * 86400),
+}
+# A line of text, at most this long.
+TEXTS: dict[str, int] = {
+    "notes_model_url": 300,
+    "notes_model": 200,
+    "notes_provider_model": 200,
+    "edit_provider_model": 200,
+    "note_key": 1,
+}
+
+
+def option_values(config: Any) -> dict[str, Any]:
+    """The current value of each setting in CHOICES, NUMBERS and TEXTS, for the window (those
+    the configuration has)."""
+
+    values: dict[str, Any] = {}
+    for key in (*CHOICES, *NUMBERS, *TEXTS):
+        section = getattr(config, NUMBERS[key][0] if key in NUMBERS else "behavior", None)
+        if hasattr(section, key):
+            values[key] = getattr(section, key)
+    return values
+
+
 # The field of colour behind the window (design system v2, "Glass and gradient"): the rich
 # shoreline gradient, a quieter one, or a flat colour. Reduce Transparency and Increase Contrast
 # turn it off whatever is chosen here.
@@ -212,7 +306,10 @@ class Config:
 DEFAULT_CONFIG = f"""# Talkies stays offline after its speech model has been downloaded.
 
 [audio]
-microphone = "default"
+# "auto" picks the best microphone connected: a headset, then an external microphone, then the
+# built-in one (never a virtual device or an iPhone). "default" uses the system's choice; or
+# name one, as Settings lists it.
+microphone = "auto"
 sample_rate = 16000
 channels = 1
 
@@ -254,6 +351,14 @@ notes_model = ""
 # private meetings never are. "local" uses the model above.
 notes_provider = "local"
 notes_provider_model = ""
+# Name meetings after your calendar's events, and offer who was invited as speaker names.
+# Read on this computer: "system" (Calendar on a Mac, GNOME Calendar on Linux) or "ics" (the
+# https address or .ics file in calendar_ics, fetched by Talkies at most every 15 minutes).
+calendar_names = false
+calendar_source = "system"
+calendar_ics = ""
+# Before a meeting: earlier meetings with the same name or people, decisions, open actions.
+meeting_brief = false
 spoken_commands = true
 # Drop um, uh, er and hmm from transcripts.
 remove_fillers = true
@@ -261,6 +366,9 @@ remove_fillers = true
 backtrack = true
 # End a dictation with "press enter" to paste it and press Return (to send a chat message).
 press_enter_command = true
+# Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
+# dictation you just pasted (within 2 minutes, in the same app).
+spoken_edits = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
@@ -276,6 +384,13 @@ separate_channels = false
 remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.
 spell_vocabulary = true
+# Spell names as the window you dictate into shows them (read there, never stored).
+context_awareness = true
+# Fixing a dictation where it was pasted suggests adding the word to your dictionary.
+learn_from_edits = true
+# On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
+# Screen Recording permission; the picture is never kept).
+screen_ocr = false
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = false
 # A short tone when a dictation or note starts and stops.
@@ -382,6 +497,11 @@ def load_config(path: Path | None = None) -> Config:
         if str(binding).strip()
     }
     background = _section(raw, "window").get("background")
+    # Files from before these settings keep what they meant: the system default microphone,
+    # and no field reads for someone who turned context off (DEFAULT_CONFIG names both).
+    audio = {"microphone": "default", **audio}
+    if behavior.get("context_awareness") is False:
+        behavior = {"learn_from_edits": False, **behavior}
     behavior_config = BehaviorConfig(
         **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
     )
@@ -491,6 +611,30 @@ def _write_owner_only(path: Path, text: str) -> Path:
     return path
 
 
+def write_private_file(path: Path, text: str) -> Path:
+    """Write a file of the user's own (templates, destinations and their keys) that only they
+    can read: 0600 from the start, and put in place whole. ``text`` must be ASCII (JSON written
+    with ensure_ascii, say)."""
+
+    return _write_owner_only(path, text)
+
+
+@contextlib.contextmanager
+def locked_file(path: Path) -> Iterator[None]:
+    """Hold a lock on ``path`` (through ``<path>.lock``) while it is read, changed and
+    written: the window and a terminal command changing it at once don't undo each other."""
+
+    import fcntl
+
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)  # closing it releases the lock
+
+
 def write_dashboard_token(token: str) -> Path:
     return _write_owner_only(dashboard_token_path(), token + "\n")
 
@@ -583,8 +727,10 @@ def _with_table(original: str, name: str, values: dict[str, str]) -> str:
     return original.rstrip() + f"\n\n[{name}]\n" + lines
 
 
-def save_setting(section_name: str, key: str, value: str | bool, path: Path | None = None) -> None:
-    """Persist one string or boolean setting without rewriting unrelated TOML settings."""
+def save_setting(
+    section_name: str, key: str, value: str | bool | int | float, path: Path | None = None
+) -> None:
+    """Persist one string, boolean or number setting without rewriting unrelated TOML settings."""
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG

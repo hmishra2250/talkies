@@ -1015,7 +1015,36 @@ def test_write_up_on_this_computer_saves_it_with_the_meeting(tmp_path: Path, mon
     assert states[-1]["message"] == "Notes written"
     models = instance.handle({"command": "notes_model"})
     assert models["model"]["model"] == "llama3.2"
-    assert {"id": "standup", "label": "Standup"} in models["templates"]
+    assert {"id": "standup", "label": "Standup", "builtin": True}.items() <= next(
+        t for t in models["templates"] if t["id"] == "standup"
+    ).items()
+
+
+def test_write_up_with_a_template_of_your_own(tmp_path: Path, monkeypatch) -> None:
+    from talkies import templates
+    from talkies.writeup import LocalModel
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    templates.save(name="Retro", instructions="Keep it short.", sections=["Went well"])
+    assert any(t["id"] == "retro" for t in instance.handle({"command": "notes_model"})["templates"])
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
+    prompts: list[str] = []
+    monkeypatch.setattr(
+        "talkies.llm.local.chat", lambda model, system, text, **_k: prompts.append(text) or "ok"
+    )
+    unknown = instance.handle({"command": "write_up", "template": "nope"})
+    assert unknown["ok"] is False and "Unknown template: nope" in unknown["error"]
+    assert instance.handle({"command": "write_up", "template": "Retro"})["ok"]
+    for _ in range(100):
+        if not instance.status()["writing_up"]:
+            break
+        time.sleep(0.02)
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["summary_template"] == "retro"  # the id, which survives a rename
+    assert "Keep it short." in prompts[0] and "**Went well**" in prompts[0]
 
 
 def test_transcribing_again_keeps_the_notes_and_write_up(tmp_path: Path, monkeypatch) -> None:
@@ -1113,6 +1142,37 @@ def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> 
     instance._operation_lock.release()
     instance.check_meetings()
     assert instance.active is None
+
+
+def test_leaving_auto_drops_a_call_waiting_to_be_recorded(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, _sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.check_meetings()  # the call starts mid-dictation: waiting to be recorded
+    assert instance._auto_start_pending
+    set_ = instance.handle({"command": "set_option", "key": "meeting_detection", "value": "notify"})
+    assert set_["ok"] and not instance._auto_start_pending
+    instance.handle({"command": "stop"})
+    instance.check_meetings()
+    assert instance.active is None  # notify asks first: no recording without the user
+
+
+@pytest.mark.parametrize("mode", ["notify", "off"])
+def test_a_recording_detection_started_still_stops_when_the_setting_changes(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.check_meetings()
+    assert instance.active and instance.active.mode == "meeting"
+    assert instance.handle({"command": "set_option", "key": "meeting_detection", "value": mode})[
+        "ok"
+    ]
+    sense.on = False
+    instance.check_meetings()
+    instance.check_meetings()
+    assert instance.active is None  # started without the user, so stopped without them too
+    assert instance.store.search(mode="meeting")
 
 
 def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
@@ -2012,7 +2072,9 @@ def test_dictation_spells_names_shown_in_the_window(tmp_path: Path, monkeypatch)
     shown: Future[list[str]] = Future()
     shown.set_result(["Thanks Priya, see GitHub."])
     seen = []
-    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid: seen.append(pid) or shown)
+    monkeypatch.setattr(
+        "talkies.daemon.context.capture", lambda pid, ocr=False: seen.append(pid) or shown
+    )
     said = "Ask Kriya about it."
     instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
     instance.handle({"command": "start", "mode": "dictation"})
@@ -2023,17 +2085,60 @@ def test_dictation_spells_names_shown_in_the_window(tmp_path: Path, monkeypatch)
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said and len(seen) == 1
     slow: Future[list[str]] = Future()  # not read in time: no context, no waiting
-    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid: slow)
+    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid, ocr=False: slow)
     instance.handle({"command": "set_option", "key": "context_awareness", "value": True})
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said
 
 
-def test_context_is_read_only_on_macos_with_permission(monkeypatch) -> None:
-    from talkies import context
+def test_context_on_linux_comes_from_at_spi_and_none_without_it(monkeypatch) -> None:
+    from talkies import context, linux_context
 
     monkeypatch.setattr(context, "IS_MACOS", False)
+    monkeypatch.setattr(linux_context, "helper_python", lambda env=None: None)
     assert context.read("123") == [] and context.capture(None).result(timeout=5) == []
+    monkeypatch.setattr(linux_context, "read", lambda window: ["Thanks Priya"])
+    # No window id is needed (Wayland has none for Talkies): the active window is read.
+    assert context.capture(None).result(timeout=5) == ["Thanks Priya"]
+
+
+def test_a_mac_app_with_no_accessibility_text_is_read_from_the_screen_when_allowed(
+    monkeypatch,
+) -> None:
+    from talkies import context
+    from talkies import ocr as screen
+
+    monkeypatch.setattr(context, "IS_MACOS", True)
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        screen, "read", lambda pid, window: asked.append((pid, window)) or ["Priya Raman", "OK"]
+    )
+    monkeypatch.setattr(context, "front_window", lambda pid: 77)
+    sparse = (["Team chat"], "Team chat", True)
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: sparse)
+    assert context.read("7") == ["Team chat"] and asked == []  # off: Accessibility alone
+    assert context.read("7", ocr=True) == ["Team chat", "Priya Raman", "OK"]
+    assert asked == [("7", 77)]  # the window in front when the dictation began, no other
+    full = ["Thanks Priya, the Zephyrine build is green and ready to ship today.", "Team chat"]
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: (full, "Team chat", True))
+    assert context.read("7", ocr=True) == full and len(asked) == 1  # enough text: no OCR
+    # A password field focused: its window's pixels are never read, however little text.
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: ([], "Sign in", False))
+    assert context.read("7", ocr=True) == [] and len(asked) == 1
+    # Another app's window in front (or none of this app's): nothing is read either.
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: sparse)
+    monkeypatch.setattr(context, "front_window", lambda pid: None)
+    assert context.read("7", ocr=True) == ["Team chat"] and len(asked) == 1
+
+
+def test_an_accessibility_offset_counts_an_emoji_as_two() -> None:
+    from talkies import context, field_watch
+
+    value = "🎉" * 10 + " github and github"
+    after_first = len(("🎉" * 10 + " github").encode("utf-16-le")) // 2
+    cursor = context.python_offset(value, after_first)
+    assert value[:cursor].endswith(" github") and cursor == 17
+    assert field_watch.locate(value, "github", cursor).start == 11  # the first, where the cursor is
 
 
 def test_a_meeting_warns_once_when_the_call_side_is_lost(tmp_path: Path, monkeypatch) -> None:
@@ -3066,3 +3171,11 @@ def test_the_channels_switch_is_in_settings(tmp_path, monkeypatch) -> None:
     assert instance.set_option("separate_channels", True)["value"] is True
     assert instance.config.behavior.separate_channels is True
     assert saved == [("behavior", "separate_channels", True)]
+
+
+def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    folder = instance.store.create_folder("Calls", rule="meeting")  # "Meeting": no app or title
+    finished = instance.handle({"command": "stop"})
+    assert instance.store.get(finished["transcript_id"])["folder_id"] == folder["id"]

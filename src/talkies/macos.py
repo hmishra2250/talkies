@@ -331,6 +331,16 @@ class MacHotkeyListener(HotkeyListener):
         super().set_shortcuts(shortcuts)
         self._transform_keys = shortcut_keys(shortcuts)
 
+    def set_note_key(self, key: str | None) -> None:
+        """The key that, with the hold key held, records a voice note (Settings); None: none."""
+
+        keycode = _key_keycode(key) if key else None
+        if key and keycode is None:
+            raise ValueError(f"{key.upper()} is not a key Talkies can use for voice notes")
+        with self._lock:
+            self.machine.note_key = key or None
+            self._note_keycode = keycode
+
     def _interrupt(self) -> None:
         if self._tap_run_loop is not None:
             import Quartz

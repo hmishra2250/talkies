@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from dataclasses import dataclass
 
+from . import wayland
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
@@ -17,6 +20,9 @@ LOG = logging.getLogger(__name__)
 SUBMIT_DELAY_SECONDS = 0.15
 _RETURN_KEYCODE = 36  # kVK_Return
 _C_KEYCODE = 8  # kVK_ANSI_C
+_DELETE_KEYCODE = 51  # kVK_Delete (backspace)
+_LEFT_KEYCODE = 123  # kVK_LeftArrow
+_RIGHT_KEYCODE = 124  # kVK_RightArrow
 
 
 def _press_mac_key(keycode: int) -> None:
@@ -32,8 +38,39 @@ def _press_mac_key(keycode: int) -> None:
         time.sleep(0.01)
 
 
+def _press_mac_arrow(keycode: int, *, shift: bool = False, times: int = 1) -> None:
+    """Post an arrow key, with Shift or nothing else, flagged as the arrow keys are."""
+
+    import Quartz
+
+    flags = Quartz.kCGEventFlagMaskNumericPad | Quartz.kCGEventFlagMaskSecondaryFn
+    if shift:
+        flags |= Quartz.kCGEventFlagMaskShift
+    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+    for _ in range(times):
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(source, keycode, down)
+            Quartz.CGEventSetFlags(event, flags)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+            time.sleep(0.002)
+
+
 class InjectionError(RuntimeError):
     pass
+
+
+class EditRefused(InjectionError):
+    """A spoken edit not made: what Talkies pasted is not just before the cursor any more (or
+    can't be checked there). Raised before anything in the app has changed.
+
+    ``paste``: the cursor is known to be a plain cursor in the app in front, with nothing
+    selected, so the words said may go in there as an ordinary dictation. Otherwise (text
+    selected, another app or field, no way to tell) nothing may be pasted at all.
+    """
+
+    def __init__(self, message: str, *, paste: bool = False) -> None:
+        super().__init__(message)
+        self.paste = paste
 
 
 class AccessibilityRequired(InjectionError):
@@ -50,6 +87,9 @@ FOCUS_CHANGED = (
 )
 
 
+# Mac terminals: their text is the session, not an editable field; keys there go to the shell.
+TERMINAL_APPS = {"Terminal", "iTerm2", "Ghostty", "Alacritty", "kitty", "WezTerm", "Warp", "Hyper"}
+
 TERMINAL_WINDOW_CLASSES = {
     "alacritty",
     "gnome-terminal",
@@ -61,6 +101,107 @@ TERMINAL_WINDOW_CLASSES = {
     "tilix",
     "xterm",
 }
+
+
+def _utf16_length(text: str) -> int:
+    """Length as Accessibility counts it (UTF-16 code units: an emoji is two)."""
+
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _keystrokes(text: str) -> int:
+    """How many Left presses step back over ``text``: one per character as an editor sees it,
+    so accents, emoji modifiers and joined emoji count with the character they belong to."""
+
+    count = 0
+    joined = False
+    previous_flag = False
+    for character in text:
+        code = ord(character)
+        if joined:  # the character after a zero-width joiner is part of the one before
+            joined = False
+            continue
+        if character == "\u200d":
+            joined = True
+            continue
+        if (
+            unicodedata.combining(character)
+            or 0xFE00 <= code <= 0xFE0F
+            or 0x1F3FB <= code <= 0x1F3FF
+        ):
+            continue
+        flag = 0x1F1E6 <= code <= 0x1F1FF  # a flag is two regional indicators
+        if flag and previous_flag:
+            previous_flag = False
+            continue
+        previous_flag = flag
+        count += 1
+    return count
+
+
+def _same_text(copied: str | None, expected: str) -> bool:
+    """Exactly the text, but for how the app writes line breaks."""
+
+    if copied is None:
+        return False
+    return copied.replace("\r\n", "\n").replace("\r", "\n") == expected
+
+
+def _same_element(first: object, second: object) -> bool:
+    from CoreFoundation import CFEqual
+
+    return first is not None and second is not None and bool(CFEqual(first, second))
+
+
+def _mac_focused_element(pid: str) -> object | None:
+    """The control with the keyboard focus in the app, to tell later whether it still has it."""
+
+    import ApplicationServices as AX
+
+    from .context import _get
+
+    app = AX.AXUIElementCreateApplication(int(pid))
+    AX.AXUIElementSetMessagingTimeout(app, 0.25)
+    return _get(app, AX.kAXFocusedUIElementAttribute)
+
+
+def _mac_selected_text(element: object) -> str | None:
+    import ApplicationServices as AX
+
+    from .context import _get
+
+    value = _get(element, AX.kAXSelectedTextAttribute)
+    return value if isinstance(value, str) else None
+
+
+def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
+    """The focused text control of the app: (element, its text, cursor, selection length), in
+    UTF-16 units; None when it shows no text through Accessibility."""
+
+    import ApplicationServices as AX
+
+    from .context import _get, _secure, selected_range
+
+    app = AX.AXUIElementCreateApplication(int(pid))
+    AX.AXUIElementSetMessagingTimeout(app, 0.25)
+    focused = _get(app, AX.kAXFocusedUIElementAttribute)
+    if focused is None:
+        return None
+    if _secure(focused):
+        raise EditRefused("Not in a password field")
+    value = _get(focused, AX.kAXValueAttribute)
+    span = selected_range(focused)
+    if not isinstance(value, str) or not value or span is None:
+        return None
+    return focused, value, span[0], span[1]
+
+
+def _mac_select(element: object, location: int, length: int) -> bool:
+    import ApplicationServices as AX
+
+    span = AX.AXValueCreate(AX.kAXValueCFRangeType, (location, length))
+    error = AX.AXUIElementSetAttributeValue(element, AX.kAXSelectedTextRangeAttribute, span)
+    return error == AX.kAXErrorSuccess
 
 
 def _run(command: list[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -180,6 +321,8 @@ def window_app_name(window_id: str | None) -> str | None:
 
         pid, name = frontmost_app()
         return name if pid == window_id else None
+    if wayland.target_name(window_id):
+        return wayland.target_name(window_id)
     if not window_id or not shutil.which("xprop"):
         return None
     result = _run(["xprop", "-id", window_id, "WM_CLASS"])
@@ -205,16 +348,53 @@ def active_window_paste_shortcut(window_id: str | None = None) -> str:
     return "ctrl+v"
 
 
+class PasteNotAllowed(InjectionError):
+    """Wayland: GNOME's remote interaction was refused or stopped, so text is only copied."""
+
+
+def _wayland_press(combo: str) -> None:
+    try:
+        wayland.press(combo)
+    except wayland.HelperError as exc:
+        if exc.kind == "refused":
+            raise PasteNotAllowed(
+                f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
+                "to be asked again."
+            ) from exc
+        raise InjectionError(f"Could not press {combo}: {exc}") from exc
+
+
+def _wayland_terminal(target: str | None) -> bool:
+    """A terminal by AT-SPI's name for it, or an Xwayland window of a terminal's class."""
+
+    if target is None:
+        return False
+    if target.startswith("wayland:"):
+        return wayland.is_terminal(target)
+    return active_window_paste_shortcut(target) != "ctrl+v"
+
+
+def _wayland_saved() -> tuple[str, str | bytes] | None:
+    try:
+        return wayland.clipboard_get()
+    except wayland.HelperError:
+        return None
+
+
 @dataclass(slots=True)
 class TextInjector:
     restore_clipboard: bool = True
     restore_delay_ms: int = 350
+    # The app (macOS) or window the last paste was sent to, taken as it was sent.
+    pasted_into: str | None = None
 
     def capture_target(self) -> str | None:
         if IS_MACOS:
             from .macos import frontmost_app
 
             return frontmost_app()[0]
+        if wayland.is_wayland():
+            return wayland.active_target()
         return active_window_id() if shutil.which("xdotool") else None
 
     def inject(
@@ -242,6 +422,14 @@ class TextInjector:
                 text,
                 paste=paste,
                 target_app_id=target_window_id,
+                submit=submit,
+                same_target=same_target,
+            )
+        if wayland.is_wayland():
+            return self._inject_wayland(
+                text,
+                paste=paste,
+                target=target_window_id,
                 submit=submit,
                 same_target=same_target,
             )
@@ -277,6 +465,7 @@ class TextInjector:
                     target = current
                     if not target:
                         raise InjectionError("Could not identify the target window")
+                self.pasted_into = target
                 result = _run(
                     [
                         "xdotool",
@@ -316,12 +505,162 @@ class TextInjector:
                 raise AccessibilityRequired("Pressing Return needs Accessibility permission")
             _press_mac_key(_RETURN_KEYCODE)
             return True
+        if wayland.is_wayland():
+            _wayland_press("return")
+            return True
         if not shutil.which("xdotool"):
             raise InjectionError("xdotool is required to press Return")
         result = _run(["xdotool", "key", "--clearmodifiers", "Return"])
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not press Return")
         return True
+
+    def focused_field(self, target: str | None) -> object | None:
+        """The control the keyboard is in, in the app ``target`` (macOS: an Accessibility
+        element, for replace_typed to know it again); None where that can't be told."""
+
+        if not IS_MACOS or not target:
+            return None
+        try:
+            return _mac_focused_element(target)
+        except Exception:  # noqa: BLE001 - only narrows a later check
+            return None
+
+    def _check_mac(self, old: str, target: str, field: object | None) -> tuple[object, int] | None:
+        """macOS: (the element, the cursor) when ``old`` is just before a plain cursor in the
+        focused control, None when it shows no text through Accessibility; EditRefused when
+        it is elsewhere or something is selected."""
+
+        if field is not None and not _same_element(field, _mac_focused_element(target)):
+            raise EditRefused("The cursor is in another field")
+        found = _mac_focused_text(target)
+        if found is None:
+            return None
+        element, value, cursor, selected = found
+        if selected:
+            raise EditRefused("Text is selected")
+        if not value.encode("utf-16-le")[: 2 * cursor].endswith(old.encode("utf-16-le")):
+            raise EditRefused("The text has changed", paste=True)
+        return element, cursor
+
+    def typed_in_place(
+        self, old: str, *, target: str | None, field: object | None = None
+    ) -> bool | None:
+        """Check, without touching the app, that ``old`` is still just before a plain cursor
+        in the app in front: True on macOS where the control shows its text, None where that
+        can't be told without keys; EditRefused (as replace_typed) when it isn't."""
+
+        if not old:
+            raise EditRefused("Nothing to edit")
+        if not target or self.capture_target() != target:
+            raise EditRefused("Another app is in front")
+        if not IS_MACOS:
+            return None
+        return True if self._check_mac(old, target, field) is not None else None
+
+    def replace_typed(
+        self, old: str, new: str, *, target: str | None, field: object | None = None
+    ) -> str:
+        """Put ``new`` in place of ``old``, the text Talkies pasted, which must be just before
+        a plain cursor in the app in front (``target``, from capture_target; on macOS also in
+        ``field``, from focused_field at the paste): selected, then the new text pasted over
+        it, or deleted when ``new`` is empty.
+
+        Checked first: on macOS through Accessibility, the field's text before the cursor; where
+        that shows no text (some apps, and Linux), by first making sure nothing is selected,
+        then selecting back over it with Shift+Left and reading what was selected, put back
+        as it was with Right if it differs. Returns how it was checked ("accessibility" or
+        "keys"). EditRefused, with the reason, when it can't be found there; nothing in the
+        app has changed then (beyond a selection made and undone).
+        """
+
+        if not old:
+            raise EditRefused("Nothing to edit")
+        current = self.capture_target()
+        if not target or current != target:
+            raise EditRefused("Another app is in front")
+        if IS_MACOS:
+            from . import macos
+
+            if not macos.permissions()["accessibility"]:
+                raise AccessibilityRequired("Editing needs Accessibility permission")
+            if macos.frontmost_app()[1] in TERMINAL_APPS:
+                raise EditRefused("Not in a terminal", paste=True)
+            checked = self._check_mac(old, target, field)
+            if checked is not None:
+                element, cursor = checked
+                start, length = cursor - _utf16_length(old), _utf16_length(old)
+                if not _mac_select(element, start, length):
+                    raise EditRefused("Couldn’t select the text")
+                # The same control, with exactly that text selected, or nothing happens.
+                again = _mac_focused_text(target)
+                if (
+                    again is None
+                    or not _same_element(again[0], element)
+                    or again[2:] != (start, length)
+                    or _mac_selected_text(element) not in (old, None)
+                ):
+                    _mac_select(element, cursor, 0)
+                    raise EditRefused("Couldn’t select the text")
+                self._replace_selection(new, target)
+                return "accessibility"
+        elif active_window_paste_shortcut(target) != "ctrl+v":
+            raise EditRefused("Not in a terminal", paste=True)
+        # No text to read: select back over it with the keyboard, then read the selection.
+        if "\n" in old:
+            raise EditRefused("Can’t check text on several lines here")
+        if self.copy_selection() is not None:
+            # Shift+Left would only shrink a selection already there: never start from one.
+            raise EditRefused("Text is selected")
+        self._shift_left(_keystrokes(old))
+        if not _same_text(self.copy_selection(), old):
+            self._collapse_right()
+            raise EditRefused("The text has changed", paste=True)
+        self._replace_selection(new, target)
+        return "keys"
+
+    def _replace_selection(self, new: str, target: str) -> None:
+        if new:
+            self.inject(new, target_window_id=target, same_target=True)
+            return
+        # Delete goes to whatever is in front: still the app checked, or nothing is pressed.
+        if self.capture_target() != target:
+            raise FocusChanged("Another app came to the front, so nothing was deleted")
+        if IS_MACOS:
+            _press_mac_key(_DELETE_KEYCODE)
+            return
+        result = _run(["xdotool", "key", "--clearmodifiers", "BackSpace"])
+        if result.returncode != 0:
+            raise InjectionError(result.stderr.strip() or "Could not delete the text")
+
+    def _shift_left(self, times: int) -> None:
+        if IS_MACOS:
+            _press_mac_arrow(_LEFT_KEYCODE, shift=True, times=times)
+            return
+        if not shutil.which("xdotool"):
+            raise EditRefused("xdotool is required to select the text")
+        result = _run(
+            [
+                "xdotool",
+                "key",
+                "--clearmodifiers",
+                "--delay",
+                "2",
+                "--repeat",
+                str(times),
+                "shift+Left",
+            ]
+        )
+        if result.returncode != 0:
+            raise EditRefused(result.stderr.strip() or "Couldn’t select the text")
+
+    def _collapse_right(self) -> None:
+        """Right with a selection ends it where it ends: the cursor is back where it was."""
+
+        if IS_MACOS:
+            _press_mac_arrow(_RIGHT_KEYCODE)
+        else:
+            _run(["xdotool", "key", "--clearmodifiers", "Right"])
 
     def copy_selection(self) -> str | None:
         """The text selected in the focused app, or None; the clipboard is left as it was.
@@ -332,6 +671,8 @@ class TextInjector:
 
         if IS_MACOS:
             return self._copy_selection_macos()
+        if wayland.is_wayland():
+            return self._copy_selection_wayland()
         if not shutil.which("xclip") or not shutil.which("xdotool"):
             return None
         target = active_window_id()
@@ -382,6 +723,11 @@ class TextInjector:
                 raise AccessibilityRequired("Undo needs Accessibility permission")
             macos.send_undo()
             return
+        if wayland.is_wayland():
+            if _wayland_terminal(wayland.active_target()):
+                raise InjectionError("Undo is not available in a terminal")
+            _wayland_press("ctrl+z")
+            return
         if not shutil.which("xdotool"):
             raise InjectionError("xdotool is required to undo in the active X11 window")
         target = active_window_id()
@@ -393,6 +739,84 @@ class TextInjector:
         result = _run(["xdotool", "key", "--clearmodifiers", "ctrl+z"])
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not undo in the active window")
+
+    def _inject_wayland(
+        self,
+        text: str,
+        *,
+        paste: bool,
+        target: str | None,
+        submit: bool = False,
+        same_target: bool = False,
+    ) -> bool:
+        """Wayland: the clipboard and the keys go through the desktop portal (wayland.py).
+
+        The app in front is known when AT-SPI names it (or it is an Xwayland window); when
+        it is not, the text goes to whatever has the focus, as it would by hand.
+        """
+
+        previous = _wayland_saved() if self.restore_clipboard and paste else None
+        try:
+            wayland.clipboard_set(text)
+        except wayland.HelperError as exc:
+            raise InjectionError(f"Could not put the text on the clipboard: {exc}") from exc
+        if not paste:
+            return False
+        pressed = False
+        restore = self.restore_clipboard
+        try:
+            current = wayland.active_target()
+            # An app that was known and can't be named now counts as another app: a command
+            # or a Return must not land somewhere unverified.
+            moved = target is not None and current != target
+            if same_target and moved:
+                restore = False  # the text stays there for the user to paste
+                raise FocusChanged(FOCUS_CHANGED)
+            if moved:
+                LOG.warning(
+                    "Focus changed during transcription; pasting into the new active window instead"
+                )
+            terminal = _wayland_terminal(current)
+            try:
+                _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
+            except InjectionError:
+                restore = False  # nothing was pasted: the text stays on the clipboard
+                raise
+            if submit and moved:
+                LOG.warning("Not pressing Return: the text went to another window")
+            elif submit:
+                pressed = self.press_return(current)
+        finally:
+            if restore:
+                time.sleep(self.restore_delay_ms / 1000)
+                wayland.clipboard_restore(previous)
+        return pressed
+
+    def _copy_selection_wayland(self) -> str | None:
+        target = wayland.active_target()
+        shortcut = "ctrl+shift+c" if _wayland_terminal(target) else "ctrl+c"
+        previous = _wayland_saved()
+        marker = f"talkies-selection-{time.monotonic_ns()}"
+        try:
+            wayland.clipboard_set(marker)
+        except wayland.HelperError:
+            return None
+        try:
+            try:
+                _wayland_press(shortcut)
+            except InjectionError:
+                return None
+            for _ in range(15):
+                time.sleep(0.02)
+                held = _wayland_saved()
+                if held and held[0] == "text" and held[1] != marker:
+                    return str(held[1]) or None
+            return None
+        finally:
+            wayland.clipboard_restore(previous)
+            if previous is None:
+                with contextlib.suppress(wayland.HelperError):
+                    wayland.clipboard_set("")
 
     def _inject_macos(
         self,
@@ -433,6 +857,7 @@ class TextInjector:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active app instead"
                 )
+            self.pasted_into = current
             macos.send_paste()
             if submit and moved:
                 LOG.warning("Not pressing Return: the text went to another app")

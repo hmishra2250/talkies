@@ -21,6 +21,7 @@ from .companion import PRESETS
 from .config import state_dir
 from .live import format_segments
 from .store import TranscriptStore, is_private
+from .templates import all_templates, find
 from .writeup import TEMPLATES
 
 LOG = logging.getLogger("talkies.mcp")
@@ -41,7 +42,8 @@ INTERNAL_ERROR = -32603
 INSTRUCTIONS = (
     "Talkies transcribes the user's meetings, voice notes and dictation on their own machine. "
     "Use live_meeting for what is being said in the meeting happening right now, and "
-    "list_meetings, search_transcripts and get_transcript for earlier ones. Meetings include "
+    "list_meetings, search_transcripts and get_transcript for earlier ones; list_folders names "
+    "the folders the user files them in, which the others can be limited to. Meetings include "
     "the user's own notes and any write-up. Meetings the user marked private are not available. "
     "Read-only."
 )
@@ -72,7 +74,7 @@ PROMPTS: list[dict[str, Any]] = [
         "arguments": [
             {
                 "name": "template",
-                "description": "Kind of meeting: " + ", ".join(TEMPLATES),
+                "description": "Kind of meeting, a template's id or name: " + ", ".join(TEMPLATES),
                 "required": False,
             }
         ],
@@ -130,7 +132,12 @@ TOOLS: list[dict[str, Any]] = [
                     "maximum": 100,
                     "default": 10,
                     "description": "How many to list",
-                }
+                },
+                "folder": {
+                    "type": "string",
+                    "description": "Only those in this folder (a name from list_folders), or "
+                    '"none" for those in no folder',
+                },
             },
             "additionalProperties": False,
         },
@@ -171,11 +178,26 @@ TOOLS: list[dict[str, Any]] = [
                     "default": 20,
                     "description": "Most results to return",
                 },
+                "folder": {
+                    "type": "string",
+                    "description": "Only those in this folder (a name from list_folders), or "
+                    '"none" for those in no folder',
+                },
             },
             "required": ["query"],
             "additionalProperties": False,
         },
         "annotations": {"title": "Search transcripts", **READ_ONLY},
+    },
+    {
+        "name": "list_folders",
+        "title": "Folders",
+        "description": (
+            "The folders the user files meetings, voice notes and dictations in, with how many "
+            "each holds. Pass a folder's name to list_meetings or search_transcripts."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {"title": "Folders", **READ_ONLY},
     },
 ]
 
@@ -247,6 +269,7 @@ class Server:
             "list_meetings": self.list_meetings,
             "get_transcript": self.get_transcript,
             "search_transcripts": self.search_transcripts,
+            "list_folders": self.list_folders,
         }
 
     # JSON-RPC ---------------------------------------------------------------------------------
@@ -311,7 +334,7 @@ class Server:
         if method == "tools/call":
             return self.call_tool(params)
         if method == "prompts/list":
-            return {"prompts": PROMPTS}
+            return {"prompts": _prompts()}
         if method == "prompts/get":
             return self.get_prompt(params)
         raise JsonRpcError(METHOD_NOT_FOUND, f"Method not found: {method}")
@@ -348,12 +371,11 @@ class Server:
             raise JsonRpcError(INVALID_PARAMS, "Prompt arguments must be an object")
         request: dict[str, Any] = {"command": "meeting_context"}
         if name == "write_up":
-            template = str(arguments.get("template") or "general")
-            if template not in TEMPLATES:
-                raise JsonRpcError(
-                    INVALID_PARAMS, "template must be one of " + ", ".join(TEMPLATES)
-                )
-            request["template"] = template
+            template = find(str(arguments.get("template") or "general"))
+            if template is None:
+                names = ", ".join(t.id for t in all_templates())
+                raise JsonRpcError(INVALID_PARAMS, "template must be one of " + names)
+            request["template"] = template.id
         else:
             request["preset"] = name
             minutes = arguments.get("minutes")
@@ -449,9 +471,10 @@ class Server:
         store = self._history()
         if store is None:
             return "No meetings or voice notes yet.", {"items": []}
-        rows = store.search(limit=limit, mode="meeting", include_private=False) + store.search(
-            limit=limit, mode="note", include_private=False
-        )
+        folder = self._folder(store, arguments)
+        rows = store.search(
+            limit=limit, mode="meeting", include_private=False, folder=folder
+        ) + store.search(limit=limit, mode="note", include_private=False, folder=folder)
         rows = sorted(rows, key=lambda row: int(row["id"]), reverse=True)[:limit]
         if not rows:
             return "No meetings or voice notes yet.", {"items": []}
@@ -488,6 +511,18 @@ class Server:
         }
         if voices:
             metadata["voices"] = voices
+        if isinstance(metadata.get("calendar"), dict):
+            # The event's name, time and who was invited, by name: not their addresses, nor
+            # the call link (it can carry the meeting's passcode).
+            calendar = metadata["calendar"]
+            metadata["calendar"] = {
+                **{key: calendar[key] for key in ("title", "start", "end") if key in calendar},
+                "attendees": [
+                    str(person.get("name") or "")
+                    for person in calendar.get("attendees") or []
+                    if isinstance(person, dict) and person.get("name")
+                ],
+            }
         if isinstance(metadata.get("segments"), list):  # word times: of no use to an assistant
             metadata["segments"] = [
                 {k: v for k, v in s.items() if k != "words"} for s in metadata["segments"]
@@ -526,8 +561,9 @@ class Server:
             raise ToolError("mode must be one of dictation, note, meeting")
         limit = _limit(arguments, default=20)
         store = self._history()
+        folder = self._folder(store, arguments) if store else None
         rows = (
-            store.search(limit=limit, query=query, mode=mode, include_private=False)
+            store.search(limit=limit, query=query, mode=mode, include_private=False, folder=folder)
             if store
             else []
         )
@@ -546,7 +582,38 @@ class Server:
             found += " (newest first; raise limit for more)"
         return found + ":\n\n" + "\n".join(lines), structured
 
+    def list_folders(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        store = self._history()
+        folders = store.folders(include_private=False) if store else []
+        items = [
+            {"id": f["id"], "name": f["name"], "count": f["count"], "rule": f["rule"] or None}
+            for f in folders
+        ]
+        if not items:
+            return "The user has no folders.", {"folders": []}
+        lines = [
+            f"{item['name']}: {item['count']} item{'s' if item['count'] != 1 else ''}"
+            + (f" (meetings titled with “{item['rule']}” are filed here)" if item["rule"] else "")
+            for item in items
+        ]
+        return "\n".join(lines), {"folders": items}
+
     # Helpers ----------------------------------------------------------------------------------
+
+    @staticmethod
+    def _folder(store: TranscriptStore, arguments: dict[str, Any]) -> int | str | None:
+        name = arguments.get("folder")
+        if name is None:
+            return None
+        if not isinstance(name, str) or not name.strip():
+            raise ToolError("folder must be a folder's name")
+        if name.strip().lower() == "none":
+            return "none"
+        found = store.folder(name)
+        if found is None:
+            known = ", ".join(str(f["name"]) for f in store.folders()) or "none yet"
+            raise ToolError(f"No folder called {name!r}. Folders: {known}")
+        return int(found["id"])
 
     def _history(self) -> TranscriptStore | None:
         if self._store is None:
@@ -561,6 +628,20 @@ class Server:
             LOG.warning("Reading Talkies history failed: %s", exc)
             return None
         return _summary(rows[0]) if rows else None
+
+
+def _prompts() -> list[dict[str, Any]]:
+    """PROMPTS, with the user's own write-up templates named among the kinds of meeting."""
+
+    names = ", ".join(f"{t.id} ({t.name})" if not t.builtin else t.id for t in all_templates())
+    prompts = []
+    for prompt in PROMPTS:
+        if prompt["name"] == "write_up":
+            argument = {**prompt["arguments"][0]}
+            argument["description"] = f"Kind of meeting, a template's id or name: {names}"
+            prompt = {**prompt, "arguments": [argument]}
+        prompts.append(prompt)
+    return prompts
 
 
 def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
@@ -664,6 +745,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "words": len(text.split()),
         "status": row.get("status"),
         "app_name": row.get("app_name"),
+        "folder": row.get("folder_name"),
     }
 
 
@@ -672,6 +754,8 @@ def _summary_line(item: dict[str, Any]) -> str:
     if item["duration_seconds"] is not None:
         parts.append(_duration(item["duration_seconds"]))
     parts.append(f"{item['words']:,} words")
+    if item.get("folder"):
+        parts.append(f"in {item['folder']}")
     if item["status"] not in {None, "saved", "pasted"}:
         parts.append(str(item["status"]))
     return " · ".join(str(part) for part in parts)

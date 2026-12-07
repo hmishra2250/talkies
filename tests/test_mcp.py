@@ -148,7 +148,13 @@ def test_batch_gets_batched_replies() -> None:
 def test_tools_list_schema() -> None:
     (reply,) = run([{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}])
     tools = {tool["name"]: tool for tool in reply["result"]["tools"]}
-    assert set(tools) == {"live_meeting", "list_meetings", "get_transcript", "search_transcripts"}
+    assert set(tools) == {
+        "live_meeting",
+        "list_meetings",
+        "get_transcript",
+        "search_transcripts",
+        "list_folders",
+    }
     for tool in tools.values():
         assert tool["description"]
         assert tool["inputSchema"]["type"] == "object"
@@ -488,3 +494,59 @@ def test_history_is_read_from_the_default_database(tmp_path: Path) -> None:
     save(TranscriptStore(database), "meeting", "Pricing review.")
     result = call("list_meetings")
     assert result["isError"] is False and "Pricing review." in result["content"][0]["text"]
+
+
+def test_folders_are_listed_and_narrow_meetings_and_search(store: TranscriptStore) -> None:
+    assert call("list_folders", {}, store=store)["structuredContent"] == {"folders": []}
+    work = int(store.create_folder("Work", rule="acme")["id"])
+    store.create_folder("Home")
+    filed = save(store, "meeting", "the pricing review")
+    loose = save(store, "meeting", "pricing at home")
+    store.move_to_folder([filed], work)
+
+    listed = call("list_folders", {}, store=store)
+    assert listed["structuredContent"]["folders"][1] == {
+        "id": work,
+        "name": "Work",
+        "count": 1,
+        "rule": "acme",
+    }
+    assert (
+        "Work: 1 item (meetings titled with “acme” are filed here)"
+        in (listed["content"][0]["text"])
+    )
+    found = call("search_transcripts", {"query": "pricing", "folder": "work"}, store=store)
+    items = found["structuredContent"]["items"]
+    assert [item["id"] for item in items] == [filed] and items[0]["folder"] == "Work"
+    assert "in Work" in found["content"][0]["text"]
+    unfiled = call("list_meetings", {"folder": "none"}, store=store)["structuredContent"]
+    assert [item["id"] for item in unfiled["items"]] == [loose]
+    missing = call("list_meetings", {"folder": "Sales"}, store=store)
+    assert missing["isError"] is True
+    assert "No folder called 'Sales'. Folders: Home, Work" in missing["content"][0]["text"]
+
+
+def test_an_assistant_gets_the_calendar_event_without_addresses_or_link(
+    store: TranscriptStore,
+) -> None:
+    calendar = {
+        "title": "Launch sync",
+        "start": "2026-12-07T10:00:00+00:00",
+        "uid": "launch@example.com",
+        "organizer": "Ana Lopez",
+        "attendees": [
+            {"name": "Ana Lopez", "email": "ana@example.com"},
+            {"email": "x@example.com"},
+        ],
+        "link": "https://us02web.zoom.us/j/123456789",
+    }
+    transcript_id = store.save(
+        mode="meeting", text="Hello.", audio_path=None, note_path=None,
+        metadata={"calendar": calendar},
+    )  # fmt: skip
+    result = call("get_transcript", {"id": transcript_id}, store=store)
+    assert result["structuredContent"]["metadata"]["calendar"] == {
+        "title": "Launch sync",
+        "start": "2026-12-07T10:00:00+00:00",
+        "attendees": ["Ana Lopez"],
+    }

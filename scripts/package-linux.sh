@@ -283,13 +283,14 @@ Installed-Size: $INSTALLED_KB
 Section: sound
 Priority: optional
 Depends: libc6 (>= 2.35), python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
-Recommends: apparmor, gnome-terminal | x-terminal-emulator
+Recommends: apparmor, gir1.2-atspi-2.0, gnome-terminal | x-terminal-emulator
 Description: dictation, voice notes and meetings, transcribed on this computer
  Hold a key, speak, and the text is pasted at your cursor. Talkies also records
  voice notes and meetings and transcribes them with local speech models
  (Parakeet and Whisper): nothing leaves the computer.
  .
- This build is for GNOME on Xorg (paste uses xdotool and xclip). It brings its
+ This build is for GNOME, on Xorg or Wayland (on Wayland the hold key needs the
+ input group, and GNOME asks once to allow pasting). It brings its
  own Python under /opt/talkies; the speech models (up to about 1.6 GB: Parakeet
  v3, or Whisper small.en on an NVIDIA GPU) are downloaded the first time each
  user runs it.

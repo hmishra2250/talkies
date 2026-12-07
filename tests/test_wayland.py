@@ -1,0 +1,583 @@
+import struct
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from talkies import evdev_keys, injector, wayland, wayland_helper
+from talkies.config import Config
+from talkies.evdev_keys import EvdevHotkeyListener, KeyTracker, key_events, keyboard_devices
+from talkies.hotkeys import KEY_PRESS, KEY_RELEASE
+
+# --- which session ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"XDG_SESSION_TYPE": "x11", "DISPLAY": ":1"}, "x11"),
+        ({"XDG_SESSION_TYPE": "x11"}, "none"),
+        ({"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":0"}, "wayland"),
+        ({"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}, "wayland"),
+        ({"DISPLAY": ":0"}, "x11"),
+        ({"XDG_SESSION_TYPE": "tty"}, "none"),
+        ({"XDG_SESSION_TYPE": "tty", "DISPLAY": ":0"}, "none"),  # as the X11 code had it
+        ({}, "none"),
+    ],
+)
+def test_session_type(env, expected) -> None:
+    assert wayland.session_type(env) == expected
+
+
+def test_x11_session_type_wins_over_a_stray_wayland_socket() -> None:
+    assert (
+        wayland.session_type(
+            {"XDG_SESSION_TYPE": "x11", "DISPLAY": ":1", "WAYLAND_DISPLAY": "wayland-0"}
+        )
+        == "x11"
+    )
+
+
+def test_hold_key_advice_names_the_group_command(monkeypatch) -> None:
+    monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
+    assert "sudo usermod -aG input $USER" in wayland.hold_key_advice()
+    monkeypatch.setattr(wayland, "listed_in_input_group", lambda: True)
+    assert "Log out and back in" in wayland.hold_key_advice()
+
+
+def test_targets_carry_the_app_name_and_pid() -> None:
+    target = "wayland:4242:gnome-terminal-server"
+    assert wayland.target_name(target) == "gnome-terminal-server"
+    assert wayland.target_pid(target) == 4242
+    assert wayland.is_terminal(target)
+    assert not wayland.is_terminal("wayland:7:gnome-text-editor")
+    assert wayland.target_name("12345") is None  # an X window id
+    assert injector.window_app_name("wayland:7:gnome-text-editor") == "gnome-text-editor"
+
+
+# --- the helper's pure parts ----------------------------------------------------------------
+
+
+def test_helper_keysyms() -> None:
+    assert wayland_helper.keysyms("ctrl+shift+v") == [0xFFE3, 0xFFE1, 0x76]
+    assert wayland_helper.keysyms("Return") == [0xFF0D]
+    with pytest.raises(ValueError):
+        wayland_helper.keysyms("ctrl+q")
+
+
+def test_helper_offers_text_under_every_text_type() -> None:
+    offer = wayland_helper.text_offer("héllo")
+    assert offer["text/plain;charset=utf-8"] == "héllo".encode()
+    assert "UTF8_STRING" in offer  # for Xwayland apps
+
+
+def test_helper_picks_text_then_an_image() -> None:
+    assert wayland_helper.pick_type(["image/png", "text/plain"]) == "text/plain"
+    assert wayland_helper.pick_type(["TARGETS", "image/png"]) == "image/png"
+    assert wayland_helper.pick_type(["TARGETS"]) is None
+
+
+def test_helper_answers_without_a_portal() -> None:
+    class Focus:
+        def focused(self):
+            return {"pid": 3, "name": "gedit"}
+
+    assert wayland_helper.handle(None, Focus(), {"op": "focused"}) == {
+        "ok": True,
+        "app": {"pid": 3, "name": "gedit"},
+    }
+    assert wayland_helper.handle(None, Focus(), {"op": "keys", "combo": "ctrl+v"})["kind"] == (
+        "unavailable"
+    )
+
+
+def test_helper_reports_a_refusal() -> None:
+    class Portal:
+        def keys(self, combo):
+            raise wayland_helper.Refused("Remote interaction was not allowed")
+
+    reply = wayland_helper.handle(Portal(), None, {"op": "keys", "combo": "ctrl+v"})
+    assert reply == {"ok": False, "error": "Remote interaction was not allowed", "kind": "refused"}
+
+
+# --- the helper process ----------------------------------------------------------------------
+
+FAKE_HELPER = """
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if request["op"] == "keys" and request["combo"] == "no":
+        print(json.dumps({"ok": False, "error": "Remote interaction was not allowed",
+                          "kind": "refused", "id": request["id"]}), flush=True)
+        continue
+    print(json.dumps({"ok": True, "echo": request, "id": request["id"]}), flush=True)
+"""
+
+
+def test_helper_client_round_trip_and_errors(tmp_path: Path) -> None:
+    script = tmp_path / "helper.py"
+    script.write_text(FAKE_HELPER)
+    client = wayland.Helper(python=sys.executable, script=script)
+    try:
+        reply = client.request("keys", combo="ctrl+v")
+        assert reply["echo"]["combo"] == "ctrl+v"
+        with pytest.raises(wayland.HelperError) as refused:
+            client.request("keys", combo="no")
+        assert refused.value.kind == "refused"
+        client.process.kill()  # it died: the next request starts it again
+        client.process.wait()
+        assert client.request("ping")["ok"]
+    finally:
+        client.close()
+
+
+# --- the hold key from the keyboards' device files --------------------------------------------
+
+DEVICES = """I: Bus=0019 Vendor=0000 Product=0001 Version=0000
+N: Name="Power Button"
+H: Handlers=kbd event2
+B: EV=3
+
+I: Bus=0011 Vendor=0001 Product=0001 Version=ab83
+N: Name="AT Translated Set 2 keyboard"
+H: Handlers=sysrq kbd event3 leds
+B: EV=120013
+
+I: Bus=0018 Vendor=04ca Product=2642 Version=0100
+N: Name="Touchpad"
+H: Handlers=mouse0 event4
+B: EV=1b
+"""
+
+
+def test_keyboard_devices_are_the_kbd_handlers() -> None:
+    assert keyboard_devices(DEVICES) == ["/dev/input/event2", "/dev/input/event3"]
+
+
+def raw(code: int, value: int, kind: int = 1) -> bytes:
+    return struct.pack("llHHi", 0, 0, kind, code, value)
+
+
+def test_key_events_skip_repeats_and_other_events() -> None:
+    data = raw(97, 1) + raw(4, 458756, kind=4) + raw(97, 2) + raw(97, 0) + b"\x00\x01"
+    assert key_events(data) == [(97, 1), (97, 0)]
+
+
+def test_the_same_key_on_two_keyboards_counts_once() -> None:
+    tracker = KeyTracker()
+    assert tracker.feed("a", 97, 1) == KEY_PRESS
+    assert tracker.feed("b", 97, 1) is None
+    assert tracker.feed("a", 97, 0) is None
+    assert tracker.feed("b", 97, 0) == KEY_RELEASE
+    tracker.feed("b", 97, 1)
+    assert tracker.remove("b") == [97]  # unplugged while held: released
+
+
+def listener(captured: list[str], hold_key: str = "Control_R", **kwargs) -> EvdevHotkeyListener:
+    clock = iter(x / 10 for x in range(1000))
+    made = EvdevHotkeyListener(
+        captured.append,
+        hold_key=hold_key,
+        keyboards=lambda: [],
+        clock=lambda: next(clock),
+        **kwargs,
+    )
+    made._keymap = evdev_keys.builtin_keymap()
+    return made
+
+
+def test_hold_right_ctrl_starts_and_stops() -> None:
+    captured: list[str] = []
+    keys = listener(captured)
+    keys.feed("kbd", 97, 1)  # KEY_RIGHTCTRL
+    keys._emit(keys.machine.tick(5))
+    keys.feed("kbd", 97, 0)
+    assert captured == ["start", "stop"]
+
+
+def test_a_keycode_binding_matches_the_kernel_code_plus_eight() -> None:
+    captured: list[str] = []
+    keys = listener(captured, hold_key="keycode:105")
+    keys.feed("kbd", 97, 1)
+    keys._emit(keys.machine.tick(5))
+    keys.feed("kbd", 97, 0)
+    assert captured == ["start", "stop"]
+
+
+def test_only_the_hold_key_is_named() -> None:
+    keys = listener([])
+    for code in (30, 16, 2, 57, 29, 193):  # a, q, 1, space, Left Ctrl, F23
+        event = keys.event_for(code, KEY_PRESS, 0.0)
+        assert event.key == evdev_keys.OTHER_KEY and event.keycode is None
+    assert keys.event_for(97, KEY_PRESS, 0.0).key == "Control_R"
+
+
+def test_other_keys_are_not_kept() -> None:
+    keys = listener([])
+    keys.feed("kbd", 30, 1)  # a, held
+    assert keys._tracker.down == {} and keys._pressed == {"other": keys._pressed["other"]}
+    keys.feed("kbd", 30, 0)
+    keys.feed("kbd", 97, 1)
+    assert keys._tracker.down == {"kbd": {97}}
+
+
+def test_lost_events_release_the_hold_key() -> None:
+    captured: list[str] = []
+    keys = listener(captured)
+    keys.feed("kbd", 97, 1)
+    keys._emit(keys.machine.tick(5))
+    keys.resync("kbd", set())  # the kernel says nothing is held: the release was lost
+    assert captured == ["start", "stop"]
+
+
+def test_syn_dropped_skips_to_the_next_report() -> None:
+    dropped = raw(3, 0, kind=0)
+    report = raw(0, 0, kind=0)
+    data = raw(97, 1) + dropped + raw(30, 1) + report + raw(30, 0)
+    assert key_events(data) == [(97, 1), (evdev_keys.DROPPED, 0), (30, 0)]
+    assert key_events(raw(97, 1) + dropped) == [(97, 1), (evdev_keys.DROPPED, 0)]
+
+
+def test_ctrl_shortcut_does_not_start_a_recording() -> None:
+    captured: list[str] = []
+    keys = listener(captured)
+    keys.feed("kbd", 97, 1)
+    keys.feed("kbd", 46, 1)  # c: an other key, so Ctrl+C is a shortcut, not a hold
+    keys.feed("kbd", 46, 0)
+    keys._emit(keys.machine.tick(5))
+    keys.feed("kbd", 97, 0)
+    assert captured == []
+
+
+def test_capture_names_the_key_pressed() -> None:
+    keys = listener([])
+    keys.begin_capture()
+    assert keys.event_for(30, KEY_PRESS, 0.0).key == "a"
+    keys.feed("kbd", 88, 1)  # F12
+    assert keys.capture_status() == {"state": "captured", "binding": "F12"}
+
+
+def test_listener_opens_new_keyboards_and_drops_gone_ones(monkeypatch, tmp_path) -> None:
+    present = [str(tmp_path / "event3")]
+    (tmp_path / "event3").write_bytes(b"")
+    (tmp_path / "event9").write_bytes(b"")
+    keys = EvdevHotkeyListener(lambda _c: None, keyboards=lambda: list(present))
+    keys._rescan()
+    assert list(keys._open) == present
+    present.append(str(tmp_path / "event9"))
+    keys._rescan()
+    assert len(keys._open) == 2
+    keys._tracker.feed(present[0], 97, 1)
+    present.pop(0)
+    keys._rescan()
+    assert list(keys._open) == [str(tmp_path / "event9")]
+    assert keys._tracker.down == {}
+    for fd in keys._open.values():
+        import os
+
+        os.close(fd)
+
+
+def test_listener_runs_and_stops_on_a_pipe(monkeypatch, tmp_path) -> None:
+    import os
+    import time
+
+    read_end, write_end = os.pipe()
+    fifo = tmp_path / "event3"
+    os.mkfifo(fifo)
+    captured: list[str] = []
+    keys = EvdevHotkeyListener(captured.append, keyboards=lambda: [str(fifo)])
+    monkeypatch.delenv("DISPLAY", raising=False)
+    keys.start()
+    writer = os.open(fifo, os.O_WRONLY)
+    os.write(writer, raw(97, 1))
+    time.sleep(0.4)
+    os.write(writer, raw(97, 0))
+    time.sleep(0.2)
+    keys.stop()
+    os.close(writer)
+    os.close(read_end)
+    os.close(write_end)
+    assert captured == ["start", "stop"]
+    assert not keys.running
+
+
+# --- pasting on Wayland ---------------------------------------------------------------------
+
+
+class FakeWayland:
+    def __init__(self, targets, clipboard=("text", "before"), refuse=False):
+        self.targets = list(targets)
+        self.clipboard = clipboard
+        self.pressed: list[str] = []
+        self.sets: list[object] = []
+        self.refuse = refuse
+
+    def install(self, monkeypatch):
+        monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+        monkeypatch.setattr(injector, "IS_MACOS", False)
+        monkeypatch.setattr(wayland, "active_target", self.active_target)
+        monkeypatch.setattr(wayland, "press", self.press)
+        monkeypatch.setattr(wayland, "clipboard_get", lambda: self.clipboard)
+        monkeypatch.setattr(wayland, "clipboard_set", self.set)
+        monkeypatch.setattr(wayland, "clipboard_restore", self.restore)
+        monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+        return self
+
+    def active_target(self):
+        return self.targets.pop(0) if len(self.targets) > 1 else self.targets[0]
+
+    def press(self, combo):
+        if self.refuse:
+            raise wayland.HelperError("Remote interaction was not allowed", "refused")
+        self.pressed.append(combo)
+
+    def set(self, text):
+        self.sets.append(text)
+        self.clipboard = ("text", text)
+
+    def restore(self, saved):
+        self.sets.append(("restored", saved))
+
+
+def test_wayland_paste_uses_the_portal_and_restores_the_clipboard(monkeypatch) -> None:
+    fake = FakeWayland(["wayland:7:gnome-text-editor"]).install(monkeypatch)
+    pressed = injector.TextInjector().inject(
+        "Hello", target_window_id="wayland:7:gnome-text-editor", submit=True
+    )
+    assert pressed is True
+    assert fake.pressed == ["ctrl+v", "return"]
+    assert fake.sets == ["Hello", ("restored", ("text", "before"))]
+
+
+def test_wayland_terminals_paste_with_shift(monkeypatch) -> None:
+    fake = FakeWayland(["wayland:9:kgx"]).install(monkeypatch)
+    injector.TextInjector().inject("ls", target_window_id="wayland:9:kgx")
+    assert fake.pressed == ["ctrl+shift+v"]
+
+
+def test_wayland_paste_without_a_known_target_still_pastes(monkeypatch) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    injector.TextInjector().inject("Hi", target_window_id=None, submit=True)
+    assert fake.pressed == ["ctrl+v", "return"]
+
+
+def test_wayland_focus_change_blocks_return_and_commands(monkeypatch) -> None:
+    fake = FakeWayland(["wayland:8:firefox"]).install(monkeypatch)
+    assert (
+        injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit", submit=True)
+        is False
+    )
+    assert fake.pressed == ["ctrl+v"]
+    fake = FakeWayland(["wayland:8:firefox"]).install(monkeypatch)
+    with pytest.raises(injector.FocusChanged):
+        injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit", same_target=True)
+    assert fake.pressed == [] and fake.sets == ["Hi"]  # left on the clipboard
+
+
+def test_wayland_refusal_leaves_the_text_on_the_clipboard(monkeypatch) -> None:
+    fake = FakeWayland(["wayland:7:gedit"], refuse=True).install(monkeypatch)
+    with pytest.raises(injector.PasteNotAllowed, match="on the clipboard"):
+        injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit")
+    assert fake.sets == ["Hi"]  # not restored over
+
+
+def test_wayland_copy_only_does_not_press(monkeypatch) -> None:
+    fake = FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+    injector.TextInjector().inject("Hi", paste=False)
+    assert fake.pressed == [] and fake.sets == ["Hi"]
+
+
+def test_wayland_undo_and_selection(monkeypatch) -> None:
+    fake = FakeWayland(["wayland:7:gedit"]).install(monkeypatch)
+    injector.TextInjector().undo()
+    assert fake.pressed == ["ctrl+z"]
+
+    def copy(combo):
+        fake.pressed.append(combo)
+        fake.clipboard = ("text", "the selection")
+
+    monkeypatch.setattr(wayland, "press", copy)
+    assert injector.TextInjector().copy_selection() == "the selection"
+    assert fake.pressed[-1] == "ctrl+c"
+    fake = FakeWayland(["wayland:9:gnome-terminal-server"]).install(monkeypatch)
+    with pytest.raises(injector.InjectionError, match="terminal"):
+        injector.TextInjector().undo()
+
+
+def test_wayland_clipboard_falls_back_to_xclip_through_xwayland(monkeypatch) -> None:
+    commands = []
+
+    class Broken:
+        def request(self, op, **_fields):
+            raise wayland.HelperError("not shared")
+
+    monkeypatch.setattr(wayland, "helper", lambda: Broken())
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.setattr(wayland.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(
+        injector,
+        "_run",
+        lambda command, input_text=None: (
+            commands.append(command) or SimpleNamespace(returncode=0, stdout="", stderr="")
+        ),
+    )
+    wayland.clipboard_set("Hi")
+    assert commands == [["xclip", "-selection", "clipboard", "-in"]]
+    monkeypatch.delenv("DISPLAY")
+    with pytest.raises(wayland.HelperError):
+        wayland.clipboard_set("Hi")
+
+
+# --- the daemon -----------------------------------------------------------------------------
+
+
+def test_daemon_uses_the_keyboards_on_wayland(monkeypatch) -> None:
+    from talkies.daemon import Daemon
+
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: ["/dev/input/event3"])
+    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    made = Daemon(service=service)._create_hotkey_listener()
+    assert isinstance(made, EvdevHotkeyListener)
+    monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
+    assert Daemon(service=service)._create_hotkey_listener() is None
+
+
+def test_daemon_keeps_xinput_on_x11(monkeypatch) -> None:
+    from talkies.daemon import Daemon
+    from talkies.hotkeys import XInputHotkeyListener
+
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.setenv("DISPLAY", ":1")
+    service = SimpleNamespace(config=Config(), handle=lambda _r: None)
+    assert isinstance(Daemon(service=service)._create_hotkey_listener(), XInputHotkeyListener)
+
+
+def test_doctor_checks_on_wayland(monkeypatch) -> None:
+    monkeypatch.setattr(evdev_keys, "find_keyboards", lambda: ["/dev/input/event3"])
+    monkeypatch.setattr(evdev_keys, "readable_keyboards", lambda paths=None: [])
+    monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
+    monkeypatch.setattr(wayland, "helper_loads", lambda python=None: True)
+    checks, advice = wayland.doctor_checks()
+    assert not any(name.startswith("hold key") for name in checks)  # optional: advice
+    assert checks["paste: Wayland helper (python3-gi)"] is True
+    assert "paste: allowed in GNOME's dialog" not in checks  # advice, not a failure
+    assert any("sudo usermod -aG input $USER" in line for line in advice)
+    assert any("GNOME asks once" in line for line in advice)
+    wayland.token_path().parent.mkdir(parents=True, exist_ok=True)
+    wayland.token_path().write_text("token")
+    assert not any("GNOME asks once" in line for line in wayland.doctor_checks()[1])
+
+
+def test_doctor_says_which_session_and_what_is_missing(monkeypatch, capsys) -> None:
+    from talkies import cli
+
+    reports = []
+    monkeypatch.setattr(cli, "_doctor_report", lambda config, checks: reports.append(checks) or 0)
+    monkeypatch.setattr(
+        wayland, "doctor_checks", lambda hold=True: ({"hold key": False}, ["Run the command"])
+    )
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    cli.doctor()
+    out = capsys.readouterr().out
+    assert "Session: Wayland" in out and "Run the command" in out
+    assert reports[-1]["hold key"] is False and "xdotool" not in reports[-1]
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    monkeypatch.setenv("DISPLAY", ":1")
+    cli.doctor()
+    assert "Session: X11" in capsys.readouterr().out
+    assert "xdotool" in reports[-1] and "X11 session" in reports[-1]
+
+
+def test_helper_reads_gnomes_wrapped_mime_types() -> None:
+    assert wayland_helper.mime_types((["text/plain;charset=utf-8", "TEXT"],)) == [
+        "text/plain;charset=utf-8",
+        "TEXT",
+    ]
+    assert wayland_helper.mime_types(["image/png"]) == ["image/png"]
+    assert wayland_helper.mime_types(None) == []
+
+
+def test_settings_say_why_the_hold_key_is_off_on_wayland(monkeypatch) -> None:
+    from talkies.daemon import TalkiesService
+
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", "wayland")
+    monkeypatch.setattr(wayland, "listed_in_input_group", lambda: False)
+    fake = SimpleNamespace(config=Config(), hotkeys=None)
+    info = TalkiesService.hotkey_info(fake)
+    assert info["session"] == "wayland" and info["available"] is False
+    assert "sudo usermod -aG input $USER" in info["recommendation_reason"]
+
+
+SLOW_HELPER = """
+import json, sys, threading, time
+def answer(request):
+    if request["op"] == "start":
+        time.sleep(1.5)  # GNOME's dialog, waiting for the user
+    print(json.dumps({"ok": True, "op": request["op"], "id": request["id"]}), flush=True)
+for line in sys.stdin:
+    threading.Thread(target=answer, args=(json.loads(line),)).start()
+"""
+
+
+def test_a_quick_request_does_not_wait_behind_the_dialog(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    script = tmp_path / "helper.py"
+    script.write_text(SLOW_HELPER)
+    client = wayland.Helper(python=sys.executable, script=script)
+    try:
+        started = threading.Thread(target=client.request, args=("start",))
+        started.start()
+        time.sleep(0.2)
+        began = time.monotonic()
+        assert client.request("focused")["op"] == "focused"
+        assert time.monotonic() - began < 1.0
+        with pytest.raises(wayland.HelperError, match="in time"):
+            client.request("start", timeout=0.2)
+        started.join()
+    finally:
+        client.close()
+
+
+def test_wayland_unknown_app_after_a_known_one_is_not_trusted(monkeypatch) -> None:
+    fake = FakeWayland([None]).install(monkeypatch)
+    typed = injector.TextInjector()
+    assert typed.inject("Hi", target_window_id="wayland:7:gedit", submit=True) is False
+    assert fake.pressed == ["ctrl+v"]  # pasted where the focus is, but no Return
+    fake = FakeWayland([None]).install(monkeypatch)
+    with pytest.raises(injector.FocusChanged):
+        injector.TextInjector().inject("Hi", target_window_id="wayland:7:gedit", same_target=True)
+    assert fake.pressed == []
+
+
+def test_xwayland_terminals_copy_and_undo_safely(monkeypatch) -> None:
+    fake = FakeWayland(["4242"]).install(monkeypatch)  # an X window id, through Xwayland
+    monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _w=None: "ctrl+shift+v")
+    with pytest.raises(injector.InjectionError, match="terminal"):
+        injector.TextInjector().undo()
+    injector.TextInjector().copy_selection()
+    assert fake.pressed == ["ctrl+shift+c"]
+
+
+def test_helper_pipes_give_up_on_a_stalled_app(monkeypatch) -> None:
+    import os
+
+    monkeypatch.setattr(wayland_helper, "PIPE_TIMEOUT_SECONDS", 0.2)
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"half an ima")
+    assert wayland_helper._read_all(read_end) is None  # no EOF: not a whole copy
+    os.close(write_end)
+    read_end, write_end = os.pipe()
+    os.write(write_end, b"whole")
+    os.close(write_end)
+    assert wayland_helper._read_all(read_end) == b"whole"
+    read_end, write_end = os.pipe()
+    assert wayland_helper._write_all(write_end, b"x" * 1_000_000) is False  # nobody reads
+    os.close(read_end)

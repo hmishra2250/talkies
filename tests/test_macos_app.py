@@ -35,6 +35,10 @@ def test_info_plist_describes_a_menu_bar_app() -> None:
     assert plist["LSUIElement"] is True
     assert plist["LSMinimumSystemVersion"] == "13.0"
     assert "microphone" in str(plist["NSMicrophoneUsageDescription"]).lower()
+    # Calendar access is asked of Talkies (the helper's responsible app): macOS 14+, then 13.
+    assert "calendar" in str(plist["NSCalendarsFullAccessUsageDescription"]).lower()
+    assert plist["NSCalendarsUsageDescription"] == plist["NSCalendarsFullAccessUsageDescription"]
+    assert "NSAudioCaptureUsageDescription" in plist
     assert plist["CFBundleShortVersionString"] == "1.2.3"
     assert plist["TalkiesPython"] == "/venv/bin/python"
     assert "LSEnvironment" not in plist
