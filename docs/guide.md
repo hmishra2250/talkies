@@ -33,6 +33,14 @@ If the microphone delivers silence (muted, or the wrong input device) for 2.5 se
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
 arrives.
 
+### The pill
+
+The pill shows what Talkies is doing: listening, working, and where the words went. On a Mac it
+sits just above the Dock; on Linux at the bottom of the screen with the pointer. Drag it anywhere
+to move it (a click on its Stop or Undo still clicks): later pills on that screen come back to the
+same spot, after a restart or a change of resolution too. Double-click the pill, or use
+Settings › Pill › Reset, to put it back in its own place.
+
 ### Which microphone
 
 Settings › Microphone lists the microphones connected, best for dictation first, and offers
@@ -876,6 +884,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
 | Speech and voice models | `~/.cache/huggingface/` |
 | Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
+| Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can

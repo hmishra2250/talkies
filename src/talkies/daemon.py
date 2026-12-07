@@ -105,6 +105,7 @@ from .overlay import (
     overlay_running,
     partial_tail,
     publish,
+    reset_pill_position,
     start_overlay,
     stop_overlay,
 )
@@ -4731,6 +4732,10 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command == "reset_pill":
+            # Settings' Reset: the pill forgets where it was dragged to (a pill that is up moves).
+            reset_pill_position()
+            return {"ok": True}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
             return self.download_model()

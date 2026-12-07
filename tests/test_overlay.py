@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import queue
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -635,3 +636,80 @@ def test_the_first_words_of_the_next_recording_stay_when_drained_with_its_start(
     )
     assert latest["kind"] == "done" and changed
     assert words == {"text": "", "floor": 0}  # a late partial doesn't bring them back
+
+
+# ---- moving the pill -----------------------------------------------------------------------
+
+
+def test_a_press_becomes_a_drag_after_four_pixels() -> None:
+    assert not overlay.is_drag((100, 100), (103, 97))
+    assert overlay.is_drag((100, 100), (104, 100))
+    assert overlay.is_drag((100, 100), (100, 95))
+
+
+def test_a_dropped_pill_is_remembered_per_screen_and_forgotten_on_reset(tmp_path: Path) -> None:
+    path = tmp_path / "state" / "pill-position"
+    assert overlay.load_pill_spots(path) == {}
+    overlay.save_pill_spot("eDP-1", (0.5, 0.1), path)
+    overlay.save_pill_spot("HDMI-1-0", (0.25, 0.9), path)
+    assert overlay.load_pill_spots(path) == {"eDP-1": (0.5, 0.1), "HDMI-1-0": (0.25, 0.9)}
+    overlay.save_pill_spot("eDP-1", (0.75, 0.5), path)
+    assert overlay.load_pill_spots(path)["eDP-1"] == (0.75, 0.5)
+    assert overlay.reset_pill_spots(path) is True
+    assert overlay.load_pill_spots(path) == {}
+    assert overlay.reset_pill_spots(path) is False
+
+
+def test_a_damaged_position_file_is_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "pill-position"
+    path.write_text("not json", encoding="utf-8")
+    assert overlay.load_pill_spots(path) == {}
+    path.write_text(
+        '{"screens": {"a": {"x": 2, "y": -1}, "b": {"x": "nan", "y": 0}, "c": [1]}}',
+        encoding="utf-8",
+    )
+    assert overlay.load_pill_spots(path) == {"a": (1.0, 0.0)}
+
+
+def test_the_position_lives_in_the_state_folder(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert overlay.pill_position_path() == tmp_path / "talkies" / "pill-position"
+
+
+def test_a_spot_survives_a_change_of_resolution_and_stays_on_screen() -> None:
+    area, size = (0, 0, 1920, 1080), (120, 32)
+    spot = overlay.pill_spot(area, (900, 40), size)
+    assert overlay.spot_origin(area, spot, size) == (900, 40)
+    # The same screen at 2560 x 1440: the same place, relatively.
+    assert overlay.spot_origin((0, 0, 2560, 1440), spot, size) == (1220, 59)
+    # A wider pill at the same spot grows about its centre.
+    assert overlay.spot_origin(area, spot, (200, 32)) == (860, 40)
+    # Never off the screen, however it was saved or dragged.
+    assert overlay.spot_origin(area, (1.0, 1.0), size) == (1800, 1048)
+    assert overlay.clamp_origin((762, 1440, 1920, 1200), (-50, 5000), size) == (762, 2608)
+
+
+def test_named_monitors_and_the_one_under_a_point() -> None:
+    listing = (
+        "Monitors: 2\n 0: +*eDP-1 1920/344x1200/215+762+1440  eDP-1\n"
+        " 1: +HDMI-1-0 3440/797x1440/334+0+0  HDMI-1-0\n"
+    )
+    screens = overlay.x_screens(lambda *a, **k: SimpleNamespace(stdout=listing))
+    assert screens == [("eDP-1", (762, 1440, 1920, 1200)), ("HDMI-1-0", (0, 0, 3440, 1440))]
+    assert overlay.screen_at((1000, 2000), screens, (3440, 2640))[0] == "eDP-1"
+    assert overlay.screen_at((10, 10), screens, (3440, 2640))[0] == "HDMI-1-0"
+    # Off every monitor (the dead corner of the X screen): the first.
+    assert overlay.screen_at((100, 2000), screens, (3440, 2640))[0] == "eDP-1"
+    assert overlay.screen_at((5, 5), [], (1920, 1080)) == ("", (0, 0, 1920, 1080))
+
+
+def test_reset_reaches_the_pill_as_itself_not_as_a_ready_state(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    overlay.save_pill_spot("eDP-1", (0.5, 0.5))
+    states: queue.Queue = queue.Queue()
+    handle = overlay.OverlayHandle(states, queue.Queue(), None, None, lambda _action: None)
+    monkeypatch.setattr(overlay, "_current_overlay", handle)
+    overlay.reset_pill_position()
+    assert overlay.load_pill_spots() == {}
+    item = states.get_nowait()
+    assert overlay.pill_reset_update(item) and item == {"kind": overlay.PILL_RESET_KIND}

@@ -1045,3 +1045,15 @@ def test_destinations_are_shown_without_secrets_and_sends_go_to_the_service(
         assert _read_json(url)["destinations"] == []
     finally:
         handle.shutdown()
+
+
+def test_settings_reset_puts_the_pill_back(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    service = FakeService(store)
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        response = _send_json(f"{handle.url}api/pill/reset", "POST", {})
+    finally:
+        handle.shutdown()
+    assert response["ok"] is True
+    assert service.requests == [{"command": "reset_pill"}]

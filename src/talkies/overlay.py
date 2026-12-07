@@ -51,6 +51,13 @@ def publish(state: OverlayState) -> None:
         handle.publish(state)
 
 
+def reset_pill_position() -> None:
+    """Forget where the pill was dragged to, and move a pill that is up back to its place."""
+
+    reset_pill_spots()
+    publish({"kind": PILL_RESET_KIND})
+
+
 def overlay_running() -> bool:
     """Whether a pill is up to show a level to."""
 
@@ -190,7 +197,11 @@ class OverlayHandle:
         try:
             # A level, or the words so far, is not a state: it goes as is, or it would become
             # a "Ready" pill that replaced "Listening" a dozen times a second.
-            passes = level_update(state) is not None or partial_update(state) is not None
+            passes = (
+                level_update(state) is not None
+                or partial_update(state) is not None
+                or pill_reset_update(state)
+            )
             item = state if passes else _normalise_state(state)
             self.state_queue.put(item, block=False)
         except Exception:
@@ -573,6 +584,126 @@ def pill_origin(
     return round(x + (w - width) / 2), round(y + PILL_DOCK_GAP)
 
 
+# ---- where the pill goes once it has been moved -------------------------------------------------
+#
+# Both pills can be dragged anywhere on a screen (a press that moves a few pixels is a drag, so
+# their buttons still click). Where one is dropped is remembered per screen, as the pill's centre
+# in fractions of that screen's area, so it survives restarts and resolution changes. Double-
+# clicking the pill, or Settings' Reset, forgets every spot. The same arithmetic serves X11
+# (y counted down from the top) and AppKit (y counted up): it never mixes the two.
+
+PILL_DRAG_THRESHOLD = 4  # pixels (points on the Mac) a press moves before it is a drag
+PILL_POSITION_FILE = "pill-position"
+PILL_RESET_KIND = "pill_reset"  # a queue item: forget the spots and go back to the default place
+
+Area = tuple[float, float, float, float]  # x, y, width, height
+Spot = tuple[float, float]  # the pill's centre, as fractions of an area's width and height
+
+
+def pill_position_path() -> Any:
+    from .config import state_dir
+
+    return state_dir() / PILL_POSITION_FILE
+
+
+def load_pill_spots(path: Any = None) -> dict[str, Spot]:
+    """The remembered spots, by screen name; {} when there are none or the file is unreadable."""
+
+    import json
+
+    path = path or pill_position_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        screens = data.get("screens") if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return {}
+    spots: dict[str, Spot] = {}
+    for name, spot in (screens or {}).items() if isinstance(screens, dict) else ():
+        try:
+            fx, fy = float(spot["x"]), float(spot["y"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if math.isfinite(fx) and math.isfinite(fy):
+            spots[str(name)] = (min(max(fx, 0.0), 1.0), min(max(fy, 0.0), 1.0))
+    return spots
+
+
+def save_pill_spot(screen: str, spot: Spot, path: Any = None) -> None:
+    """Remember where the pill was dropped on a screen (never raises: it is only a preference)."""
+
+    import json
+    import os
+
+    path = path or pill_position_path()
+    spots = load_pill_spots(path)
+    spots[screen] = spot
+    data = {
+        "screens": {name: {"x": round(x, 4), "y": round(y, 4)} for name, (x, y) in spots.items()}
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(path.name + ".tmp")
+        partial.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        os.replace(partial, path)
+    except OSError:
+        LOG.debug("Could not remember where the pill was put", exc_info=True)
+
+
+def reset_pill_spots(path: Any = None) -> bool:
+    """Forget every remembered spot; True if there were any."""
+
+    path = path or pill_position_path()
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        LOG.debug("Could not forget where the pill was put", exc_info=True)
+        return False
+    return True
+
+
+def pill_reset_update(item: Any) -> bool:
+    return isinstance(item, dict) and item.get("kind") == PILL_RESET_KIND
+
+
+def clamp_origin(
+    area: Area, origin: tuple[float, float], size: tuple[float, float]
+) -> tuple[int, int]:
+    """``origin`` moved the least needed for a pill of ``size`` to lie wholly inside ``area``."""
+
+    ax, ay, aw, ah = area
+    width, height = size
+    x = min(max(origin[0], ax), ax + max(0.0, aw - width))
+    y = min(max(origin[1], ay), ay + max(0.0, ah - height))
+    return round(x), round(y)
+
+
+def pill_spot(area: Area, origin: tuple[float, float], size: tuple[float, float]) -> Spot:
+    """Where a pill at ``origin`` is, as its centre in fractions of ``area``."""
+
+    ax, ay, aw, ah = area
+    cx = origin[0] + size[0] / 2
+    cy = origin[1] + size[1] / 2
+    fx = (cx - ax) / aw if aw > 0 else 0.5
+    fy = (cy - ay) / ah if ah > 0 else 0.5
+    return min(max(fx, 0.0), 1.0), min(max(fy, 0.0), 1.0)
+
+
+def spot_origin(area: Area, spot: Spot, size: tuple[float, float]) -> tuple[int, int]:
+    """The origin of a pill of ``size`` centred on ``spot``, kept inside ``area``."""
+
+    ax, ay, aw, ah = area
+    cx, cy = ax + spot[0] * aw, ay + spot[1] * ah
+    return clamp_origin(area, (cx - size[0] / 2, cy - size[1] / 2), size)
+
+
+def is_drag(start: tuple[float, float], point: tuple[float, float]) -> bool:
+    """Whether the pointer has moved far enough from where it was pressed to be a drag."""
+
+    return max(abs(point[0] - start[0]), abs(point[1] - start[1])) >= PILL_DRAG_THRESHOLD
+
+
 # Linux overlay: the GNOME on-screen display from docs/design-system (Linux tab), drawn with Tk.
 # Anatomy, left to right, with one left edge for the label in every state:
 #   [16 pad][20 indicator][12][label, takes the slack][12][84 level][12][meta][12][32 button][8 pad]
@@ -595,8 +726,8 @@ _OSD_WORDS_MAX = 300  # the words so far take at most this much of the label's r
 Monitor = tuple[int, int, int, int]  # x, y, width, height on the X screen
 
 
-def x_monitors(run: Callable[..., Any] | None = None) -> list[Monitor]:
-    """The monitors making up the X screen (``xrandr --listmonitors``); empty if unknown."""
+def x_screens(run: Callable[..., Any] | None = None) -> list[tuple[str, Monitor]]:
+    """The monitors making up the X screen, by name (``xrandr --listmonitors``); [] if unknown."""
 
     import re
     import subprocess
@@ -607,10 +738,34 @@ def x_monitors(run: Callable[..., Any] | None = None) -> list[Monitor]:
     except (OSError, subprocess.SubprocessError):
         return []
     found = []
-    for match in re.finditer(r"(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", output or ""):
-        width, height, x, y = (int(group) for group in match.groups())
-        found.append((x, y, width, height))
+    pattern = r"^\s*\d+:\s+\+?\*?(\S+)\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)"
+    for match in re.finditer(pattern, output or "", re.MULTILINE):
+        name = match.group(1)
+        width, height, x, y = (int(group) for group in match.groups()[1:])
+        found.append((name, (x, y, width, height)))
     return found
+
+
+def x_monitors(run: Callable[..., Any] | None = None) -> list[Monitor]:
+    """The monitors making up the X screen (``xrandr --listmonitors``); empty if unknown."""
+
+    return [area for _name, area in x_screens(run)]
+
+
+def screen_at(
+    point: tuple[float, float], screens: list[tuple[str, Monitor]], screen: tuple[int, int]
+) -> tuple[str, Monitor]:
+    """The named monitor ``point`` is on: else the first, or the whole X screen without xrandr."""
+
+    px, py = point
+    return next(
+        (
+            s
+            for s in screens
+            if s[1][0] <= px < s[1][0] + s[1][2] and s[1][1] <= py < s[1][1] + s[1][3]
+        ),
+        screens[0] if screens else ("", (0, 0, *screen)),
+    )
 
 
 def osd_origin(
@@ -620,11 +775,7 @@ def osd_origin(
     several monitors the X screen spans them all, and its centre can be on none, or on the
     one the user isn't looking at."""
 
-    px, py = pointer
-    area = next(
-        (m for m in monitors if m[0] <= px < m[0] + m[2] and m[1] <= py < m[1] + m[3]),
-        monitors[0] if monitors else (0, 0, *screen),
-    )
+    _name, area = screen_at(pointer, [("", m) for m in monitors], screen)
     left, top, area_width, area_height = area
     x = left + int((area_width - width) / 2)
     y = max(top, top + area_height - _OSD_HEIGHT - _OSD_BOTTOM_MARGIN)
@@ -939,11 +1090,15 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
 
     seen_monitors: list[Any] = [0.0, []]
 
-    def current_monitors() -> list[Monitor]:
+    def current_screens() -> list[tuple[str, Monitor]]:
         # Asked again after a while: a monitor plugged in or out moves the pill with it.
         if time.monotonic() - seen_monitors[0] > 10:
-            seen_monitors[:] = [time.monotonic(), x_monitors()]
+            seen_monitors[:] = [time.monotonic(), x_screens()]
         return seen_monitors[1]
+
+    def screen_under(point: tuple[float, float]) -> tuple[str, Monitor]:
+        size = (window.winfo_screenwidth(), window.winfo_screenheight())
+        return screen_at(point, current_screens(), size)
 
     # Map once off-screen so the X window exists before the first real state needs shaping.
     window.geometry("1x1+-10000+-10000")
@@ -967,6 +1122,11 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     words: dict[str, Any] = {"text": "", "floor": 0}
     hovering = False
     mid = _OSD_HEIGHT / 2
+    # Where the pill is while it is up: its screen, that screen's area, and its centre x and top.
+    # It stays there between states (a meeting's pill doesn't follow the pointer about).
+    placed: dict[str, Any] = {}
+    # A press on the pill: where, where the window was, and whether it has become a drag.
+    drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False, "button": False}
 
     def glyph_point(ox: float, oy: float, x: float, y: float) -> tuple[float, float]:
         scale = _OSD_GLYPH / 16
@@ -1201,6 +1361,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         hide_after_id = None
         stop_animation()
         current.clear()
+        placed.clear()
         words.update(text="", floor=0)
         window.withdraw()
 
@@ -1226,12 +1387,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         current.clear()
         current.update(state)
         layout = draw(state)
-        x, y = osd_origin(
-            layout.width,
-            window.winfo_pointerxy(),
-            current_monitors(),
-            (window.winfo_screenwidth(), window.winfo_screenheight()),
-        )
+        x, y = place(layout.width)
         window.geometry(f"{layout.width}x{_OSD_HEIGHT}+{x}+{y}")
         window.update_idletasks()
         if shaper is not None:
@@ -1245,10 +1401,86 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if not hovering:
             schedule_hide(state["auto_hide_ms"])
 
-    def press_button(_event: Any) -> None:
+    def place(width: int) -> tuple[int, int]:
+        """Where a pill this wide goes: where it is if it is up, else where it was last put on
+        the screen with the pointer, else the default place there."""
+
+        size = (width, _OSD_HEIGHT)
+        if placed:
+            origin = (placed["cx"] - width / 2, placed["y"])
+            return clamp_origin(placed["area"], origin, size)
+        pointer = window.winfo_pointerxy()
+        name, area = screen_under(pointer)
+        spot = load_pill_spots().get(name) if name else None
+        if spot is not None:
+            x, y = spot_origin(area, spot, size)
+        else:
+            x, y = osd_origin(
+                width,
+                pointer,
+                [m for _n, m in current_screens()],
+                (window.winfo_screenwidth(), window.winfo_screenheight()),
+            )
+        placed.update(name=name, area=area, cx=x + width / 2, y=y)
+        return x, y
+
+    def on_button(event: Any) -> bool:
+        items = canvas.find_overlapping(event.x, event.y, event.x, event.y)
+        return any("button" in canvas.gettags(item) for item in items)
+
+    def press(event: Any) -> None:
+        drag.update(
+            start=(event.x_root, event.y_root),
+            origin=(window.winfo_x(), window.winfo_y()),
+            moved=False,
+            button=on_button(event),
+        )
+
+    def move(event: Any) -> None:
+        start = drag["start"]
+        if start is None or not current:
+            return
+        point = (event.x_root, event.y_root)
+        if not drag["moved"] and not is_drag(start, point):
+            return
+        drag["moved"] = True
+        width = canvas.winfo_width()
+        size = (width, _OSD_HEIGHT)
+        name, area = screen_under(point)
+        origin = (drag["origin"][0] + point[0] - start[0], drag["origin"][1] + point[1] - start[1])
+        x, y = clamp_origin(area, origin, size)
+        placed.update(name=name, area=area, cx=x + width / 2, y=y)
+        window.geometry(f"+{x}+{y}")
+
+    def release(event: Any) -> None:
+        start, moved, button = drag["start"], drag["moved"], drag["button"]
+        drag.update(start=None, moved=False, button=False)
+        if start is None:
+            return
+        if moved:
+            if placed.get("name"):
+                width = canvas.winfo_width()
+                origin = (placed["cx"] - width / 2, placed["y"])
+                save_pill_spot(
+                    placed["name"], pill_spot(placed["area"], origin, (width, _OSD_HEIGHT))
+                )
+            return
         action = current.get("action")
-        if action:
+        if button and action and on_button(event):
             action_queue.put(action)
+
+    def back_to_default() -> None:
+        """Double-click, or Settings' Reset: the pill goes back to its own place."""
+
+        placed.clear()
+        if current:
+            show(dict(current))
+
+    def double_click(event: Any) -> None:
+        if on_button(event):
+            return
+        reset_pill_spots()
+        back_to_default()
 
     def hover_button(colour: str) -> None:
         canvas.itemconfigure("face", fill=colour)
@@ -1265,7 +1497,11 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if current and current.get("auto_hide_ms", 0) > 0:
             schedule_hide(1000)
 
-    canvas.tag_bind("button", "<Button-1>", press_button)
+    # A press that moves is a drag; one that doesn't is a click (the buttons act on release).
+    canvas.bind("<ButtonPress-1>", press)
+    canvas.bind("<B1-Motion>", move)
+    canvas.bind("<ButtonRelease-1>", release)
+    canvas.bind("<Double-Button-1>", double_click)
     canvas.tag_bind("button", "<Enter>", lambda _e: hover_button(_OSD_BUTTON_HOVER), add="+")
     canvas.tag_bind("button", "<Leave>", lambda _e: hover_button(_OSD_BUTTON_BG), add="+")
     canvas.tag_bind("button", "<Enter>", lambda _e: canvas.configure(cursor="hand2"), add="+")
@@ -1289,6 +1525,9 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             level = level_update(item)
             if level is not None:
                 heard["level"], heard["at"] = level, time.time()
+                continue
+            if pill_reset_update(item):
+                back_to_default()
                 continue
             drained.append(item)
         try:

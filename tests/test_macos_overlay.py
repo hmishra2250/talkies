@@ -257,3 +257,61 @@ def test_a_new_recording_starts_without_the_last_ones_words(controller, monkeypa
     controller.show_words("from the first")
     controller.show({**first, "started_at": 200.0})
     assert controller.partial == "" and controller.label.isHidden()
+
+
+class _FakeScreen:
+    def __init__(self, area: tuple[float, float, float, float]) -> None:
+        self.area = area
+
+    def visibleFrame(self):  # noqa: N802
+        return mo.NSMakeRect(*self.area)
+
+    def frame(self):
+        return mo.NSMakeRect(*self.area)
+
+    def localizedName(self):  # noqa: N802
+        return "Built-in Display"
+
+
+def test_the_pill_is_dragged_remembered_and_put_back(controller, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    area = (0.0, 0.0, 1440.0, 875.0)
+    screen = _FakeScreen(area)
+    monkeypatch.setattr(mo, "_screen_area_at", lambda _point: ("Built-in Display", area))
+    monkeypatch.setattr(mo, "_target_screen", lambda _caret=None: screen)
+    monkeypatch.setattr(mo, "_caret_rect", lambda: None)
+    width = _render(controller, SPEC_STATES["handsfree"][0])
+    # Shown, as far as the controller knows; the panel itself is never ordered in.
+    controller.visible = True
+    try:
+        controller.reset_position(forget=False)
+        (_, cx, y) = controller.anchor
+        assert (cx, y) == pytest.approx((720, ov.PILL_DOCK_GAP), abs=0.5)
+        frame = controller.panel.frame()
+        start = (frame.origin.x + mo.MARGIN + 10, frame.origin.y + mo.MARGIN + 10)
+
+        controller.drag_begin(start)
+        controller.drag_to((start[0] + 2, start[1] + 3))  # a click that wobbled: not a drag
+        assert controller.anchor[2] == y
+        controller.drag_to((start[0] - 300, start[1] + 500))
+        assert controller.anchor[1:] == pytest.approx((cx - 300, y + 500), abs=1)
+        assert controller.panel.frame().origin.y == pytest.approx(y + 500 - mo.MARGIN, abs=1)
+        controller.drag_to((start[0], start[1] + 5000))  # kept on the screen
+        assert controller.anchor[2] == 875 - mo.HEIGHT
+        controller.drag_to((start[0] - 300, start[1] + 500))
+        controller.drag_end()
+        spot = ov.load_pill_spots()["Built-in Display"]
+        assert spot == pytest.approx(((cx - 300) / 1440, (y + 500 + 13) / 875), abs=0.002)
+
+        # The next pill on this screen goes where this one was left, whatever its width.
+        controller.anchor = None
+        controller.reset_position(forget=False)
+        assert controller.anchor[1:] == pytest.approx((cx - 300, y + 500), abs=1)
+
+        # Double-click, or Settings' Reset: forgotten, and back above the Dock.
+        controller.reset_position()
+        assert ov.load_pill_spots() == {}
+        assert controller.anchor[1:] == pytest.approx((720, ov.PILL_DOCK_GAP), abs=0.5)
+        assert width == controller.width
+    finally:
+        controller.visible = False

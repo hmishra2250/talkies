@@ -3179,3 +3179,17 @@ def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatc
     folder = instance.store.create_folder("Calls", rule="meeting")  # "Meeting": no app or title
     finished = instance.handle({"command": "stop"})
     assert instance.store.get(finished["transcript_id"])["folder_id"] == folder["id"]
+
+
+def test_reset_pill_forgets_where_it_was_put_and_tells_the_pill(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies import overlay
+
+    instance = service(tmp_path, monkeypatch)
+    overlay.save_pill_spot("eDP-1", (0.5, 0.2))
+    sent: list = []
+    monkeypatch.setattr("talkies.overlay.publish", sent.append)
+    assert instance.handle({"command": "reset_pill"}) == {"ok": True}
+    assert overlay.load_pill_spots() == {}
+    assert sent == [{"kind": overlay.PILL_RESET_KIND}]

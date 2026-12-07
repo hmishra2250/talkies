@@ -63,11 +63,19 @@ from .overlay import (
     PILL_WORDS_MAX_WIDTH,
     PillContent,
     _normalise_state,
+    clamp_origin,
+    is_drag,
     level_update,
+    load_pill_spots,
     partial_update,
     pill_content,
     pill_origin,
+    pill_reset_update,
     pill_row,
+    pill_spot,
+    reset_pill_spots,
+    save_pill_spot,
+    spot_origin,
 )
 
 # ---- tokens (docs/design-system/v2/index.html, .gp) -------------------------------------------
@@ -279,7 +287,8 @@ _CancelTarget = _ActionTarget  # the old name
 
 
 class _RootView(NSView):
-    """The panel's content view; restyles the pill when the system appearance changes."""
+    """The panel's content view; restyles the pill when the system appearance changes, and
+    moves it when it is dragged (anywhere but its control, which keeps its clicks)."""
 
     controller = None
 
@@ -287,6 +296,37 @@ class _RootView(NSView):
         controller = self.controller
         if controller is not None:
             controller.restyle()
+
+    def acceptsFirstMouse_(self, _event):  # noqa: N802 - drags without activating Talkies
+        return True
+
+    def hitTest_(self, point):  # noqa: N802
+        hit = objc.super(_RootView, self).hitTest_(point)
+        controller = self.controller
+        if hit is None or controller is None or hit is controller.button:
+            return hit
+        return self  # the labels and symbols don't swallow the press that starts a drag
+
+    def mouseDown_(self, event):  # noqa: N802
+        controller = self.controller
+        if controller is None:
+            return
+        if event.clickCount() == 2:
+            controller.reset_position()
+            return
+        location = NSEvent.mouseLocation()
+        controller.drag_begin((float(location.x), float(location.y)))
+
+    def mouseDragged_(self, _event):  # noqa: N802
+        controller = self.controller
+        if controller is not None:
+            location = NSEvent.mouseLocation()
+            controller.drag_to((float(location.x), float(location.y)))
+
+    def mouseUp_(self, _event):  # noqa: N802
+        controller = self.controller
+        if controller is not None:
+            controller.drag_end()
 
 
 class _Bars:
@@ -386,7 +426,10 @@ class OverlayController:
         self.frame_timer: Any = None
         self.generation = 0
         self.width = HEIGHT
-        self.anchor: tuple[Any, float] | None = None  # (visible frame, y) while shown
+        # While shown: the screen's visible frame (x, y, w, h), the capsule's centre x and its y.
+        self.anchor: tuple[tuple[float, float, float, float], float, float] | None = None
+        self.screen_name = ""  # the screen the pill is on, for remembering where it was put
+        self.drag: dict[str, Any] | None = None  # a press on the pill, until it is let go
         self.spoken = ""
         self.undo_monitors: list[Any] = []
         self.dark = False
@@ -918,22 +961,26 @@ class OverlayController:
     # ---- window -----------------------------------------------------------------------------
 
     def place(self, width: float) -> None:
+        size = (width, HEIGHT)
         if self.visible and self.anchor is not None:
-            visible, y = self.anchor
-            x = round(visible.origin.x + (visible.size.width - width) / 2)
+            # Between states it stays where it is, centred on the same x.
+            area, cx, y = self.anchor
+            x, y = clamp_origin(area, (cx - width / 2, y), size)
         else:
             caret = _caret_rect()
             screen = _target_screen(caret)
-            visible = screen.visibleFrame()
-            caret_on_screen = None
-            if caret is not None and NSPointInRect((caret[0], caret[1]), screen.frame()):
-                caret_on_screen = caret
-            x, y = pill_origin(
-                (visible.origin.x, visible.origin.y, visible.size.width, visible.size.height),
-                width,
-                caret_on_screen,
-            )
-            self.anchor = (visible, y)
+            area = _visible_area(screen)
+            name = _screen_name(screen)
+            spot = load_pill_spots().get(name) if name else None
+            if spot is not None:  # where it was dragged to on this screen
+                x, y = spot_origin(area, spot, size)
+            else:
+                caret_on_screen = None
+                if caret is not None and NSPointInRect((caret[0], caret[1]), screen.frame()):
+                    caret_on_screen = caret
+                x, y = pill_origin(area, width, caret_on_screen)
+            self.anchor = (area, x + width / 2, y)
+            self.screen_name = name
         final = self._panel_rect(x, y, width)
         self.generation += 1
         if not self.visible:
@@ -960,7 +1007,53 @@ class OverlayController:
 
             NSAnimationContext.runAnimationGroup_completionHandler_(restore, None)
 
+    # ---- dragging -----------------------------------------------------------------------------
+
+    def drag_begin(self, point: tuple[float, float]) -> None:
+        origin = self.panel.frame().origin
+        self.drag = {"start": point, "origin": (float(origin.x), float(origin.y)), "moved": False}
+
+    def drag_to(self, point: tuple[float, float]) -> None:
+        """Follow the pointer once it has moved a few points, kept on the screen it is over."""
+
+        drag = self.drag
+        if drag is None or not self.visible:
+            return
+        if not drag["moved"] and not is_drag(drag["start"], point):
+            return
+        drag["moved"] = True
+        name, area = _screen_area_at(point)
+        start, origin = drag["start"], drag["origin"]
+        wanted = (
+            origin[0] + MARGIN + point[0] - start[0],
+            origin[1] + MARGIN + point[1] - start[1],
+        )
+        x, y = clamp_origin(area, wanted, (self.width, HEIGHT))
+        self.anchor = (area, x + self.width / 2, y)
+        self.screen_name = name
+        self.panel.setFrameOrigin_((x - MARGIN, y - MARGIN))
+
+    def drag_end(self) -> None:
+        """Remember where a dragged pill was let go, on that screen."""
+
+        drag, self.drag = self.drag, None
+        if not drag or not drag["moved"] or self.anchor is None or not self.screen_name:
+            return
+        area, cx, y = self.anchor
+        spot = pill_spot(area, (cx - self.width / 2, y), (self.width, HEIGHT))
+        save_pill_spot(self.screen_name, spot)
+
+    def reset_position(self, *, forget: bool = True) -> None:
+        """Double-click, or Settings' Reset: back to the pill's own place."""
+
+        if forget:
+            reset_pill_spots()
+        self.anchor = None
+        if self.visible:
+            self.place(self.width)
+
     def hide(self) -> None:
+        self.drag = None
         self.stop_frames()
         self._unwatch_undo()
         self.started = None
@@ -1079,6 +1172,42 @@ def _caret_rect() -> tuple[float, float, float, float] | None:
         return None
 
 
+def _visible_area(screen: Any) -> tuple[float, float, float, float]:
+    visible = screen.visibleFrame()
+    return (
+        float(visible.origin.x),
+        float(visible.origin.y),
+        float(visible.size.width),
+        float(visible.size.height),
+    )
+
+
+def _screen_name(screen: Any) -> str:
+    """A name for a screen that outlives a change of resolution."""
+
+    try:
+        name = screen.localizedName()
+        if name:
+            return str(name)
+    except Exception:
+        pass
+    try:
+        return f"display-{int(screen.deviceDescription()['NSScreenNumber'])}"
+    except Exception:
+        return ""
+
+
+def _screen_area_at(point: tuple[float, float]) -> tuple[str, tuple[float, float, float, float]]:
+    """The screen under a point in screen coordinates, by name, and its visible area."""
+
+    screens = NSScreen.screens() or []
+    screen = next(
+        (s for s in screens if NSPointInRect(point, s.frame())),
+        NSScreen.mainScreen() or screens[0],
+    )
+    return _screen_name(screen), _visible_area(screen)
+
+
 def _target_screen(caret: tuple[float, float, float, float] | None = None) -> NSScreen:
     """The screen with the text field, else the one under the pointer."""
 
@@ -1109,6 +1238,9 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             level = level_update(item)
             if level is not None:  # the microphone, measured: moves the bars, nothing else
                 controller.level = level
+                continue
+            if pill_reset_update(item):  # Settings' Reset: the spots are already forgotten
+                controller.reset_position(forget=False)
                 continue
             words = partial_update(item)
             if words is not None:  # the words so far: the listening pill's label, nothing else

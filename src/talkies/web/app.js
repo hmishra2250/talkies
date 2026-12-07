@@ -2659,6 +2659,12 @@ function settingsPage() {
   groups.push(destinationGroup());
   const calendar = calendarGroup(settings);
   if (calendar) groups.push(calendar);
+  groups.push([
+    "Pill",
+    [
+      `<div class="fr"><span><b>Position</b><span class="s">Drag the pill to move it. Reset, or double-click the pill, puts it back in its own place.</span></span><button type="button" class="btn" data-action="pill-reset">Reset</button></div>`,
+    ],
+  ]);
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -3507,6 +3513,14 @@ async function onClick(event) {
       break;
     case "model-download":
       await downloadModel();
+      break;
+    case "pill-reset":
+      try {
+        await sendJson("/api/pill/reset", "POST", {});
+        showToast("The pill is back in its place");
+      } catch (error) {
+        showToast(error.message, "error");
+      }
       break;
     case "side":
       if (root.dataset.side) delete root.dataset.side;

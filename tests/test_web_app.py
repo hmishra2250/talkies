@@ -1755,3 +1755,21 @@ return { options: options("speech-microphone"),
         ],
         "why": True,
     }
+
+
+def test_settings_puts_the_pill_back_in_its_place(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETTINGS
+        + """
+H.routes["/api/pill/reset"] = () => ({ ok: true });
+go("settings");
+await H.advance(0);
+const shown = nodes.page.innerHTML.includes('data-action="pill-reset"');
+const button = { dataset: { action: "pill-reset" } };
+await onClick({ target: { closest: (s) => (s === "[data-action]" ? button : null) } });
+await H.advance(0);
+return { shown, sent: H.sent("/api/pill/reset").length };
+""",
+    )
+    assert result == {"shown": True, "sent": 1}
