@@ -1226,7 +1226,8 @@ function rewritten(item) {
 function rewriteNote(item, busy) {
   const t = item.metadata.transform;
   const app = esc(t.app || appName(item));
-  const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}>Rewrite again</button>`;
+  const cloud = editor(S.settings || {});
+  const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
   let what;
   let buttons = again;
   if (t.fallback) {
@@ -2098,7 +2099,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+    <p class="note">${privacyNote(settings)} Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -2380,6 +2381,20 @@ async function saveRewrite(app, instruction) {
     showToast(error.message, "error");
   }
   updatePage();
+}
+
+// What the Settings page's last line says leaves the computer: nothing, unless a CLI was chosen.
+function privacyNote(settings) {
+  const sent = [];
+  const cloud = editor(settings);
+  if (cloud) sent.push(`the text you ask to edit goes to ${esc(cloud.company || cloud.name)}`);
+  const notes = settings.notes_provider || "local";
+  if (notes !== "local") {
+    const company = notes === "claude-cli" ? "Anthropic" : notes === "codex-cli" ? "OpenAI" : notes;
+    sent.push(`meetings you write up or ask about go to ${esc(company)}`);
+  }
+  if (!sent.length) return `Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally.`;
+  return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above.`;
 }
 
 /* Cleanup: one level for the cleanup switches (cleanup.py). None, Light and Standard are sets of

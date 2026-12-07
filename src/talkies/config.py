@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .cleanup import LEVEL_SWITCHES
 from .platform import IS_MACOS
 
 # macOS mirrors Wispr Flow: hold Fn (Globe). MacBook keyboards have no Right Control.
@@ -293,7 +294,8 @@ transform_timeout_seconds = 4
 # model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
 edit_provider = "local"
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
-# Empty follows the switches above.
+# A level sets the six cleanup switches above (they apply only with "custom"); empty follows
+# the switches.
 cleanup_level = ""
 
 [window]
@@ -380,6 +382,13 @@ def load_config(path: Path | None = None) -> Config:
         if str(binding).strip()
     }
     background = _section(raw, "window").get("background")
+    behavior_config = BehaviorConfig(
+        **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
+    )
+    # A level (other than custom) is the six cleanup switches: it sets them, whatever the
+    # file says for each.
+    for switch, on in LEVEL_SWITCHES.get(str(behavior_config.cleanup_level), {}).items():
+        setattr(behavior_config, switch, on)
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
@@ -389,9 +398,7 @@ def load_config(path: Path | None = None) -> Config:
                 if k in TranscriptionConfig.__annotations__
             }
         ),
-        behavior=BehaviorConfig(
-            **{k: v for k, v in behavior.items() if k in BehaviorConfig.__annotations__}
-        ),
+        behavior=behavior_config,
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
         styles=styles,
@@ -532,8 +539,14 @@ def save_named_transforms(
 ) -> None:
     """The transforms and their shortcuts, each its own table (an empty one: none at all)."""
 
-    _save_table("named_transforms", transforms, path)
-    _save_table("transform_keys", keys, path)
+    path = path or config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    # Both in one write: a rename never lands without its shortcut.
+    updated = _with_table(
+        _with_table(original, "named_transforms", transforms), "transform_keys", keys
+    )
+    _atomic_write_toml(path, updated)
 
 
 def _header(name: str) -> str:
@@ -551,6 +564,12 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
     original = path.read_text(encoding="utf-8") if path.exists() else DEFAULT_CONFIG
+    _atomic_write_toml(path, _with_table(original, name, values))
+
+
+def _with_table(original: str, name: str, values: dict[str, str]) -> str:
+    """The file's text with its [name] table of string pairs replaced (or added)."""
+
     section = re.search(_header(re.escape(name)), original)
     # JSON strings are valid TOML basic strings, line breaks (\n) included.
     lines = "".join(
@@ -560,10 +579,8 @@ def _save_table(name: str, values: dict[str, str], path: Path | None = None) -> 
     if section:
         next_section = re.search(_ANY_SECTION, original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
-        updated = original[: section.end()] + "\n" + lines + original[end:]
-    else:
-        updated = original.rstrip() + f"\n\n[{name}]\n" + lines
-    _atomic_write_toml(path, updated)
+        return original[: section.end()] + "\n" + lines + original[end:]
+    return original.rstrip() + f"\n\n[{name}]\n" + lines
 
 
 def save_setting(section_name: str, key: str, value: str | bool, path: Path | None = None) -> None:

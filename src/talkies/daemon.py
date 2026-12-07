@@ -2069,14 +2069,23 @@ class TalkiesService:
             app_name=app,
         )
         error = None
+        paste = self.config.behavior.paste
+        if paste and not self._still_selected(selection):
+            # Another selection since (the model took seconds): never pasted over it.
+            paste = False
         try:
             # As in Command Mode: only into the app it was selected in, or onto the clipboard.
-            self.injector.inject(
-                result, paste=self.config.behavior.paste, target_window_id=target, same_target=True
-            )
-            if self.config.behavior.paste:
+            self.injector.inject(result, paste=paste, target_window_id=target, same_target=True)
+            if paste:
                 self.store.set_status(transcript_id, "pasted")
-            publish({"kind": "done", "message": "Done", "detail": name})
+            if paste or not self.config.behavior.paste:
+                publish({"kind": "done", "message": "Done", "detail": name})
+            else:
+                publish({"kind": "done", "message": "Copied", "detail": "Paste it where you want"})
+                notify(
+                    f"{name} is on the clipboard",
+                    "The selection changed while the model worked, so nothing was replaced",
+                )
         except InjectionError as exc:
             error = str(exc)
             notify("Couldn’t paste the result", error, urgency="critical")
@@ -2087,8 +2096,18 @@ class TalkiesService:
             "transform": name,
             "transcript_id": transcript_id,
             "error": error,
-            "status": "pasted" if error is None and self.config.behavior.paste else "saved",
+            "status": "pasted" if error is None and paste else "saved",
         }
+
+    def _still_selected(self, selection: str) -> bool:
+        """Whether the text the model was given is still what is selected, read again (the
+        clipboard is left as it was)."""
+
+        try:
+            return self.injector.copy_selection() == selection
+        except InjectionError as exc:
+            LOG.warning("Could not read the selection again: %s", exc)
+            return False
 
     def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
@@ -2684,6 +2703,10 @@ class TalkiesService:
             app_name=active.app_name,
         )
         error = None
+        paste = self.config.behavior.paste
+        if paste and selection and not self._still_selected(selection):
+            # Another selection since (the model took seconds): never pasted over it.
+            paste = False
         try:
             # With the selection still selected, pasting replaces it. The model may take a
             # while: if another app came to the front meanwhile, the paste would replace
@@ -2691,15 +2714,21 @@ class TalkiesService:
             # clipboard (and it is in History).
             self.injector.inject(
                 result,
-                paste=self.config.behavior.paste,
+                paste=paste,
                 target_window_id=active.target_window_id,
                 same_target=True,
             )
-            if self.config.behavior.paste:
+            if paste:
                 self.store.set_status(transcript_id, "pasted")
-            publish(
-                {"kind": "done", "message": "Done", "detail": "Replaced" if selection else "Typed"}
-            )
+            if paste or not self.config.behavior.paste:
+                detail = "Replaced" if selection else "Typed"
+                publish({"kind": "done", "message": "Done", "detail": detail})
+            else:
+                publish({"kind": "done", "message": "Copied", "detail": "Paste it where you want"})
+                notify(
+                    "The result is on the clipboard",
+                    "The selection changed while the model worked, so nothing was replaced",
+                )
         except InjectionError as exc:
             error = str(exc)
             notify("Couldn’t paste the result", error, urgency="critical")
@@ -2712,7 +2741,7 @@ class TalkiesService:
             "instruction": instruction,
             "transcript_id": transcript_id,
             "error": error,
-            "status": "pasted" if error is None and self.config.behavior.paste else "saved",
+            "status": "pasted" if error is None and paste else "saved",
         }
 
     # ---- comparing models ---------------------------------------------------------------------

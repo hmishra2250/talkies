@@ -135,9 +135,12 @@ Settings › Cleanup sets how much Talkies tidies a dictation, in one choice:
 None, Light and Standard set those switches (`behavior.remove_fillers`, `remove_verbal_tics`,
 `backtrack`, `spoken_lists`, `spell_vocabulary`, `context_awareness`); they use no model, and a
 dictation at Standard comes out exactly as with those switches on, as before levels existed.
-Changing one switch in `config.toml` or from the window makes the level Custom. Only Polished
-sends dictations anywhere, and only if Edit text with is Claude Code or Codex. A rewrite set for
-the app, or a held transform, takes the place of Polished for that dictation.
+Changing one switch from the window makes the level Custom. In `config.toml`,
+`behavior.cleanup_level` other than `"custom"` sets the six switches, whatever the file says for
+each; empty follows the switches. None, Light and Standard never send a dictation anywhere by
+themselves; Polished sends each one when Edit text with is Claude Code or Codex. (A rewrite set
+for the app, or a held transform, sends that dictation at any level, and takes the place of
+Polished for it.)
 
 ## Transforms
 
@@ -177,8 +180,8 @@ Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
   read-only sandbox, stopped if it tries to use a tool. It only offers the CLIs it
   finds. Choosing one shows exactly what is sent and waits for you to confirm: the selection and
   your spoken instruction in Command Mode, the selection or dictation for a transform, dictations
-  into apps you set a rewrite for, and every dictation at the Polished level. No audio, history
-  or meetings. `behavior.edit_provider_model` picks the CLI's model; empty uses its default.
+  into apps you set a rewrite for, every dictation at the Polished level, and what you said in a
+  dictation you rewrite again from History. No audio, meetings or other history. `behavior.edit_provider_model` picks the CLI's model; empty uses its default.
 
 If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
 selection is left as it was. Talkies never switches to another provider by itself.
@@ -541,7 +544,7 @@ Useful defaults:
 | `behavior.edit_provider` | `"local"` | Who edits text (Command Mode, transforms, Rewrite by app, Polished): `"local"`, `"claude-cli"` or `"codex-cli"`; the CLIs send that text to Anthropic or OpenAI. See [Who edits text](#who-edits-text) |
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
-| `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"`, `"polished"` or `"custom"`; empty follows the switches. See [Cleanup levels](#cleanup-levels) |
+| `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |

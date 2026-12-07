@@ -101,7 +101,9 @@ await change("edit-provider", "claude-cli");
 await click({ action: "edit-provider-confirm" });
 await H.advance(0);
 return { local, asked, cancelled, sent: H.sent("/api/options").map((r) => r.body),
-  chosen: page().includes(CONSENT), cancel: page().includes("press Cancel on it to stop") };
+  chosen: page().includes(CONSENT), cancel: page().includes("press Cancel on it to stop"),
+  footer: page().includes("the text you ask to edit goes to Anthropic")
+    && !page().includes("Nothing leaves") };
 """,
     )
     assert result == {
@@ -111,6 +113,7 @@ return { local, asked, cancelled, sent: H.sent("/api/options").map((r) => r.body
         "sent": [{"key": "edit_provider", "value": "claude-cli"}],
         "chosen": True,
         "cancel": True,
+        "footer": True,  # the page's last line no longer says nothing leaves
     }
 
 

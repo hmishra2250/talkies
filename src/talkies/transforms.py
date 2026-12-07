@@ -144,22 +144,24 @@ def edit_provider_choices(
                 "name": provider.program,
                 "company": provider.company,
                 "label": f"{provider.program}, on your {provider.plan}",
-                "consent": edit_consent(provider.company, provider.program),
+                "consent": edit_consent(provider.company, provider.program, provider.caveat),
                 "installed": bool(executable),
             }
         )
     return choices
 
 
-def edit_consent(company: str, program: str) -> str:
+def edit_consent(company: str, program: str, caveat: str = "") -> str:
     """What choosing a CLI to edit text sends, and to whom, in the words Settings shows."""
 
-    return (
+    consent = (
         f"Text you ask Talkies to edit is sent to {company} through {program}: the selection "
         "and your spoken instruction in Command Mode, the selection or dictation for a "
-        "transform, dictations into apps you set a rewrite for, and every dictation at the "
-        "Polished cleanup level. Nothing else is sent: no audio, history or meetings."
+        "transform, dictations into apps you set a rewrite for, every dictation at the "
+        "Polished cleanup level, and what you said in a dictation you rewrite again from "
+        "History. Nothing else is sent: no audio, meetings or other history."
     )
+    return f"{consent} {caveat}" if caveat else consent
 
 
 def cloud_editor(

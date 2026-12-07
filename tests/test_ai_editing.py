@@ -118,8 +118,11 @@ def test_settings_offer_each_installed_cli_and_say_what_it_sends() -> None:
     for choice, company in ((claude, "Anthropic"), (codex, "OpenAI")):
         consent = choice["consent"]
         assert f"sent to {company}" in consent
-        for what in ("Command Mode", "transform", "rewrite", "Polished", "no audio"):
+        for what in ("Command Mode", "transform", "rewrite", "Polished", "History", "no audio"):
             assert what in consent
+    # Codex's caveat, as when it writes up meetings: a tool it doesn't know could act first.
+    assert "a new one could act on this computer first" in codex["consent"]
+    assert "could act" not in claude["consent"]
 
     # The chosen CLI stays listed after it is uninstalled, so Settings can say so.
     gone = transforms.edit_provider_choices("codex-cli", find=lambda _name: None)
@@ -322,6 +325,21 @@ def test_a_transform_of_the_selection_asks_with_its_instruction(
     metadata = json.loads(row["metadata_json"])
     assert row["mode"] == "command" and row["app_name"] == "Mail"
     assert metadata["transform_name"] == "Make it formal" and metadata["selection_chars"] == 15
+
+
+def test_a_selection_changed_meanwhile_is_not_replaced(tmp_path: Path, monkeypatch) -> None:
+    # Paragraph A sent to the model, paragraph B selected before it answered: B stays, and
+    # the rewrite of A goes on the clipboard.
+    instance = service(tmp_path, monkeypatch)
+    _local(monkeypatch, "Paragraph A, formally.")
+    selections = iter(["paragraph a", "paragraph b"])
+    instance.injector.copy_selection = lambda: next(selections)
+    pasted: list[bool] = []
+    inject = instance.injector.inject
+    instance.injector.inject = lambda text, **kw: (pasted.append(kw["paste"]), inject(text, **kw))
+    done = instance.handle({"command": "transform", "name": "Make it formal"})
+    assert done["ok"] and done["status"] == "saved"
+    assert pasted == [False]  # copied, not pasted over paragraph b
 
 
 def test_a_transform_needs_a_selection_and_a_known_name(tmp_path: Path, monkeypatch) -> None:
@@ -1011,3 +1029,34 @@ def test_the_talk_key_cannot_take_a_transforms_key(tmp_path, monkeypatch) -> Non
     instance.hotkeys = None
     with pytest.raises(ValueError, match="Make it formal uses that key"):
         instance.set_hotkey("F8")
+
+
+def test_a_level_in_config_toml_sets_the_switches(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('[behavior]\ncleanup_level = "none"\nremove_fillers = true\n')
+    behavior = load_config(path).behavior
+    assert cleanup.switches_of(behavior) == cleanup.LEVEL_SWITCHES["none"]
+    assert cleanup.level_of(behavior) == "none"
+    path.write_text('[behavior]\ncleanup_level = "custom"\nremove_fillers = false\n')
+    behavior = load_config(path).behavior
+    assert behavior.remove_fillers is False and behavior.remove_verbal_tics is True
+    assert cleanup.level_of(behavior) == "custom"
+
+
+def test_transforms_and_their_keys_are_saved_in_one_write(tmp_path: Path, monkeypatch) -> None:
+    from talkies import config as config_module
+
+    path = tmp_path / "config.toml"
+    path.write_text(config_module.DEFAULT_CONFIG)
+    writes: list[str] = []
+    real = config_module._atomic_write_toml
+    monkeypatch.setattr(
+        config_module, "_atomic_write_toml", lambda p, text: (writes.append(text), real(p, text))
+    )
+    config_module.save_named_transforms(
+        {"Spanish": "Translate to Spanish"}, {"Spanish": "F8"}, path
+    )
+    assert len(writes) == 1
+    loaded = load_config(path)
+    assert loaded.named_transforms == {"Spanish": "Translate to Spanish"}
+    assert loaded.transform_keys == {"Spanish": "F8"}

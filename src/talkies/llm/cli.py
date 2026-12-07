@@ -247,9 +247,15 @@ class _CLIProvider:
 
     @property
     def consent(self) -> str:
-        return (
+        consent = (
             f"Meeting transcripts are sent to {self.company} ({self.name}) when you write up notes."
         )
+        return f"{consent} {self.caveat}" if self.caveat else consent
+
+    @property
+    def caveat(self) -> str:
+        """What else the user should know before choosing this CLI, for any use."""
+        return ""
 
     def describe(self) -> dict[str, Any]:
         return {
@@ -415,11 +421,10 @@ class CodexCLI(_CLIProvider):
     plan = "ChatGPT plan"
 
     @property
-    def consent(self) -> str:
+    def caveat(self) -> str:
         return (
-            super().consent + " Codex's tools can't be turned off entirely: Talkies turns off "
-            "the ones it knows and stops Codex the moment it tries one, but a new one could act "
-            "on this computer first."
+            "Codex's tools can't be turned off entirely: Talkies turns off the ones it knows and "
+            "stops Codex the moment it tries one, but a new one could act on this computer first."
         )
 
     def argv(self, work: Path, last_message: Path) -> list[str]:
