@@ -797,19 +797,38 @@ Python has GTK 4, libadwaita and WebKitGTK (the `.deb` brings them), otherwise y
 
 ## Configuration
 
-Every behaviour setting is in Settings and applies without a restart: the switches, the
-language, speech model and microphone (a speech change made during a recording applies when it
-ends), the talk key and voice note key, **Recordings** (what audio is kept, and dictation audio
-for how long), **Meetings** (what happens when a call starts, and how voices are told apart),
-**Meeting notes** (the local model's server and name, or the subscription's model) and
-**Advanced** (clipboard restore and its delay, and when the speech model's memory is released).
-Everything is saved to `~/.config/talkies/config.toml`. Only the recorder, the sample rate and
-the speech model's compute settings (`device`, `compute_type`, `beam_size`, `cpu_threads`,
-`vad_filter`) are in that file alone; after editing it, restart the service:
+Every setting is in Settings and applies without a restart: the switches, the language,
+speech model and microphone, the talk key and voice note key, **Recordings** (what audio is
+kept, and dictation audio for how long), **Meetings** (what happens when a call starts, and how
+voices are told apart), **Meeting notes** (the local model's server and name, or the
+subscription's model) and **Advanced**: clipboard restore and its delay, when the speech model's
+memory is released, how Talkies records and how the speech model runs. Everything is saved to
+`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
-```bash
-talkies restart    # systemctl --user restart talkies.service on Linux; the app's service on macOS
-```
+**Advanced** applies its recording and speech model settings between recordings, never during
+one:
+
+- **Records with**, **Sample rate** and **Microphone channels** (`audio.recorder`,
+  `audio.sample_rate`, `audio.channels`) apply from the next recording. A recording under way
+  keeps the rate and recorder it started with.
+- **Runs Whisper on**, **Whisper precision**, **CPU threads**, **Whisper search width**,
+  **Skips silence before Whisper transcribes**, **Whisper prompt** and **Never goes online to
+  transcribe** (`transcription.device`, `compute_type`, `cpu_threads`, `beam_size`,
+  `vad_filter`, `initial_prompt`, `offline`) reload the speech model at once when nothing is
+  recording, as choosing another model does, or as soon as the recording under way ends. The
+  model loads again in the background if it was loaded.
+
+Settings shows only what applies to the computer it runs on. On a Mac, Parakeet runs on the GPU
+with MLX, so there is no device to choose and the CPU threads and precision are Whisper's
+alone; on Linux, **Runs Whisper on** appears where there is an NVIDIA driver, and the 16-bit
+precisions only for CUDA (CTranslate2 can't load them on the CPU). **Records with** lists the
+ffmpeg program where it is installed and the built-in recorder (PyAV) where it can open the
+microphones (always in the packaged Mac app); the `TALKIES_RECORDER` environment variable, set,
+overrides the setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off live
+transcription and the pill's live words, since the speech models hear 16 kHz.
+
+Changing `config.toml` by hand still works; run `talkies restart` afterwards so the service
+reads it again.
 
 Useful defaults:
 
@@ -861,9 +880,15 @@ Useful defaults:
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
-| `transcription.beam_size` | `1` | Default dictation decoding beam size |
+| `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
+| `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |
+| `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
+| `transcription.vad_filter` | `true` | Whisper skips stretches without speech |
+| `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
+| `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else PyAV in-process), `"ffmpeg"` or `"pyav"` |
+| `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
 
 Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).
 Transforms are under `[named_transforms]` (name = instruction) and their shortcuts under

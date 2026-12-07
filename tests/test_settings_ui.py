@@ -725,3 +725,31 @@ return { toast: nodes.toast.textContent };
 """,
     )
     assert result == {"toast": "Saved. It applies once this recording ends"}
+
+
+def test_two_changes_in_a_row_leave_the_newest_model_loaded(tmp_path: Path, monkeypatch) -> None:
+    # Seen live: a second change while the first one's model loaded left the newest cold.
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance, "model_ready", lambda: True)
+
+    class Cold(FakeTranscriber):
+        def __init__(self, then=None) -> None:
+            self.loaded, self.then = False, then
+
+        def load(self) -> None:
+            if self.then is not None:
+                instance.transcriber = self.then  # Settings rebuilt it meanwhile
+            self.loaded = True
+
+    newest = Cold()
+    instance.transcriber = Cold(then=newest)
+    instance.warm_model()
+    assert newest.loaded is True
+
+
+def test_a_refused_setting_is_not_reported_as_a_fault(tmp_path: Path, monkeypatch) -> None:
+    notified: list = []
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.notify", lambda *args, **_: notified.append(args))
+    assert _set(instance, "beam_size", 99)["ok"] is False
+    assert notified == []  # the window says why; no "Something went wrong"

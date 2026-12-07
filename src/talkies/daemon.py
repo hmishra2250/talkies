@@ -864,9 +864,15 @@ class TalkiesService:
             LOG.info("No speech model downloaded yet (%s)", self.config.transcription.model)
             return
         try:
-            self.transcriber.load()
+            while True:
+                transcriber = self.transcriber
+                transcriber.load()
+                # Settings replaced it while it loaded (two changes in a row): load the new one
+                # too, or the next dictation would wait for it.
+                if transcriber is self.transcriber:
+                    break
             self._last_model_activity = time.monotonic()
-            LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
+            LOG.info("Loaded %s on %s", self._model_name, transcriber.backend)
         except Exception as exc:
             LOG.exception("Model warm-up failed")
             notify("Couldn’t load the speech model", str(exc), urgency="critical")
@@ -5245,6 +5251,11 @@ class TalkiesService:
             if isinstance(exc, RuntimeError) and str(exc).startswith("Already recording"):
                 # A second start while something records (a menu, a shortcut): not a fault.
                 LOG.info("Request refused: %s (%s)", command, exc)
+                return {"ok": False, "error": str(exc)}
+            if command == "set_option" and isinstance(exc, ValueError):
+                # A value Settings checks and refuses (out of range, not on this computer): the
+                # window shows why; nothing went wrong in the service.
+                LOG.info("Setting refused: %s", exc)
                 return {"ok": False, "error": str(exc)}
             LOG.exception("Request failed: %s", command)
             notify("Something went wrong", str(exc), urgency="critical")

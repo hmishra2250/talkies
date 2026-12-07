@@ -136,8 +136,9 @@ never pasted anywhere.
 Speech model, language and microphone (Automatic picks a headset over the built-in one); one
 cleanup level (None, Light, Standard, Polished, or Custom for each switch); meeting detection,
 speaker separation and who writes up meetings; who edits text; your calendar; how long audio is
-kept; style and rewrite by app; transforms with their shortcuts. Every setting is here, and
-applies at once.
+kept; style and rewrite by app; transforms with their shortcuts; under Advanced, the recorder,
+sample rate and how the speech model runs. Every setting is here, and applies at once, or from
+the next recording for the recorder and the speech model.
 
 </td>
 </tr>
@@ -557,10 +558,9 @@ Known limits:
 - **Cleanup in meetings:** meeting lines keep verbal tics, backtracking and spoken commands as
   said, but "um"/"uh" are dropped (if that switch is on) and your dictionary's spellings apply.
 - **One operation at a time:** the service transcribes one stop at a time.
-- **Settings:** every behaviour setting is in the window and applies without a restart (speech
-  changes between recordings). Only the recorder, sample rate and the speech model's compute
-  settings (`device`, `compute_type`, `beam_size`, `cpu_threads`) are `config.toml` alone, and
-  need `talkies restart`.
+- **Settings:** every setting is in the window and applies without a restart. The recorder,
+  sample rate and the speech model's compute settings (Settings › Advanced) apply between
+  recordings, never during one: the next recording uses them, and the speech model reloads.
 - **Screen reading from pixels (OCR) is Mac-only.** Linux reads windows through AT-SPI; apps
   that don't describe themselves there (some Electron apps without accessibility turned on) give
   no names.
