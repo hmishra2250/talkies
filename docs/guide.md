@@ -4,6 +4,9 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 - [Dictation](#dictation)
 - [Command Mode](#command-mode)
+- [Cleanup levels](#cleanup-levels)
+- [Transforms](#transforms)
+- [Who edits text](#who-edits-text)
 - [Transcribe files](#transcribe-files)
 - [Coming from Wispr Flow](#coming-from-wispr-flow)
 - [Cancel, undo and corrections](#cancel-undo-and-corrections)
@@ -77,13 +80,16 @@ Browsers count as "everything else", whatever the page. Snippets keep their own 
 ### Rewrite by app
 
 Save an instruction for an app (Settings › Rewrite by app, or `[transforms]`), such as
-`"Slack" = "Turn this into a short, friendly Slack message"`, and the model that writes meeting
-notes on this computer (Ollama, LM Studio or llama-server) rewrites each cleaned dictation into
-that app before it is pasted. No app has one until you add it. Only local models are used:
-dictations are never sent to Claude Code or Codex. If no local model answers within
-`behavior.transform_timeout_seconds` (4 s), the answer is empty, or the dictation is longer than
-6,000 characters, the dictation is pasted as spoken and the pill says why. History shows what
-you said, with **Use what you said** and **Rewrite again**.
+`"Slack" = "Turn this into a short, friendly Slack message"`, and the model under
+[Edit text with](#who-edits-text) rewrites each cleaned dictation into that app before it is
+pasted. No app has one until you add it. With a local model (Ollama, LM Studio or llama-server)
+nothing leaves the computer; with Claude Code or Codex, the dictations into those apps are sent
+to Anthropic or OpenAI. The pill shows the rewrite working, with a Cancel button. If the model
+doesn't answer within `behavior.transform_timeout_seconds` (4 s, local) or
+`behavior.cloud_edit_timeout_seconds` (30 s, Claude Code or Codex), the answer is empty, the
+dictation is longer than 6,000 characters, or you press Cancel, the dictation is pasted as
+spoken and the pill says why. History shows what you said, with **Use what you said** and
+**Rewrite again**.
 
 ### Linux hotkey
 
@@ -107,10 +113,86 @@ events, so they work as toggles, not as hold shortcuts.
 Select some text, run `talkies command` (bind it to a shortcut), say what to do with it ("make
 this more formal", "turn this into bullet points", "translate to Spanish") and run it again: the
 selection is replaced by the result. With nothing selected, the answer is typed where the cursor
-is ("write a polite no to this invitation"). It needs a local model server, the one that writes
-meeting notes: [Ollama](https://ollama.com) or LM Studio with any chat model (set
-`behavior.notes_model` to pick one), so the text never leaves the computer. The recording is not
-kept; History keeps the instruction and the result.
+is ("write a polite no to this invitation"). The model under [Edit text with](#who-edits-text)
+does the edit: by default a local model server, [Ollama](https://ollama.com) or LM Studio with
+any chat model (set `behavior.notes_model` to pick one), so the text never leaves the computer;
+or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
+button (Esc does not cancel it: the key goes to the app). The recording is not kept; History
+keeps the instruction, the result, and who edited it.
+
+## Cleanup levels
+
+Settings › Cleanup sets how much Talkies tidies a dictation, in one choice:
+
+| Level | What it does |
+| --- | --- |
+| **None** | The words as transcribed. Spoken punctuation, "new line", snippets, your dictionary and style by app still apply |
+| **Light** | Leaves out "um" and "uh", spells your dictionary words your way, and spells names as they appear on screen |
+| **Standard** (default) | Light, and also leaves out verbal tics, keeps the words you correct to ("scratch that"), and writes spoken lists as lists |
+| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. If it fails, takes too long or you press Cancel, the Standard text is pasted |
+| **Custom** | Shows the six switches behind the levels, to set each yourself |
+
+None, Light and Standard set those switches (`behavior.remove_fillers`, `remove_verbal_tics`,
+`backtrack`, `spoken_lists`, `spell_vocabulary`, `context_awareness`); they use no model, and a
+dictation at Standard comes out exactly as with those switches on, as before levels existed.
+Changing one switch in `config.toml` or from the window makes the level Custom. Only Polished
+sends dictations anywhere, and only if Edit text with is Claude Code or Codex. A rewrite set for
+the app, or a held transform, takes the place of Polished for that dictation.
+
+## Transforms
+
+A transform is a named instruction (Settings › Transforms, or `[named_transforms]`), such as
+`"Make it formal" = "Rewrite this in a clear, formal tone."`, with an optional shortcut
+(`[transform_keys]`, such as `"Make it formal" = "Control+Alt+f"`). Three come ready: Fix grammar,
+Make it formal and Make it shorter; none has a shortcut until you give it one.
+
+- **Tap the shortcut with text selected:** the selection is replaced by the rewrite. With nothing
+  selected, the pill says to select some text.
+- **Hold the shortcut and speak:** Talkies listens while you hold it (just as with the talk key),
+  then pastes the dictation rewritten by the transform. If the model fails, what you said is
+  pasted as spoken.
+- **Menu:** Transform Selection in the Mac menu bar or the Linux top-bar menu.
+- **Terminal:** `talkies transform "Make it formal"`; `talkies transform` lists them.
+
+A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
+function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The
+talk key, and on the Mac ⌃⌘V, ⌃⌘C and ⌃⌘M, can't be used, nor can one transform's shortcut be
+another's. On the Mac, Talkies keeps a transform's keys from the app in front. On Linux (X11),
+Talkies listens to the keyboard alongside the app in front, which also sees the keys: choose a
+combination it doesn't use, such as Ctrl+Alt and a letter. Shortcuts are not yet tested on Wayland.
+
+The rewrite is done by the model under [Edit text with](#who-edits-text), with the pill showing
+it working and a Cancel button. History saves each one: the instruction, how long the selection
+was, the result, and who edited it.
+
+## Who edits text
+
+Settings › AI editing › **Edit text with** chooses the model for Command Mode, transforms,
+Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
+
+- **A model on this computer** (`"local"`, the default): Ollama, LM Studio or llama-server, the
+  same one that writes meeting notes. Nothing leaves the computer.
+- **Claude Code** (`"claude-cli"`) or **Codex** (`"codex-cli"`), once installed and signed in, on
+  the plan you already pay for. Talkies runs Claude Code with its tools off, and Codex in its
+  read-only sandbox, stopped if it tries to use a tool. It only offers the CLIs it
+  finds. Choosing one shows exactly what is sent and waits for you to confirm: the selection and
+  your spoken instruction in Command Mode, the selection or dictation for a transform, dictations
+  into apps you set a rewrite for, and every dictation at the Polished level. No audio, history
+  or meetings. `behavior.edit_provider_model` picks the CLI's model; empty uses its default.
+
+If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
+selection is left as it was. Talkies never switches to another provider by itself.
+
+Measured on an Apple-silicon Mac (December 2026), from start to answer, for a one-sentence edit
+of invented text, through Talkies' own paths (transform of a selection, Command Mode, Polished):
+
+| Edit text with | Seconds |
+| --- | --- |
+| Claude Code (its default model) | 2.5–2.9 |
+| Codex (its default model) | 6.6–7.4 |
+
+A local model's speed depends on the model and the computer. Cancel stops the CLI at once (its
+process is ended).
 
 ## Transcribe files
 
@@ -335,6 +417,7 @@ The defaults match Wispr Flow:
 | **Control+Command+V** | Paste the last transcript again |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
+| A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |
 
 A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation set under
 System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
@@ -348,7 +431,7 @@ while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **
 Note**, **Record Meeting** (named after a call Talkies noticed, such as **Record Zoom Meeting**),
 **Cancel Recording**, **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Transcript** (⌃⌘C),
-**Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), the
+**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), the
 permission status, **Open at Login**, and **Quit Talkies**, which also stops the background
 service. `talkies dashboard` opens the same window from a terminal.
 
@@ -454,7 +537,11 @@ Useful defaults:
 | `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
-| `behavior.transform_timeout_seconds` | `4.0` | How long Rewrite by app may take before the dictation is pasted as spoken |
+| `behavior.transform_timeout_seconds` | `4.0` | How long a local model may take to rewrite a dictation (Rewrite by app, Polished) before it is pasted as spoken |
+| `behavior.edit_provider` | `"local"` | Who edits text (Command Mode, transforms, Rewrite by app, Polished): `"local"`, `"claude-cli"` or `"codex-cli"`; the CLIs send that text to Anthropic or OpenAI. See [Who edits text](#who-edits-text) |
+| `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
+| `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"`, `"polished"` or `"custom"`; empty follows the switches. See [Cleanup levels](#cleanup-levels) |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.beam_size` | `1` | Default dictation decoding beam size |
@@ -462,6 +549,8 @@ Useful defaults:
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
 
 Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).
+Transforms are under `[named_transforms]` (name = instruction) and their shortcuts under
+`[transform_keys]` (name = keys); an empty `[named_transforms]` table means none.
 
 The speech model downloads only when you ask: **Download the speech model** on Home (or in the
 Mac menu bar), `talkies download-model`, or `talkies setup`. Once the download finishes, Talkies
@@ -529,6 +618,7 @@ talkies write-up        # write up the latest meeting (--template, --with local|
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
 talkies command         # Command Mode: run, say what to do, run again
+talkies transform NAME  # rewrite the selected text with a transform; no name lists them
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Desktop / Claude Code (see docs/mcp.md)

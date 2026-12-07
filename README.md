@@ -129,8 +129,9 @@ never pasted anywhere.
 
 ### Settings
 
-Speech model, language and microphone; filler and verbal-tic removal; spoken lists and
-corrections; speaker separation; who writes up meetings; style and rewrite by app.
+Speech model, language and microphone; one cleanup level (None, Light, Standard, Polished, or
+Custom for each switch); speaker separation; who writes up meetings and who edits text; style
+and rewrite by app; transforms with their shortcuts.
 
 </td>
 </tr>
@@ -141,6 +142,7 @@ corrections; speaker separation; who writes up meetings; style and rewrite by ap
 </table>
 
 Also: [Command Mode](docs/guide.md#command-mode) (select text, say what to do with it),
+[transforms](docs/guide.md#transforms) (named rewrites on a shortcut, such as "Make it formal"),
 [file transcription to text or subtitles](docs/guide.md#transcribe-files),
 [import from Wispr Flow](docs/guide.md#coming-from-wispr-flow),
 [model comparison on your own recordings](docs/guide.md#compare-models-and-benchmark-your-voice),
@@ -305,9 +307,29 @@ written up and made private like meetings.
   Discord, Teams) are casual by default, without a final full stop; email, code and everything
   else are written as said. Styles: "as-said", "formal", "casual", "lowercase".
 - **Rewrite by app** (Settings › Rewrite by app, or `[transforms]`): save an instruction for an
-  app, such as "Turn this into a short, friendly Slack message", and a model on your computer
-  rewrites each dictation into that app before it is pasted. Local models only; if none answers
-  within 4 seconds, the dictation is pasted as spoken. History keeps what you said.
+  app, such as "Turn this into a short, friendly Slack message", and the model under **Edit text
+  with** rewrites each dictation into that app before it is pasted. If it fails, takes too long
+  (4 seconds for a local model, 30 for Claude Code or Codex), or you press Cancel on the pill,
+  the dictation is pasted as spoken. History keeps what you said.
+
+</details>
+
+<details>
+<summary><b>AI editing</b>: cleanup levels, transforms, and who edits</summary>
+
+- **Cleanup** (Settings › Cleanup): **None** (as transcribed), **Light** (no "um" and "uh"; your
+  spellings), **Standard** (also verbal tics, corrections and spoken lists; the default),
+  **Polished** (Standard, then a model smooths each dictation), or **Custom** to set each switch.
+  Only Polished uses a model.
+- **Transforms** (Settings › Transforms): a name and an instruction, such as "Make it formal",
+  with an optional shortcut. Select text and tap the shortcut to rewrite it in place; hold it and
+  speak to dictate, then rewrite. Also in the menu bar or top-bar menu, and `talkies transform`.
+  Three come ready: Fix grammar, Make it formal, Make it shorter.
+- **Edit text with** (Settings › AI editing): who does Command Mode, transforms, Rewrite by app
+  and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude Code or
+  Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits for
+  you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
+  about 7 seconds. The pill shows the edit working, with a Cancel button.
 
 </details>
 
@@ -337,6 +359,7 @@ talkies write-up        # write up the latest meeting (--template, --with local|
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Maya, --again, --people)
 talkies command         # Command Mode: say what to do with the selected text
+talkies transform NAME  # rewrite the selected text with a transform (no name lists them)
 talkies transcribe F    # audio or video files to text, SRT or VTT
 talkies import-wispr    # bring over Wispr Flow's dictionary (and --history)
 talkies mcp             # MCP server for Claude Desktop / Claude Code
@@ -358,7 +381,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, and **Ask about your meetings** sends the matching excerpts, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it |
 | What Talkies reads on screen for spelling names (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
-| Rewrite by app and Command Mode (local models only, on `localhost`) | |
+| Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level) goes through that CLI to Anthropic or OpenAI. No audio, history or meetings. Off by default; Talkies asks you to confirm |
 
 - **Private meetings and notes are never sent**, by any of the routes above.
 - **No telemetry, no account.** Transcribing never contacts the network
