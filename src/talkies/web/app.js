@@ -48,6 +48,7 @@ const IC = {
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   back: '<path d="m15 6-6 6 6 6"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  share: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
 };
 
 function svg(name, style = "", cls = "") {
@@ -143,6 +144,17 @@ const S = {
   recent: [],
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
+  multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
+  folders: [], // { id, name, rule, count } (/api/folders)
+  // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
+  fold: { open: false, editing: null, name: "", rule: "", error: "" },
+  newFolder: null, // { ids, name }: "New folder…" chosen for these items, its name being typed
+  destinations: [], // send-to destinations, without their secrets (/api/destinations)
+  // Settings' destination form: open for a new one, or editing one (its id), with what is typed.
+  dest: { open: false, editing: "", kind: "webhook", name: "", url: "", token: "", parent_kind: "page", parent_id: "", title_property: "Name", error: "", fields: {} },
+  // The Send to panel of the item shown: where, which parts, what would go, and how it went.
+  send: null, // { id, destination, parts: [], preview, loading, busy, error }
+  titleEdit: null, // { id, text }: a meeting or note being renamed
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
@@ -163,8 +175,11 @@ const S = {
   askWith: "claude",
   notesModel: undefined, // the model that writes up meetings: null when none is running
   notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
-  templates: [],
+  templates: [], // write-up templates: built in, then the user's own (/api/templates)
   template: "general",
+  // Settings' template form: open for a new one, or editing one of the user's (its id), with
+  // what is typed kept across redraws, and the service's complaints by field.
+  tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
   writing: [],
   mtgShape: "",
   reading: false, // at phone width: History shows the selected item's page instead of the list
@@ -250,7 +265,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -259,7 +274,7 @@ async function load(page, { fresh = false } = {}) {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await loadSpeech();
+      await Promise.all([loadSpeech(), loadTemplates(), loadFolders(), loadDestinations()]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -317,6 +332,11 @@ async function loadHealth() {
 function hasUnsavedWork() {
   if (S.editing || notesDraft) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
+  if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
+  if (S.tpl.editing) return true;
+  if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
+  if (S.newFolder?.name.trim() || S.titleEdit) return true;
+  if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -372,6 +392,7 @@ async function loadRecent() {
 function historyQuery(extra = {}) {
   const query = new URLSearchParams({ limit: "40", ...extra });
   if (S.hist.query) query.set("query", S.hist.query);
+  if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("status", "failed");
   return query;
@@ -391,9 +412,30 @@ async function loadHistory({ reset = false, append = false } = {}) {
     if (reset) S.hist.items = [];
   }
   S.hist.loaded = true;
+  if (!append) {
+    // Items chosen for a move that the filter or search now hides are no longer chosen: a
+    // move files only what is shown.
+    const shown = new Set(S.hist.items.map((item) => item.id));
+    for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
+    if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
+  }
   if (!S.hist.items.some((item) => item.id === S.sel)) {
     S.sel = S.hist.items[0]?.id ?? null;
     S.editing = false;
+  }
+}
+
+async function loadFolders() {
+  try {
+    const response = await getJson("/api/folders");
+    S.folders = response.folders || [];
+  } catch {
+    S.folders = []; /* an older service: no folders */
+  }
+  // A folder chosen as History's filter and deleted since (elsewhere): show everything.
+  if (S.hist.filter.startsWith("folder:") && S.hist.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === S.hist.filter)) {
+    S.hist.filter = "all";
+    S.hist.stale = true;
   }
 }
 
@@ -552,6 +594,9 @@ function histFilters() {
     ["note", "Voice notes"],
     ["meeting", "Meetings"],
     ["failed", failed ? `Didn’t catch (${fmt(failed)})` : "Didn’t catch"],
+    // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
+    ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
+    ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
   ];
 }
 
@@ -1131,6 +1176,11 @@ function updateHistory() {
       .join("") +
     (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
   const shownId = detail.dataset.shown;
+  if (S.multi.size > 1) {
+    detail.innerHTML = bulkCard();
+    detail.dataset.shown = "";
+    return;
+  }
   detail.innerHTML = item ? detailCard(item) : "";
   // The pane fades in when it shows another item, not on every redraw of the same one.
   if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
@@ -1148,14 +1198,18 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
-    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${item.id === S.sel}"`
+    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
   return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
 }
 
 function detailCard(item) {
   const failed = item.status === "failed";
-  const head = `<div class="dh"><b>${esc(appName(item))}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+  const titled = item.mode === "meeting" || item.mode === "note";
+  const renaming = titled && S.titleEdit?.id === item.id;
+  const head = renaming
+    ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
+    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
   const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
@@ -1167,7 +1221,7 @@ function detailCard(item) {
     return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
       <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
       ${discarded}${player(item)}
-      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div></div>`;
+      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
@@ -1184,7 +1238,7 @@ function detailCard(item) {
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
@@ -1206,7 +1260,9 @@ function detailCard(item) {
   return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+    ${long ? sendRow(item) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    ${folderRow([item.id], item.folder_id)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
@@ -1319,13 +1375,360 @@ function player(item) {
   return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
 }
 
+/* Send to other tools: a webhook (Zapier, Make, n8n), Slack or Notion, set up in Settings.
+   Nothing goes until the user presses Send, after seeing exactly what will go; or by itself
+   after a write-up, for a destination they set to. Private meetings never go. */
+
+async function loadDestinations() {
+  try {
+    const response = await getJson("/api/destinations");
+    S.destinations = response.destinations || [];
+  } catch {
+    S.destinations = []; /* an older service */
+  }
+}
+
+const SEND_PARTS = [["notes", "Notes"], ["transcript", "Transcript"]];
+
+function sendRecords(item) {
+  const sends = item.metadata?.sends || {};
+  return Object.entries(sends)
+    .map(([id, record]) => {
+      const dest = S.destinations.find((d) => d.id === id);
+      const name = esc(dest?.name || record.name || "a destination");
+      const when = esc(timeLabel(record.at));
+      if (record.ok) return `<p class="why">${record.auto ? "Sent by itself" : "Sent"} to <b>${name}</b> at ${when}.</p>`;
+      const retry = dest ? ` <button type="button" class="link" data-action="send-retry" data-dest="${esc(id)}" data-parts="${esc((record.parts || []).join(","))}">Retry</button>` : "";
+      return `<p class="why err">Couldn’t send to <b>${name}</b> at ${when}: ${esc(record.error || "it failed")}.${retry}</p>`;
+    })
+    .join("");
+}
+
+function sendRow(item) {
+  if (item.metadata?.private) return '<p class="why">Private: Talkies doesn’t send it anywhere.</p>';
+  const panel = S.send?.id === item.id ? sendPanel(item) : "";
+  const button = S.destinations.length
+    ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
+    : `<button type="button" class="link" data-page-link="settings">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
+  return `<div class="acts send-row">${button}</div>${sendRecords(item)}${panel}`;
+}
+
+function sendPanel(item) {
+  const x = S.send;
+  const dest = S.destinations.find((d) => d.id === x.destination) || S.destinations[0];
+  const options = S.destinations.map((d) => `<option value="${esc(d.id)}"${d.id === dest?.id ? " selected" : ""}>${esc(d.name)} (${esc(d.kind_label)})</option>`).join("");
+  const parts = SEND_PARTS.map(([key, label]) => `<button type="button" class="chip" data-action="send-part" data-part="${key}" aria-pressed="${x.parts.includes(key)}">${label}</button>`).join("");
+  let shown = '<p class="note">Choose what to send.</p>';
+  if (x.loading) shown = '<p class="note">Putting it together…</p>';
+  else if (x.problem) shown = `<p class="note">${esc(x.problem)}</p>`;
+  else if (x.preview) {
+    const p = x.preview;
+    const headers = Object.entries(p.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
+    const later = (p.follow_on || []).map((r) => `<pre>${esc(`${r.method} ${r.address}\n${headers}\n\n${r.body}`)}</pre>`).join("");
+    shown = `<details class="preview" open><summary>Exactly what will be sent</summary><pre>${esc(`${p.method} ${p.address}\n${headers}\n\n${p.body}`)}</pre>${p.more ? `<p class="note">${esc(p.more)}</p>` : ""}${later}</details>`;
+  }
+  const error = x.error ? `<p class="why err" role="alert">Couldn’t send: ${esc(x.error)}</p>` : "";
+  const ready = x.preview && !x.loading && !x.busy;
+  return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
+    ${shown}${error}
+    <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
+}
+
+async function sendPreview() {
+  const x = S.send;
+  if (!x) return;
+  x.preview = null;
+  x.problem = "";
+  x.error = "";
+  if (!x.parts.length) {
+    updateHistory();
+    return;
+  }
+  x.loading = true;
+  updateHistory();
+  const asked = JSON.stringify([x.destination, x.parts]);
+  try {
+    const response = await sendJson(`/api/transcripts/${x.id}/send`, "POST", { destination: x.destination, parts: x.parts, preview: true });
+    if (S.send === x && asked === JSON.stringify([x.destination, x.parts])) x.preview = response.preview;
+  } catch (error) {
+    if (S.send === x) x.problem = error.message;
+  }
+  if (S.send === x) x.loading = false;
+  if (S.page === "history") updateHistory();
+}
+
+async function sendNow(id) {
+  const x = S.send?.id === id ? S.send : null;
+  if (!x?.preview) return;
+  x.busy = true;
+  x.error = "";
+  updateHistory();
+  try {
+    // The preview's fingerprint: what was shown is what goes, or nothing does.
+    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination: x.destination, parts: x.parts, fingerprint: x.preview.fingerprint });
+    if (response.item) replaceItem(response.item);
+    if (S.send === x) S.send = null;
+    showToast(response.message || "Sent");
+  } catch (error) {
+    x.busy = false;
+    if (error.body?.changed) {
+      await sendPreview();
+      x.problem = "";
+      x.error = "";
+      showToast(error.message, "error");
+    } else x.error = error.message;
+    // The pane says how it went: read the item again for the failure it kept.
+    try {
+      replaceItem((await getJson(`/api/transcripts/${id}`)).item);
+    } catch {
+      /* deleted meanwhile */
+    }
+  }
+  if (S.page === "history") updateHistory();
+}
+
+function openSend(item, destination = "", parts = null) {
+  const hasNotes = Boolean(item.metadata?.summary || item.metadata?.notes);
+  const known = S.destinations.some((d) => d.id === destination);
+  S.send = { id: item.id, destination: known ? destination : S.destinations[0]?.id || "", parts: parts?.length ? parts : hasNotes ? ["notes"] : ["transcript"], preview: null, loading: false, busy: false, error: "", problem: "" };
+  sendPreview();
+}
+
+/* Settings: the destinations, each with what it sends by itself after a write-up. */
+const DEST_KINDS = [
+  ["webhook", "Webhook (Zapier, Make, n8n)"],
+  ["slack", "Slack"],
+  ["notion", "Notion"],
+];
+const DEST_AUTO = [
+  ["", "Only when you press Send"],
+  ["notes", "The notes, after each write-up"],
+  ["notes,transcript", "Notes and transcript, after each write-up"],
+];
+const DEST_HELP = {
+  webhook: "Talkies posts JSON to this address: the title, date, length and folder, with the notes and transcript you choose. Zapier’s Catch Hook, Make’s custom webhook and n8n’s Webhook node take it.",
+  slack: "In Slack, add an incoming webhook for the channel (Apps, Incoming WebHooks), and paste its address here. Talkies posts one message.",
+  notion: "Make an internal integration at notion.so/my-integrations, connect it to the page (its ••• menu, Connections), and paste the integration’s key and the page’s link. Talkies adds a page under it. For a database with several data sources, choose A data source and paste that source’s id.",
+};
+
+function destinationGroup() {
+  const d = S.dest;
+  const rows = S.destinations
+    .filter((dest) => dest.id !== d.editing)
+    .map((dest) => {
+      const auto = dest.auto_send ? dest.auto_parts.join(",") : "";
+      const select = `<select class="pop" data-input="dest-auto" data-id="${esc(dest.id)}" aria-label="When ${esc(dest.name)} gets meetings">${DEST_AUTO.map(([value, label]) => `<option value="${value}"${value === auto ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+      return `<div class="fr"><span><b>${esc(dest.name)} <span class="tag">${esc(dest.kind_label)}</span></b><span class="s">Sends to ${esc(dest.where)}</span></span><span class="acts" style="margin:0">${select}<button type="button" class="btn" data-action="dest-edit" data-id="${esc(dest.id)}">Edit</button><button type="button" class="icon-btn" data-action="dest-delete" data-id="${esc(dest.id)}" aria-label="Remove ${esc(dest.name)}" title="Remove">${svg("x")}</button></span></div>`;
+    });
+  if (d.open || d.editing) {
+    const err = (key) => (d.fields?.[key] ? `<span class="s err">${esc(d.fields[key])}</span>` : "");
+    const kept = d.editing ? "Saved. Paste a new one to change it" : "";
+    const kind = d.editing
+      ? ""
+      : `<label>Send to${err("kind")}<select class="pop" name="kind" data-input="dest-kind" aria-label="Kind">${DEST_KINDS.map(([value, label]) => `<option value="${value}"${value === d.kind ? " selected" : ""}>${label}</option>`).join("")}</select></label>`;
+    const fields = d.kind === "notion"
+      ? `<label>Integration key${err("token")}<input class="field" type="password" name="token" data-input="dest-token" maxlength="300" value="${esc(d.token)}" placeholder="${esc(kept || "ntn_…")}" autocomplete="off" spellcheck="false"></label>
+        <label>Add pages under${err("parent")}<select class="pop" name="parent_kind" data-input="dest-parent-kind" aria-label="Add pages under"><option value="page"${d.parent_kind !== "database" ? " selected" : ""}>A page</option><option value="database"${d.parent_kind === "database" ? " selected" : ""}>A database</option><option value="data_source"${d.parent_kind === "data_source" ? " selected" : ""}>A data source of a database</option></select></label>
+        <label>Its link or id<input class="field" name="parent_id" data-input="dest-parent-id" maxlength="400" value="${esc(d.parent_id)}" placeholder="${esc(kept ? "Saved. Paste another to change it" : "https://www.notion.so/…")}" autocomplete="off" spellcheck="false"></label>
+        ${d.parent_kind !== "page" ? `<label>The database’s title column<input class="field" name="title_property" data-input="dest-title-property" maxlength="100" value="${esc(d.title_property)}" placeholder="Name" autocomplete="off" spellcheck="false"></label>` : ""}`
+      : `<label>Address${err("url")}<input class="field" type="password" name="url" data-input="dest-url" maxlength="2000" value="${esc(d.url)}" placeholder="${esc(kept || (d.kind === "slack" ? "https://hooks.slack.com/services/…" : "https://hooks.zapier.com/…"))}" autocomplete="off" spellcheck="false"></label>`;
+    rows.push(`<form class="addform stack" data-form="dest">${kind}
+      <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
+      ${fields}
+      <p class="note">${esc(DEST_HELP[d.kind])}</p>
+      ${d.error ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${d.editing ? "Save" : "Add"}</button><button type="button" class="btn" data-action="dest-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
+  }
+  return ["Send to other tools", rows, `Nothing is sent until you press Send on a meeting or voice note, or choose above to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`];
+}
+
+function destDraft(dest) {
+  return { open: !dest, editing: dest?.id || "", kind: dest?.kind || "webhook", name: dest?.name || "", url: "", token: "", parent_kind: dest?.parent_kind || "page", parent_id: "", title_property: dest?.title_property || "Name", error: "", fields: {} };
+}
+
+async function changeDestination(body, done) {
+  try {
+    const response = await sendJson("/api/destinations", "POST", body);
+    S.destinations = response.destinations || S.destinations;
+    if (body.action === "save") S.dest = { ...destDraft(null), open: false };
+    showToast(done(response.destination));
+  } catch (error) {
+    if (body.action === "save") {
+      S.dest.error = error.message;
+      S.dest.fields = error.body?.fields || {};
+    } else showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Folders: where an item is filed, chosen in its pane, or for several chosen in the list. */
+
+function folderOptions(current) {
+  return `<option value=""${current == null ? " selected" : ""}>None</option>${S.folders
+    .map((f) => `<option value="${f.id}"${f.id === current ? " selected" : ""}>${esc(f.name)}</option>`)
+    .join("")}<option value="new">New folder…</option>`;
+}
+
+function newFolderForm(ids) {
+  const nf = S.newFolder;
+  if (!nf || nf.ids.join() !== ids.join()) return "";
+  return `<form class="askq" data-form="new-folder"><input class="field" name="name" data-input="new-folder-name" maxlength="60" required value="${esc(nf.name)}" placeholder="Folder name" aria-label="New folder’s name" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Make and move</button><button type="button" class="btn" data-action="new-folder-cancel">Cancel</button></form>`;
+}
+
+function folderRow(ids, current) {
+  const several = mac() ? "⌘-click" : "Ctrl-click";
+  return `<div class="acts folder-row"><span class="note">Folder</span><select class="field sel" data-input="item-folder" aria-label="Folder" title="To file several at once, ${several} or Shift-click them in the list">${folderOptions(current ?? null)}</select></div>${newFolderForm(ids)}`;
+}
+
+function bulkCard() {
+  const ids = [...S.multi];
+  const chosen = S.hist.items.filter((item) => S.multi.has(item.id));
+  const folders = new Set(chosen.map((item) => item.folder_id ?? null));
+  const current = folders.size === 1 ? [...folders][0] : undefined;
+  return `<div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
+    <p class="why">${current === undefined ? "They’re in different folders." : current == null ? "None of them is in a folder." : `They’re in ${esc(S.folders.find((f) => f.id === current)?.name || "a folder")}.`} Choose a folder to move them all there.</p>
+    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}</div>`;
+}
+
+// Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
+function selectMany(id, range) {
+  if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
+  if (range && S.sel != null) {
+    const ids = S.hist.items.map((item) => item.id);
+    const [a, b] = [ids.indexOf(S.sel), ids.indexOf(id)].sort((x, y) => x - y);
+    if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
+  } else if (S.multi.has(id)) S.multi.delete(id);
+  else S.multi.add(id);
+  if (S.multi.size <= 1) {
+    S.sel = S.multi.size ? [...S.multi][0] : id;
+    S.multi.clear();
+  }
+  S.newFolder = null;
+  S.editing = false;
+  updateHistory();
+}
+
+async function moveToFolder(ids, folderId, name = "") {
+  try {
+    const response = await sendJson("/api/folders/move", "POST", { ids, folder_id: folderId });
+    S.folders = response.folders || S.folders;
+    const folder = S.folders.find((f) => f.id === folderId);
+    for (const item of S.hist.items) {
+      if (ids.includes(item.id)) {
+        item.folder_id = folderId;
+        item.folder = folder?.name || null;
+      }
+    }
+    const what = ids.length > 1 ? `${fmt(ids.length)} items` : "It";
+    showToast(folderId == null ? `${what} ${ids.length > 1 ? "are" : "is"} in no folder now` : `Moved ${ids.length > 1 ? what.toLowerCase() : "it"} to ${folder?.name || name}`);
+    S.multi.clear();
+    if (S.hist.filter.startsWith("folder:")) await loadHistory({ reset: true });
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.newFolder = null;
+  if (S.page === "history") updateHistory();
+}
+
+async function chooseFolder(select, ids) {
+  if (select.value === "new") {
+    S.newFolder = { ids, name: "" };
+    updateHistory();
+    return;
+  }
+  if (select.value === "-") return;
+  await moveToFolder(ids, select.value ? Number(select.value) : null);
+}
+
+async function makeFolder(name) {
+  const ids = S.newFolder?.ids || [];
+  try {
+    const response = await sendJson("/api/folders", "POST", { action: "create", name, move: ids });
+    S.folders = response.folders || S.folders;
+    for (const item of S.hist.items) {
+      if (ids.includes(item.id)) {
+        item.folder_id = response.folder.id;
+        item.folder = response.folder.name;
+      }
+    }
+    S.newFolder = null;
+    S.multi.clear();
+    showToast(`Made ${response.folder.name}${ids.length ? ` and moved ${ids.length > 1 ? `${fmt(ids.length)} items` : "it"} there` : ""}`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+async function saveTitle(id, title) {
+  try {
+    const response = await sendJson(`/api/transcripts/${id}/title`, "POST", { title });
+    const before = S.hist.items.find((item) => item.id === id)?.folder_id;
+    replaceItem(response.item);
+    for (const list of [S.meetings || [], S.notes || []]) {
+      const at = list.findIndex((candidate) => candidate.id === id);
+      if (at >= 0) list[at] = response.item;
+    }
+    S.titleEdit = null;
+    if (response.item.folder_id != null && response.item.folder_id !== before) {
+      await loadFolders();
+      showToast(`Renamed, and filed in ${response.item.folder} by its rule`);
+    } else showToast("Renamed");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Settings, Folders: make, rename and delete them, and give one a rule that files meetings. */
+function folderGroup() {
+  const f = S.fold;
+  const rows = S.folders
+    .filter((folder) => folder.id !== f.editing)
+    .map((folder) => {
+      const what = `${fmt(folder.count)} ${plural(folder.count, "item")}${folder.rule ? `. Meetings whose title contains “${folder.rule}” go here` : ""}`;
+      return `<div class="fr"><span><b>${esc(folder.name)}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="fold-edit" data-id="${folder.id}">Edit</button><button type="button" class="icon-btn" data-action="fold-delete" data-id="${folder.id}" aria-label="Delete ${esc(folder.name)}" title="Delete the folder; what’s in it stays in History">${svg("x")}</button></span></div>`;
+    });
+  if (f.open || f.editing != null) {
+    rows.push(`<form class="addform stack" data-form="folder">
+      <label>Name<input class="field" name="name" data-input="fold-name" maxlength="60" required value="${esc(f.name)}" placeholder="Clients" autocomplete="off" spellcheck="true"></label>
+      <label>File meetings here whose title contains (optional)<input class="field" name="rule" data-input="fold-rule" maxlength="100" value="${esc(f.rule)}" placeholder="Acme" autocomplete="off" spellcheck="false"></label>
+      ${f.error ? `<p class="form-state err" role="status">${esc(f.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${f.editing != null ? "Save folder" : "Make folder"}</button><button type="button" class="btn" data-action="fold-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>${S.folders.length ? "Another folder" : "No folders yet"}</b><span class="s">File dictations, notes and meetings from their pane in History</span></span><button type="button" class="btn" data-action="fold-new">New folder</button></div>`);
+  }
+  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder."];
+}
+
+async function changeFolder(body, done) {
+  try {
+    const response = await sendJson("/api/folders", "POST", body);
+    S.folders = response.folders || S.folders;
+    S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+    S.hist.stale = true;
+    showToast(done(response));
+  } catch (error) {
+    if (body.action === "delete") showToast(error.message, "error");
+    else S.fold.error = error.message;
+  }
+  updatePage();
+}
+
 /* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
 
 function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const templates = S.templates.length ? S.templates : [{ id: "general", label: "General" }];
+  const option = (t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`;
+  const own = templates.filter((t) => t.builtin === false);
   const select = `<select class="field sel" data-input="wu-template" aria-label="Kind of meeting">${templates
-    .map((t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`)
-    .join("")}</select>`;
+    .filter((t) => t.builtin !== false)
+    .map(option)
+    .join("")}${own.length ? `<optgroup label="Your templates">${own.map(option).join("")}</optgroup>` : ""}</select>`;
   const writing = id != null && S.writing.includes(id);
   const at = id != null ? ` data-id="${id}"` : "";
   // The model that writes them here: on this computer, or a subscription CLI (never for a
@@ -1837,7 +2240,7 @@ function updateMeetings() {
     pastRegion.innerHTML = items.length
       ? `<div class="grp">${items
           .map((item) => {
-            const what = [item.app_name ? `${item.app_name} call` : "Meeting", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
+            const what = [appName(item), item.folder ? `in ${item.folder}` : "", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
             return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
@@ -2088,6 +2491,10 @@ function settingsPage() {
   ]);
   const notes = notesGroup(settings);
   if (notes) groups.push(notes);
+  const tpls = templateGroup();
+  if (tpls) groups.push(tpls);
+  groups.push(folderGroup());
+  groups.push(destinationGroup());
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -2118,7 +2525,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+    <p class="note">Audio and text stay on ${where()} unless you send them somewhere, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -2295,6 +2702,87 @@ async function saveNotesProvider(value) {
     await loadNotesModel({ fresh: true });
   } catch (error) {
     showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Write-up templates: the five built in, which can be duplicated, and the user's own: a name,
+   what the notes should cover, and optionally their sections. Offered wherever a write-up is
+   asked for (the meeting page, History, talkies write-up --template, MCP). */
+async function loadTemplates() {
+  try {
+    const response = await getJson("/api/templates");
+    S.templates = response.templates || [];
+  } catch {
+    /* an older service: the templates the notes model listed */
+  }
+}
+
+function templateLabel(id) {
+  return S.templates.find((t) => t.id === id)?.label || "";
+}
+
+function templateGroup() {
+  if (!S.templates.length) return null;
+  const t = S.tpl;
+  const rows = S.templates
+    .filter((tpl) => tpl.id !== t.editing)
+    .map((tpl) => {
+      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : compact(tpl.instructions).slice(0, 140);
+      const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
+      const own = tpl.builtin
+        ? ""
+        : `<button type="button" class="btn" data-action="tpl-edit" data-id="${esc(tpl.id)}">Edit</button>`;
+      const remove = tpl.builtin
+        ? ""
+        : `<button type="button" class="icon-btn" data-action="tpl-delete" data-id="${esc(tpl.id)}" aria-label="Delete ${esc(tpl.label)}" title="Delete">${svg("x")}</button>`;
+      return `<div class="fr"><span><b>${esc(tpl.label)}${tpl.builtin ? "" : ' <span class="tag">Yours</span>'}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0">${own}${dup}${remove}</span></div>`;
+    });
+  if (t.open || t.editing) {
+    const err = (key) => (t.fields?.[key] ? `<span class="s err">${esc(t.fields[key])}</span>` : "");
+    rows.push(`<form class="addform stack" data-form="tpl">
+      <label>Name${err("name")}<input class="field" name="name" data-input="tpl-name" maxlength="60" required value="${esc(t.name)}" placeholder="Sales discovery" autocomplete="off" spellcheck="true"></label>
+      <label>What the notes should cover${err("instructions")}<textarea class="field" name="instructions" data-input="tpl-instructions" maxlength="4000" rows="4" placeholder="This is a first call with a customer. Note their budget, timeline and who decides, and quote any numbers exactly." spellcheck="true">${esc(t.instructions)}</textarea></label>
+      <label>Sections, one per line (optional)${err("sections")}<textarea class="field" name="sections" data-input="tpl-sections" rows="4" placeholder="Summary&#10;Budget and timeline&#10;Who decides&#10;Next steps" spellcheck="true">${esc(t.sections)}</textarea></label>
+      ${t.error ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save template" : "Add template"}</button><button type="button" class="btn" data-action="tpl-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>Your own template</b><span class="s">A name, what the notes should cover, and their sections</span></span><button type="button" class="btn" data-action="tpl-new">New template</button></div>`);
+  }
+  return ["Write-up templates", rows, "Templates say what a write-up covers and how it’s laid out. Built-in ones can’t be changed; duplicate one to start from it."];
+}
+
+function templateDraft(tpl) {
+  return {
+    open: !tpl,
+    editing: tpl?.id || "",
+    name: tpl?.label || "",
+    instructions: tpl?.instructions || "",
+    sections: (tpl?.sections || []).join("\n"),
+    error: "",
+    fields: {},
+  };
+}
+
+async function changeTemplate(body, done) {
+  try {
+    const response = await sendJson("/api/templates", "POST", body);
+    S.templates = response.templates || S.templates;
+    S.tpl = templateDraft(null);
+    S.tpl.open = false;
+    if (body.action === "duplicate" && response.template) {
+      // Straight on to changing the copy: that's why it was made.
+      S.tpl = templateDraft(response.template);
+    }
+    showToast(done(response.template));
+  } catch (error) {
+    if (body.action === "save") {
+      S.tpl.error = error.message;
+      S.tpl.fields = error.body?.fields || {};
+    } else {
+      showToast(error.message, "error");
+    }
   }
   updatePage();
 }
@@ -2508,6 +2996,14 @@ async function onClick(event) {
       await openItem(Number(target.dataset.id));
       break;
     case "select":
+      if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
+        selectMany(Number(target.dataset.id), event.shiftKey);
+        break;
+      }
+      S.multi.clear();
+      S.newFolder = null;
+      S.titleEdit = null;
+      S.send = null;
       S.sel = Number(target.dataset.id);
       S.editing = false;
       S.reading = narrow();
@@ -2641,6 +3137,102 @@ async function onClick(event) {
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
+    case "send-open":
+      if (item) openSend(item);
+      break;
+    case "send-close":
+      S.send = null;
+      updateHistory();
+      break;
+    case "send-part":
+      if (S.send) {
+        const part = target.dataset.part;
+        S.send.parts = S.send.parts.includes(part) ? S.send.parts.filter((p) => p !== part) : SEND_PARTS.map(([key]) => key).filter((key) => key === part || S.send.parts.includes(key));
+        await sendPreview();
+      }
+      break;
+    case "send-go":
+      if (item && S.send?.preview) await sendNow(item.id);
+      break;
+    case "send-retry":
+      // Opens Send with what failed, showing what will go again before it goes.
+      if (item) openSend(item, target.dataset.dest, String(target.dataset.parts || "").split(",").filter(Boolean));
+      break;
+    case "dest-new":
+      S.dest = destDraft(null);
+      updatePage();
+      break;
+    case "dest-edit":
+      S.dest = destDraft(S.destinations.find((d) => d.id === target.dataset.id));
+      updatePage();
+      break;
+    case "dest-cancel":
+      S.dest = { ...destDraft(null), open: false };
+      updatePage();
+      break;
+    case "dest-delete": {
+      const name = S.destinations.find((d) => d.id === target.dataset.id)?.name || "it";
+      await changeDestination({ action: "delete", id: target.dataset.id }, () => `Removed ${name}`);
+      break;
+    }
+    case "multi-clear":
+      S.multi.clear();
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "new-folder-cancel":
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "title-edit":
+      if (item) S.titleEdit = { id: item.id, text: String(item.metadata?.title || "") };
+      updateHistory();
+      break;
+    case "title-cancel":
+      S.titleEdit = null;
+      updateHistory();
+      break;
+    case "fold-new":
+      S.fold = { open: true, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-edit": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (folder) S.fold = { open: false, editing: folder.id, name: folder.name, rule: folder.rule || "", error: "" };
+      updatePage();
+      break;
+    }
+    case "fold-cancel":
+      S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-delete": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (S.hist.filter === `folder:${target.dataset.id}`) S.hist.filter = "all";
+      await changeFolder({ action: "delete", id: Number(target.dataset.id) }, (r) => `Deleted ${folder?.name || "the folder"}${r.moved ? `; its ${fmt(r.moved)} ${plural(r.moved, "item")} stay in History` : ""}`);
+      break;
+    }
+    case "tpl-new":
+      S.tpl = templateDraft(null);
+      updatePage();
+      break;
+    case "tpl-edit":
+      S.tpl = templateDraft(S.templates.find((t) => t.id === target.dataset.id));
+      updatePage();
+      break;
+    case "tpl-cancel":
+      S.tpl = { ...templateDraft(null), open: false };
+      updatePage();
+      break;
+    case "tpl-duplicate":
+      await changeTemplate({ action: "duplicate", id: target.dataset.id }, (made) => `Made ${made?.label || "a copy"}: change it below`);
+      break;
+    case "tpl-delete": {
+      const label = templateLabel(target.dataset.id);
+      await changeTemplate({ action: "delete", id: target.dataset.id }, () => `Deleted ${label}`);
+      if (S.template === target.dataset.id) S.template = "general";
+      break;
+    }
     case "xform-edit":
       S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
       updatePage();
@@ -2687,6 +3279,17 @@ function onInput(event) {
     S.askMtg.question = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
+  } else if (kind?.startsWith("dest-") && kind !== "dest-auto" && kind !== "dest-kind" && kind !== "dest-parent-kind") {
+    const key = { "dest-name": "name", "dest-url": "url", "dest-token": "token", "dest-parent-id": "parent_id", "dest-title-property": "title_property" }[kind];
+    if (key) S.dest[key] = event.target.value;
+  } else if (kind === "fold-name" || kind === "fold-rule") {
+    S.fold[kind.slice(5)] = event.target.value;
+  } else if (kind === "new-folder-name") {
+    if (S.newFolder) S.newFolder.name = event.target.value;
+  } else if (kind === "title-text") {
+    if (S.titleEdit) S.titleEdit.text = event.target.value;
+  } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
+    S.tpl[kind.slice(4)] = event.target.value;
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -2723,6 +3326,33 @@ function onChange(event) {
     setStyle(event.target);
     return;
   }
+  if (event.target.dataset.input === "send-dest" && S.send) {
+    S.send.destination = event.target.value;
+    sendPreview();
+    return;
+  }
+  if (event.target.dataset.input === "dest-kind" || event.target.dataset.input === "dest-parent-kind") {
+    S.dest[event.target.dataset.input === "dest-kind" ? "kind" : "parent_kind"] = event.target.value;
+    S.dest.fields = {};
+    updatePage();
+    return;
+  }
+  if (event.target.dataset.input === "dest-auto") {
+    const value = event.target.value;
+    const name = S.destinations.find((d) => d.id === event.target.dataset.id)?.name || "It";
+    changeDestination({ action: "auto", id: event.target.dataset.id, on: Boolean(value), parts: value ? value.split(",") : undefined }, () =>
+      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after each write-up` : `${name} gets meetings only when you press Send`,
+    );
+    return;
+  }
+  if (event.target.dataset.input === "item-folder" && S.sel != null) {
+    chooseFolder(event.target, [S.sel]);
+    return;
+  }
+  if (event.target.dataset.input === "bulk-folder") {
+    chooseFolder(event.target, [...S.multi]);
+    return;
+  }
   if (event.target.dataset.input === "xform-app") {
     S.xform.app = event.target.value;
     return;
@@ -2750,6 +3380,60 @@ async function onSubmit(event) {
   if (voiceForm) {
     event.preventDefault();
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  const destForm = event.target.closest('[data-form="dest"]');
+  if (destForm) {
+    event.preventDefault();
+    const data = new FormData(destForm);
+    const body = { action: "save", kind: S.dest.kind, name: String(data.get("name") || "") };
+    for (const key of ["url", "token", "parent_id", "title_property", "parent_kind"]) {
+      const value = data.get(key);
+      if (value !== null && value !== undefined) body[key] = String(value);
+    }
+    if (S.dest.editing) body.id = S.dest.editing;
+    // Editing, a field left blank keeps what is saved (the page never has the secret).
+    if (S.dest.editing && !body.parent_id) delete body.parent_id;
+    await changeDestination(body, (made) => (S.dest.editing ? `Saved ${made.name}` : `Added ${made.name}: send a meeting there from its pane in History`));
+    return;
+  }
+  const folderForm = event.target.closest('[data-form="folder"]');
+  if (folderForm) {
+    event.preventDefault();
+    const data = new FormData(folderForm);
+    const body = { name: String(data.get("name") || ""), rule: String(data.get("rule") || "") };
+    if (S.fold.editing != null) {
+      await changeFolder({ action: "update", id: S.fold.editing, ...body }, (r) => `Saved ${r.folder.name}`);
+    } else {
+      await changeFolder({ action: "create", ...body }, (r) => `Made ${r.folder.name}`);
+    }
+    return;
+  }
+  const newFolder = event.target.closest('[data-form="new-folder"]');
+  if (newFolder) {
+    event.preventDefault();
+    const name = String(new FormData(newFolder).get("name") || "").trim();
+    if (name) await makeFolder(name);
+    return;
+  }
+  const titleForm = event.target.closest('[data-form="title"]');
+  if (titleForm) {
+    event.preventDefault();
+    if (S.titleEdit) await saveTitle(S.titleEdit.id, String(new FormData(titleForm).get("title") || ""));
+    return;
+  }
+  const tplForm = event.target.closest('[data-form="tpl"]');
+  if (tplForm) {
+    event.preventDefault();
+    const data = new FormData(tplForm);
+    const body = {
+      action: "save",
+      name: String(data.get("name") || ""),
+      instructions: String(data.get("instructions") || ""),
+      sections: String(data.get("sections") || "").split("\n"),
+    };
+    if (S.tpl.editing) body.id = S.tpl.editing;
+    await changeTemplate(body, (made) => (S.tpl.editing ? `Saved ${made.label}` : `Added ${made.label}: choose it when you write up a meeting`));
     return;
   }
   const rewrite = event.target.closest('[data-form="xform"]');
@@ -3145,8 +3829,9 @@ function spark(values, from, to) {
 }
 
 function appName(item) {
-  if (item.mode === "note") return "Voice note";
-  if (item.mode === "meeting") return "Meeting";
+  const title = String(item.metadata?.title || "").trim();
+  if (item.mode === "note") return title || "Voice note";
+  if (item.mode === "meeting") return title || (item.app_name ? `${item.app_name} call` : "Meeting");
   if (item.mode === "command") return item.app_name ? `Command in ${appLabel(item.app_name)}` : "Command";
   return appLabel(item.app_name) || "Dictation";
 }
@@ -3283,7 +3968,11 @@ async function readResponse(response) {
     throw new Error(`Talkies returned an unexpected response (HTTP ${response.status})`);
   }
   if (response.status === 403 && payload.auth) keyRefused();
-  if (!response.ok || payload.ok === false) throw new Error(payload.error || `HTTP ${response.status}`);
+  if (!response.ok || payload.ok === false) {
+    const error = new Error(payload.error || `HTTP ${response.status}`);
+    error.body = payload; // what else the service said: which fields were wrong, say
+    throw error;
+  }
   return payload;
 }
 

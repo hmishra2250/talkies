@@ -100,9 +100,12 @@ class DashboardHandle:
 
 
 class DashboardError(Exception):
-    def __init__(self, status: HTTPStatus, message: str) -> None:
+    def __init__(
+        self, status: HTTPStatus, message: str, body: dict[str, object] | None = None
+    ) -> None:
         self.status = status
         self.message = message
+        self.body = body  # more for the page than the message (which fields were wrong)
         super().__init__(message)
 
 
@@ -235,12 +238,17 @@ class _DashboardContext:
         status: str = "",
         before_id: int | None = None,
         mode: str = "",
+        folder: str = "",
     ) -> dict[str, object]:
         if not hasattr(self.store, "search"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store search is unavailable")
         if mode and mode not in VALID_MODES:
             raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unsupported mode: {mode}")
         filters: dict[str, object] = {"mode": mode} if mode else {}
+        if folder:
+            if folder != "none" and not folder.isdigit():
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Not a folder: {folder}")
+            filters["folder"] = folder
         rows = self.store.search(
             limit=limit + 1, query=query, status=status, before_id=before_id, **filters
         )
@@ -427,6 +435,172 @@ class _DashboardContext:
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
         }
+
+    def folders(self) -> dict[str, object]:
+        if not hasattr(self.store, "folders"):
+            return {"ok": True, "folders": []}
+        return {"ok": True, "folders": self.store.folders()}
+
+    def change_folder(self, payload: dict[str, object]) -> dict[str, object]:
+        """Make, rename, give a rule to or delete a folder; the folders as they now are."""
+
+        action = str(payload.get("action") or "")
+        folder_id = _optional_id(payload.get("id"))
+        try:
+            made = None
+            moved = 0
+            if action == "create":
+                ids = payload.get("move") or []
+                ids = [int(i) for i in ids] if isinstance(ids, list) else []
+                # "New folder…" from an item: file it there. Checked first, so a folder isn't
+                # made for items that are gone.
+                if missing := [i for i in dict.fromkeys(ids) if self.store.get(i) is None]:
+                    raise ValueError(f"No item {', '.join(map(str, missing))} in History")
+                made = self.store.create_folder(payload.get("name"), payload.get("rule") or "")
+                if ids:
+                    moved = self.store.move_to_folder(ids, int(made["id"]))
+            elif action == "update" and folder_id is not None:
+                made = self.store.update_folder(
+                    folder_id, name=payload.get("name"), rule=payload.get("rule")
+                )
+            elif action == "delete" and folder_id is not None:
+                moved = self.store.delete_folder(folder_id)
+            else:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        except (ValueError, TypeError) as exc:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        return {**self.folders(), "folder": made, "moved": moved}
+
+    def move_to_folder(self, payload: dict[str, object]) -> dict[str, object]:
+        ids = payload.get("ids")
+        if not isinstance(ids, list) or not ids or len(ids) > 500:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "Choose what to move")
+        try:
+            moved = self.store.move_to_folder(
+                [int(i) for i in ids], _optional_id(payload.get("folder_id"))
+            )
+        except (ValueError, TypeError) as exc:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        return {**self.folders(), "moved": moved}
+
+    def set_title(self, transcript_id: int, title: str) -> dict[str, object]:
+        """Name a meeting or voice note; a meeting not in a folder yet is filed by the rules."""
+
+        item = self.get(transcript_id)
+        if item["mode"] not in {"meeting", "note"}:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "Only meetings and notes have titles")
+        clean = " ".join(title.split())
+        if len(clean) > 120:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "A title is at most 120 characters")
+        self.store.update_metadata(
+            transcript_id, {"title": clean} if clean else {}, drop=() if clean else ("title",)
+        )
+        if hasattr(self.store, "apply_folder_rules"):
+            self.store.apply_folder_rules(transcript_id)
+        return self.get(transcript_id)
+
+    def destinations(self) -> dict[str, object]:
+        """The send-to destinations, without their secrets: where each sends, and whether
+        it sends by itself after a write-up."""
+
+        from . import destinations
+
+        return {"ok": True, "destinations": [d.public() for d in destinations.load()]}
+
+    def change_destination(self, payload: dict[str, object]) -> dict[str, object]:
+        from . import destinations
+
+        action = str(payload.get("action") or "save")
+        destination_id = str(payload.get("id") or "")
+        try:
+            made = None
+            if action == "save":
+                fields = {
+                    key: payload[key]
+                    for key in (
+                        "id",
+                        "kind",
+                        "name",
+                        "url",
+                        "token",
+                        "parent_kind",
+                        "parent_id",
+                        "title_property",
+                    )
+                    if key in payload
+                }
+                made = destinations.save(fields)
+            elif action == "auto":
+                made = destinations.set_auto(
+                    destination_id, payload.get("on") is True, payload.get("parts")
+                )
+            elif action == "delete":
+                destinations.delete(destination_id)
+            else:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        except destinations.DestinationError as exc:
+            body = {"fields": {exc.field: str(exc)} if exc.field else {}}
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc), body) from exc
+        return {**self.destinations(), "destination": made.public() if made else None}
+
+    def send(self, transcript_id: int, payload: dict[str, object]) -> dict[str, object]:
+        """Show what would be sent (preview), or send it. A failed send is a 502 that says why,
+        for the page to offer Retry."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        parts = payload.get("parts")
+        request = {
+            "command": "send_preview" if payload.get("preview") else "send_to",
+            "transcript_id": transcript_id,
+            "destination": str(payload.get("destination") or ""),
+            "parts": [str(part) for part in parts] if isinstance(parts, list) else [],
+            "fingerprint": str(payload.get("fingerprint") or ""),
+        }
+        response = self.target.handle(request)
+        if not isinstance(response, dict) or not response.get("ok"):
+            error = str(response.get("error") if isinstance(response, dict) else "") or "Not sent"
+            if isinstance(response, dict) and response.get("retry"):
+                raise DashboardError(HTTPStatus.BAD_GATEWAY, error, {"retry": True})
+            if isinstance(response, dict) and response.get("changed"):
+                raise DashboardError(HTTPStatus.CONFLICT, error, {"changed": True})
+            raise DashboardError(HTTPStatus.BAD_REQUEST, error)
+        if not payload.get("preview"):
+            response = {**response, "item": self.get(transcript_id)}
+        return response
+
+    def templates(self) -> dict[str, object]:
+        from .templates import all_templates
+
+        return {"ok": True, "templates": [t.as_dict() for t in all_templates()]}
+
+    def change_template(self, payload: dict[str, object]) -> dict[str, object]:
+        """Settings' write-up templates: add or save, duplicate, delete. The answer is the
+        list as it now is, with the template made or changed."""
+
+        from . import templates
+
+        action = str(payload.get("action") or "save")
+        template_id = str(payload.get("id") or "")
+        try:
+            made = None
+            if action == "save":
+                made = templates.save(
+                    template_id=template_id or None,
+                    name=payload.get("name"),
+                    instructions=payload.get("instructions"),
+                    sections=payload.get("sections"),
+                )
+            elif action == "duplicate":
+                made = templates.duplicate(template_id)
+            elif action == "delete":
+                templates.delete(template_id)
+            else:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        except templates.TemplateError as exc:
+            body = {"ok": False, "error": exc.message, "fields": exc.fields}
+            raise DashboardError(HTTPStatus.BAD_REQUEST, exc.message, body) from exc
+        return {**self.templates(), "template": made.as_dict() if made else None}
 
     def hotkey(self) -> dict[str, object]:
         if not hasattr(self.target, "hotkey_info"):
@@ -724,6 +898,28 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path == "/api/templates":
+                self._send_json(self.server.context.change_template(self._read_json()))
+                return
+            if parsed.path == "/api/folders":
+                self._send_json(self.server.context.change_folder(self._read_json()))
+                return
+            if parsed.path == "/api/destinations":
+                self._send_json(self.server.context.change_destination(self._read_json()))
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/send"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/send"))
+                self._send_json(self.server.context.send(transcript_id, self._read_json()))
+                return
+            if parsed.path == "/api/folders/move":
+                self._send_json(self.server.context.move_to_folder(self._read_json()))
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/title"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/title"))
+                title = str(self._read_json().get("title") or "")
+                item = self.server.context.set_title(transcript_id, title)
+                self._send_json({"ok": True, "item": item})
+                return
             if parsed.path == "/api/transforms":
                 payload = self._read_json()
                 instruction = payload.get("instruction")
@@ -915,6 +1111,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return
+        if path == "/api/templates":
+            self._send_json(context.templates())
+            return
+        if path == "/api/folders":
+            self._send_json(context.folders())
+            return
+        if path == "/api/destinations":
+            self._send_json(context.destinations())
+            return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
             return
@@ -939,6 +1144,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 status=_first(query, "status") or "",
                 before_id=before_id or None,
                 mode=_first(query, "mode") or "",
+                folder=_first(query, "folder") or "",
             )
             self._send_json({"ok": True, **body})
             return
@@ -997,7 +1203,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
 
     def _send_error(self, exc: DashboardError) -> None:
-        payload: dict[str, object] = {"ok": False, "error": exc.message}
+        payload: dict[str, object] = {**(exc.body or {}), "ok": False, "error": exc.message}
         if isinstance(exc, _TokenRefused):
             payload["auth"] = exc.state
         self._send_json(payload, status=exc.status)
@@ -1049,6 +1255,17 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return int(parts[2])
         except ValueError as exc:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Invalid transcript id") from exc
+
+
+def _optional_id(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise DashboardError(HTTPStatus.BAD_REQUEST, "Not an id")
+    try:
+        return int(str(value))
+    except ValueError as exc:
+        raise DashboardError(HTTPStatus.BAD_REQUEST, "Not an id") from exc
 
 
 def _first(query: dict[str, list[str]], key: str) -> str | None:
@@ -1106,6 +1323,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,
+        "folder": str(row["folder_name"]) if row.get("folder_name") else None,
     }
 
 

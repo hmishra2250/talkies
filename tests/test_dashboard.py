@@ -903,3 +903,145 @@ def test_settings_offer_words_as_you_speak_off_until_switched_on(tmp_path: Path)
         handle.shutdown()
     app = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.js").read_text()
     assert '["live_words", "Shows words as you speak"' in app  # in "While you dictate"
+
+
+def test_settings_add_change_duplicate_and_delete_templates(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    handle = start_dashboard(FakeService(store), port=0, token=TOKEN)
+    url = f"{handle.url}api/templates"
+    try:
+        listed = _read_json(url)["templates"]
+        assert [t["id"] for t in listed][:2] == ["general", "standup"]
+        made = _send_json(
+            url, "POST", {"name": "Retro", "instructions": "", "sections": ["Went well", ""]}
+        )
+        assert made["template"]["id"] == "retro" and made["template"]["builtin"] is False
+        assert made["templates"][-1]["sections"] == ["Went well"]
+        code, refused, _ = _status(_post(url, {"name": "General", "instructions": "x"}))
+        assert code == 400 and refused["fields"] == {"name": "Already used"}
+        copied = _send_json(url, "POST", {"action": "duplicate", "id": "standup"})
+        assert copied["template"]["label"] == "Standup copy"
+        saved = _send_json(
+            url, "POST", {"id": "retro", "name": "Retrospective", "instructions": "Brief."}
+        )
+        assert saved["template"] == {**saved["template"], "id": "retro", "label": "Retrospective"}
+        code, refused, _ = _status(_post(url, {"action": "delete", "id": "general"}))
+        assert code == 400 and "can't be deleted" in refused["error"]
+        left = _send_json(url, "POST", {"action": "delete", "id": "retro"})["templates"]
+        assert [t["id"] for t in left if not t["builtin"]] == ["standup-copy"]
+    finally:
+        handle.shutdown()
+
+
+def _post(url: str, payload: dict[str, object]) -> Request:
+    netloc = urlparse(url).netloc
+    return Request(
+        url,
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={"Content-Type": "application/json", "Origin": f"http://{netloc}", **KEY},
+    )
+
+
+def test_folders_are_made_filled_filtered_and_deleted_from_the_window(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+
+    def save(mode: str, text: str, **kwargs: object) -> int:
+        return store.save(
+            mode=mode, text=text, audio_path=None, note_path=None, metadata={}, **kwargs
+        )
+
+    dictation, meeting = save("dictation", "hello"), save("meeting", "sync", app_name="Zoom")
+    handle = start_dashboard(FakeService(store), port=0, token=TOKEN)
+    url = f"{handle.url}api/folders"
+    try:
+        made = _send_json(url, "POST", {"action": "create", "name": "Work", "move": [dictation]})
+        work = made["folder"]["id"]
+        assert made["moved"] == 1 and made["folders"][0]["count"] == 1
+        code, refused, _ = _status(_post(url, {"action": "create", "name": "work"}))
+        assert code == 400 and refused["error"] == "There is already a folder called Work"
+        history = _read_json(f"{handle.url}api/history?folder={work}")
+        assert [item["id"] for item in history["items"]] == [dictation]
+        assert history["items"][0]["folder"] == "Work"
+        assert history["items"][0]["folder_id"] == work
+        unfiled = _read_json(f"{handle.url}api/history?folder=none")
+        assert [item["id"] for item in unfiled["items"]] == [meeting]
+        code, _, _ = _status(Request(f"{handle.url}api/history?folder=x", headers=KEY))
+        assert code == 400
+
+        moved = _send_json(f"{url}/move", "POST", {"ids": [dictation, meeting], "folder_id": work})
+        assert moved["moved"] == 2 and moved["folders"][0]["count"] == 2
+        _send_json(f"{url}/move", "POST", {"ids": [meeting], "folder_id": None})
+
+        # A rule, then a title that matches it: the meeting is filed.
+        _send_json(url, "POST", {"action": "create", "name": "Acme", "rule": "acme"})
+        titled = _send_json(
+            f"{handle.url}api/transcripts/{meeting}/title", "POST", {"title": " ACME  weekly "}
+        )
+        assert titled["item"]["metadata"]["title"] == "ACME weekly"
+        assert titled["item"]["folder"] == "Acme"
+        code, refused, _ = _status(
+            _post(f"{handle.url}api/transcripts/{dictation}/title", {"title": "x"})
+        )
+        assert code == 400 and "Only meetings and notes" in refused["error"]
+
+        renamed = _send_json(url, "POST", {"action": "update", "id": work, "name": "Clients"})
+        assert renamed["folder"]["name"] == "Clients"
+        left = _send_json(url, "POST", {"action": "delete", "id": work})
+        assert left["moved"] == 1 and [f["name"] for f in left["folders"]] == ["Acme"]
+        assert _read_json(f"{handle.url}api/transcripts/{dictation}")["item"]["folder"] is None
+    finally:
+        handle.shutdown()
+
+
+def test_destinations_are_shown_without_secrets_and_sends_go_to_the_service(
+    tmp_path: Path,
+) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    meeting = store.save(mode="meeting", text="hi", audio_path=None, note_path=None, metadata={})
+    answers = {
+        "send_preview": {"ok": True, "preview": {"method": "POST"}},
+        "send_to": {"ok": False, "error": "Slack answered 404 Not Found", "retry": True},
+    }
+
+    class Sender(FakeService):
+        def handle(self, request: dict[str, object]) -> dict[str, object]:
+            if request["command"] in answers:
+                self.requests.append(request)
+                return answers[str(request["command"])]
+            return super().handle(request)
+
+    service = Sender(store)
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    url = f"{handle.url}api/destinations"
+    secret = "https://hooks.slack.com/services/" + "T0DEMO/B0DEMO/zzzzSECRETzzzz"
+    try:
+        made = _send_json(url, "POST", {"kind": "slack", "name": "Team", "url": secret})
+        assert made["destination"]["where"] == "hooks.slack.com"
+        assert "SECRET" not in json.dumps(made) and "SECRET" not in _read_text(url)
+        code, refused, _ = _status(_post(url, {"kind": "slack", "name": "X", "url": "nope"}))
+        assert code == 400 and refused["fields"] == {"url": "The address starts with https://"}
+        dest = made["destination"]["id"]
+        auto = _send_json(url, "POST", {"action": "auto", "id": dest, "on": True})
+        assert auto["destination"]["auto_send"] is True
+
+        send = f"{handle.url}api/transcripts/{meeting}/send"
+        preview = _send_json(send, "POST", {"destination": dest, "parts": ["notes"], "preview": 1})
+        assert preview["preview"] == {"method": "POST"}
+        code, failed, _ = _status(_post(send, {"destination": dest, "parts": ["notes"]}))
+        assert code == 502 and failed == {
+            "ok": False,
+            "error": "Slack answered 404 Not Found",
+            "retry": True,
+        }
+        assert service.requests[-1] == {
+            "command": "send_to",
+            "transcript_id": meeting,
+            "destination": dest,
+            "parts": ["notes"],
+            "fingerprint": "",
+        }
+        _send_json(url, "POST", {"action": "delete", "id": dest})
+        assert _read_json(url)["destinations"] == []
+    finally:
+        handle.shutdown()

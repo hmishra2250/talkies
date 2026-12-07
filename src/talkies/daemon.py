@@ -26,6 +26,7 @@ from typing import Any
 from . import (
     ask,
     context,
+    destinations,
     diarize,
     edits,
     languages,
@@ -92,11 +93,14 @@ from .platform import IS_MACOS, python_command
 from .store import (
     TranscriptStore,
     is_private,
+    meeting_title,
     recording_sidecar,
     replace_note_transcript,
     write_note,
     write_sidecar,
 )
+from .templates import all_templates
+from .templates import resolve as resolve_template
 from .text import (
     CATEGORIES,
     STYLES,
@@ -114,7 +118,6 @@ from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
     SYSTEM_PROMPT,
-    TEMPLATES,
     add_to_note,
     chat,
     command_prompt,
@@ -144,6 +147,8 @@ PARTIAL_WRITE_UP = (
 # Metadata the user made, kept when a recording is transcribed again.
 KEPT_ON_RETRY = (
     "notes",
+    "title",
+    "sends",
     "summary",
     "summary_template",
     "summary_model",
@@ -154,6 +159,9 @@ KEPT_ON_RETRY = (
     "voices",
     "voices_status",
     "voices_error",
+)
+PRIVATE_SEND_REFUSAL = (
+    "This is private, so Talkies doesn't send it anywhere. Turn Private off to send it."
 )
 PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
@@ -1470,6 +1478,8 @@ class TalkiesService:
             duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
             app_name=active.app_name,
         )
+        if active.mode == "meeting":
+            self._file_meeting(transcript_id)
         injection_error = None
         needs_accessibility = False
         if active.mode == "dictation" and text and not cancelled:
@@ -2940,7 +2950,8 @@ class TalkiesService:
         return {
             "ok": True,
             "model": provider.describe() if provider else None,
-            "templates": [{"id": key, "label": label} for key, (label, _) in TEMPLATES.items()],
+            # Built-in and the user's own, read afresh: one made in Settings is offered at once.
+            "templates": [template.as_dict() for template in all_templates()],
         }
 
     def write_up_meeting(
@@ -2953,7 +2964,9 @@ class TalkiesService:
         """Notes for a meeting: handed to Claude or ChatGPT, or written by a local model or a
         subscription CLI (Claude Code, Codex)."""
 
-        question = instructions(template)
+        chosen = resolve_template(template)
+        template = chosen.id
+        question = chosen.prompt()
         if assistant:
             # The whole meeting: past the prefill limit it goes by clipboard, which has none.
             return self.ask_assistant(
@@ -3061,6 +3074,7 @@ class TalkiesService:
                 if row.get("note_path") and Path(str(row["note_path"])).exists():
                     add_to_note(Path(str(row["note_path"])), summary)
                 publish({"kind": "done", "message": "Notes written", "detail": provider.name})
+                self._auto_send(meeting_id)
             except Exception as exc:
                 LOG.exception("Write-up failed")
                 publish({"kind": "error", "message": "Couldn't write up notes", "detail": str(exc)})
@@ -3075,6 +3089,154 @@ class TalkiesService:
             "model": provider.describe(),
             "truncated": context.truncated,
         }
+
+    def _file_meeting(self, transcript_id: int) -> None:
+        """Put a meeting in the folder its title's rule names (Settings, Folders)."""
+
+        try:
+            folder = self.store.apply_folder_rules(transcript_id)
+        except Exception:  # filing is a nicety: never lose the meeting over it
+            LOG.exception("Filing a meeting by the folder rules failed")
+            return
+        if folder:
+            LOG.info("Meeting %s filed in folder %s by its rule", transcript_id, folder["id"])
+
+    # Send to other tools ------------------------------------------------------------------------
+
+    def _send_item(self, row: dict[str, Any]) -> destinations.Item:
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        meeting = row.get("mode") == "meeting"
+        return destinations.Item(
+            id=int(row["id"]),
+            kind="meeting" if meeting else "note",
+            title=meeting_title(row),
+            created_at=str(row.get("created_at") or ""),
+            duration_seconds=row.get("duration_seconds"),
+            folder=str(row["folder_name"]) if row.get("folder_name") else None,
+            notes=str(metadata.get("summary") or ""),
+            my_notes=str(metadata.get("notes") or ""),
+            transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
+        )
+
+    def _sendable(self, transcript_id: int) -> dict[str, Any]:
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise ValueError("That recording no longer exists")
+        if row.get("mode") not in SHAREABLE_MODES:
+            raise ValueError("Only meetings and voice notes can be sent")
+        if is_private(row):
+            raise ValueError(PRIVATE_SEND_REFUSAL)
+        return row
+
+    def send_preview(
+        self, transcript_id: int, destination_id: str, parts: list[str]
+    ) -> dict[str, Any]:
+        """Exactly what Send would send, its secrets masked: nothing leaves the computer."""
+
+        row = self._sendable(transcript_id)
+        destination = destinations.get(destination_id)
+        try:
+            outgoing = destinations.build(destination, self._send_item(row), parts)
+        except destinations.SendError as exc:
+            raise ValueError(str(exc)) from None
+        return {"ok": True, "preview": outgoing.preview()}
+
+    def send_to(
+        self,
+        transcript_id: int,
+        destination_id: str,
+        parts: list[str],
+        *,
+        fingerprint: str = "",
+        auto: bool = False,
+    ) -> dict[str, Any]:
+        """Send a meeting's or note's notes and/or transcript to a destination the user set
+        up: only when they press Send, or after a write-up if they turned that on. The result,
+        sent or why not, is kept with the meeting so its pane can say so and offer Retry.
+
+        Pressing Send carries the ``fingerprint`` of the preview the user saw: if the meeting
+        or the destination changed since, nothing is sent and the window shows it again.
+        Before every request (each Notion batch too) the item is read again, and the send
+        stops if it was made private or deleted meanwhile."""
+
+        row = self._sendable(transcript_id)
+        destination = destinations.get(destination_id)
+        record: dict[str, Any] = {
+            "name": destination.name,
+            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "parts": [part for part in destinations.PARTS if part in parts],
+            "auto": auto,
+        }
+
+        def proceed() -> str:
+            current = self.store.get(transcript_id)
+            if current is None:
+                return "It was deleted, so the rest wasn't sent"
+            return PRIVATE_SEND_REFUSAL if is_private(current) else ""
+
+        try:
+            outgoing = destinations.build(destination, self._send_item(row), parts)
+        except destinations.SendError as exc:
+            raise ValueError(str(exc)) from None
+        if not auto and fingerprint != outgoing.fingerprint():
+            return {
+                "ok": False,
+                "changed": True,
+                "error": "What would be sent has changed since it was shown. Check it again",
+            }
+        try:
+            message = destinations.deliver(outgoing, proceed=proceed)
+        except destinations.SendError as exc:
+            # Said without secrets (deliver takes them out); the cause is not logged with it.
+            LOG.warning(
+                "Sending #%s to a %s destination failed: %s", transcript_id, destination.kind, exc
+            )
+            self._record_send(
+                transcript_id, destination.id, {**record, "ok": False, "error": str(exc)}
+            )
+            return {"ok": False, "error": str(exc), "retry": True}
+        LOG.info("Sent #%s to a %s destination", transcript_id, destination.kind)
+        self._record_send(transcript_id, destination.id, {**record, "ok": True})
+        return {"ok": True, "sent": True, "message": message}
+
+    def _record_send(self, transcript_id: int, destination_id: str, record: dict[str, Any]) -> None:
+        # One destination's entry, set in one write transaction: sends to two destinations at
+        # once each keep their result.
+        self.store.update_metadata_entry(transcript_id, "sends", destination_id, record)
+
+    def _auto_send(self, transcript_id: int) -> None:
+        """After a write-up: send to each destination the user turned auto-send on for. Each
+        is read again just before its turn, so turning it off (or changing what it gets) while
+        an earlier one is sending counts."""
+
+        try:
+            queued = [d.id for d in destinations.load() if d.auto_send]
+        except Exception:
+            LOG.exception("Reading the send-to destinations failed")
+            return
+        for destination_id in queued:
+            try:
+                destination = destinations.get(destination_id)
+                if not destination.auto_send:
+                    continue
+                result = self.send_to(
+                    transcript_id, destination.id, list(destination.auto_parts), auto=True
+                )
+            except ValueError as exc:  # private, gone, or nothing to send
+                LOG.info("Not sent to a destination: %s", exc)
+                continue
+            if result.get("ok"):
+                publish(
+                    {"kind": "done", "message": f"Sent to {destination.name}", "auto_hide_ms": 4000}
+                )
+            else:
+                publish(
+                    {
+                        "kind": "error",
+                        "message": f"Couldn't send to {destination.name}",
+                        "detail": "Open the meeting to see why, and retry",
+                    }
+                )
 
     def _labelled_transcript(self, row: dict[str, Any]) -> str:
         """A saved meeting's transcript as its write-up reads it: one line per turn, with who
@@ -3490,6 +3652,15 @@ class TalkiesService:
             return self.people()
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
+        if command in {"send_preview", "send_to"}:
+            transcript_id = int(request.get("transcript_id") or 0)
+            destination_id = str(request.get("destination") or "")
+            parts = request.get("parts")
+            parts = [str(part) for part in parts] if isinstance(parts, list) else []
+            if command == "send_preview":
+                return self.send_preview(transcript_id, destination_id, parts)
+            fingerprint = str(request.get("fingerprint") or "")
+            return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
         if command == "transform_transcript":
             # Outside the lock: the model may take seconds, and a dictation needn't wait.
             return self.transform_transcript(
@@ -3558,6 +3729,8 @@ class TalkiesService:
             "people",
             "forget_person",
             "transform_transcript",
+            "send_preview",
+            "send_to",
         }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.

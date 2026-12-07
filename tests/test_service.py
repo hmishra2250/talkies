@@ -1015,7 +1015,36 @@ def test_write_up_on_this_computer_saves_it_with_the_meeting(tmp_path: Path, mon
     assert states[-1]["message"] == "Notes written"
     models = instance.handle({"command": "notes_model"})
     assert models["model"]["model"] == "llama3.2"
-    assert {"id": "standup", "label": "Standup"} in models["templates"]
+    assert {"id": "standup", "label": "Standup", "builtin": True}.items() <= next(
+        t for t in models["templates"] if t["id"] == "standup"
+    ).items()
+
+
+def test_write_up_with_a_template_of_your_own(tmp_path: Path, monkeypatch) -> None:
+    from talkies import templates
+    from talkies.writeup import LocalModel
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    templates.save(name="Retro", instructions="Keep it short.", sections=["Went well"])
+    assert any(t["id"] == "retro" for t in instance.handle({"command": "notes_model"})["templates"])
+    local = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "llama3.2")
+    monkeypatch.setattr("talkies.daemon.find_model", lambda url, model: local)
+    prompts: list[str] = []
+    monkeypatch.setattr(
+        "talkies.llm.local.chat", lambda model, system, text, **_k: prompts.append(text) or "ok"
+    )
+    unknown = instance.handle({"command": "write_up", "template": "nope"})
+    assert unknown["ok"] is False and "Unknown template: nope" in unknown["error"]
+    assert instance.handle({"command": "write_up", "template": "Retro"})["ok"]
+    for _ in range(100):
+        if not instance.status()["writing_up"]:
+            break
+        time.sleep(0.02)
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["summary_template"] == "retro"  # the id, which survives a rename
+    assert "Keep it short." in prompts[0] and "**Went well**" in prompts[0]
 
 
 def test_transcribing_again_keeps_the_notes_and_write_up(tmp_path: Path, monkeypatch) -> None:
@@ -3066,3 +3095,11 @@ def test_the_channels_switch_is_in_settings(tmp_path, monkeypatch) -> None:
     assert instance.set_option("separate_channels", True)["value"] is True
     assert instance.config.behavior.separate_channels is True
     assert saved == [("behavior", "separate_channels", True)]
+
+
+def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    folder = instance.store.create_folder("Calls", rule="meeting")  # "Meeting": no app or title
+    finished = instance.handle({"command": "stop"})
+    assert instance.store.get(finished["transcript_id"])["folder_id"] == folder["id"]

@@ -38,7 +38,7 @@ from .install import (
 )
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
-from .writeup import DEFAULT_TEMPLATE, TEMPLATES
+from .writeup import DEFAULT_TEMPLATE
 
 
 def _app_bundle() -> Path | None:
@@ -834,7 +834,12 @@ def build_parser() -> argparse.ArgumentParser:
         "Claude or ChatGPT",
     )
     write.add_argument("transcript_id", nargs="?", type=int, help="meeting id (see history)")
-    write.add_argument("--template", choices=list(TEMPLATES), default=DEFAULT_TEMPLATE)
+    write.add_argument(
+        "--template",
+        default=DEFAULT_TEMPLATE,
+        help="a template's id or name: general, standup, one_on_one, interview, customer, or "
+        "one of yours (talkies templates)",
+    )
     write.add_argument(
         "--with",
         dest="assistant",
@@ -854,6 +859,60 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("status", help="show daemon and recording state")
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
+    history.add_argument("--search", metavar="TEXT", help="only those containing TEXT")
+    history.add_argument(
+        "--folder", metavar="NAME", help="only those in this folder (none: in no folder)"
+    )
+    history.add_argument("--mode", choices=["dictation", "note", "meeting"])
+    folders = subparsers.add_parser(
+        "folders", help="list, make, rename or delete folders, and file items in them"
+    )
+    folders_do = folders.add_subparsers(dest="action")
+    folders_do.add_parser("list", help="every folder, with how many items (the default)")
+    made = folders_do.add_parser("create", help="make a folder")
+    made.add_argument("name")
+    made.add_argument("--rule", default="", metavar="TEXT", help="meetings whose title has TEXT")
+    renamed = folders_do.add_parser("rename", help="rename a folder")
+    renamed.add_argument("folder", help="name or id")
+    renamed.add_argument("name")
+    ruled = folders_do.add_parser(
+        "rule", help="file meetings whose title contains TEXT here as they are saved"
+    )
+    ruled.add_argument("folder", help="name or id")
+    ruled.add_argument("text", nargs="?", default="", help="nothing to turn the rule off")
+    deleted = folders_do.add_parser("delete", help="delete a folder; what is in it stays")
+    deleted.add_argument("folder", help="name or id")
+    moved = folders_do.add_parser("move", help="file items in a folder (see talkies history)")
+    moved.add_argument("ids", type=int, nargs="+", metavar="ID")
+    where = moved.add_mutually_exclusive_group(required=True)
+    where.add_argument("--to", metavar="FOLDER", help="name or id")
+    where.add_argument("--out", action="store_true", help="take them out of their folder")
+    templates = subparsers.add_parser(
+        "templates", help="list, add, change, duplicate or delete write-up templates"
+    )
+    templates_do = templates.add_subparsers(dest="action")
+    templates_do.add_parser("list", help="every template, built-in and yours (the default)")
+    show = templates_do.add_parser("show", help="what a template asks the notes model")
+    show.add_argument("template", help="id or name")
+    for verb, about in (("add", "make a template"), ("edit", "change one of your templates")):
+        made = templates_do.add_parser(verb, help=about)
+        if verb == "edit":
+            made.add_argument("template", help="id or name")
+        made.add_argument("--name", required=verb == "add")
+        made.add_argument(
+            "--instructions", help="what the notes should cover, and how (or - to read stdin)"
+        )
+        made.add_argument(
+            "--section",
+            action="append",
+            dest="sections",
+            metavar="NAME",
+            help="a section the notes should have, in order (repeat for more)",
+        )
+    copy = templates_do.add_parser("duplicate", help="copy any template into one of your own")
+    copy.add_argument("template", help="id or name")
+    remove = templates_do.add_parser("delete", help="delete one of your templates")
+    remove.add_argument("template", help="id or name")
     install_parser = subparsers.add_parser(
         "install",
         help="install Talkies.app and open it at login (macOS), or the user service and "
@@ -1134,10 +1193,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Wrote {len(pairs)} corrected pairs to {args.output}")
         return 0
     if args.command == "history":
-        for item in TranscriptStore().recent(max(1, min(args.limit, 100))):
-            preview = str(item["text"]).replace("\n", " ")[:100]
-            print(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}")
-        return 0
+        return _history(args)
+    if args.command == "folders":
+        return _folders(args)
+    if args.command == "templates":
+        return _templates(args)
     request: dict[str, Any]
     if args.command in {None, "toggle"}:
         request = {"command": "toggle", "mode": "dictation"}
@@ -1166,6 +1226,16 @@ def main(argv: list[str] | None = None) -> int:
             "transcript_id": args.transcript_id,
         }
     elif args.command == "write-up":
+        from .templates import find
+
+        chosen = find(args.template)
+        if chosen is None:
+            print(
+                f"talkies: no template called {args.template!r}; see `talkies templates`",
+                file=sys.stderr,
+            )
+            return 2
+        args.template = chosen.id
         request = {
             "command": "write_up",
             "transcript_id": args.transcript_id,
@@ -1269,6 +1339,138 @@ def _speakers(args: argparse.Namespace) -> int:
     if not response.get("voices"):
         print("  No one on the call was heard.")
     return 0
+
+
+def _history(args: argparse.Namespace) -> int:
+    store = TranscriptStore()
+    folder: int | str | None = None
+    if args.folder:
+        if args.folder.strip().lower() == "none":
+            folder = "none"
+        else:
+            found = store.folder(args.folder)
+            if found is None:
+                print(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
+                return 2
+            folder = int(found["id"])
+    rows = store.search(
+        limit=max(1, min(args.limit, 100)),
+        query=args.search or "",
+        mode=args.mode or "",
+        folder=folder,
+    )
+    for item in rows:
+        preview = str(item["text"]).replace("\n", " ")[:100]
+        where = f"  [{item['folder_name']}]" if item.get("folder_name") else ""
+        print(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}{where}")
+    return 0
+
+
+def _folders(args: argparse.Namespace) -> int:
+    store = TranscriptStore()
+    action = args.action or "list"
+    try:
+        if action == "list":
+            folders = store.folders()
+            if not folders:
+                print("No folders yet: talkies folders create NAME")
+            for folder in folders:
+                count = f"{folder['count']} item{'s' if folder['count'] != 1 else ''}"
+                rule = f", meetings titled “…{folder['rule']}…”" if folder["rule"] else ""
+                print(f"  {folder['id']:>3}  {folder['name']:<30} {count}{rule}")
+            return 0
+        if action == "create":
+            made = store.create_folder(args.name, args.rule)
+            print(f"Made {made['name']} (folder {made['id']})")
+            return 0
+        if action == "move":
+            missing = [i for i in args.ids if store.get(i) is None]
+            if missing:
+                raise ValueError(f"No item {', '.join(map(str, missing))} in History")
+        if action == "move" and args.out:
+            print(f"Took {store.move_to_folder(args.ids, None)} out of their folder")
+            return 0
+        key = args.to if action == "move" else args.folder
+        folder = store.folder(key)
+        if folder is None:
+            print(f"talkies: no folder called {key!r}", file=sys.stderr)
+            return 2
+        folder_id = int(folder["id"])
+        if action == "rename":
+            renamed = store.update_folder(folder_id, name=args.name)
+            print(f"Renamed {folder['name']} to {renamed['name']}")
+        elif action == "rule":
+            changed = store.update_folder(folder_id, rule=args.text)
+            print(
+                f"Meetings whose title contains “{changed['rule']}” go in {changed['name']}"
+                if changed["rule"]
+                else f"{changed['name']} has no rule now"
+            )
+        elif action == "delete":
+            moved = store.delete_folder(folder_id)
+            items = f"{moved} item{'s' if moved != 1 else ''}"
+            stay = "stays" if moved == 1 else "stay"
+            print(f"Deleted {folder['name']}; its {items} {stay} in History")
+        elif action == "move":
+            moved = store.move_to_folder(args.ids, folder_id)
+            print(f"Moved {moved} to {folder['name']}")
+        return 0
+    except ValueError as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+
+
+def _templates(args: argparse.Namespace) -> int:
+    from . import templates
+
+    action = args.action or "list"
+    try:
+        if action == "list":
+            for template in templates.all_templates():
+                kind = "built-in" if template.builtin else "yours"
+                sections = f", {len(template.sections)} sections" if template.sections else ""
+                print(f"  {template.id:<24} {template.name} ({kind}{sections})")
+            return 0
+        chosen = templates.find(args.template) if getattr(args, "template", None) else None
+        if action != "add" and chosen is None:
+            print(f"talkies: no template called {args.template!r}", file=sys.stderr)
+            return 2
+        if action == "show":
+            assert chosen is not None
+            print(f"{chosen.name} ({chosen.id})\n")
+            print(chosen.prompt())
+            return 0
+        if action == "duplicate":
+            assert chosen is not None
+            made = templates.duplicate(chosen.id)
+            print(f"Made {made.name} ({made.id}); change it with talkies templates edit {made.id}")
+            return 0
+        if action == "delete":
+            assert chosen is not None
+            templates.delete(chosen.id)
+            print(f"Deleted {chosen.name}")
+            return 0
+        instructions = args.instructions
+        if instructions == "-":
+            instructions = sys.stdin.read()
+        if action == "add":
+            made = templates.save(
+                name=args.name, instructions=instructions or "", sections=args.sections
+            )
+            print(f"Added {made.name} ({made.id}): talkies write-up --template {made.id}")
+            return 0
+        assert chosen is not None
+        made = templates.save(
+            template_id=chosen.id,
+            name=args.name if args.name is not None else chosen.name,
+            instructions=instructions if instructions is not None else chosen.instructions,
+            sections=args.sections if args.sections is not None else list(chosen.sections),
+        )
+        print(f"Saved {made.name} ({made.id})")
+        return 0
+    except ValueError as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
 
 
 def _context_summary(response: dict[str, Any]) -> str:

@@ -7,6 +7,7 @@ import re
 import stat
 import tempfile
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -429,6 +430,30 @@ def _write_owner_only(path: Path, text: str) -> Path:
     finally:
         temporary.unlink(missing_ok=True)
     return path
+
+
+def write_private_file(path: Path, text: str) -> Path:
+    """Write a file of the user's own (templates, destinations and their keys) that only they
+    can read: 0600 from the start, and put in place whole. ``text`` must be ASCII (JSON written
+    with ensure_ascii, say)."""
+
+    return _write_owner_only(path, text)
+
+
+@contextlib.contextmanager
+def locked_file(path: Path) -> Iterator[None]:
+    """Hold a lock on ``path`` (through ``<path>.lock``) while it is read, changed and
+    written: the window and a terminal command changing it at once don't undo each other."""
+
+    import fcntl
+
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)  # closing it releases the lock
 
 
 def write_dashboard_token(token: str) -> Path:
