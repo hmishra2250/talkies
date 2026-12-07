@@ -1701,6 +1701,21 @@ def _wait_for_voices(instance: TalkiesService, transcript_id: int) -> dict:
     raise AssertionError("voices were not told apart")
 
 
+def _per_channel(separate):
+    """``diarize.run_channels`` from a fake of one channel's pass: each channel in turn."""
+
+    def run_channels(path, channels=(1, 0), *, progress=None):
+        found = {}
+        for channel in channels:
+            try:
+                found[channel] = separate(path, channel=channel)
+            except Exception as exc:  # noqa: BLE001 - as the real one hands them back
+                found[channel] = exc
+        return found
+
+    return run_channels
+
+
 def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
@@ -1712,7 +1727,7 @@ def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypat
         calls.append((Path(path).exists(), channel))
         return {"turns": [[4.0, 7.0, 3]], "voices": {"3": {"seconds": 3.0, "embedding": [1.0]}}}
 
-    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", _per_channel(separate))
     finished = instance.handle({"command": "stop"})
     metadata = _wait_for_voices(instance, finished["transcript_id"])
     assert calls == [(True, 1)]  # the call's channel, while the audio was still there
@@ -1735,7 +1750,7 @@ def test_telling_voices_apart_can_fail_without_losing_the_meeting(tmp_path, monk
     def broken(_path, *, channel):
         raise RuntimeError("Telling voices apart failed: exit 255")
 
-    monkeypatch.setattr("talkies.daemon.diarize.run", broken)
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", _per_channel(broken))
     finished = instance.handle({"command": "stop"})
     metadata = _wait_for_voices(instance, finished["transcript_id"])
     assert metadata["voices_status"] == "failed" and "exit 255" in metadata["voices_error"]
@@ -1836,7 +1851,9 @@ def test_names_survive_telling_the_voices_apart_again(tmp_path, monkeypatch) -> 
     instance = _live_meeting(tmp_path, monkeypatch)
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     found = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 3.0, "embedding": [0.6, 0.8]}}}
-    monkeypatch.setattr("talkies.daemon.diarize.run", lambda _path, *, channel: found)
+    monkeypatch.setattr(
+        "talkies.daemon.diarize.run_channels", _per_channel(lambda _path, *, channel: found)
+    )
     finished = instance.handle({"command": "stop"})
     _wait_for_voices(instance, finished["transcript_id"])
     instance.handle({"command": "name_voice", "voice": "them-1", "name": "Priya"})
@@ -1853,7 +1870,9 @@ def test_people_named_once_are_recognised_by_voice_in_later_meetings(tmp_path, m
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     priya, raj = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
     heard = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 90.0, "embedding": priya}}}
-    monkeypatch.setattr("talkies.daemon.diarize.run", lambda _path, *, channel: heard)
+    monkeypatch.setattr(
+        "talkies.daemon.diarize.run_channels", _per_channel(lambda _path, *, channel: heard)
+    )
     first = instance.handle({"command": "stop"})["transcript_id"]
     _wait_for_voices(instance, first)
     assert instance.handle({"command": "people"})["people"] == []  # nobody named yet
@@ -1948,7 +1967,7 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
         channels.append(channel)
         return mic if channel == 0 else call
 
-    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", _per_channel(separate))
     finished = instance.handle({"command": "stop"})
     _wait_for_voices(instance, finished["transcript_id"])
     assert channels == [1]  # no dictation yet: the user's voice is unknown, the mic left alone
@@ -1975,8 +1994,8 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
     channels.clear()
     instance._separate_voices(tid, tmp_path / "unused.wav")
     instance._separate_voices(tid, tmp_path / "unused.wav")
-    # Both channels each time (at once when memory allows, so in either order).
-    assert sorted(channels) == [0, 0, 1, 1] and learned == [[audio]]  # learned once only
+    # Both channels each time, the call first.
+    assert channels == [1, 0, 1, 0] and learned == [[audio]]  # learned once only
     metadata = json.loads(instance.store.get(tid)["metadata_json"])
     assert [s.get("voice") for s in metadata["segments"] if s["speaker"] == "you"] == [
         None,
@@ -2043,26 +2062,35 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
     assert instance.recover_interrupted_voices() == 0
 
 
-def test_the_call_and_the_room_are_told_apart_at_once(tmp_path, monkeypatch) -> None:
-    """With the user's voice known and memory to spare, both channels run side by side."""
+def test_the_call_and_the_room_are_told_apart_in_one_process(tmp_path, monkeypatch) -> None:
+    """With the user's voice known, both channels go to one process, the call first, and its
+    progress is kept with the meeting as it goes."""
 
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
-    monkeypatch.setattr("talkies.daemon.diarize.side_by_side", lambda: True)
     monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0, 0.0])
-    both = threading.Barrier(2, timeout=5)  # breaks unless the two passes overlap
     found = {"turns": [[0.0, 2.0, 1]], "voices": {"1": {"seconds": 2.0, "embedding": None}}}
-
-    def separate(_path, *, channel):
-        both.wait()
-        return found
-
-    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
     tid = instance.store.save(
         mode="meeting", text="hello", audio_path=None, note_path=None, metadata={}
     )
+    calls, seen = [], []
+
+    def run_channels(_path, channels, *, progress=None):
+        calls.append(channels)
+        for channel in channels:
+            for done in (0.5, 1.0):
+                progress(channel, done)
+                seen.append(
+                    json.loads(instance.store.get(tid)["metadata_json"]).get("voices_progress")
+                )
+        return {channel: found for channel in channels}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", run_channels)
     assert instance._separate_voices(tid, tmp_path / "unused.wav")["ok"]
+    assert calls == [(1, 0)]
+    assert seen == [0.25, 0.5, 0.75, 0.99]
+    assert "voices_progress" not in json.loads(instance.store.get(tid)["metadata_json"])
 
 
 def test_dictation_spells_names_shown_in_the_window(tmp_path: Path, monkeypatch) -> None:
@@ -2220,7 +2248,7 @@ def test_a_failed_microphone_pass_keeps_the_room_names(tmp_path, monkeypatch) ->
             raise RuntimeError("out of memory")
         return call
 
-    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", _per_channel(separate))
     tid = _meeting_with_a_named_room_voice(instance, tmp_path / "meeting.wav")
     assert instance._separate_voices(tid, tmp_path / "meeting.wav")["ok"]
     row = instance.store.get(tid)
@@ -2583,7 +2611,7 @@ def test_a_quit_while_voices_are_told_apart_recovers_no_second_copy(tmp_path, mo
         release.wait(10)  # Talkies quits before this ends
         raise RuntimeError("killed")
 
-    monkeypatch.setattr("talkies.daemon.diarize.run", separate)
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", _per_channel(separate))
     finished = instance.handle({"command": "stop"})
     assert running.wait(5)
     recordings = tmp_path / "data" / "talkies" / "recordings"
@@ -3179,3 +3207,67 @@ def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatc
     folder = instance.store.create_folder("Calls", rule="meeting")  # "Meeting": no app or title
     finished = instance.handle({"command": "stop"})
     assert instance.store.get(finished["transcript_id"])["folder_id"] == folder["id"]
+
+
+from talkies.live_speakers import LiveSpeakers as _LiveSpeakers  # noqa: E402 - before patching
+
+
+class _HeardSpeakers:
+    """``live_speakers.LiveSpeakers`` without its process: one voice on the call, 3.5-8 s."""
+
+    def __new__(cls, path):
+        import numpy as np
+
+        speakers = _LiveSpeakers(path)
+        probs = np.zeros((1000, 8), np.float32)
+        probs[350:800, 2] = 0.9
+        speakers.start = lambda: None
+        speakers._probs, speakers._frames, speakers.steps = [probs], 1000, 3
+        return speakers
+
+
+def test_the_calls_voices_are_labelled_live_and_their_names_kept(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", _HeardSpeakers)
+    monkeypatch.setattr("talkies.daemon.live_speakers.available", lambda _method: True)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
+    assert instance.active.speakers is not None
+    instance.active.live.step(final=True)  # the call's line too
+    shown = instance.live_transcript()
+    them = [s for s in shown["segments"] if s["speaker"] == "them"]
+    assert them[0]["voice"] == "them-1"
+    assert shown["voices"]["them-1"]["live"] and "embedding" not in shown["voices"]["them-1"]
+    named = instance.handle({"command": "name_live_voice", "voice": "them-1", "name": "Priya"})
+    assert named == {"ok": True, "voice": "them-1"}
+    wrong = instance.handle({"command": "name_live_voice", "voice": "you", "name": "Me"})
+    assert not wrong["ok"]
+    other = instance.handle(
+        {"command": "name_live_voice", "voice": "them-1", "name": "X", "started_at": "then"}
+    )
+    assert not other["ok"]  # a window left on an earlier meeting
+    assert "Priya: hello" in instance.live_transcript()["text"]
+    # After the meeting the separation finds the voice again (numbered 3 by it): the name stays.
+    found = {"turns": [[4.0, 7.0, 3]], "voices": {"3": {"seconds": 3.0, "embedding": [1.0]}}}
+    monkeypatch.setattr(
+        "talkies.daemon.diarize.run_channels",
+        _per_channel(lambda _path, *, channel: found),
+    )
+    finished = instance.handle({"command": "stop"})
+    metadata = _wait_for_voices(instance, finished["transcript_id"])
+    assert metadata["voices"]["them-1"]["name"] == "Priya"
+    assert "live" not in metadata["voices"]["them-1"]  # the separation's voice now
+    assert [s.get("voice") for s in metadata["segments"]] == [None, "them-1"]
+
+
+def test_no_live_labels_without_telling_speakers_apart(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", _HeardSpeakers)
+    monkeypatch.setattr("talkies.daemon.live_speakers.available", lambda _method: True)
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.live_speakers = False
+    assert not instance._live_speakers_on()
+    instance.config.behavior.live_speakers = True
+    instance.config.behavior.separate_speakers = False
+    assert not instance._live_speakers_on()
+    instance.config.behavior.separate_speakers = True
+    assert instance._live_speakers_on()

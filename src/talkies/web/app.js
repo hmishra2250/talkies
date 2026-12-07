@@ -2042,7 +2042,7 @@ function mountMeetings() {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
         <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="lines" data-region="mtg-lines"></div></div></div>
-        <div><div data-region="mtg-brief"></div>${askPanel("Ask about this meeting")}
+        <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div>${askPanel("Ask about this meeting")}
           <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
       </div>${past}`;
@@ -2278,12 +2278,58 @@ async function nameVoice(item, voice, name) {
 
 function voicesNote(item) {
   const status = item.metadata?.voices_status;
-  if (status === "working") return `<p class="why">Telling the voices on the call apart…</p>`;
+  if (status === "working") return `<p class="why">${esc(tellingApart(item.metadata))}</p>`;
   if (status === "failed") return `<p class="why">Couldn’t tell the voices apart: ${esc(item.metadata.voices_error || "unknown error")}</p>`;
   const voices = item.metadata?.voices || {};
   const keys = Object.keys(voices);
   if (keys.length < 2) return "";
   return `<p class="why">${keys.length} voices on the call, told apart on this device.</p>`;
+}
+
+// "Telling 5 voices apart… 40%": how many the call had live, and how far the separation after
+// the meeting has got (diarize.run_channels), while it replaces the live labels.
+function tellingApart(meta) {
+  const live = Object.entries(meta?.voices || {}).filter(([key, value]) => key.startsWith("them-") && value.live).length;
+  const done = Number(meta?.voices_progress);
+  const share = done > 0 ? ` ${Math.round(done * 100)}%` : "";
+  return `${live > 1 ? `Telling ${live} voices apart` : "Telling the voices on the call apart"}…${share}`;
+}
+
+// The call's voices while it records (live_speakers.py): name one and the name stays with that
+// voice in the saved meeting. Hidden until two voices are heard.
+function liveSpeakersCard(live) {
+  const voices = Object.entries(live.voices || {}).filter(([key]) => key.startsWith("them-"));
+  if (voices.length < 2) return "";
+  const invitation = invitedNames(live.calendar, live.voices);
+  const rows = voices
+    .map(([key, value]) => {
+      const label = speakerLabel({ speaker: "them", voice: key }, live.voices);
+      const talk = value.seconds ? fmtDur(value.seconds) : "";
+      const offer = value.suggestion?.name || invitation.byVoice[key] || "";
+      const hint = value.named_by === "voice"
+        ? `<span class="hint">Recognised by voice</span>`
+        : offer && !value.name
+          ? `<button type="button" class="btn hint" data-action="live-voice-accept" data-voice="${esc(key)}" data-name="${esc(offer)}" title="${value.suggestion ? `Sounds like ${esc(offer)} from earlier meetings` : "The one person invited who isn’t named yet"}">It’s ${esc(offer)}</button>`
+          : "";
+      return `<form class="vrow ln ${voiceTint(key)}" data-form="live-voice" data-voice="${esc(key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="live-voice-name" data-voice="${esc(key)}" value="${esc(value.name || "")}" placeholder="Name" list="live-voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
+    })
+    .join("");
+  const names = [...invitation.invited, ...(S.people || []).map((person) => person.name).filter((name) => !invitation.invited.includes(name))];
+  return `<div class="sh"><h2>Speakers</h2></div><div class="grp pad speakers">${rows}
+    <datalist id="live-voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <p class="note" style="margin:0">Told apart on this device as the call goes, and again, more carefully, once it ends. Names you type here stay.</p></div>`;
+}
+
+async function nameLiveVoice(voice, name) {
+  const current = S.live?.voices?.[voice]?.name || "";
+  if (name.trim() === current.trim()) return;
+  try {
+    await sendJson("/api/meeting/voices", "POST", { voice, name, started_at: S.live?.started_at });
+    if (S.live?.voices?.[voice]) S.live.voices[voice] = { ...S.live.voices[voice], name: name.trim() || null, suggestion: undefined, named_by: undefined };
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updateMeetings();
 }
 
 function updateMeetings() {
@@ -2320,9 +2366,19 @@ function updateMeetings() {
     if (lines) {
       const atEnd = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
       lines.innerHTML = live.segments?.length
-        ? transcriptLines(live.segments)
+        ? transcriptLines(live.segments, live.voices)
         : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
       if (atEnd) lines.scrollTop = lines.scrollHeight;
+    }
+    const speakers = region("mtg-speakers");
+    // Redrawn only when the voices change, and never under the cursor of a name being typed.
+    const editing = document.activeElement?.dataset?.input === "live-voice-name";
+    if (speakers && !editing) {
+      const html = liveSpeakersCard(live);
+      if (speakers.dataset.html !== html) {
+        speakers.innerHTML = html;
+        speakers.dataset.html = html;
+      }
     }
   } else {
     const idle = region("mtg-idle");
@@ -2645,7 +2701,8 @@ function settingsPage() {
   const recordings = [...switchRows(switches, "recordings")];
   if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
   if (recordings.length) groups.push(["Recordings", recordings]);
-  const meetings = [...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings")];
+  // Labelling the speakers during the call is part of telling them apart: shown with it.
+  const meetings = [...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {
     const at = meetings.findIndex((row) => row.includes('data-key="separate_speakers"'));
     meetings.splice(at + 1, 0, ...optionRows(options, ["speaker_separation"]));
@@ -3389,6 +3446,7 @@ const SWITCHES = [
   ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
   ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "recordings"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
+  ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most; told apart again after the meeting", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
@@ -3731,6 +3789,9 @@ async function onClick(event) {
     case "voice-accept":
       if (item) await nameVoice(item, target.dataset.voice, target.dataset.name);
       break;
+    case "live-voice-accept":
+      await nameLiveVoice(target.dataset.voice, target.dataset.name);
+      break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
@@ -3948,6 +4009,10 @@ function onChange(event) {
     if (item) nameVoice(item, event.target.dataset.voice, event.target.value);
     return;
   }
+  if (event.target.dataset.input === "live-voice-name") {
+    nameLiveVoice(event.target.dataset.voice, event.target.value);
+    return;
+  }
   if (event.target.dataset.input === "style") {
     setStyle(event.target);
     return;
@@ -4002,7 +4067,7 @@ async function onSubmit(event) {
     await askMeetings();
     return;
   }
-  const voiceForm = event.target.closest('[data-form="voice"]');
+  const voiceForm = event.target.closest('[data-form="voice"], [data-form="live-voice"]');
   if (voiceForm) {
     event.preventDefault();
     voiceForm.querySelector("input")?.blur(); // the change event saves it

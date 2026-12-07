@@ -15,6 +15,8 @@ own probabilities on six AMI meetings (see ``tests/test_nemotron.py``).
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -84,49 +86,172 @@ def available() -> bool:
     return True
 
 
+def providers() -> list[str]:
+    """Where the model runs: an NVIDIA GPU when onnxruntime-gpu is installed (Talkies doesn't
+    install it), else the CPU."""
+
+    import onnxruntime
+
+    gpu = "CUDAExecutionProvider" in onnxruntime.get_available_providers()
+    return ["CUDAExecutionProvider", "CPUExecutionProvider"] if gpu else ["CPUExecutionProvider"]
+
+
 def load(*, threads: int = 2, offline: bool = True) -> Any:
-    """An ONNX Runtime session on the CPU, for ``activity``."""
+    """An ONNX Runtime session for ``activity`` or a ``Stream``: on the GPU when one is set up
+    (see ``providers``), with the CPU to fall back on, ``threads`` on the CPU."""
 
     import onnxruntime
 
     from .parakeet import onnxruntime_options
 
+    path = str(model_files(offline=offline))
+    chosen = providers()
+    if len(chosen) > 1:
+        try:
+            return onnxruntime.InferenceSession(
+                path, sess_options=onnxruntime_options(onnxruntime, threads), providers=chosen
+            )
+        except Exception:  # noqa: BLE001 - a GPU that won't start (a driver mismatch): the CPU
+            pass
     return onnxruntime.InferenceSession(
-        str(model_files(offline=offline)),
+        path,
         sess_options=onnxruntime_options(onnxruntime, threads),
         providers=["CPUExecutionProvider"],
     )
 
 
 def activity(
-    samples: np.ndarray, *, threads: int = 2, offline: bool = True, session: Any = None
+    samples: np.ndarray,
+    *,
+    threads: int = 2,
+    offline: bool = True,
+    session: Any = None,
+    progress: Callable[[float], None] | None = None,
 ) -> np.ndarray:
     """Per-speaker activity, [frames, 8] float32 probabilities, one frame per 10 ms.
 
     ``samples`` are 16 kHz mono float32. Speakers are numbered in the order they are first
     heard; a column stays near zero for a speaker never heard. There are ``len(samples) //
-    160`` frames, as NeMo gives.
+    160`` frames, as NeMo gives. ``progress`` hears the share done, now and then.
     """
 
     if session is None:
         session = load(threads=threads, offline=offline)
     samples = np.asarray(samples, dtype=np.float32).reshape(-1)
-    n_valid = len(samples) // HOP
-    out = np.zeros((n_valid, SPEAKERS), np.float32)
-    if n_valid == 0:
-        return out
-    n_mel = n_valid + 1  # a centred STFT has one frame more; NeMo masks it
-    n_enc = -(-n_mel // SUBSAMPLING)
-    cache = SpeakerCache()
-    for start in range(0, n_enc, CHUNK):
-        end = min(start + CHUNK, n_enc)
-        stop = min(end + RIGHT_CONTEXT, n_enc)
-        mel = log_mel(samples, start * SUBSAMPLING, min(stop * SUBSAMPLING, n_mel))
-        cached = cache.embeds()
-        # An encoder frame counts when its first mel frame is one NeMo keeps.
-        chunk_mask = np.arange(start, stop) * SUBSAMPLING < n_valid
+    stream = Stream(session)
+    # Fed a minute at a time, which gives the same frames as all at once (see ``Stream``).
+    step = 60 * SAMPLE_RATE
+    out = []
+    for first in range(0, len(samples), step):
+        out.append(stream.push(samples[first : first + step]))
+        if progress is not None:
+            progress(min(first + step, len(samples)) / len(samples))
+    out.append(stream.finish())
+    return np.concatenate(out)
+
+
+@dataclass(frozen=True, slots=True)
+class Profile:
+    """How Nemotron streams, in encoder frames of 80 ms (see ``OFFLINE``)."""
+
+    chunk: int  # frames given out per step
+    right: int  # frames heard ahead of them first
+    fifo: int  # recent frames every step hears again
+    cache: int  # frames kept to recognise every speaker heard so far
+    update: int  # frames moved from the FIFO to the cache at a time
+
+    @property
+    def latency(self) -> float:
+        """Seconds of audio heard after a moment before it has its probabilities."""
+
+        return (self.chunk + self.right) * SUBSAMPLING * HOP / SAMPLE_RATE
+
+
+OFFLINE = Profile(CHUNK, RIGHT_CONTEXT, FIFO, CACHE, UPDATE_PERIOD)
+
+
+class Stream:
+    """Nemotron fed audio as it arrives: each push gives the probabilities it can now decide.
+
+    A step needs ``profile.chunk`` encoder frames heard and ``profile.right`` more after them;
+    until ``finish`` the last frames wait for that. With ``OFFLINE`` this gives what a whole
+    recording at once gives, frame for frame. Only the audio the next step reads is kept, so
+    memory stays the same however long it runs.
+    """
+
+    def __init__(self, session: Any, profile: Profile = OFFLINE) -> None:
+        self.session, self.profile = session, profile
+        self.cache = SpeakerCache(
+            cache=profile.cache, fifo=profile.fifo, update_period=profile.update
+        )
+        self._audio = np.zeros(0, np.float32)  # the recording from sample ``_base`` on
+        self._base = 0
+        self.heard = 0  # samples pushed so far
+        self.next = 0  # the first encoder frame not yet given out
+        self.steps = 0
+        self.done = False
+
+    @property
+    def frames(self) -> int:
+        """10 ms frames given out so far."""
+
+        return (
+            min(self.next * SUBSAMPLING, self.heard // HOP)
+            if self.done
+            else self.next * SUBSAMPLING
+        )
+
+    def push(self, samples: np.ndarray) -> np.ndarray:
+        """Hear more of the recording; the frames decided since the last push, [n, 8]."""
+
+        if self.done:
+            raise RuntimeError("The stream is finished")
+        samples = np.asarray(samples, dtype=np.float32).reshape(-1)
+        if len(samples):
+            self._audio = np.concatenate([self._audio, samples])
+            self.heard += len(samples)
+        # Encoder frames below ``ready`` have every sample their mel frames see (the last mel
+        # frame of frame k reads up to 160 (8k + 7) + 256), and none is the recording's last.
+        ready = max(0, (self.heard - 96) // (SUBSAMPLING * HOP))
+        out = []
+        span = self.profile.chunk + self.profile.right
+        while self.next + span <= ready:
+            out.append(self._step(self.next, self.next + self.profile.chunk, n_valid=None))
+        return np.concatenate(out) if out else np.zeros((0, SPEAKERS), np.float32)
+
+    def finish(self) -> np.ndarray:
+        """The recording has ended: the frames still waiting, as far as its last."""
+
+        if self.done:
+            return np.zeros((0, SPEAKERS), np.float32)
+        self.done = True
+        n_valid = self.heard // HOP
+        n_enc = -(-(n_valid + 1) // SUBSAMPLING)  # a centred STFT has one frame more
+        out = [np.zeros((0, SPEAKERS), np.float32)]
+        while n_valid and self.next < n_enc:
+            out.append(self._step(self.next, min(self.next + self.profile.chunk, n_enc), n_valid))
+        self._audio = np.zeros(0, np.float32)
+        return np.concatenate(out)
+
+    def _step(self, start: int, end: int, n_valid: int | None) -> np.ndarray:
+        """Encoder frames ``start`` to ``end``, hearing ``profile.right`` more where there are
+        any. ``n_valid`` is the recording's length in mel frames once it has ended."""
+
+        n_mel = (n_valid + 1) if n_valid is not None else None
+        stop = end + self.profile.right
+        if n_mel is not None:
+            stop = min(stop, -(-n_mel // SUBSAMPLING))
+        last_mel = stop * SUBSAMPLING if n_mel is None else min(stop * SUBSAMPLING, n_mel)
+        base = self._base // HOP
+        mel = log_mel(self._audio, start * SUBSAMPLING - base, last_mel - base)
+        cached = self.cache.embeds()
+        chunk_mask = (
+            np.ones(stop - start, bool)
+            if n_valid is None
+            else np.arange(start, stop) * SUBSAMPLING < n_valid
+        )
         mask = np.concatenate([np.ones(len(cached), bool), chunk_mask])
-        logits, chunk_embeds, silence = session.run(
+        logits, chunk_embeds, silence = self.session.run(
             None,
             {
                 "input_features": mel[None],
@@ -137,11 +262,16 @@ def activity(
         probs = _sigmoid(logits[0])
         first = len(cached) * SUBSAMPLING
         frames = probs[first : first + (end - start) * SUBSAMPLING]
-        lo = start * SUBSAMPLING
-        hi = min(lo + len(frames), n_valid)
-        out[lo:hi] = frames[: hi - lo]
-        cache.update(chunk_embeds[0][: end - start], _pool(probs, mask), silence)
-    return out
+        if n_valid is not None:
+            frames = frames[: max(0, n_valid - start * SUBSAMPLING)]
+        self.cache.update(chunk_embeds[0][: end - start], _pool(probs, mask), silence)
+        self.next, self.steps = end, self.steps + 1
+        # Keep from two mel frames (320 samples) before the next step's first sample it reads.
+        keep = max(0, end * SUBSAMPLING * HOP - 2 * HOP)
+        if keep > self._base:
+            self._audio = self._audio[keep - self._base :]
+            self._base = keep
+        return frames.astype(np.float32, copy=False)
 
 
 def _sigmoid(x: np.ndarray) -> np.ndarray:

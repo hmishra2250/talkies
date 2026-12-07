@@ -33,6 +33,7 @@ from . import (
     edits,
     field_watch,
     languages,
+    live_speakers,
     macos_notify,
     macos_pasteboard,
     macos_window,
@@ -341,6 +342,9 @@ class ActiveRecording:
     app_name: str | None = None
     hands_free: bool = False
     live: LiveTranscript | None = None  # transcribes meetings and notes while they record
+    # Tells the people on the call apart while a meeting records (live_speakers.py).
+    speakers: live_speakers.LiveSpeakers | None = None
+    known_voices: dict[str, Any] | None = None  # people remembered by voice, read at the start
     words: LiveWords | None = None  # a dictation's words so far, for the pill (live_words)
     notes: str = ""  # what the user typed on the Meeting page while it recorded
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
@@ -955,6 +959,16 @@ class TalkiesService:
                 by_channel=mode == "meeting" and self._channels_apart(),
             )
             live.start()
+        speakers, known = None, None
+        if mode == "meeting" and live is not None and self._live_speakers_on():
+            speakers = live_speakers.LiveSpeakers(destination)
+            try:
+                speakers.start()
+            except OSError as exc:  # the meeting still records; its voices are told apart after
+                LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
+                speakers = None
+            if speakers is not None and self.config.behavior.remember_voices:
+                known = self._known_voices()
         self._edit_watch.set()  # the last dictation's field: one last look, then no more
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None
@@ -978,6 +992,8 @@ class TalkiesService:
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode not in {"dictation", "command"},
             live=live,
+            speakers=speakers,
+            known_voices=known,
             context=seen,
             transform=held,
         )
@@ -1159,6 +1175,45 @@ class TalkiesService:
         }
         return " ".join(segment.text for segment in segments).strip(), metadata
 
+    def _live_speakers_on(self) -> bool:
+        """Whether a meeting's call is told apart while it records: with voices told apart
+        after meetings (``separate_speakers``) and Nemotron downloaded."""
+
+        behavior = self.config.behavior
+        return bool(
+            behavior.separate_speakers
+            and behavior.live_speakers
+            and live_speakers.available(behavior.speaker_separation)
+        )
+
+    @staticmethod
+    def _stop_speakers(active: ActiveRecording) -> None:
+        if active.speakers is not None:
+            active.speakers.stop(wait=0)
+
+    def _live_voices(self, active: ActiveRecording, metadata: dict[str, Any]) -> dict[str, Any]:
+        """The meeting's lines from the call labelled by the voices told apart live, and those
+        voices with the names typed during the call, until the separation after replaces them."""
+
+        speakers = active.speakers
+        assert speakers is not None
+        speakers.stop()
+        segments = metadata.get("segments")
+        if not segments or not speakers.steps:
+            if speakers.error:
+                LOG.warning("Live speakers: %s", speakers.error)
+            return metadata
+        labelled, voices = speakers.label(segments, active.known_voices, final=True)
+        LOG.info(
+            "Live speakers: %d voices, %d steps, %.2f s a step",
+            len(voices),
+            speakers.steps,
+            speakers.step_seconds / max(speakers.steps, 1),
+        )
+        if not voices:
+            return metadata
+        return {**metadata, "segments": labelled, "voices": voices}
+
     def live_transcript(self, since_seconds: float | None = None) -> dict[str, Any]:
         """What has been said so far in the meeting or note being recorded."""
 
@@ -1184,10 +1239,15 @@ class TalkiesService:
             }
         # As the saved transcript will read: dictionary applied, fillers dropped. Word times
         # are of no use to the window or an assistant, and are left out as when saved.
-        segments = [
-            {key: value for key, value in segment.items() if key != "words"}
-            for segment in self._clean_segments(live.segments(since_seconds))
-        ]
+        cleaned = self._clean_segments(live.segments(since_seconds))
+        voices = None
+        if active.speakers is not None:
+            cleaned, voices = active.speakers.label(cleaned, active.known_voices)
+        segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
+        shown_voices = {
+            key: {k: v for k, v in value.items() if k != "embedding"}
+            for key, value in (voices or {}).items()
+        }
         return {
             "ok": True,
             "active": True,
@@ -1195,8 +1255,9 @@ class TalkiesService:
             "started_at": active.started_at.isoformat(),
             "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
             "segments": segments,
-            "text": format_segments(segments),
+            "text": format_segments(segments, voices),
             "pending_seconds": round(live.pending_seconds(), 1),
+            **({"voices": shown_voices} if active.speakers is not None else {}),
             "error": live.error,
             "notes": active.notes,
             "private": active.private,
@@ -1677,6 +1738,7 @@ class TalkiesService:
             if getattr(self.recorder, "process", None) is None:
                 if active.live is not None:
                     active.live.cancel()
+                self._stop_speakers(active)
                 self.active = None
                 if active.path.exists() and active.path.stat().st_size <= 44:
                     active.path.unlink()
@@ -1687,6 +1749,8 @@ class TalkiesService:
             raise
         self.active = None
         self._finishing = active
+        if active.speakers is not None:
+            active.speakers.hear_the_rest()  # while the last words are transcribed
         timing["audio"] = time.perf_counter() - clock
         notify("Transcribing locally…", self._model_name, urgency="low")
         publish({"kind": "work", "message": "Transcribing"})
@@ -1703,6 +1767,7 @@ class TalkiesService:
         except Exception as exc:
             exc = self._model_missing(exc)
             self._finishing = None
+            self._stop_speakers(active)
             notes = active.notes.strip()
             self.store.save(
                 mode=active.mode,
@@ -1785,6 +1850,8 @@ class TalkiesService:
             metadata = {**metadata, "segments": segments}
             if not segments:
                 del metadata["segments"]
+        if active.speakers is not None:
+            metadata = self._live_voices(active, metadata)
         self._finishing = None
         if active.notes.strip():
             metadata = {**metadata, "notes": active.notes.strip()}
@@ -3140,27 +3207,45 @@ class TalkiesService:
         return {"ok": True, "transcript_id": transcript_id, "working": True}
 
     def _separate_voices(self, transcript_id: int, path: Path) -> dict[str, Any]:
-        self.store.update_metadata(transcript_id, {"voices_status": "working"})
+        self.store.update_metadata(
+            transcript_id, {"voices_status": "working"}, drop=("voices_progress",)
+        )
         clock = time.perf_counter()
         room = None
         try:
             # People in the room share the microphone: told apart only once the user's own
             # voice is known (from dictations), so the user is never mistaken for one of them.
             you = self._your_voice()
-            workers = 2 if you is not None and diarize.side_by_side() else 1
-            with ThreadPoolExecutor(workers, thread_name_prefix="talkies-voices") as pool:
-                call = pool.submit(diarize.run, path, channel=1)
-                in_room = pool.submit(diarize.run, path, channel=0) if you is not None else None
-                result = call.result()
-                if in_room is not None:
-                    try:
-                        room = in_room.result()
-                    except Exception as exc:  # noqa: BLE001 - the call's voices still count
-                        LOG.warning("Voices in the room for %s: %s", transcript_id, exc)
+            # One process, the call first: two at once each loaded the models and fought
+            # over the cores (see diarize.run_channels).
+            channels = (1, 0) if you is not None else (1,)
+            shown = [0.0]
+
+            def progress(channel: int, done: float) -> None:
+                if channel not in channels:
+                    return
+                share = (channels.index(channel) + done) / len(channels)
+                if share - shown[0] >= 0.05:
+                    shown[0] = share
+                    self.store.update_metadata(
+                        transcript_id, {"voices_progress": round(min(share, 0.99), 2)}
+                    )
+
+            found = diarize.run_channels(path, channels, progress=progress)
+            result = found[1]
+            if isinstance(result, Exception):
+                raise result
+            heard = found.get(0)
+            if isinstance(heard, Exception):  # the call's voices still count
+                LOG.warning("Voices in the room for %s: %s", transcript_id, heard)
+            else:
+                room = heard
         except Exception as exc:
             LOG.warning("Telling voices apart failed for %s: %s", transcript_id, exc)
             self.store.update_metadata(
-                transcript_id, {"voices_status": "failed", "voices_error": str(exc)}
+                transcript_id,
+                {"voices_status": "failed", "voices_error": str(exc)},
+                drop=("voices_progress",),
             )
             return {"ok": False, "error": str(exc)}
         # Read again: the meeting may have been edited or renamed while this ran.
@@ -3169,7 +3254,8 @@ class TalkiesService:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
-        segments, voices = diarize.label(metadata.get("segments") or [], result)
+        before = metadata.get("segments") or []
+        segments, voices = diarize.label(before, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
             segments, room_voices = diarize.label_room(segments, room, you)
@@ -3183,17 +3269,24 @@ class TalkiesService:
                 for key, value in previous.items()
                 if key.startswith("room-") and key in used
             }
-        others = {key: value for key, value in previous.items() if key not in kept_room}
+        # Names typed during the call go to the voices whose lines they were typed for.
+        voices, carried = live_speakers.carry_live_names(segments, voices, before, previous)
+        others = {
+            key: value
+            for key, value in previous.items()
+            if key not in kept_room and not value.get("live")
+        }
         voices = diarize.carry_names(voices, others)  # named before: keep it
         voices.update(kept_room)
         if self.config.behavior.remember_voices:
             voices = diarize.recognise(voices, self._known_voices(exclude=transcript_id))
             recognised = {key for key, value in voices.items() if value.get("named_by") == "voice"}
-            self._learn_voices(transcript_id, voices, named=recognised)
+            self._learn_voices(transcript_id, voices, named=recognised | carried)
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
             transcript_id,
             {"segments": segments, "voices": voices, "voices_status": "done"},
+            drop=("voices_progress",),
         )
         timing = {**(metadata.get("timing") or {}), "voices": seconds}
         self.store.update_metadata(transcript_id, {"timing": timing})
@@ -3224,6 +3317,7 @@ class TalkiesService:
         finally:
             if active.live is not None:
                 active.live.cancel()
+            self._stop_speakers(active)
             self.active = None
         publish({"kind": "work", "message": "Listening to the instruction"})
         try:
@@ -4757,6 +4851,18 @@ class TalkiesService:
             target.notes = text
             self._write_sidecar(target)
             return {"ok": True, "chars": len(target.notes)}
+        if command == "name_live_voice":
+            # A voice on the call named while the meeting records (or is being saved).
+            target = self.active or self._finishing
+            if target is None or target.speakers is None:
+                return {"ok": False, "error": "No call's voices are being told apart now"}
+            if not _same_recording(target, request):
+                return {"ok": False, "error": "That meeting has ended: name not saved"}
+            voice = str(request.get("voice") or "")
+            if not re.fullmatch(r"them-[0-9]+", voice):
+                return {"ok": False, "error": f"No speaker {voice} in this meeting"}
+            target.speakers.name(voice, str(request.get("name") or ""))
+            return {"ok": True, "voice": voice}
         if command in {
             "notes_model",
             "write_up",

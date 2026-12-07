@@ -1755,3 +1755,78 @@ return { options: options("speech-microphone"),
         ],
         "why": True,
     }
+
+
+def test_the_live_transcript_says_who_on_the_call_spoke_and_names_stay(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const segments = [
+  { start: 0, end: 2, text: "hello all", speaker: "you" },
+  { start: 2, end: 4, text: "hi there", speaker: "them", voice: "them-1" },
+  { start: 4, end: 6, text: "morning", speaker: "them", voice: "them-2" },
+  { start: 6, end: 8, text: "still listening", speaker: "them" },
+];
+const voices = {
+  "them-1": { name: null, seconds: 70, live: true, suggestion: { name: "Priya", match: 0.6 } },
+  "them-2": { name: null, seconds: 12, live: true },
+};
+H.routes["/api/live"] = () => live("A", { segments, voices });
+go("meetings");
+await H.advance(0);
+const html = region("mtg-lines").innerHTML + region("mtg-speakers").innerHTML;
+const name = { dataset: { input: "live-voice-name", voice: "them-2" }, value: "Sam" };
+await onChange({ target: name });
+await H.advance(0);
+return {
+  speaker1: html.includes(">Speaker 1<small>"),
+  speaker2: html.includes(">Speaker 2<small>"),
+  them: html.includes(">Them<small>"),  // a line after what has been told apart so far
+  card: html.includes('data-form="live-voice" data-voice="them-1"'),
+  offer: html.includes('data-action="live-voice-accept" data-voice="them-1" data-name="Priya"'),
+  sent: H.sent("/api/meeting/voices").map((r) => r.body),
+};
+""",
+    )
+    assert result["speaker1"] and result["speaker2"] and result["them"]
+    assert result["card"] and result["offer"]
+    assert result["sent"] == [{"voice": "them-2", "name": "Sam", "started_at": "A"}]
+
+
+def test_one_voice_on_the_call_needs_no_speakers_card(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const segments = [{ start: 2, end: 4, text: "hi there", speaker: "them", voice: "them-1" }];
+const voices = { "them-1": { name: null, live: true } };
+H.routes["/api/live"] = () => live("A", { segments, voices });
+go("meetings");
+await H.advance(0);
+return {
+  card: region("mtg-speakers").innerHTML.includes('data-form="live-voice"'),
+  them: region("mtg-lines").innerHTML.includes(">Them<small>"),
+};
+""",
+    )
+    assert result == {"card": False, "them": True}
+
+
+def test_telling_voices_apart_after_the_call_shows_how_many_and_how_far(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const v = { name: null, live: true };
+return [
+  tellingApart({ voices: { "them-1": v, "them-2": v, "them-3": v }, voices_progress: 0.4 }),
+  tellingApart({ voices: { "them-1": v } }),
+  tellingApart({}),
+];
+""",
+    )
+    assert result == [
+        "Telling 3 voices apart… 40%",
+        "Telling the voices on the call apart…",
+        "Telling the voices on the call apart…",
+    ]

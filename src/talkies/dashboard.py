@@ -51,6 +51,8 @@ MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
     "/api/meeting/stop": "stop",
     "/api/meeting/notes": "meeting_notes",
+    # Name a voice on the call while the meeting records ({"voice": "them-2", "name": "Priya"}).
+    "/api/meeting/voices": "name_live_voice",
     "/api/meeting/copy": "copy_context",
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
@@ -994,6 +996,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "started_at",
                     "question",
                     "preview",
+                    "voice",
+                    "name",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

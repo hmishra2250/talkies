@@ -210,3 +210,44 @@ def test_parity_with_nemo_through_three_chunks() -> None:
             assert agree > 0.999, (first // chunk, speaker, agree)
     # Someone speaks in every chunk, so the comparison above is not of silence.
     assert all((expected[f : f + chunk] > 0.5).any() for f in range(0, len(expected), chunk))
+
+
+def test_a_stream_fed_in_pieces_gives_what_the_whole_recording_gives() -> None:
+    rng = np.random.default_rng(2)
+    samples = (0.1 * rng.standard_normal(160 * 2720 * 2 + 160 * 500 + 37)).astype(np.float32)
+    whole = nm.activity(samples, session=_FakeSession())
+    stream = nm.Stream(_FakeSession())
+    pieces = [stream.push(samples[i : i + 7919]) for i in range(0, len(samples), 7919)]
+    pieces.append(stream.finish())
+    assert np.array_equal(np.concatenate(pieces), whole)
+    assert stream.frames == len(whole)
+    # Only what the next step reads is kept: less than a chunk and its look-ahead.
+    assert len(stream._audio) == 0
+    with pytest.raises(RuntimeError):
+        stream.push(samples[:10])
+
+
+def test_a_live_profile_gives_each_step_once_it_has_heard_enough() -> None:
+    profile = nm.Profile(chunk=25, right=7, fifo=188, cache=264, update=144)
+    assert profile.latency == pytest.approx(2.56)
+    session = _FakeSession()
+    stream = nm.Stream(session, profile)
+    # A step needs 32 encoder frames (2.56 s) heard, and a little more for the last mel frame.
+    assert stream.push(np.zeros(160 * 8 * 32, np.float32)).shape == (0, 8)
+    assert len(stream.push(np.zeros(96, np.float32))) == 25 * 8
+    assert [call[0] for call in session.calls] == [32 * 8]
+    out = stream.push(np.zeros(160 * 8 * 100, np.float32))
+    assert len(out) == 4 * 25 * 8 and stream.steps == 5
+    assert len(stream._audio) < 160 * 8 * 40  # the audio before the next step is let go
+    rest = stream.finish()
+    assert stream.frames == (160 * 8 * 132 + 96) // 160 == 125 * 8 + len(rest)
+
+
+def test_the_gpu_only_when_onnxruntime_gpu_is_there(monkeypatch) -> None:
+    import types
+
+    fake = types.SimpleNamespace(get_available_providers=lambda: ["CPUExecutionProvider"])
+    monkeypatch.setitem(__import__("sys").modules, "onnxruntime", fake)
+    assert nm.providers() == ["CPUExecutionProvider"]
+    fake.get_available_providers = lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"]
+    assert nm.providers() == ["CUDAExecutionProvider", "CPUExecutionProvider"]

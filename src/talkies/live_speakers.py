@@ -1,0 +1,529 @@
+"""Telling the people on a call apart while the meeting is still being recorded.
+
+The call's side of a meeting (the right channel of the recording) goes through Nemotron as it
+is written, a few seconds at a time, in a process of its own (``python -m
+talkies.live_speakers``): Nemotron streams natively, and its speaker cache keeps each person
+under the same number for the whole meeting, so a line said an hour in is "Speaker 2" if that
+is who it was at the start. Its probabilities come back as JSON lines; this process turns
+them into turns with the same settings as after the meeting (``diarize.speech_turns``) and
+labels the live transcript's lines from them. Now and then the process also prints each
+voice heard for a minute or more, so remembered voices can suggest a name during the call.
+
+After the meeting the usual separation (``diarize.run_channels``) hears the whole recording
+again and replaces these labels; the names typed during the call stay with the voices they
+were typed for (see ``carry_live_names``).
+
+Measured against the offline separation of the same meetings, see ``LIVE``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from . import diarize
+from .platform import python_command
+
+LOG = logging.getLogger(__name__)
+
+# The streaming profile, in Nemotron's 80 ms frames: 2 s given out per step, once 0.56 s more
+# has been heard, the 188 frames before it heard again and a speaker cache of 264 frames.
+# Chosen on six AMI meetings (ES2004a-c, IS1009a-c) and checked on four others (TS3003a-d);
+# see docs/meetings.md for the numbers.
+LIVE_CHUNK, LIVE_RIGHT, LIVE_FIFO, LIVE_UPDATE = 25, 7, 188, 144
+THREADS = 1  # one core at most, whatever the computer: the call and its transcript come first
+POLL_SECONDS = 0.5  # how often the recording is read for new audio
+PRINT_EVERY_SECONDS = 60.0  # how often the voices heard long enough are printed
+STOP_SECONDS = 5.0  # how long stopping waits for the process before ending it
+# A line ending this long before the end of what was heard keeps its voice: the turns around
+# it no longer change (a pause shorter than SPEECH_BRIDGE may still join two runs, padded).
+SETTLED_SECONDS = diarize.SPEECH_BRIDGE + 2 * diarize.SPEECH_PAD
+
+
+def profile() -> Any:
+    from . import nemotron
+
+    return nemotron.Profile(
+        chunk=LIVE_CHUNK,
+        right=LIVE_RIGHT,
+        fifo=LIVE_FIFO,
+        cache=nemotron.CACHE,
+        update=LIVE_UPDATE,
+    )
+
+
+def available(method: str = "auto") -> bool:
+    """Whether the call's voices can be told apart live: Nemotron and the voiceprint model
+    downloaded, and the setting not the classic way (which can't stream)."""
+
+    return method != "classic" and diarize.available(method="nemotron") and _nemotron_ready()
+
+
+def _nemotron_ready() -> bool:
+    try:
+        from . import nemotron
+
+        return bool(nemotron.available())
+    except Exception:  # noqa: BLE001 - not installed: no live labels
+        return False
+
+
+# ---- the process that listens ----------------------------------------------------------------
+
+
+class Recording:
+    """One channel of a 16-bit WAV file that is still being written, read as it grows.
+
+    ``new()`` gives the samples written since the last call; ``[a:b]`` reads any stretch
+    already written again from the file, for voiceprints, so the audio is never held whole.
+    """
+
+    def __init__(self, path: Path, channel: int) -> None:
+        self.path, self.channel = path, channel
+        self._format: tuple[int, int, int] | None = None
+        self._read = 0  # frames read by ``new``
+
+    def _header(self) -> tuple[int, int, int] | None:
+        from .live import wav_data_offset
+
+        if self._format is None:
+            try:
+                with self.path.open("rb") as handle:
+                    self._format = wav_data_offset(handle.read(4096))
+            except FileNotFoundError:
+                return None
+        return self._format
+
+    def _frames(self, first: int, count: int | None) -> Any:
+        import numpy as np
+
+        found = self._header()
+        if found is None:
+            return np.zeros(0, np.float32)
+        offset, channels, _rate = found
+        with self.path.open("rb") as handle:
+            handle.seek(offset + first * 2 * channels)
+            data = handle.read(-1 if count is None else count * 2 * channels)
+        usable = len(data) - len(data) % (2 * channels)
+        frames = np.frombuffer(data[:usable], dtype="<i2").reshape(-1, channels)
+        side = frames[:, min(self.channel, channels - 1)]
+        return side.astype(np.float32) / 32768.0
+
+    @property
+    def rate(self) -> int:
+        found = self._header()
+        return found[2] if found else diarize.SAMPLE_RATE
+
+    @property
+    def channels(self) -> int:
+        """0 until the header is written."""
+
+        found = self._header()
+        return found[1] if found else 0
+
+    def new(self) -> Any:
+        samples = self._frames(self._read, None)
+        self._read += len(samples)
+        return samples
+
+    def __len__(self) -> int:
+        return self._read
+
+    def __getitem__(self, span: slice) -> Any:
+        start, stop, _ = span.indices(self._read)
+        return self._frames(start, max(0, stop - start))
+
+
+def listen(
+    path: Path,
+    channel: int,
+    say: Any,
+    stopped: threading.Event,
+    *,
+    threads: int = THREADS,
+    poll: float = POLL_SECONDS,
+    print_every: float = PRINT_EVERY_SECONDS,
+    session: Any = None,
+    extractor: Any = None,
+) -> None:
+    """Follow the recording until ``stopped``, saying each step's probabilities as they come.
+
+    ``say`` gets dicts: ``{"frames": n, "probs": ...}`` (the next frames of 10 ms, float16 in
+    base64), ``{"prints": {column: [...]}, "seconds": {column: s}}`` for voices heard long
+    enough, and ``{"error": "..."}`` if it stops.
+    """
+
+    import numpy as np
+
+    from . import nemotron
+
+    recording = Recording(path, channel)
+    stream = nemotron.Stream(session or nemotron.load(threads=threads), profile())
+    probs: list[Any] = []  # every frame so far, for the voices' turns
+    printed = time.monotonic()
+    while True:
+        last = stopped.is_set()
+        samples = recording.new()
+        if recording.channels == 1:  # a microphone alone: no call to tell apart
+            say({"error": "The call isn't recorded on a channel of its own"})
+            return
+        if len(samples) and recording.rate != diarize.SAMPLE_RATE:
+            say({"error": "Only 16 kHz recordings can be told apart live"})
+            return
+        clock = time.monotonic()
+        out = stream.push(samples)
+        if last:  # the recording has ended: the frames still waiting for more, too
+            out = np.concatenate([out, stream.finish()])
+        if len(out):
+            probs.append(out)
+            say(
+                {
+                    "frames": stream.frames,
+                    "probs": base64.b64encode(out.astype(np.float16).tobytes()).decode(),
+                    "step_seconds": round(time.monotonic() - clock, 3),
+                }
+            )
+        if probs and (last or time.monotonic() - printed >= print_every):
+            printed = time.monotonic()
+            prints = _prints(np.concatenate(probs), recording, threads, extractor)
+            if prints:
+                say(prints)
+        if last:
+            return
+        stopped.wait(poll)
+
+
+def _prints(probs: Any, recording: Recording, threads: int, extractor: Any) -> dict[str, Any]:
+    """Each voice heard long enough to be recognised (``diarize.RECOGNISE_SECONDS``), its
+    voiceprint and talk time, by Nemotron's column."""
+
+    turns = diarize.speech_turns(probs, len(probs) * diarize.NEMOTRON_FRAME, numbered=False)
+    talk: dict[int, float] = {}
+    for turn in turns:
+        talk[turn.voice] = talk.get(turn.voice, 0.0) + turn.end - turn.start
+    ready = [voice for voice, seconds in talk.items() if seconds >= diarize.RECOGNISE_SECONDS]
+    if not ready:
+        return {}
+    if extractor is None:
+        extractor = diarize._extractor(diarize.embedding_file(), threads)
+    prints = {}
+    for voice in ready:
+        vector = diarize._voiceprint(extractor, recording, [t for t in turns if t.voice == voice])
+        if vector is not None:
+            prints[str(voice)] = [round(float(x), 5) for x in vector]
+    return {"prints": prints, "seconds": {str(v): round(talk[v], 1) for v in ready}}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m talkies.live_speakers")
+    parser.add_argument("path", type=Path)
+    parser.add_argument("--channel", type=int, default=1, help="1 the call (default)")
+    parser.add_argument("--threads", type=int, default=THREADS)
+    args = parser.parse_args(argv)
+    stopped = threading.Event()
+
+    def until_closed() -> None:
+        # The daemon closes this process's input to stop it, or by quitting: either way the
+        # rest is heard and the process ends.
+        sys.stdin.read()
+        stopped.set()
+
+    threading.Thread(target=until_closed, name="talkies-live-stdin", daemon=True).start()
+
+    def say(message: dict[str, Any]) -> None:
+        sys.stdout.write(json.dumps(message) + "\n")
+        sys.stdout.flush()
+
+    try:
+        listen(args.path, args.channel, say, stopped, threads=args.threads)
+    except Exception as exc:  # noqa: BLE001 - said, so the daemon stops waiting for labels
+        LOG.warning("Live speakers stopped: %s", exc)
+        say({"error": str(exc) or type(exc).__name__})
+        return 1
+    return 0
+
+
+# ---- in the daemon ---------------------------------------------------------------------------
+
+
+class LiveSpeakers:
+    """The call's voices so far, from a ``python -m talkies.live_speakers`` process.
+
+    ``label(segments)`` gives the live transcript's lines from the call their voices, and the
+    voices: "them-1", "them-2"... numbered by their first line, and kept so for the rest of the
+    meeting. ``names`` are the names the user typed during the call.
+    """
+
+    def __init__(self, path: Path, *, channel: int = 1) -> None:
+        self.path, self.channel = path, channel
+        self.error: str | None = None
+        self.names: dict[str, str] = {}  # voice -> the name the user typed during the call
+        self.recognised: dict[str, dict[str, Any]] = {}  # voice -> named_by/suggestion fields
+        self.prints: dict[int, list[float]] = {}  # Nemotron's column -> voiceprint
+        self.steps = 0
+        self.step_seconds = 0.0  # time the steps took, all together
+        self.started = time.monotonic()
+        self._probs: list[Any] = []
+        self._frames = 0
+        self._lock = threading.Lock()
+        self._turns: tuple[int, list[diarize.Turn]] = (-1, [])
+        self._order: dict[int, str] = {}  # Nemotron's column -> the voice shown for it
+        self._labelled: dict[tuple[float, float, str], list[dict[str, Any]]] = {}
+        self._child: subprocess.Popen[str] | None = None
+        self._reader: threading.Thread | None = None
+
+    def start(self) -> None:
+        command = python_command("talkies.live_speakers", str(self.path))
+        command += ["--channel", str(self.channel)]
+        self._child = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            env=diarize.child_environment(),
+        )
+        self._reader = threading.Thread(target=self._read, name="talkies-live-voices", daemon=True)
+        self._reader.start()
+
+    def _read(self) -> None:
+        import numpy as np
+
+        assert self._child is not None and self._child.stdout is not None
+        for line in self._child.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if "probs" in message:
+                probs = np.frombuffer(base64.b64decode(message["probs"]), np.float16)
+                with self._lock:
+                    self._probs.append(probs.reshape(-1, 8).astype(np.float32))
+                    self._frames = int(message["frames"])
+                    self.steps += 1
+                    self.step_seconds += float(message.get("step_seconds") or 0)
+            elif "prints" in message:
+                with self._lock:
+                    self.prints.update({int(k): v for k, v in message["prints"].items()})
+            elif "error" in message:
+                self.error = str(message["error"])
+        if self._child.wait() not in (0, None) and self.error is None:
+            self.error = f"exit {self._child.returncode}"
+
+    @property
+    def heard_until(self) -> float:
+        """Seconds of the recording whose voices are decided."""
+
+        return self._frames * diarize.NEMOTRON_FRAME
+
+    def turns(self) -> list[diarize.Turn]:
+        """The turns so far, voices by Nemotron's column (1-8); worked out again only when more
+        has been heard."""
+
+        import numpy as np
+
+        with self._lock:
+            frames = self._frames
+            if self._turns[0] == frames:
+                return self._turns[1]
+            if len(self._probs) > 1:
+                self._probs = [np.concatenate(self._probs)]
+            probs = self._probs[0] if self._probs else np.zeros((0, 8), np.float32)
+        turns = diarize.speech_turns(probs, frames * diarize.NEMOTRON_FRAME, numbered=False)
+        with self._lock:
+            self._turns = (frames, turns)
+        return turns
+
+    def label(
+        self,
+        segments: list[dict[str, Any]],
+        known: dict[str, dict[str, Any]] | None = None,
+        *,
+        final: bool = False,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """``segments`` (dicts, as saved) with the call's lines given their voices, and the
+        voices: talk time, the name typed, and a name remembered voices suggest (``known``,
+        from ``diarize.profiles``). Lines after what has been heard so far keep no voice yet,
+        unless it is ``final`` (the meeting has ended and all of it was heard).
+        """
+
+        turns = self.turns()
+        until = float("inf") if final else self.heard_until
+        raw = [[t.start, t.end, t.voice] for t in turns]
+        labelled: list[dict[str, Any]] = []
+        for segment in segments:
+            start, end = float(segment["start"]), float(segment["end"])
+            if end > until or segment.get("speaker") != "them":
+                labelled.append({k: v for k, v in segment.items() if k != "voice"})
+                continue
+            # A line well before the end of what was heard keeps its voice: worked out once.
+            key = (start, end, str(segment.get("text") or ""))
+            pieces = self._labelled.get(key)
+            if pieces is None:
+                near = [t for t in raw if t[1] >= start - 1.5 and t[0] <= end + 1.5]
+                pieces = diarize.assign([segment], near, side="them")
+                if end <= until - SETTLED_SECONDS:
+                    self._labelled[key] = pieces
+            labelled += [dict(piece) for piece in pieces]
+        talk: dict[int, float] = {}
+        for turn in turns:
+            talk[turn.voice] = talk.get(turn.voice, 0.0) + turn.end - turn.start
+        with self._lock:
+            for segment in labelled:
+                voice = segment.get("voice")
+                if not voice or segment.get("speaker") != "them":
+                    continue
+                column = int(str(voice).rsplit("-", 1)[-1])
+                if column not in self._order:
+                    self._order[column] = f"them-{len(self._order) + 1}"
+                segment["voice"] = self._order[column]
+            order = dict(self._order)
+        voices: dict[str, Any] = {}
+        for column, key in order.items():
+            voices[key] = {
+                "name": self.names.get(key) or None,
+                "seconds": round(talk.get(column, 0.0), 1),
+                "embedding": self.prints.get(column),
+                "live": True,
+            }
+        if known:
+            self._recognise(voices, known)
+        for key, fields in self.recognised.items():
+            if key in voices and not voices[key]["name"]:
+                voices[key].update(fields)
+        return labelled, voices
+
+    def _recognise(self, voices: dict[str, Any], known: dict[str, dict[str, Any]]) -> None:
+        """Names remembered voices give the voices heard long enough, as after a meeting
+        (``diarize.recognise``), kept so a name doesn't come and go between updates."""
+
+        current = {}
+        for key, value in voices.items():
+            name = value["name"] or (self.recognised.get(key) or {}).get("name")
+            current[key] = {**value, "name": name}
+        pending = [
+            key
+            for key, value in current.items()
+            if not value["name"] and value.get("embedding") and key not in self.recognised
+        ]
+        if not pending:
+            return
+        offered = {
+            str(fields["suggestion"]["name"]).casefold()
+            for fields in self.recognised.values()
+            if fields.get("suggestion")
+        }
+        found = diarize.recognise(current, {k: v for k, v in known.items() if k not in offered})
+        for key in pending:
+            value = found.get(key) or {}
+            if value.get("named_by") == "voice":
+                self.recognised[key] = {
+                    "name": value["name"],
+                    "named_by": "voice",
+                    "match": value.get("match"),
+                }
+            elif value.get("suggestion"):
+                self.recognised[key] = {"suggestion": value["suggestion"]}
+
+    def name(self, voice: str, name: str) -> None:
+        """The user names a voice during the call ("" takes the name away)."""
+
+        name = " ".join(str(name or "").split())[:60]
+        if name:
+            self.names[voice] = name
+        else:
+            self.names.pop(voice, None)
+        self.recognised.pop(voice, None)  # the user's word settles it
+
+    def hear_the_rest(self) -> None:
+        """The recording has stopped: the process hears what is left of it, then ends."""
+
+        child = self._child
+        try:
+            if child is not None and child.stdin is not None and not child.stdin.closed:
+                child.stdin.close()
+        except OSError:
+            pass
+
+    def stop(self, *, wait: float = STOP_SECONDS) -> None:
+        """Stop listening: the process hears what is left and ends, given ``wait`` seconds
+        for that (none: it is ended at once)."""
+
+        child = self._child
+        if child is None:
+            return
+        self.hear_the_rest()
+        try:
+            child.wait(timeout=wait or None) if wait else child.kill()
+        except subprocess.TimeoutExpired:
+            child.kill()
+        child.wait()
+        if self._reader is not None:
+            self._reader.join(timeout=STOP_SECONDS)
+
+    @property
+    def healthy(self) -> bool:
+        return self.error is None
+
+
+def carry_live_names(
+    segments: list[dict[str, Any]],
+    voices: dict[str, Any],
+    live_segments: list[dict[str, Any]],
+    live_voices: dict[str, Any],
+) -> tuple[dict[str, Any], set[str]]:
+    """The names typed during the call, on the voices told apart after it.
+
+    Each named live voice goes to the new voice whose lines overlap its lines longest, if that
+    voice has no name yet; a name remembered voices gave live is left to them to give again.
+    Returns the voices and the keys that took a name.
+    """
+
+    typed = {
+        key: value["name"]
+        for key, value in (live_voices or {}).items()
+        if value.get("live") and value.get("name") and value.get("named_by") != "voice"
+    }
+    out = {key: dict(value) for key, value in voices.items()}
+    if not typed:
+        return out, set()
+    overlap: dict[tuple[str, str], float] = {}
+    for old in live_segments or []:
+        if old.get("voice") not in typed:
+            continue
+        for new in segments:
+            if not new.get("voice") or new.get("speaker") != old.get("speaker"):
+                continue
+            shared = min(float(new["end"]), float(old["end"])) - max(
+                float(new["start"]), float(old["start"])
+            )
+            if shared > 0:
+                pair = (str(old["voice"]), str(new["voice"]))
+                overlap[pair] = overlap.get(pair, 0.0) + shared
+    carried: set[str] = set()
+    used: set[str] = set()
+    for (old, new), _seconds in sorted(overlap.items(), key=lambda item: -item[1]):
+        if old in used or new not in out or out[new].get("name") or new in carried:
+            continue
+        out[new]["name"] = typed[old]
+        carried.add(new)
+        used.add(old)
+    return out, carried
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.WARNING, format="talkies.live_speakers %(message)s")
+    for pool in diarize.THREAD_POOLS:  # before numpy is loaded
+        os.environ.setdefault(pool, "1")
+    if hasattr(os, "nice"):  # below the daemon: the call and its transcript come first
+        os.nice(diarize.NICENESS)
+    raise SystemExit(main())
