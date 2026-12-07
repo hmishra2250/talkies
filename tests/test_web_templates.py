@@ -15,7 +15,7 @@ H.routes["/api/templates"] = ({ method, body }) => {
   if (method === "GET") return { ok: true, templates: [...BUILT, ...mine] };
   if (body.action === "save" && body.name === "General")
     return { ok: false, error: "There is already a template called General",
-      fields: { name: "Already used" } };
+      fields: { name: "There is already a template called General" } };
   let made = null;
   if (body.action === "save") {
     made = { id: body.id || "retro", label: body.name, builtin: false,
@@ -54,8 +54,9 @@ const unsaved = hasUnsavedWork();
 updatePage();
 const kept = page().includes('value="Retro"');
 await submit({ name: "General", instructions: "x", sections: "" });
-const refused = { error: page().includes("There is already a template called General"),
-  field: page().includes("Already used"), open: S.tpl.open };
+// Said once, by the field it is about (not again under the form).
+const refused = { once: page().split("There is already a template called General").length - 1,
+  field: page().includes('<span class="s err">There is already a template'), open: S.tpl.open };
 await submit({ name: "Retro", instructions: "Brief.", sections: "Went well\\n\\nTo change" });
 const sent = H.sent("/api/templates").map((r) => r.body).pop();
 const shown = page().includes("Sections: Went well, To change") && page().includes(">Yours<");
@@ -69,7 +70,7 @@ return { listed, builtInLocked, unsaved, kept, refused, sent, shown, closed: !S.
         "builtInLocked": True,
         "unsaved": True,
         "kept": True,
-        "refused": {"error": True, "field": True, "open": True},
+        "refused": {"once": 1, "field": True, "open": True},
         "sent": {
             "action": "save",
             "name": "Retro",
@@ -106,3 +107,35 @@ return { editing, filled, toast: nodes.toast.textContent, template: S.template,
         "template": "general",
         "gone": True,
     }
+
+
+def test_a_templates_instructions_are_summed_up_without_markdown_or_a_broken_word(
+    tmp_path: Path,
+) -> None:
+    """Found in the headless visual check: Settings showed built-ins' raw **marks**, cut
+    mid-word ("**Acti")."""
+
+    result = run_page(
+        tmp_path,
+        """
+const general = "Write up notes for this meeting in Markdown: a two or three sentence "
+  + "**Summary**; **Key points** as short bullets; **Decisions**; and **Action items** as a "
+  + "checklist (- [ ] owner: task, by when) using only owners and dates that were actually said.";
+return { long: templateSummary(general), short: templateSummary("Notes for **the team**.") };
+""",
+    )
+    assert result["short"] == "Notes for the team."
+    assert "**" not in result["long"] and result["long"].endswith("…")
+    assert result["long"].startswith("A two or three sentence Summary; Key points")
+    assert len(result["long"]) <= 141
+    assert result["long"][:-1].split()[-1] in [
+        "checklist",
+        "(-",
+        "[",
+        "]",
+        "owner:",
+        "task,",
+        "by",
+        "when)",
+        "using",
+    ]

@@ -145,6 +145,7 @@ const S = {
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
+  anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
   folders: [], // { id, name, rule, count } (/api/folders)
   // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
   fold: { open: false, editing: null, name: "", rule: "", error: "" },
@@ -426,6 +427,8 @@ async function loadHistory({ reset = false, append = false } = {}) {
     const shown = new Set(S.hist.items.map((item) => item.id));
     for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
     if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
+    if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
+    if (S.multi.size <= 1) S.multi.clear();
   }
   if (!S.hist.items.some((item) => item.id === S.sel)) {
     S.sel = S.hist.items[0]?.id ?? null;
@@ -1595,7 +1598,7 @@ function destinationGroup() {
       <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
       ${fields}
       <p class="note">${esc(DEST_HELP[d.kind])}</p>
-      ${d.error ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
+      ${d.error && !Object.keys(d.fields || {}).length ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${d.editing ? "Save" : "Add"}</button><button type="button" class="btn" data-action="dest-cancel">Cancel</button></span>
     </form>`);
   } else {
@@ -1626,7 +1629,8 @@ async function changeDestination(body, done) {
 /* Folders: where an item is filed, chosen in its pane, or for several chosen in the list. */
 
 function folderOptions(current) {
-  return `<option value=""${current == null ? " selected" : ""}>None</option>${S.folders
+  // undefined: several items in different folders, so none of these is chosen ("Choose…" is).
+  return `<option value=""${current === null ? " selected" : ""}>None</option>${S.folders
     .map((f) => `<option value="${f.id}"${f.id === current ? " selected" : ""}>${esc(f.name)}</option>`)
     .join("")}<option value="new">New folder…</option>`;
 }
@@ -1655,12 +1659,16 @@ function bulkCard() {
 // Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
 function selectMany(id, range) {
   if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
-  if (range && S.sel != null) {
+  const from = S.anchor ?? S.sel;
+  if (range && from != null) {
     const ids = S.hist.items.map((item) => item.id);
-    const [a, b] = [ids.indexOf(S.sel), ids.indexOf(id)].sort((x, y) => x - y);
+    const [a, b] = [ids.indexOf(from), ids.indexOf(id)].sort((x, y) => x - y);
     if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
-  } else if (S.multi.has(id)) S.multi.delete(id);
-  else S.multi.add(id);
+  } else {
+    if (S.multi.has(id)) S.multi.delete(id);
+    else S.multi.add(id);
+    S.anchor = id;
+  }
   if (S.multi.size <= 1) {
     S.sel = S.multi.size ? [...S.multi][0] : id;
     S.multi.clear();
@@ -2874,13 +2882,23 @@ function templateLabel(id) {
   return S.templates.find((t) => t.id === id)?.label || "";
 }
 
+/* A template's instructions in a line: without the Markdown marks and the "Write up … in
+   Markdown:" opening every built-in shares, cut at a word with an ellipsis. */
+function templateSummary(text, limit = 140) {
+  let line = compact(text).replace(/\*\*/g, "").replace(/^Write up [^:]{0,80}? in Markdown:\s*/i, "");
+  line = line.charAt(0).toUpperCase() + line.slice(1);
+  if (line.length <= limit) return line;
+  const cut = line.slice(0, limit);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), limit - 20)).replace(/[\s,;:.]+$/, "")}…`;
+}
+
 function templateGroup() {
   if (!S.templates.length) return null;
   const t = S.tpl;
   const rows = S.templates
     .filter((tpl) => tpl.id !== t.editing)
     .map((tpl) => {
-      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : compact(tpl.instructions).slice(0, 140);
+      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : templateSummary(tpl.instructions);
       const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
       const own = tpl.builtin
         ? ""
@@ -2896,7 +2914,7 @@ function templateGroup() {
       <label>Name${err("name")}<input class="field" name="name" data-input="tpl-name" maxlength="60" required value="${esc(t.name)}" placeholder="Sales discovery" autocomplete="off" spellcheck="true"></label>
       <label>What the notes should cover${err("instructions")}<textarea class="field" name="instructions" data-input="tpl-instructions" maxlength="4000" rows="4" placeholder="This is a first call with a customer. Note their budget, timeline and who decides, and quote any numbers exactly." spellcheck="true">${esc(t.instructions)}</textarea></label>
       <label>Sections, one per line (optional)${err("sections")}<textarea class="field" name="sections" data-input="tpl-sections" rows="4" placeholder="Summary&#10;Budget and timeline&#10;Who decides&#10;Next steps" spellcheck="true">${esc(t.sections)}</textarea></label>
-      ${t.error ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
+      ${t.error && !Object.keys(t.fields || {}).length ? `<p class="form-state err" role="status">${esc(t.error)}</p>` : ""}
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save template" : "Add template"}</button><button type="button" class="btn" data-action="tpl-cancel">Cancel</button></span>
     </form>`);
   } else {
@@ -3326,6 +3344,7 @@ async function onClick(event) {
       S.titleEdit = null;
       S.send = null;
       S.sel = Number(target.dataset.id);
+      S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
       S.backTo = "";

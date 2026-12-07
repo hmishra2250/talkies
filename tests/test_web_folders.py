@@ -198,3 +198,45 @@ return { before, editing, after: detail().includes("<b>Acme weekly <button"),
         "after": True,
         "toast": "Renamed, and filed in Work by its rule",
     }
+
+
+def test_shift_click_runs_from_the_last_item_clicked_and_mixed_folders_choose_nothing(
+    tmp_path: Path,
+) -> None:
+    """Found in the headless visual check: Shift-click ran from the first item, the move menu
+    for items in different folders showed None (so choosing None did nothing), and filtering
+    down to one chosen item highlighted it while the pane showed another."""
+
+    result = run_page(
+        tmp_path,
+        HISTORY
+        + """
+H.routes["/api/history"] = ({ query }) => ({ ok: true,
+  items: query.get("folder") === "1" ? [item(3, { folder_id: 1, folder: "Work" })]
+    : [item(5), item(4), item(3, { folder_id: 1, folder: "Work" }), item(2)] });
+setHistFilter("all");
+await H.advance(0);
+await click({ action: "select", id: "5" });
+await click({ action: "select", id: "3" }, { metaKey: true });
+const menu = detail().match(/data-input="bulk-folder"[^>]*>(.*?)<\\/select>/)[1];
+await click({ action: "select", id: "2" }, { shiftKey: true });
+const range = [...S.multi].sort();
+await change("bulk-folder", "");
+await H.advance(0);
+const out = H.sent("/api/folders/move").pop().body;
+await click({ action: "select", id: "5" });
+await click({ action: "select", id: "3" }, { metaKey: true });
+setHistFilter("folder:1");
+await H.advance(0);
+return { menu, range, out: { ...out, ids: [...out.ids].sort() },
+  narrowed: { multi: S.multi.size, sel: S.sel,
+    marked: (list().match(/aria-selected="true"/g) || []).length } };
+""",
+    )
+    assert result == {
+        "menu": '<option value="-" selected disabled>Choose…</option><option value="">None</option>'
+        '<option value="1">Work</option><option value="new">New folder…</option>',
+        "range": [2, 3, 5],  # from 3, the item last ⌘-clicked: not 4
+        "out": {"ids": [2, 3, 5], "folder_id": None},
+        "narrowed": {"multi": 0, "sel": 3, "marked": 1},
+    }
