@@ -34,6 +34,7 @@ from . import (
     speech_model,
     systap,
 )
+from . import ocr as screen_ocr
 from .audio import (
     AUTOMATIC_MICROPHONE,
     DEFAULT_MICROPHONE,
@@ -760,6 +761,13 @@ class TalkiesService:
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
+            # Screen reading when an app shows no text (macOS): whether Talkies may record the
+            # screen, asked only once it is turned on.
+            **(
+                {"screen_recording": _screen_recording()}
+                if IS_MACOS and self.config.behavior.screen_ocr
+                else {}
+            ),
         }
 
     def start(self, mode: str, *, hands_free: bool = False) -> dict[str, Any]:
@@ -808,7 +816,7 @@ class TalkiesService:
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None
         seen = (
-            context.capture(target_window_id)
+            context.capture(target_window_id, ocr=IS_MACOS and self.config.behavior.screen_ocr)
             if mode == "dictation" and self.config.behavior.context_awareness
             else None
         )
@@ -1950,7 +1958,10 @@ class TalkiesService:
         """What a dictation would read from the app in front (or ``pid``), as counts only."""
 
         clock = time.perf_counter()
-        parts = context.read(pid or self.injector.capture_target())
+        parts = context.read(
+            pid or self.injector.capture_target(),
+            ocr=IS_MACOS and self.config.behavior.screen_ocr,
+        )
         return {
             "ok": True,
             "parts": len(parts),
@@ -3242,6 +3253,11 @@ class TalkiesService:
             self.injector.restore_clipboard = value
         if key == "hold_hotkey" and self.hold_hotkey_changed is not None:
             self.hold_hotkey_changed(value)
+        if key == "screen_ocr" and value and IS_MACOS:
+            # Built now, and macOS asked for Screen Recording (its prompt names Talkies).
+            threading.Thread(
+                target=screen_ocr.request_permission, name="talkies-ocr", daemon=True
+            ).start()
         return {"ok": True, "key": key, "value": value}
 
     def _set_value(self, key: str, value: object) -> dict[str, Any]:
@@ -3944,6 +3960,10 @@ class Daemon:
             threading.Thread(
                 target=systap.available, name="talkies-systap-build", daemon=True
             ).start()
+            if self.service.config.behavior.screen_ocr:  # rebuilt after an update changed it
+                threading.Thread(
+                    target=screen_ocr.available, name="talkies-ocr-build", daemon=True
+                ).start()
             # Talkies' notification bundle; until it is built, notifications use osascript.
             threading.Thread(
                 target=macos_notify.available, name="talkies-notify-build", daemon=True
@@ -4031,6 +4051,21 @@ class Daemon:
 
 _PERMISSIONS_CACHE: tuple[float, dict[str, bool]] | None = None
 _PERMISSIONS_TTL_SECONDS = 5.0
+
+
+_SCREEN_CACHE: tuple[float, str] | None = None
+
+
+def _screen_recording() -> str:
+    """authorized | denied | unknown, for screen reading; cached as the other permissions."""
+
+    global _SCREEN_CACHE
+    now = time.monotonic()
+    if _SCREEN_CACHE and now - _SCREEN_CACHE[0] < _PERMISSIONS_TTL_SECONDS:
+        return _SCREEN_CACHE[1]
+    answer = screen_ocr.permission()
+    _SCREEN_CACHE = (now, answer)
+    return answer
 
 
 def _mac_permissions() -> dict[str, bool]:

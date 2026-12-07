@@ -137,6 +137,10 @@ class BehaviorConfig:
     # but the suggestion, which waits for the user to add it. Two reads of one field per
     # dictation, so on by default.
     learn_from_edits: bool = True
+    # macOS: when the app dictated into shows next to no text to Accessibility (Electron apps,
+    # remote desktops, PDFs), read its window's text from the screen with Vision, on this Mac.
+    # Needs the Screen Recording permission, so it is off until the user turns it on.
+    screen_ocr: bool = False
     # Words from the dictionary and the glossary are spelled the user's way when the transcript
     # nearly has them ("PostgresQL", "type script"); see text.apply_vocabulary.
     spell_vocabulary: bool = True
@@ -177,6 +181,7 @@ SWITCHES = (
     "spell_vocabulary",
     "context_awareness",
     "learn_from_edits",
+    "screen_ocr",
     "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
@@ -324,6 +329,9 @@ spell_vocabulary = true
 context_awareness = true
 # Fixing a dictation where it was pasted suggests adding the word to your dictionary.
 learn_from_edits = true
+# On a Mac, read an app's window from the screen when it shows no text otherwise (needs the
+# Screen Recording permission; the picture is never kept).
+screen_ocr = false
 # Mute the speakers while you dictate or record a note (not meetings); unmuted afterwards.
 mute_while_dictating = false
 # A short tone when a dictation or note starts and stops.

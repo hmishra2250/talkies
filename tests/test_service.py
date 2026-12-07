@@ -2012,7 +2012,9 @@ def test_dictation_spells_names_shown_in_the_window(tmp_path: Path, monkeypatch)
     shown: Future[list[str]] = Future()
     shown.set_result(["Thanks Priya, see GitHub."])
     seen = []
-    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid: seen.append(pid) or shown)
+    monkeypatch.setattr(
+        "talkies.daemon.context.capture", lambda pid, ocr=False: seen.append(pid) or shown
+    )
     said = "Ask Kriya about it."
     instance.transcriber.transcribe = lambda _path: (said, {"model": "fake"})
     instance.handle({"command": "start", "mode": "dictation"})
@@ -2023,17 +2025,38 @@ def test_dictation_spells_names_shown_in_the_window(tmp_path: Path, monkeypatch)
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said and len(seen) == 1
     slow: Future[list[str]] = Future()  # not read in time: no context, no waiting
-    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid: slow)
+    monkeypatch.setattr("talkies.daemon.context.capture", lambda pid, ocr=False: slow)
     instance.handle({"command": "set_option", "key": "context_awareness", "value": True})
     instance.handle({"command": "start", "mode": "dictation"})
     assert instance.handle({"command": "stop"})["text"] == said
 
 
-def test_context_is_read_only_on_macos_with_permission(monkeypatch) -> None:
-    from talkies import context
+def test_context_on_linux_comes_from_at_spi_and_none_without_it(monkeypatch) -> None:
+    from talkies import context, linux_context
 
     monkeypatch.setattr(context, "IS_MACOS", False)
+    monkeypatch.setattr(linux_context, "helper_python", lambda env=None: None)
     assert context.read("123") == [] and context.capture(None).result(timeout=5) == []
+    monkeypatch.setattr(linux_context, "read", lambda: ["Thanks Priya"])
+    # No window id is needed (Wayland has none for Talkies): the active window is read.
+    assert context.capture(None).result(timeout=5) == ["Thanks Priya"]
+
+
+def test_a_mac_app_with_no_accessibility_text_is_read_from_the_screen_when_allowed(
+    monkeypatch,
+) -> None:
+    from talkies import context
+    from talkies import ocr as screen
+
+    monkeypatch.setattr(context, "IS_MACOS", True)
+    asked: list[str] = []
+    monkeypatch.setattr(screen, "read", lambda pid: asked.append(pid) or ["Priya Raman", "OK"])
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: (["Team chat"], "Team chat"))
+    assert context.read("7") == ["Team chat"] and asked == []  # off: Accessibility alone
+    assert context.read("7", ocr=True) == ["Team chat", "Priya Raman", "OK"] and asked == ["7"]
+    full = ["Thanks Priya, the Zephyrine build is green and ready to ship today.", "Team chat"]
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: (full, "Team chat"))
+    assert context.read("7", ocr=True) == full and asked == ["7"]  # enough text: no OCR
 
 
 def test_a_meeting_warns_once_when_the_call_side_is_lost(tmp_path: Path, monkeypatch) -> None:

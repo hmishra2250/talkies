@@ -1,10 +1,13 @@
 """What the window being dictated into shows: text around the cursor, its title, its labels.
 
 Wispr Flow, Superwhisper and Aqua read the screen so names come out spelled as they appear
-there. Talkies reads it through Accessibility when a dictation starts, in a thread of its own
-while the microphone records, and keeps only the names and terms in it (``text.context_terms``)
-for that one dictation: nothing is stored, logged or sent anywhere. Password fields are never
-read. macOS only for now; elsewhere, and without Accessibility permission, there is no context.
+there. Talkies reads it when a dictation starts, in a thread of its own while the microphone
+records, and keeps only the names and terms in it (``text.context_terms``) for that one
+dictation: nothing is stored, logged or sent anywhere. Password fields are never read.
+
+macOS: through Accessibility (without the permission, no context); when an app exposes next
+to nothing there and the user has turned on screen reading, the window's pixels are read with
+Vision instead (ocr.py). Linux: through AT-SPI, in a helper (linux_context.py).
 """
 
 from __future__ import annotations
@@ -31,14 +34,14 @@ DEADLINE = 0.25  # seconds: a slow app gives less context, never a slower dictat
 AX_TIMEOUT = 0.05  # per Accessibility call
 
 
-def capture(pid: str | None) -> Future[list[str]]:
+def capture(pid: str | None, *, ocr: bool = False) -> Future[list[str]]:
     """Start reading the app's context in the background; the future holds its text parts."""
 
     future: Future[list[str]] = Future()
 
     def work() -> None:
         try:
-            future.set_result(read(pid))
+            future.set_result(read(pid, ocr=ocr))
         except Exception as exc:  # noqa: BLE001 - context is optional
             LOG.debug("No context: %s", exc)
             future.set_result([])
@@ -47,15 +50,35 @@ def capture(pid: str | None) -> Future[list[str]]:
     return future
 
 
-def read(pid: str | None, *, deadline: float = DEADLINE) -> list[str]:
-    """Text near the cursor, the window's title, then text the window shows, nearest first."""
+def read(pid: str | None, *, deadline: float = DEADLINE, ocr: bool = False) -> list[str]:
+    """Text near the cursor, the window's title, then text the window shows, nearest first.
 
-    if not IS_MACOS or not pid:
+    With ``ocr`` (macOS), an app whose Accessibility text is next to nothing has its window's
+    text read from the screen instead (ocr.py), when Talkies may record the screen.
+    """
+
+    if not IS_MACOS:
+        from . import linux_context
+
+        return linux_context.read()
+    if not pid:
         return []
+    parts, title = _read_ax(pid, deadline)
+    if ocr:
+        from . import ocr as screen
+
+        if screen.too_little(parts, title):
+            parts = [*parts, *screen.read(pid)]
+    return parts
+
+
+def _read_ax(pid: str, deadline: float) -> tuple[list[str], str]:
+    """(the parts Accessibility gives, the window's title)."""
+
     import ApplicationServices as AX
 
     if not AX.AXIsProcessTrusted():
-        return []
+        return [], ""
     until = time.monotonic() + deadline
     app = AX.AXUIElementCreateApplication(int(pid))
     AX.AXUIElementSetMessagingTimeout(app, AX_TIMEOUT)
@@ -75,10 +98,11 @@ def read(pid: str | None, *, deadline: float = DEADLINE) -> list[str]:
             window = candidate
             break
     if window is None:
-        return [p for p in parts if p]
-    parts.append(str(_get(window, AX.kAXTitleAttribute) or ""))
+        return [p for p in parts if p], ""
+    title = str(_get(window, AX.kAXTitleAttribute) or "")
+    parts.append(title)
     parts.extend(_labels(window, until))
-    return [p for p in parts if p]
+    return [p for p in parts if p], title
 
 
 def _get(element: Any, attribute: str) -> Any:

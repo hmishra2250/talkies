@@ -306,7 +306,7 @@ async function loadHealth() {
   if ((S.service?.learned || 0) !== S.appLearnedCount) loadAppLearned();
   const download = S.service?.model_download;
   const sig = JSON.stringify([
-    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions,
+    S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
     S.service?.model_ready, S.service?.model_upgrade, download?.state, download?.done, download?.error,
   ]);
   if (sig !== S.serviceSig) {
@@ -2465,6 +2465,7 @@ const SWITCHES = [
   ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
   ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
   ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
+  ["screen_ocr", "Reads the screen when an app shows no text", "For names in apps Accessibility can’t read. Needs Screen Recording; the picture is read on this Mac and never kept", "dictate"],
   ["learn_from_edits", "Learns from your fixes", "Fix a dictation where you dictated it, and Talkies offers to add the word to your dictionary; only the dictation is compared", "dictate"],
   ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
   ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
@@ -2480,10 +2481,22 @@ const SWITCHES = [
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
 ];
 
+// Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
+const MAC_SWITCHES = new Set(["screen_ocr"]);
+
 function switchRows(switches, group) {
-  return SWITCHES.filter(([key, , , where]) => where === group && key in switches).map(([key, label, detail]) => {
+  return SWITCHES.filter(([key, , , where]) => where === group && key in switches && (mac() || !MAC_SWITCHES.has(key))).flatMap(([key, label, detail]) => {
     const on = Boolean(switches[key]);
-    return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+    const row = `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+    const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;
+    if (!screen || screen === "unknown") return [row];
+    // Without Screen Recording there is simply no screen reading: say so, and where to allow it.
+    return [
+      row,
+      screen === "authorized"
+        ? `<div class="fr"><span><b>Screen Recording</b><span class="s">Talkies may read the window you dictate into</span></span><span class="v ok">Allowed</span></div>`
+        : `<div class="fr"><span><b>Screen Recording</b><span class="s warn">Needed to read the screen. Allow Talkies in System Settings, then quit and reopen it.</span></span><a class="btn" href="x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture">Open Settings</a></div>`,
+    ];
   });
 }
 
@@ -2546,6 +2559,7 @@ async function setOption(button) {
     S.settings = response.settings || S.settings;
     // These show or hide a setting of their own.
     if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
+    if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
   } catch (error) {
     button.setAttribute("aria-checked", String(!value));
     showToast(error.message, "error");

@@ -270,3 +270,30 @@ return { custom, label, gone: !page().includes('data-key="dictation_audio_retent
 """,
     )
     assert result == {"custom": "45", "label": True, "gone": True}
+
+
+SCREEN = """
+settings.switches.screen_ocr = true;
+H.routes["/api/health"] = () => ({ ok: true, build: "b1",
+  service: { state: "idle", model_ready: true, screen_recording: "denied" } });
+await loadHealth();
+await loadSettings();
+go("settings");
+await H.advance(0);
+return { offered: page().includes('data-key="screen_ocr"'),
+  needed: page().includes("Privacy_ScreenCapture") };
+"""
+
+
+def test_screen_reading_is_offered_on_a_mac_and_says_when_it_needs_permission(
+    tmp_path: Path,
+) -> None:
+    assert run_page(tmp_path, PAGE + SCREEN, search="?shell=native") == {
+        "offered": True,
+        "needed": True,
+    }
+
+
+def test_linux_has_no_screen_reading_switch(tmp_path: Path) -> None:
+    linux = run_page(tmp_path, PAGE + SCREEN, search="?skin=gnome")
+    assert linux == {"offered": False, "needed": False}

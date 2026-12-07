@@ -135,7 +135,7 @@ assemble_bundled_app(Path(sys.argv[1]), sys.argv[2], version=sys.argv[3], min_ma
 mv "$BUILD/python" "$APP/$PYREL"
 PY="$APP/$PYBIN"
 
-step "Talkies Window.app, Talkies Notifications.app and talkies-systap, in Contents/Helpers"
+step "Talkies Window.app, Talkies Notifications.app, talkies-systap and talkies-ocr, in Contents/Helpers"
 "$PY" -I -B -c '
 import sys
 from pathlib import Path
@@ -159,6 +159,15 @@ from talkies.systap import compile_command
 subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
                                target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
 ' "$BUILD/systap/systap.swift" "$APP/Contents/Helpers/talkies-systap" "$MIN_MACOS"
+# Screen reading for name spelling (ocr.py), used only once the user turns it on.
+cp src/talkies/native/ocr.swift "$BUILD/systap/ocr.swift"
+"$PY" -I -B -c '
+import subprocess, sys
+from pathlib import Path
+from talkies.systap import compile_command
+subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
+                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
+' "$BUILD/systap/ocr.swift" "$APP/Contents/Helpers/talkies-ocr" "$MIN_MACOS"
 
 step "ffmpeg"
 if [[ -n "$FFMPEG" ]]; then
