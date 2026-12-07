@@ -1284,7 +1284,7 @@ async function runCompare(item) {
   updateHistory();
 }
 
-// A fix made where a dictation was pasted suggests the same entries (edits.py).
+// A fix made where a dictation was pasted suggests the same entries (field_watch.py).
 // Loaded again whenever the service's revision changes; a failed load keeps the last list and
 // is tried again with the next status.
 async function loadAppLearned(revision) {

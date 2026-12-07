@@ -2103,13 +2103,13 @@ def test_a_mac_app_with_no_accessibility_text_is_read_from_the_screen_when_allow
 
 
 def test_an_accessibility_offset_counts_an_emoji_as_two() -> None:
-    from talkies import context, edits
+    from talkies import context, field_watch
 
     value = "🎉" * 10 + " github and github"
     after_first = len(("🎉" * 10 + " github").encode("utf-16-le")) // 2
     cursor = context.python_offset(value, after_first)
     assert value[:cursor].endswith(" github") and cursor == 17
-    assert edits.locate(value, "github", cursor).start == 11  # the first, where the cursor is
+    assert field_watch.locate(value, "github", cursor).start == 11  # the first, where the cursor is
 
 
 def test_a_meeting_warns_once_when_the_call_side_is_lost(tmp_path: Path, monkeypatch) -> None:

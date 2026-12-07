@@ -1,5 +1,5 @@
 """What the window being dictated into shows, on Linux, through AT-SPI (the desktop's
-accessibility bus): the Linux side of context.py, and of learning from fixes (edits.py).
+accessibility bus): the Linux side of context.py, and of learning from fixes (field_watch.py).
 
 GNOME, KDE and most toolkits (GTK, Qt, Firefox, LibreOffice; Chromium and Electron apps once
 accessibility is on) describe their windows on the AT-SPI bus, under X11 and Wayland alike.
@@ -11,7 +11,7 @@ for that one dictation, and nothing is stored, logged or sent. Password fields a
 AT-SPI comes from PyGObject (``gi``, Atspi 2.0), which Talkies' own Python usually lacks, so
 this file runs as a helper under the system Python (python3-gi and gir1.2-atspi-2.0, as on
 Ubuntu by default), the way linux_tray.py does: it imports only the standard library, gi and
-edits.py. A helper per dictation also keeps a slow or hung app from stalling the service.
+field_watch.py. A helper per dictation also keeps a slow or hung app from stalling the service.
 
     python3 -I linux_context.py read     # prints the parts as a JSON list
     python3 -I linux_context.py watch    # stdin: {"pasted": ...}, then "stop"; prints regions
@@ -101,7 +101,7 @@ def helper_command(python: str, action: str) -> list[str]:
     return [python, "-I", str(Path(__file__).resolve()), action]
 
 
-WATCH_LIMIT = 75.0  # seconds a watch helper may live (edits.WATCH_SECONDS and some)
+WATCH_LIMIT = 75.0  # seconds a watch helper may live (field_watch.WATCH_SECONDS and some)
 
 
 def window_pid(window: str | None, run: Callable[..., Any] = subprocess.run) -> int | None:
@@ -163,7 +163,7 @@ def watch_edits(
     popen: Callable[..., Any] = subprocess.Popen,
     limit: float = WATCH_LIMIT,
 ) -> None:
-    """edits.watch on the focused AT-SPI field, in the helper: each region it reports goes to
+    """field_watch.watch on the focused AT-SPI field, in the helper: each region it reports goes to
     ``on_region``. Setting ``stop`` makes it look once more and finish; a helper that doesn't
     within seconds of that, or of ``limit``, is killed."""
 
@@ -379,7 +379,7 @@ def read_here(deadline: float = DEADLINE, pid: int | None = None) -> list[str]:
 
 
 class AtspiField:
-    """The focused AT-SPI text field (edits.Field) in the active window."""
+    """The focused AT-SPI text field (field_watch.Field) in the active window."""
 
     def __init__(self, Atspi: Any, pid: int | None = None) -> None:
         self.Atspi = Atspi
@@ -405,9 +405,9 @@ class AtspiField:
 
 
 def watch_here(stdin: Any = None, stdout: Any = None) -> int:
-    """In the helper: watch the focused field for fixes to the pasted text (edits.watch)."""
+    """In the helper: watch the focused field for fixes to the pasted text (field_watch.watch)."""
 
-    from talkies import edits
+    from talkies import field_watch
 
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
@@ -431,7 +431,7 @@ def watch_here(stdin: Any = None, stdout: Any = None) -> int:
         stdout.write(json.dumps({"region": region}) + "\n")
         stdout.flush()
 
-    edits.watch(AtspiField(_atspi(), pid), pasted, report, stop)
+    field_watch.watch(AtspiField(_atspi(), pid), pasted, report, stop)
     return 0
 
 

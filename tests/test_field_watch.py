@@ -1,4 +1,4 @@
-"""Learning from fixes made where a dictation was pasted (edits.py): finding the dictation in
+"""Learning from fixes made where a dictation was pasted (field_watch.py): finding the dictation in
 the field again, what a fix suggests, the watch itself, the service keeping the suggestions,
 and the Linux helper's side. Every text here is invented."""
 
@@ -15,7 +15,7 @@ from types import SimpleNamespace
 import pytest
 from test_service import FakeTranscriber, service
 
-from talkies import daemon, edits, linux_context
+from talkies import daemon, field_watch, linux_context
 from talkies.config import load_config
 
 PASTED = "ask kriya about the zephyr in build"
@@ -26,40 +26,41 @@ PASTED = "ask kriya about the zephyr in build"
 
 def test_the_dictation_is_found_between_its_neighbours_after_a_fix() -> None:
     field = f"Morning all. {PASTED} before Friday.\nThanks"
-    anchor = edits.locate(field, PASTED, cursor=field.index(" before"))
+    anchor = field_watch.locate(field, PASTED, cursor=field.index(" before"))
     assert anchor is not None and anchor.before.endswith("Morning all. ")
     assert anchor.after.startswith(" before Friday.")
     fixed = field.replace("kriya", "Priya").replace("zephyr in", "Zephyrine")
-    assert edits.edited_region(fixed, anchor) == "ask Priya about the Zephyrine build"
+    assert field_watch.edited_region(fixed, anchor) == "ask Priya about the Zephyrine build"
 
 
 def test_pasted_at_the_end_of_a_field_takes_what_follows_too() -> None:
     field = f"Notes: {PASTED}"
-    anchor = edits.locate(field, PASTED)
+    anchor = field_watch.locate(field, PASTED)
     assert anchor.after == ""
     later = field.replace("kriya", "Priya") + " and then lunch"
     assert (
-        edits.edited_region(later, anchor) == "ask Priya about the zephyr in build and then lunch"
+        field_watch.edited_region(later, anchor)
+        == "ask Priya about the zephyr in build and then lunch"
     )
 
 
 def test_the_copy_nearest_the_cursor_is_the_one_pasted() -> None:
     field = f"{PASTED}\n---\n{PASTED}"
     second = field.rindex(PASTED)
-    anchor = edits.locate(field, PASTED, cursor=len(field))
+    anchor = field_watch.locate(field, PASTED, cursor=len(field))
     assert anchor.start == second
-    assert edits.locate(field, PASTED, cursor=len(PASTED)).start == 0
+    assert field_watch.locate(field, PASTED, cursor=len(PASTED)).start == 0
 
 
 def test_nothing_is_found_when_the_field_was_cleared_or_rewritten() -> None:
     field = f"Hi there. {PASTED}. Bye"
-    anchor = edits.locate(field, PASTED)
-    assert edits.edited_region("", anchor) is None  # sent, or cleared
-    assert edits.edited_region("Something else entirely", anchor) is None
-    assert edits.locate("unrelated text", PASTED) is None  # the app changed it on the way in
-    assert edits.locate("", PASTED) is None
+    anchor = field_watch.locate(field, PASTED)
+    assert field_watch.edited_region("", anchor) is None  # sent, or cleared
+    assert field_watch.edited_region("Something else entirely", anchor) is None
+    assert field_watch.locate("unrelated text", PASTED) is None  # the app changed it on the way in
+    assert field_watch.locate("", PASTED) is None
     long = field.replace(PASTED, PASTED + " and " + "more words " * 40)
-    assert edits.edited_region(long, anchor) is None  # new writing, not a fix
+    assert field_watch.edited_region(long, anchor) is None  # new writing, not a fix
 
 
 # --- what a fix suggests ------------------------------------------------------------------------
@@ -138,7 +139,7 @@ def test_the_watch_looks_after_a_few_seconds_and_when_the_focus_leaves() -> None
         return True
 
     field.focused = leave_at_poll_6
-    edits.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), first_look=3)
+    field_watch.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), first_look=3)
     assert seen == [
         "ask Priya about the zephyr in build",  # the look a few seconds in
         "ask Priya about the Zephyrine build",  # and once more as the focus left
@@ -148,13 +149,13 @@ def test_the_watch_looks_after_a_few_seconds_and_when_the_focus_leaves() -> None
 def test_the_watch_ends_at_its_time_limit_and_reports_nothing_unchanged() -> None:
     field = FakeField(f"Hi. {PASTED}")
     seen: list[str] = []
-    edits.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), seconds=10)
+    field_watch.watch(field, PASTED, seen.append, NoWait(), clock=Clock(), seconds=10)
     assert seen == [] and field.polls == 10
 
 
 def test_a_watch_whose_field_lacks_the_dictation_reads_once_and_stops() -> None:
     field = FakeField("a field that doesn't hold it")
-    edits.watch(field, PASTED, lambda _region: None, NoWait(), clock=Clock())
+    field_watch.watch(field, PASTED, lambda _region: None, NoWait(), clock=Clock())
     assert field.reads == 1 and field.polls == 0
 
 
@@ -169,7 +170,7 @@ def test_stopping_the_watch_looks_once_more() -> None:
         return True
 
     field.focused = focused
-    edits.watch(field, PASTED, seen.append, stop, clock=Clock())
+    field_watch.watch(field, PASTED, seen.append, stop, clock=Clock())
     assert seen == ["ask Priya about the zephyr in build"]
 
 
@@ -365,15 +366,15 @@ def test_the_helpers_watch_reports_fixes_as_json_lines(monkeypatch) -> None:
     field.focused = focused
     monkeypatch.setattr(linux_context, "AtspiField", lambda _atspi, _pid=None: field)
     monkeypatch.setattr(linux_context, "_atspi", lambda: None)
-    monkeypatch.setattr(edits, "SETTLE", 0)
+    monkeypatch.setattr(field_watch, "SETTLE", 0)
     out = io.StringIO()
     # The service keeps the helper's stdin open while it watches.
     read_end, write_end = os.pipe()
     os.write(write_end, (json.dumps({"pasted": PASTED}) + "\n").encode())
     stdin = os.fdopen(read_end)
-    real_watch = edits.watch
+    real_watch = field_watch.watch
     monkeypatch.setattr(
-        edits, "watch", lambda *a, **k: real_watch(*a, **{**k, "settle": 0, "poll": 0})
+        field_watch, "watch", lambda *a, **k: real_watch(*a, **{**k, "settle": 0, "poll": 0})
     )
     try:
         assert linux_context.watch_here(stdin, out) == 0

@@ -26,7 +26,7 @@ from . import (
     ask,
     context,
     diarize,
-    edits,
+    field_watch,
     languages,
     macos_notify,
     macos_pasteboard,
@@ -424,13 +424,13 @@ LEARNED_KEPT = 20
 def watch_field(
     target: str | None, pasted: str, on_region: Callable[[str], None], stop: threading.Event
 ) -> None:
-    """Watch the field a dictation was pasted into (edits.watch): through Accessibility on a
+    """Watch the field a dictation was pasted into (field_watch.watch): through Accessibility on a
     Mac, through AT-SPI in the Linux helper (linux_context.watch_edits)."""
 
     if IS_MACOS:
         field = context.field(target)
         if field is not None:
-            edits.watch(field, pasted, on_region, stop)
+            field_watch.watch(field, pasted, on_region, stop)
         return
     from .linux_context import watch_edits
 
@@ -514,7 +514,7 @@ class TalkiesService:
         self._ranking = threading.Lock()
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
-        # Dictionary entries suggested by fixes made where a dictation was pasted (edits.py),
+        # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
@@ -3136,7 +3136,7 @@ class TalkiesService:
     def _watch_edits(
         self, pasted: str, transcript_id: int, app: str | None, target: str | None
     ) -> None:
-        """Watch the field a dictation went into for fixes (edits.py), in the background; the
+        """Watch the field a dictation went into for fixes (field_watch.py), in the background; the
         previous watch looks once more and ends."""
 
         self._edit_watch.set()

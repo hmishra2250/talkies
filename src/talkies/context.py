@@ -207,7 +207,7 @@ def python_offset(text: str, utf16: int) -> int:
 
 
 class MacField:
-    """The focused text field of the app ``pid`` (edits.Field), through Accessibility: the one
+    """The focused text field of the app ``pid`` (field_watch.Field), through Accessibility: the one
     a dictation was just pasted into. Its text is read only to find the dictation in it."""
 
     def __init__(self, pid: str) -> None:
@@ -254,7 +254,7 @@ class MacField:
 
 
 def field(target: str | None) -> Any:
-    """The text field a dictation went into, to watch for fixes (edits.watch); None when it
+    """The text field a dictation went into, to watch for fixes (field_watch.watch); None when it
     can't be read here (no Accessibility permission, or no app)."""
 
     if not target:
