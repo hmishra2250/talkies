@@ -263,7 +263,8 @@ the same words are still selected. If you went to another document, another fiel
 part of the text (even one with the same words selected), nothing is replaced: the result is on
 the clipboard and in History, and a notification says so. If the keyboard moves to another
 window or field while Command Mode is reading the selection, the command stops there: the words
-it copied may be another field's, so they aren't sent to the model.
+it copied may be another field's, so they aren't sent to the model. It stops too when the app
+shows text selected but copying it gives nothing.
 
 Where the app shows that only the cursor is placed, with nothing selected, a transform says
 "Select text first", and Command Mode types its answer at the cursor. Some apps (VS Code) copy
@@ -280,7 +281,8 @@ While Talkies reads the selection, your clipboard is kept. If it changes more th
 clipboard manager writing too), what is there isn't treated as the selection and isn't replaced.
 When pasting, if something else is copied as Talkies puts its text on the clipboard, nothing is
 pasted (a paste could insert that copy instead). If the clipboard can't be read at all, nothing
-is pasted and the clipboard is left as it was. In both cases the text is in History.
+is pasted and the clipboard is left as it was (on Linux, also when the app holding it doesn't
+answer within 3 seconds). In both cases the text is in History.
 
 A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
 function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The

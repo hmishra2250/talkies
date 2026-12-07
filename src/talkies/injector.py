@@ -319,7 +319,7 @@ def _run(command: list[str], *, input_text: str | None = None) -> subprocess.Com
             timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(command, 124, stdout="", stderr="timed out")
+        return subprocess.CompletedProcess(command, TIMED_OUT, stdout="", stderr="timed out")
 
 
 def _run_bytes(command: list[str], *, data: bytes | None = None) -> bytes | None:
@@ -342,6 +342,7 @@ def _run_bytes(command: list[str], *, data: bytes | None = None) -> bytes | None
 
 _X11_CLIPBOARD = ["xclip", "-selection", "clipboard"]
 CLIPBOARD_READ_SECONDS = 3.0
+TIMED_OUT = 124  # _run's return code for an xclip that didn't finish in time
 CLIPBOARD_UNREADABLE = (
     "The clipboard couldn't be read, so nothing was pasted and it was left as it was. "
     "The text is in History"
@@ -431,7 +432,10 @@ def _x11_clipboard() -> Saved:
 
     targets = _run([*_X11_CLIPBOARD, "-t", "TARGETS", "-o"])
     names = targets.stdout.split() if targets.returncode == 0 else []
-    text = _x11_text()
+    read = _run([*_X11_CLIPBOARD, "-o"])
+    if TIMED_OUT in (targets.returncode, read.returncode):
+        return wayland.UNREADABLE  # an owner that didn't answer: not "empty"
+    text = read.stdout if read.returncode == 0 else None
     if text is None:
         # An owner offering its text only as text/plain (no UTF8_STRING, xclip's default).
         plain = next((name for name in names if name.casefold().startswith("text/plain")), None)
@@ -1007,9 +1011,12 @@ class TextInjector:
                     return copied or None
             return None
         finally:
-            # Only over what was read here (or the marker): a copy made since stays.
-            if restore and _x11_text() == (marker if read is None else read):
-                _x11_restore(previous)
+            # Only over what was read here, the marker, or what isn't text (an image the
+            # copy keystroke took): a text copy made since stays.
+            now = _x11_text() if restore else None
+            if restore and (now == read if read is not None else now in (marker, None)):
+                expect = {"text": now, "targets": _x11_targets() or []} if now is not None else None
+                _x11_restore(previous, expect)
 
     def _copy_selection_macos(self) -> str | None:
         from AppKit import NSPasteboardTypeString
@@ -1164,7 +1171,7 @@ class TextInjector:
             return None
         finally:
             now = _saved_text(_wayland_saved(every=False)) if restore else None
-            if restore and now == (marker if read is None else read):
+            if restore and (now == read if read is not None else now in (marker, None)):
                 wayland.clipboard_restore(previous)
                 if previous is None:
                     with contextlib.suppress(wayland.HelperError):
@@ -1189,13 +1196,12 @@ class TextInjector:
                 if macos.write_clipboard(text)
                 else "Pasting needs Accessibility permission"
             )
-        board = None
+        board = _general_pasteboard() if paste else None
         previous: list[dict[str, object]] = []
-        before = None
+        before = board.changeCount() if board is not None else None
         if self.restore_clipboard and paste:
             # Every item with every type (plain text, HTML, RTF, an image, a file): pbpaste
             # would see only the text, and the next paste would lose the formatting.
-            board = _general_pasteboard()
             before, previous = _mac_snapshot(board)
         if not macos.write_clipboard(text):
             raise InjectionError("Could not update the clipboard")
@@ -1218,6 +1224,8 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active app instead"
                 )
             self.pasted_into = current
+            if placed is not None and board.changeCount() != placed:
+                raise InjectionError(COPIED_MEANWHILE)  # Command+V would paste that copy
             macos.send_paste()
             if submit and moved:
                 LOG.warning("Not pressing Return: the text went to another app")

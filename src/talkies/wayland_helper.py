@@ -582,8 +582,10 @@ class Portal:
                     data = fetch(text)
                 except (PortalError, GLib.Error):
                     data = None
-                if data is not None:
-                    held[text] = data  # under its own name: held_reply reads its charset
+                if data is None:
+                    # Putting back the rest without it would lose the plain text.
+                    raise Unreadable("The app that owns the clipboard did not hand it over")
+                held[text] = data  # under its own name: held_reply reads its charset
             total = 0
             for kind in keep_types(self.owned_types):
                 try:
@@ -740,18 +742,25 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
         if op == "get_clipboard":
             # "own": whether this session still owns the clipboard (another app copying the
             # same words as Talkies pasted is not Talkies' text).
-            own = getattr(portal, "own", None)
-            owner = {"own": own} if isinstance(own, bool) else {}
+            before = getattr(portal, "own", None)
+
+            def owner() -> dict[str, bool]:
+                # Read before and after the data: a change of owner between makes it False.
+                after = getattr(portal, "own", None)
+                if not isinstance(before, bool) or not isinstance(after, bool):
+                    return {}
+                return {"own": before and after}
+
             if request.get("all"):
-                return {**held_reply(portal.get_clipboard_all()), **owner}
+                return {**held_reply(portal.get_clipboard_all()), **owner()}
             held = portal.get_clipboard()
             if held is None:
-                return {"ok": True, "empty": True, **owner}
+                return {"ok": True, "empty": True, **owner()}
             kind, data = held
             if is_text(kind):
-                return {"ok": True, "text": decode_text(kind, data), **owner}
+                return {"ok": True, "text": decode_text(kind, data), **owner()}
             encoded = base64.b64encode(data).decode("ascii")
-            return {"ok": True, "type": kind, "data": encoded, **owner}
+            return {"ok": True, "type": kind, "data": encoded, **owner()}
         if op == "close":
             portal.close()
             return {"ok": True}

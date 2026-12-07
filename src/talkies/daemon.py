@@ -417,6 +417,14 @@ class ActiveRecording:
 
 
 _MOVED = object()  # Command Mode: the keyboard moved while the selection was read
+_UNREAD = object()  # Command Mode: text was selected, and copying it gave nothing
+
+
+def _has_selection(destination: Any) -> bool:
+    """Whether the platform shows text selected where an edit starts (not a bare cursor)."""
+
+    span = getattr(destination, "span", None)
+    return span is not None and int(span[1]) > 0
 
 
 def _at_bare_cursor(destination: Any) -> bool:
@@ -1145,7 +1153,13 @@ class TalkiesService:
                     self.active.selection = self.injector.copy_selection()
                 except InjectionError as exc:
                     LOG.warning("Could not read the selection: %s", exc)
-            if not self._read_where_taken(self.active.destination):
+                if not self.active.selection and _has_selection(self.active.destination):
+                    # Text is selected and the copy didn't give it: the answer would replace
+                    # words the model never saw. Stopped at the end, nothing sent.
+                    self.active.destination = _UNREAD
+            if self.active.destination is _UNREAD:
+                pass
+            elif not self._read_where_taken(self.active.destination):
                 # Moved while the selection was read: the words may be another field's. They
                 # are dropped here and never sent to a model; the command stops at the end.
                 self.active.selection = None
@@ -3694,6 +3708,14 @@ class TalkiesService:
             notify("Command Mode stopped", message, urgency="critical")
             publish({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
             return {**empty, "ok": False, "error": message, "status": "moved"}
+        if active.destination is _UNREAD:
+            message = (
+                "Text is selected, and copying it gave nothing, so nothing was sent. Select it "
+                "again and retry"
+            )
+            notify("Command Mode stopped", message, urgency="critical")
+            publish({"kind": "error", "message": "Not changed", "detail": "Couldn’t copy"})
+            return {**empty, "ok": False, "error": message, "status": "unread"}
         selection = active.selection or ""
         if len(selection) > COMMAND_SELECTION_CHARS:
             # Cutting it would let the reply replace text the model never saw: refuse instead.

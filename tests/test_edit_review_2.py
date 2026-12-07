@@ -372,3 +372,142 @@ def test_a_password_manager_s_hint_is_kept(monkeypatch) -> None:
     ).install(monkeypatch)
     injector.TextInjector().inject("hello there", target_window_id="10")
     assert x11.clipboard.get("x-kde-passwordManagerHint") == b"secret"
+
+
+# --- the third review --------------------------------------------------------------------------
+
+
+def test_command_mode_with_a_selection_it_couldn_t_read_sends_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    # The field shows 7 characters selected, but the copy came back empty (refused, or the
+    # clipboard changed twice): the model would answer without them, and the paste would
+    # replace words it never saw.
+    instance = service(tmp_path, monkeypatch)
+    seen = _mac(monkeypatch, instance, AXWorld("A", 1, "A-body", (10, 7)))
+    asked = _local(monkeypatch, "Formal.")
+    monkeypatch.setattr(injector.TextInjector, "copy_selection", lambda _self: None)
+    instance.transcriber.transcribe = lambda _path: ("make it formal", {})
+    instance.handle({"command": "start", "mode": "command"})
+    done = instance.handle({"command": "stop"})
+    assert asked == [] and seen["pastes"] == 0 and done["ok"] is False
+
+
+def test_an_x11_clipboard_whose_owner_never_answers_stops_the_paste(monkeypatch) -> None:
+    x11 = X11World(clipboard={"image/png": b"\x89PNG"}).install(monkeypatch)
+    real = x11.run
+
+    def stuck(command, *, input_text=None):
+        if command[0] == "xclip" and command[-1] == "-o":
+            return subprocess.CompletedProcess(command, 124, stdout="", stderr="timed out")
+        return real(command, input_text=input_text)
+
+    monkeypatch.setattr(injector, "_run", stuck)
+    with pytest.raises(injector.InjectionError, match="clipboard"):
+        injector.TextInjector().inject("hello there", target_window_id="10")
+    assert x11.keys == [] and x11.clipboard == {"image/png": b"\x89PNG"}
+
+
+def test_wayland_ownership_is_read_after_the_clipboard() -> None:
+    # Another app copies while the helper reads: the reply must not say Talkies still owns it.
+    class Portal:
+        own = True
+
+        def get_clipboard_all(self):
+            self.own = False  # SelectionOwnerChanged arrives as the data is read
+            return {"text/plain;charset=utf-8": b"hello there"}
+
+    reply = wayland_helper.handle(
+        Portal(), types.SimpleNamespace(), {"op": "get_clipboard", "all": True}
+    )
+    assert reply["own"] is False
+
+
+def test_x11_selection_read_that_copies_an_image_puts_the_clipboard_back(monkeypatch) -> None:
+    x11 = X11World(clipboard={"UTF8_STRING": b"older copy"}).install(monkeypatch)
+    real = x11.run
+
+    def run(command, *, input_text=None):
+        if command[:2] == ["xdotool", "key"]:
+            x11.clipboard = {"image/png": b"\x89PNG selected picture"}
+            return result_ok()
+        return real(command, input_text=input_text)
+
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _w=None: "ctrl+v")
+    assert injector.TextInjector().copy_selection() is None
+    assert x11.clipboard == {"UTF8_STRING": b"older copy"}
+
+
+def test_a_wayland_clipboard_whose_text_can_t_be_read_is_not_half_kept(monkeypatch) -> None:
+    class GLibError(Exception):
+        pass
+
+    glib = types.SimpleNamespace(Variant=lambda *_a: None, Error=GLibError)
+    repository = types.ModuleType("gi.repository")
+    repository.GLib = glib
+    monkeypatch.setitem(sys.modules, "gi", types.ModuleType("gi"))
+    monkeypatch.setitem(sys.modules, "gi.repository", repository)
+    portal = wayland_helper.Portal.__new__(wayland_helper.Portal)
+    portal.clipboard, portal.own, portal.session = True, False, "/s"
+    portal.owned_types = ["text/plain;charset=utf-8", "text/html"]
+    portal._again = lambda work: work()
+    portal._fd_call = lambda _method, _args: _args
+    fetched = iter([None, b"<b>plan</b>"])  # the text read fails, the HTML comes
+    monkeypatch.setattr(wayland_helper, "_read_all", lambda _fd: next(fetched))
+    with pytest.raises(wayland_helper.Unreadable):
+        portal.get_clipboard_all()
+
+
+def test_a_mac_copy_made_after_the_checks_is_not_pasted(monkeypatch) -> None:
+    board, seen = _mac_board(monkeypatch, RICH)
+    current = macos.frontmost_app
+
+    def a_copy_lands() -> tuple:
+        board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
+        board.count += 1
+        return current()
+
+    monkeypatch.setattr(macos, "frontmost_app", a_copy_lands)
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    with pytest.raises(injector.InjectionError):
+        injector.TextInjector().inject("hello there", target_window_id="42")
+    assert seen["pastes"] == 0
+
+
+def test_a_mac_paste_without_restoring_still_checks_the_clipboard(monkeypatch) -> None:
+    board, seen = _mac_board(monkeypatch, RICH)
+    pbcopy = macos.write_clipboard
+
+    def racing_write(text: str) -> bool:
+        pbcopy(text)
+        board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
+        board.count += 1
+        return True
+
+    monkeypatch.setattr(macos, "write_clipboard", racing_write)
+    with pytest.raises(injector.InjectionError):
+        injector.TextInjector(restore_clipboard=False).inject("hello there", target_window_id="42")
+    assert seen["pastes"] == 0
+
+
+def test_the_x11_selection_read_restores_with_what_must_still_be_there(monkeypatch) -> None:
+    x11 = X11World(clipboard=X11_RICH).install(monkeypatch)
+    handed = {}
+    real = x11.run
+
+    def run(command, *, input_text=None):
+        if command[:2] == ["xdotool", "key"]:
+            x11.clipboard = {"UTF8_STRING": b"picked"}
+            return result_ok()
+        return real(command, input_text=input_text)
+
+    def own(types_, expect=None):
+        handed["expect"] = expect
+        return x11.own(types_)
+
+    monkeypatch.setattr(injector, "_run", run)
+    monkeypatch.setattr(injector, "_own_clipboard", own)
+    monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _w=None: "ctrl+v")
+    assert injector.TextInjector().copy_selection() == "picked"
+    assert handed["expect"]["text"] == "picked"
