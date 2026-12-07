@@ -719,7 +719,8 @@ _OSD_LEVEL_WIDTH = 84
 _OSD_LEVEL_HEIGHT = 6
 _OSD_BUTTON = 32
 _OSD_BUTTON_PAD = 10
-_OSD_BOTTOM_MARGIN = 48
+_OSD_TOP_GAP = 8  # below GNOME's top bar
+_OSD_TOP_BAR = 32  # GNOME Shell's top bar (2.2 em of 11 pt Cantarell) when Mutter doesn't say
 _OSD_WORDS_MAX = 300  # the words so far take at most this much of the label's room
 
 
@@ -768,18 +769,66 @@ def screen_at(
     )
 
 
-def osd_origin(
-    width: int, pointer: tuple[int, int], monitors: list[Monitor], screen: tuple[int, int]
-) -> tuple[int, int]:
-    """Where the Linux pill goes: centred at the bottom of the monitor the pointer is on. With
-    several monitors the X screen spans them all, and its centre can be on none, or on the
-    one the user isn't looking at."""
+def x_workareas(run: Callable[..., Any] | None = None) -> list[Monitor]:
+    """Each monitor's work area on this desktop (Mutter's ``_GTK_WORKAREAS_D<n>``): the monitor
+    less GNOME's top bar and any docks. ``_NET_WORKAREA`` is no use with several monitors: it
+    is one rectangle for the whole X screen. [] when unknown (no xprop, or not Mutter)."""
 
-    _name, area = screen_at(pointer, [("", m) for m in monitors], screen)
-    left, top, area_width, area_height = area
-    x = left + int((area_width - width) / 2)
-    y = max(top, top + area_height - _OSD_HEIGHT - _OSD_BOTTOM_MARGIN)
-    return x, y
+    import re
+    import subprocess
+
+    run = run or subprocess.run
+
+    def root(name: str) -> str:
+        try:
+            done = run(["xprop", "-root", name], capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return str(getattr(done, "stdout", "") or "")
+
+    desktop = re.search(r"=\s*(\d+)", root("_NET_CURRENT_DESKTOP"))
+    numbers = re.search(
+        r"=\s*([-\d,\s]+)$", root(f"_GTK_WORKAREAS_D{desktop[1] if desktop else 0}")
+    )
+    if not numbers:
+        return []
+    values = [int(value) for value in numbers[1].replace(",", " ").split()]
+    return [
+        (values[i], values[i + 1], values[i + 2], values[i + 3])
+        for i in range(0, len(values) - 3, 4)
+        if values[i + 2] > 0 and values[i + 3] > 0
+    ]
+
+
+def work_area(monitor: Monitor, workareas: list[Monitor]) -> Monitor:
+    """The part of a monitor windows may use: its work area, or without one the monitor less a
+    top bar's height, which is where GNOME's is (on the primary monitor; on another the pill is
+    only a little lower)."""
+
+    mx, my, mw, mh = monitor
+    best, overlap = None, 0
+    for area in workareas:
+        ax, ay, aw, ah = area
+        width = min(mx + mw, ax + aw) - max(mx, ax)
+        height = min(my + mh, ay + ah) - max(my, ay)
+        if width > 0 and height > 0 and width * height > overlap:
+            best, overlap = area, width * height
+    if best is not None:
+        ax, ay, aw, ah = best
+        left, top = max(mx, ax), max(my, ay)
+        return left, top, min(mx + mw, ax + aw) - left, min(my + mh, ay + ah) - top
+    return mx, my + _OSD_TOP_BAR, mw, max(0, mh - _OSD_TOP_BAR)
+
+
+def osd_origin(width: int, monitor: Monitor, work: Monitor) -> tuple[int, int]:
+    """Where the Linux pill goes by default: centred on the monitor (under GNOME's clock), just
+    below the top bar. Every pill goes there, a short dictation as well as an hour's meeting:
+    one place to glance at, and clear of what is usually at the bottom of the screen, a call's
+    controls (Zoom, Meet, Teams) and the box you are typing into in a chat."""
+
+    left, _top, monitor_width, _height = monitor
+    x = left + int((monitor_width - width) / 2)
+    return clamp_origin(work, (x, work[1] + _OSD_TOP_GAP), (width, _OSD_HEIGHT))
 
 
 _OSD_FRAME_MS = 40
@@ -1088,17 +1137,21 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     )
     canvas.pack()
 
-    seen_monitors: list[Any] = [0.0, []]
+    seen_monitors: list[Any] = [-60.0, ([], [])]
 
-    def current_screens() -> list[tuple[str, Monitor]]:
+    def current_screens() -> tuple[list[tuple[str, Monitor]], list[Monitor]]:
         # Asked again after a while: a monitor plugged in or out moves the pill with it.
         if time.monotonic() - seen_monitors[0] > 10:
-            seen_monitors[:] = [time.monotonic(), x_screens()]
+            seen_monitors[:] = [time.monotonic(), (x_screens(), x_workareas())]
         return seen_monitors[1]
 
-    def screen_under(point: tuple[float, float]) -> tuple[str, Monitor]:
+    def screen_under(point: tuple[float, float]) -> tuple[str, Monitor, Monitor]:
+        """The monitor under a point: its name, its rectangle, and its work area."""
+
+        screens, workareas = current_screens()
         size = (window.winfo_screenwidth(), window.winfo_screenheight())
-        return screen_at(point, current_screens(), size)
+        name, monitor = screen_at(point, screens, size)
+        return name, monitor, work_area(monitor, workareas)
 
     # Map once off-screen so the X window exists before the first real state needs shaping.
     window.geometry("1x1+-10000+-10000")
@@ -1409,18 +1462,12 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if placed:
             origin = (placed["cx"] - width / 2, placed["y"])
             return clamp_origin(placed["area"], origin, size)
-        pointer = window.winfo_pointerxy()
-        name, area = screen_under(pointer)
+        name, monitor, area = screen_under(window.winfo_pointerxy())
         spot = load_pill_spots().get(name) if name else None
         if spot is not None:
             x, y = spot_origin(area, spot, size)
         else:
-            x, y = osd_origin(
-                width,
-                pointer,
-                [m for _n, m in current_screens()],
-                (window.winfo_screenwidth(), window.winfo_screenheight()),
-            )
+            x, y = osd_origin(width, monitor, area)
         placed.update(name=name, area=area, cx=x + width / 2, y=y)
         return x, y
 
@@ -1446,7 +1493,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         drag["moved"] = True
         width = canvas.winfo_width()
         size = (width, _OSD_HEIGHT)
-        name, area = screen_under(point)
+        name, _monitor, area = screen_under(point)
         origin = (drag["origin"][0] + point[0] - start[0], drag["origin"][1] + point[1] - start[1])
         x, y = clamp_origin(area, origin, size)
         placed.update(name=name, area=area, cx=x + width / 2, y=y)

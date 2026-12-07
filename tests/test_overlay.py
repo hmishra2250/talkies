@@ -524,21 +524,37 @@ def test_a_level_reaches_the_pill_as_a_level_not_as_a_ready_state() -> None:
     assert second == {"kind": "level", "level": 0.6}
 
 
-def test_the_linux_pill_sits_at_the_bottom_of_the_monitor_with_the_pointer() -> None:
-    # ubunex: a 3440x1440 monitor above a 1920x1200 laptop panel, one 3440x2640 X screen.
+def test_the_linux_pill_sits_at_the_top_of_the_monitor_with_the_pointer() -> None:
+    # ubunex: a 3440x1440 monitor above a 1920x1200 laptop panel, one 3440x2640 X screen; GNOME's
+    # 32 px top bar is on the laptop (primary) panel only.
     listing = (
         "Monitors: 2\n 0: +*eDP-1 1920/344x1200/215+762+1440  eDP-1\n"
         " 1: +HDMI-1-0 3440/797x1440/334+0+0  HDMI-1-0\n"
     )
     monitors = overlay.x_monitors(lambda *a, **k: SimpleNamespace(stdout=listing))
     assert monitors == [(762, 1440, 1920, 1200), (0, 0, 3440, 1440)]
-    height, margin = overlay._OSD_HEIGHT, overlay._OSD_BOTTOM_MARGIN
-    on_big = overlay.osd_origin(200, (500, 300), monitors, (3440, 2640))
-    assert on_big == (1620, 1440 - height - margin)
-    on_laptop = overlay.osd_origin(200, (1000, 2000), monitors, (3440, 2640))
-    assert on_laptop == (762 + 860, 2640 - height - margin)
-    # Without xrandr: the whole screen, as before.
-    assert overlay.osd_origin(200, (5, 5), [], (1920, 1080)) == (860, 1080 - height - margin)
+    props = {
+        "_NET_CURRENT_DESKTOP": "_NET_CURRENT_DESKTOP(CARDINAL) = 1\n",
+        "_GTK_WORKAREAS_D1": "_GTK_WORKAREAS_D1(CARDINAL) = "
+        "0, 0, 3440, 1440, 762, 1472, 1920, 1168\n",
+    }
+    workareas = overlay.x_workareas(lambda cmd, **k: SimpleNamespace(stdout=props.get(cmd[2], "")))
+    assert workareas == [(0, 0, 3440, 1440), (762, 1472, 1920, 1168)]
+    laptop, big = monitors
+    gap = overlay._OSD_TOP_GAP
+    assert overlay.work_area(laptop, workareas) == (762, 1472, 1920, 1168)
+    assert overlay.osd_origin(200, laptop, overlay.work_area(laptop, workareas)) == (
+        762 + 860,
+        1472 + gap,
+    )
+    assert overlay.osd_origin(200, big, overlay.work_area(big, workareas)) == (1620, gap)
+    # Without Mutter's work areas: a top bar's height is left on every monitor.
+    bar = overlay._OSD_TOP_BAR
+    assert overlay.work_area(big, []) == (0, bar, 3440, 1440 - bar)
+    assert overlay.osd_origin(200, big, overlay.work_area(big, [])) == (1620, bar + gap)
+    # No xprop, or no such property: unknown.
+    assert overlay.x_workareas(lambda *a, **k: (_ for _ in ()).throw(OSError())) == []
+    assert overlay.x_workareas(lambda *a, **k: SimpleNamespace(stdout="")) == []
     assert overlay.x_monitors(lambda *a, **k: (_ for _ in ()).throw(OSError())) == []
 
 

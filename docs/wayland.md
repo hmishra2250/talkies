@@ -132,7 +132,7 @@ This module only finds which app is in front. Reading the text on screen for con
 
 | Part | On Wayland |
 | --- | --- |
-| Overlay pill | Tk, so it runs through Xwayland (`DISPLAY` is set in GNOME's Wayland session). Not yet seen on a Wayland login |
+| Overlay pill | Tk, so it runs through Xwayland (`DISPLAY` is set in GNOME's Wayland session). It reads the monitors with `xrandr` and their work areas from Mutter's `_GTK_WORKAREAS_D<n>`, both of which Xwayland has; without the work areas it leaves 32 px for the top bar. Xwayland only knows where the pointer is while it is over an X11 window, so a new pill may open on the monitor where the pointer last was over one. Not yet seen on a Wayland login |
 | Top-bar icon | StatusNotifierItem over D-Bus: no X11 involved |
 | Window | GTK 4 and libadwaita, a native Wayland app |
 | Meetings audio | PulseAudio/PipeWire through `pactl` and ffmpeg: no X11 involved |
@@ -153,7 +153,7 @@ This module only finds which app is in front. Reading the text on screen for con
 
 - holding a physical key on Wayland;
 - Xwayland apps;
-- the Tk pill's position;
+- the Tk pill's position (top centre under the top bar), and dragging it;
 - whether GNOME shows a remote-desktop icon in the top bar while the portal session is open.
 
 Xwayland couldn't be started in the headless session on the test machine: it hung there.
