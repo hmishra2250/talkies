@@ -193,10 +193,10 @@ word times are untested against real speech (the tests use onnx-asr's documented
 without them a line is a whole chunk of up to 25 s, as before. People in the room are told
 apart only once the user's voice is known (below).
 
-People in the room: the microphone is told apart too, once the user's voice is known: beside the
-call's channel, in a second process, on computers with 12 GB of memory or more (each pass peaks
-at about 0.4 GB plus 13 MB a minute; a 17-minute call took 52 s instead of 71 s one after the
-other), else after it. It is learned once from up to a minute of their kept dictation audio (`python -m
+People in the room: the microphone is told apart too, once the user's voice is known: after the
+call's channel, in the same process (`diarize.run_channels`), so the models load once. Two
+processes at once, one a channel, each loaded both models and fought over the cores; see
+"Speed" below. It is learned once from up to a minute of their kept dictation audio (`python -m
 talkies.diarize --enroll`, in its own process) and kept as a `you` sample. The microphone's
 voice heard in the user's lines that matches it at 0.5 or more is the user and keeps "You";
 another voice heard for 20 s of the user's lines, unlike the user and unlike the print, becomes
@@ -210,6 +210,77 @@ the other person in 2 of 5 pairs, hence the print. Matching the room voices agai
 voices to drop echo threw out the real person in 3 of 5 pairs (AMI headsets hear everyone in
 their room), so it isn't done: echo of the call is quieter than the call, so its lines are
 "Them" already.
+
+**Speed.** The separating process gives ONNX Runtime a quarter of the logical CPUs (2 to 6),
+holds numpy's thread pools to one thread, and runs at a lower priority (nice 10). It uses an
+NVIDIA GPU only when `onnxruntime-gpu` is installed (Talkies doesn't install it), and the CPU
+when that GPU won't start. It prints its progress as it goes, which the meeting keeps as
+`voices_progress` and the window shows ("Telling 5 voices apart… 40%", the 5 being the voices
+heard live).
+
+Measured with ES2004a as a 17.5-minute call, both channels told apart (each run a fresh
+process; wall time, CPU time, peak memory):
+
+| | Two processes at once (before) | One process (now) |
+|---|---|---|
+| 10-core Apple Silicon Mac | 18.3 s, 66 CPU-s, 1.43 GB, 5 threads | 26.8 s, 49 CPU-s, 0.88 GB, 3 threads |
+| i7-14700HX laptop (Linux) | 64.7 s, 424 CPU-s, 1.24 GB, 65 threads | 58.6 s, 320 CPU-s, 0.77 GB, 12 threads |
+
+On the Mac, two at once finish sooner when nothing else needs the cores; one process uses a
+quarter less CPU and 0.5 GB less memory, which matters more if the next call has started. The
+Linux laptop was thermally throttled throughout (package at 92-95 °C, cores between 0.2 and
+1.8 GHz): there, the call's channel alone took 31.5 s with 6 threads, 69.6 s with 4, 36.0 s
+with 8 and 31.9 s with 12 (twice the CPU), so 6 it is. Most of the time is Nemotron's matrix
+multiplications (85% of ONNX Runtime's time), which the Mac runs about 40 times faster per call.
+A 63-minute recording took 128 s on that laptop and 44 s on the Mac. The diarization errors on the six AMI meetings are unchanged (5.36% on average,
+before and after: the same probabilities to the bit, with the same threads).
+
+### 1c. Who is speaking, during the call (built; off by default)
+
+With **Labels the speakers during the call** on (`behavior.live_speakers`, under **Tells the
+people on a call apart** in Settings) and Nemotron downloaded, the call's channel is told apart
+while the meeting records (`live_speakers.py`). A process of its own (`python -m talkies.live_speakers`, one ONNX Runtime thread,
+nice 10) follows the growing recording and feeds Nemotron 3.2 s at a time once 0.56 s more has
+been heard (`nemotron.Stream`, a FIFO of 188 frames and the usual speaker cache of 264).
+Nemotron's speaker cache keeps each person under the same number for the whole meeting. The
+probabilities come back as JSON lines; the daemon turns them into turns with the settings used
+after the meeting (`diarize.speech_turns`) and gives each line from the call the voice heard
+most while it was said. Voices are numbered by their first line, and keep their numbers. A line
+past what has been heard so far waits for its label. If the process falls two steps behind (a
+slow or hot computer), a step takes up to 27 s at once, so it catches up instead of falling
+further behind.
+
+Every minute the process prints each voice heard for a minute or more (CAM++, read back from
+the recording file), and remembered voices name or suggest it as after a meeting (0.7 names,
+0.55-0.7 suggests). The invitation's one remaining name is offered as after a meeting too. The
+Meetings page shows a **Speakers** card once two voices are heard. A name typed there
+(`/api/meeting/voices`, command `name_live_voice`) is saved with the meeting. When the
+separation after the meeting replaces the live labels, each typed name goes to the new voice
+whose lines overlap its lines longest (`carry_live_names`), and is learned like any name. The
+lines of a meeting saved before that separation finishes keep the live labels.
+
+Chosen and measured on AMI (headset mix, 0.25 s collar; streaming fed 2 s at a time):
+
+- **Against the separation after the meeting** (Nemotron's own turns, before voiceprints split
+  anyone): 6.48% diarization errors on ES2004a-c and IS1009a-c against 6.31% offline (5.36% for
+  the full separation), and 9.17% against 9.01% on TS3003a-d, which played no part in choosing.
+  Steps of 2 s (25 frames) gave 6.57% on the six and cost twice as much.
+- **Delay and cost, played in real time** (`live_rt`, the recording written as it would be,
+  the process followed as the daemon does): on the Mac, over 10 minutes, a line's voice was
+  known 2.7 s after its end at the median and 4.0 s at p95 (4.6 s at most), with 0.07 of a core
+  on average, 2 threads and 714 MB at the peak (657 MB median). On the Linux laptop above, hot
+  and throttled, with a Zoom call running, over 3 minutes: 4.4 s median and 12.5 s p95 behind,
+  0.55 of a core, 596 MB; before the catch-up steps, each 3.2 s step took 12 s there and it fell
+  47 s behind at p95.
+- **Memory.** Nemotron's weights are 0.4 GB in fp32 and its working memory grows to about 0.25
+  GB in the first minutes; voiceprints add 0.07 GB. A smaller FIFO (40 frames) saves about 0.1
+  GB. ONNX Runtime's options (no memory pattern, no prepacking) saved under 0.03 GB.
+
+The gates set before building it were: within 4 points of the separation after the meeting on
+the six meetings and on TS3003 (passed: +1.1 and +0.2), labels no more than 5 s behind at p95
+(passed on the Mac, failed on the hot Linux laptop), at most one core on average (passed: 0.07
+and 0.55) and at most 0.6 GB more memory (failed: 0.71 GB on the Mac). So it is off by default
+(`live_speakers = false`); turning it on costs about 0.7 GB while a meeting records.
 
 ### 2. Ask about this meeting (done)
 
@@ -465,3 +536,10 @@ which has no bundle id).
 - Hiding a window from screen sharing (Cluely-style). Unreliable on current macOS, detected by
   interview platforms, and not the kind of tool Talkies is.
 - Sending transcripts to any service by default, or joining calls as a bot.
+- Telling speakers apart with an assistant. The Codex CLI's models take text and images, not
+  audio (`codex debug models`: every model's `input_modalities` is text and image), so the voice
+  can't be sent. A text-only pass was tried instead: gpt-6.2-sol given the transcript with the
+  voices told apart here and asked to fix only lines the words show are wrong. On eight AMI
+  calls (ES2004a and IS1009a, each person as "You" in turn) words given to the right person went
+  from 95.62% to 96.25% on average (+3.2 on one call, -0.5 at worst); the bar set beforehand was
+  +1 point, so it isn't built. Voices stay the signal.
