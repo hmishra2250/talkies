@@ -1458,3 +1458,45 @@ return { none, some: panel().hidden, text: hint };
     )
     assert result["none"] is True and result["some"] is False
     assert "for meeting notes in Preferences" in result["text"]
+
+
+def test_a_new_key_loads_again_what_the_old_one_was_refused(tmp_path: Path) -> None:
+    # A 403 still marks History loaded (with the refusal as its error) and the notes model as
+    # none; with only the key changed, both stayed as they were after the new key worked.
+    result = run_page(
+        tmp_path,
+        """
+        const paths = ["/api/health", "/api/stats", "/api/history", "/api/notes-model"];
+        for (const path of paths) {
+          H.routes[path] = () => ({ ok: false, error: "Forbidden", auth: "wrong" });
+          H.statuses[path] = 403;
+        }
+        await H.advance(0);
+        // Talkies restarted: what the page asks for now is refused.
+        await load("history", { fresh: true });
+        await loadNotesModel({ fresh: true });
+        const refused = { error: S.hist.error, loaded: S.hist.loaded };
+        for (const path of paths) {
+          delete H.routes[path];
+          delete H.statuses[path];
+        }
+        H.routes["/api/history"] = () => ({ ok: true, items: [{ id: 7, mode: "dictation",
+          status: "saved", text: "hello again", words: 2, metadata: {},
+          created_at: new Date().toISOString() }] });
+        const model = { name: "llama" };
+        H.routes["/api/notes-model"] = () => ({ ok: true, model, templates: [] });
+        window.location.hash = "#t=new-key&page=history";
+        await H.advance(0);
+        await H.advance(0);
+        return { refused, error: S.hist.error, ids: S.hist.items.map((item) => item.id),
+          notesModel: S.notesModel };
+        """,
+        search="?shell=native",
+        hash="#t=old-key&page=history",
+    )
+    assert result == {
+        "refused": {"error": "Forbidden", "loaded": True},
+        "error": "",
+        "ids": [7],
+        "notesModel": {"name": "llama"},
+    }

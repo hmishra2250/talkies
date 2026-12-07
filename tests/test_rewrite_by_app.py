@@ -291,7 +291,7 @@ def test_press_enter_over_a_rewrite_pastes_it_but_never_sends_it(
     assert instance.injector.submitted == 0
     metadata = _row(instance, done["transcript_id"])[1]
     assert metadata["submitted"] is False and metadata["send_held"] is True
-    assert states[-1]["detail"] == "Rewritten, not sent: press Return to send"
+    assert states[-1]["detail"] == "Not sent: press Return"
 
     # As spoken (the rewrite failed), "press enter" sends as it always did.
     _model(monkeypatch, answer=TimeoutError("slow"))

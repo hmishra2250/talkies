@@ -3,6 +3,7 @@ spoken."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 import time
@@ -141,7 +142,9 @@ class _FakeServer(BaseHTTPRequestHandler):
     """An OpenAI-compatible server: answers at once, or after ``delay`` seconds."""
 
     delay = 0.0
-    answer = "rewritten"
+    answer: object = "rewritten"
+    trickle = False  # the answer's bytes one every 0.1 s, each read well within the timeout
+    cut = False  # the answer cut short: fewer bytes than the length it promised
 
     def do_GET(self) -> None:
         self._json({"data": [{"id": "tiny"}]})
@@ -156,9 +159,15 @@ class _FakeServer(BaseHTTPRequestHandler):
         try:
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Length", str(len(data) + (10 if self.cut else 0)))
             self.end_headers()
-            self.wfile.write(data)
+            if self.trickle:
+                for byte in data:
+                    self.wfile.write(bytes([byte]))
+                    self.wfile.flush()
+                    time.sleep(0.1)
+            else:
+                self.wfile.write(data)
         except OSError:
             pass  # the client gave up waiting
 
@@ -175,6 +184,8 @@ def model_server():
         yield server
     finally:
         _FakeServer.delay = 0.0
+        _FakeServer.answer = "rewritten"
+        _FakeServer.trickle = _FakeServer.cut = False
         server.shutdown()
         server.server_close()
 
@@ -195,3 +206,45 @@ def test_a_server_that_is_not_on_this_computer_is_refused() -> None:
         "As said.", "Slack", SLACK, url="http://example.com/v1", find=find_model, ask=chat
     )
     assert (result.text, result.fallback) == ("As said.", transforms.NOT_LOCAL)
+
+
+def test_an_answer_cut_short_goes_in_as_spoken(model_server) -> None:
+    # http.client's IncompleteRead is no OSError: it stopped the dictation before it was saved.
+    url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
+    _FakeServer.cut = True
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    assert (result.text, result.fallback) == ("As said.", transforms.FAILED)
+
+    def cut(*_args, **_kwargs):
+        raise http.client.IncompleteRead(b"{")
+
+    for find, ask in ((found, cut), (cut, cut)):
+        result = rewrite("As said.", "Slack", SLACK, find=find, ask=ask)
+        assert (result.text, result.fallback) == ("As said.", transforms.FAILED)
+
+
+def test_a_null_or_blank_answer_is_no_answer(model_server) -> None:
+    url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
+    _FakeServer.answer = None  # JSON null: not the word "None"
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    assert (result.text, result.fallback) == ("As said.", transforms.NO_ANSWER)
+    for blank in ("```\n   \n```", "```text\n\t\n```"):
+        result = rewrite(
+            "As said.",
+            "Slack",
+            SLACK,
+            find=found,
+            ask=lambda *_a, b=blank, **_k: b,
+            clean=_strip_fences,
+        )
+        assert (result.text, result.fallback) == ("As said.", transforms.NO_ANSWER)
+
+
+def test_a_server_that_trickles_its_answer_is_given_up_on_at_the_timeout(model_server) -> None:
+    # Each read comes within the socket timeout, so only a deadline for the whole call stops it.
+    url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
+    _FakeServer.trickle = True
+    started = time.perf_counter()
+    result = rewrite("As said.", "Slack", SLACK, url=url, timeout=0.5, find=find_model, ask=chat)
+    assert (result.text, result.fallback) == ("As said.", transforms.TOO_SLOW)
+    assert time.perf_counter() - started < 1.0

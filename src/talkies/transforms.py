@@ -15,12 +15,17 @@ spoken, as it would be without a rewrite, and the pill says why.
 
 from __future__ import annotations
 
+import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from typing import Any
 
 from .writeup import LocalModel, command_prompt
+
+LOG = logging.getLogger(__name__)
 
 # The most a saved instruction may hold.
 MAX_INSTRUCTION_CHARS = 500
@@ -107,30 +112,58 @@ def rewrite(
 
     if len(text) > MAX_TEXT_CHARS:
         return spoken(TOO_LONG)
-    try:
-        local = find(url, model, timeout=min(FIND_TIMEOUT, timeout))
-    except ValueError as exc:
-        # A configured server elsewhere, or an Ollama cloud model: the text would leave.
-        return spoken(NOT_LOCAL, str(exc))
-    if local is None:
-        return spoken(NO_MODEL)
-    record = {**record, "model": local.model, "server": local.server}
-    left = timeout - (time.perf_counter() - started)
-    if left <= 0.05:
-        return spoken(TOO_SLOW)
-    try:
-        answer = ask(local, TRANSFORM_SYSTEM, command_prompt(instruction, text), timeout=left)
-    except TimeoutError as exc:
-        return spoken(TOO_SLOW, str(exc) or "timed out")
-    except OSError as exc:
-        # urllib wraps a read that timed out in a URLError.
-        reason = getattr(exc, "reason", None)
-        slow = isinstance(reason, TimeoutError) or "timed out" in str(exc)
-        return spoken(TOO_SLOW if slow else FAILED, str(exc))
-    except ValueError as exc:
-        return spoken(NO_ANSWER, str(exc))
-    answer = clean(answer)
-    if not answer:
-        return spoken(NO_ANSWER)
-    seconds = round(time.perf_counter() - started, 3)
-    return Rewrite(answer, {**record, "seconds": seconds})
+
+    def attempt() -> Rewrite:
+        try:
+            local = find(url, model, timeout=min(FIND_TIMEOUT, timeout))
+        except ValueError as exc:
+            # A configured server elsewhere, or an Ollama cloud model: the text would leave.
+            return spoken(NOT_LOCAL, str(exc))
+        except HTTPException as exc:
+            return spoken(FAILED, repr(exc))
+        if local is None:
+            return spoken(NO_MODEL)
+        record.update(model=local.model, server=local.server)
+        left = timeout - (time.perf_counter() - started)
+        if left <= 0.05:
+            return spoken(TOO_SLOW)
+        try:
+            answer = ask(local, TRANSFORM_SYSTEM, command_prompt(instruction, text), timeout=left)
+        except TimeoutError as exc:
+            return spoken(TOO_SLOW, str(exc) or "timed out")
+        except OSError as exc:
+            # urllib wraps a read that timed out in a URLError.
+            reason = getattr(exc, "reason", None)
+            slow = isinstance(reason, TimeoutError) or "timed out" in str(exc)
+            return spoken(TOO_SLOW if slow else FAILED, str(exc))
+        except HTTPException as exc:
+            # An answer cut short (IncompleteRead) or garbled: no OSError, but no answer either.
+            return spoken(FAILED, repr(exc))
+        except ValueError as exc:
+            return spoken(NO_ANSWER, str(exc))
+        answer = clean(answer)
+        if not answer.strip():
+            # Blank, or a fence around nothing but spaces: pasting it would replace the words.
+            return spoken(NO_ANSWER)
+        seconds = round(time.perf_counter() - started, 3)
+        return Rewrite(answer, {**record, "seconds": seconds})
+
+    # The timeouts given to find and ask bound each socket read, not the whole answer: a server
+    # sending a byte at a time could take far longer. So the work runs on its own thread, and
+    # what it returns after the deadline is never pasted.
+    outcome: list[Rewrite] = []
+
+    def work() -> None:
+        try:
+            outcome.append(attempt())
+        except Exception as exc:
+            # Its name only: a message could quote the dictation.
+            LOG.warning("Rewrite failed: %s", type(exc).__name__)
+            outcome.append(spoken(FAILED, repr(exc)))
+
+    worker = threading.Thread(target=work, name="talkies-rewrite", daemon=True)
+    worker.start()
+    worker.join(max(0.0, timeout - (time.perf_counter() - started)))
+    if outcome:
+        return outcome[0]
+    return spoken(TOO_SLOW, "timed out")

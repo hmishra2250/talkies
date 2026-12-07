@@ -112,6 +112,39 @@ def partial_update(item: Any) -> str | None:
     return None
 
 
+def take_pill_updates(
+    items: list[Any], current: dict[str, Any], clock_base: float, words: dict[str, Any]
+) -> tuple[dict[str, Any] | None, bool]:
+    """Apply what one poll of the Linux pill's queue drained, in the order it came.
+
+    Returns the newest state (normalised; None when there was none) and whether the words so
+    far changed. A result, or the next recording, clears the words when it is taken, so the
+    first words of that recording drained with it stay.
+    """
+
+    latest: dict[str, Any] | None = None
+    shown_start = clock_base
+    changed = False
+    for item in items:
+        said = partial_update(item)
+        if said is not None:
+            # Only for a listening pill: none is sent after the key is let go, and a late one
+            # must not bring back the words over the result.
+            if (latest if latest is not None else current).get("kind") in LIVE_KINDS:
+                words["text"], changed = said, True
+            continue
+        state = _normalise_state(item)
+        started = state["started_at"]
+        new_recording = started > 0 and bool(latest or current) and started != shown_start
+        if state["kind"] not in LIVE_KINDS or new_recording:
+            # The final text, or the next recording, replaces the words so far.
+            words.update(text="", floor=0)
+        if state["kind"] in LIVE_KINDS and started > 0:
+            shown_start = started
+        latest = state
+    return latest, changed
+
+
 def fit_from_left(text: str, max_width: float, measure: Callable[[str], float]) -> str:
     """``text`` cut from the left, after an ellipsis, until ``measure`` says it fits."""
 
@@ -448,12 +481,18 @@ def pill_content(
     elif kind == "done":
         if action == "undo_paste" or detail.startswith("→"):
             shape = "pasted"
-            app = detail.lstrip("→").strip()
-            text = f"Pasted in {app}" if app else "Pasted"
-            detail = ""
+            if not detail or detail.startswith("→"):
+                app = detail.lstrip("→").strip()
+                text = f"Pasted in {app}" if app else "Pasted"
+                detail = ""
+            else:
+                # A note on the paste ("Rewritten for Slack", why it went in as spoken), not the
+                # app it went to: only "→ App" names that. It is the label, as the Mac pill
+                # shows ⌘Z where a detail would go.
+                text, detail = detail, ""
         elif detail.casefold() == "copied":
             shape, text, detail = "copied", "Copied", ""
-        elif message.casefold().endswith("copied"):
+        elif message.casefold().startswith("copied") or message.casefold().endswith("copied"):
             shape = "copied"
         else:
             shape = "check"
@@ -1235,8 +1274,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     window.bind("<Leave>", leave)
 
     def poll() -> None:
-        latest = None
-        words_changed = False
+        drained: list[Any] = []
         while True:
             try:
                 item = state_queue.get_nowait()
@@ -1252,24 +1290,11 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             if level is not None:
                 heard["level"], heard["at"] = level, time.time()
                 continue
-            said = partial_update(item)
-            if said is not None:
-                # Only for a listening pill: none is sent after the key is let go, and a late
-                # one must not bring back the words over the result.
-                pending = _normalise_state(latest) if latest is not None else current
-                if pending.get("kind") in LIVE_KINDS:
-                    words["text"], words_changed = said, True
-                continue
-            latest = item
+            drained.append(item)
         try:
+            latest, words_changed = take_pill_updates(drained, current, clock_base, words)
             if latest is not None:
-                state = _normalise_state(latest)
-                started = state["started_at"]
-                new_recording = started > 0 and bool(current) and started != clock_base
-                if state["kind"] not in LIVE_KINDS or new_recording:
-                    # The final text, or the next recording, replaces the words so far.
-                    words.update(text="", floor=0)
-                show(state)
+                show(latest)
             elif words_changed and current.get("kind") in LIVE_KINDS:
                 show(dict(current))
         except Exception:

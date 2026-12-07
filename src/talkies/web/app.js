@@ -211,6 +211,15 @@ async function refreshAll() {
   load(S.page);
 }
 
+// What the pages keep once fetched, forgotten so each loads afresh when next shown.
+function forgetLoaded() {
+  S.insights.clear();
+  S.notes = null;
+  S.hist.stale = true;
+  S.meetings = null;
+  S.notesModel = undefined;
+}
+
 async function poll() {
   const wasOffline = S.offline;
   await loadHealth();
@@ -3402,7 +3411,9 @@ function boot() {
   nodes.banner.addEventListener("click", onClick);
   window.addEventListener("hashchange", () => {
     if (takeKey()) {
-      // A new key: everything the old one was refused is asked for again.
+      // A new key: everything the old one was refused is asked for again. A refusal still
+      // marks History loaded (showing it) and the notes model as none, so those are forgotten.
+      forgetLoaded();
       route();
       refreshAll();
       return;

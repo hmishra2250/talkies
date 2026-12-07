@@ -213,9 +213,12 @@ def chat(
     )
     reply = fetch(request, timeout)
     try:
-        text = str(reply["choices"][0]["message"]["content"])
+        text = reply["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError("The local model returned no reply") from exc
+    # A null (JSON null) is no reply, not the word "None".
+    if not isinstance(text, str):
+        raise ValueError("The local model returned no reply")
     # Reasoning models put their thinking first; the answer is what follows it.
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
     if not text:

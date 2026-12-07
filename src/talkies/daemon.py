@@ -1483,7 +1483,7 @@ class TalkiesService:
                     {
                         "kind": "done",
                         "message": words,
-                        "detail": "Rewritten, not sent: press Return to send"
+                        "detail": "Not sent: press Return"
                         if metadata.get("send_held")
                         else f"Rewritten for {app}"
                         if rewritten

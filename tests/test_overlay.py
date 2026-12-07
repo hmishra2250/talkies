@@ -347,6 +347,37 @@ def test_pasted_says_where_and_offers_undo() -> None:
     assert _content({"kind": "done", "detail": "", "action": "undo_paste"}).text == "Pasted"
 
 
+def test_a_note_on_the_paste_is_not_taken_for_where_it_went() -> None:
+    # The Mac pill showed "Pasted in No local model running": only "→ App" names the app.
+    spoken = _content(
+        {
+            "kind": "done",
+            "message": "Pasted as spoken",
+            "detail": "No local model running",
+            "action": "undo_paste",
+        }
+    )
+    assert (spoken.shape, spoken.text, spoken.detail) == ("pasted", "No local model running", "")
+    assert spoken.control == "hint"
+    rewritten = _content(
+        {
+            "kind": "done",
+            "message": "12 words",
+            "detail": "Rewritten for Slack",
+            "action": "undo_paste",
+        }
+    )
+    assert (rewritten.text, rewritten.detail) == ("Rewritten for Slack", "")
+    copied = _content(
+        {"kind": "done", "message": "Copied as spoken", "detail": "No local model running"}
+    )
+    assert (copied.shape, copied.text, copied.detail) == (
+        "copied",
+        "Copied as spoken",
+        "No local model running",
+    )
+
+
 def test_copied_is_a_clipboard() -> None:
     copied = _content({"kind": "done", "message": "42 words", "detail": "Copied"})
     meeting = _content({"kind": "done", "message": "Meeting copied", "detail": "12 lines"})
@@ -563,3 +594,44 @@ def test_the_listening_pill_shows_the_words_so_far_beside_its_bars() -> None:
     assert done.text == "3 words" and not done.partial
     assert overlay.live_words_label({"kind": "work", "message": "Transcribing"}, "x") == ""
     assert overlay.live_words_label({"kind": "live", "message": "Listening"}, "") == ""
+
+
+def test_the_first_words_of_the_next_recording_stay_when_drained_with_its_start() -> None:
+    # One poll of the Linux pill took the new recording's state and its first words while the
+    # last result was showing; clearing for the new recording after both erased those words.
+    shown = overlay._normalise_state({"kind": "done", "message": "3 words"})
+    words = {"text": "", "floor": 0}
+    latest, changed = overlay.take_pill_updates(
+        [
+            {"kind": "live", "message": "Listening", "started_at": 200.0},
+            {"kind": "partial", "text": "hello there"},
+        ],
+        shown,
+        100.0,
+        words,
+    )
+    assert latest["kind"] == "live" and changed
+    assert words["text"] == "hello there"
+
+    # A later state of the same recording (a warning) keeps them, and the result clears them.
+    listening = latest
+    latest, _ = overlay.take_pill_updates(
+        [{"kind": "live", "message": "Microphone is silent", "started_at": 200.0}],
+        listening,
+        200.0,
+        words,
+    )
+    assert words["text"] == "hello there"
+    words["floor"] = 80
+    latest, changed = overlay.take_pill_updates(
+        [
+            {"kind": "partial", "text": "hello there again"},
+            {"kind": "done", "message": "3 words"},
+            {"kind": "partial", "text": "too late"},
+        ],
+        listening,
+        200.0,
+        words,
+    )
+    assert latest["kind"] == "done" and changed
+    assert words == {"text": "", "floor": 0}  # a late partial doesn't bring them back

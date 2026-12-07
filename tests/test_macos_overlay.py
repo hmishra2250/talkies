@@ -114,6 +114,22 @@ def test_pasted_shows_the_undo_hint(controller) -> None:
     assert not controller.glyph.isHidden() and not controller.button.isHidden()
 
 
+def test_pasted_as_spoken_shows_why_beside_the_undo_hint(controller) -> None:
+    width = _render(
+        controller,
+        {
+            "kind": "done",
+            "message": "Pasted as spoken",
+            "detail": "No local model running",
+            "action": "undo_paste",
+        },
+    )
+
+    assert controller.label.stringValue() == "No local model running"
+    assert controller.quiet.stringValue() == "⌘Z" and not controller.quiet.isHidden()
+    assert width <= 200
+
+
 def test_undo_goes_when_it_is_no_longer_safe(controller) -> None:
     _render(controller, SPEC_STATES["pasted"][0])
     before = controller.width
