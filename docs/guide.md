@@ -1,0 +1,545 @@
+# Talkies guide
+
+The full reference behind the [README](../README.md). Each section stands on its own.
+
+- [Dictation](#dictation)
+- [Command Mode](#command-mode)
+- [Transcribe files](#transcribe-files)
+- [Coming from Wispr Flow](#coming-from-wispr-flow)
+- [Cancel, undo and corrections](#cancel-undo-and-corrections)
+- [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
+- [Meetings](#meetings)
+- [macOS](#macos)
+- [Linux](#linux)
+- [Configuration](#configuration)
+- [How dictionary spelling works](#how-dictionary-spelling-works)
+- [Files and folders](#files-and-folders)
+- [Uninstall](#uninstall)
+- [CLI reference](#cli-reference)
+
+## Dictation
+
+Hold the talk key, speak, and let go: the text is pasted where the cursor is. Dictation is
+transcribed in pause-aligned chunks while you speak, so a long dictation is ready about a second
+after you stop (measured with recorded audio played in, not end to end from a real key release to
+the paste). With `behavior.live_words` (Settings, "Shows words as you speak"; off by default) the
+pill shows the last few words heard, about once a second; what is pasted is still the final
+transcription.
+
+If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
+says "Microphone is silent" and a notification says where to look; it clears as soon as sound
+arrives.
+
+### Spoken commands
+
+- Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
+  "comma", "period" (or "full stop"), "question mark", "exclamation point", "colon", "semicolon",
+  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot". "The trial period"
+  and "a comma splice" stay words.
+- End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
+  to send a chat message.
+- Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
+  yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
+  actually 3" keeps only the correction. Not in meetings, where someone else may say it.
+- Set `behavior.paste = false` for clipboard-only operation.
+
+### Spoken lists
+
+Say a list and it is written as one: "I need three things. First, milk. Second, eggs. Third,
+bread." becomes a heading and a numbered list, and "Agenda, bullet point budget, bullet point
+hiring" a bulleted one. The list starts at "first" (or "number one", or "one,") and the markers
+must come in order; without punctuation around them it takes three items, so "I came first and
+she came second" stays a sentence, as do "first of all" and "at first".
+
+### Snippets
+
+Snippets write saved text when you say a phrase: "my calendar link" becomes the link, "sign off"
+your signature, line breaks included. Add them on the Dictionary page or in `[snippets]`:
+
+```toml
+[snippets]
+"my calendar link" = "https://cal.com/you"
+"sign off" = "Best,\nSam"
+```
+
+Case and punctuation in what you say don't matter, the longest phrase wins, and a dictation that
+is only the phrase becomes only the text. Snippets apply to dictations and notes, not meetings.
+
+### Style by app
+
+Dictations take a style from the app they go into (Settings › Style by app, or `[styles]`):
+messages (Slack, WhatsApp, Messages, Discord, Teams) are casual by default, without a final full
+stop, as people write in chat; email, code (terminals and editors) and everything else are
+written as said. The styles are "as-said", "formal" (capitalised, ending in a full stop),
+"casual" and "lowercase". An app can have its own: `"Slack" = "lowercase"` under `[styles]`.
+Browsers count as "everything else", whatever the page. Snippets keep their own case.
+
+### Rewrite by app
+
+Save an instruction for an app (Settings › Rewrite by app, or `[transforms]`), such as
+`"Slack" = "Turn this into a short, friendly Slack message"`, and the model that writes meeting
+notes on this computer (Ollama, LM Studio or llama-server) rewrites each cleaned dictation into
+that app before it is pasted. No app has one until you add it. Only local models are used:
+dictations are never sent to Claude Code or Codex. If no local model answers within
+`behavior.transform_timeout_seconds` (4 s), the answer is empty, or the dictation is longer than
+6,000 characters, the dictation is pasted as spoken and the pill says why. History shows what
+you said, with **Use what you said** and **Rewrite again**.
+
+### Linux hotkey
+
+The main dictation flow is press-and-hold with a configurable key:
+
+1. Open the window's **Shortcuts** page (or **Settings → Hotkey**) and select **Capture key
+   press** (or choose another key). Press the desired key when prompted, then select **Save**.
+2. Hold the selected key and speak; release it to transcribe and paste.
+3. Double-tap the selected key to lock recording hands-free, then tap it again to stop.
+
+Right Ctrl is the default, but some laptops have no physical Right Ctrl. The X11 key map alone
+cannot tell which keys are actually present. Detection observes a real key press and can capture
+a Copilot key even when it sends a key combination.
+
+The installed GNOME shortcut, **Ctrl+Super+Space**, remains as a fallback toggle: press once to
+start, speak, then press again to stop and paste. GNOME custom shortcuts do not expose key-up
+events, so they work as toggles, not as hold shortcuts.
+
+## Command Mode
+
+Select some text, run `talkies command` (bind it to a shortcut), say what to do with it ("make
+this more formal", "turn this into bullet points", "translate to Spanish") and run it again: the
+selection is replaced by the result. With nothing selected, the answer is typed where the cursor
+is ("write a polite no to this invitation"). It needs a local model server, the one that writes
+meeting notes: [Ollama](https://ollama.com) or LM Studio with any chat model (set
+`behavior.notes_model` to pick one), so the text never leaves the computer. The recording is not
+kept; History keeps the instruction and the result.
+
+## Transcribe files
+
+`talkies transcribe` turns audio or video files (WAV, MP3, M4A, MP4, MOV, MKV, WebM: anything
+ffmpeg reads) into text or subtitles with the same local model, without the network:
+
+```bash
+talkies transcribe interview.m4a                 # text on stdout
+talkies transcribe talk.mp4 -o talk.srt          # SRT subtitles (or .vtt, .json, .txt)
+talkies transcribe *.mp3 -f vtt                  # several: writes each FILE.vtt beside it
+talkies transcribe call.wav --model whisper:small.en
+```
+
+Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
+84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
+Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.
+On a 10-core Apple Silicon Mac with Parakeet, 30 minutes of speech took 32 s and at most 2.9 GB;
+in a 3-minute test every cue fell inside the sentence it belongs to, starting within 0.2 s of it.
+It runs in its own process, so dictation keeps working while a long file is transcribed.
+
+## Coming from Wispr Flow
+
+`talkies import-wispr` reads Wispr Flow's local database (read-only, without locking it; nothing
+is sent anywhere) and brings over your dictionary: words become vocabulary and replacements stay
+replacements. Add `--history` to copy your past dictations into History and Insights, so your
+words, pace, time saved, top apps and streaks carry on where they were:
+
+```bash
+talkies import-wispr --history --dry-run   # what would change
+talkies import-wispr --history
+```
+
+Each dictation keeps its time, app, length and the text Wispr delivered (your edit, if you made
+one). Audio stays in Wispr. Run it again later and only new dictations are added. 2,423
+dictations took 0.04 s.
+
+## Cancel, undo and corrections
+
+`talkies cancel` stops the active recording, transcribes it, marks the item as `cancelled`, and
+does not paste it. `talkies undo` restores the last cancelled dictation by pasting it into the
+current target.
+
+Corrections are made in the window: select a history item, choose **Fix a Word**, and save. When
+you fixed a name or term that sounds like what was heard ("Kriya" to Priya, "use effect" to
+useEffect, "github" to GitHub), Talkies offers to add it to the dictionary, so it comes out right
+next time. Nothing is added without a click. Everyday words ("their" to "they're"), days and
+dates, numbers, case and punctuation, rewrites, and words the dictionary already fixes are not
+suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over the
+benchmark's misheard terms it suggested only the right words.
+
+**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
+and **Restore** change an item's history status.
+
+## Compare models and benchmark your voice
+
+**Compare Models** in History runs a kept recording through another installed speech model
+(Parakeet v3, Whisper small.en, large-v3-turbo... whatever `talkies download-model` has fetched)
+and shows its text beside what was written, differences marked. **Use This Version** saves it;
+otherwise nothing changes. The second model loads beside the first, on its own thread, so
+dictation keeps working, and it is let go after a minute and a half unused.
+
+Corrected transcripts with retained audio can become benchmark pairs:
+
+```bash
+talkies export-benchmark ~/.local/share/talkies/benchmark/manifest.json
+talkies benchmark ~/.local/share/talkies/benchmark/manifest.json --model small.en --output ~/.local/share/talkies/benchmark/report.json
+```
+
+`talkies benchmark` uses already-downloaded models by default. Add `--online` only when you want
+it to download a missing model. More in [benchmark.md](benchmark.md).
+
+To try another model for dictation, download it once and then change `transcription.model` (or
+pick it under Settings › Speech model):
+
+```bash
+talkies download-model distil-large-v3
+```
+
+## Meetings
+
+Talkies records meetings without a bot joining the call, and transcribes them on your computer
+while they happen. Ask everyone's consent before you record them. The design, the pipeline and
+every measurement are in [meetings.md](meetings.md).
+
+- **Recording.** Choose **Record Meeting** in the menu bar or on the Meetings page, or run
+  `talkies meeting`. Your microphone is the left channel and the other side the right, so the
+  transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
+  call app starts using the microphone, Talkies offers to record it
+  (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
+  The microphone and output chosen when the meeting starts are the ones recorded.
+- **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
+  separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
+  call each by itself instead of labelling each line by the louder side. Against AMI's human
+  transcripts it kept 60% of the words two people said over each other, against 36%, but took
+  1.58× the time (1.61× for Transcribe Again), over the 1.5× allowed for it, so it stays off.
+  Each meeting records which way it was transcribed (`channels`: `mixed` or `separate`).
+- **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
+  this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
+  meeting's note and what Ask and write-ups hand to an assistant. It takes about a minute in the
+  background after a typical meeting; one voice on the call stays "Them". Type a name for each in
+  the meeting's **Speakers** list in History (or `talkies speakers --name them-2=Priya`), and
+  every line, the note and the assistant's copy use it; giving two speakers the same name makes
+  them one person. **Tell Apart Again** keeps the names.
+- **Recognised in later meetings.** People on the call you name are recognised by voice in later
+  meetings: a clear match is named for you ("Recognised by voice"), a likely one is offered
+  ("It's Priya"). This covers voices on the call; people in the room can be named but are not
+  recognised in later meetings. Voiceprints never leave this computer; Settings lists the people
+  Talkies knows and can forget a voice (`talkies speakers --people`, `--forget Priya`;
+  `behavior.remember_voices = false` turns it off).
+- **People in the room.** People in the room with you, on your microphone, are told apart from
+  you after the meeting ("In the room") once Talkies knows your voice, which it learns from your
+  kept dictation audio; without that they stay "You".
+- **How voices are told apart.** `behavior.speaker_separation`: `"auto"` (the default) uses
+  Nemotron to find who spoke when, with voiceprints splitting anyone it ran together, once
+  Nemotron is downloaded; `"nemotron"` asks for it; `"classic"` uses pyannote segmentation and
+  clustering. A missing or failing Nemotron falls back to the classic way. Turn speaker
+  separation off with `behavior.separate_speakers = false` or the **Tell speakers apart** switch
+  in Settings. The voice models (about 30 MB) and Nemotron (about 400 MB, skipped when the
+  setting is `"classic"`) come with `talkies download-model voices` during setup; if Nemotron's
+  download fails, setup carries on and the classic way is used.
+- **Lines.** A line is split where the speaker changes (Parakeet times each word), but a reply of
+  a word or two over someone else stays in their line. People on the call are told apart after
+  the meeting, not while it is live.
+- **Cleanup.** Meeting lines keep verbal tics, backtracking, spoken commands, lists and snippets
+  as said. "Um" and "uh" are dropped when that switch is on, and your dictionary's spellings
+  apply.
+- **Live transcript and notes.** The window's Meetings page shows the transcript as it arrives
+  and a **My notes** box. Your notes are saved with the meeting.
+- **Ask Claude or ChatGPT mid-call.** ⌃⌘M (Ctrl+Super+M on GNOME) pastes the meeting so far into
+  the app you're in, such as a chat box. **Ask About This Meeting** in the menu bar, the Ask
+  buttons in the window, or `talkies ask` open Claude or ChatGPT with the conversation and a
+  request: catch me up, suggest a reply, explain terms, decisions and actions, or draft a
+  follow-up. Claude Desktop gets it prefilled; otherwise it is on the clipboard. Nothing is sent
+  until you press Return.
+- **Ask about your meetings.** On the Meetings page, type a question; Talkies searches your past
+  meetings on this computer, sends the matching excerpts to the model that writes up notes, and
+  answers with citations ([M1], [M2]) that open each meeting. Private meetings are never
+  searched. With a local model nothing leaves the computer; with Claude Code or Codex the
+  excerpts go to Anthropic or OpenAI.
+- **Write-ups.** **Write up** in History or on the Meetings page (or `talkies write-up`) turns the
+  transcript and your notes into a summary, decisions and action items, from a template (general,
+  standup, 1:1, interview, customer call). Who writes it is chosen in Settings › Write meeting
+  notes with:
+  - **A model on this computer** (Ollama, LM Studio or llama-server, only ever on `localhost`);
+  - **Claude Code or Codex**, if installed: the transcript is sent to Anthropic or OpenAI through
+    that CLI, and Talkies asks you to confirm when you choose it.
+
+  Either way the write-up is saved in the meeting and at the top of its Markdown note.
+  **With Claude** or **With ChatGPT** (`--with claude|chatgpt`) instead opens that assistant with
+  the transcript, like Ask; its answer stays in the assistant and is not brought back.
+- **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
+  and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
+  ChatGPT, Claude Code or Codex write-up, Ask about your meetings, or MCP. A write-up on your
+  computer is still allowed.
+- **AI assistants (MCP).** `talkies mcp` lets Claude Desktop, Claude Code and other MCP clients
+  read the live meeting and your history, and offers prompts such as "Catch me up". See
+  [mcp.md](mcp.md).
+
+FaceTime calls aren't detected yet; record them from the menu bar.
+
+## macOS
+
+On a Mac, Talkies is a menu bar app, **Talkies.app**. The same Python core runs underneath; the
+app adds a menu bar icon and a window that shows the pages, so nothing opens in a browser.
+
+### Requirements
+
+- **macOS 13 (Ventura) or newer**, Apple silicon or Intel. Meetings record system audio with
+  the built-in helper on macOS 14.2 and later.
+- **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
+  small launcher with `clang`.
+- **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
+- **About 1.5 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
+  and Whisper `small.en`, the fallback).
+
+### Install from source
+
+```bash
+git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/install-macos.sh
+```
+
+The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
+`~/Applications/Talkies.app`, adds a login item that opens it when you log in, and opens it. A
+microphone icon appears in the menu bar, and the Talkies window opens. Run `talkies build-app` to
+rebuild only the app (it prints the path), and `talkies install` to rebuild it and re-register the
+login item. For a self-contained disk image, see [distribution.md](distribution.md).
+
+The Talkies window is a small SwiftUI app (`src/talkies/native/window.swift`), compiled on your
+Mac with the Xcode Command Line Tools against the installed macOS SDK, so on macOS 26 it has
+Liquid Glass: the floating sidebar, the toolbar and its controls. The pages inside it are the
+same web pages the Linux window shows. It lives in
+`~/.local/share/talkies/bin/Talkies Window.app`, outside Talkies.app, so building it never changes
+the app's signature or its permissions. Without the developer tools, or with
+`TALKIES_WEB_WINDOW=1`, Talkies opens its own web-view window instead.
+
+### Permissions
+
+macOS asks for three permissions, each naming **Talkies**:
+
+| Permission | Why | When it is asked |
+| --- | --- | --- |
+| **Input Monitoring** | hearing the hold key anywhere | when Talkies starts |
+| **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
+| **Microphone** | recording | on your first recording |
+
+The menu bar menu lists each permission with a check mark; choose a missing one to open the right
+pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility,
+run `talkies restart` (or quit and reopen Talkies). `talkies doctor` reports what the running app
+has. **System Audio Recording** is asked for the first time a meeting records what your speakers
+play; Talkies checks for it when a meeting starts and says so if it is missing.
+
+### Keys
+
+The defaults match Wispr Flow:
+
+| Keys | Action |
+| --- | --- |
+| Hold **fn** | Push to talk: speak, release to paste |
+| **fn+Space** | Hands-free: keep talking without holding anything; press **fn** to finish |
+| **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
+| **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
+| **Control+Command+V** | Paste the last transcript again |
+| **Control+Command+C** | Copy the last transcript |
+| **Control+Command+M** | Paste the meeting so far |
+
+A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation set under
+System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
+another key, choose **Right Option** or **Right Command** (with double-tap for hands-free) on the
+**Shortcuts** page (or **Settings → Hotkey**) in the Talkies window.
+
+### The menu bar
+
+The icon shows a microphone while idle, a filled red microphone while recording, and a waveform
+while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **Record Voice
+Note**, **Record Meeting** (named after a call Talkies noticed, such as **Record Zoom Meeting**),
+**Cancel Recording**, **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
+ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Transcript** (⌃⌘C),
+**Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), the
+permission status, **Open at Login**, and **Quit Talkies**, which also stops the background
+service. `talkies dashboard` opens the same window from a terminal.
+
+### Meetings on macOS
+
+On macOS 14.2 and later, Talkies records what your speakers play itself, with a small helper that
+`talkies install` builds (it needs Xcode or the Command Line Tools: `xcode-select --install`).
+macOS asks once to allow **System Audio Recording** for Talkies; nothing about your audio setup
+changes. On older macOS, or without the developer tools, install a loopback driver such as
+[BlackHole](https://existential.audio/blackhole/) (`brew install blackhole-2ch`), create a
+Multi-Output Device in Audio MIDI Setup that sends sound to both your speakers and BlackHole, and
+select it as the output. `talkies doctor` says which one meetings use.
+
+### Logs
+
+Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
+
+## Linux
+
+### Requirements
+
+- **An X11 session.** Talkies listens for the hold key with `xinput test-xi2 --root` and
+  `xmodmap`, and pastes with `xdotool`, which only work under X11. Ubuntu's default GNOME session
+  is Wayland on most machines; choose **Ubuntu on Xorg** on the login screen. Wayland is not
+  supported yet: there the hold key and pasting do not work.
+- **Ubuntu or Debian with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
+  other system packages it needs with `apt`.
+- **Python 3.11 or newer.** The installer uses `uv`, which downloads a suitable Python if needed.
+- **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet v3 and Whisper
+  `small.en`, the fallback).
+- **GPU (optional).** Talkies works on the CPU without any extra setup. To use an NVIDIA GPU you
+  also need cuBLAS for CUDA 12, which `faster-whisper` uses (an RTX laptop ran it without cuDNN).
+  The installer does not add it. If it is missing, or the GPU fails while transcribing, Talkies
+  falls back to the CPU on its own. With a working GPU, English dictation uses Whisper `small.en`
+  on it: faster than Parakeet on the CPU, with about as many mistakes (see the README's
+  [Speech models](../README.md#speech-models)).
+
+### Install from source
+
+On Ubuntu or Debian, clone the repository and run the installer (or run `./install.sh` in an
+existing checkout):
+
+```bash
+git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
+```
+
+The installer:
+
+1. Installs missing Ubuntu/Debian audio and X11 packages with `apt` when necessary.
+2. Installs `uv` when it is missing.
+3. Installs Talkies as an isolated `uv tool`.
+4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
+5. Installs and starts the `talkies.service` systemd user service.
+6. Registers the GNOME fallback shortcut, then runs `talkies doctor`.
+
+System packages may require your `sudo` password. The Talkies daemon runs as your normal user.
+For the self-contained `.deb`, see [distribution.md](distribution.md#linux).
+
+### The window
+
+The window shows the same pages as on a Mac: a GTK 4 and libadwaita window when the system
+Python has GTK 4, libadwaita and WebKitGTK (the `.deb` brings them), otherwise your browser. The service serves it on `http://127.0.0.1:8765/`; `talkies dashboard` opens it, and
+`talkies dashboard --no-open` prints the address without opening it.
+
+## Configuration
+
+The window's switches (pasting, removing fillers, corrections, "press enter", muting the
+speakers, sound cues, keeping dictation audio, and the rest), the hotkey, the language, the
+speech model and the microphone apply from the window without a restart; a speech change made
+during a recording applies when it ends. Everything is saved to `~/.config/talkies/config.toml`.
+For other settings, edit that file and restart the service:
+
+```bash
+talkies restart    # systemctl --user restart talkies.service on Linux; the app's service on macOS
+```
+
+Useful defaults:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation |
+| `behavior.hold_hotkey` | `true` | Enables the `xinput` hold listener when `DISPLAY` is set |
+| `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
+| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
+| `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |
+| `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings |
+| `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
+| `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500". Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
+| `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
+| `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS when you start) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
+| `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
+| `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
+| `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
+| `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
+| `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
+| `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
+| `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |
+| `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
+| `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
+| `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
+| `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
+| `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
+| `behavior.notes_model` | `""` | The model on that server; empty uses its first |
+| `behavior.transform_timeout_seconds` | `4.0` | How long Rewrite by app may take before the dictation is pasted as spoken |
+| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
+| `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
+| `transcription.beam_size` | `1` | Default dictation decoding beam size |
+| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
+| `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
+
+Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).
+
+The speech model downloads only when you ask: **Download the speech model** on Home (or in the
+Mac menu bar), `talkies download-model`, or `talkies setup`. Once the download finishes, Talkies
+uses the model at once, without a restart.
+
+## How dictionary spelling works
+
+Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: the words in your
+dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
+as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
+"use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
+all in lowercase, which may be a command. A name close to one of yours ("Jithub", "Kriya") is
+fixed only when it is written as a name mid-sentence. On a benchmark of 48 synthesized clips this
+took Parakeet v2's word errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11
+transcripts, all for the better. If Parakeet is not installed or not downloaded, Talkies uses
+Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whisper anyway.
+
+## Files and folders
+
+| What | Where |
+| --- | --- |
+| Settings | `~/.config/talkies/config.toml` |
+| History database | `~/.local/state/talkies/history.sqlite3` |
+| Dictation, note and meeting audio | `~/.local/share/talkies/` |
+| Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
+| Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
+| Speech and voice models | `~/.cache/huggingface/` |
+| Logs (macOS) | `~/Library/Logs/talkies/` |
+
+The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
+be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
+rows; note and meeting audio is never pruned (see `keep_note_audio` and `keep_meeting_audio`).
+Talkies' folders are private to your account (0700, files 0600). The window's data is served on
+`127.0.0.1` only, and each request needs a key made at each launch (see
+[architecture.md](architecture.md)).
+
+## Uninstall
+
+**macOS (from source):** quit Talkies, then delete `~/Applications/Talkies.app` and
+`~/Library/LaunchAgents/dev.talkies.login.plist`, and run `uv tool uninstall talkies-local`.
+
+**Linux (from source):** `systemctl --user disable --now talkies.service`, then
+`uv tool uninstall talkies-local`, and remove the GNOME shortcuts under Settings › Keyboard ›
+Custom Shortcuts.
+
+**Packages:** see [distribution.md](distribution.md#uninstalling) for the `.deb`; for the disk
+image, quit Talkies and drag it from Applications to the Bin.
+
+Your own files stay until you delete them: `~/.local/share/talkies`, `~/.config/talkies`,
+`~/.local/state/talkies`, and the models in `~/.cache/huggingface/hub`.
+
+## CLI reference
+
+```bash
+talkies toggle          # fallback start/stop dictation toggle
+talkies start           # start dictation
+talkies stop            # stop, transcribe, and paste/save
+talkies cancel          # stop without pasting; keep the transcript in history
+talkies undo            # paste the most recent cancelled dictation
+talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
+talkies meeting         # start/stop mic + default speaker capture
+talkies context         # paste the meeting so far into the focused app (--copy, --print)
+talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
+talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
+talkies private on      # keep the meeting being recorded (or one by id) away from assistants
+talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
+talkies command         # Command Mode: run, say what to do, run again
+talkies transcribe      # audio or video files to text, SRT, VTT or JSON
+talkies import-wispr    # Wispr Flow's dictionary, and --history
+talkies mcp             # MCP server for Claude Desktop / Claude Code (see docs/mcp.md)
+talkies dashboard       # open the window (--no-open prints the URL)
+talkies download-model  # download a speech model: auto, voices, or a model name
+talkies export-benchmark / benchmark   # see Compare models and benchmark your voice
+talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
+talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
+talkies build-app       # macOS: build Talkies.app only
+talkies status
+talkies history
+talkies doctor
+talkies restart
+```
