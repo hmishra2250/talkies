@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -3224,3 +3225,29 @@ def test_reset_pill_forgets_where_it_was_put_and_tells_the_pill(
     assert instance.handle({"command": "reset_pill"}) == {"ok": True}
     assert overlay.load_pill_spots() == {}
     assert sent == [{"kind": overlay.PILL_RESET_KIND}]
+
+
+@pytest.mark.parametrize("span", [(27, 0), SimpleNamespace(location=27, length=0)])
+def test_a_watched_mac_fields_cursor_reads_either_kind_of_range(monkeypatch, span) -> None:
+    # On macOS 26 PyObjC hands the selection back as a plain (location, length) tuple, not a
+    # CFRange: reading .location there failed every watch, so no fix was ever suggested.
+    from talkies import context
+
+    value = "🎉" * 10 + " github and github"
+    monkeypatch.setattr(context, "_get", lambda *_a: object())
+    monkeypatch.setattr(context, "_secure", lambda _element: False)
+    monkeypatch.setitem(
+        sys.modules,
+        "ApplicationServices",
+        SimpleNamespace(
+            kAXSelectedTextRangeAttribute="range",
+            kAXValueAttribute="value",
+            kAXValueCFRangeType=4,
+            AXValueGetValue=lambda *_a: (True, span),
+        ),
+    )
+    field = object.__new__(context.MacField)
+    field._element = object()
+    monkeypatch.setattr(context.MacField, "read", lambda self: value)
+    # 27 UTF-16 units: the ten emoji (two each) and " github": after the first github.
+    assert field.cursor() == 17

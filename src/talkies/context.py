@@ -246,17 +246,12 @@ class MacField:
         return value
 
     def cursor(self) -> int | None:
-        import ApplicationServices as AX
-
         if self._element is None:
             return None
-        selected = _get(self._element, AX.kAXSelectedTextRangeAttribute)
-        if selected is None:
+        span = selected_range(self._element)  # a CFRange or, on macOS 26, a tuple
+        if span is None:
             return None
-        ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
-        if not ok:
-            return None
-        return python_offset(self.read() or "", int(span.location))
+        return python_offset(self.read() or "", span[0])
 
     def focused(self) -> bool:
         import ApplicationServices as AX
