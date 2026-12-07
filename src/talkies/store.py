@@ -247,6 +247,34 @@ class TranscriptStore:
             )
         return self.get(transcript_id) if result.rowcount else None
 
+    def record_spoken_edit(
+        self, transcript_id: int, text: str | None, record: dict[str, object]
+    ) -> dict[str, object] | None:
+        """A spoken edit, in one transaction: the new text (None: deleted, kept as cancelled)
+        and the record of the edits, which holds the text as first pasted. Not the user's own
+        fix: the edited mark (which teaches the dictionary) is left as it was."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            metadata = json.loads(row[0] or "{}")
+            metadata["spoken_edit"] = record
+            if text is None:
+                connection.execute(
+                    "UPDATE transcripts SET status = 'cancelled', metadata_json = ? WHERE id = ?",
+                    (json.dumps(metadata, sort_keys=True), transcript_id),
+                )
+            else:
+                connection.execute(
+                    "UPDATE transcripts SET text = ?, metadata_json = ? WHERE id = ?",
+                    (text, json.dumps(metadata, sort_keys=True), transcript_id),
+                )
+        return self.get(transcript_id)
+
     def update_metadata(
         self,
         transcript_id: int,

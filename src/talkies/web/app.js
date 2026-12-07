@@ -1241,7 +1241,9 @@ function spokenEditNote(item, busy) {
   const e = item.metadata.spoken_edit;
   const said = (e.edits || []).map((command) => `“${esc(command)}”`).join(", then ");
   if (e.undone) return `<p class="why">Edited by voice (${said}), then put back as you said it here.</p>`;
-  const what = e.deleted ? `Deleted by voice (${said}). Restore pastes it again.` : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
+  const what = e.deleted
+    ? `Deleted by voice (${said}).${item.status === "cancelled" ? " <code>talkies undo</code> pastes it again." : ""}`
+    : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
   const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
   return `<p class="why">${what}</p>${undo}`;
 }

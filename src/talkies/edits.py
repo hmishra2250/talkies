@@ -65,6 +65,16 @@ _NOT_A_TARGET = frozenset(
         *("back", "up", "out", "over", "here", "there", "so", "then", "now", "again", "too"),
     }
 )
+# "Change is hard to accept", "change will come to us": "change" the noun, then a verb.
+_NOT_FIRST = frozenset(
+    {
+        *("is", "was", "are", "were", "will", "would", "can", "could", "should", "may", "might"),
+        *("must", "has", "had", "have", "does", "did", "do", "happens", "happened", "comes"),
+        *("came", "takes", "took", "makes", "made", "means", "seems", "feels", "isn't", "wasn't"),
+        *("won't", "can't", "doesn't", "didn't", "of", "in", "for", "from", "management"),
+        *("request", "requests", "log", "logs", "order", "orders", "control", "history"),
+    }
+)
 _QUOTES = "\"'“”‘’«»"
 _ENDS = " \t" + _QUOTES + ".,!?…;:"
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
@@ -90,9 +100,13 @@ class Result:
 
 
 def _clean(text: str) -> str | None:
-    """The dictation as one plain sentence, or None when it is more than one."""
+    """The dictation as one plain sentence, or None when it is more than one, a question
+    ("Undo?") or a quotation ("“Delete that,” she said" is someone's words)."""
 
-    value = remove_fillers(re.sub(r"\s+", " ", text or "")).strip().strip(_ENDS)
+    value = remove_fillers(re.sub(r"\s+", " ", text or "")).strip()
+    if value.rstrip(" .")[-1:] == "?" or value[:1] in _QUOTES:
+        return None
+    value = value.strip(_ENDS)
     if not value or "\n" in value:
         return None
     # A second sentence ("Delete that. Then add the date.") makes it a dictation.
@@ -129,7 +143,7 @@ def parse(text: str) -> SpokenEdit | None:
             continue
         if len(old_words) > CHANGE_WORDS or len(new_words) > TO_WORDS:
             continue
-        if all(word in _NOT_A_TARGET for word in old_words):
+        if all(word in _NOT_A_TARGET for word in old_words) or old_words[0] in _NOT_FIRST:
             continue
         changes.append((old, new))
     if not changes:
@@ -167,7 +181,9 @@ def _count(words: int) -> str:
 
 
 def _sentences(text: str) -> list[str]:
-    return [piece for piece in re.split(r"(?<=[.!?…])\s+|\n+", text.strip()) if piece.strip()]
+    # A sentence ends at its mark, or after a closing quote or bracket: “He said “Go.” Then …”.
+    pieces = re.split(r"(?<=[.!?…])\s+|(?<=[.!?…][”\"’')\]])\s+|\n+", text.strip())
+    return [piece for piece in pieces if piece.strip()]
 
 
 def _items(text: str) -> list[str]:

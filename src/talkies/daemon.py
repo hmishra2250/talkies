@@ -9,6 +9,7 @@ import re
 import secrets
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -311,6 +312,7 @@ class Typed:
     target: str
     transcript_id: int
     versions: list[str]
+    field: object | None = None  # macOS: the control pasted into (an Accessibility element)
 
 
 def _transcribe_again(
@@ -1322,7 +1324,11 @@ class TalkiesService:
             # The whole dictation is "delete that", "change X to Y"...: an edit of the one
             # before, made only when it is safe (see _spoken_edit), else pasted as said.
             spoken = edits.parse(raw_text)
-            outcome = self._spoken_edit(active, spoken, path) if spoken else None
+            outcome = (
+                self._spoken_edit(active, spoken, path, (text, raw_text, metadata))
+                if spoken
+                else None
+            )
             if isinstance(outcome, dict):
                 return outcome
             edit_refused = outcome
@@ -1388,6 +1394,7 @@ class TalkiesService:
             if submit:
                 # Only "press enter": the user is sending what they typed themselves, in the
                 # window they dictated into, never one focus moved to meanwhile.
+                self._typed = None  # sent: nothing there to edit
                 try:
                     if self.injector.press_return(target_window_id) is False:
                         publish(
@@ -1485,15 +1492,19 @@ class TalkiesService:
                         target=self.injector.capture_target(),
                         transcript_id=transcript_id,
                     )
-                    # What a spoken edit may change next; not text sent with "press enter".
+                    # What a spoken edit may change next (not text sent with "press enter"):
+                    # where the paste was sent, not what is in front after the clipboard wait.
+                    into = getattr(self.injector, "pasted_into", None) or self._last_paste.target
+                    focused = getattr(self.injector, "focused_field", None)
                     self._typed = (
                         Typed(
                             at=time.monotonic(),
-                            target=self._last_paste.target,
+                            target=into,
                             transcript_id=transcript_id,
                             versions=[text],
+                            field=focused(into) if focused else None,
                         )
-                        if self._last_paste.target and not submit
+                        if into and not submit
                         else None
                     )
             except InjectionError as exc:
@@ -1616,17 +1627,22 @@ class TalkiesService:
         }
 
     def _spoken_edit(
-        self, active: ActiveRecording, spoken: edits.SpokenEdit, path: Path
+        self,
+        active: ActiveRecording,
+        spoken: edits.SpokenEdit,
+        path: Path,
+        heard: tuple[str, str, dict[str, Any]],
     ) -> dict[str, Any] | str | None:
         """Edit the dictation pasted before, as the one just said asks, when that is safe.
 
         None when it isn't an edit after all: nothing was pasted into this app in the last
         two minutes, or a change's words aren't in what was. The words are then an ordinary
-        dictation. A reason when it is an edit but the text before can't be found where
-        Talkies pasted it (typed over, sent, the cursor moved, a terminal): the words are
-        pasted as said, and the pill says why. Otherwise stop()'s response: the edit is made,
-        its History row updated (the text as first pasted is kept), and the pill says what
-        changed.
+        dictation. A reason when it is an edit but the text before is not where Talkies pasted
+        it while the cursor is a plain one (typed over, sent, moved; a terminal): the words are
+        pasted as said, and the pill says why. Otherwise stop()'s response: the edit made (its
+        History row updated, the text as first pasted kept), or not made because it wasn't
+        safe to touch the app at all (text selected, another field or app), with the words
+        kept in History, unpasted. ``heard``: the words as cleaned, as heard, and metadata.
         """
 
         typed = self._typed
@@ -1653,19 +1669,27 @@ class TalkiesService:
             "error": None,
             "status": "edited",
         }
-        if result.text != current:
-            try:
-                self.injector.replace_typed(current, result.text, target=typed.target)
-            except EditRefused as exc:
+        try:
+            if result.text == current:
+                # Nothing to change, but only said so where the text still is.
+                self.injector.typed_in_place(current, target=typed.target, field=typed.field)
+            else:
+                self.injector.replace_typed(
+                    current, result.text, target=typed.target, field=typed.field
+                )
+        except EditRefused as exc:
+            if exc.paste:
                 return str(exc)
-            except InjectionError as exc:
-                self._typed = None
-                LOG.warning("Spoken edit failed: %s", exc)
-                notify("Couldn’t edit", str(exc), urgency="critical")
-                publish({"kind": "error", "message": "Couldn’t edit", "detail": str(exc)})
-                response = {**response, "ok": False, "error": str(exc), "status": "failed"}
-                result = None
-        # The command itself is not a dictation: neither it nor its audio is kept.
+            response = self._keep_unedited(active, spoken, str(exc), heard, response)
+            result = None
+        except InjectionError as exc:
+            self._typed = None
+            LOG.warning("Spoken edit failed: %s", exc)
+            notify("Couldn’t edit", str(exc), urgency="critical")
+            publish({"kind": "error", "message": "Couldn’t edit", "detail": str(exc)})
+            response = {**response, "ok": False, "error": str(exc), "status": "failed"}
+            result = None
+        # The command itself is not a dictation: its audio is not kept.
         self._finishing = None
         recording_sidecar(path).unlink(missing_ok=True)
         path.unlink(missing_ok=True)
@@ -1679,20 +1703,62 @@ class TalkiesService:
             typed.versions.pop()
         else:
             typed.versions.append(result.text)
-        typed.at = time.monotonic()
         if not result.text:
             self._typed = None  # gone from the app: nothing left to edit
-        self._record_edit(typed.transcript_id, spoken, result.text, original)
+        try:
+            self._record_edit(typed.transcript_id, spoken, result.text, original)
+        except sqlite3.Error as exc:
+            # The app has the edit; History doesn't. Nothing more is edited on a stale record.
+            self._typed = None
+            LOG.warning("Spoken edit not saved in History: %s", exc)
+            publish({"kind": "error", "message": result.message, "detail": "Not in History"})
+            return {**response, "error": "Not saved in History"}
         notify(result.message, result.detail, urgency="low")
         publish({"kind": "done", "message": result.message, "detail": result.detail})
         return response
+
+    def _keep_unedited(
+        self,
+        active: ActiveRecording,
+        spoken: edits.SpokenEdit,
+        reason: str,
+        heard: tuple[str, str, dict[str, Any]],
+        response: dict[str, Any],
+    ) -> dict[str, Any]:
+        """An edit Talkies couldn't make, where pasting the words instead isn't safe either
+        (text selected, another field): they are kept in History, and nothing else happens."""
+
+        text, raw_text, metadata = heard
+        kept = None
+        if text:
+            kept = self.store.save(
+                mode="dictation",
+                text=text,
+                audio_path=None,
+                note_path=None,
+                metadata={**metadata, "spoken_edit_refused": reason},
+                status="saved",
+                raw_text=raw_text,
+                duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
+                app_name=active.app_name,
+            )
+        notify("Not edited", reason, urgency="low")
+        publish({"kind": "quiet", "message": "Not edited", "detail": reason})
+        return {
+            **response,
+            "text": text,
+            "transcript_id": kept,
+            "status": "saved" if kept else "empty",
+            "error": None,
+            "metadata": {**response["metadata"], "spoken_edit_refused": reason},
+        }
 
     def _record_edit(
         self, transcript_id: int, spoken: edits.SpokenEdit, text: str, original: str
     ) -> None:
         """The History row takes the edited text; it keeps the text as first pasted (to put
         back with Use what you said) and the commands said. Deleted, it is kept as cancelled,
-        so Restore (or ``talkies undo``) pastes it again."""
+        and ``talkies undo`` pastes it again. One transaction, so the original is never lost."""
 
         row = self.store.get(transcript_id)
         if row is None:
@@ -1701,13 +1767,9 @@ class TalkiesService:
         record = dict(metadata.get("spoken_edit") or {"original": original})
         record["edits"] = [*record.get("edits", []), spoken.said]
         record.pop("undone", None)
-        if text:
-            # Not the user's own fix: no "edited" mark, so it never teaches the dictionary.
-            self.store.update_text(transcript_id, text, by_user=False)
-        else:
+        if not text:
             record["deleted"] = True
-            self.store.set_status(transcript_id, "cancelled")
-        self.store.update_metadata(transcript_id, {"spoken_edit": record})
+        self.store.record_spoken_edit(transcript_id, text or None, record)
 
     def _rewrite_for_app(
         self,

@@ -59,7 +59,16 @@ class InjectionError(RuntimeError):
 
 class EditRefused(InjectionError):
     """A spoken edit not made: what Talkies pasted is not just before the cursor any more (or
-    can't be checked there). Raised before anything in the app has changed."""
+    can't be checked there). Raised before anything in the app has changed.
+
+    ``paste``: the cursor is known to be a plain cursor in the app in front, with nothing
+    selected, so the words said may go in there as an ordinary dictation. Otherwise (text
+    selected, another app or field, no way to tell) nothing may be pasted at all.
+    """
+
+    def __init__(self, message: str, *, paste: bool = False) -> None:
+        super().__init__(message)
+        self.paste = paste
 
 
 class AccessibilityRequired(InjectionError):
@@ -128,12 +137,39 @@ def _keystrokes(text: str) -> int:
     return count
 
 
-def _tidy(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ").strip()
-
-
 def _same_text(copied: str | None, expected: str) -> bool:
-    return copied is not None and _tidy(copied) == _tidy(expected)
+    """Exactly the text, but for how the app writes line breaks."""
+
+    if copied is None:
+        return False
+    return copied.replace("\r\n", "\n").replace("\r", "\n") == expected
+
+
+def _same_element(first: object, second: object) -> bool:
+    from CoreFoundation import CFEqual
+
+    return first is not None and second is not None and bool(CFEqual(first, second))
+
+
+def _mac_focused_element(pid: str) -> object | None:
+    """The control with the keyboard focus in the app, to tell later whether it still has it."""
+
+    import ApplicationServices as AX
+
+    from .context import _get
+
+    app = AX.AXUIElementCreateApplication(int(pid))
+    AX.AXUIElementSetMessagingTimeout(app, 0.25)
+    return _get(app, AX.kAXFocusedUIElementAttribute)
+
+
+def _mac_selected_text(element: object) -> str | None:
+    import ApplicationServices as AX
+
+    from .context import _get
+
+    value = _get(element, AX.kAXSelectedTextAttribute)
+    return value if isinstance(value, str) else None
 
 
 def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
@@ -312,6 +348,8 @@ def active_window_paste_shortcut(window_id: str | None = None) -> str:
 class TextInjector:
     restore_clipboard: bool = True
     restore_delay_ms: int = 350
+    # The app (macOS) or window the last paste was sent to, taken as it was sent.
+    pasted_into: str | None = None
 
     def capture_target(self) -> str | None:
         if IS_MACOS:
@@ -380,6 +418,7 @@ class TextInjector:
                     target = current
                     if not target:
                         raise InjectionError("Could not identify the target window")
+                self.pasted_into = target
                 result = _run(
                     [
                         "xdotool",
@@ -426,16 +465,63 @@ class TextInjector:
             raise InjectionError(result.stderr.strip() or "Could not press Return")
         return True
 
-    def replace_typed(self, old: str, new: str, *, target: str | None) -> str:
+    def focused_field(self, target: str | None) -> object | None:
+        """The control the keyboard is in, in the app ``target`` (macOS: an Accessibility
+        element, for replace_typed to know it again); None where that can't be told."""
+
+        if not IS_MACOS or not target:
+            return None
+        try:
+            return _mac_focused_element(target)
+        except Exception:  # noqa: BLE001 - only narrows a later check
+            return None
+
+    def _check_mac(self, old: str, target: str, field: object | None) -> tuple[object, int] | None:
+        """macOS: (the element, the cursor) when ``old`` is just before a plain cursor in the
+        focused control, None when it shows no text through Accessibility; EditRefused when
+        it is elsewhere or something is selected."""
+
+        if field is not None and not _same_element(field, _mac_focused_element(target)):
+            raise EditRefused("The cursor is in another field")
+        found = _mac_focused_text(target)
+        if found is None:
+            return None
+        element, value, cursor, selected = found
+        if selected:
+            raise EditRefused("Text is selected")
+        if not value.encode("utf-16-le")[: 2 * cursor].endswith(old.encode("utf-16-le")):
+            raise EditRefused("The text has changed", paste=True)
+        return element, cursor
+
+    def typed_in_place(
+        self, old: str, *, target: str | None, field: object | None = None
+    ) -> bool | None:
+        """Check, without touching the app, that ``old`` is still just before a plain cursor
+        in the app in front: True on macOS where the control shows its text, None where that
+        can't be told without keys; EditRefused (as replace_typed) when it isn't."""
+
+        if not old:
+            raise EditRefused("Nothing to edit")
+        if not target or self.capture_target() != target:
+            raise EditRefused("Another app is in front")
+        if not IS_MACOS:
+            return None
+        return True if self._check_mac(old, target, field) is not None else None
+
+    def replace_typed(
+        self, old: str, new: str, *, target: str | None, field: object | None = None
+    ) -> str:
         """Put ``new`` in place of ``old``, the text Talkies pasted, which must be just before
-        the cursor in the app in front (``target``, from capture_target): selected, then the
-        new text pasted over it, or deleted when ``new`` is empty.
+        a plain cursor in the app in front (``target``, from capture_target; on macOS also in
+        ``field``, from focused_field at the paste): selected, then the new text pasted over
+        it, or deleted when ``new`` is empty.
 
         Checked first: on macOS through Accessibility, the field's text before the cursor; where
-        that shows no text (some apps, and Linux), by selecting back over it with Shift+Left and
-        reading what was selected, put back as it was with Right if it differs. Returns how it
-        was checked ("accessibility" or "keys"). EditRefused, with the reason, when it can't
-        be found there; nothing in the app has changed then.
+        that shows no text (some apps, and Linux), by first making sure nothing is selected,
+        then selecting back over it with Shift+Left and reading what was selected, put back
+        as it was with Right if it differs. Returns how it was checked ("accessibility" or
+        "keys"). EditRefused, with the reason, when it can't be found there; nothing in the
+        app has changed then (beyond a selection made and undone).
         """
 
         if not old:
@@ -449,31 +535,37 @@ class TextInjector:
             if not macos.permissions()["accessibility"]:
                 raise AccessibilityRequired("Editing needs Accessibility permission")
             if macos.frontmost_app()[1] in TERMINAL_APPS:
-                raise EditRefused("Not in a terminal")
-            field = _mac_focused_text(target)
-            if field is not None:
-                element, value, cursor, selected = field
-                encoded = value.encode("utf-16-le")[: 2 * cursor]
-                if selected or not encoded.endswith(old.encode("utf-16-le")):
-                    raise EditRefused("The text has changed")
-                start = cursor - _utf16_length(old)
-                if not _mac_select(element, start, _utf16_length(old)):
+                raise EditRefused("Not in a terminal", paste=True)
+            checked = self._check_mac(old, target, field)
+            if checked is not None:
+                element, cursor = checked
+                start, length = cursor - _utf16_length(old), _utf16_length(old)
+                if not _mac_select(element, start, length):
                     raise EditRefused("Couldn’t select the text")
+                # The same control, with exactly that text selected, or nothing happens.
                 again = _mac_focused_text(target)
-                if again is None or again[2:] != (start, _utf16_length(old)):
+                if (
+                    again is None
+                    or not _same_element(again[0], element)
+                    or again[2:] != (start, length)
+                    or _mac_selected_text(element) not in (old, None)
+                ):
                     _mac_select(element, cursor, 0)
                     raise EditRefused("Couldn’t select the text")
                 self._replace_selection(new, target)
                 return "accessibility"
         elif active_window_paste_shortcut(target) != "ctrl+v":
-            raise EditRefused("Not in a terminal")
+            raise EditRefused("Not in a terminal", paste=True)
         # No text to read: select back over it with the keyboard, then read the selection.
         if "\n" in old:
             raise EditRefused("Can’t check text on several lines here")
+        if self.copy_selection() is not None:
+            # Shift+Left would only shrink a selection already there: never start from one.
+            raise EditRefused("Text is selected")
         self._shift_left(_keystrokes(old))
         if not _same_text(self.copy_selection(), old):
             self._collapse_right()
-            raise EditRefused("The text has changed")
+            raise EditRefused("The text has changed", paste=True)
         self._replace_selection(new, target)
         return "keys"
 
@@ -481,6 +573,9 @@ class TextInjector:
         if new:
             self.inject(new, target_window_id=target, same_target=True)
             return
+        # Delete goes to whatever is in front: still the app checked, or nothing is pressed.
+        if self.capture_target() != target:
+            raise FocusChanged("Another app came to the front, so nothing was deleted")
         if IS_MACOS:
             _press_mac_key(_DELETE_KEYCODE)
             return
@@ -627,6 +722,7 @@ class TextInjector:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active app instead"
                 )
+            self.pasted_into = current
             macos.send_paste()
             if submit and moved:
                 LOG.warning("Not pressing Return: the text went to another app")

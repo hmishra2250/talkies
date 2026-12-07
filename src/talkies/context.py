@@ -122,8 +122,10 @@ def _around_cursor(element: Any) -> str:
         return ""
     cursor = len(value)
     span = selected_range(element)
-    if span is not None:
-        cursor = min(span[0], len(value))
+    if span is not None and len(value) > 2 * AROUND_CURSOR:
+        # Accessibility counts UTF-16 units (an emoji is two); Python counts characters.
+        before = value.encode("utf-16-le")[: 2 * span[0]]
+        cursor = min(len(before.decode("utf-16-le", errors="ignore")), len(value))
     if len(value) > VALUE_LIMIT or len(value) > 2 * AROUND_CURSOR:
         return value[max(0, cursor - AROUND_CURSOR) : cursor + AROUND_CURSOR]
     return value

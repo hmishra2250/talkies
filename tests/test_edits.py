@@ -35,7 +35,6 @@ from talkies.injector import EditRefused, TextInjector
         ("Make that a list.", "list"),
         ("Make this a bulleted list!", "list"),
         ("Make that a numbered list.", "numbered"),
-        ("“Delete that.”", "delete"),
     ],
 )
 def test_fixed_phrases_are_commands(said: str, kind: str) -> None:
@@ -81,6 +80,12 @@ def test_change_and_replace_carry_what_to_find_and_what_to_write() -> None:
         "Make a list",
         "Delete",
         "new line",
+        "“Delete that.”",  # someone's words, quoted
+        "Undo?",
+        "Change Tuesday to Wednesday?",
+        "Change is hard to accept.",  # "change" the noun
+        "Change will come to us",
+        "Change of plans to Friday",
     ],
 )
 def test_near_misses_are_ordinary_dictations(said: str) -> None:
@@ -137,6 +142,9 @@ def test_deleting_words_and_sentences() -> None:
     sentence = apply(parse("Delete the last sentence."), "Meet at noon. Bring snacks.")
     assert sentence.text == "Meet at noon." and sentence.message == "Deleted the last sentence"
     assert apply(parse("Delete the last sentence."), "Meet at noon.").text == ""
+    # A sentence can end after its closing quote.
+    quoted = apply(parse("Delete the last sentence."), "He said “Go.” Then she left.")
+    assert quoted.text == "He said “Go.”"
 
 
 def test_undo_puts_back_the_version_before_or_takes_the_paste_away() -> None:
@@ -186,6 +194,11 @@ class _Mac:
         monkeypatch.setattr("talkies.macos.permissions", lambda: {"accessibility": True})
         monkeypatch.setattr(injector, "_mac_focused_text", self.focused)
         monkeypatch.setattr(injector, "_mac_select", self.select)
+        self.element = "field"  # what has the focus now
+        self.selection: str | None = None  # what the app says is selected, once selected
+        monkeypatch.setattr(injector, "_mac_focused_element", lambda _pid: self.element)
+        monkeypatch.setattr(injector, "_same_element", lambda a, b: a is not None and a == b)
+        monkeypatch.setattr(injector, "_mac_selected_text", lambda _element: self.selection)
         monkeypatch.setattr(injector, "_press_mac_key", lambda code: self.keys.append(str(code)))
         monkeypatch.setattr(
             injector,
@@ -202,10 +215,13 @@ class _Mac:
     def focused(self, _pid):
         if not self.value:  # as Accessibility: no text, or an empty field
             return None
-        return "field", self.value, self.cursor, self.selected
+        return self.element, self.value, self.cursor, self.selected
 
     def select(self, _element, location, length) -> bool:
         self.cursor, self.selected = location, length
+        encoded = self.value.encode("utf-16-le")
+        if self.selection is None or length == 0:
+            self.selection = encoded[2 * location : 2 * (location + length)].decode("utf-16-le")
         return True
 
 
@@ -231,7 +247,7 @@ def test_mac_deletes_with_the_delete_key(monkeypatch) -> None:
         ("Meet Tuesday. And more I typed", None, 0, "TextEdit", "The text has changed"),
         ("Meet Tuesday. Then", 13, 0, "TextEdit", None),  # cursor right after it: fine
         ("Meet Tuesday.", 4, 0, "TextEdit", "The text has changed"),  # cursor moved
-        ("Meet Tuesday.", None, 3, "TextEdit", "The text has changed"),  # something selected
+        ("Meet Tuesday.", None, 3, "TextEdit", "Text is selected"),
         ("", None, 0, "TextEdit", "The text has changed"),  # sent: the field is empty
         ("Meet Tuesday.", None, 0, "Terminal", "Not in a terminal"),
     ],
@@ -244,15 +260,39 @@ def test_mac_refuses_when_the_text_is_not_just_before_the_cursor(
     if value == "":
         # An empty field shows no text through Accessibility: the keys check it, and fail.
         monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: None)
+    refused_ok = reason in {"The text has changed", "Not in a terminal"}
     if reason is None:
         TextInjector().replace_typed("Meet Tuesday.", "Meet Wednesday.", target="42")
         assert mac.pasted == ["Meet Wednesday."]
         return
-    with pytest.raises(EditRefused, match=reason):
+    with pytest.raises(EditRefused, match=reason) as refused:
         TextInjector().replace_typed("Meet Tuesday.", "Meet Wednesday.", target="42")
+    assert refused.value.paste is refused_ok  # a plain cursor: the words may go in as said
     assert mac.pasted == []
     if value != "":
         assert mac.keys == []  # Accessibility answered: no key was pressed
+
+
+def test_mac_refuses_another_field_or_a_selection_it_did_not_make(monkeypatch) -> None:
+    mac = _Mac(monkeypatch, "Meet Tuesday.")
+    with pytest.raises(EditRefused, match="another field") as refused:
+        TextInjector().replace_typed("Meet Tuesday.", "x", target="42", field="the other field")
+    assert refused.value.paste is False and mac.pasted == []
+    # The app selects something else than asked (or focus moved to another field meanwhile):
+    # the cursor goes back, nothing is pasted.
+    mac.selection = "Tuesday."
+    with pytest.raises(EditRefused, match="select"):
+        TextInjector().replace_typed("Meet Tuesday.", "x", target="42", field="field")
+    assert mac.pasted == [] and (mac.cursor, mac.selected) == (13, 0)
+
+
+def test_mac_delete_is_not_pressed_once_another_app_is_in_front(monkeypatch) -> None:
+    mac = _Mac(monkeypatch, "Meet Tuesday.")
+    fronts = iter(["42", "7"])  # in front when checked, then not when Delete is due
+    monkeypatch.setattr(TextInjector, "capture_target", lambda _self: next(fronts))
+    with pytest.raises(injector.FocusChanged):
+        TextInjector().replace_typed("Meet Tuesday.", "", target="42")
+    assert mac.keys == []
 
 
 def test_another_app_in_front_is_refused(monkeypatch) -> None:
@@ -277,7 +317,8 @@ def test_without_accessibility_text_the_keys_select_it_and_check_the_selection(
     monkeypatch,
 ) -> None:
     mac = _Mac(monkeypatch, None)  # an app that shows no text through Accessibility
-    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: "Meet Tuesday.")
+    copies = iter([None, "Meet Tuesday."])  # nothing selected first, then what Shift+Left took
+    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: next(copies))
     assert TextInjector().replace_typed("Meet Tuesday.", "Meet Wed.", target="42") == "keys"
     assert mac.keys == [f"shift+{injector._LEFT_KEYCODE}x13"]
     assert mac.pasted == ["Meet Wed."]
@@ -285,11 +326,24 @@ def test_without_accessibility_text_the_keys_select_it_and_check_the_selection(
 
 def test_keys_put_the_cursor_back_when_the_selection_differs(monkeypatch) -> None:
     mac = _Mac(monkeypatch, None)
-    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: "et Tuesday. Hi")
+    copies = iter([None, "et Tuesday. Hi"])
+    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: next(copies))
     with pytest.raises(EditRefused, match="changed"):
         TextInjector().replace_typed("Meet Tuesday.", "x", target="42")
     assert mac.keys == [f"shift+{injector._LEFT_KEYCODE}x13", f"{injector._RIGHT_KEYCODE}x1"]
     assert mac.pasted == []
+
+
+def test_keys_never_start_from_a_selection_or_accept_near_text(monkeypatch) -> None:
+    # Shift+Left would shrink a selection already there into a match: never start from one.
+    mac = _Mac(monkeypatch, None)
+    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: "ABCxxx")
+    with pytest.raises(EditRefused, match="selected") as refused:
+        TextInjector().replace_typed("ABC", "x", target="42")
+    assert refused.value.paste is False and mac.keys == [] and mac.pasted == []
+    assert not injector._same_text("a\u00a0b", "a b")
+    assert not injector._same_text(" Meet", "Meet")
+    assert injector._same_text("a\r\nb", "a\nb")
 
 
 def test_keys_never_check_text_on_several_lines(monkeypatch) -> None:
@@ -312,7 +366,8 @@ def test_linux_selects_with_xdotool_and_refuses_terminals(monkeypatch) -> None:
     monkeypatch.setattr(injector, "_run", run)
     pasted: list[str] = []
     monkeypatch.setattr(TextInjector, "inject", lambda _self, text, **_kw: pasted.append(text))
-    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: "Meet Tuesday.")
+    copies = iter([None, "Meet Tuesday."])
+    monkeypatch.setattr(TextInjector, "copy_selection", lambda _self: next(copies))
     monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _target: "ctrl+v")
     assert TextInjector().replace_typed("Meet Tuesday.", "Meet Wed.", target="0x1") == "keys"
     expected = ["xdotool", "key", "--clearmodifiers", "--delay", "2", "--repeat", "13"]
@@ -346,11 +401,24 @@ class FieldInjector(FakeInjector):
         self.field += text
         return super().inject(text, **kwargs)
 
-    def replace_typed(self, old: str, new: str, *, target: str | None) -> str:
+    selected = False  # the user selected something in the field
+    checked = 0
+
+    def typed_in_place(self, old: str, *, target: str | None, field=None) -> bool:
+        self.checked += 1
+        self._check(old, target)
+        return True
+
+    def _check(self, old: str, target: str | None) -> None:
         if target != self.front:
             raise EditRefused("Another app is in front")
+        if self.selected:
+            raise EditRefused("Text is selected")
         if not self.field.endswith(old):
-            raise EditRefused("The text has changed")
+            raise EditRefused("The text has changed", paste=True)
+
+    def replace_typed(self, old: str, new: str, *, target: str | None, field=None) -> str:
+        self._check(old, target)
         self.field = self.field[: len(self.field) - len(old)] + new
         self.edits.append((old, new))
         return "accessibility"
@@ -457,6 +525,34 @@ def test_text_changed_since_the_paste_pastes_the_words_as_said(tmp_path: Path, m
     }
 
 
+def test_with_text_selected_nothing_is_pasted_and_the_words_are_kept(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Pasting the words instead would replace the selection: nothing goes into the app.
+    instance, states = _edit_service(tmp_path, monkeypatch)
+    _say(instance, "meet on tuesday.")
+    instance.injector.selected = True
+    done = _say(instance, "Capitalize that.")
+    assert done["status"] == "saved" and instance.injector.field == "meet on tuesday."
+    assert states[-1] == {"kind": "quiet", "message": "Not edited", "detail": "Text is selected"}
+    row, metadata = _row(instance, done["transcript_id"])
+    assert row["text"] == "Capitalize that." and row["status"] == "saved"
+    assert metadata["spoken_edit_refused"] == "Text is selected"
+
+
+def test_the_two_minutes_count_from_the_dictation_and_press_enter_ends_them(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _states = _edit_service(tmp_path, monkeypatch)
+    instance.config.behavior.press_enter_command = True
+    _say(instance, "Meet on Tuesday.")
+    pasted_at = instance._typed.at
+    _say(instance, "Change Tuesday to Wednesday.")
+    assert instance._typed.at == pasted_at
+    _say(instance, "Press enter.")  # sends what is there
+    assert instance._typed is None
+
+
 def test_only_within_two_minutes_in_the_same_app(tmp_path: Path, monkeypatch) -> None:
     instance, _states = _edit_service(tmp_path, monkeypatch)
     _say(instance, "Meet on Tuesday.")
@@ -482,6 +578,7 @@ def test_nothing_to_change_pastes_nothing(tmp_path: Path, monkeypatch) -> None:
     _say(instance, "Call Sam.")
     done = _say(instance, "Make that a list.")
     assert done["status"] == "unchanged" and instance.injector.field == "Call Sam."
+    assert instance.injector.checked == 1  # said only once the text was found still there
     assert states[-1] == {
         "kind": "quiet",
         "message": "Not a list",

@@ -69,23 +69,31 @@ was sent with "press enter", taken back with the pill's Undo, or followed by ano
 Talkies, the phrase is a dictation again. Before changing anything, Talkies checks that the text
 it pasted is still just before the cursor, with nothing selected:
 
-- **macOS:** through Accessibility, reading the focused field's text. Talkies selects the text by
-  its range, then pastes the new text over it (or presses Delete).
-- **Apps that show no text through Accessibility, and Linux:** Talkies selects back over the text
+- **macOS:** through Accessibility, reading the focused field's text; it must be the field the
+  dictation was pasted into. Talkies selects the text by its range, checks that exactly that
+  text is selected in that field, then pastes the new text over it (or presses Delete).
+- **Apps that show no text through Accessibility, and Linux (X11; not Wayland, where Talkies
+  can't tell which window is in front):** Talkies selects back over the text
   with Shift+Left, one press per character, copies the selection and compares it with what it
   pasted. If they differ, Right puts the cursor back where it was and nothing else changes. The
   check is the same as on the Mac (the selection must be exactly what was pasted), so this is a
   guarded fallback rather than a refusal; what it costs is a moment of visible selection, and
   text on several lines (a list) is not checked this way, so it is not edited.
-- Never in a terminal (its text is the shell's, not a field) or a password field.
+  Before that, Talkies makes sure nothing is selected (Shift+Left would only shrink a selection).
+- Never in a terminal (its text is the shell's, not a field). Password fields are never read; they
+  don't let text be copied, so the keyboard check fails there too.
 
-If the check fails, your words are pasted as a dictation and the pill says "Not edited" and why.
-("Delete that" on its own was always taken back as a correction, so then nothing is pasted.)
+If the text has changed while the cursor is a plain cursor in the same app (you typed after it,
+sent it, or clicked elsewhere), your words are pasted as a dictation and the pill says "Not
+edited" and why. ("Delete that" on its own was always taken back as a correction, so then
+nothing is pasted.) If pasting could replace something (text is selected, or the cursor is in
+another field or app), nothing is pasted: the pill says "Not edited" and the words are kept in
+History. The 2 minutes count from the dictation, not from the last edit.
 
 **History.** The dictation's row takes the edited text, lists the edits said, and keeps the text
 as first pasted: "Use what you said" puts that back in History (the app keeps the edited text).
-A deleted dictation stays as cancelled, so Restore (or `talkies undo`) pastes it again. The edit
-command itself is not saved, and its audio is deleted.
+A deleted dictation stays as cancelled; `talkies undo` pastes it again. The edit command itself
+is not saved, and its audio is deleted.
 
 **Why it is off by default.** The bar set before building it was at most 1 ordinary dictation in
 2,000 taken for a command. The dictation history it was checked on held only 52 dictations: none
