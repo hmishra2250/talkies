@@ -347,7 +347,8 @@ def test_insights_cover_range_series_apps_and_hours(tmp_path: Path) -> None:
     assert week["since"] == "2026-11-30"
     assert week["wpm"] == round(10 * 60 / 6)  # dictations only; the voice note is left out
     assert week["previous_wpm"] == round(4 * 60 / 3)
-    assert week["saved_minutes"] == round(14 / 40 - 14 / week["wpm"], 1)
+    # Each dictation typed at 40 wpm against its 3 s said; the voice note saves nothing.
+    assert week["saved_minutes"] == round((6 / 40 - 3 / 60) + (4 / 40 - 3 / 60), 1)
     assert [app["name"] for app in week["apps"]] == ["Mail", "Slack", "Voice notes"]
     assert len(week["daily"]) == 30
     assert week["daily"][-1] == {"date": "2026-12-06", "words": 6}
