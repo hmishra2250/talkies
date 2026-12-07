@@ -1973,17 +1973,21 @@ class TalkiesService:
         return check_shortcut(key, hold_key=self.config.behavior.hold_key, taken=taken, known=known)
 
     def _apply_transform_keys(self) -> None:
-        """The shortcuts the hotkey listener reacts to: each transform's that has one."""
+        """The shortcuts the hotkey listener reacts to: each transform's that has one, checked
+        as Settings checks it (config.toml may have anything), the rest dropped and logged."""
 
+        accepted: dict[str, str] = {}
+        for name, key in self.config.transform_keys.items():
+            if name not in self.config.named_transforms:
+                continue
+            try:
+                accepted[name] = self._transform_key(key, others=accepted)
+            except ValueError as exc:
+                LOG.warning("Transform %s: shortcut %s not used: %s", name, key, exc)
+        self.config.transform_keys = accepted
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
-            setter(
-                {
-                    name: key
-                    for name, key in self.config.transform_keys.items()
-                    if name in self.config.named_transforms
-                }
-            )
+            setter(dict(accepted))
 
     def _transform_later(self, name: str) -> None:
         """transform_selection on its own thread, once the request that asked for it (which
@@ -3663,9 +3667,15 @@ class TalkiesService:
         return self.hotkeys.capture_status()
 
     def set_hotkey(self, binding: str) -> dict[str, Any]:
-        from .hotkeys import normalize_binding
+        from .hotkeys import TALK_KEY_TAKEN, check_shortcut, normalize_binding
 
         binding = normalize_binding(binding)
+        for name, key in self.config.transform_keys.items():
+            try:
+                check_shortcut(key, hold_key=binding)
+            except ValueError as exc:
+                if str(exc) == TALK_KEY_TAKEN:
+                    raise ValueError(f"{name} uses that key: change its shortcut first") from None
         with self._operation_lock:
             if self.active:
                 raise RuntimeError("Finish the current recording before changing the hotkey")

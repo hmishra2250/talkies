@@ -384,12 +384,17 @@ class MacHotkeyListener(HotkeyListener):
                     self._swallowed[keycode] = True
                     self._queue(KEY_PRESS, keycode)
                     return True
-                if (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ()):
+                if (
+                    not autorepeat
+                    and (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ())
+                    and _FN_KEYCODE not in self._down_modifiers
+                ):
                     # A transform's shortcut: Talkies', not the focused app's. Queued as a
-                    # press (and its key-up as a release), so a tap and a hold differ.
-                    self._swallowed[keycode] = not autorepeat
-                    if not autorepeat:
-                        self._queue(KEY_PRESS, keycode)
+                    # press (and its key-up as a release), so a tap and a hold differ. Only
+                    # a fresh press: a repeat of a key the app already has stays the app's,
+                    # and with Fn held it is another shortcut.
+                    self._swallowed[keycode] = True
+                    self._queue(KEY_PRESS, keycode)
                     return True
                 command = self._shortcut_command(keycode, flags)
                 if command is not None:

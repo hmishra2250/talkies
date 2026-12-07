@@ -652,11 +652,9 @@ class Recorder(HotkeyListener):
         super().__init__(self.commands.append, **kwargs)
 
     def feed(self, kind: str, key: str, when: float) -> None:
+        self._handle_event(KeyEvent(kind, key, when))
         with self._lock:
-            actions = self._feed_shortcuts(KeyEvent(kind, key, when)) or self.machine.feed(
-                KeyEvent(kind, key, when)
-            )
-            actions += self.machine.tick(when) + self.shortcuts.tick(when)
+            actions = self.machine.tick(when) + self.shortcuts.tick(when)
         self._emit(actions)
 
 
@@ -711,7 +709,16 @@ def test_the_mac_tap_swallows_a_transform_shortcut_with_its_modifiers() -> None:
     queued = [listener._events.get_nowait() for _ in range(listener._events.qsize())]
     assert [(e.kind, e.key) for e in queued] == [(KEY_PRESS, "g"), (KEY_RELEASE, "g")]
     assert listener._on_event(macos._KEY_DOWN, 5, macos._CONTROL_FLAG, False) is False
+    assert listener._on_event(macos._KEY_UP, 5, macos._CONTROL_FLAG, False) is False
     assert macos.mac_knows_key("g") and not macos.mac_knows_key("F25")
+    # g held first, the modifiers added, then g repeats: the app has g, and keeps its repeats
+    # and its key-up.
+    assert listener._on_event(macos._KEY_DOWN, 5, 0, False) is False
+    assert listener._on_event(macos._KEY_DOWN, 5, both, True) is False
+    assert listener._on_event(macos._KEY_UP, 5, both, False) is False
+    # With Fn held, Control+Option+G is another shortcut: the app's.
+    listener._down_modifiers.add(macos._FN_KEYCODE)
+    assert listener._on_event(macos._KEY_DOWN, 5, both | 0x00800000, False) is False
 
 
 def test_the_daemon_turns_shortcut_actions_into_requests(tmp_path: Path, monkeypatch) -> None:
@@ -933,3 +940,74 @@ def test_pill_buttons_other_than_cancel_run_off_the_pills_thread(monkeypatch) ->
     assert done.wait(5)
     assert seen[0] == ("cancel", threading.current_thread().name)
     assert seen[1] == ("stop", "talkies-pill-action")
+
+
+def test_a_shortcut_with_the_talk_keys_modifier_is_not_also_its_chord() -> None:
+    # Control_R talks, and Control_R+Space would be hands-free: a transform on Control+Space
+    # takes the Space, and no dictation starts.
+    listener = Recorder(hold_key="Control_R", lock_key="space", cancel_key="Escape")
+    listener.set_shortcuts({"Make it formal": "Control+space"})
+    for when, kind, key in [
+        (0.0, KEY_PRESS, "Control_R"),
+        (0.05, KEY_PRESS, "space"),
+        (0.1, KEY_RELEASE, "space"),
+        (0.15, KEY_RELEASE, "Control_R"),
+    ]:
+        listener.feed(kind, key, when)
+    assert listener.commands == ["transform_tap:Make it formal"]
+    assert not listener.machine.locked
+
+
+def test_changing_shortcuts_mid_hold_still_ends_the_hold() -> None:
+    machine = ShortcutMachine({"Fix grammar": "Control+Alt+g"})
+    pressed = _keys(machine, (0, "+Control_L"), (0, "+Alt_L"), (0.1, "+g"))
+    assert pressed == []
+    assert [a.command for a in machine.tick(1.0)] == ["transform_start:Fix grammar"]
+    machine.set_shortcuts({"Fix grammar": "Control+Alt+h", "Other": "F8"})  # saved meanwhile
+    assert machine.recording
+    released = machine.feed(KeyEvent(KEY_RELEASE, "g", 1.5))
+    assert [a.command for a in released] == ["transform_stop:Fix grammar"]
+
+
+def test_fn_held_makes_another_shortcut() -> None:
+    machine = ShortcutMachine({"Fix grammar": "Control+g"})
+    assert _keys(machine, (0, "+Fn"), (0, "+Control_L"), (0.1, "+g"), (0.15, "-g")) == []
+
+
+def test_a_shortcut_has_one_key_wherever_it_comes_from() -> None:
+    with pytest.raises(ValueError):
+        hotkeys._shortcut_parts("Control+f+g")
+    machine = ShortcutMachine({"Bad": "Control+f+g", "Good": "Control+Alt+1"})
+    assert machine.shortcuts == {"Good": "Alt+Control+1"}
+
+
+def test_detecting_a_number_key_does_not_stop_the_listener() -> None:
+    assert hotkeys.normalize_binding("Control_L+1") == "Control_L+1"
+    listener = Recorder(hold_key="Control_R")
+    listener._finish_capture("Control_L+not a key")
+    assert listener.capture_status()["state"] == "timeout"
+
+
+def test_shortcuts_from_config_toml_are_checked_like_settings(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.hold_key = "Control_R"
+    instance.config.transform_keys = {
+        "Fix grammar": "g",  # a letter alone: every g typed
+        "Make it formal": "ctrl+alt+f",
+        "Make it shorter": "Control+Alt+F",  # the same as the one before
+    }
+    applied: list[dict] = []
+    instance.hotkeys = type(
+        "Keys", (), {"set_shortcuts": lambda _self, keys: applied.append(keys)}
+    )()
+    instance._apply_transform_keys()
+    assert applied == [{"Make it formal": "Control+Alt+f"}]
+    assert instance.config.transform_keys == {"Make it formal": "Control+Alt+f"}
+
+
+def test_the_talk_key_cannot_take_a_transforms_key(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.config.transform_keys = {"Make it formal": "F8"}
+    instance.hotkeys = None
+    with pytest.raises(ValueError, match="Make it formal uses that key"):
+        instance.set_hotkey("F8")

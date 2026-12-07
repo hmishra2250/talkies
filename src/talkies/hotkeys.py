@@ -27,7 +27,8 @@ _EVENT_RE = re.compile(r"EVENT type \d+ \((KeyPress|KeyRelease)\)")
 _DETAIL_RE = re.compile(r"detail:\s+(\d+)")
 _XMODMAP_RE = re.compile(r"keycode\s+(\d+)\s+=\s+(.+)")
 _KEYCODE_BINDING_RE = re.compile(r"keycode:(\d+)\Z")
-_KEYSYM_BINDING_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
+# X11 keysym names; digits too ("1"), which the Mac names its number keys.
+_KEYSYM_BINDING_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*\Z")
 MAX_BINDING_PARTS = 5
 
 CaptureState = Literal["idle", "waiting", "captured", "timeout"]
@@ -190,6 +191,7 @@ _LONE_KEY = re.compile(r"(F\d{1,2}|XF86\w+|Pause|Menu|Help)\Z")
 SHORTCUT_HOLD_SECONDS = 0.3
 
 
+TALK_KEY_TAKEN = "That's the talk key"
 _SHORTCUT_PART_RE = re.compile(r"(keycode:[1-9]\d*|[A-Za-z0-9][A-Za-z0-9_]*)\Z")
 
 
@@ -246,7 +248,7 @@ def check_shortcut(
     if hold_key:
         hold = _parse_binding_parts(hold_key)
         if key in hold or value == normalize_binding(hold_key):
-            raise ValueError("That's the talk key")
+            raise ValueError(TALK_KEY_TAKEN)
     for name, other in (taken or {}).items():
         try:
             same = _shortcut_parts(other) == _shortcut_parts(value)
@@ -261,14 +263,16 @@ def _shortcut_parts(binding: str) -> tuple[frozenset[str], str]:
     """A shortcut as (its modifiers, either side, and its key): how two are compared."""
 
     modifiers: set[str] = set()
-    key = ""
+    keys: list[str] = []
     for part in _shortcut_tokens(binding):
         generic = _MODIFIER_ALIASES.get(part.casefold()) or _SIDED_MODIFIERS.get(part)
         if generic:
             modifiers.add(generic)
         else:
-            key = part.lower() if len(part) == 1 else part
-    return frozenset(modifiers), key
+            keys.append(part.lower() if len(part) == 1 else part)
+    if len(keys) != 1:
+        raise ValueError("A shortcut is modifiers and one other key")
+    return frozenset(modifiers), keys[0]
 
 
 class ShortcutMachine:
@@ -292,6 +296,7 @@ class ShortcutMachine:
         self._down: set[str] = set()
         self._active: str | None = None
         self._key = ""
+        self._mods: frozenset[str] = frozenset()
         self._since = 0.0
         self._started = False
         self._spent = False
@@ -319,9 +324,9 @@ class ShortcutMachine:
                 parsed[_shortcut_parts(binding)] = name
             except ValueError:
                 LOG.warning("Transform %s has a shortcut Talkies can't read: %s", name, binding)
+        # A shortcut held right now carries on to its release (its keys are kept in _key and
+        # _mods), so changing the shortcuts mid-hold can't leave a dictation running.
         self._shortcuts = parsed
-        self._active = None
-        self._spent = False
 
     def cancel(self) -> None:
         """The held shortcut's release does nothing (Esc cancelled what it started)."""
@@ -340,6 +345,7 @@ class ShortcutMachine:
                 if name is not None:
                     self._active, self._since = name, event.when
                     self._key = next(iter(tokens & self._keys_of(name)), event.key)
+                    self._mods = self._modifiers_down()
                     self._started = self._spent = False
         elif event.kind == KEY_RELEASE:
             self._down -= tokens
@@ -363,11 +369,14 @@ class ShortcutMachine:
         return {key for (_mods, key), saved in self._shortcuts.items() if saved == name}
 
     def _modifiers_down(self) -> frozenset[str]:
-        return frozenset(
+        down = {
             generic
             for generic, sides in GENERIC_MODIFIERS.items()
             if any(side in self._down for side in sides)
-        )
+        }
+        if "Fn" in self._down:
+            down.add("Fn")  # held, it makes another shortcut: Fn+Control+G is not Control+G
+        return frozenset(down)
 
     def _completed(self, pressed: set[str]) -> str | None:
         modifiers = self._modifiers_down()
@@ -377,13 +386,7 @@ class ShortcutMachine:
         return None
 
     def _held(self) -> bool:
-        if self._key not in self._down:
-            return False
-        modifiers = self._modifiers_down()
-        wanted = next(
-            (mods for (mods, _k), n in self._shortcuts.items() if n == self._active), None
-        )
-        return wanted is not None and wanted <= modifiers
+        return self._key in self._down and self._mods <= self._modifiers_down()
 
     def _end(self, when: float) -> list[HotkeyAction]:
         name, started, spent = self._active, self._started, self._spent
@@ -746,13 +749,15 @@ class HotkeyListener:
             if self._capture_state == "waiting":
                 self._handle_capture_event(event)
                 return
-            actions = self._feed_shortcuts(event) or self.machine.feed(event)
+            actions, taken = self._feed_shortcuts(event)
+            if not taken:
+                actions += self.machine.feed(event)
         self._emit(actions)
 
-    def _feed_shortcuts(self, event: KeyEvent) -> list[HotkeyAction]:
+    def _feed_shortcuts(self, event: KeyEvent) -> tuple[list[HotkeyAction], bool]:
         """Transform shortcuts first: Esc while one listens cancels it; a shortcut beginning
-        keeps the hold key from starting a dictation. Empty when the hold key's machine is
-        to see the event as before."""
+        keeps the hold key from starting a dictation. The actions, and whether the event was
+        the shortcuts' (else the hold key's machine sees it as before)."""
 
         actions = self.shortcuts.tick(event.when)
         cancel = self.machine.cancel_key
@@ -763,16 +768,20 @@ class HotkeyListener:
             and self.shortcuts.recording
         ):
             self.shortcuts.cancel()
-            return [*actions, HotkeyAction("cancel", event.when)]
+            return [*actions, HotkeyAction("cancel", event.when)], True
         was_active = self.shortcuts.active
         actions += self.shortcuts.feed(event)
         if self.shortcuts.active and not was_active:
+            # The key completing a shortcut is the shortcut's: with Control_R as the talk key,
+            # Control+Space must not also be the talk key's hands-free chord.
             self.machine.yield_to_shortcut()
+            return actions, True
         if actions:
             # The shortcut's own release (or a tick's start) also goes to the hold machine,
             # which only tracks it.
             self.machine.feed(event)
-        return actions
+            return actions, True
+        return actions, False
 
     def _track_pressed(self, event: KeyEvent) -> None:
         token = _event_binding_token(event)
@@ -829,7 +838,17 @@ class HotkeyListener:
         return False
 
     def _finish_capture(self, binding: str) -> None:
-        self._capture_binding = normalize_binding(binding)
+        try:
+            self._capture_binding = normalize_binding(binding)
+        except ValueError:
+            # A key Talkies can't name: the capture ends without one, the listener carries on.
+            LOG.warning("Detected a key Talkies can't use: %s", binding)
+            self._capture_state = "timeout"
+            self._capture_binding = None
+            self._capture_events.clear()
+            self._pending_capture_binding = None
+            self._pending_capture_deadline = 0.0
+            return
         if _is_observed_recommendation_binding(self._capture_binding):
             self._observed_recommendation = self._capture_binding
         self._capture_state = "captured"
