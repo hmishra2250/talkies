@@ -139,6 +139,7 @@ class ParakeetTranscriber:
     def __init__(self, config: Any) -> None:
         self.config = config
         self._model: Any = None
+        self._path: Path | None = None
         self._lock = Lock()
         # MLX binds its GPU streams to the thread that made them, and live transcription runs
         # on its own thread: so every load and inference runs on this one worker, in turn.
@@ -152,6 +153,21 @@ class ParakeetTranscriber:
     def backend(self) -> str:
         return "mlx/gpu" if use_mlx() else "onnx/cpu-int8"
 
+    def runtime_identity(self) -> dict[str, Any]:
+        """What actually ran, for a benchmark to record. parakeet-mlx casts the weights to
+        bfloat16 when it loads them; onnx-asr is given the int8 files."""
+
+        from .transcriber import snapshot_revision
+
+        mlx = use_mlx()
+        return {
+            "runtime": "mlx" if mlx else "onnx",
+            "device": "gpu" if mlx else "cpu",
+            "precision": "bfloat16" if mlx else "int8",
+            "repository": repo(self.config.model),
+            "revision": snapshot_revision(self._path),
+        }
+
     def load(self) -> None:
         if self._model is not None:
             return
@@ -163,6 +179,7 @@ class ParakeetTranscriber:
         if self._model is not None:
             return
         path = model_path(self.config.model, offline=self.config.offline)
+        self._path = path
         started = time.perf_counter()
         if use_mlx():
             from parakeet_mlx import from_pretrained

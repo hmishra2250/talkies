@@ -122,10 +122,14 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     return [whisper, *names] if english and nvidia_gpu(config) else [*names, whisper]
 
 
-def resolve_model(config: TranscriptionConfig) -> str:
+def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
     """The model to load for ``transcription.model``: the first of its candidates that is
     installed and downloaded, else the Whisper model that stands in (which may need fetching).
     A Whisper model by name is used as it is.
+
+    With ``strict`` (a benchmark or comparison), a model asked for by name is that model or an
+    error: nothing stands in, because the results would carry the name of a model that never
+    ran. Offline it must already be downloaded; online, loading fetches it.
     """
 
     from . import parakeet
@@ -133,6 +137,17 @@ def resolve_model(config: TranscriptionConfig) -> str:
     names = candidates(config)
     if config.model != "auto" and not parakeet.is_parakeet(config.model):
         return names[0]  # Whisper by choice, even where Parakeet runs
+    if strict and config.model != "auto":
+        if not parakeet.runtime_installed():
+            raise ModelUnavailableError(
+                f"{config.model} cannot run here: its runtime is not installed"
+            )
+        if config.offline and not parakeet.available(config.model):
+            raise ModelUnavailableError(
+                f"{config.model} is not downloaded; run talkies download-model "
+                f"{config.model}, or benchmark with --online to fetch it"
+            )
+        return config.model
     for name in names:
         here = parakeet.available(name) if parakeet.is_parakeet(name) else whisper_installed(name)
         if here:
@@ -142,20 +157,23 @@ def resolve_model(config: TranscriptionConfig) -> str:
     return whisper_stand_in(config)
 
 
-def make_transcriber(config: TranscriptionConfig, *, fallback: bool = False) -> Any:
+def make_transcriber(
+    config: TranscriptionConfig, *, fallback: bool = False, strict: bool = False
+) -> Any:
     """A transcriber for the configured model: Parakeet or Whisper.
 
     With ``fallback``, a Parakeet that fails to load (Metal unavailable, a broken runtime)
     hands over to an installed Whisper. A model asked for by name, to compare or benchmark,
-    goes without, so its results are never another model's under its name.
+    goes without and with ``strict`` (see resolve_model), so its results are never another
+    model's under its name.
     """
 
     from . import parakeet
 
-    resolved = replace(config, model=resolve_model(config))
+    resolved = replace(config, model=resolve_model(config, strict=strict))
     if parakeet.is_parakeet(resolved.model):
         engine = parakeet.ParakeetTranscriber(resolved)
-        if not fallback:
+        if not fallback or strict:
             return engine
         return ParakeetOrWhisper(engine, replace(resolved, model=whisper_stand_in(config)))
     return Transcriber(resolved)
@@ -176,6 +194,16 @@ def whisper_installed(name: str) -> bool:
     if revision and isinstance(try_to_load_from_cache(repo, "model.bin", revision=revision), str):
         return True
     return isinstance(try_to_load_from_cache(repo, "model.bin"), str)
+
+
+def snapshot_revision(path: str | Path | None) -> str | None:
+    """The commit of a model folder in the Hugging Face cache, which keeps each download under
+    snapshots/<commit>; None for a folder elsewhere, whose commit is not known."""
+
+    if not path:
+        return None
+    folder = Path(path)
+    return folder.name if folder.parent.name == "snapshots" else None
 
 
 class ParakeetOrWhisper:
@@ -279,12 +307,17 @@ class TranscriptionError(RuntimeError):
     pass
 
 
+class ModelUnavailableError(TranscriptionError):
+    """A model asked for by name that cannot run here, where nothing may stand in for it."""
+
+
 class Transcriber:
     def __init__(self, config: TranscriptionConfig) -> None:
         self.config = config
         self._model = None
         self._device = "cpu"
         self._compute_type = "int8"
+        self._source: str | None = None
         self._lock = Lock()
         # One inference at a time: live meeting chunks and a retry may otherwise overlap.
         self._inference_lock = Lock()
@@ -296,6 +329,18 @@ class Transcriber:
     @property
     def backend(self) -> str:
         return f"{self._device}/{self._compute_type}"
+
+    def runtime_identity(self) -> dict[str, Any]:
+        """What actually ran, for a benchmark to record: the device and compute type it loaded
+        with (CUDA may have given way to the CPU) and the commit of the weights."""
+
+        return {
+            "runtime": "ctranslate2",
+            "device": self._device,
+            "precision": self._compute_type,
+            "repository": whisper_repo(self.config.model),
+            "revision": snapshot_revision(self._source),
+        }
 
     def _preferred_backend(self) -> tuple[str, str]:
         device = self.config.device
@@ -321,6 +366,7 @@ class Transcriber:
             device, compute_type = self._preferred_backend()
             # The folder, found (or fetched, when not offline) at the pinned commit.
             source = whisper_path(self.config.model, offline=self.config.offline)
+            self._source = source
             try:
                 self._model = WhisperModel(
                     source,

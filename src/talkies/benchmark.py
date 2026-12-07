@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import TranscriptionConfig
-from .transcriber import make_transcriber
+from .transcriber import candidates, make_transcriber
 
 try:
     import resource
@@ -116,18 +116,22 @@ def _benchmark_model(
     pairs: list[BenchmarkPair],
     options: BenchmarkOptions,
 ) -> dict[str, Any]:
-    transcriber = make_transcriber(
-        TranscriptionConfig(
-            model=model_name,
-            device=options.device,
-            compute_type=options.compute_type,
-            language=options.language,
-            beam_size=options.beam_size,
-            vad_filter=options.vad_filter,
-            initial_prompt=options.initial_prompt,
-            offline=options.offline,
-        )
+    config = TranscriptionConfig(
+        model=model_name,
+        device=options.device,
+        compute_type=options.compute_type,
+        language=options.language,
+        beam_size=options.beam_size,
+        vad_filter=options.vad_filter,
+        initial_prompt=options.initial_prompt,
+        offline=options.offline,
     )
+    # Strict: a model that is not here (offline) or cannot be fetched (online) fails the run,
+    # rather than letting Whisper stand in and score under the requested name.
+    transcriber = make_transcriber(config, strict=True)
+    actual_model = transcriber.config.model
+    if model_name != "auto" and actual_model != candidates(config)[0]:
+        raise RuntimeError(f"{model_name} was asked for, but {actual_model} would run")
     load_seconds: float | None = None
     load = getattr(transcriber, "load", None)
     if callable(load):
@@ -148,6 +152,11 @@ def _benchmark_model(
         started = time.perf_counter()
         text, metadata = transcriber.transcribe(pair.audio_path)
         elapsed = time.perf_counter() - started
+        # The engine says which model it ran; a different one means its words are not the
+        # requested model's, whatever swapped it in.
+        ran = metadata.get("model") if isinstance(metadata, dict) else None
+        if ran is not None and ran != actual_model:
+            raise RuntimeError(f"{model_name} was asked for, but {ran} ran")
         reference_words = _tokens(pair.reference_text)
         errors = _edit_distance(reference_words, _tokens(text))
         words = len(reference_words)
@@ -184,9 +193,19 @@ def _benchmark_model(
                 "metadata": metadata,
             }
         )
+    # Read after the run: a Whisper that gave up on CUDA has moved to the CPU by now.
+    identity = getattr(transcriber, "runtime_identity", None)
+    runtime = identity() if callable(identity) else {}
     return {
         "status": "ok",
         "model": model_name,
+        "requested_model": model_name,
+        "actual_model": actual_model,
+        "runtime": runtime.get("runtime"),
+        "device": runtime.get("device"),
+        "precision": runtime.get("precision"),
+        "repository": runtime.get("repository"),
+        "revision": runtime.get("revision"),
         "wer": _ratio(total_errors, total_words),
         "word_count": total_words,
         "word_errors": total_errors,
@@ -241,6 +260,7 @@ def _benchmark_model_isolated(
         result = {
             "status": "failed",
             "model": model_name,
+            "requested_model": model_name,
             "error": f"Benchmark worker exited or timed out with status {process.exitcode}",
             "cases": [],
         }
@@ -269,6 +289,7 @@ def _benchmark_model_result(
         return {
             "status": "failed",
             "model": model_name,
+            "requested_model": model_name,
             "error": f"{type(exc).__name__}: {exc}",
             "cases": [],
         }

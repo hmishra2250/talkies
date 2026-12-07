@@ -83,7 +83,7 @@ def test_model_failure_is_reported_without_raising(monkeypatch, tmp_path: Path) 
     audio_path.write_bytes(b"not real wav data")
 
     class FailingTranscriber:
-        def __init__(self, config):
+        def __init__(self, config, *, strict=False):
             self.config = config
 
         def transcribe(self, audio: Path):
@@ -122,7 +122,7 @@ def test_benchmark_model_reports_load_time_rtf_and_raw_wer(monkeypatch, tmp_path
     class FakeTranscriber:
         loads = 0
 
-        def __init__(self, config):
+        def __init__(self, config, *, strict=False):
             self.config = config
 
         def load(self) -> None:
@@ -159,3 +159,120 @@ def test_worker_timeout_scales_with_audio(tmp_path: Path) -> None:
     assert benchmark._timeout_seconds([missing], BenchmarkOptions(timeout_seconds=5)) == 5
     assert benchmark._median([3.0, 1.0, 2.0, 4.0]) == 2.5
     assert benchmark._median([]) is None
+
+
+def test_an_absent_parakeet_is_never_benchmarked_as_whisper(monkeypatch, tmp_path: Path) -> None:
+    from talkies import parakeet, transcriber
+    from talkies.config import TranscriptionConfig
+
+    audio_path = tmp_path / "sample.wav"
+    audio_path.write_bytes(b"not real wav data")
+    monkeypatch.setattr(parakeet, "available", lambda _model: False)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    monkeypatch.setattr(transcriber, "whisper_installed", lambda _name: True)
+    whisper_runs = []
+    monkeypatch.setattr(
+        transcriber.Transcriber,
+        "transcribe",
+        lambda self, audio: whisper_runs.append(audio) or ("hello", {"model": "small.en"}),
+    )
+
+    # The app still lets Whisper stand in; a benchmark or compare asks strictly and is refused.
+    assert transcriber.resolve_model(TranscriptionConfig(model="parakeet-tdt-0.6b-v3")) == (
+        "small.en"
+    )
+    with pytest.raises(transcriber.ModelUnavailableError, match="parakeet-tdt-0.6b-v3"):
+        transcriber.make_transcriber(
+            TranscriptionConfig(model="parakeet-tdt-0.6b-v3", offline=True), strict=True
+        )
+
+    result = benchmark._benchmark_model_result(
+        "parakeet-tdt-0.6b-v3",
+        [BenchmarkPair(audio_path=audio_path, reference_text="hello")],
+        BenchmarkOptions(offline=True),
+    )
+
+    assert result["status"] == "failed"
+    assert "parakeet-tdt-0.6b-v3" in result["error"] and "download" in result["error"]
+    assert result["cases"] == [] and whisper_runs == []
+
+
+def test_online_a_named_parakeet_is_fetched_not_replaced(monkeypatch) -> None:
+    from talkies import parakeet, transcriber
+    from talkies.config import TranscriptionConfig
+
+    monkeypatch.setattr(parakeet, "available", lambda _model: False)
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: True)
+    online = TranscriptionConfig(model="parakeet-tdt-0.6b-v2", offline=False)
+
+    engine = transcriber.make_transcriber(online, strict=True)
+
+    # Loading fetches the named model; if that fails, the load fails with it.
+    assert isinstance(engine, parakeet.ParakeetTranscriber)
+    assert engine.config.model == "parakeet-tdt-0.6b-v2"
+    # Without its runtime it cannot run at all, online or not.
+    monkeypatch.setattr(parakeet, "runtime_installed", lambda: False)
+    with pytest.raises(transcriber.ModelUnavailableError, match="runtime"):
+        transcriber.make_transcriber(online, strict=True)
+
+
+def test_a_model_that_answers_as_another_fails_the_benchmark(monkeypatch, tmp_path: Path) -> None:
+    audio_path = tmp_path / "sample.wav"
+    audio_path.write_bytes(b"not real wav data")
+
+    class SwappedTranscriber:
+        def __init__(self, config, *, strict=False):
+            self.config = config
+
+        def transcribe(self, audio: Path):
+            return "hello", {"model": "small.en", "backend": "cpu/int8"}
+
+    monkeypatch.setattr(benchmark, "make_transcriber", SwappedTranscriber)
+
+    result = benchmark._benchmark_model_result(
+        "parakeet-tdt-0.6b-v3",
+        [BenchmarkPair(audio_path=audio_path, reference_text="hello")],
+        BenchmarkOptions(),
+    )
+
+    assert result["status"] == "failed"
+    assert "small.en" in result["error"]
+
+
+def test_each_result_records_which_model_ran_and_how(monkeypatch, tmp_path: Path) -> None:
+    audio_path = tmp_path / "sample.wav"
+    audio_path.write_bytes(b"not real wav data")
+
+    class FakeWhisper:
+        def __init__(self, config, *, strict=False):
+            from dataclasses import replace
+
+            assert strict
+            self.config = replace(config, model="small.en")
+
+        def runtime_identity(self):
+            return {
+                "runtime": "ctranslate2",
+                "device": "cpu",
+                "precision": "int8",
+                "repository": "Systran/faster-whisper-small.en",
+                "revision": "d1d751a5f8271d482d14ca55d9e2deeebbae577f",
+            }
+
+        def transcribe(self, audio: Path):
+            return "hello", {"model": "small.en", "backend": "cpu/int8"}
+
+    monkeypatch.setattr(benchmark, "make_transcriber", FakeWhisper)
+
+    result = benchmark._benchmark_model(
+        "whisper:small.en",
+        [BenchmarkPair(audio_path=audio_path, reference_text="hello")],
+        BenchmarkOptions(),
+    )
+
+    assert result["status"] == "ok"
+    assert result["model"] == result["requested_model"] == "whisper:small.en"
+    assert result["actual_model"] == "small.en"
+    assert result["runtime"] == "ctranslate2"
+    assert result["device"] == "cpu" and result["precision"] == "int8"
+    assert result["revision"] == "d1d751a5f8271d482d14ca55d9e2deeebbae577f"
