@@ -42,7 +42,8 @@ INTERNAL_ERROR = -32603
 INSTRUCTIONS = (
     "Talkies transcribes the user's meetings, voice notes and dictation on their own machine. "
     "Use live_meeting for what is being said in the meeting happening right now, and "
-    "list_meetings, search_transcripts and get_transcript for earlier ones. Meetings include "
+    "list_meetings, search_transcripts and get_transcript for earlier ones; list_folders names "
+    "the folders the user files them in, which the others can be limited to. Meetings include "
     "the user's own notes and any write-up. Meetings the user marked private are not available. "
     "Read-only."
 )
@@ -131,7 +132,12 @@ TOOLS: list[dict[str, Any]] = [
                     "maximum": 100,
                     "default": 10,
                     "description": "How many to list",
-                }
+                },
+                "folder": {
+                    "type": "string",
+                    "description": "Only those in this folder (a name from list_folders), or "
+                    '"none" for those in no folder',
+                },
             },
             "additionalProperties": False,
         },
@@ -172,11 +178,26 @@ TOOLS: list[dict[str, Any]] = [
                     "default": 20,
                     "description": "Most results to return",
                 },
+                "folder": {
+                    "type": "string",
+                    "description": "Only those in this folder (a name from list_folders), or "
+                    '"none" for those in no folder',
+                },
             },
             "required": ["query"],
             "additionalProperties": False,
         },
         "annotations": {"title": "Search transcripts", **READ_ONLY},
+    },
+    {
+        "name": "list_folders",
+        "title": "Folders",
+        "description": (
+            "The folders the user files meetings, voice notes and dictations in, with how many "
+            "each holds. Pass a folder's name to list_meetings or search_transcripts."
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {"title": "Folders", **READ_ONLY},
     },
 ]
 
@@ -248,6 +269,7 @@ class Server:
             "list_meetings": self.list_meetings,
             "get_transcript": self.get_transcript,
             "search_transcripts": self.search_transcripts,
+            "list_folders": self.list_folders,
         }
 
     # JSON-RPC ---------------------------------------------------------------------------------
@@ -449,9 +471,10 @@ class Server:
         store = self._history()
         if store is None:
             return "No meetings or voice notes yet.", {"items": []}
-        rows = store.search(limit=limit, mode="meeting", include_private=False) + store.search(
-            limit=limit, mode="note", include_private=False
-        )
+        folder = self._folder(store, arguments)
+        rows = store.search(
+            limit=limit, mode="meeting", include_private=False, folder=folder
+        ) + store.search(limit=limit, mode="note", include_private=False, folder=folder)
         rows = sorted(rows, key=lambda row: int(row["id"]), reverse=True)[:limit]
         if not rows:
             return "No meetings or voice notes yet.", {"items": []}
@@ -526,8 +549,9 @@ class Server:
             raise ToolError("mode must be one of dictation, note, meeting")
         limit = _limit(arguments, default=20)
         store = self._history()
+        folder = self._folder(store, arguments) if store else None
         rows = (
-            store.search(limit=limit, query=query, mode=mode, include_private=False)
+            store.search(limit=limit, query=query, mode=mode, include_private=False, folder=folder)
             if store
             else []
         )
@@ -546,7 +570,38 @@ class Server:
             found += " (newest first; raise limit for more)"
         return found + ":\n\n" + "\n".join(lines), structured
 
+    def list_folders(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        store = self._history()
+        folders = store.folders() if store else []
+        items = [
+            {"id": f["id"], "name": f["name"], "count": f["count"], "rule": f["rule"] or None}
+            for f in folders
+        ]
+        if not items:
+            return "The user has no folders.", {"folders": []}
+        lines = [
+            f"{item['name']}: {item['count']} item{'s' if item['count'] != 1 else ''}"
+            + (f" (meetings titled with “{item['rule']}” are filed here)" if item["rule"] else "")
+            for item in items
+        ]
+        return "\n".join(lines), {"folders": items}
+
     # Helpers ----------------------------------------------------------------------------------
+
+    @staticmethod
+    def _folder(store: TranscriptStore, arguments: dict[str, Any]) -> int | str | None:
+        name = arguments.get("folder")
+        if name is None:
+            return None
+        if not isinstance(name, str) or not name.strip():
+            raise ToolError("folder must be a folder's name")
+        if name.strip().lower() == "none":
+            return "none"
+        found = store.folder(name)
+        if found is None:
+            known = ", ".join(str(f["name"]) for f in store.folders()) or "none yet"
+            raise ToolError(f"No folder called {name!r}. Folders: {known}")
+        return int(found["id"])
 
     def _history(self) -> TranscriptStore | None:
         if self._store is None:
@@ -678,6 +733,7 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "words": len(text.split()),
         "status": row.get("status"),
         "app_name": row.get("app_name"),
+        "folder": row.get("folder_name"),
     }
 
 
@@ -686,6 +742,8 @@ def _summary_line(item: dict[str, Any]) -> str:
     if item["duration_seconds"] is not None:
         parts.append(_duration(item["duration_seconds"]))
     parts.append(f"{item['words']:,} words")
+    if item.get("folder"):
+        parts.append(f"in {item['folder']}")
     if item["status"] not in {None, "saved", "pasted"}:
         parts.append(str(item["status"]))
     return " · ".join(str(part) for part in parts)

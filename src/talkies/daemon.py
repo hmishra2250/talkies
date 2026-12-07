@@ -137,6 +137,7 @@ PARTIAL_WRITE_UP = (
 # Metadata the user made, kept when a recording is transcribed again.
 KEPT_ON_RETRY = (
     "notes",
+    "title",
     "summary",
     "summary_template",
     "summary_model",
@@ -1424,6 +1425,8 @@ class TalkiesService:
             duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
             app_name=active.app_name,
         )
+        if active.mode == "meeting":
+            self._file_meeting(transcript_id)
         injection_error = None
         needs_accessibility = False
         if active.mode == "dictation" and text and not cancelled:
@@ -2855,6 +2858,17 @@ class TalkiesService:
             "model": provider.describe(),
             "truncated": context.truncated,
         }
+
+    def _file_meeting(self, transcript_id: int) -> None:
+        """Put a meeting in the folder its title's rule names (Settings, Folders)."""
+
+        try:
+            folder = self.store.apply_folder_rules(transcript_id)
+        except Exception:  # filing is a nicety: never lose the meeting over it
+            LOG.exception("Filing a meeting by the folder rules failed")
+            return
+        if folder:
+            LOG.info("Meeting %s filed in folder %s by its rule", transcript_id, folder["id"])
 
     def _labelled_transcript(self, row: dict[str, Any]) -> str:
         """A saved meeting's transcript as its write-up reads it: one line per turn, with who

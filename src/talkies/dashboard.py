@@ -238,12 +238,17 @@ class _DashboardContext:
         status: str = "",
         before_id: int | None = None,
         mode: str = "",
+        folder: str = "",
     ) -> dict[str, object]:
         if not hasattr(self.store, "search"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store search is unavailable")
         if mode and mode not in VALID_MODES:
             raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unsupported mode: {mode}")
         filters: dict[str, object] = {"mode": mode} if mode else {}
+        if folder:
+            if folder != "none" and not folder.isdigit():
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Not a folder: {folder}")
+            filters["folder"] = folder
         rows = self.store.search(
             limit=limit + 1, query=query, status=status, before_id=before_id, **filters
         )
@@ -429,6 +434,64 @@ class _DashboardContext:
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
         }
+
+    def folders(self) -> dict[str, object]:
+        if not hasattr(self.store, "folders"):
+            return {"ok": True, "folders": []}
+        return {"ok": True, "folders": self.store.folders()}
+
+    def change_folder(self, payload: dict[str, object]) -> dict[str, object]:
+        """Make, rename, give a rule to or delete a folder; the folders as they now are."""
+
+        action = str(payload.get("action") or "")
+        folder_id = _optional_id(payload.get("id"))
+        try:
+            made = None
+            moved = 0
+            if action == "create":
+                made = self.store.create_folder(payload.get("name"), payload.get("rule") or "")
+                ids = payload.get("move") or []
+                if isinstance(ids, list) and ids:  # "New folder…" from an item: file it there
+                    moved = self.store.move_to_folder([int(i) for i in ids], int(made["id"]))
+            elif action == "update" and folder_id is not None:
+                made = self.store.update_folder(
+                    folder_id, name=payload.get("name"), rule=payload.get("rule")
+                )
+            elif action == "delete" and folder_id is not None:
+                moved = self.store.delete_folder(folder_id)
+            else:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        except (ValueError, TypeError) as exc:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        return {**self.folders(), "folder": made, "moved": moved}
+
+    def move_to_folder(self, payload: dict[str, object]) -> dict[str, object]:
+        ids = payload.get("ids")
+        if not isinstance(ids, list) or not ids or len(ids) > 500:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "Choose what to move")
+        try:
+            moved = self.store.move_to_folder(
+                [int(i) for i in ids], _optional_id(payload.get("folder_id"))
+            )
+        except (ValueError, TypeError) as exc:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        return {**self.folders(), "moved": moved}
+
+    def set_title(self, transcript_id: int, title: str) -> dict[str, object]:
+        """Name a meeting or voice note; a meeting not in a folder yet is filed by the rules."""
+
+        item = self.get(transcript_id)
+        if item["mode"] not in {"meeting", "note"}:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "Only meetings and notes have titles")
+        clean = " ".join(title.split())
+        if len(clean) > 120:
+            raise DashboardError(HTTPStatus.BAD_REQUEST, "A title is at most 120 characters")
+        self.store.update_metadata(
+            transcript_id, {"title": clean} if clean else {}, drop=() if clean else ("title",)
+        )
+        if hasattr(self.store, "apply_folder_rules"):
+            self.store.apply_folder_rules(transcript_id)
+        return self.get(transcript_id)
 
     def templates(self) -> dict[str, object]:
         from .templates import all_templates
@@ -762,6 +825,18 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/templates":
                 self._send_json(self.server.context.change_template(self._read_json()))
                 return
+            if parsed.path == "/api/folders":
+                self._send_json(self.server.context.change_folder(self._read_json()))
+                return
+            if parsed.path == "/api/folders/move":
+                self._send_json(self.server.context.move_to_folder(self._read_json()))
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/title"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/title"))
+                title = str(self._read_json().get("title") or "")
+                item = self.server.context.set_title(transcript_id, title)
+                self._send_json({"ok": True, "item": item})
+                return
             if parsed.path == "/api/transforms":
                 payload = self._read_json()
                 instruction = payload.get("instruction")
@@ -956,6 +1031,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/templates":
             self._send_json(context.templates())
             return
+        if path == "/api/folders":
+            self._send_json(context.folders())
+            return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
             return
@@ -980,6 +1058,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 status=_first(query, "status") or "",
                 before_id=before_id or None,
                 mode=_first(query, "mode") or "",
+                folder=_first(query, "folder") or "",
             )
             self._send_json({"ok": True, **body})
             return
@@ -1092,6 +1171,17 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Invalid transcript id") from exc
 
 
+def _optional_id(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise DashboardError(HTTPStatus.BAD_REQUEST, "Not an id")
+    try:
+        return int(str(value))
+    except ValueError as exc:
+        raise DashboardError(HTTPStatus.BAD_REQUEST, "Not an id") from exc
+
+
 def _first(query: dict[str, list[str]], key: str) -> str | None:
     values = query.get(key)
     return values[0] if values else None
@@ -1147,6 +1237,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,
+        "folder": str(row["folder_name"]) if row.get("folder_name") else None,
     }
 
 

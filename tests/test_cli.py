@@ -411,3 +411,38 @@ def test_doctor_says_nemotron_is_ready_only_when_it_loads(monkeypatch, tmp_path)
     talkies.nemotron.load = corrupt
     line = cli._voices_line(Config())
     assert "with Nemotron" not in line and "classic way" in line and "Protobuf" in line
+
+
+def test_folders_from_the_command_line(capsys) -> None:
+    from talkies.store import TranscriptStore
+
+    store = TranscriptStore()
+    first = store.save(
+        mode="note", text="groceries list", audio_path=None, note_path=None, metadata={}
+    )
+    second = store.save(
+        mode="meeting", text="pricing review", audio_path=None, note_path=None, metadata={}
+    )
+    assert cli.main(["folders"]) == 0
+    assert "No folders yet" in capsys.readouterr().out
+    assert cli.main(["folders", "create", "Work", "--rule", "acme"]) == 0
+    assert cli.main(["folders", "move", str(second), "--to", "work"]) == 0
+    assert "Moved 1 to Work" in capsys.readouterr().out
+    cli.main(["folders", "list"])
+    assert "Work" in (listed := capsys.readouterr().out) and "1 item, meetings titled" in listed
+    cli.main(["history", "--folder", "Work"])
+    shown = capsys.readouterr().out
+    assert "pricing review  [Work]" in shown and "groceries" not in shown
+    cli.main(["history", "--folder", "none"])
+    assert "groceries" in capsys.readouterr().out
+    cli.main(["history", "--search", "grocer"])
+    assert "groceries" in capsys.readouterr().out
+    assert cli.main(["folders", "rename", "Work", "Clients"]) == 0
+    assert cli.main(["folders", "rule", "Clients"]) == 0
+    assert "Clients has no rule now" in capsys.readouterr().out
+    assert cli.main(["history", "--folder", "Nope"]) == 2
+    assert cli.main(["folders", "create", "clients"]) == 1
+    assert "already a folder called Clients" in capsys.readouterr().err
+    assert cli.main(["folders", "delete", "Clients"]) == 0
+    assert "its 1 item stay in History" in capsys.readouterr().out
+    assert store.get(second)["folder_id"] is None and store.get(first) is not None

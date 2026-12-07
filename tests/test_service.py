@@ -3095,3 +3095,11 @@ def test_the_channels_switch_is_in_settings(tmp_path, monkeypatch) -> None:
     assert instance.set_option("separate_channels", True)["value"] is True
     assert instance.config.behavior.separate_channels is True
     assert saved == [("behavior", "separate_channels", True)]
+
+
+def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    folder = instance.store.create_folder("Calls", rule="meeting")  # "Meeting": no app or title
+    finished = instance.handle({"command": "stop"})
+    assert instance.store.get(finished["transcript_id"])["folder_id"] == folder["id"]

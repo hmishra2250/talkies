@@ -885,3 +885,8 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 .addform label .s.err { color: var(--danger); }
 .tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--ink2); box-shadow: inset 0 0 0 1px var(--hair); vertical-align: 1px; }
 .form-state.err { color: var(--danger); }
+.folder-row { margin: 0 0 4px; }
+.folder-row .note { margin: 0; }
+.det .askq { margin: 4px 0 12px; }
+.title-form { margin: 0 0 12px; }
+.title-form .field { flex: 1; min-width: 0; }

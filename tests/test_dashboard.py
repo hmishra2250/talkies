@@ -941,3 +941,54 @@ def _post(url: str, payload: dict[str, object]) -> Request:
         method="POST",
         headers={"Content-Type": "application/json", "Origin": f"http://{netloc}", **KEY},
     )
+
+
+def test_folders_are_made_filled_filtered_and_deleted_from_the_window(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+
+    def save(mode: str, text: str, **kwargs: object) -> int:
+        return store.save(
+            mode=mode, text=text, audio_path=None, note_path=None, metadata={}, **kwargs
+        )
+
+    dictation, meeting = save("dictation", "hello"), save("meeting", "sync", app_name="Zoom")
+    handle = start_dashboard(FakeService(store), port=0, token=TOKEN)
+    url = f"{handle.url}api/folders"
+    try:
+        made = _send_json(url, "POST", {"action": "create", "name": "Work", "move": [dictation]})
+        work = made["folder"]["id"]
+        assert made["moved"] == 1 and made["folders"][0]["count"] == 1
+        code, refused, _ = _status(_post(url, {"action": "create", "name": "work"}))
+        assert code == 400 and refused["error"] == "There is already a folder called Work"
+        history = _read_json(f"{handle.url}api/history?folder={work}")
+        assert [item["id"] for item in history["items"]] == [dictation]
+        assert history["items"][0]["folder"] == "Work"
+        assert history["items"][0]["folder_id"] == work
+        unfiled = _read_json(f"{handle.url}api/history?folder=none")
+        assert [item["id"] for item in unfiled["items"]] == [meeting]
+        code, _, _ = _status(Request(f"{handle.url}api/history?folder=x", headers=KEY))
+        assert code == 400
+
+        moved = _send_json(f"{url}/move", "POST", {"ids": [dictation, meeting], "folder_id": work})
+        assert moved["moved"] == 2 and moved["folders"][0]["count"] == 2
+        _send_json(f"{url}/move", "POST", {"ids": [meeting], "folder_id": None})
+
+        # A rule, then a title that matches it: the meeting is filed.
+        _send_json(url, "POST", {"action": "create", "name": "Acme", "rule": "acme"})
+        titled = _send_json(
+            f"{handle.url}api/transcripts/{meeting}/title", "POST", {"title": " ACME  weekly "}
+        )
+        assert titled["item"]["metadata"]["title"] == "ACME weekly"
+        assert titled["item"]["folder"] == "Acme"
+        code, refused, _ = _status(
+            _post(f"{handle.url}api/transcripts/{dictation}/title", {"title": "x"})
+        )
+        assert code == 400 and "Only meetings and notes" in refused["error"]
+
+        renamed = _send_json(url, "POST", {"action": "update", "id": work, "name": "Clients"})
+        assert renamed["folder"]["name"] == "Clients"
+        left = _send_json(url, "POST", {"action": "delete", "id": work})
+        assert left["moved"] == 1 and [f["name"] for f in left["folders"]] == ["Acme"]
+        assert _read_json(f"{handle.url}api/transcripts/{dictation}")["item"]["folder"] is None
+    finally:
+        handle.shutdown()

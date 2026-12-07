@@ -143,6 +143,12 @@ const S = {
   recent: [],
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
+  multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
+  folders: [], // { id, name, rule, count } (/api/folders)
+  // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
+  fold: { open: false, editing: null, name: "", rule: "", error: "" },
+  newFolder: null, // { ids, name }: "New folder…" chosen for these items, its name being typed
+  titleEdit: null, // { id, text }: a meeting or note being renamed
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
   learned: null, // dictionary suggestions from the last edit: { id, pairs }
@@ -253,7 +259,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -262,7 +268,7 @@ async function load(page, { fresh = false } = {}) {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await Promise.all([loadSpeech(), loadTemplates()]);
+      await Promise.all([loadSpeech(), loadTemplates(), loadFolders()]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -322,6 +328,8 @@ function hasUnsavedWork() {
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
   if (S.tpl.editing) return true;
+  if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
+  if (S.newFolder?.name.trim() || S.titleEdit) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -377,6 +385,7 @@ async function loadRecent() {
 function historyQuery(extra = {}) {
   const query = new URLSearchParams({ limit: "40", ...extra });
   if (S.hist.query) query.set("query", S.hist.query);
+  if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
   if (S.hist.filter === "failed") query.set("status", "failed");
   return query;
@@ -399,6 +408,20 @@ async function loadHistory({ reset = false, append = false } = {}) {
   if (!S.hist.items.some((item) => item.id === S.sel)) {
     S.sel = S.hist.items[0]?.id ?? null;
     S.editing = false;
+  }
+}
+
+async function loadFolders() {
+  try {
+    const response = await getJson("/api/folders");
+    S.folders = response.folders || [];
+  } catch {
+    S.folders = []; /* an older service: no folders */
+  }
+  // A folder chosen as History's filter and deleted since (elsewhere): show everything.
+  if (S.hist.filter.startsWith("folder:") && S.hist.filter !== "folder:none" && !S.folders.some((f) => `folder:${f.id}` === S.hist.filter)) {
+    S.hist.filter = "all";
+    S.hist.stale = true;
   }
 }
 
@@ -557,6 +580,9 @@ function histFilters() {
     ["note", "Voice notes"],
     ["meeting", "Meetings"],
     ["failed", failed ? `Didn’t catch (${fmt(failed)})` : "Didn’t catch"],
+    // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
+    ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
+    ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
   ];
 }
 
@@ -1136,6 +1162,11 @@ function updateHistory() {
       .join("") +
     (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
   const shownId = detail.dataset.shown;
+  if (S.multi.size > 1) {
+    detail.innerHTML = bulkCard();
+    detail.dataset.shown = "";
+    return;
+  }
   detail.innerHTML = item ? detailCard(item) : "";
   // The pane fades in when it shows another item, not on every redraw of the same one.
   if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
@@ -1153,14 +1184,18 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
-    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${item.id === S.sel}"`
+    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
   return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
 }
 
 function detailCard(item) {
   const failed = item.status === "failed";
-  const head = `<div class="dh"><b>${esc(appName(item))}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+  const titled = item.mode === "meeting" || item.mode === "note";
+  const renaming = titled && S.titleEdit?.id === item.id;
+  const head = renaming
+    ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
+    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
   const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
@@ -1172,7 +1207,7 @@ function detailCard(item) {
     return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
       <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
       ${discarded}${player(item)}
-      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div></div>`;
+      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
@@ -1211,6 +1246,7 @@ function detailCard(item) {
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    ${folderRow([item.id], item.folder_id)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
@@ -1308,6 +1344,161 @@ function player(item) {
   const playing = S.playing === item.id;
   const length = item.duration_seconds ? fmtDur(item.duration_seconds) : "";
   return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
+}
+
+/* Folders: where an item is filed, chosen in its pane, or for several chosen in the list. */
+
+function folderOptions(current) {
+  return `<option value=""${current == null ? " selected" : ""}>None</option>${S.folders
+    .map((f) => `<option value="${f.id}"${f.id === current ? " selected" : ""}>${esc(f.name)}</option>`)
+    .join("")}<option value="new">New folder…</option>`;
+}
+
+function newFolderForm(ids) {
+  const nf = S.newFolder;
+  if (!nf || nf.ids.join() !== ids.join()) return "";
+  return `<form class="askq" data-form="new-folder"><input class="field" name="name" data-input="new-folder-name" maxlength="60" required value="${esc(nf.name)}" placeholder="Folder name" aria-label="New folder’s name" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Make and move</button><button type="button" class="btn" data-action="new-folder-cancel">Cancel</button></form>`;
+}
+
+function folderRow(ids, current) {
+  const several = mac() ? "⌘-click" : "Ctrl-click";
+  return `<div class="acts folder-row"><span class="note">Folder</span><select class="field sel" data-input="item-folder" aria-label="Folder" title="To file several at once, ${several} or Shift-click them in the list">${folderOptions(current ?? null)}</select></div>${newFolderForm(ids)}`;
+}
+
+function bulkCard() {
+  const ids = [...S.multi];
+  const chosen = S.hist.items.filter((item) => S.multi.has(item.id));
+  const folders = new Set(chosen.map((item) => item.folder_id ?? null));
+  const current = folders.size === 1 ? [...folders][0] : undefined;
+  return `<div class="det"><div class="dh"><b>${fmt(ids.length)} selected</b><span><button type="button" class="link" data-action="multi-clear">Clear selection</button></span></div>
+    <p class="why">${current === undefined ? "They’re in different folders." : current == null ? "None of them is in a folder." : `They’re in ${esc(S.folders.find((f) => f.id === current)?.name || "a folder")}.`} Choose a folder to move them all there.</p>
+    <div class="acts folder-row"><span class="note">Move to</span><select class="field sel" data-input="bulk-folder" aria-label="Move to folder">${current === undefined ? '<option value="-" selected disabled>Choose…</option>' : ""}${folderOptions(current)}</select></div>${newFolderForm(ids)}</div>`;
+}
+
+// Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
+function selectMany(id, range) {
+  if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
+  if (range && S.sel != null) {
+    const ids = S.hist.items.map((item) => item.id);
+    const [a, b] = [ids.indexOf(S.sel), ids.indexOf(id)].sort((x, y) => x - y);
+    if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
+  } else if (S.multi.has(id)) S.multi.delete(id);
+  else S.multi.add(id);
+  if (S.multi.size <= 1) {
+    S.sel = S.multi.size ? [...S.multi][0] : id;
+    S.multi.clear();
+  }
+  S.newFolder = null;
+  S.editing = false;
+  updateHistory();
+}
+
+async function moveToFolder(ids, folderId, name = "") {
+  try {
+    const response = await sendJson("/api/folders/move", "POST", { ids, folder_id: folderId });
+    S.folders = response.folders || S.folders;
+    const folder = S.folders.find((f) => f.id === folderId);
+    for (const item of S.hist.items) {
+      if (ids.includes(item.id)) {
+        item.folder_id = folderId;
+        item.folder = folder?.name || null;
+      }
+    }
+    const what = ids.length > 1 ? `${fmt(ids.length)} items` : "It";
+    showToast(folderId == null ? `${what} ${ids.length > 1 ? "are" : "is"} in no folder now` : `Moved ${ids.length > 1 ? what.toLowerCase() : "it"} to ${folder?.name || name}`);
+    S.multi.clear();
+    if (S.hist.filter.startsWith("folder:")) await loadHistory({ reset: true });
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.newFolder = null;
+  if (S.page === "history") updateHistory();
+}
+
+async function chooseFolder(select, ids) {
+  if (select.value === "new") {
+    S.newFolder = { ids, name: "" };
+    updateHistory();
+    return;
+  }
+  if (select.value === "-") return;
+  await moveToFolder(ids, select.value ? Number(select.value) : null);
+}
+
+async function makeFolder(name) {
+  const ids = S.newFolder?.ids || [];
+  try {
+    const response = await sendJson("/api/folders", "POST", { action: "create", name, move: ids });
+    S.folders = response.folders || S.folders;
+    for (const item of S.hist.items) {
+      if (ids.includes(item.id)) {
+        item.folder_id = response.folder.id;
+        item.folder = response.folder.name;
+      }
+    }
+    S.newFolder = null;
+    S.multi.clear();
+    showToast(`Made ${response.folder.name}${ids.length ? ` and moved ${ids.length > 1 ? `${fmt(ids.length)} items` : "it"} there` : ""}`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+async function saveTitle(id, title) {
+  try {
+    const response = await sendJson(`/api/transcripts/${id}/title`, "POST", { title });
+    const before = S.hist.items.find((item) => item.id === id)?.folder_id;
+    replaceItem(response.item);
+    for (const list of [S.meetings || [], S.notes || []]) {
+      const at = list.findIndex((candidate) => candidate.id === id);
+      if (at >= 0) list[at] = response.item;
+    }
+    S.titleEdit = null;
+    if (response.item.folder_id != null && response.item.folder_id !== before) {
+      await loadFolders();
+      showToast(`Renamed, and filed in ${response.item.folder} by its rule`);
+    } else showToast("Renamed");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Settings, Folders: make, rename and delete them, and give one a rule that files meetings. */
+function folderGroup() {
+  const f = S.fold;
+  const rows = S.folders
+    .filter((folder) => folder.id !== f.editing)
+    .map((folder) => {
+      const what = `${fmt(folder.count)} ${plural(folder.count, "item")}${folder.rule ? `. Meetings whose title contains “${folder.rule}” go here` : ""}`;
+      return `<div class="fr"><span><b>${esc(folder.name)}</b><span class="s">${esc(what)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="fold-edit" data-id="${folder.id}">Edit</button><button type="button" class="icon-btn" data-action="fold-delete" data-id="${folder.id}" aria-label="Delete ${esc(folder.name)}" title="Delete the folder; what’s in it stays in History">${svg("x")}</button></span></div>`;
+    });
+  if (f.open || f.editing != null) {
+    rows.push(`<form class="addform stack" data-form="folder">
+      <label>Name<input class="field" name="name" data-input="fold-name" maxlength="60" required value="${esc(f.name)}" placeholder="Clients" autocomplete="off" spellcheck="true"></label>
+      <label>File meetings here whose title contains (optional)<input class="field" name="rule" data-input="fold-rule" maxlength="100" value="${esc(f.rule)}" placeholder="Acme" autocomplete="off" spellcheck="false"></label>
+      ${f.error ? `<p class="form-state err" role="status">${esc(f.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${f.editing != null ? "Save folder" : "Make folder"}</button><button type="button" class="btn" data-action="fold-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>${S.folders.length ? "Another folder" : "No folders yet"}</b><span class="s">File dictations, notes and meetings from their pane in History</span></span><button type="button" class="btn" data-action="fold-new">New folder</button></div>`);
+  }
+  return ["Folders", rows, "A meeting is filed by a rule when it’s saved or renamed, unless you’ve filed it already. Deleting a folder keeps what’s in it, in no folder."];
+}
+
+async function changeFolder(body, done) {
+  try {
+    const response = await sendJson("/api/folders", "POST", body);
+    S.folders = response.folders || S.folders;
+    S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+    S.hist.stale = true;
+    showToast(done(response));
+  } catch (error) {
+    if (body.action === "delete") showToast(error.message, "error");
+    else S.fold.error = error.message;
+  }
+  updatePage();
 }
 
 /* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
@@ -1831,7 +2022,7 @@ function updateMeetings() {
     pastRegion.innerHTML = items.length
       ? `<div class="grp">${items
           .map((item) => {
-            const what = [item.app_name ? `${item.app_name} call` : "Meeting", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
+            const what = [appName(item), item.folder ? `in ${item.folder}` : "", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
             return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
@@ -2063,6 +2254,7 @@ function settingsPage() {
   if (notes) groups.push(notes);
   const tpls = templateGroup();
   if (tpls) groups.push(tpls);
+  groups.push(folderGroup());
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -2563,6 +2755,13 @@ async function onClick(event) {
       await openItem(Number(target.dataset.id));
       break;
     case "select":
+      if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
+        selectMany(Number(target.dataset.id), event.shiftKey);
+        break;
+      }
+      S.multi.clear();
+      S.newFolder = null;
+      S.titleEdit = null;
       S.sel = Number(target.dataset.id);
       S.editing = false;
       S.reading = narrow();
@@ -2696,6 +2895,43 @@ async function onClick(event) {
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
+    case "multi-clear":
+      S.multi.clear();
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "new-folder-cancel":
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "title-edit":
+      if (item) S.titleEdit = { id: item.id, text: String(item.metadata?.title || "") };
+      updateHistory();
+      break;
+    case "title-cancel":
+      S.titleEdit = null;
+      updateHistory();
+      break;
+    case "fold-new":
+      S.fold = { open: true, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-edit": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (folder) S.fold = { open: false, editing: folder.id, name: folder.name, rule: folder.rule || "", error: "" };
+      updatePage();
+      break;
+    }
+    case "fold-cancel":
+      S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-delete": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (S.hist.filter === `folder:${target.dataset.id}`) S.hist.filter = "all";
+      await changeFolder({ action: "delete", id: Number(target.dataset.id) }, (r) => `Deleted ${folder?.name || "the folder"}${r.moved ? `; its ${fmt(r.moved)} ${plural(r.moved, "item")} stay in History` : ""}`);
+      break;
+    }
     case "tpl-new":
       S.tpl = templateDraft(null);
       updatePage();
@@ -2760,6 +2996,12 @@ function onInput(event) {
     S.askMtg.question = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
+  } else if (kind === "fold-name" || kind === "fold-rule") {
+    S.fold[kind.slice(5)] = event.target.value;
+  } else if (kind === "new-folder-name") {
+    if (S.newFolder) S.newFolder.name = event.target.value;
+  } else if (kind === "title-text") {
+    if (S.titleEdit) S.titleEdit.text = event.target.value;
   } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
     S.tpl[kind.slice(4)] = event.target.value;
   } else if (kind === "dict-query") {
@@ -2798,6 +3040,14 @@ function onChange(event) {
     setStyle(event.target);
     return;
   }
+  if (event.target.dataset.input === "item-folder" && S.sel != null) {
+    chooseFolder(event.target, [S.sel]);
+    return;
+  }
+  if (event.target.dataset.input === "bulk-folder") {
+    chooseFolder(event.target, [...S.multi]);
+    return;
+  }
   if (event.target.dataset.input === "xform-app") {
     S.xform.app = event.target.value;
     return;
@@ -2825,6 +3075,31 @@ async function onSubmit(event) {
   if (voiceForm) {
     event.preventDefault();
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  const folderForm = event.target.closest('[data-form="folder"]');
+  if (folderForm) {
+    event.preventDefault();
+    const data = new FormData(folderForm);
+    const body = { name: String(data.get("name") || ""), rule: String(data.get("rule") || "") };
+    if (S.fold.editing != null) {
+      await changeFolder({ action: "update", id: S.fold.editing, ...body }, (r) => `Saved ${r.folder.name}`);
+    } else {
+      await changeFolder({ action: "create", ...body }, (r) => `Made ${r.folder.name}`);
+    }
+    return;
+  }
+  const newFolder = event.target.closest('[data-form="new-folder"]');
+  if (newFolder) {
+    event.preventDefault();
+    const name = String(new FormData(newFolder).get("name") || "").trim();
+    if (name) await makeFolder(name);
+    return;
+  }
+  const titleForm = event.target.closest('[data-form="title"]');
+  if (titleForm) {
+    event.preventDefault();
+    if (S.titleEdit) await saveTitle(S.titleEdit.id, String(new FormData(titleForm).get("title") || ""));
     return;
   }
   const tplForm = event.target.closest('[data-form="tpl"]');
@@ -3234,8 +3509,9 @@ function spark(values, from, to) {
 }
 
 function appName(item) {
-  if (item.mode === "note") return "Voice note";
-  if (item.mode === "meeting") return "Meeting";
+  const title = String(item.metadata?.title || "").trim();
+  if (item.mode === "note") return title || "Voice note";
+  if (item.mode === "meeting") return title || (item.app_name ? `${item.app_name} call` : "Meeting");
   if (item.mode === "command") return item.app_name ? `Command in ${appLabel(item.app_name)}` : "Command";
   return appLabel(item.app_name) || "Dictation";
 }
