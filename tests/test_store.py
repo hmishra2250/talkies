@@ -526,3 +526,48 @@ def test_retention_keeps_the_only_copy_of_what_was_never_transcribed(tmp_path: P
         (unheard, unheard_audio),
     ]:
         assert store.get(kept)["audio_path"] == str(audio) and audio.exists()
+
+
+def test_retention_rechecks_a_row_a_retry_failed_meanwhile(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    audio = tmp_path / "dictation.wav"
+    audio.write_bytes(b"audio")
+    row = store.save(
+        mode="dictation", text="words", raw_text="words", audio_path=audio, note_path=None,
+        metadata={}, status="pasted",
+    )  # fmt: skip
+    with sqlite3.connect(store.database) as connection:
+        connection.execute("UPDATE transcripts SET created_at = '2020-01-01T00:00:00+00:00'")
+    connect = store._connect
+
+    class Racing:
+        """The pruning connection; a retry fails the row right after the rows are listed."""
+
+        def __init__(self):
+            self.inner = connect()
+
+        def __enter__(self):
+            self.inner.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self.inner.__exit__(*exc)
+
+        def commit(self):
+            self.inner.commit()
+
+        def execute(self, sql, params=()):
+            result = self.inner.execute(sql, params)
+            if sql.lstrip().startswith("SELECT"):
+                rows = result.fetchall()
+                with connect() as retry:
+                    retry.execute("UPDATE transcripts SET status = 'failed', text = ''")
+                return type("Rows", (), {"fetchall": lambda _self: rows})()
+            return result
+
+    monkeypatch.setattr(store, "_connect", Racing)
+    assert store.prune_audio(14) == 0
+    monkeypatch.setattr(store, "_connect", connect)
+    assert store.get(row)["audio_path"] == str(audio) and audio.exists()
