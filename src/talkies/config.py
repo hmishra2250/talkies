@@ -112,6 +112,10 @@ class BehaviorConfig:
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
     separate_speakers: bool = True
+    # A meeting's microphone and call channels: "mixed" transcribes them as one, each line
+    # labelled You or Them by the louder side; "separate" transcribes each side by itself (keeps
+    # more of two people talking at once, but takes about 1.6x the time; see live.py).
+    meeting_channels: str = "mixed"
     # Recognise people named in earlier meetings by their voice (kept on this machine only).
     remember_voices: bool = True
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
@@ -230,6 +234,9 @@ spoken_lists = true
 remove_verbal_tics = true
 # After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
 separate_speakers = true
+# "separate" transcribes your microphone and the call each by itself: more of two people
+# talking at once is kept, but it takes longer. "mixed" transcribes them together.
+meeting_channels = "mixed"
 # Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
 remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.

@@ -8,9 +8,11 @@ server show while the meeting is still going; at the end only the unread tail is
 so stopping a long meeting is quick.
 
 Meetings are recorded in stereo, microphone on the left and the speaker output on the right.
-Each side is transcribed by itself, so its lines are "you" or "them" (``by_channel``); mixed
-to one, each line is labelled by the side that was louder while it was spoken. A mono
-recording (voice notes, a Linux meeting without the speakers' monitor) has no labels.
+Mixed to one (the default), each line is labelled by the side that was louder while it was
+spoken; with ``by_channel`` (``behavior.meeting_channels = "separate"``) each side is
+transcribed by itself, so its lines are "you" or "them". Against AMI's human transcripts that
+kept more words said over someone else, but took about 1.6x the time. A mono recording (voice
+notes, a Linux meeting without the speakers' monitor) has no labels.
 """
 
 from __future__ import annotations

@@ -296,13 +296,14 @@ class LastPaste:
 
 
 def _transcribe_again(
-    transcriber: Any, path: Path, item: dict[str, Any]
+    transcriber: Any, path: Path, item: dict[str, Any], *, by_channel: bool = False
 ) -> tuple[str, dict[str, Any]]:
     """A saved recording through ``transcriber`` again.
 
-    A meeting whose lines were labelled by speaker is labelled again, the way it was while it
-    recorded (each side transcribed by itself), so the voices named on its lines can go back on
-    them. Anything else, or audio that can't be read that way, is transcribed as one text.
+    A meeting whose lines were labelled by speaker is labelled again, the way a meeting is while
+    it records (its sides mixed, or each by itself with ``by_channel``), so the voices named on
+    its lines can go back on them. Anything else, or audio that can't be read that way, is
+    transcribed as one text.
     """
 
     previous = json.loads(str(item.get("metadata_json") or "{}"))
@@ -314,7 +315,7 @@ def _transcribe_again(
                 found = wav_data_offset(handle.read(4096))
             if found is not None and found[2] == 16000:  # what transcribe_samples takes
                 live = LiveTranscript(
-                    path, words or samples, fill_holes=_careful(transcriber), by_channel=True
+                    path, words or samples, fill_holes=_careful(transcriber), by_channel=by_channel
                 )
                 segments = live.finish()  # the whole file as one piece: no step() first
                 if segments:
@@ -767,7 +768,7 @@ class TalkiesService:
                 destination,
                 words if meeting else transcribe_samples,
                 fill_holes=_careful(self.transcriber) if meeting else None,
-                by_channel=mode == "meeting",
+                by_channel=mode == "meeting" and self._channels_apart(),
             )
             live.start()
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
@@ -851,6 +852,12 @@ class TalkiesService:
             self.recorder.config = saved if saved is not None else self.config.audio
         LOG.warning("%s isn't connected; recording with the system default microphone", chosen)
         notify("Using the system default microphone", f"{chosen} isn’t connected", urgency="low")
+
+    def _channels_apart(self) -> bool:
+        """Whether a meeting's microphone and call are transcribed each by itself
+        (``behavior.meeting_channels``); otherwise mixed, as by default."""
+
+        return self.config.behavior.meeting_channels == "separate"
 
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
@@ -1668,7 +1675,9 @@ class TalkiesService:
         else:
             publish({"kind": "work", "message": "Transcribing"})
             try:
-                raw_text, metadata = _transcribe_again(self.transcriber, path, item)
+                raw_text, metadata = _transcribe_again(
+                    self.transcriber, path, item, by_channel=self._channels_apart()
+                )
             except Exception as exc:
                 publish(
                     {"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"}
@@ -2330,7 +2339,9 @@ class TalkiesService:
                 loaded_now = True
             self._alternate_used = time.monotonic()
             try:
-                raw_text, metadata = _transcribe_again(self._alternate[1], path, item)
+                raw_text, metadata = _transcribe_again(
+                    self._alternate[1], path, item, by_channel=self._channels_apart()
+                )
             finally:
                 self._alternate_used = time.monotonic()
         return raw_text, {**metadata, "model": model, "_loaded_now": loaded_now}
