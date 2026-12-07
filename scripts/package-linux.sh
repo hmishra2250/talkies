@@ -153,6 +153,7 @@ fi
 cat > "$STAGED/talkies-package.json" <<EOF
 {
   "version": "$VERSION",
+  "prefix": "$PREFIX/python",
   "command": "$COMMAND",
   "window": "$LAUNCHER",
   "unit": "$UNIT",

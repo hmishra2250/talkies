@@ -259,6 +259,18 @@ def test_package_info_only_in_a_packaged_install(tmp_path, monkeypatch) -> None:
     assert package.info()["command"] == "/usr/bin/talkies"
 
 
+def test_an_unpacked_copy_of_the_package_is_not_an_install(tmp_path, monkeypatch) -> None:
+    # dpkg-deb -x to look inside: its first command must not set this user up for /usr/bin.
+    from talkies import package
+
+    data = _packaged(tmp_path, monkeypatch, prefix="/opt/talkies/python")
+    assert data["prefix"] == "/opt/talkies/python" and package.info() is None
+    assert install.user_setup_needed(tmp_path) is None
+    assert install.talkies_command()[0] != "/usr/bin/talkies"
+    _packaged(tmp_path, monkeypatch, prefix=str(tmp_path / "prefix"))
+    assert package.info()["command"] == "/usr/bin/talkies"
+
+
 def test_a_packaged_install_runs_the_packaged_command_not_its_python(tmp_path, monkeypatch) -> None:
     from talkies import package
 
