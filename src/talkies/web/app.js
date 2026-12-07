@@ -2389,6 +2389,7 @@ const SWITCHES = [
   ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device"],
+  ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time"],
   ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History"],
 ];
 

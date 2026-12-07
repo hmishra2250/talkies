@@ -153,11 +153,11 @@ def test_meeting_channels_are_mixed_unless_set_apart(tmp_path: Path) -> None:
 
     from talkies.config import DEFAULT_CONFIG
 
-    assert tomllib.loads(DEFAULT_CONFIG)["behavior"]["meeting_channels"] == "mixed"
-    assert load_config(tmp_path / "missing.toml").behavior.meeting_channels == "mixed"
+    assert tomllib.loads(DEFAULT_CONFIG)["behavior"]["separate_channels"] is False
+    assert load_config(tmp_path / "missing.toml").behavior.separate_channels is False
     path = tmp_path / "config.toml"
-    path.write_text('[behavior]\nmeeting_channels = "separate"\n', encoding="utf-8")
-    assert load_config(path).behavior.meeting_channels == "separate"
+    path.write_text("[behavior]\nseparate_channels = true\n", encoding="utf-8")
+    assert load_config(path).behavior.separate_channels is True
 
 
 def test_the_default_config_names_the_background() -> None:

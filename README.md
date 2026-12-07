@@ -509,8 +509,8 @@ Talkies is built for a computer that only you log in to. Three things to know:
   speak"; off by default) the pill shows the last few words heard, about once a second; what
   is pasted is still the final transcription.
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
-- "You" and "Them" come from the louder channel. `behavior.meeting_channels = "separate"`
-  transcribes your microphone and the call each by itself instead: more of two people
+- "You" and "Them" come from the louder channel. The Settings switch "Transcribes your mic and the call
+  separately" (`behavior.separate_channels`) transcribes your microphone and the call each by itself instead: more of two people
   talking at once is kept, but it takes about 1.6x the time. People in the room with you, on your
   microphone, are told apart from you after the meeting ("In the room") once Talkies knows
   your voice, which it learns from your kept dictation audio; without that they stay "You".

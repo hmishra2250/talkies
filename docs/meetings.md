@@ -49,7 +49,8 @@ silent chunks, and transcribes the rest with the already-loaded model. Each segm
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
 segments become the saved text. Voice notes use the same path in mono, without labels.
 
-With `behavior.meeting_channels = "separate"` (off by default) each chunk's two channels are
+With the Settings switch "Transcribes your mic and the call separately" on
+(`behavior.separate_channels`, off by default) each chunk's two channels are
 transcribed and hole-filled by themselves and labelled by channel, and "Transcribe again"
 does the same. Scored against AMI's human word transcripts (three excerpts, four chunk
 phases) it kept more words said over the other side (correctly attributed overlap words

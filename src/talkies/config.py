@@ -115,10 +115,11 @@ class BehaviorConfig:
     # How: "nemotron" (Nemotron finds who spoke when, voiceprints split anyone it ran together),
     # "classic" (pyannote segmentation and clustering), or "auto": Nemotron once downloaded.
     speaker_separation: str = "auto"
-    # A meeting's microphone and call channels: "mixed" transcribes them as one, each line
-    # labelled You or Them by the louder side; "separate" transcribes each side by itself (keeps
-    # more of two people talking at once, but takes about 1.6x the time; see live.py).
-    meeting_channels: str = "mixed"
+    # A meeting's microphone and call transcribed each by itself, rather than mixed with each line
+    # labelled You or Them by the louder side. It keeps more of two people talking at once (60%
+    # of their words against 36%, against human transcripts) but takes about 1.6x the time, over
+    # the 1.5x allowed for it, so it is off until tried on real calls; see live.py.
+    separate_channels: bool = False
     # Recognise people named in earlier meetings by their voice (kept on this machine only).
     remember_voices: bool = True
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
@@ -239,9 +240,9 @@ remove_verbal_tics = true
 separate_speakers = true
 # How: "auto" (Nemotron once downloaded, else the classic way), "nemotron" or "classic".
 speaker_separation = "auto"
-# "separate" transcribes your microphone and the call each by itself: more of two people
-# talking at once is kept, but it takes longer. "mixed" transcribes them together.
-meeting_channels = "mixed"
+# Transcribe your microphone and the call each by itself: more of two people talking at once
+# is kept, but it takes longer.
+separate_channels = false
 # Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
 remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.

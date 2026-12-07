@@ -327,6 +327,7 @@ def _transcribe_again(
                         "duration": round(frames / rate, 2),
                         "model": getattr(config, "model", None),
                         "backend": transcriber.backend,
+                        "channels": "separate" if by_channel else "mixed",
                         "segments": [segment.as_dict() for segment in segments],
                     }
         except Exception as exc:  # noqa: BLE001 - the whole file as one text still works
@@ -424,6 +425,7 @@ SWITCHES = (
     "sound_cues",
     "keep_dictation_audio",
     "live_words",
+    "separate_channels",
 )
 
 
@@ -855,9 +857,9 @@ class TalkiesService:
 
     def _channels_apart(self) -> bool:
         """Whether a meeting's microphone and call are transcribed each by itself
-        (``behavior.meeting_channels``); otherwise mixed, as by default."""
+        (``behavior.separate_channels``); otherwise mixed, as by default."""
 
-        return self.config.behavior.meeting_channels == "separate"
+        return bool(self.config.behavior.separate_channels)
 
     def _finish_live(self, active: ActiveRecording) -> tuple[str, dict[str, Any]] | None:
         """The live transcript, finished; None when there was none or it failed."""
@@ -875,6 +877,11 @@ class TalkiesService:
             "model": self._model_name,
             "backend": self.transcriber.backend,
             "live": True,
+            **(
+                {"channels": "separate" if live.by_channel else "mixed"}
+                if active.mode == "meeting"
+                else {}
+            ),
             "segments": [segment.as_dict() for segment in segments],
         }
         return " ".join(segment.text for segment in segments).strip(), metadata
