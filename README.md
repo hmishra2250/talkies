@@ -153,7 +153,7 @@ the Mac disk image or the Linux package yourself.
 
 | | From source | Self-contained package |
 | --- | --- | --- |
-| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<version>-arm64.dmg` |
+| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<version>-arm64.dmg` (macOS 14.2+, Apple silicon) |
 | **Ubuntu / Debian (X11)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
 
 ### macOS
