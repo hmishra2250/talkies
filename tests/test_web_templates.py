@@ -106,3 +106,35 @@ return { editing, filled, toast: nodes.toast.textContent, template: S.template,
         "template": "general",
         "gone": True,
     }
+
+
+def test_a_templates_instructions_are_summed_up_without_markdown_or_a_broken_word(
+    tmp_path: Path,
+) -> None:
+    """Found in the headless visual check: Settings showed built-ins' raw **marks**, cut
+    mid-word ("**Acti")."""
+
+    result = run_page(
+        tmp_path,
+        """
+const general = "Write up notes for this meeting in Markdown: a two or three sentence "
+  + "**Summary**; **Key points** as short bullets; **Decisions**; and **Action items** as a "
+  + "checklist (- [ ] owner: task, by when) using only owners and dates that were actually said.";
+return { long: templateSummary(general), short: templateSummary("Notes for **the team**.") };
+""",
+    )
+    assert result["short"] == "Notes for the team."
+    assert "**" not in result["long"] and result["long"].endswith("…")
+    assert result["long"].startswith("A two or three sentence Summary; Key points")
+    assert len(result["long"]) <= 141
+    assert result["long"][:-1].split()[-1] in [
+        "checklist",
+        "(-",
+        "[",
+        "]",
+        "owner:",
+        "task,",
+        "by",
+        "when)",
+        "using",
+    ]

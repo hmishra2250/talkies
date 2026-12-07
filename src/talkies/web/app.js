@@ -145,6 +145,7 @@ const S = {
   hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
+  anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
   folders: [], // { id, name, rule, count } (/api/folders)
   // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
   fold: { open: false, editing: null, name: "", rule: "", error: "" },
@@ -418,6 +419,8 @@ async function loadHistory({ reset = false, append = false } = {}) {
     const shown = new Set(S.hist.items.map((item) => item.id));
     for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
     if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
+    if (S.multi.size === 1) S.sel = [...S.multi][0]; // one left: it is the item shown
+    if (S.multi.size <= 1) S.multi.clear();
   }
   if (!S.hist.items.some((item) => item.id === S.sel)) {
     S.sel = S.hist.items[0]?.id ?? null;
@@ -1553,7 +1556,8 @@ async function changeDestination(body, done) {
 /* Folders: where an item is filed, chosen in its pane, or for several chosen in the list. */
 
 function folderOptions(current) {
-  return `<option value=""${current == null ? " selected" : ""}>None</option>${S.folders
+  // undefined: several items in different folders, so none of these is chosen ("Choose…" is).
+  return `<option value=""${current === null ? " selected" : ""}>None</option>${S.folders
     .map((f) => `<option value="${f.id}"${f.id === current ? " selected" : ""}>${esc(f.name)}</option>`)
     .join("")}<option value="new">New folder…</option>`;
 }
@@ -1582,12 +1586,16 @@ function bulkCard() {
 // Click with ⌘ (Ctrl) to add or take out one more; with Shift, everything from the one shown.
 function selectMany(id, range) {
   if (!S.multi.size && S.sel != null) S.multi.add(S.sel);
-  if (range && S.sel != null) {
+  const from = S.anchor ?? S.sel;
+  if (range && from != null) {
     const ids = S.hist.items.map((item) => item.id);
-    const [a, b] = [ids.indexOf(S.sel), ids.indexOf(id)].sort((x, y) => x - y);
+    const [a, b] = [ids.indexOf(from), ids.indexOf(id)].sort((x, y) => x - y);
     if (a >= 0) ids.slice(a, b + 1).forEach((each) => S.multi.add(each));
-  } else if (S.multi.has(id)) S.multi.delete(id);
-  else S.multi.add(id);
+  } else {
+    if (S.multi.has(id)) S.multi.delete(id);
+    else S.multi.add(id);
+    S.anchor = id;
+  }
   if (S.multi.size <= 1) {
     S.sel = S.multi.size ? [...S.multi][0] : id;
     S.multi.clear();
@@ -2687,13 +2695,23 @@ function templateLabel(id) {
   return S.templates.find((t) => t.id === id)?.label || "";
 }
 
+/* A template's instructions in a line: without the Markdown marks and the "Write up … in
+   Markdown:" opening every built-in shares, cut at a word with an ellipsis. */
+function templateSummary(text, limit = 140) {
+  let line = compact(text).replace(/\*\*/g, "").replace(/^Write up [^:]{0,80}? in Markdown:\s*/i, "");
+  line = line.charAt(0).toUpperCase() + line.slice(1);
+  if (line.length <= limit) return line;
+  const cut = line.slice(0, limit);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), limit - 20)).replace(/[\s,;:.]+$/, "")}…`;
+}
+
 function templateGroup() {
   if (!S.templates.length) return null;
   const t = S.tpl;
   const rows = S.templates
     .filter((tpl) => tpl.id !== t.editing)
     .map((tpl) => {
-      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : compact(tpl.instructions).slice(0, 140);
+      const what = tpl.sections?.length ? `Sections: ${tpl.sections.join(", ")}` : templateSummary(tpl.instructions);
       const dup = `<button type="button" class="btn" data-action="tpl-duplicate" data-id="${esc(tpl.id)}">Duplicate</button>`;
       const own = tpl.builtin
         ? ""
@@ -2969,6 +2987,7 @@ async function onClick(event) {
       S.titleEdit = null;
       S.send = null;
       S.sel = Number(target.dataset.id);
+      S.anchor = S.sel;
       S.editing = false;
       S.reading = narrow();
       S.backTo = "";
