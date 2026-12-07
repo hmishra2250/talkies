@@ -162,6 +162,8 @@ the Mac disk image or the Linux package yourself.
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/install-macos.sh
 ```
 
+<p align="center"><img src="docs/images/mac-window.png" width="800" alt="The Talkies window on a Mac in dark mode, on its Meetings page: a question box for past meetings, buttons to ask Claude or ChatGPT about the last meeting, and four past meetings from Zoom, Google Meet and Teams."></p>
+
 The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
 `~/Applications/Talkies.app`, adds a login item, and opens it. A microphone icon appears in the
 menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
