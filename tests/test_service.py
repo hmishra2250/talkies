@@ -809,9 +809,12 @@ def test_live_transcript_answers_while_idle(tmp_path: Path, monkeypatch) -> None
     }
 
 
-def _live_meeting(tmp_path: Path, monkeypatch, *, apart: bool = False) -> TalkiesService:
+def _live_meeting(
+    tmp_path: Path, monkeypatch, *, apart: bool = False, live_speakers: bool = False
+) -> TalkiesService:
     instance = service(tmp_path, monkeypatch)
     instance.config.behavior.separate_channels = apart
+    instance.config.behavior.live_speakers = live_speakers
     monkeypatch.setattr("talkies.live.find_speech", _all_speech)
     instance.recorder = StereoMeetingRecorder()
     instance.transcriber = LiveTranscriber()
@@ -2074,7 +2077,7 @@ def test_the_call_and_the_room_are_told_apart_in_one_process(tmp_path, monkeypat
     tid = instance.store.save(
         mode="meeting", text="hello", audio_path=None, note_path=None, metadata={}
     )
-    calls, seen = [], []
+    calls, seen, shown = [], [], []
 
     def run_channels(_path, channels, *, progress=None):
         calls.append(channels)
@@ -2084,12 +2087,16 @@ def test_the_call_and_the_room_are_told_apart_in_one_process(tmp_path, monkeypat
                 seen.append(
                     json.loads(instance.store.get(tid)["metadata_json"]).get("voices_progress")
                 )
+        working = instance.handle({"command": "voices", "transcript_id": tid})
+        shown.append((working["status"], working.get("progress")))
         return {channel: found for channel in channels}
 
     monkeypatch.setattr("talkies.daemon.diarize.run_channels", run_channels)
     assert instance._separate_voices(tid, tmp_path / "unused.wav")["ok"]
     assert calls == [(1, 0)]
     assert seen == [0.25, 0.5, 0.75, 0.99]
+    assert shown == [("working", 0.99)]  # what `talkies speakers` and the window read
+    assert "progress" not in instance.handle({"command": "voices", "transcript_id": tid})
     assert "voices_progress" not in json.loads(instance.store.get(tid)["metadata_json"])
 
 
@@ -3230,7 +3237,7 @@ def test_the_calls_voices_are_labelled_live_and_their_names_kept(tmp_path, monke
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", _HeardSpeakers)
     monkeypatch.setattr("talkies.daemon.live_speakers.available", lambda _method: True)
-    instance = _live_meeting(tmp_path, monkeypatch)
+    instance = _live_meeting(tmp_path, monkeypatch, live_speakers=True)
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     assert instance.active.speakers is not None
     instance.active.live.step(final=True)  # the call's line too
@@ -3264,7 +3271,7 @@ def test_no_live_labels_without_telling_speakers_apart(tmp_path, monkeypatch) ->
     monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", _HeardSpeakers)
     monkeypatch.setattr("talkies.daemon.live_speakers.available", lambda _method: True)
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.live_speakers = False
+    assert not instance.config.behavior.live_speakers  # off until it passes its gates
     assert not instance._live_speakers_on()
     instance.config.behavior.live_speakers = True
     instance.config.behavior.separate_speakers = False

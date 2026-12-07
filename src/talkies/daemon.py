@@ -3024,6 +3024,11 @@ class TalkiesService:
             "ok": True,
             "transcript_id": int(row["id"]),
             "status": metadata.get("voices_status"),
+            **(
+                {"progress": metadata["voices_progress"]}
+                if metadata.get("voices_status") == "working" and metadata.get("voices_progress")
+                else {}
+            ),
             "voices": listing,
             # Who the calendar says was invited and no voice is named after yet.
             "invited": invited["invited"],

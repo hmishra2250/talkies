@@ -3446,7 +3446,7 @@ const SWITCHES = [
   ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
   ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "recordings"],
   ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
-  ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most; told apart again after the meeting", "meetings"],
+  ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most and about 0.7 GB of memory; told apart again after the meeting", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
