@@ -326,6 +326,8 @@ class _DashboardContext:
                 "keep_dictation_audio": None,
                 "replacements": [],
                 "snippets": [],
+                "transforms": [],
+                "apps": [],
                 "background": "rich",
             }
         transcription = getattr(config, "transcription", None)
@@ -378,6 +380,17 @@ class _DashboardContext:
                     key=lambda pair: pair[0].casefold(),
                 )
             ],
+            # Rewrite by app: each app's instruction, the apps dictated into (to add one for),
+            # and how long the local model is given.
+            "transforms": [
+                {"app": app, "instruction": instruction}
+                for app, instruction in sorted(
+                    (getattr(config, "transforms", {}) or {}).items(),
+                    key=lambda pair: pair[0].casefold(),
+                )
+            ],
+            "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
+            "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
         }
 
     def hotkey(self) -> dict[str, object]:
@@ -517,6 +530,34 @@ class _DashboardContext:
         window.background = background
         return self.settings()
 
+    def update_transform(self, app: str, instruction: str | None) -> dict[str, object]:
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        response = self.target.handle(
+            {
+                "command": "remove_transform" if instruction is None else "set_transform",
+                "app": app,
+                "instruction": instruction,
+            }
+        )
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
+    def transform(self, transcript_id: int, action: str) -> dict[str, object]:
+        """Put a rewritten dictation back as said, or rewrite it again; the row as it is now."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This requires the Talkies service")
+        response = self.target.handle(
+            {"command": "transform_transcript", "transcript_id": transcript_id, "action": action}
+        )
+        if not isinstance(response, dict):
+            raise DashboardError(HTTPStatus.INTERNAL_SERVER_ERROR, "Invalid response")
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.CONFLICT, str(response.get("error") or "Failed"))
+        return self.get(transcript_id)
+
     def update_snippet(self, trigger: str, expansion: str | None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Snippets require the service")
@@ -648,6 +689,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path == "/api/transforms":
+                payload = self._read_json()
+                instruction = payload.get("instruction")
+                settings = self.server.context.update_transform(
+                    str(payload.get("app", "")),
+                    None if instruction is None else str(instruction),
+                )
+                self._send_json({"ok": True, "settings": settings})
+                return
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json(
                     MAX_NOTES_BODY_BYTES if parsed.path == "/api/meeting/notes" else MAX_BODY_BYTES
@@ -673,6 +723,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/retry"))
                 model = self._read_json().get("model") if self._has_body() else None
                 item = self.server.context.retry(transcript_id, str(model) if model else None)
+                self._send_json({"ok": True, "item": item})
+                return
+            if parsed.path.endswith("/transform"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/transform"))
+                action = str(self._read_json().get("action") or "")
+                item = self.server.context.transform(transcript_id, action)
                 self._send_json({"ok": True, "item": item})
                 return
             if parsed.path.endswith("/compare"):

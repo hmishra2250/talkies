@@ -138,6 +138,9 @@ class BehaviorConfig:
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
     # saves it. Empty turns the chord off. Linux has a desktop shortcut instead (Ctrl+Super+N).
     note_key: str = "n"
+    # How long a rewrite by app (see Config.transforms) may take, finding the local model
+    # included, before the dictation is pasted as spoken instead.
+    transform_timeout_seconds: float = 4.0
 
 
 # The field of colour behind the window (design system v2, "Glass and gradient"): the rich
@@ -162,6 +165,10 @@ class Config:
     # How dictations read per kind of app (messages, email, code, other) or per app by name:
     # "as-said", "formal", "casual" (no final full stop) or "lowercase".
     styles: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_STYLES))
+    # App name -> an instruction a local model applies to every dictation into that app before
+    # it is pasted ("Slack" -> "Turn this into a short, friendly Slack message"). None by
+    # default; see transforms.py.
+    transforms: dict[str, str] = field(default_factory=dict)
     window: WindowConfig = field(default_factory=WindowConfig)
 
 
@@ -239,12 +246,18 @@ hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).
 note_key = "n"
+# Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
+transform_timeout_seconds = 4
 
 [window]
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
 background = "rich"
 
-# Exact, case-insensitive phrase substitutions applied after transcription.
+# Rewrite dictations into an app with the model on this computer (the notes model above) before
+# they are pasted. None by default; for example: "Slack" = "Turn this into a short, friendly
+# Slack message". If the model isn't running or takes too long, the dictation is pasted as said.
+[transforms]
+
 [styles]
 # How dictations read in each kind of app: "as-said", "formal", "casual" (no final full stop)
 # or "lowercase". Give one app its own by name, for example: "Slack" = "lowercase"
@@ -253,6 +266,7 @@ email = "as-said"
 code = "as-said"
 other = "as-said"
 
+# Exact, case-insensitive phrase substitutions applied after transcription.
 [replacements]
 "talkies" = "Talkies"
 """
@@ -289,6 +303,11 @@ def load_config(path: Path | None = None) -> Config:
     replacements = _section(raw, "replacements")
     snippets = _section(raw, "snippets")
     styles = {**_DEFAULT_STYLES, **{str(k): str(v) for k, v in _section(raw, "styles").items()}}
+    transforms = {
+        str(app).strip(): str(instruction).strip()
+        for app, instruction in _section(raw, "transforms").items()
+        if str(app).strip() and str(instruction).strip()
+    }
     background = _section(raw, "window").get("background")
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
@@ -305,6 +324,7 @@ def load_config(path: Path | None = None) -> Config:
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
         styles=styles,
+        transforms=transforms,
         window=WindowConfig(background=background if background in BACKGROUNDS else "rich"),
     )
 
@@ -412,6 +432,10 @@ def save_replacements(replacements: dict[str, str], path: Path | None = None) ->
 
 def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
+
+
+def save_transforms(transforms: dict[str, str], path: Path | None = None) -> None:
+    _save_table("transforms", transforms, path)
 
 
 def _header(name: str) -> str:

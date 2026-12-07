@@ -216,3 +216,35 @@ def test_the_dashboard_key_is_written_for_the_owner_alone(tmp_path, monkeypatch)
     path.write_text("short\n")
     assert config.read_dashboard_token() is None
     assert [p.name for p in path.parent.iterdir()] == ["dashboard-token"]  # no temporary left
+
+
+def test_rewrites_by_app_are_off_until_one_is_saved_and_keep_the_rest(tmp_path: Path) -> None:
+    from talkies.config import DEFAULT_CONFIG, save_transforms
+
+    path = tmp_path / "config.toml"
+    path.write_text(DEFAULT_CONFIG)
+    fresh = load_config(path)
+    assert fresh.transforms == {} and fresh.behavior.transform_timeout_seconds == 4
+    assert load_config(tmp_path / "missing.toml").transforms == {}
+
+    slack = 'Turn this into a short, friendly "Slack" message'
+    save_transforms({"Slack": slack, "Microsoft Outlook": "A short email"}, path)
+    saved = load_config(path)
+    assert saved.transforms == {"Slack": slack, "Microsoft Outlook": "A short email"}
+    # Everything around the table is as it was, comments included.
+    assert saved.styles == fresh.styles and saved.replacements == fresh.replacements
+    assert "# Exact, case-insensitive phrase substitutions" in path.read_text()
+    save_transforms({}, path)
+    assert load_config(path).transforms == {}
+    assert load_config(path).styles == fresh.styles
+
+
+def test_blank_rewrites_are_ignored_and_the_timeout_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[behavior]\ntransform_timeout_seconds = 2.5\n\n[transforms]\n"Slack" = " Shorter "\n'
+        '"Mail" = ""\n'
+    )
+    config = load_config(path)
+    assert config.transforms == {"Slack": "Shorter"}
+    assert config.behavior.transform_timeout_seconds == 2.5

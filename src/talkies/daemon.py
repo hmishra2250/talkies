@@ -44,6 +44,7 @@ from .config import (
     save_replacements,
     save_setting,
     save_snippets,
+    save_transforms,
     secure_user_dirs,
     state_dir,
     write_dashboard_token,
@@ -86,6 +87,7 @@ from .text import (
     vocabulary_terms,
 )
 from .transcriber import AUTO_LANGUAGE, make_transcriber, resolve_model
+from .transforms import MAX_INSTRUCTION_CHARS, Rewrite, instruction_for, rewrite, timeout_seconds
 from .writeup import (
     COMMAND_SYSTEM,
     DEFAULT_TEMPLATE,
@@ -1335,6 +1337,20 @@ class TalkiesService:
                 "error": None,
                 "status": "empty",
             }
+        rewritten = None
+        if active.mode == "dictation" and text and not cancelled:
+            # Rewrite by app: the user's instruction for this app, applied by the local model
+            # before the text is saved and pasted (as spoken if that fails; see transforms.py).
+            rewritten = self._rewrite_for_app(active.app_name, text)
+            if rewritten is not None:
+                text = rewritten.text
+                metadata = {**metadata, "transform": rewritten.metadata}
+                timing["transform"] = rewritten.metadata["seconds"]
+                if submit and rewritten.fallback is None:
+                    # "Press enter" said over a rewrite: the model's words are pasted, never
+                    # sent unseen. The user reads them and presses Return themselves.
+                    submit = False
+                    metadata = {**metadata, "submitted": False, "send_held": True}
         saved_audio = path if keep_audio else None
         note_path = None
         if active.mode in {"note", "meeting"} and text:
@@ -1388,7 +1404,13 @@ class TalkiesService:
                 self.store.set_status(transcript_id, "failed")
                 LOG.warning("Injection failed: %s", injection_error)
                 notify("Couldn’t paste", f"Saved in History. {injection_error}", urgency="critical")
-            timing["paste"] = time.perf_counter() - clock - timing["audio"] - timing["transcribe"]
+            timing["paste"] = (
+                time.perf_counter()
+                - clock
+                - timing["audio"]
+                - timing["transcribe"]
+                - timing.get("transform", 0.0)
+            )
         if timing.get("transcribe") is not None and transcript_id is not None:
             # Where the wait went, from key release: kept with the item and in the log.
             timing = {key: round(value, 3) for key, value in timing.items()}
@@ -1428,18 +1450,39 @@ class TalkiesService:
         elif injection_error:
             publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
         elif active.mode == "dictation":
-            notify("Dictation pasted", words, urgency="low")
-            if self.config.behavior.paste:
+            fallback = rewritten.fallback if rewritten else None
+            pasted = self.config.behavior.paste
+            if fallback:
+                # The rewrite didn't happen: the pill says the text went in as spoken, and why.
+                verb = "Pasted as spoken" if pasted else "Copied as spoken"
+                notify(verb, fallback, urgency="low")
+                publish(
+                    {
+                        "kind": "done",
+                        "message": verb,
+                        "detail": fallback,
+                        **({"action": "undo_paste"} if pasted else {}),
+                    }
+                )
+            elif pasted:
+                notify("Dictation pasted", words, urgency="low")
                 app = _app_label(active.app_name)
                 publish(
                     {
                         "kind": "done",
                         "message": words,
-                        "detail": f"→ {app}" if app else "",
+                        "detail": "Rewritten, not sent: press Return to send"
+                        if metadata.get("send_held")
+                        else f"Rewritten for {app}"
+                        if rewritten
+                        else f"→ {app}"
+                        if app
+                        else "",
                         "action": "undo_paste",
                     }
                 )
             else:
+                notify("Dictation pasted", words, urgency="low")
                 publish({"kind": "done", "message": words, "detail": "Copied"})
         else:
             notify(
@@ -1469,6 +1512,108 @@ class TalkiesService:
                 else "saved"
             ),
         }
+
+    def _rewrite_for_app(
+        self,
+        app_name: str | None,
+        text: str,
+        *,
+        instruction: tuple[str, str] | None = None,
+        announce: bool = True,
+    ) -> Rewrite | None:
+        """The dictation rewritten by the instruction saved for its app; None when the app has
+        none (nothing is asked of any model then)."""
+
+        match = instruction or instruction_for(app_name, self.config.transforms)
+        if match is None:
+            return None
+        app, saved = match
+        behavior = self.config.behavior
+        if announce:
+            publish({"kind": "work", "message": "Rewriting", "detail": _app_label(app_name or app)})
+        # Local models only: the subscription CLIs take seconds to answer, and the user agreed
+        # to send them meeting transcripts, not what they dictate (see transforms.py).
+        result = rewrite(
+            text,
+            app,
+            saved,
+            url=behavior.notes_model_url,
+            model=behavior.notes_model,
+            timeout=timeout_seconds(behavior.transform_timeout_seconds),
+            find=find_model,
+            ask=chat,
+            clean=_strip_fences,
+        )
+        if result.fallback:
+            LOG.info(
+                "Not rewritten for %s: %s", app, result.metadata.get("error") or result.fallback
+            )
+        return result
+
+    def transform_transcript(self, transcript_id: int, action: str) -> dict[str, Any]:
+        """From History: put a rewritten dictation back as it was said ("undo"), or ask the
+        local model to rewrite it again ("retry"), with the app's instruction as it is now."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise ValueError("That dictation is no longer in History")
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        record = metadata.get("transform")
+        if not isinstance(record, dict) or not isinstance(record.get("original"), str):
+            raise ValueError("That dictation wasn’t rewritten")
+        original = record["original"]
+        if action == "undo":
+            text, record = original, {**record, "undone": True}
+        elif action == "retry":
+            match = instruction_for(row.get("app_name"), self.config.transforms) or (
+                str(record.get("app") or ""),
+                str(record.get("instruction") or ""),
+            )
+            if not match[1]:
+                raise ValueError("That app has no rewrite instruction now")
+            # Asked in the window, which says how it went: no pill over the user's work.
+            result = self._rewrite_for_app(
+                row.get("app_name"), original, instruction=match, announce=False
+            )
+            assert result is not None
+            if result.fallback:
+                # The row keeps what it had: a failed retry changes nothing.
+                return {"ok": False, "error": f"Not rewritten: {result.fallback}"}
+            text, record = result.text, result.metadata
+        else:
+            raise ValueError(f"Not an action: {action}")
+        # Every other key as the row has it when written (a name given meanwhile stays).
+        self.store.update_transcription(
+            transcript_id,
+            text=text,
+            raw_text=str(row.get("raw_text") or ""),
+            metadata={"transform": record},
+            status=str(row.get("status") or "saved"),
+            note_path=None,
+            keep=tuple(key for key in metadata if key != "transform"),
+        )
+        return {"ok": True, "transcript_id": transcript_id, "text": text}
+
+    def update_transform(self, app: str, instruction: str | None) -> dict[str, Any]:
+        """Add, change (same app, any case) or remove an app's rewrite instruction, and save it."""
+
+        app = " ".join(app.split())
+        if not app or len(app) > 100:
+            raise ValueError("The app's name must be 1–100 characters")
+        if instruction is not None:
+            instruction = " ".join(instruction.split())
+            if not instruction or len(instruction) > MAX_INSTRUCTION_CHARS:
+                raise ValueError(f"The instruction must be 1–{MAX_INSTRUCTION_CHARS} characters")
+        values = {
+            existing: saved
+            for existing, saved in self.config.transforms.items()
+            if existing.casefold() != app.casefold()
+        }
+        if instruction is not None:
+            values[app] = instruction
+        save_transforms(values)
+        self.config.transforms = values
+        return {"ok": True, "transforms": values}
 
     def retry_transcript(self, transcript_id: int, model: str | None = None) -> dict[str, Any]:
         """Transcribe a saved recording again, with the configured model or ``model``.
@@ -3001,6 +3146,11 @@ class TalkiesService:
             return self.people()
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
+        if command == "transform_transcript":
+            # Outside the lock: the model may take seconds, and a dictation needn't wait.
+            return self.transform_transcript(
+                int(request["transcript_id"]), str(request.get("action") or "")
+            )
         if command == "set_private":
             if request.get("started_at") and not request.get("transcript_id"):
                 target = self.active or self._finishing
@@ -3063,6 +3213,7 @@ class TalkiesService:
             "separate_voices",
             "people",
             "forget_person",
+            "transform_transcript",
         }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.
@@ -3194,6 +3345,12 @@ class TalkiesService:
                 )
             if command == "remove_snippet":
                 return self.update_snippet(str(request.get("trigger", "")), None)
+            if command == "set_transform":
+                return self.update_transform(
+                    str(request.get("app", "")), str(request.get("instruction", ""))
+                )
+            if command == "remove_transform":
+                return self.update_transform(str(request.get("app", "")), None)
             if command == "toggle":
                 mode = str(request.get("mode", "dictation"))
                 # A toggled recording runs until the next toggle: hands-free.

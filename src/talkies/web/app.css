@@ -786,6 +786,12 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .talk-key { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; }
 .talk-key .field { flex: 1 1 160px; width: auto; }
 .talk-key select.field { flex: 0 1 200px; }
+/* Rewrite by app: the add or edit form is the group's last row, on the rows' inner keyline. */
+.grp > .xform { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
+.grp > .fr + .xform { box-shadow: inset 0 1px 0 var(--hair); }
+.xform select.pop { width: 100%; max-width: none; }
+.addform.xform textarea.field { height: auto; min-height: 48px; }
+html[data-skin="gnome"] .addform.xform textarea.field { min-height: 56px; }
 
 /* ---------- toast ---------- */
 

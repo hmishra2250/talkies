@@ -574,6 +574,18 @@ class TranscriptStore:
             "streak": streak,
         }
 
+    def dictated_apps(self, limit: int = 40) -> list[str]:
+        """The apps dictated into, the most used first: Settings offers them for Rewrite by app."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT app_name FROM transcripts
+                   WHERE mode = 'dictation' AND trim(coalesce(app_name, '')) != ''
+                   GROUP BY app_name ORDER BY COUNT(*) DESC, app_name LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [str(name) for (name,) in rows]
+
     def term_counts(self, terms: list[str]) -> dict[str, int]:
         """How many times each dictionary term appears in transcripts that were kept."""
         if not terms:

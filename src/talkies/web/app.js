@@ -169,6 +169,9 @@ const S = {
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
+  // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
+  // editing names the app whose saved instruction is being changed.
+  xform: { app: "", text: "", editing: "" },
 };
 
 function go(page) {
@@ -299,6 +302,7 @@ async function loadHealth() {
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
   if (S.editing || notesDraft) return true;
+  if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -1125,7 +1129,7 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const failed = item.status === "failed";
   const text = failed ? "Didn’t catch that" : compact(item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
-  const diff = !failed && item.raw_text && !item.metadata?.source ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
+  const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
   const html = diff && diff.pairs.length ? diff.html : esc(text);
   const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
@@ -1152,7 +1156,8 @@ function detailCard(item) {
       <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div></div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
-  const diff = item.raw_text && !item.metadata?.source ? wordDiff(item.raw_text, item.text) : null;
+  // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
+  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(item.raw_text, item.text) : null;
   const body = diff && diff.pairs.length ? diff.html : esc(item.text);
   let note = "";
   if (diff && diff.pairs.length) {
@@ -1167,6 +1172,7 @@ function detailCard(item) {
   const summary = long && item.metadata?.summary
     ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}.</p>`
     : "";
+  if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
     note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.</p>`;
   }
@@ -1189,6 +1195,29 @@ function detailCard(item) {
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+}
+
+// A dictation the local model rewrote for its app (not one pasted as spoken, or put back).
+function rewritten(item) {
+  const t = item.metadata?.transform;
+  return Boolean(t && !t.fallback && !t.undone);
+}
+
+function rewriteNote(item, busy) {
+  const t = item.metadata.transform;
+  const app = esc(t.app || appName(item));
+  const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}>Rewrite again</button>`;
+  let what;
+  let buttons = again;
+  if (t.fallback) {
+    what = `Pasted as spoken: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
+  } else if (t.undone) {
+    what = `Rewritten for ${app}, then put back as you said it.`;
+  } else {
+    what = `${esc(t.model || "The local model")} rewrote this for ${app}. You said “${esc(t.original)}”.`;
+    buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
+  }
+  return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;
 }
 
 /* Run the recording through another installed model, beside what was written */
@@ -1993,6 +2022,8 @@ function settingsPage() {
       }),
     ]);
   }
+  const rewrites = rewriteGroup(settings);
+  if (rewrites) groups.push(rewrites);
   const binding = S.hotkey?.binding || service.hold_key || (mac() ? "Fn" : "Control_R");
   groups.push([
     "Keys",
@@ -2034,7 +2065,7 @@ function settingsPage() {
     ],
   ]);
   return `<div class="form">
-    ${groups.map(([title, rows]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>`).join("")}
+    ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
     <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
 }
 
@@ -2266,6 +2297,56 @@ const STYLE_CHOICES = [
   ["casual", "Casual: no final full stop"],
   ["lowercase", "lowercase, no final full stop"],
 ];
+
+/* Rewrite by app: an instruction a model on this computer applies to what you dictate into one
+   app, before it is pasted. Apps come from History: the ones you have dictated into. */
+function savedInstruction(app) {
+  const key = String(app || "").toLowerCase();
+  return (S.settings?.transforms || []).find((t) => t.app.toLowerCase() === key)?.instruction || "";
+}
+
+function rewriteGroup(settings) {
+  if (!Array.isArray(settings.transforms)) return null; // an older service
+  const saved = settings.transforms;
+  const taken = new Set(saved.map((t) => t.app.toLowerCase()));
+  const x = S.xform;
+  const apps = (settings.apps || []).filter((app) => !taken.has(app.toLowerCase()) || app.toLowerCase() === x.editing.toLowerCase());
+  if (x.editing && !apps.some((app) => app.toLowerCase() === x.editing.toLowerCase())) apps.unshift(x.editing);
+  const chosen = apps.find((app) => app.toLowerCase() === x.app.toLowerCase()) || apps[0] || "";
+  const rows = saved.map((t) =>
+    t.app.toLowerCase() === x.editing.toLowerCase()
+      ? ""
+      : `<div class="fr"><span><b>${esc(t.app)}</b><span class="s">${esc(t.instruction)}</span></span><span class="acts" style="margin:0"><button type="button" class="btn" data-action="xform-edit" data-app="${esc(t.app)}">Edit</button><button type="button" class="icon-btn" data-action="xform-remove" data-app="${esc(t.app)}" aria-label="Stop rewriting for ${esc(t.app)}" title="Remove">${svg("x")}</button></span></div>`,
+  );
+  if (apps.length) {
+    const options = apps.map((app) => `<option value="${esc(app)}"${app === chosen ? " selected" : ""}>${esc(app)}</option>`).join("");
+    const picker = x.editing
+      ? `<input class="field" name="app" value="${esc(x.editing)}" readonly aria-label="App">`
+      : `<select class="pop" name="app" data-input="xform-app" aria-label="App">${options}</select>`;
+    rows.push(`<form class="addform xform" data-form="xform">
+      <label>${x.editing ? "App" : "For dictations into"}${picker}</label>
+      <label>Rewrite them to<textarea class="field" name="instruction" data-input="xform-text" maxlength="500" required rows="2" placeholder="Turn this into a short, friendly message" spellcheck="true">${esc(x.text)}</textarea></label>
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${x.editing ? "Save" : "Add"}</button>${x.editing ? '<button type="button" class="btn" data-action="xform-cancel">Cancel</button>' : ""}</span>
+    </form>`);
+  } else if (!saved.length) {
+    rows.push(`<div class="fr"><span><b>No apps yet</b><span class="s">Dictate into an app, and you can choose it here.</span></span><span></span></div>`);
+  }
+  const seconds = Number(settings.transform_timeout) || 4;
+  const note = `A model on ${where()} (Ollama or LM Studio) rewrites what you dictate into these apps before it’s pasted. If none is running, or it takes over ${fmt(seconds)} ${plural(seconds, "second")}, your words go in as you said them.`;
+  return ["Rewrite by app", rows, note];
+}
+
+async function saveRewrite(app, instruction) {
+  try {
+    const response = await sendJson("/api/transforms", "POST", { app, instruction });
+    S.settings = response.settings || S.settings;
+    S.xform = { app: "", text: "", editing: "" };
+    showToast(instruction ? `Dictations into ${app} are rewritten` : `Dictations into ${app} go in as said`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
 
 async function setStyle(select) {
   try {
@@ -2503,6 +2584,21 @@ async function onClick(event) {
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
+    case "xform-edit":
+      S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
+      updatePage();
+      break;
+    case "xform-cancel":
+      S.xform = { app: "", text: "", editing: "" };
+      updatePage();
+      break;
+    case "xform-remove":
+      await saveRewrite(target.dataset.app, null);
+      break;
+    case "xform-undo":
+    case "xform-retry":
+      if (item) await transformItem(item, action === "xform-undo" ? "undo" : "retry");
+      break;
     case "capture":
       await startCapture(target);
       break;
@@ -2529,6 +2625,8 @@ function onInput(event) {
     typeMeetingNotes(event.target.value);
   } else if (kind === "ask-meetings") {
     S.askMtg.question = event.target.value;
+  } else if (kind === "xform-text") {
+    S.xform.text = event.target.value;
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -2565,6 +2663,10 @@ function onChange(event) {
     setStyle(event.target);
     return;
   }
+  if (event.target.dataset.input === "xform-app") {
+    S.xform.app = event.target.value;
+    return;
+  }
   if (event.target.dataset.input === "wu-template") {
     S.template = event.target.value;
     nodes.page.querySelectorAll('[data-input="wu-template"]').forEach((select) => {
@@ -2588,6 +2690,15 @@ async function onSubmit(event) {
   if (voiceForm) {
     event.preventDefault();
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  const rewrite = event.target.closest('[data-form="xform"]');
+  if (rewrite) {
+    event.preventDefault();
+    const data = new FormData(rewrite);
+    const app = String(data.get("app") || "").trim();
+    const instruction = String(data.get("instruction") || "").trim();
+    if (app && instruction) await saveRewrite(app, instruction);
     return;
   }
   const snip = event.target.closest('[data-form="snip"]');
@@ -2746,6 +2857,15 @@ async function retry(item) {
     const words = response.item.words || 0;
     showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
     await loadStats();
+  });
+}
+
+async function transformItem(item, action) {
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}/transform`, "POST", { action });
+    replaceItem(response.item);
+    S.insights.clear();
+    showToast(action === "undo" ? "Back as you said it" : "Rewritten again");
   });
 }
 

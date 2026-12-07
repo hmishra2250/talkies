@@ -1,0 +1,197 @@
+"""Rewrite by app (transforms.py): the instruction for an app, and every way back to the text as
+spoken."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import URLError
+
+import pytest
+
+from talkies import transforms
+from talkies.daemon import _strip_fences
+from talkies.transforms import instruction_for, rewrite, timeout_seconds
+from talkies.writeup import LocalModel, chat, find_model
+
+LOCAL = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3")
+SLACK = "Turn this into a short, friendly Slack message"
+
+
+def found(*_args, **_kwargs) -> LocalModel:
+    return LOCAL
+
+
+def test_the_instruction_is_the_one_saved_for_that_app_in_any_case() -> None:
+    saved = {"Slack": SLACK, "Mail": "Write it as a short email"}
+    assert instruction_for("slack", saved) == ("Slack", SLACK)
+    assert instruction_for(" Mail ", saved) == ("Mail", "Write it as a short email")
+    assert instruction_for("Messages", saved) is None
+    assert instruction_for(None, saved) is None
+    assert instruction_for("", {"": "x"}) is None
+    assert instruction_for("Slack", {"Slack": "  "}) is None  # an empty one is no rewrite
+
+
+def test_the_timeout_is_a_positive_number_of_seconds() -> None:
+    assert timeout_seconds(2) == 2.0
+    assert timeout_seconds("1.5") == 1.5
+    for odd in (0, -3, "soon", None):
+        assert timeout_seconds(odd) == transforms.DEFAULT_TIMEOUT
+    assert timeout_seconds(600) == 60.0
+
+
+def test_a_rewrite_records_what_was_said_and_by_which_model() -> None:
+    asked = []
+
+    def ask(local, system, prompt, *, timeout):
+        asked.append((local, system, prompt, timeout))
+        return "```\nhey, the build is green 🎉\n```"
+
+    result = rewrite(
+        "The build is green.", "Slack", SLACK, timeout=3, find=found, ask=ask, clean=_strip_fences
+    )
+    assert result.text == "hey, the build is green 🎉"
+    assert result.fallback is None
+    assert result.metadata["original"] == "The build is green."
+    assert {k: result.metadata[k] for k in ("app", "instruction", "model", "server")} == {
+        "app": "Slack",
+        "instruction": SLACK,
+        "model": "qwen3",
+        "server": "Ollama",
+    }
+    local, system, prompt, timeout = asked[0]
+    assert system == transforms.TRANSFORM_SYSTEM
+    assert prompt == f"Instruction: {SLACK}\n\nText:\nThe build is green."
+    assert 0 < timeout <= 3  # what is left of the budget after finding the model
+
+
+@pytest.mark.parametrize(
+    ("find", "error", "reason"),
+    [
+        (lambda *_a, **_k: None, None, transforms.NO_MODEL),
+        (None, ValueError("gpt-oss:120b-cloud is an Ollama cloud model"), transforms.NOT_LOCAL),
+    ],
+)
+def test_without_a_local_model_the_dictation_goes_in_as_spoken(find, error, reason) -> None:
+    def refuse(*_args, **_kwargs):
+        raise error
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("no model to ask")
+
+    result = rewrite("As said.", "Slack", SLACK, find=find or refuse, ask=never)
+    assert (result.text, result.fallback) == ("As said.", reason)
+    assert result.metadata["fallback"] == reason and result.metadata["original"] == "As said."
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (TimeoutError("timed out"), transforms.TOO_SLOW),
+        (URLError(TimeoutError("timed out")), transforms.TOO_SLOW),
+        (URLError(ConnectionRefusedError(61, "Connection refused")), transforms.FAILED),
+        (ValueError("The local model returned an empty reply"), transforms.NO_ANSWER),
+    ],
+)
+def test_a_model_that_fails_leaves_the_dictation_as_spoken(error, reason) -> None:
+    def ask(*_args, **_kwargs):
+        raise error
+
+    result = rewrite("As said.", "Slack", SLACK, find=found, ask=ask)
+    assert (result.text, result.fallback) == ("As said.", reason)
+    assert result.metadata["model"] == "qwen3" and result.metadata["error"]
+
+
+def test_an_answer_that_is_only_a_fence_is_no_answer() -> None:
+    result = rewrite(
+        "As said.",
+        "Slack",
+        SLACK,
+        find=found,
+        ask=lambda *_a, **_k: "```\n```",
+        clean=_strip_fences,
+    )
+    assert (result.text, result.fallback) == ("As said.", transforms.NO_ANSWER)
+
+
+def test_a_long_dictation_is_not_sent() -> None:
+    def never(*_args, **_kwargs):
+        raise AssertionError("not asked")
+
+    text = "word " * 2000
+    result = rewrite(text, "Slack", SLACK, find=never, ask=never)
+    assert (result.text, result.fallback) == (text, transforms.TOO_LONG)
+
+
+def test_finding_the_model_counts_against_the_timeout() -> None:
+    def slow_find(*_args, **_kwargs):
+        time.sleep(0.2)
+        return LOCAL
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("no time left to ask")
+
+    result = rewrite("As said.", "Slack", SLACK, timeout=0.2, find=slow_find, ask=never)
+    assert result.fallback == transforms.TOO_SLOW
+
+
+class _FakeServer(BaseHTTPRequestHandler):
+    """An OpenAI-compatible server: answers at once, or after ``delay`` seconds."""
+
+    delay = 0.0
+    answer = "rewritten"
+
+    def do_GET(self) -> None:
+        self._json({"data": [{"id": "tiny"}]})
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        time.sleep(self.delay)
+        self._json({"choices": [{"message": {"content": self.answer}}]})
+
+    def _json(self, body: dict) -> None:
+        data = json.dumps(body).encode()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            pass  # the client gave up waiting
+
+    def log_message(self, *_args) -> None:
+        pass
+
+
+@pytest.fixture
+def model_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeServer)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        _FakeServer.delay = 0.0
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_real_local_server_rewrites_and_a_slow_one_times_out(model_server) -> None:
+    url = f"http://127.0.0.1:{model_server.server_address[1]}/v1"
+    done = rewrite("As said.", "Slack", SLACK, url=url, timeout=2, find=find_model, ask=chat)
+    assert (done.text, done.fallback, done.metadata["model"]) == ("rewritten", None, "tiny")
+    _FakeServer.delay = 1.0
+    started = time.perf_counter()
+    slow = rewrite("As said.", "Slack", SLACK, url=url, timeout=0.3, find=find_model, ask=chat)
+    assert (slow.text, slow.fallback) == ("As said.", transforms.TOO_SLOW)
+    assert time.perf_counter() - started < 0.9  # gave up at the timeout, not the answer
+
+
+def test_a_server_that_is_not_on_this_computer_is_refused() -> None:
+    result = rewrite(
+        "As said.", "Slack", SLACK, url="http://example.com/v1", find=find_model, ask=chat
+    )
+    assert (result.text, result.fallback) == ("As said.", transforms.NOT_LOCAL)
