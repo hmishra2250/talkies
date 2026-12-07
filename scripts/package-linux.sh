@@ -10,7 +10,8 @@
 #                 the window's launcher: the system Python (python3-gi) running gnome_window.py.
 #                 AppArmor's talkies-window profile attaches to it so WebKit's sandbox
 #                 (bubblewrap) can create its user namespace on Ubuntu 24.04.
-# and /usr/bin/talkies, the systemd user unit, the app grid entry, the icon and the profile.
+# and /usr/bin/talkies, the systemd user units (the daemon, and the top-bar icon, which runs
+# under the system Python like the window), the app grid entry, the icon and the profile.
 # Models are not bundled: the first run downloads them (talkies setup).
 #
 # Offline by default (uv --offline): everything comes from uv's cache and an installed
@@ -26,6 +27,7 @@ COMMAND=/usr/bin/talkies
 LAUNCHER="$PREFIX/bin/talkies-window"
 DESKTOP_ID=dev.talkies.Window
 UNIT=/usr/lib/systemd/user/talkies.service
+TRAY_UNIT=/usr/lib/systemd/user/talkies-tray.service
 PROFILE=/etc/apparmor.d/talkies-window
 
 [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || {
@@ -161,6 +163,7 @@ cat > "$STAGED/talkies-package.json" <<EOF
   "command": "$COMMAND",
   "window": "$LAUNCHER",
   "unit": "$UNIT",
+  "tray_unit": "$TRAY_UNIT",
   "desktop": "/usr/share/applications/$DESKTOP_ID.desktop"
 }
 EOF
@@ -181,18 +184,20 @@ exec /usr/bin/python3 -I $PREFIX/python/lib/python$PY_VERSION/site-packages/talk
 EOF
 chmod 0755 "$ROOT$COMMAND" "$ROOT$LAUNCHER"
 
-# -- the user unit, app grid entry and icon, written by Talkies' own code
+# -- the user units, app grid entry and icon, written by Talkies' own code
 mkdir -p "$ROOT$(dirname "$UNIT")" "$ROOT/usr/share/applications" \
   "$ROOT/usr/share/icons/hicolor/scalable/apps" "$ROOT/etc/apparmor.d" \
   "$ROOT/usr/share/doc/talkies"
-"$PY" -I -B - "$COMMAND" "$ROOT$UNIT" "$ROOT/usr/share/applications/$DESKTOP_ID.desktop" <<'EOF'
+"$PY" -I -B - "$COMMAND" "$ROOT$UNIT" "$ROOT$TRAY_UNIT" \
+  "$ROOT/usr/share/applications/$DESKTOP_ID.desktop" <<'EOF'
 import sys
 from pathlib import Path
 
-from talkies.install import desktop_entry_text, service_text
+from talkies.install import desktop_entry_text, service_text, tray_service_text
 
-command, unit, desktop = sys.argv[1:]
+command, unit, tray_unit, desktop = sys.argv[1:]
 Path(unit).write_text(service_text([command]), encoding="utf-8")
+Path(tray_unit).write_text(tray_service_text([command]), encoding="utf-8")
 Path(desktop).write_text(desktop_entry_text([command]), encoding="utf-8")
 EOF
 cp "$SITE/talkies/assets/icon.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$DESKTOP_ID.svg"

@@ -179,9 +179,16 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 ```
 
 The installer adds missing audio and X11 packages with `apt`, installs `uv` and Talkies, downloads
-the speech models, starts the `talkies.service` user service, registers the GNOME fallback
-shortcut, and runs `talkies doctor`. Choose **Ubuntu on Xorg** on the login screen: the hold key
-and pasting need X11. Details: [Linux guide](docs/guide.md#linux).
+the speech models, starts the `talkies.service` user service and the top-bar icon
+(`talkies-tray.service`), registers the GNOME fallback shortcut, and runs `talkies doctor`.
+Choose **Ubuntu on Xorg** on the login screen: the hold key and pasting need X11. Details:
+[Linux guide](docs/guide.md#linux).
+
+Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
+as on the Mac: start and stop dictation, voice notes and meetings, paste or copy the last
+transcript, and **Open Talkies…** for the window. Ubuntu's GNOME shows it through its AppIndicator
+extension, which is on by default. Plain GNOME without that extension shows no icon; open the
+window from **Talkies** in the app grid or with `talkies dashboard` instead.
 
 ### Packages for teammates
 
@@ -332,6 +339,7 @@ talkies transcribe F    # audio or video files to text, SRT or VTT
 talkies import-wispr    # bring over Wispr Flow's dictionary (and --history)
 talkies mcp             # MCP server for Claude Desktop / Claude Code
 talkies dashboard       # open the window (--no-open prints the address)
+talkies tray            # the top-bar icon on Linux (normally talkies-tray.service runs it)
 talkies download-model  # download a speech model (auto, voices, or a model name)
 talkies status | history | doctor | restart
 ```

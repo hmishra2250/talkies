@@ -119,8 +119,11 @@ def test_gnome_gets_the_talk_key_the_paste_meeting_and_the_voice_note_shortcuts(
     monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
     entries: list[list[str]] = []
     monkeypatch.setattr(install, "install_desktop_entry", lambda command: entries.append(command))
+    trays: list[list[str]] = []
+    monkeypatch.setattr(install, "install_tray", lambda command: trays.append(command))
     install.install("<Control>space")
     assert len(entries) == 1  # Talkies is put in the app grid
+    assert trays == entries  # and in the top bar, run the same way
     assert eval(state["custom-keybindings"]) == [  # noqa: S307 - the gsettings list we wrote
         install.KEYBINDING_PATH,
         install.CONTEXT_KEYBINDING_PATH,
@@ -295,9 +298,12 @@ def test_the_gnome_shortcuts_run_the_packaged_command(tmp_path, monkeypatch) -> 
     monkeypatch.setattr(install, "install_service", lambda: tmp_path / "talkies.service")
     entries: list[list[str]] = []
     monkeypatch.setattr(install, "install_desktop_entry", lambda command: entries.append(command))
+    trays: list[list[str]] = []
+    monkeypatch.setattr(install, "install_tray", lambda command: trays.append(command))
     _service, command = install.install("<Control>space")
     assert command == "/usr/bin/talkies toggle"
     assert entries == [["/usr/bin/talkies"]]
+    assert trays == [["/usr/bin/talkies"]]
     commands = [c[-1] for c in calls if c[-2] == "command"]
     assert commands == [f"/usr/bin/talkies {verb}" for verb in ("toggle", "context", "note")]
 

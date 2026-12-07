@@ -64,6 +64,7 @@ def _first_run_fakes(monkeypatch, needed):
     monkeypatch.setattr(cli, "mark_user_setup", lambda: calls.append("marked"))
     monkeypatch.setattr(cli, "talkies_command", lambda: ["/usr/bin/talkies"])
     monkeypatch.setattr(cli, "setup", lambda **kw: calls.append(("setup", kw)) or 0)
+    monkeypatch.setattr(cli, "install_tray", lambda: calls.append("tray"))
     monkeypatch.setattr(cli, "_launch", lambda command: calls.append(command) or True)
     monkeypatch.setattr(
         cli.subprocess, "run", lambda command, **_: calls.append(command) or SimpleNamespace()
@@ -109,7 +110,7 @@ def test_first_run_from_the_app_grid_opens_a_terminal_when_setup_fails(monkeypat
 
 def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "first")
-    for command in ("daemon", "setup", "install", "mcp", "download-model", "doctor"):
+    for command in ("daemon", "setup", "install", "mcp", "download-model", "doctor", "tray"):
         assert cli._first_run(command) is None
     assert calls == []
 
@@ -117,7 +118,42 @@ def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
 def test_after_an_upgrade_the_service_restarts_on_the_new_version(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "upgraded")
     assert cli._first_run("status") is None
-    assert calls == [["systemctl", "--user", "try-restart", "talkies.service"], "marked"]
+    # The top-bar icon too: set up for those who set up a package from before it, and restarted.
+    assert calls == [
+        ["systemctl", "--user", "try-restart", "talkies.service"],
+        "tray",
+        "marked",
+    ]
+
+
+def test_talkies_tray_starts_the_top_bar_icon(monkeypatch, capsys) -> None:
+    from talkies import cli, linux_tray
+
+    launched: list[list[str]] = []
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "talkies_command", lambda: ["/usr/bin/talkies"])
+    monkeypatch.setattr(linux_tray, "launch", lambda talkies: launched.append(talkies) or 0)
+    assert cli.main(["tray"]) == 0
+    assert launched == [["/usr/bin/talkies"]]
+    monkeypatch.setattr(cli, "IS_MACOS", True)
+    assert cli.main(["tray"]) == 2  # the Mac has Talkies.app's menu bar icon
+    assert "Talkies.app" in capsys.readouterr().err
+
+
+def test_talkies_dashboard_opens_the_window_on_a_page(monkeypatch) -> None:
+    from talkies import cli
+
+    shown: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "_first_run", lambda command: None)
+    monkeypatch.setattr(
+        cli, "send_request", lambda *a, **k: {"ok": True, "dashboard_url": "http://127.0.0.1:8765/"}
+    )
+    monkeypatch.setattr(
+        cli.gnome_window, "show", lambda url, page=None, log=None: shown.append((url, page)) or True
+    )
+    assert cli.main(["dashboard", "--page", "shortcuts"]) == 0
+    assert shown == [("http://127.0.0.1:8765/", "shortcuts")]
 
 
 def test_download_model_auto_fetches_the_default_and_its_stand_in(monkeypatch, tmp_path) -> None:
