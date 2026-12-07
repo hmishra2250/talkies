@@ -47,7 +47,7 @@ PERSIST_UNTIL_REVOKED = 2
 CALL_TIMEOUT_MS = 5000
 # Long enough to read the dialog and choose; a paste waiting on it waits this long at most.
 GRANT_TIMEOUT_SECONDS = 120.0
-READ_TIMEOUT_SECONDS = 1.0
+PIPE_TIMEOUT_SECONDS = 2.0
 SETTLE_SECONDS = 0.3
 KEY_GAP_SECONDS = 0.02
 SERVE_SECONDS = 0.3
@@ -176,9 +176,11 @@ class Portal:
             return
         data = self.offer.get(kind)
         generation = self.generation
-        threading.Thread(target=self._write, args=(serial, data, generation), daemon=True).start()
+        threading.Thread(
+            target=self._write, args=(session, serial, data, generation), daemon=True
+        ).start()
 
-    def _write(self, serial: int, data: bytes | None, generation: int) -> None:
+    def _write(self, session: str, serial: int, data: bytes | None, generation: int) -> None:
         from gi.repository import GLib
 
         ok = False
@@ -187,14 +189,12 @@ class Portal:
             # request for a selection already replaced must not be written: the portal
             # (1.18) crashed on the error that comes back.
             if data is not None and generation == self.generation:
-                fd = self._fd_call("SelectionWrite", GLib.Variant("(ou)", (self.session, serial)))
-                with os.fdopen(fd, "wb") as out:
-                    out.write(data)
-                ok = True
+                fd = self._fd_call("SelectionWrite", GLib.Variant("(ou)", (session, serial)))
+                ok = _write_all(fd, data)
         except (OSError, PortalError, GLib.Error):
             ok = False
         with contextlib.suppress(PortalError):
-            self._call(CLIPBOARD, "SelectionWriteDone", ("(oub)", (self.session, serial, ok)))
+            self._call(CLIPBOARD, "SelectionWriteDone", ("(oub)", (session, serial, ok)))
         if generation == self.generation:
             self.served.set()
 
@@ -324,6 +324,16 @@ class Portal:
                     raise
                 time.sleep(1)  # GNOME's half of the portal may still be starting
         session = str(results["session_handle"])
+        self.session = session  # from now on, close() ends it if anything below fails
+        try:
+            return self._finish_start(session)
+        except BaseException:
+            self.close()
+            raise
+
+    def _finish_start(self, session: str) -> dict[str, Any]:
+        from gi.repository import GLib
+
         # Before SelectDevices: the portal takes it only on a new session.
         try:
             self._call(CLIPBOARD, "RequestClipboard", ("(oa{sv})", (session, {})))
@@ -340,20 +350,14 @@ class Portal:
         if restore:
             options["restore_token"] = GLib.Variant("s", restore)
         self._request("SelectDevices", "(oa{sv})", (session,), options, CALL_TIMEOUT_MS / 1000)
-        self.session = session
         self.owner = self._portal_owner()
-        try:
-            results = self._request("Start", "(osa{sv})", (session, ""), {}, GRANT_TIMEOUT_SECONDS)
-        except PortalError:
-            self.close()
-            raise
+        results = self._request("Start", "(osa{sv})", (session, ""), {}, GRANT_TIMEOUT_SECONDS)
         if os.environ.get("TALKIES_WAYLAND_DEBUG"):
             shown = {k: v for k, v in results.items() if k != "restore_token"}
             print(f"Start: asked clipboard {asked_clipboard}, {shown}", file=sys.stderr)
         self.clipboard = asked_clipboard and bool(results.get("clipboard_enabled", False))
         self._save_token(results.get("restore_token"))
         if not int(results.get("devices", 0)) & KEYBOARD:
-            self.close()
             raise Refused("The keyboard was not shared")
         # GNOME adds the session's keyboard a moment after Start answers: a key sent
         # sooner can be lost (tested: the Ctrl of the first Ctrl+A went missing).
@@ -479,7 +483,10 @@ class Portal:
             from gi.repository import GLib
 
             fd = self._fd_call("SelectionRead", GLib.Variant("(os)", (self.session, kind)))
-            return (kind, _read_all(fd))
+            data = _read_all(fd)
+            if data is None:
+                raise PortalError("The app that owns the clipboard did not hand it over")
+            return (kind, data)
 
         return self._again(read)
 
@@ -490,26 +497,51 @@ def _string_list(values: list[str]):
     return GLib.Variant("as", values)
 
 
-def _read_all(fd: int) -> bytes:
-    """Read until the writer closes, giving up on an app that never finishes."""
+def _read_all(fd: int) -> bytes | None:
+    """Read until the writer closes; None for an app that never finishes (a part of an image
+    must not be put back as if it were the whole)."""
 
     chunks = []
-    deadline = time.monotonic() + READ_TIMEOUT_SECONDS
+    deadline = time.monotonic() + PIPE_TIMEOUT_SECONDS
     try:
         while True:
             left = deadline - time.monotonic()
             if left <= 0:
-                break
+                return None
             ready, _, _ = select.select([fd], [], [], left)
             if not ready:
-                break
+                return None
             chunk = os.read(fd, 65536)
             if not chunk:
-                break
+                return b"".join(chunks)
             chunks.append(chunk)
     finally:
         os.close(fd)
-    return b"".join(chunks)
+
+
+def _write_all(fd: int, data: bytes) -> bool:
+    """Write to an app that pastes; give up on one that stops reading."""
+
+    deadline = time.monotonic() + PIPE_TIMEOUT_SECONDS
+    view = memoryview(data)
+    try:
+        os.set_blocking(fd, False)
+        while view:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            _, ready, _ = select.select([], [fd], [], left)
+            if not ready:
+                return False
+            try:
+                view = view[os.write(fd, view) :]
+            except BlockingIOError:
+                continue
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
 
 
 class Focus:
@@ -625,7 +657,7 @@ def main(argv: list[str] | None = None) -> int:
     out_lock = threading.Lock()
 
     def answer(reply: dict[str, Any]) -> None:
-        with out_lock:
+        with out_lock, contextlib.suppress(OSError, ValueError):  # Talkies has gone
             sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()
 

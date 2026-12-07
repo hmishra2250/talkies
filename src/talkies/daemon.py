@@ -3594,6 +3594,8 @@ class Daemon:
             time.sleep(MEETING_POLL_SECONDS)
 
     def _stop_companions(self) -> None:
+        if not IS_MACOS and wayland.is_wayland():
+            wayland.close_helper()  # ends the portal session with the daemon
         if self.hotkeys:
             self.hotkeys.stop()
             self.hotkeys = None

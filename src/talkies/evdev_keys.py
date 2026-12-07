@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fcntl
 import logging
 import os
 import re
@@ -27,9 +28,6 @@ import time
 from collections.abc import Iterable
 
 from .hotkeys import (
-    _MODIFIER_KEYS,
-    _OBSERVED_RECOMMENDATION_KEYS,
-    _RECOMMENDED_KEYS,
     DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
     DEFAULT_HOLD_KEY,
     KEY_PRESS,
@@ -48,7 +46,10 @@ INPUT_DIR = "/dev/input"
 # struct input_event on 64-bit Linux: struct timeval (two longs), __u16 type, __u16 code,
 # __s32 value.
 EVENT = struct.Struct("llHHi")
-EV_KEY = 1
+EV_SYN, EV_KEY = 0, 1
+SYN_REPORT, SYN_DROPPED = 0, 3
+DROPPED = -1  # key_events' mark for "read the state again"
+KEY_BYTES = 96  # KEY_MAX (0x2ff) + 1 bits
 KEY_UP, KEY_DOWN = 0, 1  # 2 is auto-repeat, which says nothing new
 X_KEYCODE_OFFSET = 8  # an X keycode is the kernel's key code plus 8, on every X server
 RESCAN_SECONDS = 2.0
@@ -136,15 +137,42 @@ def readable_keyboards(paths: Iterable[str] | None = None) -> list[str]:
 
 
 def key_events(data: bytes) -> list[tuple[int, int]]:
-    """(kernel key code, 1 for down or 0 for up) for each key event in ``data``."""
+    """(kernel key code, 1 for down or 0 for up) for each key event in ``data``.
+
+    When the kernel's buffer overflowed (SYN_DROPPED), the events up to the next SYN_REPORT
+    are incomplete: they are skipped, and a (DROPPED, 0) entry says the keys' state must be
+    read afresh (EVIOCGKEY), or a lost release would leave the hold key down.
+    """
 
     events = []
+    skipping = False
     usable = len(data) - len(data) % EVENT.size
     for offset in range(0, usable, EVENT.size):
         _sec, _usec, kind, code, value = EVENT.unpack_from(data, offset)
-        if kind == EV_KEY and value in (KEY_UP, KEY_DOWN):
+        if kind == EV_SYN and code == SYN_DROPPED:
+            skipping = True
+        elif kind == EV_SYN and code == SYN_REPORT and skipping:
+            skipping = False
+            events.append((DROPPED, 0))
+        elif not skipping and kind == EV_KEY and value in (KEY_UP, KEY_DOWN):
             events.append((code, value))
+    if skipping:
+        events.append((DROPPED, 0))
     return events
+
+
+def keys_down(fd: int) -> set[int] | None:
+    """The keys a keyboard holds now, from the kernel (EVIOCGKEY); None if it can't say."""
+
+    buffer = bytearray(KEY_BYTES)
+    request = (2 << 30) | (KEY_BYTES << 16) | (ord("E") << 8) | 0x18  # _IOC_READ, EVIOCGKEY
+    try:
+        fcntl.ioctl(fd, request, buffer, True)
+    except OSError:
+        return None
+    return {
+        index * 8 + bit for index, byte in enumerate(buffer) for bit in range(8) if byte >> bit & 1
+    }
 
 
 class KeyTracker:
@@ -220,20 +248,20 @@ class EvdevHotkeyListener(HotkeyListener):
                 os.write(self._wake_w, b"x")
 
     def _named(self, xkeycode: int) -> bool:
-        """Whether a key may be named: the hold key's parts, the keys that go with it, any
-        modifier or suggested key, or any key while the dashboard captures one."""
+        """Whether a key may be named: the hold key's parts and the keys that go with it, or
+        any key while Settings captures one."""
 
         if self._capture_state == "waiting":
             return True
-        names = self._keymap.get(xkeycode, ())
         wanted = set(parse_binding(self.hold_key).parts)
-        wanted.update(key for key in (self.machine.lock_key, self.machine.cancel_key) if key)
-        if self.machine.note_key:
-            wanted.add(self.machine.note_key)
+        wanted.update(
+            key
+            for key in (self.machine.lock_key, self.machine.cancel_key, self.machine.note_key)
+            if key
+        )
         if f"keycode:{xkeycode}" in wanted:
             return True
-        allowed = wanted | _MODIFIER_KEYS | set(_RECOMMENDED_KEYS) | _OBSERVED_RECOMMENDATION_KEYS
-        return any(name in allowed for name in names)
+        return any(name in wanted for name in self._keymap.get(xkeycode, ()))
 
     def event_for(self, code: int, kind: str, when: float) -> KeyEvent:
         """The KeyEvent the state machine sees: named, or an anonymous other key."""
@@ -246,9 +274,24 @@ class EvdevHotkeyListener(HotkeyListener):
         return KeyEvent(kind, names[0] if names else f"keycode:{xkeycode}", when, xkeycode)
 
     def feed(self, device: str, code: int, value: int) -> None:
+        with self._lock:
+            named = self._named(code + X_KEYCODE_OFFSET)
+        if not named and code not in self._tracker.down.get(device, ()):
+            # Any other key: its press tells a shortcut from a lone hold key; which key it
+            # was is neither kept nor passed on, and its release says nothing.
+            if value == KEY_DOWN:
+                self._handle_event(KeyEvent(KEY_PRESS, OTHER_KEY, self._clock(), None))
+            return
         kind = self._tracker.feed(device, code, value)
         if kind:
             self._handle_event(self.event_for(code, kind, self._clock()))
+
+    def resync(self, device: str, held: set[int] | None) -> None:
+        """After lost events: release the keys this keyboard no longer holds."""
+
+        for code in sorted(self._tracker.down.get(device, set())):
+            if held is None or code not in held:
+                self.feed(device, code, KEY_UP)
 
     def _drop(self, path: str) -> None:
         fd = self._open.pop(path, None)
@@ -304,7 +347,10 @@ class EvdevHotkeyListener(HotkeyListener):
                         self._drop(path)  # unplugged
                         continue
                     for code, value in key_events(data):
-                        self.feed(path, code, value)
+                        if code == DROPPED:
+                            self.resync(path, keys_down(key.fd))
+                        else:
+                            self.feed(path, code, value)
                 self._tick()
         finally:
             for path in list(self._open):

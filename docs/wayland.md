@@ -35,11 +35,13 @@ apps listen this way.
 - looks for new keyboards every 2 seconds and lets go of unplugged ones (their held keys count
   as released);
 - counts a key held on two keyboards as one press;
-- names only the hold key and the keys that go with it (modifiers, F13 to F24, the Copilot and
-  Assistant keys). Every other key, anything that types, reaches the state machine as an unnamed
-  "other key". That is enough to tell Ctrl+C from a lone Ctrl. Nothing is logged. While
-  Settings captures a new key (which the user starts), the key pressed is named so it can be
-  saved;
+- names only the keys of the hold-key binding. Every other key, modifiers and anything that
+  types included, reaches the state machine as an unnamed "other key", and isn't kept: its press
+  is enough to tell Ctrl+C from a lone Ctrl, and its release says nothing. Nothing is logged.
+  While Settings captures a new key (which the user starts), the key pressed is named so it can
+  be saved;
+- re-reads which keys are down (`EVIOCGKEY`) when the kernel reports lost events
+  (`SYN_DROPPED`), so a lost release can't leave the hold key, and the microphone, on;
 - turns kernel key codes into X key names with Xwayland's key map (`xmodmap`) when there is
   one, otherwise with a built-in table for a standard layout. Bindings saved as `keycode:N`
   keep working: an X keycode is the kernel code plus 8.
@@ -63,15 +65,15 @@ a window to get the focus. So Talkies uses what GNOME offers on the session bus:
 
 - **Keys:** `org.freedesktop.portal.RemoteDesktop`, asking only for the keyboard
   (`types = 1`). It sends Ctrl+V as keysyms (`NotifyKeyboardKeysym`), or Ctrl+Shift+V in a
-  terminal. GNOME maps each keysym to a key of the current layout, so the paste works in any
-  layout.
+  terminal. GNOME maps each keysym to a key of the current layout, so Ctrl+V should work in
+  other layouts too (only a US layout was tested).
 - **Clipboard:** `org.freedesktop.portal.Clipboard` in the same session. Talkies calls
   `RequestClipboard` before `SelectDevices`, offers the text with `SetSelection`, and writes it
   to whichever app asks (`SelectionTransfer`, `SelectionWrite`). The previous clipboard is
   read with `SelectionRead` first and offered again once the paste has landed, as on X11. A
   copied image comes back as an image.
-- **Asking once:** `SelectDevices` passes `persist_mode = 2` (until revoked). Each `Start`
-  returns a new restore token, which Talkies keeps in `~/.local/state/talkies/wayland-portal-token`
+- **Asking once:** `SelectDevices` passes `persist_mode = 2` (until revoked). When the user
+  keeps **Remember This Selection** on, each `Start` returns a new restore token, which Talkies keeps in `~/.local/state/talkies/wayland-portal-token`
   (mode 0600) and passes back next time. GNOME then starts the session without asking.
 - **When it asks:** the daemon opens the session when it starts, so GNOME's dialog doesn't
   interrupt a dictation. In the dialog the user turns on **Allow Remote Interaction** (and
@@ -102,6 +104,10 @@ Details that came out of testing (in `wayland_helper.py`):
 - If the portal restarts, its session goes with it. Talkies then starts a new session from the
   restore token, without a dialog, and tries the action once more.
 - GNOME 46 sends `SelectionOwnerChanged`'s `mime_types` as a list wrapped in a tuple.
+- Reading or writing a clipboard pipe gives up after 2 s. A clipboard that wasn't read whole is
+  not put back: half an image would replace the real one.
+- Requests carry ids, and the helper serves the app-in-front question on a queue of its own:
+  a dictation that starts while GNOME's first-time dialog is open isn't held up by it.
 
 ## The app in front: AT-SPI
 
@@ -115,7 +121,9 @@ The target is recorded as `wayland:<pid>:<name>` (an X window id for Xwayland ap
 `injector.window_app_name` reads the name back out, and `wayland.target_pid` the pid.
 
 When neither finds the app, Talkies pastes into whatever has the focus, as you would by hand.
-It can't then notice that the focus moved during transcription.
+If the app was known when the dictation started and can't be named at the end, Talkies treats
+it as another app: it pastes but doesn't press Return, and a command (which replaces a
+selection) leaves its result on the clipboard.
 
 This module only finds which app is in front. Reading the text on screen for context is
 `linux_context.py`'s job.

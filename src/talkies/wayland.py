@@ -38,6 +38,7 @@ HELPER = Path(__file__).with_name("wayland_helper.py")
 REQUEST_TIMEOUT = 10.0
 # The first paste may wait for the user to answer GNOME's dialog.
 START_TIMEOUT = 130.0
+FOCUS_TIMEOUT = 2.0  # asked as a dictation starts: never hold it up for long
 INPUT_GROUP_COMMAND = "sudo usermod -aG input $USER"
 
 # Terminals as AT-SPI names them on Wayland (its process name): they paste with Ctrl+Shift+V.
@@ -72,6 +73,8 @@ def session_type(env: dict[str, str] | None = None) -> str:
         return X11 if env.get("DISPLAY") else NO_DESKTOP
     if declared == WAYLAND or env.get("WAYLAND_DISPLAY"):
         return WAYLAND
+    if declared:  # tty, mir, unspecified: as before, no X11 listener for these
+        return NO_DESKTOP
     if env.get("DISPLAY"):
         return X11
     return NO_DESKTOP
@@ -257,6 +260,13 @@ def helper() -> Helper:
         return _helper
 
 
+def close_helper() -> None:
+    with _helper_lock:
+        current = _helper
+    if current is not None:
+        current.close()
+
+
 def start_portal(ask: bool = False) -> dict[str, Any]:
     """Open the portal session; the first time ever, GNOME asks the user."""
 
@@ -280,7 +290,7 @@ def press(combo: str) -> None:
 
 def active_target() -> str | None:
     try:
-        app = helper().request("focused").get("app")
+        app = helper().request("focused", timeout=FOCUS_TIMEOUT).get("app")
     except HelperError as exc:
         LOG.debug("No focused app from AT-SPI: %s", exc)
         app = None
@@ -328,7 +338,7 @@ def clipboard_get() -> Saved:
     """What the clipboard holds, to put back later (as the X11 path keeps it)."""
 
     try:
-        reply = helper().request("get_clipboard")
+        reply = helper().request("get_clipboard", timeout=START_TIMEOUT)
     except HelperError:
         if _xclip_ready():
             from .injector import _x11_clipboard
@@ -344,7 +354,7 @@ def clipboard_get() -> Saved:
 
 def clipboard_set(text: str) -> None:
     try:
-        helper().request("set_clipboard", text=text)
+        helper().request("set_clipboard", timeout=START_TIMEOUT, text=text)
         return
     except HelperError as exc:
         if not _xclip_ready():
@@ -362,10 +372,10 @@ def clipboard_restore(saved: Saved) -> None:
     kind, data = saved
     try:
         if kind == "text":
-            helper().request("set_clipboard", text=str(data))
+            helper().request("set_clipboard", timeout=START_TIMEOUT, text=str(data))
         else:
             encoded = base64.b64encode(bytes(data)).decode("ascii")
-            helper().request("set_clipboard", type=kind, data=encoded)
+            helper().request("set_clipboard", timeout=START_TIMEOUT, type=kind, data=encoded)
         return
     except HelperError:
         if not _xclip_ready():
@@ -405,11 +415,9 @@ def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]
 
     checks: dict[str, bool] = {}
     advice: list[str] = []
-    if hold_hotkey:
-        readable = readable_keyboards(find_keyboards())
-        checks["hold key: keyboards readable (input group)"] = bool(readable)
-        if not readable:
-            advice.append("Hold key: " + hold_key_advice())
+    # Optional, not a failed check: without it the toggle shortcut still dictates.
+    if hold_hotkey and not readable_keyboards(find_keyboards()):
+        advice.append("Hold key: off. " + hold_key_advice())
     loads = helper_loads()
     checks["paste: Wayland helper (python3-gi)"] = loads
     if not loads:
@@ -417,9 +425,9 @@ def doctor_checks(hold_hotkey: bool = True) -> tuple[dict[str, bool], list[str]]
             "Paste: install python3-gi and gir1.2-atspi-2.0 (sudo apt install python3-gi "
             "gir1.2-atspi-2.0); until then text is only copied."
         )
-    remembered = token_path().exists()
-    checks["paste: allowed in GNOME's dialog"] = remembered
-    if not remembered:
+    # Not a check: a remembered grant can be revoked, and none is needed before the first
+    # start. The running Talkies says in its log, and on each paste, if pasting is off.
+    if not token_path().exists():
         advice.append(
             "Paste: when Talkies starts, GNOME asks once to allow remote interaction. "
             "Choose Share, with Allow Clipboard Access on; it is remembered after that."

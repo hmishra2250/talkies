@@ -225,6 +225,16 @@ def _wayland_press(combo: str) -> None:
         raise InjectionError(f"Could not press {combo}: {exc}") from exc
 
 
+def _wayland_terminal(target: str | None) -> bool:
+    """A terminal by AT-SPI's name for it, or an Xwayland window of a terminal's class."""
+
+    if target is None:
+        return False
+    if target.startswith("wayland:"):
+        return wayland.is_terminal(target)
+    return active_window_paste_shortcut(target) != "ctrl+v"
+
+
 def _wayland_saved() -> tuple[str, str | bytes] | None:
     try:
         return wayland.clipboard_get()
@@ -425,7 +435,7 @@ class TextInjector:
             macos.send_undo()
             return
         if wayland.is_wayland():
-            if wayland.is_terminal(wayland.active_target()):
+            if _wayland_terminal(wayland.active_target()):
                 raise InjectionError("Undo is not available in a terminal")
             _wayland_press("ctrl+z")
             return
@@ -467,19 +477,17 @@ class TextInjector:
         restore = self.restore_clipboard
         try:
             current = wayland.active_target()
-            if same_target and target and current and current != target:
+            # An app that was known and can't be named now counts as another app: a command
+            # or a Return must not land somewhere unverified.
+            moved = target is not None and current != target
+            if same_target and moved:
                 restore = False  # the text stays there for the user to paste
                 raise FocusChanged(FOCUS_CHANGED)
-            moved = bool(target and current and current != target)
             if moved:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
-            terminal = wayland.is_terminal(current) or (
-                current is not None
-                and not current.startswith("wayland:")
-                and active_window_paste_shortcut(current) != "ctrl+v"
-            )
+            terminal = _wayland_terminal(current)
             try:
                 _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
             except InjectionError:
@@ -497,7 +505,7 @@ class TextInjector:
 
     def _copy_selection_wayland(self) -> str | None:
         target = wayland.active_target()
-        shortcut = "ctrl+shift+c" if wayland.is_terminal(target) else "ctrl+c"
+        shortcut = "ctrl+shift+c" if _wayland_terminal(target) else "ctrl+c"
         previous = _wayland_saved()
         marker = f"talkies-selection-{time.monotonic_ns()}"
         try:
