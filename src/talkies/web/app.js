@@ -1444,9 +1444,9 @@ function statusButton(item) {
 // Delete permanently, asked once more: Discard can be undone, this can't.
 function deleteCard(item) {
   if (S.deleting !== item.id) return "";
-  const what = [item.audio_path ? "its recording" : "", item.note_path ? "its Markdown note" : ""].filter(Boolean);
-  const files = what.length ? `, ${what.join(" and ")}, and anything Talkies keeps with it` : "";
-  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete permanently?</b> This removes it from History${files}. It can’t be undone or restored.</p><div class="acts" style="margin:0"><button type="button" class="btn pri del" data-action="delete-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Delete permanently</button><button type="button" class="btn" data-action="delete-cancel">Cancel</button></div></div>`;
+  const what = [item.audio_path ? "its recording" : "", item.note_path ? "its Markdown note" : "", "anything else Talkies keeps with it"].filter(Boolean);
+  const files = `${what.slice(0, -1).join(", ")}${what.length > 1 ? " and " : ""}${what[what.length - 1]}`;
+  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete permanently?</b> This deletes it from History, with ${files}. It can’t be undone or restored.</p><div class="acts" style="margin:0"><button type="button" class="btn del" data-action="delete-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Delete permanently</button><button type="button" class="btn" data-action="delete-cancel">Cancel</button></div></div>`;
 }
 
 function player(item) {
