@@ -1184,7 +1184,7 @@ function detailCard(item) {
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}.</p>`
+    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
@@ -2489,6 +2489,9 @@ async function onClick(event) {
     case "copy":
       if (item) await copyItem(item);
       break;
+    case "copy-notes":
+      if (item) await copyItem(item, "notes");
+      break;
     case "edit":
       S.editing = true;
       S.draft = null;
@@ -2830,11 +2833,11 @@ async function withBusy(item, work) {
   }
 }
 
-async function copyItem(item) {
+async function copyItem(item, what = "text") {
   await withBusy(item, async () => {
     // The service puts the text on the system clipboard, which works in every shell.
-    await sendJson(`/api/transcripts/${item.id}/paste`, "POST", {});
-    showToast(`Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
+    await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "notes" ? { what } : {});
+    showToast(`${what === "notes" ? "Notes copied" : "Copied"}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   });
 }
 

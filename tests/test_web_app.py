@@ -1500,3 +1500,31 @@ def test_a_new_key_loads_again_what_the_old_one_was_refused(tmp_path: Path) -> N
         "ids": [7],
         "notesModel": {"name": "llama"},
     }
+
+
+def test_a_meeting_with_notes_copies_them_alone(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const notes = { summary: "**Summary** Launch moved.", summary_model: "Claude" };
+H.routes["/api/history"] = () =>
+  ({ ok: true, items: [meeting(13), meeting(12, { metadata: notes })] });
+go("history");
+await H.advance(0);
+S.sel = 12;
+updateHistory();
+const withNotes = region("detail").innerHTML.includes('data-action="copy-notes"');
+await click({ action: "copy-notes" });
+await H.advance(0);
+const sent = H.sent("/api/transcripts/12/paste").map((r) => r.body);
+const toast = nodes.toast.textContent;
+S.sel = 13;
+updateHistory();
+return { withNotes, sent, toast,
+  without: region("detail").innerHTML.includes('data-action="copy-notes"') };
+""",
+    )
+    assert result["withNotes"] is True and result["without"] is False
+    assert result["sent"] == [{"what": "notes"}]
+    assert result["toast"].startswith("Notes copied")

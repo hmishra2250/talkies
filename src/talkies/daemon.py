@@ -2888,8 +2888,17 @@ class TalkiesService:
             source["cited"] = source["ref"] in cited
         return {**answer, "answer": text, "cited": cited}
 
-    def copy_transcript(self, transcript_id: int) -> dict[str, Any]:
+    def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
+        """Put a transcript, or a meeting's written notes (``what="notes"``), on the clipboard."""
+
         item = self.store.get(transcript_id)
+        if what == "notes":
+            metadata = json.loads(item["metadata_json"] or "{}") if item else {}
+            notes = str(metadata.get("summary") or "").strip()
+            if not notes:
+                raise ValueError("This meeting has no notes written up")
+            self.injector.inject(notes, paste=False)
+            return {"ok": True, "transcript_id": transcript_id, "delivery": "clipboard"}
         if not item or not str(item["text"]):
             raise ValueError("Transcript is unavailable or empty")
         self.injector.inject(str(item["text"]), paste=False)
@@ -3341,7 +3350,10 @@ class TalkiesService:
                     str(request["model"]) if request.get("model") else None,
                 )
             if command == "paste_transcript":
-                return self.copy_transcript(int(request["transcript_id"]))
+                return self.copy_transcript(
+                    int(request["transcript_id"]),
+                    "notes" if request.get("what") == "notes" else "text",
+                )
             if command == "set_replacement":
                 return self.update_replacement(
                     str(request.get("phrase", "")), str(request.get("replacement", ""))

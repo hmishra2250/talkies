@@ -437,11 +437,11 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error") or "Failed"))
         return response
 
-    def repaste(self, transcript_id: int) -> dict[str, object]:
+    def repaste(self, transcript_id: int, what: str = "text") -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Paste requires the Talkies service")
         response = self.target.handle(
-            {"command": "paste_transcript", "transcript_id": transcript_id}
+            {"command": "paste_transcript", "transcript_id": transcript_id, "what": what}
         )
         if not isinstance(response, dict):
             raise DashboardError(
@@ -772,7 +772,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path.endswith("/paste"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
-                self._send_json({"ok": True, "result": self.server.context.repaste(transcript_id)})
+                what = self._read_json().get("what") if self._has_body() else None
+                result = self.server.context.repaste(
+                    transcript_id, "notes" if what == "notes" else "text"
+                )
+                self._send_json({"ok": True, "result": result})
                 return
             if parsed.path.endswith("/status"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/status"))

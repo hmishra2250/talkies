@@ -223,7 +223,12 @@ def test_dashboard_settings_include_dictionary_and_repaste_uses_service(tmp_path
 
         response = _send_json(f"{handle.url}api/transcripts/{transcript_id}/paste", "POST", {})
         assert response["ok"] is True
-        assert service.requests == [{"command": "paste_transcript", "transcript_id": transcript_id}]
+        assert service.requests == [
+            {"command": "paste_transcript", "transcript_id": transcript_id, "what": "text"}
+        ]
+        _send_json(f"{handle.url}api/transcripts/{transcript_id}/paste", "POST", {"what": "notes"})
+        assert service.requests[-1]["what"] == "notes"
+        service.requests.pop()
         added = _send_json(
             f"{handle.url}api/replacements",
             "POST",

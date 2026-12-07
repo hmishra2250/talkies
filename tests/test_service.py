@@ -182,6 +182,31 @@ def test_dashboard_copy_does_not_claim_paste(tmp_path: Path, monkeypatch) -> Non
     assert instance.store.get(transcript_id)["status"] == "cancelled"
 
 
+def test_a_meetings_notes_alone_are_copied(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    notes = "**Summary** Launch moved.\n\n- [ ] Tom: send the build"
+    meeting = instance.store.save(
+        mode="meeting",
+        text="the whole transcript",
+        audio_path=None,
+        note_path=None,
+        metadata={"summary": notes, "notes": "my private jottings"},
+        status="saved",
+    )
+    result = instance.handle(
+        {"command": "paste_transcript", "transcript_id": meeting, "what": "notes"}
+    )
+    assert result["delivery"] == "clipboard" and instance.injector.value == notes
+    bare = instance.store.save(
+        mode="meeting", text="words", audio_path=None, note_path=None, metadata={}, status="saved"
+    )
+    refused = instance.handle(
+        {"command": "paste_transcript", "transcript_id": bare, "what": "notes"}
+    )
+    assert refused["ok"] is False and "no notes" in refused["error"]
+    assert instance.injector.value == notes  # nothing else was copied
+
+
 def test_dictionary_updates_persist_and_apply_to_dictation(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     result = instance.handle(
