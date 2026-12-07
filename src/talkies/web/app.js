@@ -936,7 +936,7 @@ function setupPanel() {
       .map(
         ([text, ok, page]) =>
           text === "model" ? modelStep(service, ok) : `<div class="row"><span class="tick${ok ? " done" : ""}" aria-label="${ok ? "Done" : "To do"}">${ok ? svg("check") : ""}</span><span>${esc(text)}</span>${
-            !ok && page ? `<button type="button" class="link" data-page-link="${page}">${page === "settings" ? "Open Settings" : page === "shortcuts" ? "Choose" : "Add one"}</button>` : "<span></span>"
+            !ok && page ? `<button type="button" class="link" data-page-link="${page}">${page === "settings" ? `Open ${pageLabel("settings")}` : page === "shortcuts" ? "Choose" : "Add one"}</button>` : "<span></span>"
           }</div>`,
       )
       .join("")}</div>`;
@@ -1568,9 +1568,10 @@ function mountMeetings() {
    notes, citing the meetings it used. Private meetings are never searched. */
 
 function askMeetingsPanel() {
-  return `<div class="sh"><h2>Ask about your meetings</h2></div><div class="grp pad">
+  // Hidden until there is a past meeting to ask about (updateMeetings).
+  return `<div data-region="ask-panel" hidden><div class="sh"><h2>Ask about your meetings</h2></div><div class="grp pad">
     <form class="askq" data-form="ask-meetings"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="What did we decide about the launch date?" aria-label="Ask about your meetings" autocomplete="off" spellcheck="true"><span data-region="ask-go"></span></form>
-    <div data-region="ask-answer" aria-live="polite"></div></div>`;
+    <div data-region="ask-answer" aria-live="polite"></div></div></div>`;
 }
 
 // Who answers, as the page knows before asking: the model on this computer, a subscription CLI
@@ -1578,7 +1579,7 @@ function askMeetingsPanel() {
 function askWho() {
   const model = S.notesModel;
   if (!model) {
-    return `To ask about your meetings, run Ollama or LM Studio on ${where()}, or choose Claude Code or Codex for meeting notes in Settings.`;
+    return `To ask about your meetings, run Ollama or LM Studio on ${where()}, or choose Claude Code or Codex for meeting notes in ${pageLabel("settings")}.`;
   }
   if (model.cloud) {
     return `Answered by ${model.model}. Excerpts from the matching meetings are sent to ${model.destination} (${model.model}) when you ask. Private meetings are never searched.`;
@@ -1763,6 +1764,8 @@ function updateMeetings() {
     mountMeetings();
     return;
   }
+  const asks = region("ask-panel");
+  if (asks) asks.hidden = !S.meetings?.length;
   const live = S.live || {};
   const cap = region("mtg-cap");
   const acts = region("mtg-acts");

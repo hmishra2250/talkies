@@ -1401,3 +1401,35 @@ return { value: askBox().value, focused: document.activeElement === askBox(),
 """,
     )
     assert result == {"value": "launch date", "focused": True, "unsaved": False}
+
+
+def test_ask_about_meetings_waits_for_a_meeting_and_names_preferences_on_linux(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+let meetings = [];
+let count = 0;
+H.routes["/api/stats"] = () => ({ ok: true, stats: { count } });
+H.routes["/api/history"] = () => ({ ok: true, items: meetings });
+H.routes["/api/notes-model"] = () => ({ ok: true, templates: [], model: null });
+const panel = () => nodes.page.querySelector('[data-region="ask-panel"]');
+await poll();
+go("meetings");
+await H.advance(0);
+const none = panel().hidden;
+meetings = [meeting(1)];
+count = 1;
+await poll();
+go("meetings");
+await H.advance(0);
+await H.advance(0);
+const hint = nodes.page.querySelector('[data-region="ask-answer"]').innerHTML;
+return { none, some: panel().hidden, text: hint };
+""",
+        search="?shell=native&skin=gnome",
+    )
+    assert result["none"] is True and result["some"] is False
+    assert "for meeting notes in Preferences" in result["text"]
