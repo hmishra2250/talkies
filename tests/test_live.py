@@ -5,10 +5,12 @@ import numpy as np
 import pytest
 
 from talkies.live import (
+    ECHO_SECONDS,
     HOLE_PAD_SECONDS,
     LiveTranscript,
     LiveWords,
     Segment,
+    drop_echoes,
     format_segments,
     heard_spans,
     read_tail,
@@ -528,3 +530,158 @@ def test_a_failing_careful_pass_keeps_what_was_heard(tmp_path, caplog) -> None:
     live, segments, _detected = fill_meeting(tmp_path, first, careful)
     assert [s.text for s in segments] == ["Ship it"] and live.healthy
     assert "without words again" in caplog.text
+
+
+# ---- each side of a meeting by itself ---------------------------------------------------------
+
+
+class BySide:
+    """A fake transcriber that tells the sides apart by how loud they are: what it hears at
+    ``level`` (0.3 the microphone, 0.2 the call) becomes that side's words."""
+
+    def __init__(self) -> None:
+        self.heard: list[tuple[float, float]] = []  # (peak, seconds) of each call
+
+    def __call__(self, mono: np.ndarray) -> list[tuple[float, float, str, list[float]]]:
+        peak = round(float(np.abs(mono).max()), 1)
+        self.heard.append((peak, round(len(mono) / RATE, 2)))
+        loud = np.flatnonzero(np.abs(mono) > 0.15)
+        if not len(loud):
+            return []
+        start, end = loud[0] / RATE, loud[-1] / RATE
+        text = {0.3: "I think we should", 0.2: "Sorry go ahead"}.get(peak, "noise")
+        return [(start, end, text, [start + 0.3 * i for i in range(len(text.split()))])]
+
+
+def side_by_side(tmp_path, left, right, *, speech=None, **kwargs):
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    append(path, left, right)
+    fake = BySide()
+    detector = speech or (lambda mono, rate: [(0.0, len(mono) / rate)])
+    kwargs.setdefault("chunk_seconds", 30)
+    live = LiveTranscript(path, fake, speech=detector, by_channel=True, **kwargs)
+    return live.finish(), fake
+
+
+def test_a_meeting_has_each_side_transcribed_by_itself(tmp_path) -> None:
+    # The user starts at 1 s; someone on the call talks over them from 2 s.
+    left = np.concatenate((silence(1), tone(3), silence(2)))
+    right = np.concatenate((silence(2), tone(3, level=0.2), silence(1)))
+    segments, fake = side_by_side(tmp_path, left, right)
+    assert fake.heard == [(0.3, 6.0), (0.2, 6.0)]  # each side whole, neither under the other
+    assert [(s.speaker, s.text) for s in segments] == [
+        ("you", "I think we should"),
+        ("them", "Sorry go ahead"),
+    ]
+    assert segments[0].start == pytest.approx(1.0, abs=0.01)
+    assert segments[1].words[0] == pytest.approx(2.0, abs=0.01)
+
+
+def test_a_side_heard_only_through_the_other_is_not_transcribed(tmp_path) -> None:
+    # The call, and the microphone hearing it from the laptop's speakers at a tenth.
+    right = np.concatenate((tone(3, level=0.2), silence(1)))
+    segments, fake = side_by_side(tmp_path, right * 0.1, right)
+    assert [peak for peak, _seconds in fake.heard] == [0.2]
+    assert [(s.speaker, s.text) for s in segments] == [("them", "Sorry go ahead")]
+
+
+def test_a_side_without_speech_is_not_transcribed(tmp_path) -> None:
+    def detector(mono, rate):  # a fan on the microphone is loud, but not speech
+        return [(0.0, len(mono) / rate)] if np.abs(mono).max() < 0.25 else []
+
+    segments, fake = side_by_side(
+        tmp_path, tone(4), np.concatenate((silence(2), tone(2, level=0.2))), speech=detector
+    )
+    assert [peak for peak, _seconds in fake.heard] == [0.2]
+    assert [s.speaker for s in segments] == ["them"]
+
+
+def test_the_whole_file_transcribed_again_is_split_by_the_transcriber(tmp_path) -> None:
+    asked: list[float] = []
+
+    def detector(mono, rate):
+        asked.append(len(mono) / rate)
+        return [(0.0, len(mono) / rate)]
+
+    # One piece longer than a chunk can be: the transcriber finds the speech in it itself.
+    segments, fake = side_by_side(
+        tmp_path, tone(12), silence(12), speech=detector, chunk_seconds=4, max_chunk_seconds=4
+    )
+    assert asked == [] and [peak for peak, _seconds in fake.heard] == [0.3]
+    assert [s.speaker for s in segments] == ["you"]
+
+
+def test_a_mono_recording_is_transcribed_mixed_as_before(tmp_path) -> None:
+    path = tmp_path / "note.wav"
+    path.write_bytes(wav_header(1))
+    append(path, tone(3))
+    fake = BySide()
+    live = LiveTranscript(path, fake, chunk_seconds=30, by_channel=True)
+    segments = live.finish()
+    assert len(fake.heard) == 1 and [(s.speaker, s.text) for s in segments] == [
+        (None, "I think we should")
+    ]
+
+
+def test_each_side_has_its_holes_filled_by_itself(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    append(path, tone(12), silence(12))
+    careful = Careful([(0.0, 6.0, "on Monday after the review", [0.3, 0.8, 1.3, 1.8, 2.3])])
+    first = [(0.0, 2.0, "Ship it", [0.0, 0.5]), (9.0, 12.0, "Then go", [9.0, 9.5])]
+    live = LiveTranscript(
+        path,
+        lambda mono: first,
+        chunk_seconds=30,
+        fill_holes=careful,
+        speech=lambda mono, rate: [(0.0, len(mono) / rate)],
+        by_channel=True,
+    )
+    segments = live.finish()
+    # Two holes on the microphone side; the silent call side is not transcribed at all.
+    assert careful.heard == [8.1, 1.8] and live.holes == 2
+    assert [(s.speaker, s.text) for s in segments] == [
+        ("you", "Ship it"),
+        ("you", "on Monday after the review"),
+        ("you", "Then go"),
+    ]
+
+
+def echo_audio(you_level: float, them_level: float) -> np.ndarray:
+    return np.stack((tone(4, level=you_level), tone(4, level=them_level)), axis=1)
+
+
+def test_words_heard_on_both_sides_are_kept_once_on_the_louder_side() -> None:
+    you = [(0.0, 3.0, "So we ship it Monday", [0.0, 0.5, 1.0, 1.5, 2.0])]
+    echo = [(0.4, 2.5, "we ship it", [0.6, 1.1, 1.6])]
+    # The user is louder: the call side's copy goes.
+    assert drop_echoes(you, echo, echo_audio(0.3, 0.05), RATE) == (you, [])
+    # The call is louder: the microphone keeps only what the call didn't say.
+    kept_you, kept_them = drop_echoes(you, echo, echo_audio(0.05, 0.3), RATE)
+    assert kept_them == echo
+    assert kept_you == [(0.0, 3.0, "So Monday", [0.0, 2.0])]
+
+
+def test_a_line_mostly_heard_on_the_louder_side_goes_whole() -> None:
+    them = [(0.0, 3.0, "about seventeen pounds or so", [0.0, 0.5, 1.0, 1.5, 2.0])]
+    # The microphone heard it too, and made "17" of one word: still the call's line.
+    bleed = [(0.0, 3.0, "about 17 pounds or so", [0.1, 0.6, 1.1, 1.6, 2.1])]
+    assert drop_echoes(bleed, them, echo_audio(0.02, 0.3), RATE) == ([], them)
+    # Without word times the same, by the lines' words alone.
+    untimed = [(0.0, 3.0, "about 17 pounds or so")]
+    assert drop_echoes(untimed, them, echo_audio(0.02, 0.3), RATE) == ([], them)
+    # A line without word times and only partly the other's stays whole: its words can't be
+    # told apart.
+    partly = [(0.0, 3.0, "yes about pounds I agree completely")]
+    assert drop_echoes(partly, them, echo_audio(0.02, 0.3), RATE)[0] == partly
+
+
+def test_the_same_words_said_apart_or_different_words_together_stay() -> None:
+    you = [(0.0, 3.0, "we ship it", [0.0, 0.5, 1.0])]
+    later = [(0.5, 4.0, "we ship it", [0.0 + 2 * ECHO_SECONDS, 2.6, 3.0])]
+    assert drop_echoes(you, later, echo_audio(0.3, 0.05), RATE) == (you, later)
+    other = [(0.0, 3.0, "sorry go ahead", [0.1, 0.6, 1.1])]
+    assert drop_echoes(you, other, echo_audio(0.3, 0.2), RATE) == (you, other)
+    apart = [(3.5, 4.0, "we ship it")]  # not said at the same time
+    assert drop_echoes(you, apart, echo_audio(0.3, 0.05), RATE) == (you, apart)

@@ -8,8 +8,9 @@ server show while the meeting is still going; at the end only the unread tail is
 so stopping a long meeting is quick.
 
 Meetings are recorded in stereo, microphone on the left and the speaker output on the right.
-Each segment is labelled "you" or "them" by which side was louder while it was spoken; a
-mono recording (voice notes) has no labels.
+Each side is transcribed by itself, so its lines are "you" or "them" (``by_channel``); mixed
+to one, each line is labelled by the side that was louder while it was spoken. A mono
+recording (voice notes, a Linux meeting without the speakers' monitor) has no labels.
 """
 
 from __future__ import annotations
@@ -50,6 +51,21 @@ WORD_SECONDS = 1.0  # a word is taken to last at most this long after it starts
 # A stretch heard again as only these (a laugh, "mm-hmm") was left out for a reason: not a
 # sentence, so it stays out.
 _SOUNDS = re.compile(r"(?:ha|he|hah|heh|hm+|mm+|m+-?hm+|mhm|uh+|um+|ah+|oh+|er+m*)")
+# In a meeting each side is transcribed by itself, so when the user and someone on the call
+# talk at once the quieter one is not lost under the louder one, as in the two mixed; the side
+# also says who spoke. Measured on three 10-minute AMI calls (one person's headset as the
+# microphone, the other three mixed as the call) at four chunk phases against Whisper
+# large-v3-turbo on each side: of the moments where both talked, those where the quieter
+# side's words were lost fell from 7.3 to 2.0 s per 10 minutes (its words lost, 5.8 to 2.6 s),
+# and no run of 5+ words was left out (1.5 s before), for 31% more model time (39% with the
+# voice detector) and 7% more words written twice.
+#
+# A side is transcribed only where it is heard by itself: speech by the voice detector, and in
+# some quarter second at least OWN_RATIO as loud as the other side. What each side hears of the
+# other (a headset's crosstalk, the call through laptop speakers) is quieter than that.
+OWN_RATIO = 0.5
+ECHO_SECONDS = 1.0  # the same word on both sides this close together was said once
+ECHO_SHARE = 0.75  # a line mostly heard louder on the other side is that side's, heard again
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +294,96 @@ def find_speech(mono: Any, rate: int) -> list[tuple[float, float]]:
     return [(span["start"] / rate, span["end"] / rate) for span in spans]
 
 
+def _timed_words(result: tuple[Any, ...]) -> tuple[list[str], list[float] | None]:
+    """A transcriber result's words, and when each starts (None without word times)."""
+
+    _start, _end, text, *more = result
+    words = str(text).split()
+    times = more[0] if more and more[0] and len(more[0]) == len(words) else None
+    return words, times
+
+
+def _level(audio: Any, side: int, begin: float, end: float, rate: int) -> float:
+    """The mean power of one side of ``audio`` from ``begin`` to ``end`` seconds."""
+
+    first = max(0, int(begin * rate))
+    part = audio[first : max(first + 1, int(end * rate)), side]
+    return float((part**2).mean()) if len(part) else 0.0
+
+
+def drop_echoes(
+    you: list[tuple[Any, ...]], them: list[tuple[Any, ...]], audio: Any, rate: int
+) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """The two sides' transcriber results with the words both heard kept once, on the side
+    that was louder while they were said.
+
+    Each side also hears the other a little (a headset's crosstalk, the call through the
+    laptop's speakers), so the same words can come out of both. Two lines said at the same
+    time are compared word by word; words they share (within ECHO_SECONDS of each other,
+    when both have times) are left out of the quieter side's line, and a line left out mostly
+    like that is left out whole: the rest of it is the other side, heard less well.
+    """
+
+    import difflib
+
+    shared: dict[tuple[int, int], set[int]] = {}  # (side, line) -> words heard on the other
+    for i, mine in enumerate(you):
+        my_words, my_times = _timed_words(mine)
+        for j, theirs in enumerate(them):
+            begin, end = max(mine[0], theirs[0]), min(mine[1], theirs[1])
+            if end <= begin:  # not said at the same time
+                continue
+            their_words, their_times = _timed_words(theirs)
+            matcher = difflib.SequenceMatcher(
+                None, [_bare(w) for w in my_words], [_bare(w) for w in their_words], autojunk=False
+            )
+            pairs = [
+                (block.a + k, block.b + k)
+                for block in matcher.get_matching_blocks()
+                for k in range(block.size)
+                if _bare(my_words[block.a + k])
+                and (
+                    my_times is None
+                    or their_times is None
+                    or abs(my_times[block.a + k] - their_times[block.b + k]) < ECHO_SECONDS
+                )
+            ]
+            if not pairs:
+                continue
+            if _level(audio, 0, begin, end, rate) >= _level(audio, 1, begin, end, rate):
+                shared.setdefault((1, j), set()).update(b for _a, b in pairs)
+            else:
+                shared.setdefault((0, i), set()).update(a for a, _b in pairs)
+
+    def kept(side: int, results: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+        out = []
+        for index, result in enumerate(results):
+            echoed = shared.get((side, index))
+            if not echoed:
+                out.append(result)
+                continue
+            words, times = _timed_words(result)
+            if len(echoed) >= ECHO_SHARE * len(words):
+                continue
+            if times is None:  # can't tell where its words are: kept whole
+                out.append(result)
+                continue
+            left = [
+                (t, w) for k, (t, w) in enumerate(zip(times, words, strict=True)) if k not in echoed
+            ]
+            out.append(
+                (
+                    result[0] if 0 not in echoed else left[0][0],
+                    result[1],
+                    " ".join(w for _t, w in left),
+                    [t for t, _w in left],
+                )
+            )
+        return out
+
+    return kept(0, you), kept(1, them)
+
+
 def wav_data_offset(header: bytes) -> tuple[int, int, int] | None:
     """(offset of the PCM data, channels, sample rate) of a 16-bit WAV header, if complete."""
 
@@ -314,14 +420,18 @@ class LiveTranscript:
         max_chunk_seconds: float = MAX_CHUNK_SECONDS,
         poll_seconds: float = POLL_SECONDS,
         fill_holes: SegmentTranscriber | None = None,
-        speech: Callable[[Any, int], list[tuple[float, float]]] = find_speech,
+        speech: Callable[[Any, int], list[tuple[float, float]]] | None = None,
+        by_channel: bool = False,
     ) -> None:
         self.path = path
+        # A stereo recording (a meeting) has each side transcribed by itself (see OWN_RATIO);
+        # otherwise the channels are mixed and each line labelled by the side heard louder.
+        self.by_channel = by_channel
         self._transcribe = transcribe
         # Transcribes the stretches of speech the chunks were left without words in (None: they
         # stay as they are).
         self._fill = fill_holes
-        self._speech = speech
+        self._speech = speech or find_speech  # where in some audio the voice detector hears speech
         self.chunk_seconds = chunk_seconds
         self.max_chunk_seconds = max(max_chunk_seconds, chunk_seconds)
         self.poll_seconds = poll_seconds
@@ -442,16 +552,79 @@ class LiveTranscript:
             loudest = max(loudest, float((window**2).mean(axis=0).max()))
         return loudest**0.5 < SILENCE_RMS
 
-    def _transcribe_chunk(self, chunk: Any, start: float) -> None:
-        if self._silent(chunk):
-            return
-        mono = chunk.mean(axis=1)
+    def _heard(self, mono: Any) -> list[tuple[Any, ...]]:
+        """What the transcriber hears in ``mono``, with the stretches it left without words
+        transcribed again (when it can)."""
+
         results = list(self._transcribe(mono))
         if self._fill is not None:
             try:
                 results = sorted(results + self._fill_holes(mono, results), key=lambda r: r[0])
             except Exception:  # noqa: BLE001 - what was heard is kept; the holes stay holes
                 LOG.warning("Couldn't transcribe the stretches without words again", exc_info=True)
+        return results
+
+    def _by_channel(self, chunk: Any, start: float) -> list[Segment]:
+        """Each side of a stereo chunk transcribed by itself, its lines labelled by side."""
+
+        import numpy as np
+
+        sides: list[list[tuple[Any, ...]]] = []
+        for side in (0, 1):
+            samples = np.ascontiguousarray(chunk[:, side])
+            heard = self._own(chunk, side) and (
+                # A long piece (the whole file, transcribed again) the transcriber splits at
+                # the voice detector's pauses itself.
+                len(samples) > self.max_chunk_seconds * self.rate
+                or bool(self._speech(samples, self.rate))
+            )
+            sides.append(self._heard(samples) if heard else [])
+        you, them = drop_echoes(sides[0], sides[1], chunk, self.rate)
+        found = []
+        for speaker, results in (("you", you), ("them", them)):
+            for seg_start, seg_end, text, *more in results:
+                text = str(text).strip()
+                if not text:
+                    continue
+                words = more[0] if more and more[0] else None
+                found.append(
+                    Segment(
+                        start + seg_start,
+                        start + seg_end,
+                        text,
+                        speaker,
+                        words=tuple(start + w for w in words) if words else None,
+                    )
+                )
+        return sorted(found, key=lambda segment: segment.start)
+
+    def _own(self, chunk: Any, side: int) -> bool:
+        """Whether one side of a stereo chunk is heard by itself somewhere: above silence in a
+        short window, and not much quieter there than the other side."""
+
+        step = max(1, int(SILENCE_WINDOW_SECONDS * self.rate))
+        for begin in range(0, len(chunk), step):
+            levels = (chunk[begin : begin + step] ** 2).mean(axis=0) ** 0.5
+            if levels[side] >= SILENCE_RMS and levels[side] >= OWN_RATIO * levels[1 - side]:
+                return True
+        return False
+
+    def _transcribe_chunk(self, chunk: Any, start: float) -> None:
+        if self._silent(chunk):
+            return
+        if self.by_channel and chunk.shape[1] == 2:
+            found = self._by_channel(chunk, start)
+        else:
+            found = self._mixed(chunk, start)
+        self.chunks += 1
+        with self._lock:
+            self._segments.extend(found)
+
+    def _mixed(self, chunk: Any, start: float) -> list[Segment]:
+        """The chunk's channels mixed and transcribed, each line labelled by the side heard
+        louder while it was said (split where that changes)."""
+
+        results = self._heard(chunk.mean(axis=1))
         found = []
         for seg_start, seg_end, text, *more in results:
             text = text.strip()
@@ -476,9 +649,7 @@ class LiveTranscript:
                         words=tuple(start + w for w in piece["words"]) if piece["words"] else None,
                     )
                 )
-        self.chunks += 1
-        with self._lock:
-            self._segments.extend(found)
+        return found
 
     def _fill_holes(self, mono: Any, results: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
         """Segments for the stretches of ``mono`` where the voice detector hears speech and

@@ -288,8 +288,8 @@ def _transcribe_again(
     """A saved recording through ``transcriber`` again.
 
     A meeting whose lines were labelled by speaker is labelled again, the way it was while it
-    recorded (each line by the side heard louder), so the voices named on its lines can go back
-    on them. Anything else, or audio that can't be read that way, is transcribed as one text.
+    recorded (each side transcribed by itself), so the voices named on its lines can go back on
+    them. Anything else, or audio that can't be read that way, is transcribed as one text.
     """
 
     previous = json.loads(str(item.get("metadata_json") or "{}"))
@@ -300,7 +300,9 @@ def _transcribe_again(
             with path.open("rb") as handle:
                 found = wav_data_offset(handle.read(4096))
             if found is not None and found[2] == 16000:  # what transcribe_samples takes
-                live = LiveTranscript(path, words or samples, fill_holes=_careful(transcriber))
+                live = LiveTranscript(
+                    path, words or samples, fill_holes=_careful(transcriber), by_channel=True
+                )
                 segments = live.finish()  # the whole file as one piece: no step() first
                 if segments:
                     offset, channels, rate = found
@@ -747,6 +749,7 @@ class TalkiesService:
                 destination,
                 words if meeting else transcribe_samples,
                 fill_holes=_careful(self.transcriber) if meeting else None,
+                by_channel=mode == "meeting",
             )
             live.start()
         typed = mode in {"dictation", "command"}  # the result goes into the app in front

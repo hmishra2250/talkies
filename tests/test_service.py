@@ -701,14 +701,20 @@ class LiveTranscriber(FakeTranscriber):
         return [(loud[0] / 16000, loud[-1] / 16000, "hello")] if len(loud) else []
 
 
+def _all_speech(mono, rate):  # the fake recordings are tones: the voice detector hears none
+    return [(0.0, len(mono) / rate)]
+
+
 def test_meeting_is_transcribed_live_and_labelled(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.recorder = StereoMeetingRecorder()
     instance.transcriber = LiveTranscriber()
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.live.find_speech", _all_speech)
     monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
     instance.handle({"command": "start", "mode": "meeting"})
     live = instance.active.live
+    assert live.by_channel  # each side transcribed by itself
     live.cancel()  # drive it by hand instead of on its timer
     live.chunk_seconds = 4
     live.step()
@@ -741,6 +747,7 @@ def test_live_transcript_answers_while_idle(tmp_path: Path, monkeypatch) -> None
 
 def _live_meeting(tmp_path: Path, monkeypatch) -> TalkiesService:
     instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.live.find_speech", _all_speech)
     instance.recorder = StereoMeetingRecorder()
     instance.transcriber = LiveTranscriber()
     monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
@@ -2100,6 +2107,7 @@ def test_command_mode_speech_is_never_shared_as_a_meeting(tmp_path: Path, monkey
     instance.injector.copy_selection = lambda: "draft text"
     instance.handle({"command": "start", "mode": "command"})
     live = instance.active.live
+    assert not live.by_channel  # only a meeting has its sides transcribed apart
     live.cancel()
     live.chunk_seconds = 4
     live.step()
