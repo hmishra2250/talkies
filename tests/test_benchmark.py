@@ -276,3 +276,56 @@ def test_each_result_records_which_model_ran_and_how(monkeypatch, tmp_path: Path
     assert result["runtime"] == "ctranslate2"
     assert result["device"] == "cpu" and result["precision"] == "int8"
     assert result["revision"] == "d1d751a5f8271d482d14ca55d9e2deeebbae577f"
+
+
+def test_unrelated_cyrillic_sentences_are_a_full_mismatch() -> None:
+    assert word_error_rate("Привет, как дела?", "Сегодня идёт дождь") == 1.0
+    assert word_error_rate("Привет, как дела?", "привет как дела") == 0.0
+    assert benchmark._tokens("Ёлка — ЁЛКА") == ["ёлка", "ёлка"]
+
+
+def test_accented_words_keep_their_letters() -> None:
+    assert benchmark._tokens("Café naïve, Straße") == ["café", "naïve", "strasse"]
+    # A decomposed accent (e + combining acute) reads as the composed letter.
+    assert benchmark._tokens("café") == ["café"]
+    assert word_error_rate("café", "cafe") == 1.0
+    # Marks that are part of a letter in their script stay inside the word.
+    assert benchmark._tokens("हिन्दी भाषा") == ["हिन्दी", "भाषा"]
+
+
+def test_scripts_without_spaces_are_scored_by_characters(tmp_path: Path, monkeypatch) -> None:
+    assert benchmark.error_unit("今天天气很好") == "character"
+    assert benchmark.error_unit("ภาษาไทย") == "character"
+    assert benchmark.error_unit("Hello there") == "word"
+    assert word_error_rate("今天天气很好", "今天天气很好。") == 0.0
+    assert word_error_rate("今天天气很好", "今天天气不好") == 1 / 6
+    assert word_error_rate("今天天气很好", "我喜欢猫") == 1.0
+
+    audio_path = tmp_path / "sample.wav"
+    audio_path.write_bytes(b"not real wav data")
+
+    class FakeTranscriber:
+        def __init__(self, config, *, strict=False):
+            self.config = config
+
+        def transcribe(self, audio: Path):
+            return "今天天气不好", {}
+
+    monkeypatch.setattr(benchmark, "make_transcriber", FakeTranscriber)
+    result = benchmark._benchmark_model(
+        "fake",
+        [BenchmarkPair(audio_path=audio_path, reference_text="今天天气很好")],
+        BenchmarkOptions(language="zh"),
+    )
+    assert result["metric"] == "cer" and result["cases"][0]["metric"] == "cer"
+    assert result["word_count"] == 6 and result["word_errors"] == 1
+
+
+def test_english_tokens_are_what_they_were() -> None:
+    old = __import__("re").compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
+    for text in (
+        "Hello, Talkies world. I don't know; it's 5 o'clock.",
+        "rock'n'roll -- e-mail: me@example.com, 3.5% of 1,200",
+        "Don't 'quote' me—OK? It’s fine_ish.",
+    ):
+        assert benchmark._tokens(text) == old.findall(text.casefold())
