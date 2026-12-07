@@ -791,3 +791,15 @@ def test_a_long_turn_does_not_hold_up_the_service(tmp_path: Path, monkeypatch) -
     assert time.monotonic() - clock < 2
     instance.handle({"command": "chat_cancel", "transcript_id": meeting})
     worker.join(5)
+
+
+def test_an_answer_is_copied_from_the_chat(tmp_path: Path, monkeypatch) -> None:
+    cli = FakeChatCLI()
+    instance = chatting(tmp_path, monkeypatch, cli)
+    instance.chats.consent("claude-cli")
+    meeting = saved_meeting(instance)
+    ask(instance, "When?", transcript_id=meeting)
+    copied = instance.handle({"command": "chat_copy", "transcript_id": meeting, "index": 1})
+    assert copied["ok"] and instance.injector.value == "Answer."
+    refused = instance.handle({"command": "chat_copy", "transcript_id": meeting, "index": 0})
+    assert refused["ok"] is False  # a question, not an answer

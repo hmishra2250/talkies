@@ -179,6 +179,9 @@ const S = {
   // "searching", "asking", "done", "error"), with the service's answer or refusal.
   askMtg: { question: "", phase: "", result: null, error: "" },
   askWith: "claude",
+  // A meeting's chat: the one on screen (chatPanel), its thread, and what is being asked.
+  chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
+  chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
   notesModel: undefined, // the model that writes up meetings: null when none is running
   notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
   templates: [], // write-up templates: built in, then the user's own (/api/templates)
@@ -354,7 +357,7 @@ function hasUnsavedWork() {
   if (S.newFolder?.name.trim() || S.titleEdit) return true;
   if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
-  const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
+  const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]):not([data-form="chat"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
 }
 
@@ -1200,7 +1203,10 @@ function updateHistory() {
     detail.dataset.shown = "";
     return;
   }
+  const chatting = chatFocus();
+  S.chatTarget = null;
   detail.innerHTML = item ? detailCard(item) : "";
+  updateChat(chatting);
   // The pane fades in when it shows another item, not on every redraw of the same one.
   if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
   detail.dataset.shown = String(item?.id ?? "");
@@ -1280,6 +1286,7 @@ function detailCard(item) {
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
+    ${long && item.status !== "failed" && item.text ? chatPanel({ transcript_id: item.id }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
     ${folderRow([item.id], item.folder_id)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
@@ -2034,6 +2041,8 @@ function askPanel(title) {
 
 function mountMeetings() {
   S.mtgShape = meetingShape();
+  S.chatTarget = null;
+  const chatting = chatFocus();
   const shape = meetingKind();
   const focused = document.activeElement?.dataset?.input === "mtg-notes" ? document.activeElement : null;
   const asking = document.activeElement?.dataset?.input === "ask-meetings" ? document.activeElement : null;
@@ -2043,7 +2052,7 @@ function mountMeetings() {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
         <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="lines" data-region="mtg-lines"></div></div></div>
-        <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div>${askPanel("Ask about this meeting")}
+        <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div>${askPanel("Ask about this meeting")}${chatPanel({ started_at: S.live.started_at }, "Chat about this meeting")}
           <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
       </div>${past}`;
@@ -2057,7 +2066,8 @@ function mountMeetings() {
       }
     }
   } else {
-    nodes.page.innerHTML = `${top}<div data-region="mtg-idle"></div>${shape === "after" ? askPanel("Ask about the last meeting") : ""}${past}`;
+    const last = S.meetings?.[0];
+    nodes.page.innerHTML = `${top}<div data-region="mtg-idle"></div>${shape === "after" ? askPanel("Ask about the last meeting") + chatPanel({ transcript_id: last.id }, "Chat about the last meeting") : ""}${past}`;
   }
   // The question being typed survives the page being drawn again (a meeting starting, say).
   const question = nodes.page.querySelector('[data-input="ask-meetings"]');
@@ -2069,6 +2079,7 @@ function mountMeetings() {
     }
   }
   updateMeetings();
+  updateChat(chatting);
 }
 
 /* Ask about your meetings: a question answered from past meetings by the model that writes up
@@ -2159,6 +2170,205 @@ async function askMeetings() {
   } catch (error) {
     set({ phase: "error", error: error.message });
   }
+}
+
+/* A meeting's chat: questions about one meeting, live or saved, answered by the model that
+   writes up notes (Claude Code or Codex keep a session of it; a private meeting only ever goes
+   to the model on this computer). One chat is on screen at a time: the Meetings page's, or the
+   one of the meeting open in History. */
+
+const CHAT_EMPTY = { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" };
+let chatTimer = null;
+
+function chatKey(target) {
+  return target?.transcript_id != null ? `id:${target.transcript_id}` : target?.started_at ? `live:${target.started_at}` : "";
+}
+
+// The chat's place on a page; what fills it is drawn by updateChat once the page is.
+function chatPanel(target, heading) {
+  S.chatTarget = target;
+  const box = `<div class="chat" data-region="chat" aria-live="polite"></div>`;
+  return heading ? `<div class="sh"><h2>${heading}</h2></div><div class="grp pad">${box}</div>` : `<div class="sect">Chat about it</div>${box}`;
+}
+
+// The question being typed, and whether it had the cursor, before the page is drawn again.
+function chatFocus() {
+  const box = document.activeElement?.dataset?.input === "chat-q" ? document.activeElement : null;
+  return box ? { start: box.selectionStart, end: box.selectionEnd } : null;
+}
+
+function chatWho() {
+  const c = S.chat;
+  if (c.unavailable) return c.unavailable;
+  const model = c.model;
+  if (!model) return "";
+  if (model.cloud) return `Answered by ${model.server || model.model}. The transcript, your notes and your questions go to ${model.destination}.${c.history_note ? ` ${c.history_note}` : ""}`;
+  return `Answered by ${model.model} on ${where()}${c.private ? ": this meeting is private, so it doesn’t leave" : ""}.`;
+}
+
+function chatMessage(message, index) {
+  if (message.role === "you") return `<div class="msg you${message.failed ? " dim" : ""}"><span>${esc(message.text)}</span></div>`;
+  if (message.role === "event") return `<p class="note msg-ev${message.error ? " err" : ""}">${esc(message.text)}</p>`;
+  const meta = [message.by, message.seconds != null ? `${Math.round(message.seconds)} s` : ""].filter(Boolean).join(", ");
+  return `<div class="msg bot"><div class="summary answer">${markdown(message.text)}</div><p class="note msg-meta">${esc(meta)}${meta ? " " : ""}<button type="button" class="link" data-action="chat-copy" data-index="${index}">Copy</button></p></div>`;
+}
+
+function chatWaited() {
+  return `Thinking… ${Math.max(0, Math.round((Date.now() - S.chat.since) / 1000))} s`;
+}
+
+function chatHtml() {
+  const c = S.chat;
+  if (!c.loaded) return `<p class="note" style="margin:0">Loading the chat…</p>`;
+  const who = chatWho();
+  const messages = c.thread?.messages || [];
+  const log = messages.map(chatMessage).join("");
+  const parts = [`<div class="chat-log" data-region="chat-log">${log}</div>`];
+  if (c.busy) parts.push(`<div class="chat-wait"><span class="note" style="margin:0" data-region="chat-wait">${chatWaited()}</span><button type="button" class="btn" data-action="chat-cancel">Cancel</button></div>`);
+  if (c.error) parts.push(`<p class="note err">${esc(c.error)}</p>`);
+  if (c.pendingConsent) {
+    parts.push(`<div class="chat-consent"><p class="note" style="margin:0"><b>${esc(c.consent)}</b></p><div class="acts" style="margin:8px 0 0"><button type="button" class="btn pri" data-action="chat-consent">Send</button><button type="button" class="btn" data-action="chat-consent-cancel">Cancel</button></div></div>`);
+  }
+  if (!c.unavailable) {
+    const off = c.busy || c.pendingConsent ? " disabled" : "";
+    parts.push(`<div class="ask chat-starters">${ASK.map(([preset, label]) => `<button type="button" class="btn" data-action="chat-ask" data-preset="${preset}"${off}>${label}</button>`).join("")}</div>`);
+    parts.push(`<form class="askq" data-form="chat"><input class="field" name="question" data-input="chat-q" maxlength="2000" placeholder="Ask about this meeting" aria-label="Ask about this meeting" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri"${off}>Send</button></form>`);
+  }
+  const clear = messages.length
+    ? c.confirmClear
+      ? `<span class="acts" style="margin:0"><span class="note" style="margin:0">Delete this chat${c.model?.cloud ? `, and ${esc(c.model.server)}’s copy of it` : ""}?</span><button type="button" class="btn" data-action="chat-clear-yes">Delete</button><button type="button" class="btn" data-action="chat-clear-no">Keep</button></span>`
+      : `<button type="button" class="link" data-action="chat-clear">Clear chat</button>`
+    : "";
+  if (who || clear) parts.push(`<div class="chat-foot"><span class="note" style="margin:0">${esc(who)}</span>${clear}</div>`);
+  return parts.join("");
+}
+
+// Draws the chat when it changed (not on every poll: the question being typed keeps its cursor),
+// and loads it when the page now shows another meeting's.
+function updateChat(focus = null) {
+  const box = region("chat");
+  if (!box || !S.chatTarget) return;
+  const key = chatKey(S.chatTarget);
+  if (S.chat.key !== key) {
+    window.clearTimeout(chatTimer);
+    S.chat = { ...CHAT_EMPTY, key, target: S.chatTarget };
+    loadChat();
+  }
+  const html = chatHtml();
+  if (box.dataset.html === html && box.dataset.key === key) return;
+  const typing = focus || chatFocus();
+  box.innerHTML = html;
+  box.dataset.html = html;
+  box.dataset.key = key;
+  const input = box.querySelector('[data-input="chat-q"]');
+  if (input) {
+    input.value = S.chat.draft;
+    if (typing) {
+      input.focus();
+      input.setSelectionRange(typing.start, typing.end);
+    }
+  }
+  const log = box.querySelector('[data-region="chat-log"]');
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+function chatCount() {
+  window.clearTimeout(chatTimer);
+  if (!S.chat.busy) return;
+  const wait = region("chat-wait");
+  if (wait) wait.textContent = chatWaited();
+  chatTimer = window.setTimeout(chatCount, 1000);
+}
+
+async function loadChat() {
+  const key = S.chat.key;
+  try {
+    const shown = await getJson(`/api/meeting/chat?${new URLSearchParams(S.chat.target)}`);
+    if (S.chat.key !== key) return;
+    const pending = [...(shown.thread?.messages || [])].reverse().find((message) => message.pending);
+    const asking = S.chat.asking;
+    Object.assign(S.chat, {
+      loaded: true,
+      thread: asking ? S.chat.thread : shown.thread,
+      busy: asking || shown.busy,
+      model: shown.model,
+      consent: shown.consent || "",
+      history_note: shown.history_note || "",
+      unavailable: shown.unavailable || "",
+      private: Boolean(shown.private),
+    });
+    // Asked in another window, or before this one was opened: follow it until it is answered.
+    if (shown.busy && !asking) {
+      S.chat.since = pending ? new Date(pending.at).getTime() : Date.now();
+      chatCount();
+      window.setTimeout(() => S.chat.key === key && !S.chat.asking && loadChat(), 2000);
+    }
+  } catch (error) {
+    if (S.chat.key !== key) return;
+    Object.assign(S.chat, { loaded: true, unavailable: error.message });
+  }
+  updateChat();
+}
+
+async function askChat({ question = "", preset = "", consent = false } = {}) {
+  const c = S.chat;
+  if (c.busy || !c.target) return;
+  const key = c.key;
+  const typed = question.trim();
+  if (!typed && !preset) return;
+  const shown = preset ? ASK.find(([id]) => id === preset)?.[1] || preset : typed;
+  const messages = [...(c.thread?.messages || []), { role: "you", text: shown, pending: true }];
+  Object.assign(c, { busy: true, asking: true, since: Date.now(), error: "", pendingConsent: null, confirmClear: false, thread: { ...(c.thread || {}), messages } });
+  if (typed) c.draft = "";
+  updateChat();
+  chatCount();
+  try {
+    const answer = await sendJson("/api/meeting/chat/ask", "POST", { ...c.target, question: typed, ...(preset ? { preset } : {}), ...(consent ? { consent: true } : {}) });
+    if (S.chat.key !== key) return;
+    if (answer.needs_consent) {
+      // The first chat with this CLI: what it sends, and where it keeps it, before anything goes.
+      messages.pop();
+      Object.assign(S.chat, { consent: answer.consent, pendingConsent: { question: typed, preset }, draft: typed || S.chat.draft });
+    } else {
+      Object.assign(S.chat, { thread: answer.thread, consent: "" });
+    }
+  } catch (error) {
+    if (S.chat.key !== key) return;
+    S.chat.asking = false;
+    S.chat.busy = false;
+    await loadChat(); // the thread says what went wrong, with the question
+    if (!S.chat.thread?.messages?.some((message) => message.error)) S.chat.error = error.message;
+  } finally {
+    if (S.chat.key === key) {
+      S.chat.asking = false;
+      S.chat.busy = false;
+      chatCount();
+      updateChat();
+    }
+  }
+}
+
+async function chatCommand(path, body = {}) {
+  try {
+    return await sendJson(`/api/meeting/chat/${path}`, "POST", { ...S.chat.target, ...body });
+  } catch (error) {
+    showToast(error.message, "error");
+    return null;
+  }
+}
+
+async function clearChat() {
+  const key = S.chat.key;
+  const done = await chatCommand("clear");
+  if (!done || S.chat.key !== key) return;
+  Object.assign(S.chat, { thread: null, confirmClear: false, busy: false });
+  showToast(done.kept?.length ? `Chat cleared. ${done.kept.join(" and ")} still has a copy` : "Chat cleared", done.kept?.length ? "error" : "ok");
+  updateChat();
+}
+
+async function copyChat(index) {
+  const done = await chatCommand("copy", { index });
+  if (done) showToast(`Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
 }
 
 function voiceTint(key) {
@@ -2405,6 +2615,7 @@ function updateMeetings() {
       : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`;
   }
   updateAskMeetings();
+  updateChat();
   renderHeader();
 }
 
@@ -3618,6 +3829,35 @@ async function onClick(event) {
     case "mtg-ask":
       await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset, ...meetingId(target) });
       break;
+    case "chat-ask":
+      await askChat({ preset: target.dataset.preset });
+      break;
+    case "chat-cancel":
+      await chatCommand("cancel");
+      break;
+    case "chat-consent": {
+      const asked = S.chat.pendingConsent;
+      if (asked) await askChat({ ...asked, consent: true });
+      break;
+    }
+    case "chat-consent-cancel":
+      S.chat.pendingConsent = null;
+      updateChat();
+      break;
+    case "chat-clear":
+      S.chat.confirmClear = true;
+      updateChat();
+      break;
+    case "chat-clear-no":
+      S.chat.confirmClear = false;
+      updateChat();
+      break;
+    case "chat-clear-yes":
+      await clearChat();
+      break;
+    case "chat-copy":
+      await copyChat(Number(target.dataset.index));
+      break;
     case "mtg-copy":
       await meetingCommand("copy", meetingId(target), "Transcript copied");
       break;
@@ -3953,6 +4193,8 @@ function onInput(event) {
     typeMeetingNotes(event.target.value);
   } else if (kind === "ask-meetings") {
     S.askMtg.question = event.target.value;
+  } else if (kind === "chat-q") {
+    S.chat.draft = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
   } else if (kind === "tx-name") {
@@ -4083,6 +4325,11 @@ async function onSubmit(event) {
   if (event.target.closest('[data-form="ask-meetings"]')) {
     event.preventDefault();
     await askMeetings();
+    return;
+  }
+  if (event.target.closest('[data-form="chat"]')) {
+    event.preventDefault();
+    await askChat({ question: S.chat.draft });
     return;
   }
   const voiceForm = event.target.closest('[data-form="voice"], [data-form="live-voice"]');

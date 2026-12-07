@@ -4758,6 +4758,26 @@ class TalkiesService:
             self._chat_locks.pop(thread_id, None)
         return {"ok": True, "cleared": True, **({"kept": kept} if kept else {})}
 
+    def chat_copy(
+        self, index: int, *, transcript_id: int | None = None, started_at: str | None = None
+    ) -> dict[str, Any]:
+        """Put one answer from a meeting's chat on the clipboard."""
+
+        target = self._chat_target(transcript_id, started_at)
+        thread_id = self._chat_thread_id(target)
+        thread = self.chats.load(thread_id) if thread_id else None
+        messages = thread.messages if thread else []
+        if not 0 <= index < len(messages) or messages[index]["role"] != "assistant":
+            raise ValueError("That answer is no longer in the chat")
+        text = str(messages[index]["text"])
+        if IS_MACOS and self._chat_private(target):
+            # As a private meeting's transcript: on this Mac alone (copy_transcript).
+            if not macos_pasteboard.copy_this_mac_only(text):
+                raise ValueError("Couldn't copy this private meeting's answer on this Mac alone")
+        else:
+            self.injector.inject(text, paste=False)
+        return {"ok": True, "delivery": "clipboard"}
+
     def _forget_chat(self, thread_id: str) -> list[str]:
         """Delete a thread, and each session a CLI kept of it; the CLIs that still have one."""
 
@@ -5277,7 +5297,7 @@ class TalkiesService:
             return self.ask_meetings(
                 str(request.get("question") or ""), preview=bool(request.get("preview"))
             )
-        if command in {"chat_thread", "chat_turn", "chat_cancel", "chat_clear"}:
+        if command in {"chat_thread", "chat_turn", "chat_cancel", "chat_clear", "chat_copy"}:
             which = {
                 "transcript_id": int(request["transcript_id"])
                 if request.get("transcript_id")
@@ -5295,6 +5315,8 @@ class TalkiesService:
                 return self.chat_cancel(**which)
             if command == "chat_clear":
                 return self.chat_clear(**which)
+            if command == "chat_copy":
+                return self.chat_copy(int(request.get("index", -1)), **which)
             return self.chat_thread(**which)
         if command == "voices":
             return self.voices(_meeting_id(request))
@@ -5410,6 +5432,7 @@ class TalkiesService:
             "chat_turn",
             "chat_cancel",
             "chat_clear",
+            "chat_copy",
             "meeting_context",
             "set_private",
             "models",

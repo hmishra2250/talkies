@@ -59,13 +59,13 @@ MEETING_COMMANDS = {
     "/api/meeting/private": "set_private",
     # Ask about your meetings: a question answered from past meetings (preview: which).
     "/api/meetings/ask": "ask_meetings",
-    # A meeting's chat (a saved one by transcript_id, the one recording by started_at): read it,
-    # ask it a question ({"question"} or {"preset"}, {"consent": true} once), stop the answer,
-    # or delete the chat.
-    "/api/meeting/chat": "chat_thread",
+    # A meeting's chat (a saved one by transcript_id, the one recording by started_at; read
+    # with GET /api/meeting/chat): ask it a question ({"question"} or {"preset"}, {"consent":
+    # true} once), stop the answer, delete the chat, or copy an answer ({"index"}).
     "/api/meeting/chat/ask": "chat_turn",
     "/api/meeting/chat/cancel": "chat_cancel",
     "/api/meeting/chat/clear": "chat_clear",
+    "/api/meeting/chat/copy": "chat_copy",
     # The Voice notes page's Record a voice note and Stop and save.
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
@@ -1010,6 +1010,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "voice",
                     "name",
                     "consent",
+                    "index",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]
@@ -1200,6 +1201,19 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))
+            return
+        if path == "/api/meeting/chat":
+            # A meeting's chat, and who would answer: ?transcript_id=12, or ?started_at=<the
+            # recording's start> for the meeting being recorded.
+            request: dict[str, object] = {"command": "chat_thread"}
+            meeting = _first(query, "transcript_id") or ""
+            if meeting:
+                if not meeting.isdigit():
+                    raise DashboardError(HTTPStatus.BAD_REQUEST, "Not a meeting")
+                request["transcript_id"] = int(meeting)
+            if _first(query, "started_at"):
+                request["started_at"] = _first(query, "started_at")
+            self._send_json(self.server.context.command(request))
             return
         if path == "/api/people":
             self._send_json(self.server.context.service_call({"command": "people"}))

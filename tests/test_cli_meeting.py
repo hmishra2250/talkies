@@ -216,3 +216,65 @@ def test_speakers_says_how_far_telling_them_apart_has_got(monkeypatch, capsys) -
     assert out.out.splitlines() == ["Meeting 7: telling the voices apart… 40%"]
     _code, _sent, out = run(monkeypatch, capsys, ["speakers"], {**working, "progress": None})
     assert out.out.splitlines() == ["Meeting 7: telling the voices apart…"]
+
+
+CHAT_ANSWER = {
+    "ok": True,
+    "answer": "On March 3.",
+    "thread": {"messages": [{"role": "you", "text": "When?"}, {"role": "assistant", "text": "x"}]},
+}
+
+
+def test_chat_asks_the_meeting_and_prints_the_answer(monkeypatch, capsys) -> None:
+    code, sent, out = run(monkeypatch, capsys, ["chat", "when", "is", "launch?"], CHAT_ANSWER)
+    assert code == 0 and out.out == "On March 3.\n"
+    assert sent == [
+        {"command": "chat_turn", "question": "when is launch?", "preset": None, "consent": False}
+    ]
+    code, sent, _out = run(
+        monkeypatch,
+        capsys,
+        ["chat", "--meeting", "12", "--preset", "catch_up", "--yes"],
+        CHAT_ANSWER,
+    )
+    assert sent == [
+        {
+            "command": "chat_turn",
+            "question": "",
+            "preset": "catch_up",
+            "transcript_id": 12,
+            "consent": True,
+        }
+    ]
+
+
+def test_chat_asks_for_consent_and_sends_nothing_without_it(monkeypatch, capsys) -> None:
+    consent = "The meeting's transcript ... are sent to Anthropic (Claude) when you chat about it."
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    code, sent, out = run(
+        monkeypatch, capsys, ["chat", "hi"], {"ok": True, "needs_consent": True, "consent": consent}
+    )
+    assert code == 1 and len(sent) == 1
+    assert out.out == consent + "\n" and "--yes" in out.err
+
+
+def test_chat_shows_or_clears_the_chat(monkeypatch, capsys) -> None:
+    thread = {
+        "messages": [
+            {"role": "you", "text": "When?"},
+            {"role": "assistant", "text": "March 3."},
+            {"role": "event", "text": "Stopped."},
+        ]
+    }
+    code, sent, out = run(monkeypatch, capsys, ["chat", "--show"], {"ok": True, "thread": thread})
+    assert code == 0 and sent == [{"command": "chat_thread"}]
+    assert out.out == "> When?\nMarch 3.\n\n(Stopped.)\n"
+    code, sent, out = run(
+        monkeypatch, capsys, ["chat", "--clear", "--meeting", "4"], {"ok": True, "cleared": True}
+    )
+    assert code == 0 and sent == [{"command": "chat_clear", "transcript_id": 4}]
+    assert out.out == "Chat cleared.\n"
+    code, _sent, out = run(
+        monkeypatch, capsys, ["chat", "--clear"], {"ok": True, "cleared": True, "kept": ["Codex"]}
+    )
+    assert code == 1 and out.out == "Chat cleared. Codex still has a copy of it.\n"

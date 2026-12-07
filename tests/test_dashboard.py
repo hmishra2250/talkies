@@ -492,6 +492,33 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
         handle.shutdown()
 
 
+def test_a_meetings_chat_is_read_asked_stopped_copied_and_cleared(tmp_path: Path) -> None:
+    service = FakeService(TranscriptStore(tmp_path / "h.sqlite3"))
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        _read_json(f"{handle.url}api/meeting/chat?transcript_id=3")
+        assert service.requests[-1] == {"command": "chat_thread", "transcript_id": 3}
+        _read_json(f"{handle.url}api/meeting/chat?started_at=2026-12-07T09%3A00%3A00-05%3A00")
+        assert service.requests[-1] == {
+            "command": "chat_thread",
+            "started_at": "2026-12-07T09:00:00-05:00",
+        }
+        with pytest.raises(HTTPError) as error:
+            _read_json(f"{handle.url}api/meeting/chat?transcript_id=..%2F1")
+        assert error.value.code == 400
+        for path, payload, command in (
+            ("ask", {"transcript_id": 3, "preset": "catch_up", "consent": True}, "chat_turn"),
+            ("ask", {"started_at": "x", "question": "When?"}, "chat_turn"),
+            ("cancel", {"transcript_id": 3}, "chat_cancel"),
+            ("copy", {"transcript_id": 3, "index": 1}, "chat_copy"),
+            ("clear", {"transcript_id": 3}, "chat_clear"),
+        ):
+            assert _send_json(f"{handle.url}api/meeting/chat/{path}", "POST", payload)["ok"]
+            assert service.requests[-1] == {"command": command, **payload}
+    finally:
+        handle.shutdown()
+
+
 def test_a_failed_meeting_command_is_a_400(tmp_path: Path) -> None:
     class Refusing(FakeService):
         def handle(self, request):
