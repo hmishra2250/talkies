@@ -334,13 +334,18 @@ def test_the_gate_keeps_a_way_to_stop_the_run_until_it_ends(tmp_path: Path, monk
 def test_codex_installed_under_nvm_is_found_newest_first(tmp_path, monkeypatch) -> None:
     from talkies.llm import cli
 
-    for version in ("v18.20.1", "v22.23.4", "v22.13.0"):
+    # The newest Node holds the oldest Codex: the highest Codex version wins.
+    for version, codex in (
+        ("v18.20.1", "0.150.0"),
+        ("v22.23.4", "0.172.0"),
+        ("v24.1.0", "0.116.0"),
+    ):
         folder = tmp_path / ".nvm/versions/node" / version / "bin"
         folder.mkdir(parents=True)
         tool = folder / "codex"
-        tool.write_text("#!/bin/sh\n")
+        tool.write_text(f"#!/bin/sh\necho codex-cli {codex}\n")
         tool.chmod(0o755)
     monkeypatch.setenv("HOME", str(tmp_path))
     found = find_cli("codex", which=lambda _name: None, install_dirs=())
     assert found == str(tmp_path / ".nvm/versions/node/v22.23.4/bin/codex")
-    assert cli.node_bin_dirs()[-1].endswith("v18.20.1/bin")
+    assert cli.node_bin_dirs()[0].endswith("v24.1.0/bin")

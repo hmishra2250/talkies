@@ -134,11 +134,39 @@ def find_cli(
     found = which(name)
     if found:
         return found
-    for folder in (*install_dirs, *node_bin_dirs()):
+    for folder in install_dirs:
         candidate = Path(folder).expanduser() / name
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)
-    return None
+    # Under nvm or fnm each Node version has its own copy, and the newest Node can hold an old
+    # one: take the copy that reports the highest version.
+    copies = [
+        str(Path(folder) / name)
+        for folder in node_bin_dirs()
+        if (Path(folder) / name).is_file() and os.access(Path(folder) / name, os.X_OK)
+    ]
+    if len(copies) > 1:
+        copies.sort(key=_tool_version, reverse=True)
+    return copies[0] if copies else None
+
+
+def _tool_version(executable: str) -> tuple[int, ...]:
+    """``codex --version`` as numbers ("codex-cli 0.172.0" -> (0, 172, 0)); () if it fails."""
+
+    try:
+        done = subprocess.run(
+            [executable, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=child_env(executable),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    words = (done.stdout or "").split()
+    numbers = words[-1].split(".") if words else []
+    return tuple(int(part) for part in numbers if part.isdigit())
 
 
 def child_env(executable: str, environ: dict[str, str] | None = None) -> dict[str, str]:
