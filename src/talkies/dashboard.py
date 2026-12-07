@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import cleanup, gnome_window
 from .calendars import masked
-from .config import SWITCHES, option_values
+from .config import option_values, switch_values
 from .llm import notes_providers
 from .transforms import edit_provider_choices
 
@@ -390,6 +390,7 @@ class _DashboardContext:
         replacements = getattr(config, "replacements", {}) or {}
         notes_provider = str(getattr(behavior, "notes_provider", "local") or "local")
         edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
+        offered = getattr(self.target, "option_choices", None)
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -426,11 +427,7 @@ class _DashboardContext:
                 "address": masked(str(getattr(behavior, "calendar_ics", "") or "")),
                 "brief": bool(getattr(behavior, "meeting_brief", False)),
             },
-            "switches": {
-                key: getattr(behavior, key)
-                for key in SWITCHES
-                if isinstance(getattr(behavior, key, None), bool)
-            },
+            "switches": switch_values(config),
             "replacements": [
                 {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
                 for phrase, replacement in sorted(replacements.items())
@@ -455,6 +452,9 @@ class _DashboardContext:
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
+            # The recorders, devices and compute types this computer has (the rest of CHOICES
+            # is the same everywhere); Settings leaves out a setting with only one.
+            "choices": offered() if callable(offered) else {},
         }
 
     def folders(self) -> dict[str, object]:
@@ -736,7 +736,8 @@ class _DashboardContext:
         response = self.target.handle({"command": "set_option", "key": key, "value": value})
         if not response.get("ok"):
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
-        return self.settings()
+        # Saved now, used once the recording under way ends: the window says so.
+        return {**self.settings(), "pending": bool(response.get("pending"))}
 
     def set_background(self, background: str) -> dict[str, object]:
         """The window's background (Settings, Window): saved to config.toml, and to the running

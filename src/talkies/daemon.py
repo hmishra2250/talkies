@@ -50,6 +50,7 @@ from .audio import (
     automatic_microphone,
     input_devices,
     make_recorder,
+    recorder_choices,
     tail_level,
 )
 from .companion import (
@@ -81,6 +82,7 @@ from .config import (
     save_setting,
     save_snippets,
     save_transforms,
+    section_of,
     secure_user_dirs,
     state_dir,
     write_dashboard_port,
@@ -134,7 +136,13 @@ from .text import (
     take_submit_command,
     vocabulary_terms,
 )
-from .transcriber import AUTO_LANGUAGE, make_transcriber, resolve_model
+from .transcriber import (
+    AUTO_LANGUAGE,
+    compute_type_choices,
+    device_choices,
+    make_transcriber,
+    resolve_model,
+)
 from .transforms import (
     EDIT_SYSTEM,
     MAX_INSTRUCTION_CHARS,
@@ -222,6 +230,19 @@ DOWNLOAD_FIRST = "Download the speech model first"
 # How long the answer to "is the speech model downloaded?" is trusted before looking again
 # (status is polled every second; a `talkies download-model` in a terminal is seen this soon).
 MODEL_CHECK_SECONDS = 5.0
+# [transcription] settings a transcriber is built with (with the model): Settings changing one
+# rebuilds it between recordings. initial_prompt, beam_size and vad_filter are read as it
+# decodes, but from its own copy of the settings.
+SPEECH_SETTINGS = (
+    "language",
+    "device",
+    "compute_type",
+    "cpu_threads",
+    "beam_size",
+    "vad_filter",
+    "initial_prompt",
+    "offline",
+)
 
 
 def _meeting_id(request: dict[str, Any]) -> int | None:
@@ -372,6 +393,10 @@ class ActiveRecording:
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
     brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
+    # The [audio] rate and channels it records with: Settings may change them meanwhile, for the
+    # next recording.
+    sample_rate: int = 16000
+    channels: int = 1
 
 
 @dataclass(slots=True)
@@ -587,6 +612,7 @@ class TalkiesService:
         ensure_user_dirs()
         self.config = config or load_config()
         self.recorder = make_recorder(self.config.audio)
+        self._recorder_for = self.config.audio.recorder  # Settings' choice it was made for
         # The model "auto" resolved to when the transcriber was made (before any fallback to
         # Whisper on loading), so a better one arriving on disk is noticed once.
         self._resolved_model = resolve_model(self.config.transcription)
@@ -692,10 +718,15 @@ class TalkiesService:
                 self._model_ready, self._model_upgrade = ready, upgrade
             return bool(self._model_ready)
 
-    def _speech_key(self) -> tuple[str, str | None]:
-        """What a transcriber built now would be for: the model resolved, and the language."""
+    def _speech_key(self) -> tuple[Any, ...]:
+        """What a transcriber built now would be for: the model resolved, the language, and
+        how it runs (Settings, Advanced)."""
 
-        return resolve_model(self.config.transcription), self.config.transcription.language
+        return (resolve_model(self.config.transcription), *self._speech_settings())
+
+    def _speech_settings(self) -> tuple[Any, ...]:
+        config = self.config.transcription
+        return tuple(getattr(config, key) for key in SPEECH_SETTINGS)
 
     def _use_new_model(self) -> None:
         """Build the transcriber again for the model just downloaded: the one built at start
@@ -705,7 +736,7 @@ class TalkiesService:
         old = self.transcriber
         self._resolved_model = resolve_model(self.config.transcription)
         self.transcriber = make_transcriber(self.config.transcription, fallback=True)
-        self._built_for = (self._resolved_model, self.config.transcription.language)
+        self._built_for = (self._resolved_model, *self._speech_settings())
         LOG.info("Speech model: using %s", self._model_name)
         self._retired.append(old)
         self._close_retired()
@@ -754,9 +785,10 @@ class TalkiesService:
             self.warm_model_in_background()
 
     def _speech_changed(self) -> None:
-        """Settings changed the language or the model: rebuild the transcriber now, between
-        recordings, or once the recording under way ends (its live transcription keeps the one
-        it started with). No restart."""
+        """Settings changed the language, the model or how it runs (device, compute type,
+        threads, beam size, ...): rebuild the transcriber now, between recordings, or once the
+        recording under way ends (its live transcription keeps the one it started with). No
+        restart."""
 
         with self._model_lock:
             self._model_ready = None  # the window's Download step follows the new choice
@@ -939,6 +971,10 @@ class TalkiesService:
             raise RuntimeError(f"Already recording a {self.active.mode}")
         if self._speech_pending:
             self._apply_speech_change()  # chosen while the last recording was under way
+        if self.config.audio.recorder != self._recorder_for:
+            # Settings chose another recorder since: this recording is the first with it.
+            self.recorder = make_recorder(self.config.audio)
+            self._recorder_for = self.config.audio.recorder
         if mode in {"dictation", "command"} and not self.model_ready():
             # Typed modes need the text now. A note or meeting still records: its audio is
             # kept, to transcribe once the model is here.
@@ -1015,6 +1051,8 @@ class TalkiesService:
             known_voices=known,
             context=seen,
             transform=held,
+            sample_rate=self.config.audio.sample_rate,
+            channels=self.config.audio.channels,
         )
         self._write_sidecar(self.active)
         if mode == "meeting" and self.config.behavior.calendar_names:
@@ -1584,8 +1622,8 @@ class TalkiesService:
 
         if not overlay_running():
             return
-        channels = 2 if active.mode == "meeting" else self.config.audio.channels
-        rate = self.config.audio.sample_rate
+        channels = 2 if active.mode == "meeting" else active.channels
+        rate = active.sample_rate
 
         def run() -> None:
             while self.active is active and self._finishing is None:
@@ -1668,11 +1706,11 @@ class TalkiesService:
         # A meeting writes nothing until the speaker capture runs too, so it gets longer.
         grace = SILENCE_CHECK_SECONDS * (2.4 if active.mode == "meeting" else 1.0)
         if elapsed >= grace:
-            channels = 2 if active.mode == "meeting" else self.config.audio.channels
+            channels = 2 if active.mode == "meeting" else active.channels
             peak, written = tail_level(
                 active.path,
                 SILENCE_CHECK_SECONDS,
-                sample_rate=self.config.audio.sample_rate,
+                sample_rate=active.sample_rate,
                 channels=channels,
             )
             if peak < SILENT_PEAK or written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4:
@@ -4513,8 +4551,12 @@ class TalkiesService:
             raise ValueError(f"Not a switch: {key}")
         if not isinstance(value, bool):
             raise ValueError("A switch is true or false")
-        save_setting("behavior", key, value)
-        setattr(self.config.behavior, key, value)
+        section = section_of(key)
+        save_setting(section, key, value)
+        setattr(getattr(self.config, section), key, value)
+        if key in SPEECH_SETTINGS:
+            self._speech_changed()
+            return {"ok": True, "key": key, "value": value, "pending": self._speech_pending}
         if key in cleanup.CLEANUP_SWITCHES and self.config.behavior.cleanup_level != cleanup.CUSTOM:
             # One switch changed by itself: the cleanup is the user's own now (Custom), with
             # the other five as the level had them.
@@ -4543,10 +4585,21 @@ class TalkiesService:
         """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
         from now on."""
 
-        section = NUMBERS[key][0] if key in NUMBERS else "behavior"
+        section = section_of(key)
+        also: dict[str, object] = {}  # another setting this one changes with it
         if key in CHOICES:
-            if value not in CHOICES[key]:
-                raise ValueError(f"{key}: one of " + ", ".join(CHOICES[key]))
+            # Not True for 1 channel, nor 16000.0 written as a float into config.toml.
+            if isinstance(value, bool) or value not in CHOICES[key]:
+                raise ValueError(f"{key}: one of " + ", ".join(map(str, CHOICES[key])))
+            value = CHOICES[key][CHOICES[key].index(value)]
+            offered = self.option_choices(key)
+            if offered is not None and value not in offered:
+                raise ValueError(f"{key}: {value} isn’t available on this computer")
+            if key == "device":
+                # 16-bit arithmetic is for CUDA: back to Automatic for the CPU.
+                moved = replace(self.config.transcription, device=str(value))
+                if self.config.transcription.compute_type not in compute_type_choices(moved):
+                    also["compute_type"] = "auto"
         elif key in NUMBERS:
             _section, kind, low, high = NUMBERS[key]
             if isinstance(value, bool) or not isinstance(value, int | float):
@@ -4575,8 +4628,15 @@ class TalkiesService:
                 setter = getattr(self.hotkeys, "set_note_key", None)
                 if setter is not None:
                     setter(value or None)  # raises for a key the Mac's tap can't name
-        save_setting(section, key, value)
-        setattr(getattr(self.config, section), key, value)
+        for name, setting in {key: value, **also}.items():
+            save_setting(section, name, setting)
+            setattr(getattr(self.config, section), name, setting)
+        if key in SPEECH_SETTINGS:
+            self._speech_changed()
+            return {"ok": True, "key": key, "value": value, "pending": self._speech_pending}
+        if section == "audio":
+            # The recording under way keeps its own; the next one starts with these.
+            return {"ok": True, "key": key, "value": value, "pending": self.active is not None}
         if key == "clipboard_restore_delay_ms":
             self.injector.restore_delay_ms = value
         if key == "dictation_audio_retention_days":
@@ -4584,6 +4644,19 @@ class TalkiesService:
         if key == "meeting_detection" and value != "auto":
             self._auto_start_pending = False  # a call waiting to be recorded: now it isn't
         return {"ok": True, "key": key, "value": value}
+
+    def option_choices(self, key: str | None = None) -> Any:
+        """The recorders, devices and compute types this computer has, of config.CHOICES's
+        (the compute types for the device chosen); with ``key``, that one's, or None for a
+        setting whose choices are the same everywhere."""
+
+        if key is not None:
+            return self.option_choices().get(key)
+        return {
+            "recorder": recorder_choices(),
+            "device": device_choices(),
+            "compute_type": compute_type_choices(self.config.transcription),
+        }
 
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:
         """The language or speech model from Settings: checked against what is offered here,

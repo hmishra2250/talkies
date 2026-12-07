@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import logging
@@ -566,6 +567,40 @@ def recorder_kind(
     if which("ffmpeg") or not macos:
         return "ffmpeg"
     return "pyav" if importlib.util.find_spec("av") is not None else "ffmpeg"
+
+
+def recorder_choices(
+    *,
+    environ: dict[str, str] | None = None,
+    which: callable = shutil.which,
+    macos: bool | None = None,
+) -> list[str]:
+    """The recorders Settings offers here: "auto", ffmpeg where its binary is, and PyAV where
+    its FFmpeg libraries open this system's microphones (avfoundation, pulse). With
+    TALKIES_RECORDER set, only that one: it overrides the setting."""
+
+    environ = os.environ if environ is None else environ
+    forced = (environ.get("TALKIES_RECORDER") or "").strip().lower()
+    if forced in RECORDERS:
+        return [forced]
+    macos = IS_MACOS if macos is None else macos
+    return [
+        "auto",
+        *(["ffmpeg"] if which("ffmpeg") else []),
+        *(["pyav"] if _pyav_records("avfoundation" if macos else "pulse") else []),
+    ]
+
+
+@functools.cache
+def _pyav_records(kind: str) -> bool:
+    """PyAV is installed with the input format ``kind`` (asked once: importing it takes a
+    moment)."""
+
+    try:
+        import av
+    except ImportError:
+        return False
+    return kind in av.formats_available
 
 
 def make_recorder(config: AudioConfig) -> AudioRecorder:

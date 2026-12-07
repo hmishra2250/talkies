@@ -373,6 +373,36 @@ def installed_models() -> list[str]:
     return names + [f"whisper:{name}" for name in COMPARE_WHISPER if whisper_installed(name)]
 
 
+def whisper_device(config: TranscriptionConfig) -> str:
+    """cpu | cuda: where Whisper loads for ``transcription.device`` ("auto": CUDA where there is
+    an NVIDIA driver)."""
+
+    if config.device == "auto":
+        return "cuda" if shutil.which("nvidia-smi") else "cpu"
+    return config.device
+
+
+# Whisper's compute types by device (CTranslate2 has no 16-bit arithmetic on the CPU, and
+# refuses to load with it there). "auto" is int8 on the CPU, int8_float16 on CUDA.
+CPU_COMPUTE_TYPES = ("auto", "int8", "float32")
+CUDA_COMPUTE_TYPES = ("auto", "int8", "int8_float16", "float16", "float32")
+
+
+def device_choices() -> list[str]:
+    """Where Settings lets Whisper run here: "auto" alone without an NVIDIA driver (always so
+    on a Mac, where Parakeet runs on the GPU with MLX and Whisper on the CPU), else "auto",
+    the CPU, or CUDA."""
+
+    return ["auto", "cpu", "cuda"] if shutil.which("nvidia-smi") else ["auto"]
+
+
+def compute_type_choices(config: TranscriptionConfig) -> list[str]:
+    """The compute types Whisper loads with on the device ``config`` has it run on."""
+
+    cuda = whisper_device(config) == "cuda"
+    return list(CUDA_COMPUTE_TYPES if cuda else CPU_COMPUTE_TYPES)
+
+
 def cpu_threads(configured: int = 0) -> int:
     """Threads for CPU inference. CTranslate2 uses 4 by default; on a machine with more cores,
     up to 8 is faster (measured on a 10-core Apple Silicon Mac: 0.97 -> 0.86 s for 4 s of
@@ -426,9 +456,7 @@ class Transcriber:
         }
 
     def preferred_backend(self) -> tuple[str, str]:
-        device = self.config.device
-        if device == "auto":
-            device = "cuda" if shutil.which("nvidia-smi") else "cpu"
+        device = whisper_device(self.config)
         compute_type = self.config.compute_type
         if compute_type == "auto":
             compute_type = "int8_float16" if device == "cuda" else "int8"

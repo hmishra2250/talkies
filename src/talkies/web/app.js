@@ -2736,8 +2736,15 @@ function settingsPage() {
   ]);
   const people = peopleGroup();
   if (people) groups.push(people);
-  const advanced = [...switchRows(switches, "advanced"), ...optionRows(options, ["clipboard_restore_delay_ms", "model_idle_timeout_seconds"])];
-  if (advanced.length) groups.push(["Advanced", advanced]);
+  // Then how it records (from the next recording) and how the speech model runs (reloaded
+  // between recordings), each only where this computer has a choice (settings.choices).
+  const advanced = [
+    ...switchRows(switches, "advanced"),
+    ...optionRows(options, ["clipboard_restore_delay_ms", "model_idle_timeout_seconds", "recorder", "sample_rate", "channels", "device", "compute_type", "cpu_threads", "beam_size"], settings.choices),
+    ...switchRows(switches, "speech"),
+    ...optionRows(options, ["initial_prompt"]),
+  ];
+  if (advanced.length) groups.push(["Advanced", advanced, "Recording settings apply from the next recording, and speech model settings reload the model between recordings, never during one."]);
   if (service.permissions) {
     groups.push([
       "Permissions",
@@ -2757,7 +2764,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">${privacyNote(settings)} Changes here apply at once. The recorder, sample rate and the speech model’s compute settings are in <code>~/.config/talkies/config.toml</code>; run <code>talkies restart</code> after changing them.</p></div>`;
+    <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where Settings says so. A recording under way is never changed.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -3460,6 +3467,8 @@ const SWITCHES = [
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
+  ["vad_filter", "Skips silence before Whisper transcribes", "Whisper makes up fewer words in long pauses. Parakeet finds the speech itself", "speech"],
+  ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t downloaded may be fetched as it loads. Download works either way", "speech"],
 ];
 
 // Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
@@ -3504,13 +3513,27 @@ const OPTIONS = {
   notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
   clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+  recorder: ["Records with", "Automatic uses the ffmpeg program where there is one, else the recorder built into Talkies. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
+  sample_rate: ["Sample rate", "The speech models hear 16 kHz; other rates turn off live transcription. Applies at the next recording", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
+  channels: ["Microphone channels", "Meetings always record two, you and the call. Applies at the next recording", [[1, "Mono"], [2, "Stereo"]]],
+  device: ["Runs Whisper on", "Automatic uses the NVIDIA GPU. Reloads the speech model between recordings", [["auto", "Automatic"], ["cpu", "CPU"], ["cuda", "NVIDIA GPU (CUDA)"]]],
+  compute_type: ["Whisper precision", "Lower is faster and uses less memory. Reloads the speech model between recordings", [["auto", "Automatic"], ["int8", "8-bit (int8)"], ["int8_float16", "8-bit, 16-bit maths (int8_float16)"], ["float16", "16-bit (float16)"], ["float32", "32-bit (float32)"]]],
+  cpu_threads: ["CPU threads", "For Parakeet and Whisper. Automatic leaves two cores free. Reloads the speech model between recordings", [[0, "Automatic"], [2, "2"], [4, "4"], [6, "6"], [8, "8"], [12, "12"], [16, "16"]]],
+  beam_size: ["Whisper search width", "Wider is a little more careful and slower. Parakeet doesn’t use it. Reloads the speech model between recordings", [[1, "1 (fastest)"], [2, "2"], [3, "3"], [5, "5 (most careful)"]]],
+  initial_prompt: ["Whisper prompt", "Words Whisper should expect. Parakeet takes no prompt; words after “Glossary:” are also spelled your way. Reloads the speech model between recordings", "Glossary: Talkies, Kubernetes."],
 };
+// On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
+const MAC_OPTION_DETAILS = { cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings" };
 
-function optionRows(options, keys) {
+// ``offered``: the values this computer has for some (settings.choices); a setting with only
+// one is left out, and the others' choices are those.
+function optionRows(options, keys, offered = {}) {
   return keys
-    .filter((key) => key in options && OPTIONS[key])
+    .filter((key) => key in options && OPTIONS[key] && !(offered?.[key] && offered[key].length < 2))
     .map((key) => {
-      const [label, detail, choices] = OPTIONS[key];
+      let [label, detail, choices] = OPTIONS[key];
+      if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
+      if (offered?.[key] && Array.isArray(choices)) choices = choices.filter(([v]) => offered[key].includes(v));
       const value = options[key];
       let control;
       if (Array.isArray(choices)) {
@@ -3532,7 +3555,7 @@ async function setValue(key, value) {
     S.settings = response.settings || S.settings;
     delete S.optDraft[key];
     if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
-    showToast("Saved");
+    showToast(response.settings?.pending ? "Saved. It applies once this recording ends" : "Saved");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -3549,6 +3572,7 @@ async function setOption(button) {
     // These show or hide a setting of their own.
     if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
+    if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {
     button.setAttribute("aria-checked", String(!value));
     showToast(error.message, "error");
