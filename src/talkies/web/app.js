@@ -1491,8 +1491,9 @@ function sendRecords(item) {
 
 function sendRow(item) {
   // Private stops what hasn't gone; a copy already sent stays where it was sent.
-  const sentBefore = Object.values(item.metadata?.sends || {}).some((record) => record.ok);
-  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " What was sent before stays where it was sent: Talkies can’t take it back." : ""}</p>${sendRecords(item)}`;
+  // Any attempt, not only the latest success: a failed retry may follow a copy that arrived.
+  const sentBefore = Object.keys(item.metadata?.sends || {}).length > 0;
+  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>${sendRecords(item)}`;
   const panel = S.send?.id === item.id ? sendPanel(item) : "";
   const button = S.destinations.length
     ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
@@ -4358,6 +4359,9 @@ async function deleteItem(item) {
     S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
     if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
     S.insights.clear();
+    // Meetings and Voice notes list it too: they load afresh when next shown.
+    S.meetings = null;
+    S.notes = null;
     showToast(response.message || "Deleted permanently", response.left?.length ? "error" : "ok");
     await loadStats();
   });

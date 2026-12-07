@@ -745,6 +745,10 @@ def _open(
 
     parts = urlsplit(url)
     host = parts.hostname or ""
+    try:
+        parts.port  # noqa: B018 - a port that isn't a number raises here, said plainly below
+    except ValueError:
+        raise SendError("The destination's address has a port that isn't a number") from None
     if parts.scheme == "https":
         connection: http.client.HTTPConnection = http.client.HTTPSConnection(
             host, parts.port, timeout=timeout, context=_context()

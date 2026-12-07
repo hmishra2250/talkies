@@ -645,6 +645,13 @@ class TalkiesService:
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
+        # A meeting's voices are read, changed and saved whole by naming one and by telling
+        # them apart: one at a time, or the later would save the voices the earlier replaced.
+        self._voices_lock = threading.RLock()
+        # Recordings being transcribed again, and ones being deleted permanently (under
+        # _writing_lock): one never runs while the other does.
+        self._retrying: set[int] = set()
+        self._deleting: set[int] = set()
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
         self._model_ready: bool | None = None
@@ -2811,6 +2818,16 @@ class TalkiesService:
         With ``model``, a comparison already made with it is used as it is (no second wait).
         """
 
+        with self._writing_lock:
+            if transcript_id in self._deleting:
+                raise RuntimeError("It is being deleted")
+            self._retrying.add(transcript_id)
+        try:
+            return self._retry_transcript(transcript_id, model)
+        finally:
+            self._retrying.discard(transcript_id)
+
+    def _retry_transcript(self, transcript_id: int, model: str | None) -> dict[str, Any]:
         item = self.store.get(transcript_id)
         if not item:
             raise RuntimeError("Transcript not found")
@@ -2876,7 +2893,9 @@ class TalkiesService:
         # What the user added survives a new transcription: their notes, any write-up, Private,
         # the names of the voices. Read again now: they may have changed while this ran (the
         # store keeps them from the row as it is when saving, too).
-        current = self.store.get(transcript_id) or item
+        current = self.store.get(transcript_id)
+        if current is None:  # deleted meanwhile: nothing to save, and no note to write
+            raise RuntimeError("Transcript not found")
         previous = json.loads(str(current.get("metadata_json") or "{}"))
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
@@ -2886,7 +2905,9 @@ class TalkiesService:
                 del metadata["segments"]
         if kept.get("summary") and not kept.get("summary_basis"):
             # A write-up from before Talkies kept track: made from the text being replaced.
+            # Saved now: the new transcription keeps what the row has (KEPT_ON_RETRY).
             kept["summary_basis"] = notefile.fingerprint(current.get("text"))
+            self.store.update_metadata(transcript_id, {"summary_basis": kept["summary_basis"]})
         note_path = None
         existing = Path(str(current["note_path"])) if current.get("note_path") else None
         if mode in {"note", "meeting"} and text:
@@ -3103,6 +3124,10 @@ class TalkiesService:
     def name_voice(self, voice: str, name: str, transcript_id: int | None = None) -> dict[str, Any]:
         """Give a voice in a meeting a name; a name another voice has merges the two."""
 
+        with self._voices_lock:
+            return self._name_voice(voice, name, transcript_id)
+
+    def _name_voice(self, voice: str, name: str, transcript_id: int | None) -> dict[str, Any]:
         row = self._voiced_meeting(transcript_id)
         transcript_id = int(row["id"])
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -3347,6 +3372,17 @@ class TalkiesService:
     ) -> dict[str, Any]:
         """The meeting's lines labelled by the voices told apart, names carried and learned."""
 
+        with self._voices_lock:  # a name given meanwhile is read, and kept
+            return self._label_voices_now(transcript_id, result, room, you, clock)
+
+    def _label_voices_now(
+        self,
+        transcript_id: int,
+        result: dict[str, Any],
+        room: dict[str, Any] | None,
+        you: Any,
+        clock: float,
+    ) -> dict[str, Any]:
         # Read again: the meeting may have been edited or renamed while this ran.
         row = self.store.get(transcript_id)
         if row is None:
@@ -3661,7 +3697,7 @@ class TalkiesService:
             if not row or row["mode"] not in {"meeting", "note"} or not str(row["text"] or ""):
                 raise ValueError("That isn't a meeting or voice note with a transcript")
             return row
-        for row in self.store.search(limit=50):
+        for row in self.store.search(limit=50, include_discarded=False):
             if row["mode"] in {"meeting", "note"} and str(row["text"] or "").strip():
                 return row
         raise ValueError("No meeting to write up yet: record a meeting or a voice note first")
@@ -3787,7 +3823,7 @@ class TalkiesService:
                 **sizing,
             )
         horizon = datetime.now().astimezone() - RECENT_MEETING
-        for row in self.store.search(limit=50):
+        for row in self.store.search(limit=50, include_discarded=False):
             if row["mode"] not in {"meeting", "note"} or not str(row["text"] or "").strip():
                 continue
             if datetime.fromisoformat(str(row["created_at"])).astimezone() < horizon:
@@ -3923,15 +3959,28 @@ class TalkiesService:
             raise ValueError("That recording no longer exists")
         if row.get("status") != "cancelled":
             raise ValueError("Discard it first: only a discarded item can be deleted permanently")
-        if transcript_id in self._writing_up or transcript_id in self._separating:
-            raise ValueError("Talkies is still working on it: try again when that's done")
-        with self._privacy_lock:
-            # A send under way stops before its next request, as when it is made private.
-            for cancel in self._sending.pop(transcript_id, set()):
-                cancel()
-            deleted = self.store.delete_discarded(transcript_id)
+        with self._writing_lock:
+            busy = (
+                transcript_id in self._writing_up
+                or transcript_id in self._separating
+                or transcript_id in self._retrying
+            )
+            if busy:
+                raise ValueError("Talkies is still working on it: try again when that's done")
+            self._deleting.add(transcript_id)
+        try:
+            with self._privacy_lock:
+                # A send under way stops before its next request, as when it is made private.
+                for cancel in self._sending.pop(transcript_id, set()):
+                    cancel()
+                deleted = self.store.delete_discarded(transcript_id)
+        finally:
+            with self._writing_lock:
+                self._deleting.discard(transcript_id)
         if deleted is None:
             raise ValueError("It was restored meanwhile, so it wasn't deleted")
+        for key in [key for key in self._compared if key[0] == transcript_id]:
+            self._compared.pop(key, None)  # its id may be given to the next recording
         left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
         LOG.info("Deleted #%s permanently", transcript_id)
         if left:
@@ -4223,7 +4272,8 @@ class TalkiesService:
 
         def proceed() -> str:
             current = self.store.get(transcript_id)
-            if current is None:
+            # Deleted, its id may already name the next recording: same id, another item.
+            if current is None or current.get("created_at") != row.get("created_at"):
                 return "It was deleted, so the rest wasn't sent"
             return PRIVATE_SEND_REFUSAL if is_private(current) else ""
 
@@ -4463,7 +4513,7 @@ class TalkiesService:
         # Made private (or deleted) since it was searched: nothing is sent.
         for meeting_id in refs.values():
             current = self.store.get(meeting_id)
-            if current is None or is_private(current):
+            if current is None or is_private(current) or current.get("status") == "cancelled":
                 raise ValueError("A meeting changed while it was searched: ask again")
         if provider.cloud:
             # Checked again, and kept, as the CLI is handed the prompt (_send_gate).

@@ -350,7 +350,8 @@ owns two sections of that note, `## Summary` and `## Transcript`, and changes on
 **Transcribe again**, a write-up and a speaker's name each replace their section and leave the
 rest of the file (My notes, a `## Follow-up` you added in your editor) as it is. Changes to one
 note are made one at a time, each reading the file again first, so two of them at once can't
-undo each other. A write-up made before the transcript was corrected (or transcribed again) is
+undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
+Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or transcribed again) is
 marked "Summary written before the transcript was corrected", in History, in the note and in
 what is sent, with **Rewrite** beside it in History. If the note can't be written (a full disk,
 a read-only folder), the fix is kept in History, the note keeps its earlier version whole, and
@@ -620,7 +621,8 @@ whether it was sent.
   Making an item private, or deleting it, while it is being sent stops the send before its next
   request. The last check and the start of each request are made under the same lock Make
   Private takes, so Make Private either finishes before a request starts (and it isn't sent) or
-  waits the moment until it has started. What a destination has already received can't be called
+  waits until that request has been handed over (for a long transcript, until it has been
+  uploaded). What a destination has already received can't be called
   back: Talkies can't delete it there, and says so beside Send and on a private item sent before.
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each

@@ -167,9 +167,14 @@ with everyone known: 0.7 or more names it (`named_by: "voice"`, shown as "Recogn
 first. Recognised voices become samples too; renaming or clearing a voice replaces its sample,
 so a corrected mistake doesn't stay in anyone's voice. A discarded meeting's samples stop
 counting (and a discarded meeting is left out of Ask and MCP); **Delete permanently** removes a
-discarded meeting's row, samples, recording, sidecar, Markdown note and any file kept beside the
-note or the recording under its name (`notefile.delete_meeting_assets`, which a feature that keeps
-a file with a meeting relies on: name it `<note>.<something>`). `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
+discarded meeting's row, samples, recording, sidecar, Markdown note and the files kept beside the
+note or the recording under its name (`notefile.delete_meeting_assets`). A feature that keeps a
+file with a meeting names it `<note stem><suffix>` and adds the suffix to
+`notefile.ASSET_SUFFIXES`; nothing else beside the note (a user's `<note>.backup.md`) is touched,
+and a file another History row names stays. A retry, write-up or voice separation of the item
+holds deletion off until it ends, and a pending send checks the item's identity (its id and when
+it was recorded: SQLite can give a deleted item's id to the next recording) before each request.
+New notes never take an existing file's name: two recorded in the same second get `-2`. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
 and forget. MCP never returns embeddings.
 
 Measured on two AMI series (ES2004a-c, four people; IS1009a-c, four women), naming everyone in

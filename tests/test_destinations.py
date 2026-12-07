@@ -701,3 +701,36 @@ def test_make_private_never_lands_between_the_last_check_and_a_request(
     else:
         assert server.requests == []
     assert json.loads(real_get(meeting)["metadata_json"])["private"] is True
+
+
+def test_a_send_never_goes_on_for_the_next_recording_that_takes_a_deleted_id(
+    tmp_path: Path, monkeypatch, server: Recorder
+) -> None:
+    from datetime import datetime, timedelta
+
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    request = {"transcript_id": meeting, "destination": hook.id, "parts": ["transcript"]}
+    fingerprint = instance.handle({"command": "send_preview", **request})["preview"]["fingerprint"]
+    plain = destinations.deliver
+
+    def deliver(outgoing, **kwargs):
+        # Deleted permanently as the send starts, and a new recording saved: SQLite gives it
+        # the same id.
+        instance.store.set_status(meeting, "cancelled")
+        assert instance.handle({"command": "delete_permanently", "transcript_id": meeting})["ok"]
+        reused = instance.store.save(
+            mode="meeting",
+            text="someone else's meeting",
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            created_at=datetime.now().astimezone() + timedelta(minutes=1),
+        )
+        assert reused == meeting
+        return plain(outgoing, **kwargs)
+
+    monkeypatch.setattr(destinations, "deliver", deliver)
+    sent = instance.handle({"command": "send_to", **request, "fingerprint": fingerprint})
+    assert sent["ok"] is False and "deleted" in sent["error"]
+    assert server.requests == []

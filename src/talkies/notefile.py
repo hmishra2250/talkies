@@ -104,16 +104,55 @@ def with_summary(note: str, summary: str, *, stale: bool = False) -> str:
     return note[:start] + summary_section(summary, stale=stale) + note[end:]
 
 
+def _headings(note: str, heading: str) -> list[re.Match[str]]:
+    """Where a "## heading" line starts a section: at the start of a line, outside fenced code
+    (a "### Transcript" or an example in ``` fences is not one)."""
+
+    found = []
+    fenced = False
+    for line in re.finditer(r"^.*$", note, flags=re.MULTILINE):
+        if line.group().lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and line.group() == heading:
+            found.append(line)
+    return found
+
+
 def with_transcript(note: str, text: str) -> str:
     """The note with a new transcript; what follows it (the user's own sections) stays.
     A note whose Transcript section the user took out is left without one."""
 
-    if TRANSCRIPT_MARKER not in note:
+    headings = _headings(note, TRANSCRIPT_MARKER.strip())
+    if not headings or note[headings[0].end() : headings[0].end() + 2] != "\n\n":
         return note
-    start = note.index(TRANSCRIPT_MARKER) + len(TRANSCRIPT_MARKER)
-    end = note.find("\n## ", start)
-    after = note[end + 1 :] if end >= 0 else ""
+    start = headings[0].end() + 2
+    # The section ends at the next "## " line (one the user added: a transcript never has one).
+    following = _SECTION.search(note, start)
+    after = note[following.start() :] if following else ""
     return note[:start] + transcript_body(text) + "\n" + ("\n" + after if after else "")
+
+
+def create(directory: Path, stem: str, content: str) -> Path:
+    """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
+    saved in the same second): never written over another item's note."""
+
+    directory.mkdir(parents=True, exist_ok=True)
+    for number in range(1, 1000):
+        path = directory / (f"{stem}.md" if number == 1 else f"{stem}-{number}.md")
+        try:
+            # Claimed first, so a second writer in the same second picks the next name.
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except FileExistsError:
+            continue
+        except OSError as exc:
+            raise NoteWriteError(path, exc) from exc
+        try:
+            write(path, content)
+        except NoteWriteError:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+    raise NoteWriteError(directory / f"{stem}.md", FileExistsError(17, "Too many notes"))
 
 
 def write(path: Path, content: str) -> None:
@@ -159,12 +198,17 @@ def update(
     return True
 
 
+# What Talkies keeps beside a recording or a note, under its name (``<stem><suffix>``): the
+# recording's sidecar, a half-written note. A feature that keeps a file with a meeting (a chat
+# thread, say) adds its suffix here, and Delete permanently removes that file too. Only these:
+# another file that happens to start with the same name (a user's "<note>.backup.md") stays.
+ASSET_SUFFIXES: list[str] = [".json", ".md.partial", ".json.tmp"]
+
+
 def delete_meeting_assets(row: dict[str, Any], *, in_use: set[str] = frozenset()) -> list[Path]:
-    """Remove a recording's files: its audio and the sidecar beside it, its Markdown note and
-    any file kept beside the note under the same name (``<note>.partial``, a chat thread's
-    ``<note>.chat.json``...). A feature that keeps a file with a meeting names it after the
-    note or the audio, and so it goes here too. ``in_use``: files another History row names
-    (and so the files beside them), which stay. Returns what couldn't be removed."""
+    """Remove a recording's files: its audio, its Markdown note, and what is kept beside either
+    under its name (ASSET_SUFFIXES). ``in_use``: files another History row names, which stay
+    with what is beside them. Returns what couldn't be removed."""
 
     paths: set[Path] = set()
     try:
@@ -179,11 +223,11 @@ def delete_meeting_assets(row: dict[str, Any], *, in_use: set[str] = frozenset()
             continue
         path = Path(str(value))
         paths.add(path)
-        # Beside it, under its name: the recording's .json sidecar, the note's .partial...
-        paths.update(path.parent.glob(glob_escape(path.stem) + ".*"))
-        paths.update(path.parent.glob(glob_escape(path.name) + ".*"))
+        paths.update(path.parent / (path.stem + suffix) for suffix in ASSET_SUFFIXES)
     left: list[Path] = []
     for path in sorted(paths):
+        if str(path) in in_use:
+            continue
         try:
             if path.is_dir():
                 continue
@@ -195,7 +239,3 @@ def delete_meeting_assets(row: dict[str, Any], *, in_use: set[str] = frozenset()
         except OSError:
             left.append(path)
     return left
-
-
-def glob_escape(name: str) -> str:
-    return re.sub(r"([*?\[])", r"[\1]", name)

@@ -293,3 +293,52 @@ def test_a_rename_that_cant_reach_the_note_says_so(tmp_path, monkeypatch) -> Non
     )
     assert named["ok"] and "No space left on device" in named["note_error"]
     assert "Them: Yes, approve it." in _note(instance, meeting)
+
+
+def test_only_the_real_transcript_heading_is_replaced() -> None:
+    from talkies.notefile import with_transcript
+
+    note = (
+        "# Meeting\n\n## My notes\n\n### Transcript\n\nmy own paragraph\n\n"
+        "```\n## Transcript\n\nan example\n```\n\n## Transcript\n\nold line\n\n" + FOLLOW_UP
+    )
+    changed = with_transcript(note, "new line")
+    assert "### Transcript\n\nmy own paragraph" in changed and "an example" in changed
+    assert "old line" not in changed and changed.endswith("new line\n\n" + FOLLOW_UP)
+    # An empty transcript right before the user's section keeps that section.
+    empty = with_transcript("# M\n\n## Transcript\n\n" + FOLLOW_UP, "new")
+    assert empty == "# M\n\n## Transcript\n\nnew\n\n" + FOLLOW_UP
+
+
+def test_typed_notes_that_look_like_a_heading_stay_in_my_notes(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    note = write_note("meeting", "Them: hi", None, datetime.now(), notes="## Transcript\nmine")
+    meeting = instance.store.save(
+        mode="meeting", text="Them: hello", audio_path=None, note_path=note, metadata={}
+    )
+    _DashboardContext.from_target(instance).update_text(meeting, "Them: hello")
+    text = note.read_text(encoding="utf-8")
+    assert "\\## Transcript\nmine" in text and text.endswith("## Transcript\n\nThem: hello\n")
+
+
+def test_two_notes_in_the_same_second_get_their_own_files(tmp_path, monkeypatch) -> None:
+    service(tmp_path, monkeypatch)
+    when = datetime.now()
+    first = write_note("meeting", "Them: first", None, when)
+    second = write_note("meeting", "Them: second", None, when)
+    assert first != second and second.name.endswith("-meeting-2.md")
+    assert "first" in first.read_text() and "second" in second.read_text()
+
+
+def test_a_write_up_from_before_tracking_is_marked_after_a_new_transcription(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    meeting = int(finished["transcript_id"])
+    # Written up by an older Talkies: no fingerprint of what it was made from.
+    instance.store.update_metadata(meeting, {"summary": "- old", "summary_model": "m"})
+    instance.store.update_text(meeting, "Something else was said.", by_user=False)
+    instance.handle({"command": "retry_transcript", "transcript_id": meeting})
+    assert _DashboardContext.from_target(instance).get(meeting)["summary_stale"] is True

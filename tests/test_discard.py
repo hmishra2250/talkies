@@ -7,10 +7,12 @@ import json
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from test_ask import FakeProvider, _asking, _meeting
 from test_mcp import call
 from test_service import service
 
+from talkies import notefile
 from talkies.config import data_dir
 from talkies.dashboard import _DashboardContext
 from talkies.store import TranscriptStore, recording_sidecar, write_note, write_sidecar
@@ -75,6 +77,12 @@ def test_a_discarded_meeting_is_left_out_of_mcp(tmp_path: Path) -> None:
     assert gone in {row["id"] for row in store.search(limit=10)}
 
 
+@pytest.fixture(autouse=True)
+def _chat_threads(monkeypatch) -> None:
+    # A feature that keeps a file with a meeting registers its suffix (meeting chat, say).
+    monkeypatch.setattr(notefile, "ASSET_SUFFIXES", [*notefile.ASSET_SUFFIXES, ".chat.json"])
+
+
 def _meeting_with_files(instance) -> tuple[int, list[Path]]:
     recordings = data_dir() / "recordings"
     recordings.mkdir(parents=True, exist_ok=True)
@@ -107,6 +115,9 @@ def test_delete_permanently_removes_a_discarded_meeting_and_its_files(
 ) -> None:
     instance = service(tmp_path, monkeypatch)
     meeting, files = _meeting_with_files(instance)
+    note = files[2]
+    backup = note.with_name(note.stem + ".backup.md")  # the user's own: not Talkies'
+    backup.write_text("mine", encoding="utf-8")
     other = _dictation(instance.store, "keep me")
     assert all(path.exists() for path in files)
 
@@ -121,6 +132,7 @@ def test_delete_permanently_removes_a_discarded_meeting_and_its_files(
     assert not any(path.exists() for path in files)
     assert instance.store.voice_samples("them") == []
     assert instance.store.get(other) is not None
+    assert backup.exists()
 
 
 def test_the_window_deletes_permanently_only_after_discard(tmp_path: Path, monkeypatch) -> None:
@@ -166,3 +178,48 @@ def test_delete_permanently_over_the_window_api(tmp_path: Path, monkeypatch) -> 
         handle.shutdown()
     assert deleted["ok"] and deleted["deleted"] and deleted["message"] == "Deleted permanently"
     assert instance.store.get(meeting) is None and not any(p.exists() for p in files)
+
+
+def test_a_retry_and_a_permanent_delete_never_run_together(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting, files = _meeting_with_files(instance)
+    instance.store.set_status(meeting, "cancelled")
+    deleted: dict[str, object] = {}
+
+    class DeletingTranscriber:
+        loaded = True
+        backend = "stub"
+
+        def transcribe(self, _path):
+            # The user deletes it while it is being transcribed again: refused for now.
+            try:
+                instance.delete_permanently(meeting)
+            except ValueError as exc:
+                deleted["error"] = str(exc)
+            return "The launch slips two weeks.", {"model": "stub"}
+
+    instance.transcriber = DeletingTranscriber()
+    assert instance.handle({"command": "retry_transcript", "transcript_id": meeting})["ok"]
+    assert "still working on it" in str(deleted["error"])
+    assert instance.store.get(meeting) is not None
+    # Once it is done (a new transcription is saved, not discarded), it can be discarded and
+    # deleted, and nothing writes its note back.
+    instance.store.set_status(meeting, "cancelled")
+    assert instance.handle({"command": "delete_permanently", "transcript_id": meeting})["ok"]
+    assert not any(path.exists() for path in files)
+
+
+def test_the_latest_meeting_for_an_assistant_is_never_a_discarded_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    kept = instance.store.save(
+        mode="meeting", text="Kept meeting", audio_path=None, note_path=None, metadata={}
+    )
+    gone = instance.store.save(
+        mode="meeting", text="Discarded meeting", audio_path=None, note_path=None, metadata={}
+    )
+    instance.store.set_status(gone, "cancelled")
+    context = instance.handle({"command": "meeting_context"})
+    assert context["ok"] and "Kept meeting" in context["text"]
+    assert "Discarded meeting" not in context["text"] and kept
