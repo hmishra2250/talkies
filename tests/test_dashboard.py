@@ -992,3 +992,55 @@ def test_folders_are_made_filled_filtered_and_deleted_from_the_window(tmp_path: 
         assert _read_json(f"{handle.url}api/transcripts/{dictation}")["item"]["folder"] is None
     finally:
         handle.shutdown()
+
+
+def test_destinations_are_shown_without_secrets_and_sends_go_to_the_service(
+    tmp_path: Path,
+) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    meeting = store.save(mode="meeting", text="hi", audio_path=None, note_path=None, metadata={})
+    answers = {
+        "send_preview": {"ok": True, "preview": {"method": "POST"}},
+        "send_to": {"ok": False, "error": "Slack answered 404 Not Found", "retry": True},
+    }
+
+    class Sender(FakeService):
+        def handle(self, request: dict[str, object]) -> dict[str, object]:
+            if request["command"] in answers:
+                self.requests.append(request)
+                return answers[str(request["command"])]
+            return super().handle(request)
+
+    service = Sender(store)
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    url = f"{handle.url}api/destinations"
+    secret = "https://hooks.slack.com/services/" + "T0DEMO/B0DEMO/zzzzSECRETzzzz"
+    try:
+        made = _send_json(url, "POST", {"kind": "slack", "name": "Team", "url": secret})
+        assert made["destination"]["where"] == "hooks.slack.com"
+        assert "SECRET" not in json.dumps(made) and "SECRET" not in _read_text(url)
+        code, refused, _ = _status(_post(url, {"kind": "slack", "name": "X", "url": "nope"}))
+        assert code == 400 and refused["fields"] == {"url": "The address starts with https://"}
+        dest = made["destination"]["id"]
+        auto = _send_json(url, "POST", {"action": "auto", "id": dest, "on": True})
+        assert auto["destination"]["auto_send"] is True
+
+        send = f"{handle.url}api/transcripts/{meeting}/send"
+        preview = _send_json(send, "POST", {"destination": dest, "parts": ["notes"], "preview": 1})
+        assert preview["preview"] == {"method": "POST"}
+        code, failed, _ = _status(_post(send, {"destination": dest, "parts": ["notes"]}))
+        assert code == 502 and failed == {
+            "ok": False,
+            "error": "Slack answered 404 Not Found",
+            "retry": True,
+        }
+        assert service.requests[-1] == {
+            "command": "send_to",
+            "transcript_id": meeting,
+            "destination": dest,
+            "parts": ["notes"],
+        }
+        _send_json(url, "POST", {"action": "delete", "id": dest})
+        assert _read_json(url)["destinations"] == []
+    finally:
+        handle.shutdown()

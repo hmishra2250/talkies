@@ -493,6 +493,73 @@ class _DashboardContext:
             self.store.apply_folder_rules(transcript_id)
         return self.get(transcript_id)
 
+    def destinations(self) -> dict[str, object]:
+        """The send-to destinations, without their secrets: where each sends, and whether
+        it sends by itself after a write-up."""
+
+        from . import destinations
+
+        return {"ok": True, "destinations": [d.public() for d in destinations.load()]}
+
+    def change_destination(self, payload: dict[str, object]) -> dict[str, object]:
+        from . import destinations
+
+        action = str(payload.get("action") or "save")
+        destination_id = str(payload.get("id") or "")
+        try:
+            made = None
+            if action == "save":
+                fields = {
+                    key: payload[key]
+                    for key in (
+                        "id",
+                        "kind",
+                        "name",
+                        "url",
+                        "token",
+                        "parent_kind",
+                        "parent_id",
+                        "title_property",
+                    )
+                    if key in payload
+                }
+                made = destinations.save(fields)
+            elif action == "auto":
+                made = destinations.set_auto(
+                    destination_id, payload.get("on") is True, payload.get("parts")
+                )
+            elif action == "delete":
+                destinations.delete(destination_id)
+            else:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        except destinations.DestinationError as exc:
+            body = {"fields": {exc.field: str(exc)} if exc.field else {}}
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc), body) from exc
+        return {**self.destinations(), "destination": made.public() if made else None}
+
+    def send(self, transcript_id: int, payload: dict[str, object]) -> dict[str, object]:
+        """Show what would be sent (preview), or send it. A failed send is a 502 that says why,
+        for the page to offer Retry."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "This needs the Talkies service")
+        parts = payload.get("parts")
+        request = {
+            "command": "send_preview" if payload.get("preview") else "send_to",
+            "transcript_id": transcript_id,
+            "destination": str(payload.get("destination") or ""),
+            "parts": [str(part) for part in parts] if isinstance(parts, list) else [],
+        }
+        response = self.target.handle(request)
+        if not isinstance(response, dict) or not response.get("ok"):
+            error = str(response.get("error") if isinstance(response, dict) else "") or "Not sent"
+            if isinstance(response, dict) and response.get("retry"):
+                raise DashboardError(HTTPStatus.BAD_GATEWAY, error, {"retry": True})
+            raise DashboardError(HTTPStatus.BAD_REQUEST, error)
+        if not payload.get("preview"):
+            response = {**response, "item": self.get(transcript_id)}
+        return response
+
     def templates(self) -> dict[str, object]:
         from .templates import all_templates
 
@@ -828,6 +895,13 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/folders":
                 self._send_json(self.server.context.change_folder(self._read_json()))
                 return
+            if parsed.path == "/api/destinations":
+                self._send_json(self.server.context.change_destination(self._read_json()))
+                return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/send"):
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/send"))
+                self._send_json(self.server.context.send(transcript_id, self._read_json()))
+                return
             if parsed.path == "/api/folders/move":
                 self._send_json(self.server.context.move_to_folder(self._read_json()))
                 return
@@ -1033,6 +1107,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/folders":
             self._send_json(context.folders())
+            return
+        if path == "/api/destinations":
+            self._send_json(context.destinations())
             return
         if path == "/api/live":
             self._send_json(self.server.context.command({"command": "live_transcript"}))

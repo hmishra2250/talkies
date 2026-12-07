@@ -48,6 +48,7 @@ const IC = {
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   back: '<path d="m15 6-6 6 6 6"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  share: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
 };
 
 function svg(name, style = "", cls = "") {
@@ -148,6 +149,11 @@ const S = {
   // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
   fold: { open: false, editing: null, name: "", rule: "", error: "" },
   newFolder: null, // { ids, name }: "New folder…" chosen for these items, its name being typed
+  destinations: [], // send-to destinations, without their secrets (/api/destinations)
+  // Settings' destination form: open for a new one, or editing one (its id), with what is typed.
+  dest: { open: false, editing: "", kind: "webhook", name: "", url: "", token: "", parent_kind: "page", parent_id: "", title_property: "Name", error: "", fields: {} },
+  // The Send to panel of the item shown: where, which parts, what would go, and how it went.
+  send: null, // { id, destination, parts: [], preview, loading, busy, error }
   titleEdit: null, // { id, text }: a meeting or note being renamed
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
@@ -259,7 +265,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), loadFolders(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -268,7 +274,7 @@ async function load(page, { fresh = false } = {}) {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await Promise.all([loadSpeech(), loadTemplates(), loadFolders()]);
+      await Promise.all([loadSpeech(), loadTemplates(), loadFolders(), loadDestinations()]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -330,6 +336,7 @@ function hasUnsavedWork() {
   if (S.tpl.editing) return true;
   if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
   if (S.newFolder?.name.trim() || S.titleEdit) return true;
+  if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -1245,6 +1252,7 @@ function detailCard(item) {
   return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+    ${long ? sendRow(item) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
     ${folderRow([item.id], item.folder_id)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
@@ -1344,6 +1352,190 @@ function player(item) {
   const playing = S.playing === item.id;
   const length = item.duration_seconds ? fmtDur(item.duration_seconds) : "";
   return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
+}
+
+/* Send to other tools: a webhook (Zapier, Make, n8n), Slack or Notion, set up in Settings.
+   Nothing goes until the user presses Send, after seeing exactly what will go; or by itself
+   after a write-up, for a destination they set to. Private meetings never go. */
+
+async function loadDestinations() {
+  try {
+    const response = await getJson("/api/destinations");
+    S.destinations = response.destinations || [];
+  } catch {
+    S.destinations = []; /* an older service */
+  }
+}
+
+const SEND_PARTS = [["notes", "Notes"], ["transcript", "Transcript"]];
+
+function sendRecords(item) {
+  const sends = item.metadata?.sends || {};
+  return Object.entries(sends)
+    .map(([id, record]) => {
+      const dest = S.destinations.find((d) => d.id === id);
+      const name = esc(dest?.name || record.name || "a destination");
+      const when = esc(timeLabel(record.at));
+      if (record.ok) return `<p class="why">${record.auto ? "Sent by itself" : "Sent"} to <b>${name}</b> at ${when}.</p>`;
+      const retry = dest ? ` <button type="button" class="link" data-action="send-retry" data-dest="${esc(id)}" data-parts="${esc((record.parts || []).join(","))}">Retry</button>` : "";
+      return `<p class="why err">Couldn’t send to <b>${name}</b> at ${when}: ${esc(record.error || "it failed")}.${retry}</p>`;
+    })
+    .join("");
+}
+
+function sendRow(item) {
+  if (item.metadata?.private) return '<p class="why">Private: Talkies doesn’t send it anywhere.</p>';
+  const panel = S.send?.id === item.id ? sendPanel(item) : "";
+  const button = S.destinations.length
+    ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
+    : `<button type="button" class="link" data-page-link="settings">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
+  return `<div class="acts send-row">${button}</div>${sendRecords(item)}${panel}`;
+}
+
+function sendPanel(item) {
+  const x = S.send;
+  const dest = S.destinations.find((d) => d.id === x.destination) || S.destinations[0];
+  const options = S.destinations.map((d) => `<option value="${esc(d.id)}"${d.id === dest?.id ? " selected" : ""}>${esc(d.name)} (${esc(d.kind_label)})</option>`).join("");
+  const parts = SEND_PARTS.map(([key, label]) => `<button type="button" class="chip" data-action="send-part" data-part="${key}" aria-pressed="${x.parts.includes(key)}">${label}</button>`).join("");
+  let shown = '<p class="note">Choose what to send.</p>';
+  if (x.loading) shown = '<p class="note">Putting it together…</p>';
+  else if (x.problem) shown = `<p class="note">${esc(x.problem)}</p>`;
+  else if (x.preview) {
+    const p = x.preview;
+    const headers = Object.entries(p.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
+    shown = `<details class="preview" open><summary>Exactly what will be sent</summary><pre>${esc(`${p.method} ${p.address}\n${headers}\n\n${p.body}`)}</pre>${p.more ? `<p class="note">${esc(p.more)}</p>` : ""}</details>`;
+  }
+  const error = x.error ? `<p class="why err" role="alert">Couldn’t send: ${esc(x.error)}</p>` : "";
+  const ready = x.preview && !x.loading && !x.busy;
+  return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
+    ${shown}${error}
+    <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
+}
+
+async function sendPreview() {
+  const x = S.send;
+  if (!x) return;
+  x.preview = null;
+  x.problem = "";
+  x.error = "";
+  if (!x.parts.length) {
+    updateHistory();
+    return;
+  }
+  x.loading = true;
+  updateHistory();
+  const asked = JSON.stringify([x.destination, x.parts]);
+  try {
+    const response = await sendJson(`/api/transcripts/${x.id}/send`, "POST", { destination: x.destination, parts: x.parts, preview: true });
+    if (S.send === x && asked === JSON.stringify([x.destination, x.parts])) x.preview = response.preview;
+  } catch (error) {
+    if (S.send === x) x.problem = error.message;
+  }
+  if (S.send === x) x.loading = false;
+  if (S.page === "history") updateHistory();
+}
+
+async function sendNow(id, destination, parts) {
+  const x = S.send?.id === id ? S.send : null;
+  if (x) {
+    x.busy = true;
+    x.error = "";
+    updateHistory();
+  }
+  try {
+    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination, parts });
+    if (response.item) replaceItem(response.item);
+    if (S.send === x) S.send = null;
+    showToast(response.message || "Sent");
+  } catch (error) {
+    if (x) {
+      x.busy = false;
+      x.error = error.message;
+    } else showToast(`Couldn’t send: ${error.message}`, "error");
+    // The pane says how it went: read the item again for the failure it kept.
+    try {
+      replaceItem((await getJson(`/api/transcripts/${id}`)).item);
+    } catch {
+      /* deleted meanwhile */
+    }
+  }
+  if (S.page === "history") updateHistory();
+}
+
+function openSend(item) {
+  const hasNotes = Boolean(item.metadata?.summary || item.metadata?.notes);
+  S.send = { id: item.id, destination: S.destinations[0]?.id || "", parts: hasNotes ? ["notes"] : ["transcript"], preview: null, loading: false, busy: false, error: "", problem: "" };
+  sendPreview();
+}
+
+/* Settings: the destinations, each with what it sends by itself after a write-up. */
+const DEST_KINDS = [
+  ["webhook", "Webhook (Zapier, Make, n8n)"],
+  ["slack", "Slack"],
+  ["notion", "Notion"],
+];
+const DEST_AUTO = [
+  ["", "Only when you press Send"],
+  ["notes", "The notes, after each write-up"],
+  ["notes,transcript", "Notes and transcript, after each write-up"],
+];
+const DEST_HELP = {
+  webhook: "Talkies posts JSON to this address: the title, date, length and folder, with the notes and transcript you choose. Zapier’s Catch Hook, Make’s custom webhook and n8n’s Webhook node take it.",
+  slack: "In Slack, add an incoming webhook for the channel (Apps, Incoming WebHooks), and paste its address here. Talkies posts one message.",
+  notion: "Make an internal integration at notion.so/my-integrations, connect it to the page (its ••• menu, Connections), and paste the integration’s key and the page’s link. Talkies adds a page under it.",
+};
+
+function destinationGroup() {
+  const d = S.dest;
+  const rows = S.destinations
+    .filter((dest) => dest.id !== d.editing)
+    .map((dest) => {
+      const auto = dest.auto_send ? dest.auto_parts.join(",") : "";
+      const select = `<select class="pop" data-input="dest-auto" data-id="${esc(dest.id)}" aria-label="When ${esc(dest.name)} gets meetings">${DEST_AUTO.map(([value, label]) => `<option value="${value}"${value === auto ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+      return `<div class="fr"><span><b>${esc(dest.name)} <span class="tag">${esc(dest.kind_label)}</span></b><span class="s">Sends to ${esc(dest.where)}</span></span><span class="acts" style="margin:0">${select}<button type="button" class="btn" data-action="dest-edit" data-id="${esc(dest.id)}">Edit</button><button type="button" class="icon-btn" data-action="dest-delete" data-id="${esc(dest.id)}" aria-label="Remove ${esc(dest.name)}" title="Remove">${svg("x")}</button></span></div>`;
+    });
+  if (d.open || d.editing) {
+    const err = (key) => (d.fields?.[key] ? `<span class="s err">${esc(d.fields[key])}</span>` : "");
+    const kept = d.editing ? "Saved. Paste a new one to change it" : "";
+    const kind = d.editing
+      ? ""
+      : `<label>Send to${err("kind")}<select class="pop" name="kind" data-input="dest-kind" aria-label="Kind">${DEST_KINDS.map(([value, label]) => `<option value="${value}"${value === d.kind ? " selected" : ""}>${label}</option>`).join("")}</select></label>`;
+    const fields = d.kind === "notion"
+      ? `<label>Integration key${err("token")}<input class="field" type="password" name="token" data-input="dest-token" maxlength="300" value="${esc(d.token)}" placeholder="${esc(kept || "ntn_…")}" autocomplete="off" spellcheck="false"></label>
+        <label>Add pages under${err("parent")}<select class="pop" name="parent_kind" data-input="dest-parent-kind" aria-label="Add pages under"><option value="page"${d.parent_kind !== "database" ? " selected" : ""}>A page</option><option value="database"${d.parent_kind === "database" ? " selected" : ""}>A database</option></select></label>
+        <label>Its link or id<input class="field" name="parent_id" data-input="dest-parent-id" maxlength="400" value="${esc(d.parent_id)}" placeholder="${esc(kept ? "Saved. Paste another to change it" : "https://www.notion.so/…")}" autocomplete="off" spellcheck="false"></label>
+        ${d.parent_kind === "database" ? `<label>The database’s title column<input class="field" name="title_property" data-input="dest-title-property" maxlength="100" value="${esc(d.title_property)}" placeholder="Name" autocomplete="off" spellcheck="false"></label>` : ""}`
+      : `<label>Address${err("url")}<input class="field" type="password" name="url" data-input="dest-url" maxlength="2000" value="${esc(d.url)}" placeholder="${esc(kept || (d.kind === "slack" ? "https://hooks.slack.com/services/…" : "https://hooks.zapier.com/…"))}" autocomplete="off" spellcheck="false"></label>`;
+    rows.push(`<form class="addform stack" data-form="dest">${kind}
+      <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
+      ${fields}
+      <p class="note">${esc(DEST_HELP[d.kind])}</p>
+      ${d.error ? `<p class="form-state err" role="status">${esc(d.error)}</p>` : ""}
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${d.editing ? "Save" : "Add"}</button><button type="button" class="btn" data-action="dest-cancel">Cancel</button></span>
+    </form>`);
+  } else {
+    rows.push(`<div class="fr"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
+  }
+  return ["Send to other tools", rows, `Nothing is sent until you press Send on a meeting or voice note, or choose above to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`];
+}
+
+function destDraft(dest) {
+  return { open: !dest, editing: dest?.id || "", kind: dest?.kind || "webhook", name: dest?.name || "", url: "", token: "", parent_kind: dest?.parent_kind || "page", parent_id: "", title_property: dest?.title_property || "Name", error: "", fields: {} };
+}
+
+async function changeDestination(body, done) {
+  try {
+    const response = await sendJson("/api/destinations", "POST", body);
+    S.destinations = response.destinations || S.destinations;
+    if (body.action === "save") S.dest = { ...destDraft(null), open: false };
+    showToast(done(response.destination));
+  } catch (error) {
+    if (body.action === "save") {
+      S.dest.error = error.message;
+      S.dest.fields = error.body?.fields || {};
+    } else showToast(error.message, "error");
+  }
+  updatePage();
 }
 
 /* Folders: where an item is filed, chosen in its pane, or for several chosen in the list. */
@@ -2255,6 +2447,7 @@ function settingsPage() {
   const tpls = templateGroup();
   if (tpls) groups.push(tpls);
   groups.push(folderGroup());
+  groups.push(destinationGroup());
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -2285,7 +2478,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">Nothing leaves ${where()}: audio and text stay here, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
+    <p class="note">Audio and text stay on ${where()} unless you send them somewhere, and the speech model runs locally. Changes here apply at once; change other settings in <code>~/.config/talkies/config.toml</code>, then run <code>talkies restart</code>.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -2762,6 +2955,7 @@ async function onClick(event) {
       S.multi.clear();
       S.newFolder = null;
       S.titleEdit = null;
+      S.send = null;
       S.sel = Number(target.dataset.id);
       S.editing = false;
       S.reading = narrow();
@@ -2895,6 +3089,43 @@ async function onClick(event) {
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
+    case "send-open":
+      if (item) openSend(item);
+      break;
+    case "send-close":
+      S.send = null;
+      updateHistory();
+      break;
+    case "send-part":
+      if (S.send) {
+        const part = target.dataset.part;
+        S.send.parts = S.send.parts.includes(part) ? S.send.parts.filter((p) => p !== part) : SEND_PARTS.map(([key]) => key).filter((key) => key === part || S.send.parts.includes(key));
+        await sendPreview();
+      }
+      break;
+    case "send-go":
+      if (item && S.send?.preview) await sendNow(item.id, S.send.destination, S.send.parts);
+      break;
+    case "send-retry":
+      if (item) await sendNow(item.id, target.dataset.dest, String(target.dataset.parts || "notes").split(","));
+      break;
+    case "dest-new":
+      S.dest = destDraft(null);
+      updatePage();
+      break;
+    case "dest-edit":
+      S.dest = destDraft(S.destinations.find((d) => d.id === target.dataset.id));
+      updatePage();
+      break;
+    case "dest-cancel":
+      S.dest = { ...destDraft(null), open: false };
+      updatePage();
+      break;
+    case "dest-delete": {
+      const name = S.destinations.find((d) => d.id === target.dataset.id)?.name || "it";
+      await changeDestination({ action: "delete", id: target.dataset.id }, () => `Removed ${name}`);
+      break;
+    }
     case "multi-clear":
       S.multi.clear();
       S.newFolder = null;
@@ -2996,6 +3227,9 @@ function onInput(event) {
     S.askMtg.question = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
+  } else if (kind?.startsWith("dest-") && kind !== "dest-auto" && kind !== "dest-kind" && kind !== "dest-parent-kind") {
+    const key = { "dest-name": "name", "dest-url": "url", "dest-token": "token", "dest-parent-id": "parent_id", "dest-title-property": "title_property" }[kind];
+    if (key) S.dest[key] = event.target.value;
   } else if (kind === "fold-name" || kind === "fold-rule") {
     S.fold[kind.slice(5)] = event.target.value;
   } else if (kind === "new-folder-name") {
@@ -3040,6 +3274,25 @@ function onChange(event) {
     setStyle(event.target);
     return;
   }
+  if (event.target.dataset.input === "send-dest" && S.send) {
+    S.send.destination = event.target.value;
+    sendPreview();
+    return;
+  }
+  if (event.target.dataset.input === "dest-kind" || event.target.dataset.input === "dest-parent-kind") {
+    S.dest[event.target.dataset.input === "dest-kind" ? "kind" : "parent_kind"] = event.target.value;
+    S.dest.fields = {};
+    updatePage();
+    return;
+  }
+  if (event.target.dataset.input === "dest-auto") {
+    const value = event.target.value;
+    const name = S.destinations.find((d) => d.id === event.target.dataset.id)?.name || "It";
+    changeDestination({ action: "auto", id: event.target.dataset.id, on: Boolean(value), parts: value ? value.split(",") : undefined }, () =>
+      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after each write-up` : `${name} gets meetings only when you press Send`,
+    );
+    return;
+  }
   if (event.target.dataset.input === "item-folder" && S.sel != null) {
     chooseFolder(event.target, [S.sel]);
     return;
@@ -3075,6 +3328,21 @@ async function onSubmit(event) {
   if (voiceForm) {
     event.preventDefault();
     voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  const destForm = event.target.closest('[data-form="dest"]');
+  if (destForm) {
+    event.preventDefault();
+    const data = new FormData(destForm);
+    const body = { action: "save", kind: S.dest.kind, name: String(data.get("name") || "") };
+    for (const key of ["url", "token", "parent_id", "title_property", "parent_kind"]) {
+      const value = data.get(key);
+      if (value !== null && value !== undefined) body[key] = String(value);
+    }
+    if (S.dest.editing) body.id = S.dest.editing;
+    // Editing, a field left blank keeps what is saved (the page never has the secret).
+    if (S.dest.editing && !body.parent_id) delete body.parent_id;
+    await changeDestination(body, (made) => (S.dest.editing ? `Saved ${made.name}` : `Added ${made.name}: send a meeting there from its pane in History`));
     return;
   }
   const folderForm = event.target.closest('[data-form="folder"]');
