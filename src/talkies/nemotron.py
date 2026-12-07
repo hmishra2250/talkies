@@ -159,6 +159,10 @@ class Profile:
     fifo: int  # recent frames every step hears again
     cache: int  # frames kept to recognise every speaker heard so far
     update: int  # frames moved from the FIFO to the cache at a time
+    # Behind by two steps or more (a slow or busy computer), one step takes up to this many
+    # frames instead of ``chunk``: the frames it hears again cost less spread over more, so a
+    # stream that fell behind catches up. 0: always ``chunk``.
+    most: int = 0
 
     @property
     def latency(self) -> float:
@@ -214,9 +218,12 @@ class Stream:
         # frame of frame k reads up to 160 (8k + 7) + 256), and none is the recording's last.
         ready = max(0, (self.heard - 96) // (SUBSAMPLING * HOP))
         out = []
-        span = self.profile.chunk + self.profile.right
-        while self.next + span <= ready:
-            out.append(self._step(self.next, self.next + self.profile.chunk, n_valid=None))
+        chunk, right = self.profile.chunk, self.profile.right
+        while self.next + chunk + right <= ready:
+            size = chunk
+            if self.profile.most > chunk and ready - self.next - right >= 2 * chunk:
+                size = min(self.profile.most, ready - self.next - right)
+            out.append(self._step(self.next, self.next + size, n_valid=None))
         return np.concatenate(out) if out else np.zeros((0, SPEAKERS), np.float32)
 
     def finish(self) -> np.ndarray:

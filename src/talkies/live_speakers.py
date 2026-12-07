@@ -35,11 +35,11 @@ from .platform import python_command
 
 LOG = logging.getLogger(__name__)
 
-# The streaming profile, in Nemotron's 80 ms frames: 2 s given out per step, once 0.56 s more
+# The streaming profile, in Nemotron's 80 ms frames: 3.2 s given out per step, once 0.56 s more
 # has been heard, the 188 frames before it heard again and a speaker cache of 264 frames.
 # Chosen on six AMI meetings (ES2004a-c, IS1009a-c) and checked on four others (TS3003a-d);
 # see docs/meetings.md for the numbers.
-LIVE_CHUNK, LIVE_RIGHT, LIVE_FIFO, LIVE_UPDATE = 25, 7, 188, 144
+LIVE_CHUNK, LIVE_RIGHT, LIVE_FIFO, LIVE_UPDATE = 40, 7, 188, 144
 THREADS = 1  # one core at most, whatever the computer: the call and its transcript come first
 POLL_SECONDS = 0.5  # how often the recording is read for new audio
 PRINT_EVERY_SECONDS = 60.0  # how often the voices heard long enough are printed
@@ -58,6 +58,7 @@ def profile() -> Any:
         fifo=LIVE_FIFO,
         cache=nemotron.CACHE,
         update=LIVE_UPDATE,
+        most=nemotron.CHUNK,  # fallen behind: catch up in steps of up to 27 s
     )
 
 

@@ -251,3 +251,16 @@ def test_the_gpu_only_when_onnxruntime_gpu_is_there(monkeypatch) -> None:
     assert nm.providers() == ["CPUExecutionProvider"]
     fake.get_available_providers = lambda: ["CUDAExecutionProvider", "CPUExecutionProvider"]
     assert nm.providers() == ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+
+def test_a_stream_that_fell_behind_catches_up_in_bigger_steps() -> None:
+    profile = nm.Profile(chunk=40, right=7, fifo=188, cache=264, update=144, most=340)
+    session = _FakeSession()
+    stream = nm.Stream(session, profile)
+    # Kept up: a step of 40 frames as soon as 47 are heard.
+    stream.push(np.zeros(160 * 8 * 47 + 96, np.float32))
+    assert stream.next == 40
+    # 100 s behind: 340 frames at a time, then the steps it can no longer make bigger.
+    stream.push(np.zeros(16000 * 100, np.float32))
+    sizes = [call[0] // 8 for call in session.calls]
+    assert sizes[:3] == [47, 347, 347] and stream.next + 47 > (160 * 8 * 47 + 96 + 1600000) // 1280
