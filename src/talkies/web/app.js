@@ -2508,16 +2508,16 @@ function transformsGroup(settings) {
       (x) =>
         `<div class="fr"><span><b>${esc(x.name)}</b><span class="s">${esc(x.instruction)}</span></span><span class="acts" style="margin:0">${x.key ? `<span class="keys">${caps(x.key)}</span>` : ""}<button type="button" class="btn" data-action="tx-edit" data-name="${esc(x.name)}">Edit</button><button type="button" class="icon-btn" data-action="tx-remove" data-name="${esc(x.name)}" aria-label="Remove ${esc(x.name)}" title="Remove">${svg("x")}</button></span></div>`,
     );
-  rows.push(`<form class="addform xform" data-form="tx">
+  rows.push(`<form class="addform xform txform" data-form="tx">
       <label>Name<input class="field" name="name" data-input="tx-name" maxlength="40" required placeholder="Translate to Spanish" value="${esc(t.name)}" autocomplete="off"></label>
-      <label>Instruction<textarea class="field" name="instruction" data-input="tx-text" maxlength="500" required rows="2" placeholder="Translate this into Spanish" spellcheck="true">${esc(t.text)}</textarea></label>
-      <label>Shortcut (optional)<span class="talk-key"><input class="field" name="key" data-input="tx-key" value="${esc(t.key)}" placeholder="${mac() ? "Control+Alt+s" : "Control+Alt+s"}" autocomplete="off" spellcheck="false" aria-label="Shortcut"><button type="button" class="btn" data-action="tx-capture">Detect keys…</button></span></label>
+      <label>Shortcut (optional)<span class="keyrow"><input class="field" name="key" data-input="tx-key" value="${esc(t.key)}" placeholder="Control+Alt+S" autocomplete="off" spellcheck="false" aria-label="Shortcut"><button type="button" class="btn" data-action="tx-capture">Detect keys…</button></span></label>
+      <label class="wide">Instruction<textarea class="field" name="instruction" data-input="tx-text" maxlength="500" required rows="2" placeholder="Translate this into Spanish" spellcheck="true">${esc(t.text)}</textarea></label>
       <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save" : "Add"}</button>${t.editing ? '<button type="button" class="btn" data-action="tx-cancel">Cancel</button>' : ""}</span>
     </form><p class="form-state" data-region="tx-state" role="status">${esc(S.txState)}</p>`);
   const keys = mac()
     ? "Talkies keeps a shortcut’s keys from the app in front."
     : "On Linux the app in front also sees a shortcut’s keys: choose one it doesn’t use, such as Ctrl+Alt and a letter. Shortcuts work on X11.";
-  const note = `Select text in any app and press a transform’s shortcut to rewrite it, or hold the shortcut and speak to dictate, then rewrite. ${keys} Transforms are also in the ${mac() ? "menu bar" : "top-bar"} menu, and <code>talkies transform NAME</code> runs one.`;
+  const note = `Select text in any app and press a transform’s shortcut to rewrite it, or hold the shortcut and speak to dictate, then rewrite. ${keys} Transforms are also in the ${mac() ? "menu bar" : "top-bar menu"}, and <code>talkies transform NAME</code> runs one.`;
   return ["Transforms", rows, note];
 }
 

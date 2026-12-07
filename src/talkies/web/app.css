@@ -790,6 +790,12 @@ html[data-skin="gnome"] .addform textarea.field { height: 36px; min-height: 36px
 .grp > .xform { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; }
 .grp > .fr + .xform { box-shadow: inset 0 1px 0 var(--hair); }
 .xform select.pop { width: 100%; max-width: none; }
+/* Transforms: name and shortcut side by side, the instruction under them, full width. */
+.grp > .txform { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.txform .wide, .txform > .acts { grid-column: 1 / -1; }
+.txform .keyrow { display: flex; gap: 8px; align-items: center; }
+.txform .keyrow .field { flex: 1 1 auto; min-width: 0; }
+.txform .keyrow .btn { flex: none; }
 .addform.xform textarea.field { height: auto; min-height: 48px; }
 html[data-skin="gnome"] .addform.xform textarea.field { min-height: 56px; }
 
