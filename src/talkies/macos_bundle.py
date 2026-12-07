@@ -395,11 +395,19 @@ def _compile_launcher(source: str, output: Path) -> None:
 
 
 def assemble_bundled_app(
-    destination: Path, python: str, *, version: str = __version__, min_macos: str = MIN_MACOS
+    destination: Path,
+    python: str,
+    *,
+    version: str = __version__,
+    min_macos: str = MIN_MACOS,
+    build: str = "",
+    build_number: str = "",
 ) -> Path:
     """Lay out a relocatable Talkies.app at destination: the launcher, finding ``python``
     relative to the bundle, the icon and Info.plist. Unsigned: the packaging script adds the
-    Python and helpers, then signs everything from the inside out."""
+    Python and helpers, then signs everything from the inside out. ``build`` (scripts/build-id.sh)
+    tells this build from others of the version, as TalkiesBuild; ``build_number``, the commit
+    count, is CFBundleVersion, which macOS reads as a number that grows with each build."""
 
     if destination.exists():
         raise FileExistsError(destination)
@@ -407,6 +415,10 @@ def assemble_bundled_app(
     plist = info_plist(version=version, python=python)
     plist["LSMinimumSystemVersion"] = min_macos
     plist["NSAppleEventsUsageDescription"] = APPLE_EVENTS_USAGE
+    if build:
+        plist["TalkiesBuild"] = build
+    if build_number:
+        plist["CFBundleVersion"] = build_number
     contents = destination / "Contents"
     (contents / "MacOS").mkdir(parents=True)
     (contents / "Resources").mkdir()
