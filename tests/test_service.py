@@ -3482,3 +3482,39 @@ def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch)
     finished = instance.handle({"command": "stop"})
     metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
     assert "inputs_ended" not in metadata
+
+
+def test_a_recording_that_ended_by_itself_counts_only_what_it_captured(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from datetime import timedelta
+
+    class EndedEarly(FakeRecorder):
+        endings: list = []
+
+        def stop(self) -> Path:
+            _write_wav(self.path, seconds=0.5)  # the microphone died half a second in
+            return self.path
+
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = EndedEarly()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.recorder.endings = [{"input": "microphone", "at": "2026-12-07T12:04:00+00:00"}]
+    instance.active.started_at -= timedelta(seconds=5)  # stopped minutes later, say
+    finished = instance.handle({"command": "stop"})
+    row = instance.store.get(finished["transcript_id"])
+    assert row["duration_seconds"] == pytest.approx(0.5)
+
+
+def test_transcribe_again_keeps_which_input_stopped(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    ended = [{"input": "microphone", "at": "2026-12-07T12:04:00+00:00", "error": None}]
+    instance.recorder.endings = ended
+    instance.handle({"command": "start", "mode": "meeting"})
+    finished = instance.handle({"command": "stop"})
+    retried = instance.handle(
+        {"command": "retry_transcript", "transcript_id": finished["transcript_id"]}
+    )
+    assert retried["ok"] is True
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    assert metadata["inputs_ended"] == ended

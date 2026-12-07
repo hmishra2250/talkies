@@ -311,10 +311,12 @@ class Capture:
 
     def _run(self, index: int, source: Source) -> None:
         error = None
+        by_itself = False  # ended before the recording was stopped
         try:
             while not self._stop.is_set():
                 pcm = source.read()
                 if pcm is None:
+                    by_itself = not self._stop.is_set()
                     break
                 if not pcm:
                     time.sleep(IDLE_SECONDS)
@@ -327,8 +329,9 @@ class Capture:
             LOG.exception("Recording input %d failed", index)
             error = str(exc) or type(exc).__name__
             self.error = self.error or error
+            by_itself = by_itself or not self._stop.is_set()
         finally:
-            if not self._stop.is_set():  # it ended by itself: the recording goes on without it
+            if by_itself:  # the recording goes on without it
                 name = INPUT_NAMES[index]
                 LOG.warning("The %s input ended mid-recording: %s", name, error or "end of stream")
                 self.endings.append(
@@ -346,9 +349,6 @@ class Capture:
 
     def running(self) -> bool:
         return any(thread.is_alive() for thread in self._threads)
-
-    def ended(self, name: str) -> bool:
-        return any(ending["input"] == name for ending in self.endings)
 
     def stop(self, before_join: Any = None) -> None:
         """Stop reading, then finish the WAV. ``before_join`` runs after the devices are told
@@ -407,13 +407,8 @@ class PyAVRecorder(AudioRecorder):
         self.system_tap = tap
         self.destination = destination
 
-    def speaker_problem(self, *, every: float = 10.0) -> str | None:
-        """As the ffmpeg recorder's, and a loopback device (BlackHole) that ended mid-call."""
-
-        capture = self.process
-        if isinstance(capture, Capture) and capture.ended("call"):
-            return "The capture of the other side of the call stopped."
-        return AudioRecorder.speaker_problem(self, every=every)
+    def _note_ending(self, name: str, error: str | None) -> None:
+        """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
 
     def stop(self) -> Path:
         if self.process is None or self.destination is None:

@@ -515,17 +515,82 @@ def test_ffmpeg_says_which_input_failed(tmp_path, monkeypatch) -> None:
     server.close()
 
 
-def test_ffmpeg_output_while_stopping_is_no_lost_input() -> None:
-    read_end, write_end = os.pipe()
+class _Exited:
+    """An ffmpeg that has exited, its error output on a pipe."""
 
-    class Process:
-        stderr = os.fdopen(read_end, "rb")
+    def __init__(self):
+        read_end, self.write_end = os.pipe()
+        self.stderr = os.fdopen(read_end, "rb")
 
+    def send_signal(self, _signal):
+        pass
+
+    def wait(self, timeout=None):
+        return 0
+
+    def poll(self):
+        return 0
+
+
+def test_ffmpeg_output_while_stopping_is_no_lost_input(tmp_path) -> None:
+    process = _Exited()
     recorder = AudioRecorder(AudioConfig())
-    recorder._watch_errors(Process())
-    recorder._stopping = True
-    os.write(write_end, b"[in#1/pulse @ 0x1] Error during demuxing: Input/output error\n")
-    os.close(write_end)
-    _wait_for(lambda: recorder._errors)
+    recorder._watch_errors(process)
+    recorder.process, recorder.destination = process, tmp_path / "missing.wav"
+    late = threading.Timer(
+        0.2,
+        lambda: (
+            os.write(process.write_end, b"[in#1/pulse @ 0x1] Error during demuxing: I/O error\n"),
+            os.close(process.write_end),
+        ),
+    )
+    late.start()
+    # Stop waits for ffmpeg's last words, and they are not a lost input.
+    with pytest.raises(AudioError, match="I/O error"):
+        recorder.stop()
     assert recorder.endings == []
-    assert "Input/output error" in recorder._errors[-1]
+    late.join()
+
+
+def test_ffmpeg_call_lost_is_noted_whichever_way_it_went(monkeypatch) -> None:
+    class Tap:
+        code = None
+
+        def poll(self):
+            return self.code
+
+    process = _Exited()
+    recorder = AudioRecorder(AudioConfig())
+    recorder._watch_errors(process)
+    recorder.process, recorder.system_tap, recorder.system_source = process, Tap(), "tap"
+    assert recorder.speaker_problem() is None and recorder.endings == []
+    recorder.system_tap.code = 1  # the tap helper exited: its pipe just ends, ffmpeg is silent
+    assert "other side of the call" in recorder.speaker_problem()
+    assert "other side of the call" in recorder.speaker_problem()
+    [ended] = recorder.endings
+    assert ended["input"] == "call" and "helper" in ended["error"]
+
+    # A loopback or monitor device that fails: ffmpeg says so, and that is the call lost too.
+    process = _Exited()
+    recorder = AudioRecorder(AudioConfig())
+    recorder._watch_errors(process)
+    recorder.process, recorder.system_source = process, "loopback"
+    os.write(process.write_end, b"[in#1/avfoundation @ 0x1] Error during demuxing: I/O error\n")
+    _wait_for(lambda: recorder.endings)
+    assert "other side of the call" in recorder.speaker_problem()
+    os.close(process.write_end)
+
+
+def test_an_end_seen_just_before_stop_is_still_an_ending(tmp_path) -> None:
+    holder = {}
+
+    class EndsThenStopped(_Script):
+        def flush(self):
+            holder["capture"]._stop.set()  # stop arrives while the input is being flushed
+            return b""
+
+    writer = WavWriter(tmp_path / "dictation.wav", sample_rate=16000, channels=1)
+    holder["capture"] = capture.Capture(writer, [EndsThenStopped([_pcm(1, 2)])])
+    holder["capture"].start()
+    _wait_for(lambda: not holder["capture"].running())
+    assert [ending["input"] for ending in holder["capture"].endings] == ["microphone"]

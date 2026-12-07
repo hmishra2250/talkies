@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from . import meetings, systap
 from .config import AudioConfig
@@ -428,8 +429,7 @@ class AudioRecorder:
     # The inputs of this recording (or the last) that ended before it was stopped, in order:
     # {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
     endings: list[dict] = field(default_factory=list)
-    _errors: list[str] = field(default_factory=list)  # ffmpeg's error output, the last lines
-    _stopping: bool = False
+    _watch: _ErrorWatch | None = None  # reads ffmpeg's error output while it records
 
     def start(self, destination: Path, *, include_system_audio: bool = False) -> None:
         if self.process is not None:
@@ -467,37 +467,14 @@ class AudioRecorder:
         raise AudioError(error.strip() or "ffmpeg could not start recording")
 
     def _watch_errors(self, process: subprocess.Popen[bytes]) -> None:
-        """Read ffmpeg's error output while it records (a full pipe would stall it), and note
-        an input that fails mid-recording: ffmpeg says "[in#1/pulse @ ...] Error during
-        demuxing: ..." and records on with the other (see recording_command)."""
+        self._watch = _ErrorWatch(process)
+        self.endings = self._watch.endings
 
-        self.endings, self._errors, self._stopping = [], [], False
-        stream = process.stderr
-        if stream is None:
-            return
+    def _note_ending(self, name: str, error: str | None) -> None:
+        """Note an input that ended by itself (as _ErrorWatch does), once."""
 
-        def read() -> None:
-            for raw in iter(stream.readline, b""):
-                line = raw.decode(errors="replace").strip()
-                if not line:
-                    continue
-                self._errors[:] = [*self._errors[-19:], line]
-                found = _FAILED_INPUT_RE.match(line)
-                if found and not self._stopping:
-                    index = int(found.group(1))
-                    name = ("microphone", "call")[index] if index < 2 else f"input {index}"
-                    if any(ending["input"] == name for ending in self.endings):
-                        continue
-                    LOG.warning("The %s input ended mid-recording: %s", name, found.group(2))
-                    self.endings.append(
-                        {
-                            "input": name,
-                            "at": datetime.now().astimezone().isoformat(timespec="seconds"),
-                            "error": found.group(2),
-                        }
-                    )
-
-        threading.Thread(target=read, name="talkies-ffmpeg-errors", daemon=True).start()
+        if self._watch is not None:
+            self._watch.note(name, error)
 
     def _speaker_side(
         self, include_system_audio: bool
@@ -544,7 +521,11 @@ class AudioRecorder:
         if self.process is None:
             return None
         if tap is not None and tap.poll() is not None:
+            # Its pipe just ends: ffmpeg says nothing of it.
+            self._note_ending("call", "The system audio helper stopped")
             return "The capture of the other side of the call stopped."
+        if any(ending.get("input") == "call" for ending in list(self.endings)):
+            return "The capture of the other side of the call stopped."  # its device failed
         if self.system_source != "monitor" or not self.monitor:
             return None
         now = time.monotonic()
@@ -565,7 +546,11 @@ class AudioRecorder:
         if self.process is None or self.destination is None:
             raise AudioError("No recording is in progress")
         process, destination = self.process, self.destination
-        self._stopping = True  # what ffmpeg says from here is about stopping, not a lost input
+        tap, watch = self.system_tap, self._watch
+        if tap is not None and tap.poll() is not None:  # it ended before the stop
+            self._note_ending("call", "The system audio helper stopped")
+        if watch is not None:
+            watch.stopping.set()  # what ffmpeg says from here is about stopping
         process.send_signal(signal.SIGINT)
         try:
             process.wait(timeout=10)
@@ -580,10 +565,62 @@ class AudioRecorder:
         self.process = None
         self.destination = None
         self.monitor = None
+        self._watch = None
+        errors = watch.finish() if watch is not None else []
         if not destination.exists() or destination.stat().st_size <= 44:
-            time.sleep(0.05)  # the last lines ffmpeg wrote, read on the watching thread
-            raise AudioError("\n".join(self._errors).strip() or "The recording was empty")
+            raise AudioError("\n".join(errors).strip() or "The recording was empty")
         return destination
+
+
+class _ErrorWatch:
+    """Reads one ffmpeg recording's error output while it records (a full pipe would stall
+    it), and notes an input that fails mid-recording: ffmpeg says "[in#1/pulse @ ...] Error
+    during demuxing: ..." and records on with the other (see recording_command)."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        # {"input": "microphone" | "call", "at": ISO time, "error": str | None}, in order.
+        self.endings: list[dict] = []
+        self.errors: list[str] = []  # the last lines
+        self.stopping = threading.Event()
+        self._lock = threading.Lock()
+        self._thread = None
+        if process.stderr is not None:
+            self._thread = threading.Thread(
+                target=self._read, args=(process.stderr,), name="talkies-ffmpeg-errors", daemon=True
+            )
+            self._thread.start()
+
+    def note(self, name: str, error: str | None) -> None:
+        with self._lock:
+            if self.stopping.is_set() or any(e["input"] == name for e in self.endings):
+                return
+            LOG.warning("The %s input ended mid-recording: %s", name, error or "end of stream")
+            self.endings.append(
+                {
+                    "input": name,
+                    "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                    "error": error,
+                }
+            )
+
+    def _read(self, stream: Any) -> None:
+        for raw in iter(stream.readline, b""):
+            line = raw.decode(errors="replace").strip()
+            if not line:
+                continue
+            self.errors = [*self.errors[-19:], line]
+            if found := _FAILED_INPUT_RE.match(line):
+                index = int(found.group(1))
+                self.note(
+                    ("microphone", "call")[index] if index < 2 else f"input {index}", found.group(2)
+                )
+
+    def finish(self) -> list[str]:
+        """ffmpeg's last error lines, once it has exited and they are all read."""
+
+        if self._thread is not None:
+            self._thread.join(2.0)
+        return list(self.errors)
 
 
 RECORDERS = ("ffmpeg", "pyav")

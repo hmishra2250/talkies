@@ -113,6 +113,7 @@ from .overlay import (
 from .platform import IS_MACOS, python_command
 from .store import (
     TranscriptStore,
+    _wav_seconds,
     is_private,
     meeting_title,
     recording_sidecar,
@@ -191,6 +192,7 @@ PARTIAL_WRITE_UP = (
 # Metadata the user made, kept when a recording is transcribed again.
 KEPT_ON_RETRY = (
     "notes",
+    "inputs_ended",  # how it was recorded, which a new transcription doesn't change
     "title",
     "sends",
     "summary",
@@ -1830,9 +1832,12 @@ class TalkiesService:
             raise
         self.active = None
         self._finishing = active
-        active.recorded = recorded  # for a spoken edit kept unedited (_keep_unedited)
         # Inputs that ended before the stop (a microphone unplugged mid-call): History says so.
         ended = {"inputs_ended": endings} if (endings := self._input_endings()) else {}
+        if endings and (captured := _wav_seconds(path)):
+            # Every input may have ended long before the stop: only what was captured counts.
+            recorded = min(recorded, captured)
+        active.recorded = recorded  # for a spoken edit kept unedited (_keep_unedited)
         if active.speakers is not None:
             active.speakers.hear_the_rest()  # while the last words are transcribed
         timing["audio"] = time.perf_counter() - clock
