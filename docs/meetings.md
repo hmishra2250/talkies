@@ -430,6 +430,10 @@ the user is told which file still has the earlier version.
 A private meeting is never handed to an assistant: Ask, paste or copy for an assistant,
 write-ups with Claude, ChatGPT, Claude Code or Codex, Ask about your meetings, and MCP all leave
 it out, and say why. A write-up on this computer is still allowed.
+Send to rechecks Private before every request, and makes that last check and the start of the
+request under `_privacy_lock`, the lock `set_private` holds (`destinations.deliver(guard=...)`):
+Make Private finishes before a request starts, or waits until it has. A request already sent
+can't be recalled, and the window says so.
 
 ### 8. Ask about your meetings (done)
 

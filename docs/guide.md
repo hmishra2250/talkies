@@ -618,7 +618,10 @@ whether it was sent.
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
   Making an item private, or deleting it, while it is being sent stops the send before its next
-  request (a request already under way can't be called back).
+  request. The last check and the start of each request are made under the same lock Make
+  Private takes, so Make Private either finishes before a request starts (and it isn't sent) or
+  waits the moment until it has started. What a destination has already received can't be called
+  back: Talkies can't delete it there, and says so beside Send and on a private item sent before.
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each
   destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing

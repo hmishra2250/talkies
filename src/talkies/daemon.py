@@ -4238,7 +4238,10 @@ class TalkiesService:
                 "error": "What would be sent has changed since it was shown. Check it again",
             }
         try:
-            message = destinations.deliver(outgoing, proceed=proceed)
+            # The last check and the start of each request under the lock Make Private takes.
+            message = destinations.deliver(
+                outgoing, proceed=proceed, guard=lambda: self._privacy_lock
+            )
         except destinations.SendError as exc:
             # Said without secrets (deliver takes them out); the cause is not logged with it.
             LOG.warning(

@@ -650,3 +650,54 @@ def test_a_destinations_file_that_cant_be_read_is_not_written_over() -> None:
     with pytest.raises(DestinationError, match="can't read destinations.json"):
         destinations.save({"kind": "webhook", "name": "Hook", "url": "https://x.example/a"})
     assert path.read_text() == damaged  # the Slack address is still there to fix
+
+
+def test_make_private_never_lands_between_the_last_check_and_a_request(
+    tmp_path: Path, monkeypatch, server: Recorder
+) -> None:
+    """Make Private either completes before a send's request starts (and nothing is sent) or
+    waits until it has started: never acknowledged while a request it should stop goes out."""
+
+    import http.client
+
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    request = {"transcript_id": meeting, "destination": hook.id, "parts": ["transcript"]}
+    fingerprint = instance.handle({"command": "send_preview", **request})["preview"]["fingerprint"]
+    seen: dict[str, Any] = {}
+    real_get = instance.store.get
+    real_request = http.client.HTTPConnection.request
+    plain_deliver = destinations.deliver
+
+    def make_private() -> None:
+        instance.handle({"command": "set_private", "transcript_id": meeting, "private": True})
+        seen["acknowledged"] = time.monotonic()
+
+    def get(transcript_id: int):
+        row = real_get(transcript_id)
+        # The send's last check has read the meeting: the user makes it private now.
+        if seen.get("delivering") and "thread" not in seen:
+            seen["thread"] = threading.Thread(target=make_private)
+            seen["thread"].start()
+            seen["thread"].join(0.5)
+        return row
+
+    def deliver(outgoing, **kwargs):
+        seen["delivering"] = True
+        return plain_deliver(outgoing, **kwargs)
+
+    def started(self, *args, **kwargs):
+        seen.setdefault("started", time.monotonic())
+        return real_request(self, *args, **kwargs)
+
+    monkeypatch.setattr(instance.store, "get", get)
+    monkeypatch.setattr(destinations, "deliver", deliver)
+    monkeypatch.setattr(http.client.HTTPConnection, "request", started)
+    instance.handle({"command": "send_to", **request, "fingerprint": fingerprint})
+    seen["thread"].join(5)
+    assert "acknowledged" in seen
+    if "started" in seen:
+        assert seen["started"] < seen["acknowledged"], "made private, then sent anyway"
+    else:
+        assert server.requests == []
+    assert json.loads(real_get(meeting)["metadata_json"])["private"] is True

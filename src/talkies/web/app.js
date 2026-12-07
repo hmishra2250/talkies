@@ -1490,7 +1490,9 @@ function sendRecords(item) {
 }
 
 function sendRow(item) {
-  if (item.metadata?.private) return '<p class="why">Private: Talkies doesn’t send it anywhere.</p>';
+  // Private stops what hasn't gone; a copy already sent stays where it was sent.
+  const sentBefore = Object.values(item.metadata?.sends || {}).some((record) => record.ok);
+  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " What was sent before stays where it was sent: Talkies can’t take it back." : ""}</p>${sendRecords(item)}`;
   const panel = S.send?.id === item.id ? sendPanel(item) : "";
   const button = S.destinations.length
     ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
@@ -1516,6 +1518,7 @@ function sendPanel(item) {
   const ready = x.preview && !x.loading && !x.busy;
   return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
     ${shown}${error}
+    <p class="note">Once sent, Talkies can’t take it back. Making it private or deleting it stops only what hasn’t gone yet.</p>
     <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
 }
 
