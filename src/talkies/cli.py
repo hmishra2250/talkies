@@ -600,8 +600,8 @@ def _download_nemotron() -> None:
 # service itself, the setup and downloads, an assistant's MCP pipe (stdout is its protocol),
 # checks, and the macOS app.
 NO_SETUP = {"daemon", "install", "setup", "download-model", "mcp", "doctor", "app", "build-app"}
-MODELS_SIZE = "about 1.3 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
-NEMOTRON_SIZE = "about 120 MB"
+MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
+NEMOTRON_SIZE = "about 400 MB"
 
 
 def _terminal(command: list[str]) -> list[str] | None:

@@ -308,7 +308,7 @@ def test_the_voice_models_bring_nemotron_along(monkeypatch, tmp_path, capsys) ->
     _nemotron_stand_in(monkeypatch, model_files)
     assert cli._download_model("voices") == 0
     assert asked == [True, False]
-    assert "about 120 MB more" in capsys.readouterr().out
+    assert "about 400 MB more" in capsys.readouterr().out
 
 
 def test_nemotron_missing_or_failing_never_breaks_the_voice_setup(
