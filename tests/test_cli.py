@@ -337,3 +337,41 @@ def test_the_classic_setting_downloads_no_nemotron(monkeypatch, tmp_path) -> Non
     cli = _voice_download_fakes(monkeypatch, tmp_path, setting="classic")
     _nemotron_stand_in(monkeypatch, lambda **_: pytest.fail("Nemotron was fetched"))
     assert cli._download_model("voices") == 0
+
+
+def test_a_broken_config_never_breaks_the_voice_setup(monkeypatch, tmp_path, capsys) -> None:
+    from talkies import cli, diarize
+
+    monkeypatch.setattr(
+        diarize, "model_files", lambda offline=True: (tmp_path / "s", tmp_path / "e")
+    )
+
+    def broken():
+        raise ValueError("Invalid value (at line 3, column 9)")
+
+    monkeypatch.setattr(cli, "load_config", broken)
+    _nemotron_stand_in(monkeypatch, lambda **_: tmp_path / "nemotron")
+    assert cli._download_model("voices") == 0
+    assert "Ready:" in capsys.readouterr().out
+
+
+def test_doctor_says_nemotron_is_ready_only_when_it_loads(monkeypatch, tmp_path) -> None:
+    from talkies import cli, diarize
+    from talkies.config import Config
+
+    monkeypatch.setattr(diarize, "runtime_installed", lambda: True)
+    monkeypatch.setattr(diarize, "embedding_file", lambda **_: tmp_path / "e")
+    monkeypatch.setattr(diarize, "segmentation_file", lambda **_: tmp_path / "s")
+    _nemotron_stand_in(monkeypatch, lambda **_: tmp_path / "nemotron")
+    import talkies
+
+    talkies.nemotron.available = lambda: True
+    talkies.nemotron.load = lambda **_: object()
+    assert "with Nemotron" in cli._voices_line(Config())
+
+    def corrupt(**_):
+        raise RuntimeError("INVALID_PROTOBUF: Protobuf parsing failed")
+
+    talkies.nemotron.load = corrupt
+    line = cli._voices_line(Config())
+    assert "with Nemotron" not in line and "classic way" in line and "Protobuf" in line

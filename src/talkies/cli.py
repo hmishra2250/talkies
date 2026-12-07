@@ -350,10 +350,20 @@ def _voices_line(config: Any) -> str:
         return "Telling speakers apart: off"
     if not diarize.runtime_installed():
         return "Telling speakers apart: sherpa-onnx missing (run the installer again)"
-    if not diarize.available():
+    method = config.behavior.speaker_separation
+    if not diarize.available(method):
         return "Telling speakers apart: models missing (talkies download-model voices)"
-    if diarize.uses_nemotron(config.behavior.speaker_separation):
-        return "Telling speakers apart: ready, with Nemotron (after each meeting, on this device)"
+    if diarize.uses_nemotron(method):
+        problem = diarize.nemotron_problem()
+        if not problem:
+            return (
+                "Telling speakers apart: ready, with Nemotron (after each meeting, on this device)"
+            )
+        if not diarize.available("classic"):
+            return (
+                f"Telling speakers apart: Nemotron doesn't load ({problem}), classic models missing"
+            )
+        return f"Telling speakers apart: ready, the classic way (Nemotron doesn't load: {problem})"
     return "Telling speakers apart: ready (after each meeting, on this device)"
 
 
@@ -576,7 +586,12 @@ def _download_nemotron() -> None:
     fails, meetings are told apart the classic way and setup carries on.
     """
 
-    if load_config().behavior.speaker_separation == "classic":
+    try:
+        method = load_config().behavior.speaker_separation
+    except Exception as exc:  # noqa: BLE001 - the voice models are in; this part is optional
+        print(f'Couldn\'t read the settings ({exc}); Nemotron is fetched as for "auto"')
+        method = "auto"
+    if method == "classic":
         return
     try:
         from . import nemotron

@@ -80,7 +80,12 @@ MIN_SPEECH_ON = 0.3
 MIN_SPEECH_OFF = 0.5
 VOICEPRINT_SECONDS = 30.0  # the clearest speech averaged into a voice's print
 VOICEPRINT_MIN_TURN = 1.0  # turns shorter than this are too short to say much
+# The most audio given to the speaker-embedding model at once (see ``_embed``). Measured with
+# CAM++ on AMI audio: one 120 s turn took 580 MB above the loaded model whole, 63 MB in 10 s
+# pieces, as much as an 8 s turn.
+EMBED_SECONDS = 10.0
 TIMEOUT_SECONDS = 1800
+CHILD_LOG = "talkies.diarize"  # how the separating process marks its warnings on stderr
 # Both channels of a meeting are told apart at once when memory allows: each pass is its own
 # process at about 0.4 GB plus 13 MB a minute (1.2 GB for an hour), and two at once took a
 # 17-minute call from 71 s to 52 s.
@@ -163,25 +168,46 @@ def runtime_installed() -> bool:
     return find_spec("sherpa_onnx") is not None
 
 
+def _hub_file(repo: str, revision: str, name: str, *, offline: bool) -> Path:
+    from huggingface_hub import hf_hub_download
+
+    return Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
+
+
+def segmentation_file(*, offline: bool = True) -> Path:
+    """pyannote segmentation, which only the classic way uses."""
+
+    return _hub_file(*SEGMENTATION, offline=offline)
+
+
+def embedding_file(*, offline: bool = True, embedding: str = "") -> Path:
+    """The speaker-embedding model (CAM++), which both ways use for voiceprints."""
+
+    return _hub_file(EMBEDDING[0], EMBEDDING[1], embedding or EMBEDDING[2], offline=offline)
+
+
 def model_files(*, offline: bool = True, embedding: str = "") -> tuple[Path, Path]:
     """The segmentation and embedding models, downloading them first unless ``offline``."""
 
-    from huggingface_hub import hf_hub_download
-
-    wanted = (SEGMENTATION, (EMBEDDING[0], EMBEDDING[1], embedding or EMBEDDING[2]))
-    return tuple(  # type: ignore[return-value]
-        Path(hf_hub_download(repo, name, revision=revision, local_files_only=offline))
-        for repo, revision, name in wanted
+    return (
+        segmentation_file(offline=offline),
+        embedding_file(offline=offline, embedding=embedding),
     )
 
 
-def available() -> bool:
-    """Installed and downloaded, so voices can be told apart without the network."""
+def available(method: str = "auto") -> bool:
+    """Installed and downloaded, so voices can be told apart without the network.
+
+    What that takes depends on the way ``method`` picks (see ``uses_nemotron``): the
+    embedding model always, the segmentation model only for the classic way.
+    """
 
     if not runtime_installed():
         return False
     try:
-        model_files()
+        embedding_file()
+        if not uses_nemotron(method):
+            segmentation_file()
     except Exception:
         return False
     return True
@@ -278,6 +304,40 @@ def _alone(turns: list[Turn], index: int) -> list[tuple[float, float]]:
     return [(start, end) for start, end in parts if end - start > 0.05]
 
 
+def _embed(extractor: Any, piece: Any) -> Any:
+    """A unit embedding of ``piece``, or None when the extractor can't say.
+
+    CAM++'s memory grows with the audio it is given, and a turn can be minutes long once
+    pauses are bridged. Longer than ``EMBED_SECONDS``, the
+    piece is cut into equal parts no longer than that, and their embeddings averaged by
+    length; a shorter piece is embedded whole, as before.
+    """
+
+    import numpy as np
+
+    limit = int(EMBED_SECONDS * SAMPLE_RATE)
+    parts = np.array_split(piece, -(-len(piece) // limit)) if len(piece) > limit else [piece]
+    vectors, weights = [], []
+    for part in parts:
+        stream = extractor.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, part)
+        stream.input_finished()
+        if not extractor.is_ready(stream):
+            continue
+        vector = np.array(extractor.compute(stream), dtype=np.float32)
+        norm = float(np.linalg.norm(vector))
+        if norm and np.isfinite(norm):
+            vectors.append(vector / norm)
+            weights.append(len(part))
+    if not vectors:
+        return None
+    if len(vectors) == 1:
+        return vectors[0]
+    mean = np.average(np.stack(vectors), axis=0, weights=weights)
+    norm = float(np.linalg.norm(mean))
+    return mean / norm if norm else None
+
+
 def _turn_prints(extractor: Any, samples: Any, turns: list[Turn]) -> tuple[Any, list[float]]:
     """A unit voiceprint per turn from the parts heard alone (zeros when too little), and
     how many seconds that was."""
@@ -289,20 +349,13 @@ def _turn_prints(extractor: Any, samples: Any, turns: list[Turn]) -> tuple[Any, 
         parts = _alone(turns, index)
         seconds = sum(end - start for start, end in parts)
         alone.append(seconds)
-        vector = np.zeros(extractor.dim, dtype=np.float32)
+        vector = None
         if seconds >= TURN_PRINT_MIN:
             piece = np.concatenate(
                 [samples[int(a * SAMPLE_RATE) : int(b * SAMPLE_RATE)] for a, b in parts]
             )
-            stream = extractor.create_stream()
-            stream.accept_waveform(SAMPLE_RATE, piece)
-            stream.input_finished()
-            if extractor.is_ready(stream):
-                raw = np.array(extractor.compute(stream), dtype=np.float32)
-                norm = float(np.linalg.norm(raw))
-                if norm and np.isfinite(norm):
-                    vector = raw / norm
-        vectors.append(vector)
+            vector = _embed(extractor, piece)
+        vectors.append(np.zeros(extractor.dim, dtype=np.float32) if vector is None else vector)
     return np.stack(vectors) if vectors else np.zeros((0, extractor.dim)), alone
 
 
@@ -397,21 +450,30 @@ def speech_turns(
     if probs.size == 0:
         return []
     probs = probs.reshape(-1, probs.shape[-1])
+    # Counted in whole frames, then turned into seconds: in seconds, rounding made the same
+    # burst a turn in one place and too short in another, and a gap of exactly ``bridge``
+    # sometimes bridged.
+    pad_n, bridge_n, shortest_n = (
+        round(value / NEMOTRON_FRAME) for value in (pad, bridge, shortest)
+    )
+    last = int(seconds / NEMOTRON_FRAME + 1e-6)  # the recording's end, in whole frames
     raw: list[tuple[float, float, int]] = []
     for speaker in range(probs.shape[1]):
         edges = np.diff(np.concatenate([[0], (probs[:, speaker] > threshold).astype(int), [0]]))
-        starts = np.where(edges == 1)[0] * NEMOTRON_FRAME
-        ends = np.where(edges == -1)[0] * NEMOTRON_FRAME
-        joined: list[list[float]] = []
-        for start, end in zip(starts, ends, strict=True):
-            start, end = max(0.0, start - pad), min(seconds, end + pad)
-            if joined and start - joined[-1][1] < bridge:
+        joined: list[list[int]] = []
+        for start, end in zip(np.where(edges == 1)[0], np.where(edges == -1)[0], strict=True):
+            start, end = max(0, int(start) - pad_n), min(last, int(end) + pad_n)
+            if joined and start - joined[-1][1] < bridge_n:
                 joined[-1][1] = max(joined[-1][1], end)
             else:
                 joined.append([start, end])
-        raw += [(float(a), float(b), speaker) for a, b in joined if b - a >= shortest]
-    # Speech heard only in the last moment (or past the end) has no audio to print.
-    return _numbered([turn for turn in raw if turn[0] < seconds - 0.05])
+        raw += [
+            (a * NEMOTRON_FRAME, b * NEMOTRON_FRAME, speaker)
+            for a, b in joined
+            # Speech heard only in the last moment (or past the end) has no audio to print.
+            if b - a >= shortest_n and a < last - round(0.05 / NEMOTRON_FRAME)
+        ]
+    return _numbered(raw)
 
 
 def split_voices(
@@ -477,22 +539,46 @@ def split_voices(
     )
 
 
-def uses_nemotron(method: str, num_speakers: int = 0) -> bool:
+def uses_nemotron(
+    method: str, num_speakers: int = 0, *, threshold: float | None = None, offline: bool = True
+) -> bool:
     """Whether ``separate`` finds who spoke when with Nemotron (see ``METHODS``).
 
-    "auto" leaves a known number of speakers to the classic way, which can be told it.
-    Asked for but not downloaded (or not installed), Nemotron gives way to the classic way.
+    "auto" leaves a known number of speakers, or a clustering threshold given, to the classic
+    way, which is the one that uses them. Asked for by name and allowed online, Nemotron is
+    downloaded first; not downloaded (or not installed), it gives way to the classic way.
     """
 
-    if method == "classic" or (method != "nemotron" and num_speakers > 0):
+    if method == "classic":
+        return False
+    if method != "nemotron" and (num_speakers > 0 or threshold is not None):
         return False
     try:
         from . import nemotron
 
+        if method == "nemotron" and not offline:
+            try:
+                nemotron.model_files(offline=False)
+            except Exception as exc:  # noqa: BLE001 - the classic way still works
+                LOG.warning("Couldn't download Nemotron (%s)", exc)
         return bool(nemotron.available())
     except Exception as exc:  # noqa: BLE001 - a missing engine means the classic way
         LOG.debug("Nemotron unavailable: %s", exc)
         return False
+
+
+def nemotron_problem() -> str:
+    """Why Nemotron's model doesn't load ("" when it does): a file present can still be
+    corrupt, and every meeting would then fall back to the classic way. Loading takes about
+    0.2 s, cheap enough for ``talkies doctor``."""
+
+    try:
+        from . import nemotron
+
+        nemotron.load(threads=1)
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        return str(exc).strip().splitlines()[0][:200] if str(exc).strip() else type(exc).__name__
+    return ""
 
 
 def configured_method() -> str:
@@ -511,7 +597,7 @@ def configured_method() -> str:
 def separate(
     samples: Any,
     *,
-    threshold: float = THRESHOLD,
+    threshold: float | None = None,
     num_speakers: int = 0,
     threads: int = 2,
     offline: bool = True,
@@ -520,15 +606,18 @@ def separate(
 ) -> dict[str, Any]:
     """Who spoke when, and a voiceprint per voice. Runs in this process: see ``run``.
 
-    ``method`` is one of ``METHODS``. Both ways give the same shape: ``turns`` as [start,
-    end, voice] and ``voices`` keyed by that number, with seconds heard and a voiceprint.
+    ``samples`` as recorded, unpadded: Nemotron hears them so, and the classic way pads them
+    itself. ``method`` is one of ``METHODS``; ``threshold`` is the classic way's clustering
+    threshold (``THRESHOLD`` when not given). Both ways give the same shape: ``turns`` as
+    [start, end, voice] and ``voices`` keyed by that number, with seconds heard and a
+    voiceprint.
     """
 
     import numpy as np
 
     if float(np.abs(samples).max(initial=0.0)) < 1e-4:
         return {"turns": [], "voices": {}}  # nothing played on the call
-    if uses_nemotron(method, num_speakers):
+    if uses_nemotron(method, num_speakers, threshold=threshold, offline=offline):
         try:
             return _separate_nemotron(
                 samples, threads=threads, offline=offline, embedding_model=embedding_model
@@ -539,7 +628,7 @@ def separate(
         LOG.warning("Nemotron isn't downloaded: telling voices apart the classic way")
     return _separate_classic(
         samples,
-        threshold=threshold,
+        threshold=THRESHOLD if threshold is None else threshold,
         num_speakers=num_speakers,
         threads=threads,
         offline=offline,
@@ -556,7 +645,7 @@ def _separate_nemotron(
 
     from . import nemotron
 
-    _segmentation, embedding = model_files(offline=offline, embedding=embedding_model)
+    embedding = embedding_file(offline=offline, embedding=embedding_model)
     probs = nemotron.activity(samples, threads=threads, offline=offline)
     turns = speech_turns(probs, len(samples) / SAMPLE_RATE)
     extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
@@ -600,6 +689,9 @@ def _separate_classic(
 
     import sherpa_onnx
 
+    # Padded here, whichever way led here: sherpa-onnx needs whole windows (see ``padded``),
+    # and the turns' ends are kept within the padded length, as they always were.
+    samples = padded(samples)
     segmentation, embedding = model_files(offline=offline, embedding=embedding_model)
     seconds = len(samples) / SAMPLE_RATE
     config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
@@ -646,17 +738,12 @@ def _voiceprint(extractor: Any, samples: Any, turns: list[Turn]) -> Any:
         length = turn.end - turn.start
         if length < VOICEPRINT_MIN_TURN and vectors:
             break
-        piece = samples[int(turn.start * SAMPLE_RATE) : int(turn.end * SAMPLE_RATE)]
-        stream = extractor.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, piece)
-        stream.input_finished()
-        if not extractor.is_ready(stream):
+        vector = _embed(
+            extractor, samples[int(turn.start * SAMPLE_RATE) : int(turn.end * SAMPLE_RATE)]
+        )
+        if vector is None:
             continue
-        vector = np.array(extractor.compute(stream), dtype=np.float32)
-        norm = float(np.linalg.norm(vector))
-        if not norm or not np.isfinite(norm):
-            continue
-        vectors.append(vector / norm)
+        vectors.append(vector)
         weights.append(length)
         total += length
         if total >= VOICEPRINT_SECONDS:
@@ -1067,16 +1154,10 @@ def enroll(paths: list[Path], *, offline: bool = True, threads: int = 2) -> dict
         seconds = len(samples) / SAMPLE_RATE
         if seconds < ENROLL_MIN_SECONDS:
             continue
-        stream = extractor.create_stream()
-        stream.accept_waveform(SAMPLE_RATE, samples)
-        stream.input_finished()
-        if not extractor.is_ready(stream):
+        vector = _embed(extractor, samples)  # a dictation can last ten minutes
+        if vector is None:
             continue
-        vector = np.array(extractor.compute(stream), dtype=np.float32)
-        norm = float(np.linalg.norm(vector))
-        if not norm or not np.isfinite(norm):
-            continue
-        vectors.append(vector / norm)
+        vectors.append(vector)
         weights.append(seconds)
         total += seconds
         if total >= ENROLL_SECONDS:
@@ -1123,6 +1204,12 @@ def run(
     if done.returncode != 0:
         detail = (done.stderr or "").strip().splitlines()[-1:] or [f"exit {done.returncode}"]
         raise RuntimeError(f"Telling voices apart failed: {detail[0]}")
+    # The process's own warnings (Nemotron failing and the classic way used instead) would
+    # otherwise be lost with its stderr; the libraries' chatter is left out.
+    prefix = f"{CHILD_LOG} WARNING "
+    for line in (done.stderr or "").splitlines():
+        if line.startswith(prefix):
+            LOG.warning("Telling voices apart: %s", line.removeprefix(prefix))
     return json.loads(done.stdout)
 
 
@@ -1131,7 +1218,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("path", type=Path, nargs="+")
     parser.add_argument("--channel", type=int, default=1, help="0 microphone, 1 the call")
     parser.add_argument("--speakers", type=int, default=0, help="how many, if known")
-    parser.add_argument("--threshold", type=float, default=THRESHOLD)
+    parser.add_argument("--threshold", type=float, help=f"classic clustering ({THRESHOLD})")
     parser.add_argument("--download", action="store_true", help="fetch missing models")
     parser.add_argument("--method", choices=METHODS, help="who spoke when (default: the setting)")
     parser.add_argument("--embedding", default="", help=argparse.SUPPRESS)  # for measuring
@@ -1143,7 +1230,7 @@ def main(argv: list[str] | None = None) -> int:
         json.dump(enroll(args.path, offline=not args.download), sys.stdout)
         return 0
     clock = time.perf_counter()
-    samples = read_channel(args.path[0], args.channel)
+    samples = read_channel(args.path[0], args.channel, pad=False)
     result = separate(
         samples,
         threshold=args.threshold,
@@ -1158,4 +1245,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Warnings (Nemotron failing, say) go to stderr in a form ``run`` passes on to the log.
+    logging.basicConfig(level=logging.WARNING, format=f"{CHILD_LOG} %(levelname)s %(message)s")
     raise SystemExit(main())

@@ -132,7 +132,7 @@ def service(tmp_path: Path, monkeypatch) -> TalkiesService:
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
     monkeypatch.setattr("talkies.daemon.notify", lambda *_args, **_kwargs: None)
     # Voices are told apart only where a test asks for it (the models may be on this machine).
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: False)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: False)
     instance = TalkiesService(Config())
     instance.recorder = FakeRecorder()
     instance.transcriber = FakeTranscriber()
@@ -1639,7 +1639,7 @@ def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypat
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
     instance.config.behavior.keep_meeting_audio = False
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     calls = []
 
     def separate(path, *, channel):
@@ -1664,7 +1664,7 @@ def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypat
 def test_telling_voices_apart_can_fail_without_losing_the_meeting(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
 
     def broken(_path, *, channel):
         raise RuntimeError("Telling voices apart failed: exit 255")
@@ -1768,7 +1768,7 @@ def test_the_other_side_can_be_named_without_telling_voices_apart(tmp_path, monk
 def test_names_survive_telling_the_voices_apart_again(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     found = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 3.0, "embedding": [0.6, 0.8]}}}
     monkeypatch.setattr("talkies.daemon.diarize.run", lambda _path, *, channel: found)
     finished = instance.handle({"command": "stop"})
@@ -1784,7 +1784,7 @@ def test_names_survive_telling_the_voices_apart_again(tmp_path, monkeypatch) -> 
 def test_people_named_once_are_recognised_by_voice_in_later_meetings(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     priya, raj = [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]
     heard = {"turns": [[4.0, 7.0, 1]], "voices": {"1": {"seconds": 90.0, "embedding": priya}}}
     monkeypatch.setattr("talkies.daemon.diarize.run", lambda _path, *, channel: heard)
@@ -1864,7 +1864,7 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
 ) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     channels = []
     call = {
         "turns": [[4.0, 7.0, 1]],
@@ -1982,7 +1982,7 @@ def test_the_call_and_the_room_are_told_apart_at_once(tmp_path, monkeypatch) -> 
 
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     monkeypatch.setattr("talkies.daemon.diarize.side_by_side", lambda: True)
     monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0, 0.0])
     both = threading.Barrier(2, timeout=5)  # breaks unless the two passes overlap
@@ -2100,7 +2100,7 @@ def _meeting_with_a_named_room_voice(instance: TalkiesService, audio: Path) -> i
 
 def test_a_failed_microphone_pass_keeps_the_room_names(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     monkeypatch.setattr(instance, "_your_voice", lambda: [1.0, 0.0, 0.0])
     call = {"turns": [[40.0, 42.0, 1]], "voices": {"1": {"seconds": 2.0, "embedding": None}}}
 
@@ -2125,7 +2125,7 @@ def test_telling_apart_again_needs_timed_lines(tmp_path, monkeypatch) -> None:
     from talkies.store import write_note
 
     instance = service(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     audio = tmp_path / "meeting.wav"
     audio.write_bytes(b"RIFF")
     note = write_note("meeting", "hello there", audio, datetime.now())
@@ -2143,7 +2143,7 @@ def test_telling_apart_again_needs_timed_lines(tmp_path, monkeypatch) -> None:
 
 def test_a_meeting_with_nobody_on_the_call_is_told_apart_in_the_room(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     room_only = [
         {"start": 0, "end": 2, "text": "Hi.", "speaker": "you"},
         {"start": 2, "end": 40, "text": "Hello.", "speaker": "you"},
@@ -2428,7 +2428,7 @@ def test_a_quit_while_voices_are_told_apart_recovers_no_second_copy(tmp_path, mo
     instance = _live_meeting(tmp_path, monkeypatch)
     instance.config.behavior.keep_meeting_audio = False
     instance.handle({"command": "set_private", "private": True})
-    monkeypatch.setattr("talkies.daemon.diarize.available", lambda: True)
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     running, release = threading.Event(), threading.Event()
 
     def separate(_path, *, channel):
