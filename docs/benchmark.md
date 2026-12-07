@@ -17,23 +17,38 @@ talkies benchmark ~/.local/share/talkies/benchmark/manifest.json \
   --output ~/.local/share/talkies/benchmark/report.json
 ```
 
-Models must already be downloaded unless `--online` is passed. A failed model appears as a
-failed row and makes the command exit nonzero. Each successful row includes case transcripts,
-word error rate, elapsed inference time, and peak process resident memory. On platforms where
+`--model` takes a Whisper model (`small.en`, `whisper:large-v3-turbo`) or a Parakeet one
+(`parakeet-tdt-0.6b-v3`, `parakeet-tdt-0.6b-v2`). Parakeet runs with MLX on Apple Silicon and
+ONNX Runtime (int8, CPU) elsewhere; Whisper with faster-whisper (CTranslate2).
+
+Models must already be downloaded unless `--online` is passed, which fetches them. A model asked
+for by name runs as itself or fails: Whisper never stands in for a missing Parakeet as it does
+for dictation. A failed model appears as a failed row and makes the command exit nonzero. Each
+successful row includes case transcripts, word error rate, elapsed inference time, and peak
+process resident memory. On platforms where
 process isolation is available, each model runs in a separate process for comparable peak RSS.
 The peak RSS does not include GPU memory, and elapsed inference time is not the same as full
 key-release-to-paste latency. Measure the latter on the actual desktop separately. A silent
 smoke clip can verify that a model loads, but cannot compare recognition quality.
 
-The current harness supports `faster-whisper` models. Other engines need adapters and the same
-normalization and input clips before their results can be compared fairly.
+Other engines need an adapter in `transcriber.make_transcriber` and the same normalization and
+input clips before their results can be compared fairly.
 
 ## Metrics
 
+Each model row records `requested_model`, `actual_model` (the name resolved, such as
+`small.en` for `whisper:small.en`), `runtime` (`mlx`, `onnx` or `ctranslate2`), `device`,
+`precision` (compute type), and the Hugging Face `repository` and `revision` (the commit of the
+weights loaded, when they came from the Hugging Face cache).
+
 Each model row and each case report:
 
-- `wer`: word error rate after case folding and punctuation removal. Use this one to compare
-  models, especially when the reference comes from another product's transcript.
+- `wer`: word error rate after NFKC normalization, case folding and punctuation removal. Words
+  are letters and digits in any script, accents kept (`café` and `cafe` differ). Use this one
+  to compare models, especially when the reference comes from another product's transcript.
+- `metric`: what `wer` counts. `wer` is words; `cer` is characters, used for references in
+  scripts written without spaces (Chinese, Japanese, Thai, Lao, Burmese, Khmer); a model row
+  that mixes both says `wer+cer`, and its `word_count` and `word_errors` then add both units.
 - `raw_wer`: word error rate on whitespace tokens with case and punctuation kept. It also counts
   formatting differences, such as `Hello,` against `hello`.
 - `load_seconds`: model load time, measured before the first clip so that clip's time does not

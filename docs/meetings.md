@@ -296,9 +296,10 @@ invented owners or dates.
   Studio or llama-server, found by itself, or `behavior.notes_model_url`). Only loopback
   addresses are accepted, and requests never use a proxy or follow a redirect. It runs in the
   background; the write-up goes in the meeting's metadata and as `## Summary` at the top of its
-  Markdown note. A local model sees at most the last 24,000 characters, and a write-up from
-  less than the whole meeting says so. Ollama's default context is 4,096 tokens; raise
-  `OLLAMA_CONTEXT_LENGTH` for long meetings.
+  Markdown note. A local model reads at most 24,000 characters at a time, so a longer meeting
+  is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up
+  from those notes. Ollama's default context is 4,096 tokens; raise `OLLAMA_CONTEXT_LENGTH` for
+  long meetings.
 - **With Claude or ChatGPT**: the whole meeting (up to 120,000 characters) handed over like
   Ask: prefilled in Claude Desktop when it fits, otherwise on the clipboard.
 
