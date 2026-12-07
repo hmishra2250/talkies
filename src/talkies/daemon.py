@@ -227,6 +227,21 @@ def _meeting_id(request: dict[str, Any]) -> int | None:
     return int(request["transcript_id"]) if request.get("transcript_id") else None
 
 
+def _without_voiceprints(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Metadata to hand back to a client: voices without their voiceprints."""
+
+    voices = metadata.get("voices")
+    if not isinstance(voices, dict):
+        return metadata
+    return {
+        **metadata,
+        "voices": {
+            key: {k: v for k, v in value.items() if k != "embedding"}
+            for key, value in voices.items()
+        },
+    }
+
+
 def _same_recording(active: Any, request: dict[str, Any]) -> bool:
     """True unless the request names a recording (by its start) other than ``active``.
 
@@ -961,14 +976,17 @@ class TalkiesService:
             live.start()
         speakers, known = None, None
         if mode == "meeting" and live is not None and self._live_speakers_on():
+            if self.config.behavior.remember_voices:
+                try:
+                    known = self._known_voices()
+                except Exception:  # noqa: BLE001 - the voices are still told apart, unnamed
+                    LOG.exception("Couldn't read the voices remembered")
             speakers = live_speakers.LiveSpeakers(destination)
             try:
                 speakers.start()
             except OSError as exc:  # the meeting still records; its voices are told apart after
                 LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
                 speakers = None
-            if speakers is not None and self.config.behavior.remember_voices:
-                known = self._known_voices()
         self._edit_watch.set()  # the last dictation's field: one last look, then no more
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None
@@ -1198,12 +1216,14 @@ class TalkiesService:
         speakers = active.speakers
         assert speakers is not None
         speakers.stop()
+        speakers.seal()  # names typed from now on would miss the save: History takes them
         segments = metadata.get("segments")
         if not segments or not speakers.steps:
             if speakers.error:
                 LOG.warning("Live speakers: %s", speakers.error)
             return metadata
-        labelled, voices = speakers.label(segments, active.known_voices, final=True)
+        known = active.known_voices if self.config.behavior.remember_voices else None
+        labelled, voices = speakers.label(segments, known, final=True)
         LOG.info(
             "Live speakers: %d voices, %d steps, %.2f s a step",
             len(voices),
@@ -1239,10 +1259,16 @@ class TalkiesService:
             }
         # As the saved transcript will read: dictionary applied, fillers dropped. Word times
         # are of no use to the window or an assistant, and are left out as when saved.
-        cleaned = self._clean_segments(live.segments(since_seconds))
+        chosen = live.segments(since_seconds)
+        cleaned = self._clean_segments(chosen)
         voices = None
         if active.speakers is not None:
-            cleaned, voices = active.speakers.label(cleaned, active.known_voices)
+            known = active.known_voices if self.config.behavior.remember_voices else None
+            if since_seconds is not None and len(chosen) < len(live.segments()):
+                # Voices are numbered by their first line in the whole meeting, whatever part
+                # of it is asked for first.
+                active.speakers.label(self._clean_segments(live.segments()), known)
+            cleaned, voices = active.speakers.label(cleaned, known)
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
         shown_voices = {
             key: {k: v for k, v in value.items() if k != "embedding"}
@@ -1258,6 +1284,11 @@ class TalkiesService:
             "text": format_segments(segments, voices),
             "pending_seconds": round(live.pending_seconds(), 1),
             **({"voices": shown_voices} if active.speakers is not None else {}),
+            **(
+                {"speakers_error": active.speakers.error}
+                if active.speakers is not None and active.speakers.error
+                else {}
+            ),
             "error": live.error,
             "notes": active.notes,
             "private": active.private,
@@ -1944,7 +1975,7 @@ class TalkiesService:
         saved_audio = path if keep_audio else None
         note_path = None
         if active.mode in {"note", "meeting"} and text:
-            labelled = format_segments(metadata.get("segments") or [])
+            labelled = format_segments(metadata.get("segments") or [], metadata.get("voices"))
             note_path = write_note(
                 active.mode,
                 labelled or text,
@@ -2120,7 +2151,7 @@ class TalkiesService:
             "transcript_id": transcript_id,
             "audio_path": str(saved_audio) if saved_audio else None,
             "note_path": str(note_path) if note_path else None,
-            "metadata": metadata,
+            "metadata": _without_voiceprints(metadata),
             "error": injection_error,
             "status": (
                 "cancelled"
@@ -3187,6 +3218,10 @@ class TalkiesService:
         forgotten = self.store.forget_person(name)
         if not forgotten:
             raise ValueError(f"Talkies doesn't know {name.strip()}'s voice")
+        for recording in (self.active, self._finishing):  # not recognised later in this call
+            if recording is not None and recording.speakers is not None:
+                recording.known_voices = self._known_voices()
+                recording.speakers.forget(name)
         return {**self.people(), "forgotten": forgotten}
 
     def separate_voices(self, transcript_id: int | None = None) -> dict[str, Any]:
@@ -3253,6 +3288,27 @@ class TalkiesService:
                 drop=("voices_progress",),
             )
             return {"ok": False, "error": str(exc)}
+        try:
+            return self._label_voices(transcript_id, result, room, you, clock)
+        except Exception as exc:  # the meeting is kept; it says the voices failed
+            LOG.exception("Labelling the voices failed for %s", transcript_id)
+            self.store.update_metadata(
+                transcript_id,
+                {"voices_status": "failed", "voices_error": str(exc) or type(exc).__name__},
+                drop=("voices_progress",),
+            )
+            return {"ok": False, "error": str(exc)}
+
+    def _label_voices(
+        self,
+        transcript_id: int,
+        result: dict[str, Any],
+        room: dict[str, Any] | None,
+        you: Any,
+        clock: float,
+    ) -> dict[str, Any]:
+        """The meeting's lines labelled by the voices told apart, names carried and learned."""
+
         # Read again: the meeting may have been edited or renamed while this ran.
         row = self.store.get(transcript_id)
         if row is None:
@@ -4866,7 +4922,13 @@ class TalkiesService:
             voice = str(request.get("voice") or "")
             if not re.fullmatch(r"them-[0-9]+", voice):
                 return {"ok": False, "error": f"No speaker {voice} in this meeting"}
-            target.speakers.name(voice, str(request.get("name") or ""))
+            if not target.speakers.name(voice, str(request.get("name") or "")):
+                if target.speakers.sealed:
+                    return {
+                        "ok": False,
+                        "error": "The meeting is being saved: name them in History",
+                    }
+                return {"ok": False, "error": f"No speaker {voice} in this meeting"}
             return {"ok": True, "voice": voice}
         if command in {
             "notes_model",
@@ -5166,6 +5228,10 @@ class Daemon:
             self.service.recorder.stop()
         except Exception:
             LOG.exception("Could not finish the active recording during shutdown")
+        finally:
+            speakers = getattr(self.service.active, "speakers", None)
+            if speakers is not None:  # its process ends with the recording
+                speakers.stop(wait=0)
         self.service.active = None
 
     def _watch_meetings(self) -> None:

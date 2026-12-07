@@ -218,7 +218,14 @@ def _prints(probs: Any, recording: Recording, threads: int, extractor: Any) -> d
         extractor = diarize._extractor(diarize.embedding_file(), threads)
     prints = {}
     for voice in ready:
-        vector = diarize._voiceprint(extractor, recording, [t for t in turns if t.voice == voice])
+        # At most VOICEPRINT_SECONDS of each turn: the print needs no more, and one person
+        # talking for minutes would otherwise be read back whole every minute.
+        bounded = [
+            diarize.Turn(t.start, min(t.end, t.start + diarize.VOICEPRINT_SECONDS), t.voice)
+            for t in turns
+            if t.voice == voice
+        ]
+        vector = diarize._voiceprint(extractor, recording, bounded)
         if vector is not None:
             prints[str(voice)] = [round(float(x), 5) for x in vector]
     return {"prints": prints, "seconds": {str(v): round(talk[v], 1) for v in ready}}
@@ -269,6 +276,9 @@ class LiveSpeakers:
         self.error: str | None = None
         self.names: dict[str, str] = {}  # voice -> the name the user typed during the call
         self.recognised: dict[str, dict[str, Any]] = {}  # voice -> named_by/suggestion fields
+        self.cleared: set[str] = set()  # names the user took away: not recognised again
+        self.complete = False  # the process heard the whole recording and ended well
+        self.sealed = False  # the meeting is being saved: names typed now would be lost
         self.prints: dict[int, list[float]] = {}  # Nemotron's column -> voiceprint
         self.steps = 0
         self.step_seconds = 0.0  # time the steps took, all together
@@ -300,23 +310,25 @@ class LiveSpeakers:
         import numpy as np
 
         assert self._child is not None and self._child.stdout is not None
-        for line in self._child.stdout:
+        for line in self._child.stdout:  # read to the end whatever it says: it never blocks
             try:
                 message = json.loads(line)
-            except ValueError:
-                continue
-            if "probs" in message:
-                probs = np.frombuffer(base64.b64decode(message["probs"]), np.float16)
-                with self._lock:
-                    self._probs.append(probs.reshape(-1, 8).astype(np.float32))
-                    self._frames = int(message["frames"])
-                    self.steps += 1
-                    self.step_seconds += float(message.get("step_seconds") or 0)
-            elif "prints" in message:
-                with self._lock:
-                    self.prints.update({int(k): v for k, v in message["prints"].items()})
-            elif "error" in message:
-                self.error = str(message["error"])
+                if "probs" in message:
+                    probs = np.frombuffer(base64.b64decode(message["probs"]), np.float16)
+                    probs = probs.reshape(-1, 8).astype(np.float32)
+                    with self._lock:
+                        self._probs.append(probs)
+                        self._frames = int(message["frames"])
+                        self.steps += 1
+                        self.step_seconds += float(message.get("step_seconds") or 0)
+                elif "prints" in message:
+                    prints = {int(k): v for k, v in message["prints"].items()}
+                    with self._lock:
+                        self.prints.update(prints)
+                elif "error" in message:
+                    self.error = str(message["error"])
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                self.error = self.error or f"Couldn't read the voices heard: {exc}"
         if self._child.wait() not in (0, None) and self.error is None:
             self.error = f"exit {self._child.returncode}"
 
@@ -330,19 +342,25 @@ class LiveSpeakers:
         """The turns so far, voices by Nemotron's column (1-8); worked out again only when more
         has been heard."""
 
+        return self._heard()[1]
+
+    def _heard(self) -> tuple[int, list[diarize.Turn]]:
+        """The frames heard and the turns in them, from the same moment."""
+
         import numpy as np
 
         with self._lock:
             frames = self._frames
             if self._turns[0] == frames:
-                return self._turns[1]
+                return self._turns
             if len(self._probs) > 1:
                 self._probs = [np.concatenate(self._probs)]
             probs = self._probs[0] if self._probs else np.zeros((0, 8), np.float32)
+            probs = probs[:frames]
         turns = diarize.speech_turns(probs, frames * diarize.NEMOTRON_FRAME, numbered=False)
         with self._lock:
             self._turns = (frames, turns)
-        return turns
+        return frames, turns
 
     def label(
         self,
@@ -357,8 +375,11 @@ class LiveSpeakers:
         unless it is ``final`` (the meeting has ended and all of it was heard).
         """
 
-        turns = self.turns()
-        until = float("inf") if final else self.heard_until
+        frames, turns = self._heard()
+        # Ended early (killed, or it failed), the process heard only part of the recording:
+        # lines past that are left to the separation after the meeting.
+        whole = final and self.complete
+        until = float("inf") if whole else frames * diarize.NEMOTRON_FRAME
         raw = [[t.start, t.end, t.voice] for t in turns]
         labelled: list[dict[str, Any]] = []
         for segment in segments:
@@ -414,7 +435,10 @@ class LiveSpeakers:
         pending = [
             key
             for key, value in current.items()
-            if not value["name"] and value.get("embedding") and key not in self.recognised
+            if not value["name"]
+            and value.get("embedding")
+            and key not in self.recognised
+            and key not in self.cleared
         ]
         if not pending:
             return
@@ -435,15 +459,39 @@ class LiveSpeakers:
             elif value.get("suggestion"):
                 self.recognised[key] = {"suggestion": value["suggestion"]}
 
-    def name(self, voice: str, name: str) -> None:
-        """The user names a voice during the call ("" takes the name away)."""
+    def name(self, voice: str, name: str) -> bool:
+        """The user names a voice during the call ("" takes the name away). False if there is
+        no such voice yet, or the meeting is already being saved."""
 
-        name = " ".join(str(name or "").split())[:60]
-        if name:
-            self.names[voice] = name
-        else:
-            self.names.pop(voice, None)
-        self.recognised.pop(voice, None)  # the user's word settles it
+        with self._lock:
+            if self.sealed or voice not in self._order.values():
+                return False
+            name = " ".join(str(name or "").split())[:60]
+            if name:
+                self.names[voice] = name
+            else:
+                self.names.pop(voice, None)
+                self.cleared.add(voice)  # not named by voice again during this call
+            self.recognised.pop(voice, None)  # the user's word settles it
+            return True
+
+    def forget(self, name: str) -> None:
+        """A person forgotten during the call: no longer named or suggested by voice (a name
+        the user typed stays)."""
+
+        folded = " ".join(name.split()).casefold()
+        with self._lock:
+            for key, fields in list(self.recognised.items()):
+                said = fields.get("name") or (fields.get("suggestion") or {}).get("name")
+                if str(said or "").casefold() == folded:
+                    del self.recognised[key]
+                    self.cleared.add(key)
+
+    def seal(self) -> None:
+        """The meeting is being saved with the names it has: no more names now."""
+
+        with self._lock:
+            self.sealed = True
 
     def hear_the_rest(self) -> None:
         """The recording has stopped: the process hears what is left of it, then ends."""
@@ -463,13 +511,16 @@ class LiveSpeakers:
         if child is None:
             return
         self.hear_the_rest()
+        killed = not wait
         try:
-            child.wait(timeout=wait or None) if wait else child.kill()
+            child.wait(timeout=wait) if wait else child.kill()
         except subprocess.TimeoutExpired:
             child.kill()
+            killed = True
         child.wait()
         if self._reader is not None:
             self._reader.join(timeout=STOP_SECONDS)
+        self.complete = not killed and child.returncode == 0 and self.error is None
 
     @property
     def healthy(self) -> bool:
@@ -510,14 +561,18 @@ def carry_live_names(
             if shared > 0:
                 pair = (str(old["voice"]), str(new["voice"]))
                 overlap[pair] = overlap.get(pair, 0.0) + shared
+    # Each live voice's best match only: a name that loses its best match to another name is
+    # left for the user to give again, never put on a voice it barely overlaps (and learned).
+    best: dict[str, tuple[float, str]] = {}
+    for (old, new), seconds in overlap.items():
+        if seconds > best.get(old, (0.0, ""))[0]:
+            best[old] = (seconds, new)
     carried: set[str] = set()
-    used: set[str] = set()
-    for (old, new), _seconds in sorted(overlap.items(), key=lambda item: -item[1]):
-        if old in used or new not in out or out[new].get("name") or new in carried:
+    for old, (_seconds, new) in sorted(best.items(), key=lambda item: -item[1][0]):
+        if new not in out or out[new].get("name") or new in carried:
             continue
         out[new]["name"] = typed[old]
         carried.add(new)
-        used.add(old)
     return out, carried
 
 

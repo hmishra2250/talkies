@@ -155,6 +155,10 @@ def test_a_remembered_voice_is_suggested_during_the_call(tmp_path: Path) -> None
 
 def test_the_end_of_the_meeting_labels_every_line(tmp_path: Path) -> None:
     speakers = _speakers(tmp_path, [(0, 0.0, 5.0)], 5.0)
+    # Ended early (killed, or it failed): what it didn't hear is left for after the meeting.
+    labelled, _voices = speakers.label([_line(1.0, 5.5)], final=True)
+    assert "voice" not in labelled[0]
+    speakers.complete = True  # it heard the whole recording and ended well
     labelled, _voices = speakers.label([_line(1.0, 5.5)], final=True)
     assert labelled[0]["voice"] == "them-1"
 
@@ -171,10 +175,23 @@ def test_names_typed_during_the_call_go_to_the_voices_told_apart_after() -> None
     assert voices == {"them-1": {"name": "Priya"}, "them-2": {"name": None}}
     assert carried == {"them-1"}
     # A voice the user named after the call keeps its own name.
+    # A voice the user named after the call keeps its own name, and Priya's isn't put on a
+    # voice she barely overlaps (it would be learned as hers).
     voices, carried = carry_live_names(
         after_lines, {**after, "them-1": {"name": "P. Raman"}}, live_lines, live
     )
-    assert voices["them-1"]["name"] == "P. Raman" and voices["them-2"]["name"] == "Priya"
+    assert voices["them-1"]["name"] == "P. Raman" and voices["them-2"]["name"] is None
+    assert carried == set()
+
+
+def test_two_names_on_one_voice_after_leave_the_lesser_untold() -> None:
+    live_lines = [_line(0, 30, voice="them-1"), _line(30, 31, voice="them-2")]
+    live = {"them-1": {"name": "Ana", "live": True}, "them-2": {"name": "Ben", "live": True}}
+    after_lines = [_line(0, 30.9, voice="them-1"), _line(30.9, 31, voice="them-2")]
+    after = {"them-1": {"name": None}, "them-2": {"name": None}}
+    voices, carried = carry_live_names(after_lines, after, live_lines, live)
+    assert voices == {"them-1": {"name": "Ana"}, "them-2": {"name": None}}
+    assert carried == {"them-1"}
 
 
 def test_the_process_is_stopped_by_closing_its_input(tmp_path: Path, monkeypatch) -> None:
@@ -215,3 +232,58 @@ def test_the_process_is_stopped_by_closing_its_input(tmp_path: Path, monkeypatch
     assert seen["closed"] and "killed" not in seen
     speakers.stop(wait=0)
     assert seen["killed"]
+
+
+def test_names_go_only_to_voices_heard_and_not_once_the_meeting_is_saved(tmp_path: Path) -> None:
+    speakers = _speakers(tmp_path, [(0, 0.0, 5.0)], 30.0)
+    assert not speakers.name("them-1", "Priya")  # no line has that voice yet
+    speakers.label([_line(1.0, 4.0)])
+    assert speakers.name("them-1", "Priya") and speakers.names == {"them-1": "Priya"}
+    speakers.seal()
+    assert not speakers.name("them-1", "Someone else")
+    assert speakers.names == {"them-1": "Priya"}
+
+
+def test_a_name_taken_away_or_forgotten_is_not_given_back_by_voice(tmp_path: Path) -> None:
+    speakers = _speakers(tmp_path, [(0, 0.0, 5.0)], 30.0)
+    speakers.label([_line(1.0, 4.0)])
+    speakers.recognised["them-1"] = {"name": "Ana", "named_by": "voice", "match": 0.8}
+    speakers.forget("ana")
+    assert "them-1" not in speakers.recognised and "them-1" in speakers.cleared
+    speakers.cleared.clear()
+    speakers.recognised["them-1"] = {"name": "Ana", "named_by": "voice", "match": 0.8}
+    assert speakers.name("them-1", "")
+    assert "them-1" in speakers.cleared and "them-1" not in speakers.recognised
+
+
+def test_a_garbled_message_is_said_and_the_rest_still_read(tmp_path: Path, monkeypatch) -> None:
+    good = {
+        "frames": 200,
+        "probs": base64.b64encode(np.full((200, 8), 0.2, np.float16).tobytes()).decode(),
+    }
+    lines = [json.dumps({"frames": 3, "probs": "YWJj"}), json.dumps(good)]  # 3 bytes
+
+    class Child:
+        def __init__(self, command, **kwargs):
+            self.stdin = type("In", (), {"closed": False, "close": lambda s: None})()
+            self.stdout = iter(line + "\n" for line in lines)
+            self.returncode = 0
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(live_speakers.subprocess, "Popen", Child)
+    speakers = LiveSpeakers(tmp_path / "x.wav")
+    speakers.start()
+    speakers.stop()
+    assert speakers.error and speakers.steps == 1 and speakers.heard_until == 2.0
+    assert not speakers.complete  # it said something it couldn't read
+
+
+def test_voiceprints_read_back_at_most_half_a_minute_of_each_turn(monkeypatch) -> None:
+    probs = np.zeros((20000, 8), np.float32)
+    probs[100:19000, 0] = 0.9  # one person for three minutes
+    seen = []
+    monkeypatch.setattr(diarize, "_voiceprint", lambda _x, _rec, turns: seen.extend(turns))
+    live_speakers._prints(probs, object(), 1, extractor=object())
+    assert seen and all(t.end - t.start <= diarize.VOICEPRINT_SECONDS for t in seen)

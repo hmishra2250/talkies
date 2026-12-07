@@ -3249,6 +3249,8 @@ def test_the_calls_voices_are_labelled_live_and_their_names_kept(tmp_path, monke
     assert named == {"ok": True, "voice": "them-1"}
     wrong = instance.handle({"command": "name_live_voice", "voice": "you", "name": "Me"})
     assert not wrong["ok"]
+    unheard = instance.handle({"command": "name_live_voice", "voice": "them-2", "name": "Ben"})
+    assert not unheard["ok"]  # no one has that number yet: whoever gets it isn't named Ben
     other = instance.handle(
         {"command": "name_live_voice", "voice": "them-1", "name": "X", "started_at": "then"}
     )
@@ -3260,7 +3262,12 @@ def test_the_calls_voices_are_labelled_live_and_their_names_kept(tmp_path, monke
         "talkies.daemon.diarize.run_channels",
         _per_channel(lambda _path, *, channel: found),
     )
+    instance.active.speakers.prints[3] = [0.6, 0.8]
     finished = instance.handle({"command": "stop"})
+    # What the window gets back has no voiceprints; the note has the name typed.
+    assert finished["metadata"]["voices"]["them-1"]["name"] == "Priya"
+    assert all("embedding" not in v for v in finished["metadata"]["voices"].values())
+    assert "Priya" in Path(finished["note_path"]).read_text()
     metadata = _wait_for_voices(instance, finished["transcript_id"])
     assert metadata["voices"]["them-1"]["name"] == "Priya"
     assert "live" not in metadata["voices"]["them-1"]  # the separation's voice now
@@ -3278,3 +3285,53 @@ def test_no_live_labels_without_telling_speakers_apart(tmp_path, monkeypatch) ->
     assert not instance._live_speakers_on()
     instance.config.behavior.separate_speakers = True
     assert instance._live_speakers_on()
+
+
+def test_live_voices_are_numbered_by_the_whole_meeting_whatever_part_is_read(
+    tmp_path, monkeypatch
+) -> None:
+    import numpy as np
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", _HeardSpeakers)
+    monkeypatch.setattr("talkies.daemon.live_speakers.available", lambda _method: True)
+    instance = _live_meeting(tmp_path, monkeypatch, live_speakers=True)
+    instance.active.live.step(final=True)
+    speakers = instance.active.speakers
+    probs = np.zeros((3000, 8), np.float32)
+    probs[350:800, 2] = 0.9  # the first voice, 3.5-8 s
+    probs[2000:2900, 5] = 0.9  # a second, 20-29 s
+    speakers._probs, speakers._frames = [probs], 3000
+    with instance.active.live._lock:
+        first = instance.active.live._segments[-1]
+        instance.active.live._segments.append(
+            type(first)(start=20.5, end=28.0, text="later", speaker="them")
+        )
+    tail = instance.live_transcript(since_seconds=5)  # only the last line asked for
+    assert [s.get("voice") for s in tail["segments"]] == ["them-2"]
+    whole = instance.live_transcript()
+    assert [s.get("voice") for s in whole["segments"] if s["speaker"] == "them"] == [
+        "them-1",
+        "them-2",
+    ]
+    instance.handle({"command": "cancel"})
+
+
+def test_a_failure_after_the_voices_are_found_says_so(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = service(tmp_path, monkeypatch)
+    tid = instance.store.save(
+        mode="meeting", text="hello", audio_path=None, note_path=None, metadata={}
+    )
+    found = {"turns": [[0.0, 2.0, 1]], "voices": {"1": {"seconds": 2.0, "embedding": None}}}
+    monkeypatch.setattr(
+        "talkies.daemon.diarize.run_channels", lambda _path, channels, *, progress=None: {1: found}
+    )
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("labels")
+
+    monkeypatch.setattr("talkies.daemon.diarize.label", broken)
+    assert not instance._separate_voices(tid, tmp_path / "unused.wav")["ok"]
+    metadata = json.loads(instance.store.get(tid)["metadata_json"])
+    assert metadata["voices_status"] == "failed" and metadata["voices_error"] == "labels"

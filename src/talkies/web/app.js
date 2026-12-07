@@ -2323,9 +2323,11 @@ function liveSpeakersCard(live) {
 async function nameLiveVoice(voice, name) {
   const current = S.live?.voices?.[voice]?.name || "";
   if (name.trim() === current.trim()) return;
+  const startedAt = S.live?.started_at;
   try {
-    await sendJson("/api/meeting/voices", "POST", { voice, name, started_at: S.live?.started_at });
-    if (S.live?.voices?.[voice]) S.live.voices[voice] = { ...S.live.voices[voice], name: name.trim() || null, suggestion: undefined, named_by: undefined };
+    await sendJson("/api/meeting/voices", "POST", { voice, name, started_at: startedAt });
+    // Only on the meeting it was typed for: another may have started while this was sent.
+    if (S.live?.started_at === startedAt && S.live?.voices?.[voice]) S.live.voices[voice] = { ...S.live.voices[voice], name: name.trim() || null, suggestion: undefined, named_by: undefined };
   } catch (error) {
     showToast(error.message, "error");
   }
