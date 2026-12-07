@@ -96,18 +96,18 @@ def request_permission() -> str:
     return answer if answer in {"authorized", "denied"} else "unknown"
 
 
-def read(pid: str | None, *, timeout: float = TIMEOUT) -> list[str]:
-    """The lines of text in the app's front window, top to bottom; [] without the helper, the
-    permission, or a window."""
+def read(pid: str | None, window: int | None, *, timeout: float = TIMEOUT) -> list[str]:
+    """The lines of text in the window dictated into (``window``, the app ``pid``'s), top to
+    bottom; [] without the helper, the permission, or that window still on screen."""
 
-    if not IS_MACOS or not pid:
+    if not IS_MACOS or not pid or window is None:
         return []
     path = helper_path()
     if not path.exists():
         return []
     try:
         done = subprocess.run(
-            [str(path), "--pid", str(int(pid))],
+            [str(path), "--pid", str(int(pid)), "--window", str(int(window))],
             capture_output=True,
             text=True,
             timeout=timeout,

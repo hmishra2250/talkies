@@ -200,7 +200,8 @@ def rank_microphones(devices: list[dict]) -> list[dict]:
 
 def automatic_microphone(devices: list[dict]) -> tuple[dict | None, str]:
     """(the microphone Automatic records with, why), from rank_microphones' list; (None, why)
-    when none qualifies, and the system default is used."""
+    when none qualifies: with none listed the system default is used, with only virtual,
+    iPhone or unplugged ones listed nothing is (the default may well be one of them)."""
 
     for device in rank_microphones(devices):
         if device["kind"] not in _ONLY_IF_CHOSEN:
@@ -208,7 +209,7 @@ def automatic_microphone(devices: list[dict]) -> tuple[dict | None, str]:
     if devices:
         return (
             None,
-            "only virtual or iPhone microphones are connected, so the system default is used",
+            "only virtual or iPhone microphones are connected: choose one to record with it",
         )
     return None, "no microphone was found, so the system default is used"
 

@@ -1115,6 +1115,37 @@ def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> 
     assert instance.active is None
 
 
+def test_leaving_auto_drops_a_call_waiting_to_be_recorded(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, _sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.check_meetings()  # the call starts mid-dictation: waiting to be recorded
+    assert instance._auto_start_pending
+    set_ = instance.handle({"command": "set_option", "key": "meeting_detection", "value": "notify"})
+    assert set_["ok"] and not instance._auto_start_pending
+    instance.handle({"command": "stop"})
+    instance.check_meetings()
+    assert instance.active is None  # notify asks first: no recording without the user
+
+
+@pytest.mark.parametrize("mode", ["notify", "off"])
+def test_a_recording_detection_started_still_stops_when_the_setting_changes(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    instance.check_meetings()
+    assert instance.active and instance.active.mode == "meeting"
+    assert instance.handle({"command": "set_option", "key": "meeting_detection", "value": mode})[
+        "ok"
+    ]
+    sense.on = False
+    instance.check_meetings()
+    instance.check_meetings()
+    assert instance.active is None  # started without the user, so stopped without them too
+    assert instance.store.search(mode="meeting")
+
+
 def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     opened: list[str] = []
@@ -2037,7 +2068,7 @@ def test_context_on_linux_comes_from_at_spi_and_none_without_it(monkeypatch) -> 
     monkeypatch.setattr(context, "IS_MACOS", False)
     monkeypatch.setattr(linux_context, "helper_python", lambda env=None: None)
     assert context.read("123") == [] and context.capture(None).result(timeout=5) == []
-    monkeypatch.setattr(linux_context, "read", lambda: ["Thanks Priya"])
+    monkeypatch.setattr(linux_context, "read", lambda window: ["Thanks Priya"])
     # No window id is needed (Wayland has none for Talkies): the active window is read.
     assert context.capture(None).result(timeout=5) == ["Thanks Priya"]
 
@@ -2049,14 +2080,36 @@ def test_a_mac_app_with_no_accessibility_text_is_read_from_the_screen_when_allow
     from talkies import ocr as screen
 
     monkeypatch.setattr(context, "IS_MACOS", True)
-    asked: list[str] = []
-    monkeypatch.setattr(screen, "read", lambda pid: asked.append(pid) or ["Priya Raman", "OK"])
-    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: (["Team chat"], "Team chat"))
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        screen, "read", lambda pid, window: asked.append((pid, window)) or ["Priya Raman", "OK"]
+    )
+    monkeypatch.setattr(context, "front_window", lambda pid: 77)
+    sparse = (["Team chat"], "Team chat", True)
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: sparse)
     assert context.read("7") == ["Team chat"] and asked == []  # off: Accessibility alone
-    assert context.read("7", ocr=True) == ["Team chat", "Priya Raman", "OK"] and asked == ["7"]
+    assert context.read("7", ocr=True) == ["Team chat", "Priya Raman", "OK"]
+    assert asked == [("7", 77)]  # the window in front when the dictation began, no other
     full = ["Thanks Priya, the Zephyrine build is green and ready to ship today.", "Team chat"]
-    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: (full, "Team chat"))
-    assert context.read("7", ocr=True) == full and asked == ["7"]  # enough text: no OCR
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: (full, "Team chat", True))
+    assert context.read("7", ocr=True) == full and len(asked) == 1  # enough text: no OCR
+    # A password field focused: its window's pixels are never read, however little text.
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: ([], "Sign in", False))
+    assert context.read("7", ocr=True) == [] and len(asked) == 1
+    # Another app's window in front (or none of this app's): nothing is read either.
+    monkeypatch.setattr(context, "_read_ax", lambda pid, deadline: sparse)
+    monkeypatch.setattr(context, "front_window", lambda pid: None)
+    assert context.read("7", ocr=True) == ["Team chat"] and len(asked) == 1
+
+
+def test_an_accessibility_offset_counts_an_emoji_as_two() -> None:
+    from talkies import context, edits
+
+    value = "🎉" * 10 + " github and github"
+    after_first = len(("🎉" * 10 + " github").encode("utf-16-le")) // 2
+    cursor = context.python_offset(value, after_first)
+    assert value[:cursor].endswith(" github") and cursor == 17
+    assert edits.locate(value, "github", cursor).start == 11  # the first, where the cursor is
 
 
 def test_a_meeting_warns_once_when_the_call_side_is_lost(tmp_path: Path, monkeypatch) -> None:

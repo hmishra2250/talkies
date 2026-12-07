@@ -101,16 +101,47 @@ def helper_command(python: str, action: str) -> list[str]:
     return [python, "-I", str(Path(__file__).resolve()), action]
 
 
-def read(*, timeout: float = READ_TIMEOUT, run: Callable[..., Any] = subprocess.run) -> list[str]:
+WATCH_LIMIT = 75.0  # seconds a watch helper may live (edits.WATCH_SECONDS and some)
+
+
+def window_pid(window: str | None, run: Callable[..., Any] = subprocess.run) -> int | None:
+    """The process that owns the X11 window ``window`` (the one dictated into), or None."""
+
+    if not window:
+        return None
+    try:
+        done = run(
+            ["xdotool", "getwindowpid", str(window)],
+            capture_output=True,
+            text=True,
+            timeout=1,
+            check=False,
+        )
+        return int(done.stdout.strip()) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def read(
+    window: str | None = None,
+    *,
+    timeout: float = READ_TIMEOUT,
+    run: Callable[..., Any] = subprocess.run,
+) -> list[str]:
     """The active window's text parts (see the module's description); [] when AT-SPI or the
-    system Python's gi is missing, or the helper takes too long."""
+    system Python's gi is missing, or the helper takes too long. Given the X11 window dictated
+    into, the active window must be that app's (focus can move as the helper starts); without
+    one (Wayland), the active window is read."""
 
     python = helper_python()
     if python is None:
         return []
+    pid = window_pid(window, run)
+    if window and pid is None:
+        return []  # can't say which app it was: read none rather than the wrong one
     try:
         done = run(
-            helper_command(python, "read"),
+            [*helper_command(python, "read"), *(["--pid", str(pid)] if pid else [])],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -128,13 +159,19 @@ def watch_edits(
     on_region: Callable[[str], None],
     stop: threading.Event,
     *,
+    window: str | None = None,
     popen: Callable[..., Any] = subprocess.Popen,
+    limit: float = WATCH_LIMIT,
 ) -> None:
     """edits.watch on the focused AT-SPI field, in the helper: each region it reports goes to
-    ``on_region``. Setting ``stop`` makes it look once more and finish."""
+    ``on_region``. Setting ``stop`` makes it look once more and finish; a helper that doesn't
+    within seconds of that, or of ``limit``, is killed."""
 
     python = helper_python()
     if python is None:
+        return
+    pid = window_pid(window)
+    if window and pid is None:
         return
     try:
         process = popen(
@@ -147,19 +184,23 @@ def watch_edits(
     except OSError:
         return
     try:
-        process.stdin.write(json.dumps({"pasted": pasted}) + "\n")
+        process.stdin.write(json.dumps({"pasted": pasted, "pid": pid}) + "\n")
         process.stdin.flush()
     except (OSError, ValueError):
         process.kill()
         return
 
     def stopper() -> None:
-        stop.wait()
+        stop.wait(limit)
         try:
             process.stdin.write("stop\n")
             process.stdin.flush()
         except (OSError, ValueError):
             pass
+        try:  # a helper stuck in AT-SPI ends here, and so does the loop reading it
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
 
     threading.Thread(target=stopper, name="talkies-edits-stop", daemon=True).start()
     try:
@@ -217,8 +258,9 @@ def _children(element: Any) -> list[Any]:
 FRAME_APPS = frozenset({"mutter-x11-frames"})
 
 
-def active_window(Atspi: Any) -> Any:
-    """The window with the ACTIVE state (the one in front), or None."""
+def active_window(Atspi: Any, pid: int | None = None) -> Any:
+    """The window with the ACTIVE state (the one in front), or None; with ``pid``, only when
+    it belongs to that process (the app dictated into)."""
 
     desktop = Atspi.get_desktop(0)
     for app in _children(desktop):
@@ -229,8 +271,17 @@ def active_window(Atspi: Any) -> Any:
             continue
         for window in _children(app):
             if _has(window, Atspi.StateType.ACTIVE):
+                if pid is not None and _process(app) != pid:
+                    return None  # focus moved to another app
                 return window
     return None
+
+
+def _process(app: Any) -> int | None:
+    try:
+        return int(app.get_process_id())
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def focused_element(Atspi: Any, window: Any, until: float) -> Any:
@@ -309,12 +360,12 @@ def _labels(Atspi: Any, window: Any, until: float, skip: Any = None) -> list[str
     return found
 
 
-def read_here(deadline: float = DEADLINE) -> list[str]:
+def read_here(deadline: float = DEADLINE, pid: int | None = None) -> list[str]:
     """In the helper: the active window's text near the cursor, title, then what it shows."""
 
     Atspi = _atspi()
     until = time.monotonic() + deadline
-    window = active_window(Atspi)
+    window = active_window(Atspi, pid)
     if window is None:
         return []
     parts: list[str] = []
@@ -329,9 +380,9 @@ def read_here(deadline: float = DEADLINE) -> list[str]:
 class AtspiField:
     """The focused AT-SPI text field (edits.Field) in the active window."""
 
-    def __init__(self, Atspi: Any) -> None:
+    def __init__(self, Atspi: Any, pid: int | None = None) -> None:
         self.Atspi = Atspi
-        window = active_window(Atspi)
+        window = active_window(Atspi, pid)
         until = time.monotonic() + DEADLINE
         self._element = focused_element(Atspi, window, until) if window is not None else None
 
@@ -360,8 +411,10 @@ def watch_here(stdin: Any = None, stdout: Any = None) -> int:
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     try:
-        pasted = str(json.loads(stdin.readline())["pasted"])
-    except (ValueError, KeyError, TypeError):
+        request = json.loads(stdin.readline())
+        pasted = str(request["pasted"])
+        pid = int(request["pid"]) if request.get("pid") else None
+    except (ValueError, KeyError, TypeError, AttributeError):
         return 2
     stop = threading.Event()
 
@@ -377,7 +430,7 @@ def watch_here(stdin: Any = None, stdout: Any = None) -> int:
         stdout.write(json.dumps({"region": region}) + "\n")
         stdout.flush()
 
-    edits.watch(AtspiField(_atspi()), pasted, report, stop)
+    edits.watch(AtspiField(_atspi(), pid), pasted, report, stop)
     return 0
 
 
@@ -386,7 +439,8 @@ def main(argv: list[str] | None = None) -> int:
     action = args[0] if args else "read"
     try:
         if action == "read":
-            print(json.dumps(read_here()))
+            pid = int(args[args.index("--pid") + 1]) if "--pid" in args else None
+            print(json.dumps(read_here(pid=pid)))
             return 0
         if action == "watch":
             return watch_here()

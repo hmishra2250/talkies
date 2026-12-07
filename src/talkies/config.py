@@ -407,6 +407,11 @@ def load_config(path: Path | None = None) -> Config:
         if str(app).strip() and str(instruction).strip()
     }
     background = _section(raw, "window").get("background")
+    # Files from before these settings keep what they meant: the system default microphone,
+    # and no field reads for someone who turned context off (DEFAULT_CONFIG names both).
+    audio = {"microphone": "default", **audio}
+    if behavior.get("context_awareness") is False:
+        behavior = {"learn_from_edits": False, **behavior}
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(

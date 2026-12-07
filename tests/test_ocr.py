@@ -42,16 +42,17 @@ def test_reading_runs_the_helper_for_the_app_and_takes_its_lines(tmp_path, monke
         return SimpleNamespace(returncode=0, stdout=json.dumps(["Priya Raman", "", "OK"]))
 
     monkeypatch.setattr(ocr.subprocess, "run", run)
-    assert ocr.read("4242") == ["Priya Raman", "OK"]
-    assert calls == [[str(helper), "--pid", "4242"]]
+    assert ocr.read("4242", 77) == ["Priya Raman", "OK"]
+    assert calls == [[str(helper), "--pid", "4242", "--window", "77"]]
+    assert ocr.read("4242", None) == [] and len(calls) == 1  # no window known: nothing read
 
     def denied(command, **_kwargs):  # no Screen Recording: [] and exit 3
         return SimpleNamespace(returncode=3, stdout="[]\n")
 
     monkeypatch.setattr(ocr.subprocess, "run", denied)
-    assert ocr.read("4242") == []
+    assert ocr.read("4242", 77) == []
     helper.unlink()
-    assert ocr.read("4242") == [] and ocr.permission() == "unknown"
+    assert ocr.read("4242", 77) == [] and ocr.permission() == "unknown"
 
 
 def test_too_little_accessibility_text_means_the_title_and_a_few_words() -> None:

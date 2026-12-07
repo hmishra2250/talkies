@@ -716,7 +716,7 @@ def test_automatic_never_picks_a_virtual_or_iphone_microphone() -> None:
         {"value": "Demo iPhone Microphone", "label": "Demo iPhone Microphone"},
     ]
     chosen, reason = audio.automatic_microphone(devices)
-    assert chosen is None and "system default" in reason
+    assert chosen is None and "choose one" in reason
     assert audio.automatic_microphone([]) == (
         None,
         "no microphone was found, so the system default is used",
@@ -794,6 +794,24 @@ def test_automatics_pick_unplugged_falls_back_and_is_picked_again(
     instance.handle({"command": "start", "mode": "dictation"})
     instance.handle({"command": "cancel"})
     assert instance.recorder.opened == ["default", "MacBook Air Microphone"]
+
+
+def test_automatic_never_falls_back_to_a_default_that_may_be_loopback(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # BlackHole alone is listed (and may well be the system default): no recording at all,
+    # rather than one of the computer's own sound. No list at all still means the default.
+    instance, listing = _mic_service(
+        tmp_path, monkeypatch, [{"value": "BlackHole 2ch", "label": "BlackHole 2ch"}]
+    )
+    response = instance.handle({"command": "start", "mode": "dictation"})
+    assert response["ok"] is False and "Choose one in Settings" in response["error"]
+    assert instance.recorder.opened == []
+    listing.clear()
+    instance.rank_microphones()
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.handle({"command": "cancel"})
+    assert instance.recorder.opened == ["default"]
 
 
 def test_automatic_looks_again_only_when_due_and_never_during_a_recording(

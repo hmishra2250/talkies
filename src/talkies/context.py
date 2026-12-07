@@ -60,31 +60,54 @@ def read(pid: str | None, *, deadline: float = DEADLINE, ocr: bool = False) -> l
     if not IS_MACOS:
         from . import linux_context
 
-        return linux_context.read()
+        return linux_context.read(pid)
     if not pid:
         return []
-    parts, title = _read_ax(pid, deadline)
-    if ocr:
+    window = front_window(pid) if ocr else None  # the window dictated into, before all else
+    parts, title, capturable = _read_ax(pid, deadline)
+    if ocr and capturable and window is not None:
         from . import ocr as screen
 
         if screen.too_little(parts, title):
-            parts = [*parts, *screen.read(pid)]
+            parts = [*parts, *screen.read(pid, window)]
     return parts
 
 
-def _read_ax(pid: str, deadline: float) -> tuple[list[str], str]:
-    """(the parts Accessibility gives, the window's title)."""
+def front_window(pid: str) -> int | None:
+    """The window number of the app's frontmost normal window (the one dictated into), from
+    the window server's front-to-back list; None when it has none on screen."""
+
+    try:
+        import Quartz
+    except ImportError:
+        return None
+    windows = Quartz.CGWindowListCopyWindowInfo(
+        Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+        Quartz.kCGNullWindowID,
+    )
+    for window in windows or ():
+        if window.get(Quartz.kCGWindowLayer, 1) == 0:
+            if str(window.get(Quartz.kCGWindowOwnerPID)) == str(pid):
+                return int(window.get(Quartz.kCGWindowNumber))
+            return None  # another app's window is in front: not the one dictated into
+    return None
+
+
+def _read_ax(pid: str, deadline: float) -> tuple[list[str], str, bool]:
+    """(the parts Accessibility gives, the window's title, whether its pixels may be read): never
+    with a password field focused, nor when Accessibility can't say whether one is."""
 
     import ApplicationServices as AX
 
     if not AX.AXIsProcessTrusted():
-        return [], ""
+        return [], "", False
     until = time.monotonic() + deadline
     app = AX.AXUIElementCreateApplication(int(pid))
     AX.AXUIElementSetMessagingTimeout(app, AX_TIMEOUT)
     parts: list[str] = []
     focused = _get(app, AX.kAXFocusedUIElementAttribute)
-    if focused is not None and not _secure(focused):
+    secure = focused is not None and _secure(focused)
+    if focused is not None and not secure:
         parts.append(_around_cursor(focused))
     # The control's own window first: for an app not in front macOS 26 can answer the
     # focused-window question with the application itself, which is no window at all.
@@ -98,11 +121,11 @@ def _read_ax(pid: str, deadline: float) -> tuple[list[str], str]:
             window = candidate
             break
     if window is None:
-        return [p for p in parts if p], ""
+        return [p for p in parts if p], "", not secure
     title = str(_get(window, AX.kAXTitleAttribute) or "")
     parts.append(title)
     parts.extend(_labels(window, until))
-    return [p for p in parts if p], title
+    return [p for p in parts if p], title, not secure
 
 
 def _get(element: Any, attribute: str) -> Any:
@@ -177,6 +200,12 @@ def _labels(window: Any, until: float) -> list[str]:
     return found
 
 
+def python_offset(text: str, utf16: int) -> int:
+    """Accessibility counts UTF-16 code units (an emoji is two); Python counts characters."""
+
+    return len(text.encode("utf-16-le")[: 2 * max(0, utf16)].decode("utf-16-le", "ignore"))
+
+
 class MacField:
     """The focused text field of the app ``pid`` (edits.Field), through Accessibility: the one
     a dictation was just pasted into. Its text is read only to find the dictation in it."""
@@ -208,7 +237,9 @@ class MacField:
         if selected is None:
             return None
         ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
-        return int(span.location) if ok else None
+        if not ok:
+            return None
+        return python_offset(self.read() or "", int(span.location))
 
     def focused(self) -> bool:
         import ApplicationServices as AX

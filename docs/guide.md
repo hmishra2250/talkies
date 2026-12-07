@@ -43,7 +43,8 @@ Settings › Microphone lists the microphones connected, best for dictation firs
    hands-free profile, and whatever it plays (music, the call) sounds like a phone line;
 6. virtual devices (BlackHole, Loopback, aggregate devices, a call app's own device, PipeWire
    filters), an iPhone's microphone (Continuity), and a headset jack with nothing in it. These
-   are only used when you choose them by name.
+   are only used when you choose them by name. When they are all that's connected, Automatic
+   doesn't record (the system default may well be one of them) and says to choose one.
 
 Automatic records with the first of 1–5 that is connected, and looks again every 20 seconds
 between recordings, so a headset plugged in is used from the next dictation. Settings shows which
@@ -189,8 +190,10 @@ Most fixes are made where the dictation landed, not in History. With **Learns fr
 (Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
 it pasted into once more a few seconds after the paste, and again when you move to another field
 or app (or the next dictation starts, or after a minute). It finds the dictation between the text
-that was around it, compares the two the same way, and offers what you fixed: a notification,
-and **Add** or **Not now** on the Dictionary page and on that item in History. Only the
+that was around it, compares the two the same way, and offers what you fixed: a notification
+that names no word ("Add a word to your dictionary?"), and **Add** or **Not now** on the
+Dictionary page and on that item in History. Turning the switch off, or starting another
+recording, ends the watch at once. Only the
 dictation is compared; the rest of the field is read to find it and never kept, logged or sent,
 and neither is your edited text. Password fields are never read. A dictation you sent with
 "press enter" isn't watched. It reads the same field the same way as spelling names on screen
@@ -210,8 +213,10 @@ the window's title and the text it shows, in the background, for that dictation 
 - **macOS:** through Accessibility. Electron and other custom-drawn apps, remote desktops, PDFs
   and images can show next to nothing there. Turn on **Reads the screen when an app shows no
   text** (Settings › While you dictate, `behavior.screen_ocr`, off by default) and, when an app
-  gives only its title and a few words, its front window is captured with ScreenCaptureKit and
-  read with Apple's Vision on your Mac (about 0.2–0.8 s, while you speak). Turning it on asks for
+  gives only its title and a few words, the window you dictate into (the one in front when the
+  dictation starts, matched by its window number; none if it has gone or another app's is in
+  front) is captured with ScreenCaptureKit and read with Apple's Vision on your Mac (about
+  0.2–0.8 s, while you speak). With a password field focused the screen is never read. Turning it on asks for
   **Screen Recording** once; Settings shows whether it is allowed, with **Open Settings** if not.
   Without it nothing is read from the screen and everything else works as before. The picture is
   never saved, and the text is used only for that dictation's spelling. The helper,
@@ -220,7 +225,9 @@ the window's title and the text it shows, in the background, for that dictation 
   Qt, Firefox and LibreOffice describe their windows there; Chromium and Electron apps do once
   accessibility is on. Talkies' own Python usually lacks PyGObject, so a small helper runs under
   the system Python (`python3-gi` and `gir1.2-atspi-2.0`, installed on Ubuntu by default; set
-  `TALKIES_GNOME_PYTHON` for another). It takes about 0.15–0.25 s. There is no OCR on Linux:
+  `TALKIES_GNOME_PYTHON` for another). It takes about 0.15–0.25 s. Under X11 it reads the
+  active window only while it still belongs to the app you dictate into (focus can move as the
+  helper starts); on Wayland, where Talkies can't tell which window that is, the active one. There is no OCR on Linux:
   there is no built-in text recognition, and a screenshot on Wayland asks you each time.
 
 ## Compare models and benchmark your voice
@@ -496,7 +503,7 @@ Useful defaults:
 | --- | --- | --- |
 | `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation |
 | `audio.microphone` | `"auto"` | `"auto"` (Automatic, see [Which microphone](#which-microphone)), `"default"` (the system's), or a device as Settings lists it |
-| `behavior.hold_hotkey` | `true` | Listens for the talk key (the `xinput` hold listener on Linux, the event tap on a Mac) |
+| `behavior.hold_hotkey` | `true` | Listens for the talk key (the `xinput` hold listener on Linux, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds |

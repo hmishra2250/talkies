@@ -9,7 +9,7 @@
 // goes to the daemon on a pipe, which keeps only the names and terms for that one dictation.
 //
 //   swiftc -O ocr.swift -o talkies-ocr
-//   talkies-ocr --pid 1234      print ["line", ...], top to bottom; [] when it can't
+//   talkies-ocr --pid 1234 --window 567   print ["line", ...], top to bottom; [] when it can't
 //   talkies-ocr --preflight     print authorized | denied, without asking
 //   talkies-ocr --request       ask for Screen Recording (macOS shows its prompt once)
 //
@@ -36,18 +36,13 @@ func emit(_ lines: [String]) {
     FileHandle.standardOutput.write(Data("\n".utf8))
 }
 
-func frontWindow(of pid: pid_t) async throws -> SCWindow? {
+// The window dictated into, by the number the daemon took from the window server when the
+// dictation started; nothing when it is gone or no longer the app's, never another window.
+func window(_ number: CGWindowID, of pid: pid_t) async throws -> SCWindow? {
     let content = try await SCShareableContent.excludingDesktopWindows(
         true, onScreenWindowsOnly: true)
-    let windows = content.windows.filter {
-        $0.owningApplication?.processID == pid && $0.isOnScreen && $0.windowLayer < 25
-            && $0.frame.width >= 80 && $0.frame.height >= 60
-    }
-    // The app's biggest normal window (the document or conversation, not a palette); a panel
-    // (a dialog) when it has nothing else on screen.
-    let normal = windows.filter { $0.windowLayer == 0 }
-    return (normal.isEmpty ? windows : normal).max {
-        $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+    return content.windows.first {
+        $0.windowID == number && $0.owningApplication?.processID == pid && $0.isOnScreen
     }
 }
 
@@ -68,12 +63,21 @@ func recognise(_ image: CGImage, fast: Bool) throws -> [String] {
     // Names are what Talkies wants: the language model would "correct" them into words.
     request.usesLanguageCorrection = false
     try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-    let observations = (request.results ?? []).sorted {
-        // Top to bottom (Vision's origin is the bottom left), then left to right.
-        abs($0.boundingBox.midY - $1.boundingBox.midY) > 0.01
-            ? $0.boundingBox.midY > $1.boundingBox.midY
-            : $0.boundingBox.minX < $1.boundingBox.minX
+    // Rows top to bottom (Vision's origin is the bottom left), each left to right: lines whose
+    // middles are within 1% of the height share a row.
+    var rows: [[VNRecognizedTextObservation]] = []
+    for observation in (request.results ?? []).sorted(by: {
+        $0.boundingBox.midY > $1.boundingBox.midY
+    }) {
+        if let first = rows.last?.first,
+            first.boundingBox.midY - observation.boundingBox.midY <= 0.01
+        {
+            rows[rows.count - 1].append(observation)
+        } else {
+            rows.append([observation])
+        }
     }
+    let observations = rows.flatMap { $0.sorted { $0.boundingBox.minX < $1.boundingBox.minX } }
     var lines: [String] = []
     var characters = 0
     for observation in observations {
@@ -94,10 +98,14 @@ if arguments.contains("--request") {
     print(CGRequestScreenCaptureAccess() ? "authorized" : "denied")
     exit(0)
 }
-guard let index = arguments.firstIndex(of: "--pid"), index + 1 < arguments.count,
-    let pid = pid_t(arguments[index + 1])
+func value(_ flag: String) -> String? {
+    guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
+    return arguments[index + 1]
+}
+guard let pid = value("--pid").flatMap({ pid_t($0) }),
+    let number = value("--window").flatMap({ CGWindowID($0) })
 else {
-    log("usage: talkies-ocr --pid PID | --preflight | --request")
+    log("usage: talkies-ocr --pid PID --window NUMBER | --preflight | --request")
     exit(2)
 }
 let fast = arguments.contains("--fast")
@@ -112,8 +120,8 @@ _ = CGMainDisplayID()
 Task {
     var status: Int32 = 0
     do {
-        if let window = try await frontWindow(of: pid) {
-            emit(try recognise(try await capture(window), fast: fast))
+        if let target = try await window(number, of: pid) {
+            emit(try recognise(try await capture(target), fast: fast))
         } else {
             emit([])
         }

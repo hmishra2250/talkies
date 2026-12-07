@@ -149,7 +149,8 @@ const S = {
   // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
   // service said it had when they were fetched.
   appLearned: [],
-  appLearnedCount: 0,
+  appLearnedRevision: null, // the service's learned_revision the list was loaded at
+  appLearnedLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
@@ -303,7 +304,8 @@ async function loadHealth() {
   // Whether the recording that is being saved now was a note, for the Voice notes page.
   if (S.service?.state === "recording") S.noteRecording = S.service.mode === "note";
   else if (!S.service?.busy) S.noteRecording = false;
-  if ((S.service?.learned || 0) !== S.appLearnedCount) loadAppLearned();
+  const learnedRevision = S.service?.learned_revision ?? S.service?.learned ?? 0;
+  if (learnedRevision !== S.appLearnedRevision && !S.appLearnedLoading) loadAppLearned(learnedRevision);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
@@ -1283,13 +1285,18 @@ async function runCompare(item) {
 }
 
 // A fix made where a dictation was pasted suggests the same entries (edits.py).
-async function loadAppLearned() {
-  S.appLearnedCount = S.service?.learned || 0;
+// Loaded again whenever the service's revision changes; a failed load keeps the last list and
+// is tried again with the next status.
+async function loadAppLearned(revision) {
+  S.appLearnedLoading = true;
   try {
     const response = await getJson("/api/learned");
     S.appLearned = response.suggestions || [];
+    S.appLearnedRevision = revision;
   } catch {
-    S.appLearned = []; /* an older service */
+    /* busy: the next status tries again */
+  } finally {
+    S.appLearnedLoading = false;
   }
   if (S.page === "dictionary") updateDictionary();
   if (S.page === "history") updateHistory();
@@ -1321,7 +1328,6 @@ async function answerAppLearned(index, add) {
   } catch {
     S.appLearned = S.appLearned.filter((p) => p !== pair);
   }
-  S.appLearnedCount = S.appLearned.length;
   if (add) showToast(`Added ${pair.written} to your dictionary`);
   if (S.page === "dictionary") updateDictionary();
   if (S.page === "history") updateHistory();
@@ -2483,9 +2489,12 @@ const SWITCHES = [
 
 // Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
 const MAC_SWITCHES = new Set(["screen_ocr"]);
+// On the Mac one listener hears the talk key and the Control+Command shortcuts alike.
+const MAC_DETAILS = { hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill" };
 
 function switchRows(switches, group) {
   return SWITCHES.filter(([key, , , where]) => where === group && key in switches && (mac() || !MAC_SWITCHES.has(key))).flatMap(([key, label, detail]) => {
+    if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
     const on = Boolean(switches[key]);
     const row = `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
     const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;

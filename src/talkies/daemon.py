@@ -434,7 +434,7 @@ def watch_field(
         return
     from .linux_context import watch_edits
 
-    watch_edits(pasted, on_region, stop)
+    watch_edits(pasted, on_region, stop, window=target)
 
 
 MIC_SILENT = "Microphone is silent"
@@ -519,6 +519,8 @@ class TalkiesService:
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
+        self._watch_token = 0  # changed when learning is turned off: watches running are void
+        self._learned_revision = 0  # changes with every change to the suggestions
 
     @property
     def _model_name(self) -> str:
@@ -758,6 +760,7 @@ class TalkiesService:
             "writing_up": sorted(self._writing_up),
             # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
             "learned": len(self._learned),
+            "learned_revision": self._learned_revision,
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
@@ -813,6 +816,7 @@ class TalkiesService:
                 by_channel=mode == "meeting" and self._channels_apart(),
             )
             live.start()
+        self._edit_watch.set()  # the last dictation's field: one last look, then no more
         typed = mode in {"dictation", "command"}  # the result goes into the app in front
         target_window_id = self.injector.capture_target() if typed else None
         seen = (
@@ -880,6 +884,12 @@ class TalkiesService:
         else:
             self.rank_microphones_if_due()
         device = snapshot.get("device")
+        if device is None and snapshot.get("listed"):
+            # A list with only loopback or phone inputs: the system default may be one of them.
+            raise AudioError(
+                "No microphone to record with: only virtual or iPhone microphones are "
+                "connected. Choose one in Settings › Microphone to use it."
+            )
         return str(device["value"]) if device else DEFAULT_MICROPHONE
 
     def rank_microphones(self, devices: list[dict] | None = None) -> dict[str, Any]:
@@ -892,7 +902,8 @@ class TalkiesService:
                 LOG.debug("Listing the microphones failed", exc_info=True)
                 devices = []
         device, reason = automatic_microphone(devices)
-        snapshot = {"device": device, "reason": reason, "at": time.monotonic()}
+        listed = bool(devices)  # a list came back: nothing in it qualified means none does
+        snapshot = {"device": device, "reason": reason, "listed": listed, "at": time.monotonic()}
         previous = self._automatic
         self._automatic = snapshot
         before = (previous or {}).get("device") or {}
@@ -1058,7 +1069,10 @@ class TalkiesService:
         """Look for a call using the microphone; offer to record it, or record it (auto)."""
 
         mode = self.config.behavior.meeting_detection
-        if mode not in {"notify", "auto"}:
+        # A recording detection started is stopped by detection when its call ends, whatever
+        # the setting says since: it was started without the user, so it ends without them.
+        detected = self._detected_recording and bool(self.active and self.active.mode == "meeting")
+        if mode not in {"notify", "auto"} and not detected:
             return None
         if self._auto_stop_pending:
             self._auto_stop()
@@ -1070,6 +1084,8 @@ class TalkiesService:
         app = event.signal.app
         LOG.info("Meeting %s: %s", event.kind, app)
         active = self.active  # read once: requests change it from other threads
+        if mode not in {"notify", "auto"} and event.kind == "started":
+            return None  # off: only the end of the call detection recorded matters
         if event.kind == "started" and mode == "auto":
             # Busy, or a dictation is running: try again on each poll while the call lasts.
             self._auto_start_pending = True
@@ -1087,7 +1103,7 @@ class TalkiesService:
                 }
             )
         elif event.kind == "ended" and active is not None and active.mode == "meeting":
-            if mode == "auto" and self._detected_recording:
+            if self._detected_recording:
                 self._auto_stop_pending = True
                 self._auto_stop()
             else:
@@ -3128,9 +3144,12 @@ class TalkiesService:
             return
         stop = threading.Event()
         self._edit_watch = stop
+        token = self._watch_token
 
         def found(region: str) -> None:
-            self._learn_from_edit(pasted, region, transcript_id, app)
+            # Turned off since: what the field holds now is not looked at, let alone kept.
+            if token == self._watch_token and self.config.behavior.learn_from_edits:
+                self._learn_from_edit(pasted, region, transcript_id, app)
 
         def work() -> None:
             try:
@@ -3163,14 +3182,17 @@ class TalkiesService:
                 self._learned.append(item)
                 added.append(item)
             del self._learned[:-LEARNED_KEPT]
+            if added:
+                self._learned_revision += 1
         # Counts only: what was written in the app is never logged.
         LOG.info("Fixed in the app: %d new suggestion(s)", len(added))
         if added:
-            first = added[0]
+            # Never the words themselves: a notification can be logged, and is seen by others.
             where = f" in {app}" if app else ""
             notify(
-                f"Add “{first['written']}” to your dictionary?",
-                f"You fixed it{where}. Talkies › Dictionary adds it, so it’s right next time.",
+                "Add a word to your dictionary?",
+                f"You fixed a dictation{where}. Talkies › Dictionary can add it, so it’s right "
+                "next time.",
             )
         return added
 
@@ -3187,6 +3209,7 @@ class TalkiesService:
                 for item in self._learned
                 if (item["heard"].casefold(), item["written"]) != (heard.casefold(), written)
             ]
+            self._learned_revision += 1
         return self.learned()
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, Any]:
@@ -3208,6 +3231,7 @@ class TalkiesService:
                 self._learned = [
                     item for item in self._learned if item["heard"].casefold() != phrase.casefold()
                 ]
+                self._learned_revision += 1
         return {"ok": True, "replacements": values}
 
     def _vocabulary(self) -> list[str] | None:
@@ -3251,6 +3275,9 @@ class TalkiesService:
             self.speakers.prepare()
         if key == "restore_clipboard":
             self.injector.restore_clipboard = value
+        if key == "learn_from_edits" and not value:
+            self._watch_token += 1  # the watch running now reports nothing more
+            self._edit_watch.set()
         if key == "hold_hotkey" and self.hold_hotkey_changed is not None:
             self.hold_hotkey_changed(value)
         if key == "screen_ocr" and value and IS_MACOS:
@@ -3282,7 +3309,8 @@ class TalkiesService:
                 raise ValueError(f"{key}: one line, at most {TEXTS[key]} characters")
             value = value.strip()
             if key == "notes_model_url" and value:
-                if not value.startswith(("http://", "https://")) or not is_loopback(value):
+                # As writeup's requests allow: plain HTTP on the loopback interface only.
+                if not value.startswith("http://") or not is_loopback(value):
                     raise ValueError(
                         "The notes model must run on this computer: http://127.0.0.1:<port>/v1 "
                         "or http://localhost:<port>/v1"
@@ -3301,6 +3329,8 @@ class TalkiesService:
             self.injector.restore_delay_ms = value
         if key == "dictation_audio_retention_days":
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
+        if key == "meeting_detection" and value != "auto":
+            self._auto_start_pending = False  # a call waiting to be recorded: now it isn't
         return {"ok": True, "key": key, "value": value}
 
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:

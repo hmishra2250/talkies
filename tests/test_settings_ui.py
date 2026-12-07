@@ -88,6 +88,8 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
         ("dictation_audio_retention_days", True, "is a number"),
         ("max_dictation_minutes", "10", "is a number"),
         ("notes_model_url", "https://api.example.com/v1", "must run on this computer"),
+        # Loopback but HTTPS: the requests to it allow plain HTTP only, so never saved.
+        ("notes_model_url", "https://127.0.0.1:11434/v1", "must run on this computer"),
         ("notes_model_url", "ftp://127.0.0.1/v1", "must run on this computer"),
         ("notes_model", "a\nb", "one line"),
         ("note_key", "nm", "at most 1"),
@@ -304,3 +306,21 @@ def test_screen_reading_is_offered_on_a_mac_and_says_when_it_needs_permission(
 def test_linux_has_no_screen_reading_switch(tmp_path: Path) -> None:
     linux = run_page(tmp_path, PAGE + SCREEN, search="?skin=gnome")
     assert linux == {"offered": False, "needed": False}
+
+
+def test_an_older_config_keeps_what_its_missing_settings_meant(tmp_path: Path) -> None:
+    from talkies.config import load_config
+
+    path = tmp_path / "config.toml"
+    # Written before Automatic and learning from fixes: the system default, and no field reads
+    # for someone who had turned context off.
+    path.write_text("[audio]\nsample_rate = 16000\n\n[behavior]\ncontext_awareness = false\n")
+    config = load_config(path)
+    assert config.audio.microphone == "default"
+    assert config.behavior.learn_from_edits is False
+    path.write_text("[behavior]\ncontext_awareness = false\nlearn_from_edits = true\n")
+    assert load_config(path).behavior.learn_from_edits is True  # a choice made is kept
+    path.write_text("[behavior]\ncontext_awareness = true\n")
+    assert load_config(path).behavior.learn_from_edits is True
+    path.write_text('[audio]\nmicrophone = "auto"\n')
+    assert load_config(path).audio.microphone == "auto"

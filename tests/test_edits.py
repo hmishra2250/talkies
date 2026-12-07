@@ -7,6 +7,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -221,14 +222,19 @@ def test_a_fix_in_the_app_is_offered_and_kept_until_answered(tmp_path: Path, mon
         ("kriya", "Priya", transcript_id),
         ("zephyr in", "Zephyrine", transcript_id),
     ]
+    # The notification names no word: it can be logged, and seen by anyone near the screen.
     assert [note[0] for note in notes if "dictionary" in note[0]] == [
-        "Add “Priya” to your dictionary?"
+        "Add a word to your dictionary?"
     ]
-    assert instance.handle({"command": "status"})["learned"] == 2
+    assert not [note for note in notes if any("Priya" in part for part in note)]
+    status = instance.handle({"command": "status"})
+    assert status["learned"] == 2
+    revision = status["learned_revision"]
     # Added from the Dictionary: no longer suggested. Dismissed: gone too. Nothing was saved
     # of the field, and the History item keeps what was pasted.
     instance.handle({"command": "set_replacement", "phrase": "kriya", "replacement": "Priya"})
     assert load_config().replacements["kriya"] == "Priya"
+    assert instance.handle({"command": "status"})["learned_revision"] != revision
     left = instance.handle(
         {"command": "dismiss_learned", "heard": "zephyr in", "written": "Zephyrine"}
     )
@@ -260,6 +266,42 @@ def test_switched_off_or_sent_nothing_is_watched(tmp_path: Path, monkeypatch) ->
     _dictate(instance)
     threading.Event().wait(0.05)
     assert watched == []
+
+
+def test_turning_learning_off_voids_the_watch_under_way(tmp_path: Path, monkeypatch) -> None:
+    instance, _watched, notes = _learning_service(tmp_path, monkeypatch, None)
+    reported: list = []
+    watching = threading.Event()
+
+    def slow_watch(_target, _pasted, on_region, stop):
+        watching.set()
+        stop.wait(5)  # set when learning is turned off: the last look still reports a fix
+        on_region("ask Priya about the zephyr in build")
+        reported.append(True)
+
+    monkeypatch.setattr(daemon, "watch_field", slow_watch)
+    _dictate(instance)
+    assert watching.wait(2)
+    instance.handle({"command": "set_option", "key": "learn_from_edits", "value": False})
+    _wait_for(lambda: reported)
+    assert reported and instance._learned == []
+    assert not [note for note in notes if "dictionary" in note[0]]
+
+
+def test_a_new_recording_ends_the_last_watch(tmp_path: Path, monkeypatch) -> None:
+    instance, _watched, _notes = _learning_service(tmp_path, monkeypatch, None)
+    ended = threading.Event()
+
+    def watch(_target, _pasted, _on_region, stop):
+        if stop.wait(5):
+            ended.set()
+
+    monkeypatch.setattr(daemon, "watch_field", watch)
+    _dictate(instance)
+    instance.config.behavior.learn_from_edits = False  # the next dictation starts none
+    instance.handle({"command": "start", "mode": "note"})
+    assert ended.wait(2)
+    instance.handle({"command": "cancel"})
 
 
 def test_learning_from_edits_is_on_by_default() -> None:
@@ -309,7 +351,7 @@ def test_linux_watch_hands_the_helper_the_dictation_and_reads_its_regions(monkey
     regions: list[str] = []
     linux_context.watch_edits(PASTED, regions.append, stop, popen=lambda *_a, **_k: Process())
     assert regions == ["ask Priya about the zephyr in build"]
-    assert json.loads(written.getvalue().splitlines()[0]) == {"pasted": PASTED}
+    assert json.loads(written.getvalue().splitlines()[0]) == {"pasted": PASTED, "pid": None}
     assert stop.is_set()
 
 
@@ -321,7 +363,7 @@ def test_the_helpers_watch_reports_fixes_as_json_lines(monkeypatch) -> None:
         return False
 
     field.focused = focused
-    monkeypatch.setattr(linux_context, "AtspiField", lambda _atspi: field)
+    monkeypatch.setattr(linux_context, "AtspiField", lambda _atspi, _pid=None: field)
     monkeypatch.setattr(linux_context, "_atspi", lambda: None)
     monkeypatch.setattr(edits, "SETTLE", 0)
     out = io.StringIO()
@@ -392,3 +434,117 @@ return { offered, added: H.sent("/api/replacements").map((r) => r.body),
         "dismissed": ["kriya", "zephyr in"],
         "left": False,
     }
+
+
+def test_the_dictionary_keeps_its_suggestions_through_a_busy_moment(tmp_path: Path) -> None:
+    from test_web_app import NODE, run_page
+
+    if NODE is None:
+        pytest.skip("node runs the window's script")
+
+    # A failed load keeps the list and is tried again; a new suggestion that replaces the
+    # oldest (the count stays 20) still shows, as the revision changes.
+    result = run_page(
+        tmp_path,
+        """
+let suggestions = [{ heard: "kriya", written: "Priya", transcript_id: 7, app: "Slack" }];
+let revision = 1;
+let busy = false;
+H.routes["/api/health"] = () => ({ ok: true, build: "b1",
+  service: { state: "idle", model_ready: true, learned: 1, learned_revision: revision } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], snippets: [] } });
+H.routes["/api/learned"] = () => busy ? { ok: false, error: "Talkies is busy" }
+  : { ok: true, suggestions };
+go("dictionary");
+await loadHealth();
+await H.advance(0);
+const page = () => region("app-learned").innerHTML;
+const first = page().includes("Priya");
+busy = true;
+suggestions = [{ heard: "zephyr in", written: "Zephyrine", transcript_id: 8, app: "Slack" }];
+revision = 2;
+await loadHealth();
+await H.advance(0);
+const kept = page().includes("Priya");
+busy = false;
+await loadHealth();
+await H.advance(0);
+return { first, kept, replaced: page().includes("Zephyrine") && !page().includes("Priya") };
+""",
+    )
+    assert result == {"first": True, "kept": True, "replaced": True}
+
+
+def test_a_helper_stuck_in_atspi_is_killed_once_stopped(monkeypatch) -> None:
+    monkeypatch.setattr(linux_context, "helper_python", lambda env=None: "/usr/bin/python3")
+    read_end, write_end = os.pipe()
+    killed = threading.Event()
+
+    class Stuck:
+        stdin = io.StringIO()
+        stdout = os.fdopen(read_end)  # never writes: the helper hangs in AT-SPI
+
+        def wait(self, timeout=None):
+            if not killed.wait(timeout):
+                raise subprocess.TimeoutExpired("helper", timeout)
+            return -9
+
+        def kill(self):
+            killed.set()
+            os.close(write_end)  # what the end of a killed process does to its stdout
+
+    stop = threading.Event()
+    done = threading.Event()
+    threading.Thread(
+        target=lambda: (
+            linux_context.watch_edits(PASTED, print, stop, popen=lambda *_a, **_k: Stuck()),
+            done.set(),
+        ),
+        daemon=True,
+    ).start()
+    stop.set()
+    assert done.wait(10) and killed.is_set()
+
+
+def test_linux_context_reads_only_the_app_dictated_into(monkeypatch) -> None:
+    monkeypatch.setattr(linux_context, "helper_python", lambda env=None: "/usr/bin/python3")
+    calls: list[list[str]] = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        if command[0] == "xdotool":
+            known = command[-1] == "0x4a00007"
+            return SimpleNamespace(returncode=0 if known else 1, stdout="4242\n" if known else "")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(["Zephyrine"]))
+
+    assert linux_context.read("0x4a00007", run=run) == ["Zephyrine"]
+    assert calls[-1][-3:] == ["read", "--pid", "4242"]
+    calls.clear()
+    assert linux_context.read("0x1", run=run) == []  # whose window it was is unknown: none
+    assert [call[0] for call in calls] == ["xdotool"]
+
+
+def test_the_helper_reads_no_window_of_another_app(monkeypatch) -> None:
+    class Window:
+        def __init__(self, active: bool) -> None:
+            self.active = active
+
+    class App:
+        def __init__(self, name: str, pid: int, windows: list) -> None:
+            self.name, self.pid, self.windows = name, pid, windows
+
+        def get_name(self):
+            return self.name
+
+        def get_process_id(self):
+            return self.pid
+
+    desktop = [App("demo-editor", 7, [Window(False)]), App("demo-chat", 9, [Window(True)])]
+    Atspi = SimpleNamespace(get_desktop=lambda _n: desktop, StateType=SimpleNamespace(ACTIVE=1))
+    monkeypatch.setattr(
+        linux_context, "_children", lambda node: node if isinstance(node, list) else node.windows
+    )
+    monkeypatch.setattr(linux_context, "_has", lambda window, _state: window.active)
+    assert linux_context.active_window(Atspi) is desktop[1].windows[0]
+    assert linux_context.active_window(Atspi, 9) is desktop[1].windows[0]
+    assert linux_context.active_window(Atspi, 7) is None  # focus moved: read nothing
