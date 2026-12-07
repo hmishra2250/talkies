@@ -164,7 +164,7 @@ def test_segments_carry_their_offset_and_skip_made_up_text(monkeypatch) -> None:
         [(1.0, 3.0, "[Music]", None), (3.0, 5.0, "Tomorrow.", None)],
     ]
     replies = iter(batches * 2)
-    monkeypatch.setattr(transcriber, "_recognise", lambda _samples, words=False: next(replies))
+    monkeypatch.setattr(transcriber, "_recognise", lambda _samples, **_options: next(replies))
     segments = transcriber.transcribe_samples(np.zeros(160, dtype=np.float32))
     assert segments == [(0.0, 2.0, "Ship it."), (33.0, 35.0, "Tomorrow.")]
     # A meeting keeps when each word starts, moved by the stretch's offset too.
@@ -264,3 +264,33 @@ def test_onnx_gives_word_times_for_meetings_only(monkeypatch) -> None:
 
     transcriber._model = Old()
     assert transcriber._recognise(speech, words=True) == [(0.0, 1.0, "It's sitting now.", None)]
+
+
+def test_a_careful_pass_decodes_with_beam_search_on_mlx(monkeypatch) -> None:
+    pytest.importorskip("parakeet_mlx")
+    import parakeet_mlx.audio
+    from parakeet_mlx import Beam
+
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    configs = []
+
+    class Result:
+        text = "ok"
+        sentences: list = []
+
+    class Model:
+        preprocessor_config = None
+
+        def generate(self, mel, decoding_config=None):
+            configs.append(decoding_config)
+            return [Result()]
+
+    transcriber._model = Model()
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
+    monkeypatch.setattr(parakeet_mlx.audio, "get_logmel", lambda audio, config: audio)
+    speech = np.ones(16000, dtype=np.float32)
+    transcriber._recognise(speech, words=True)
+    transcriber._recognise(speech, words=True, careful=True)
+    assert configs[0] is None  # greedy, the model's default
+    assert isinstance(configs[1].decoding, Beam) and configs[1].decoding.beam_size == 5
+    transcriber.close()

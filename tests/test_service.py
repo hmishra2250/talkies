@@ -2861,3 +2861,18 @@ def test_the_pill_shows_the_words_so_far_only_while_dictating(
     instance.handle({"command": "start", "mode": "note"})
     assert instance.active.words is None
     instance.handle({"command": "stop"})
+
+
+def test_a_meeting_fills_its_holes_with_the_transcribers_careful_pass() -> None:
+    from talkies.daemon import _careful
+
+    calls = []
+
+    class Words:
+        def transcribe_words(self, samples, *, careful=False):
+            calls.append(careful)
+            return []
+
+    _careful(Words())("samples")
+    assert calls == [True]
+    assert _careful(SimpleNamespace(transcribe_samples=lambda samples: [])) is None

@@ -239,12 +239,14 @@ class ParakeetOrWhisper:
         self.load()
         return self._engine.transcribe_samples(samples)
 
-    def transcribe_words(self, samples: Any) -> list[tuple[Any, ...]]:
+    def transcribe_words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         """Parakeet's segments with word times; Whisper's, without, once it stands in."""
 
         self.load()
         words = getattr(self._engine, "transcribe_words", None)
-        return words(samples) if words else self._engine.transcribe_samples(samples)
+        return (
+            words(samples, careful=careful) if words else self._engine.transcribe_samples(samples)
+        )
 
     def close(self) -> None:
         self._engine.close()

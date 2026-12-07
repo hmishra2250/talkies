@@ -2,14 +2,18 @@ import struct
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from talkies.live import (
+    HOLE_PAD_SECONDS,
     LiveTranscript,
     LiveWords,
     Segment,
     format_segments,
+    heard_spans,
     read_tail,
     speaker_label,
+    speech_holes,
     split_segment,
     wav_data_offset,
 )
@@ -421,3 +425,106 @@ def test_a_failing_partial_stops_the_words_and_logs_no_text(tmp_path, caplog) ->
         assert said.tick()
     assert shown == ["my secret words"]
     assert "secret" not in caplog.text
+
+
+# ---- stretches of speech left without words ----------------------------------------------------
+
+
+def test_heard_spans_last_a_word_at_most_a_second() -> None:
+    results = [
+        (0.0, 6.0, "one two three", [0.0, 0.4, 2.0]),  # "three" ends at 3.0, not at 6.0
+        (7.0, 8.0, "no times"),
+    ]
+    assert heard_spans(results) == [(0.0, 0.4), (0.4, 1.4), (2.0, 3.0), (7.0, 8.0)]
+
+
+def test_speech_holes_are_the_speech_no_word_covers() -> None:
+    heard = [(0.0, 1.0), (1.0, 2.0), (5.0, 6.0)]
+    assert speech_holes([(0.5, 8.0)], heard) == [(2.0, 5.0), (6.0, 8.0)]
+    assert speech_holes([(0.5, 8.0)], heard, min_seconds=2.5) == [(2.0, 5.0)]
+    assert speech_holes([(2.2, 2.9)], heard) == []  # a short pause is not a hole
+    assert speech_holes([(0.0, 2.0)], heard) == []
+
+
+class Careful:
+    """A fake careful transcriber: what it hears, timed from the start of what it is given."""
+
+    def __init__(self, *replies) -> None:
+        self.replies = list(replies)
+        self.heard: list[float] = []
+
+    def __call__(self, mono):
+        self.heard.append(round(len(mono) / RATE, 2))
+        return self.replies.pop(0) if self.replies else []
+
+
+def fill_meeting(tmp_path, first, careful, speech=None):
+    """A 12 s stereo meeting, transcribed in one chunk by ``first`` and filled by ``careful``."""
+
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    append(path, tone(12), tone(12, level=0.02))  # all of it said on the microphone side
+    detected: list[float] = []
+
+    def detector(mono, rate):
+        detected.append(round(len(mono) / rate, 2))
+        return [(0.0, len(mono) / rate)] if speech is None else speech
+
+    live = LiveTranscript(
+        path, lambda mono: first, chunk_seconds=30, fill_holes=careful, speech=detector
+    )
+    return live, live.finish(), detected
+
+
+def test_a_sentence_left_out_is_transcribed_again_and_goes_in_its_place(tmp_path) -> None:
+    first = [
+        (0.0, 3.0, "We should ship it", [0.0, 0.5, 1.0, 1.5]),
+        (9.0, 12.0, "Then we can go", [9.0, 9.5, 10.0, 10.5]),
+    ]
+    # Heard from 2.2 s (the hole, 2.5 to 9 s, with its padding): the word before the hole
+    # again, a sentence, and the word after it a little early, as two transcriptions time it.
+    careful = Careful(
+        [
+            (0.0, 6.0, "it on Monday after the review.", [0.1, 0.6, 1.0, 1.6, 2.5, 3.0]),
+            (6.3, 6.6, "Then", [6.4]),
+        ]
+    )
+    live, segments, detected = fill_meeting(tmp_path, first, careful)
+    assert detected == [6.5]  # the voice detector only listened where there were no words
+    assert careful.heard == [round(6.5 + 2 * HOLE_PAD_SECONDS, 2)]
+    assert [s.text for s in segments] == [
+        "We should ship it",
+        "on Monday after the review.",
+        "Then we can go",
+    ]
+    assert segments[1].words == pytest.approx((2.8, 3.2, 3.8, 4.7, 5.2))
+    assert segments[1].speaker == "you" and live.holes == 1
+
+
+def test_nothing_is_transcribed_again_without_speech_in_the_gap(tmp_path) -> None:
+    first = [(0.0, 3.0, "Ship it", [0.0, 0.5]), (9.0, 12.0, "Then go", [9.0, 9.5])]
+    careful = Careful()
+    _live, segments, _detected = fill_meeting(tmp_path, first, careful, speech=[])
+    assert careful.heard == [] and [s.text for s in segments] == ["Ship it", "Then go"]
+
+
+def test_a_laugh_or_words_outside_the_hole_are_not_added(tmp_path) -> None:
+    first = [(0.0, 3.0, "Ship it", [0.0, 0.5]), (9.0, 12.0, "Then go", [9.0, 9.5])]
+    careful = Careful([(0.0, 3.0, "Ha ha ha.", [1.0, 1.4, 1.8])])
+    _live, segments, _detected = fill_meeting(tmp_path, first, careful)
+    assert [s.text for s in segments] == ["Ship it", "Then go"]
+    # Without word times a segment goes in only when its middle is inside the hole.
+    for reply, kept in (((0.0, 6.0, "Right in the middle."), True), ((0.0, 0.4, "it"), False)):
+        _live, segments, _detected = fill_meeting(tmp_path, first, Careful([reply]))
+        assert ("Right in the middle." in [s.text for s in segments]) is kept
+
+
+def test_a_failing_careful_pass_keeps_what_was_heard(tmp_path, caplog) -> None:
+    first = [(0.0, 3.0, "Ship it", [0.0, 0.5])]
+
+    def careful(mono):
+        raise RuntimeError("beam fell over")
+
+    live, segments, _detected = fill_meeting(tmp_path, first, careful)
+    assert [s.text for s in segments] == ["Ship it"] and live.healthy
+    assert "without words again" in caplog.text

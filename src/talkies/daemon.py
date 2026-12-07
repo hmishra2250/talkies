@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -299,7 +300,7 @@ def _transcribe_again(
             with path.open("rb") as handle:
                 found = wav_data_offset(handle.read(4096))
             if found is not None and found[2] == 16000:  # what transcribe_samples takes
-                live = LiveTranscript(path, words or samples)
+                live = LiveTranscript(path, words or samples, fill_holes=_careful(transcriber))
                 segments = live.finish()  # the whole file as one piece: no step() first
                 if segments:
                     offset, channels, rate = found
@@ -315,6 +316,14 @@ def _transcribe_again(
         except Exception as exc:  # noqa: BLE001 - the whole file as one text still works
             LOG.warning("Couldn't transcribe the meeting by speaker again: %s", exc)
     return transcriber.transcribe(path)
+
+
+def _careful(transcriber: Any) -> Any:
+    """The transcriber's slower, careful pass (Parakeet's beam search), for the stretches of a
+    meeting its first pass left without words; None when it has none."""
+
+    words = getattr(transcriber, "transcribe_words", None)
+    return functools.partial(words, careful=True) if words else None
 
 
 def _carry_voices(
@@ -733,8 +742,11 @@ class TalkiesService:
         ):
             # A meeting's words keep their times, so lines can be split where the speaker changes.
             words = getattr(self.transcriber, "transcribe_words", None)
+            meeting = mode == "meeting" and words is not None
             live = LiveTranscript(
-                destination, words if mode == "meeting" and words else transcribe_samples
+                destination,
+                words if meeting else transcribe_samples,
+                fill_holes=_careful(self.transcriber) if meeting else None,
             )
             live.start()
         typed = mode in {"dictation", "command"}  # the result goes into the app in front

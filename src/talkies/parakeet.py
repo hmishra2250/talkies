@@ -32,6 +32,11 @@ SAMPLE_RATE = 16000
 # so longer audio goes in stretches of speech at most this long.
 MAX_STRETCH_SECONDS = 25.0
 TRAILING_SILENCE = SAMPLE_RATE // 2
+# Beam search for audio transcribed "carefully" (a stretch of a meeting the first pass left
+# without words). Greedy decoding now and then skips several seconds of speech, and transcribed
+# again greedily it skipped about half of those stretches once more; with 5 beams, about one in
+# ten. It costs 3 to 5 times as much, so it is kept for those stretches.
+BEAM_SIZE = 5
 
 # model name -> (MLX repo, ONNX repo); v3 adds 24 European languages to English.
 MODELS: dict[str, tuple[str, str]] = {
@@ -217,13 +222,21 @@ class ParakeetTranscriber:
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
         return [(segment.start, segment.end, segment.text) for segment in heard]
 
-    def transcribe_words(self, samples: Any) -> list[tuple[float, float, str, list[float] | None]]:
-        """Segments with when each of their words starts (None where the model doesn't say)."""
+    def transcribe_words(
+        self, samples: Any, *, careful: bool = False
+    ) -> list[tuple[float, float, str, list[float] | None]]:
+        """Segments with when each of their words starts (None where the model doesn't say).
+
+        ``careful`` decodes with beam search on MLX: slower, for short audio that greedy
+        decoding left without words. ONNX Runtime decodes greedily either way.
+        """
 
         from .transcriber import keep_heard
 
         self.load()
-        segments = self._worker.submit(self._recognise_all, samples, words=True).result()
+        segments = self._worker.submit(
+            self._recognise_all, samples, words=True, careful=careful
+        ).result()
         self._worker.submit(_release_memory)
         heard, _dropped = keep_heard([_Segment(*segment) for segment in segments])
         return [(segment.start, segment.end, segment.text, segment.words) for segment in heard]
@@ -240,12 +253,12 @@ class ParakeetTranscriber:
             self._worker.shutdown(wait=True)
 
     def _recognise_all(
-        self, samples: Any, *, words: bool = False
+        self, samples: Any, *, words: bool = False, careful: bool = False
     ) -> list[tuple[float, float, str, list[float] | None]]:
         segments = []
         stretches = _stretches(samples)
         for index, (offset, stretch) in enumerate(stretches):
-            for start, end, text, starts in self._recognise(stretch, words=words):
+            for start, end, text, starts in self._recognise(stretch, words=words, careful=careful):
                 if text.strip():
                     starts = [offset + word for word in starts] if starts else None
                     segments.append((offset + start, offset + end, text.strip(), starts))
@@ -256,7 +269,7 @@ class ParakeetTranscriber:
         return segments
 
     def _recognise(
-        self, samples: Any, *, words: bool = False
+        self, samples: Any, *, words: bool = False, careful: bool = False
     ) -> list[tuple[float, float, str, list[float] | None]]:
         import numpy as np
 
@@ -270,7 +283,13 @@ class ParakeetTranscriber:
             from parakeet_mlx.audio import get_logmel
 
             mel = get_logmel(mx.array(samples), self._model.preprocessor_config)
-            result = self._model.generate(mel)[0]
+            if careful:
+                from parakeet_mlx import Beam, DecodingConfig
+
+                beam = DecodingConfig(decoding=Beam(beam_size=BEAM_SIZE))
+                result = self._model.generate(mel, decoding_config=beam)[0]
+            else:
+                result = self._model.generate(mel)[0]
             sentences = [
                 (float(item.start), float(item.end), item.text, _word_starts(item.tokens))
                 for item in result.sentences

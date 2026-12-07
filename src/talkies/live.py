@@ -15,6 +15,7 @@ mono recording (voice notes) has no labels.
 from __future__ import annotations
 
 import logging
+import re
 import struct
 import threading
 from collections.abc import Callable
@@ -36,6 +37,19 @@ POLL_SECONDS = 2.0
 SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without transcribing
 SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
+# Parakeet now and then leaves a whole sentence out of a chunk: its greedy decoding skips ahead
+# several seconds, and which sentence depends on where the chunk starts. So in a meeting, where
+# the voice detector hears speech that no word covers, that stretch is transcribed again by
+# itself, with beam search, and its words go in. Measured on three 10-minute AMI calls at four
+# chunk phases against Whisper large-v3-turbo: whole stretches of 5+ words Parakeet left out
+# fell from 6.9 to 2.1 s per 10 minutes (6.3 to 0.8 s transcribing a file again), with no
+# more words written twice, for 21% more transcription time, spread over the meeting.
+HOLE_MIN_SECONDS = 1.0  # a shorter stretch without words is a pause, a laugh or a filler
+HOLE_PAD_SECONDS = 0.3  # transcribed with this much audio either side, so its words are whole
+WORD_SECONDS = 1.0  # a word is taken to last at most this long after it starts
+# A stretch heard again as only these (a laugh, "mm-hmm") was left out for a reason: not a
+# sentence, so it stays out.
+_SOUNDS = re.compile(r"(?:ha|he|hah|heh|hm+|mm+|m+-?hm+|mhm|uh+|um+|ah+|oh+|er+m*)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,6 +214,70 @@ def format_segments(
     return "\n".join(lines)
 
 
+def heard_spans(results: list[tuple[Any, ...]]) -> list[tuple[float, float]]:
+    """The times a transcriber's (start, end, text[, word starts]) results have words in.
+
+    A word lasts until the next one starts, but at most WORD_SECONDS: after the last word of a
+    sentence the segment's end can lie well past it. Without word times, the whole segment.
+    """
+
+    spans = []
+    for start, end, text, *more in results:
+        words = more[0] if more and more[0] else None
+        if not words or len(words) != len(str(text).split()):
+            spans.append((float(start), float(end)))
+            continue
+        ends = [*words[1:], end]
+        spans += [
+            (float(word), min(float(after), float(word) + WORD_SECONDS))
+            for word, after in zip(words, ends, strict=True)
+        ]
+    return sorted(spans)
+
+
+def speech_holes(
+    speech: list[tuple[float, float]],
+    heard: list[tuple[float, float]],
+    min_seconds: float = HOLE_MIN_SECONDS,
+) -> list[tuple[float, float]]:
+    """The parts of ``speech`` that no ``heard`` span covers, at least ``min_seconds`` long."""
+
+    holes = []
+    for begin, end in speech:
+        cursor = begin
+        for start, stop in heard:
+            if stop <= cursor or start >= end:
+                continue
+            if start - cursor >= min_seconds:
+                holes.append((cursor, start))
+            cursor = max(cursor, stop)
+            if cursor >= end:
+                break
+        if end - cursor >= min_seconds:
+            holes.append((cursor, end))
+    return holes
+
+
+def _bare(word: str) -> str:
+    """A word without case or the punctuation around it, to compare it with another."""
+
+    return word.lower().strip(".,!?;:\"'()…-")
+
+
+def find_speech(mono: Any, rate: int) -> list[tuple[float, float]]:
+    """(start, end) of each stretch of speech, in seconds, by the Silero voice detector that
+    ships with faster-whisper (the one parakeet.py splits long audio with)."""
+
+    if rate != 16000:
+        return []
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    spans = get_speech_timestamps(
+        mono, VadOptions(min_silence_duration_ms=500, speech_pad_ms=100), sampling_rate=rate
+    )
+    return [(span["start"] / rate, span["end"] / rate) for span in spans]
+
+
 def wav_data_offset(header: bytes) -> tuple[int, int, int] | None:
     """(offset of the PCM data, channels, sample rate) of a 16-bit WAV header, if complete."""
 
@@ -235,9 +313,15 @@ class LiveTranscript:
         chunk_seconds: float = CHUNK_SECONDS,
         max_chunk_seconds: float = MAX_CHUNK_SECONDS,
         poll_seconds: float = POLL_SECONDS,
+        fill_holes: SegmentTranscriber | None = None,
+        speech: Callable[[Any, int], list[tuple[float, float]]] = find_speech,
     ) -> None:
         self.path = path
         self._transcribe = transcribe
+        # Transcribes the stretches of speech the chunks were left without words in (None: they
+        # stay as they are).
+        self._fill = fill_holes
+        self._speech = speech
         self.chunk_seconds = chunk_seconds
         self.max_chunk_seconds = max(max_chunk_seconds, chunk_seconds)
         self.poll_seconds = poll_seconds
@@ -251,6 +335,7 @@ class LiveTranscript:
         self._pending_start = 0.0  # recording time of the first pending sample
         self.error: str | None = None
         self.chunks = 0
+        self.holes = 0  # stretches of speech without words transcribed again
 
     # ---- reading ------------------------------------------------------------------------
 
@@ -361,8 +446,14 @@ class LiveTranscript:
         if self._silent(chunk):
             return
         mono = chunk.mean(axis=1)
+        results = list(self._transcribe(mono))
+        if self._fill is not None:
+            try:
+                results = sorted(results + self._fill_holes(mono, results), key=lambda r: r[0])
+            except Exception:  # noqa: BLE001 - what was heard is kept; the holes stay holes
+                LOG.warning("Couldn't transcribe the stretches without words again", exc_info=True)
         found = []
-        for seg_start, seg_end, text, *more in self._transcribe(mono):
+        for seg_start, seg_end, text, *more in results:
             text = text.strip()
             if not text:
                 continue
@@ -388,6 +479,82 @@ class LiveTranscript:
         self.chunks += 1
         with self._lock:
             self._segments.extend(found)
+
+    def _fill_holes(self, mono: Any, results: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+        """Segments for the stretches of ``mono`` where the voice detector hears speech and
+        ``results`` have no words, each transcribed again by itself."""
+
+        # Where the transcriber's words start, by what they say: the times of one word can
+        # differ by a few tenths of a second between two transcriptions.
+        said: list[tuple[float, str]] = []
+        for _start, _end, text, *more in results:
+            words = more[0] if more and more[0] else None
+            if words and len(words) == len(str(text).split()):
+                said += [
+                    (float(w), _bare(t)) for w, t in zip(words, str(text).split(), strict=True)
+                ]
+        # The voice detector only listens where there are no words: most of a chunk has them.
+        heard = heard_spans(results)
+        speech = []
+        for gap_start, gap_end in speech_holes([(0.0, len(mono) / self.rate)], heard):
+            first, last = int(gap_start * self.rate), int(gap_end * self.rate)
+            speech += [
+                (gap_start + start, gap_start + end)
+                for start, end in self._speech(mono[first:last], self.rate)
+            ]
+        added: list[tuple[Any, ...]] = []
+        for begin, end in speech_holes(speech, heard):
+            self.holes += 1
+            found = self._hole_words(mono, begin, end, said)
+            for _start, _end, text, *more in found:  # nor twice across two stretches
+                if more:
+                    said += [(w, _bare(t)) for w, t in zip(more[0], text.split(), strict=True)]
+            added += found
+        return added
+
+    def _hole_words(
+        self, mono: Any, begin: float, end: float, said: list[tuple[float, str]]
+    ) -> list[tuple[Any, ...]]:
+        """The words heard from ``begin`` to ``end`` of ``mono``, transcribed again with a
+        little of the audio either side, so the words at its edges are whole.
+
+        Only words that start inside the stretch are kept, and not one already ``said`` at
+        about that time, so a word of the padding is not written twice. A segment without word
+        times is kept when its middle is inside the stretch. Sounds alone (a laugh) are not.
+        """
+
+        assert self._fill is not None
+        first = max(0, int((begin - HOLE_PAD_SECONDS) * self.rate))
+        last = min(len(mono), int((end + HOLE_PAD_SECONDS) * self.rate))
+        offset = first / self.rate
+        found: list[tuple[Any, ...]] = []
+        for seg_start, seg_end, text, *more in self._fill(mono[first:last]):
+            texts = str(text).split()
+            words = more[0] if more and more[0] else None
+            if not words or len(words) != len(texts):
+                middle = offset + (seg_start + seg_end) / 2
+                if begin <= middle < end and not all(_SOUNDS.fullmatch(_bare(t)) for t in texts):
+                    found.append((offset + seg_start, offset + seg_end, str(text).strip()))
+                continue
+            kept = [
+                (offset + word, texts[index])
+                for index, word in enumerate(words)
+                if begin <= offset + word < end
+                and not any(
+                    abs(start - offset - word) < WORD_SECONDS and bare == _bare(texts[index])
+                    for start, bare in said
+                )
+            ]
+            if kept and not all(_SOUNDS.fullmatch(_bare(word)) for _start, word in kept):
+                found.append(
+                    (
+                        kept[0][0],
+                        min(offset + seg_end, end),
+                        " ".join(word for _start, word in kept),
+                        [start for start, _word in kept],
+                    )
+                )
+        return found
 
     def step(self, *, final: bool = False) -> None:
         """Read new audio and transcribe whatever chunks are ready (one call, no thread)."""
