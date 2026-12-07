@@ -142,6 +142,7 @@ def edit_provider_choices(
             {
                 "id": provider_id,
                 "name": provider.program,
+                "company": provider.company,
                 "label": f"{provider.program}, on your {provider.plan}",
                 "consent": edit_consent(provider.company, provider.program),
                 "installed": bool(executable),

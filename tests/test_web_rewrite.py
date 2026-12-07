@@ -41,7 +41,7 @@ def test_settings_lists_rewrites_and_adds_one_for_an_app_from_history(tmp_path: 
         + """
 const shown = { group: page().includes("<h2>Rewrite by app</h2>"),
   slack: page().includes(SLACK), offered: options(),
-  note: page().includes("over 4 seconds, your words go in as you said them") };
+  note: page().includes("over 4 seconds, or you press Cancel, your words go in as you said them") };
 // A choice and the words typed survive the page being drawn again.
 onChange({ target: { dataset: { input: "xform-app" }, value: "Terminal" } });
 onInput({ target: { dataset: { input: "xform-text" }, value: "Make it a shell command" } });

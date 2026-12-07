@@ -177,6 +177,11 @@ const S = {
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },
+  editPending: null, // a CLI chosen to edit text, waiting for the user to confirm what it sends
+  // Transforms: the form's name, instruction and shortcut, kept across redraws; editing names
+  // the transform being changed; txState says how detecting its shortcut went.
+  tx: { name: "", text: "", key: "", editing: "" },
+  txState: "",
 };
 
 function go(page) {
@@ -317,6 +322,7 @@ async function loadHealth() {
 function hasUnsavedWork() {
   if (S.editing || notesDraft) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
+  if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]) input, form[data-form] textarea');
   return [...fields].some((field) => field.value !== field.defaultValue);
@@ -1226,9 +1232,10 @@ function rewriteNote(item, busy) {
   if (t.fallback) {
     what = `Pasted as spoken: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
   } else if (t.undone) {
-    what = `Rewritten for ${app}, then put back as you said it.`;
+    what = `${t.kind === "polish" ? "Polished" : t.kind === "transform" ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
   } else {
-    what = `${esc(t.model || "The local model")} rewrote this for ${app}. You said “${esc(t.original)}”.`;
+    const how = t.kind === "polish" ? "polished this" : t.kind === "transform" ? `applied ${esc(t.name)} to this` : `rewrote this for ${app}`;
+    what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.`;
     buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
   }
   return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;
@@ -1953,6 +1960,9 @@ function updateShortcuts() {
       ["Voice note", "Kept in Voice notes, never pasted; press it again to save it", caps(noteKeys(), true), ""],
     );
   }
+  for (const t of S.settings?.named_transforms || []) {
+    if (t.key) rows.push([t.name, "With text selected: rewrites it. Held: listens, then rewrites what you said", caps(t.key), ""]);
+  }
   keys.innerHTML = `<div class="sh"><h2>Keys</h2></div>
     <div class="grp">${rows
       .map(
@@ -2022,10 +2032,11 @@ function settingsPage() {
     ["Transcription", S.speech ? speechRows(S.speech, service, loaded) : [row("Speech model", esc(modelName(model)), "", loaded)]],
   ];
   const switches = settings.switches || {};
-  const toggles = SWITCHES.filter(([key]) => key in switches).map(([key, label, detail]) => {
-    const on = Boolean(switches[key]);
-    return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
-  });
+  const cleanupGroup = cleanupSettings(settings);
+  if (cleanupGroup) groups.push(cleanupGroup);
+  // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
+  const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
+  const toggles = SWITCHES.filter(([key]) => key in switches && !underCleanup.has(key)).map((spec) => switchRow(spec, switches));
   if (toggles.length) groups.push(["While you dictate", toggles]);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
@@ -2041,6 +2052,10 @@ function settingsPage() {
   }
   const rewrites = rewriteGroup(settings);
   if (rewrites) groups.push(rewrites);
+  const transforms = transformsGroup(settings);
+  if (transforms) groups.push(transforms);
+  const editing = editGroup(settings);
+  if (editing) groups.push(editing);
   const binding = S.hotkey?.binding || service.hold_key || (mac() ? "Fn" : "Control_R");
   groups.push([
     "Keys",
@@ -2348,8 +2363,10 @@ function rewriteGroup(settings) {
   } else if (!saved.length) {
     rows.push(`<div class="fr"><span><b>No apps yet</b><span class="s">Dictate into an app, and you can choose it here.</span></span><span></span></div>`);
   }
-  const seconds = Number(settings.transform_timeout) || 4;
-  const note = `A model on ${where()} (Ollama or LM Studio) rewrites what you dictate into these apps before it’s pasted. If none is running, or it takes over ${fmt(seconds)} ${plural(seconds, "second")}, your words go in as you said them.`;
+  const cloud = editor(settings);
+  const seconds = Number(cloud ? settings.cloud_edit_timeout : settings.transform_timeout) || (cloud ? 30 : 4);
+  const who = cloud ? `${cloud.name} (${cloud.company})` : `A model on ${where()} (Ollama or LM Studio)`;
+  const note = `${who} rewrites what you dictate into these apps before it’s pasted. If ${cloud ? "it doesn’t answer" : "none is running, or it takes over"}${cloud ? ` within ${fmt(seconds)} seconds` : ` ${fmt(seconds)} ${plural(seconds, "second")}`}, or you press Cancel, your words go in as you said them.`;
   return ["Rewrite by app", rows, note];
 }
 
@@ -2363,6 +2380,192 @@ async function saveRewrite(app, instruction) {
     showToast(error.message, "error");
   }
   updatePage();
+}
+
+/* Cleanup: one level for the cleanup switches (cleanup.py). None, Light and Standard are sets of
+   those switches; Polished also has the model under Edit text with smooth each dictation;
+   Custom shows the switches themselves. */
+const CLEANUP_LEVELS = [
+  ["none", "None", "Your words as transcribed. Spoken punctuation and your dictionary still apply."],
+  ["light", "Light", "Leaves out “um” and “uh”, and spells your words and names your way"],
+  ["standard", "Standard", "Light, and leaves out verbal tics, keeps the words you correct to, and writes spoken lists as lists"],
+  ["polished", "Polished", "Standard, then the model under Edit text with smooths each dictation"],
+  ["custom", "Custom", "Choose each part below"],
+];
+
+function switchRow([key, label, detail], switches) {
+  const on = Boolean(switches[key]);
+  return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+}
+
+function cleanupSettings(settings) {
+  const level = settings.cleanup_level;
+  if (!level) return null; // an older service: the switches, as before
+  const options = CLEANUP_LEVELS.map(([value, name]) => `<option value="${value}"${value === level ? " selected" : ""}>${name}</option>`).join("");
+  const detail = CLEANUP_LEVELS.find(([value]) => value === level)?.[2] || "";
+  const rows = [
+    `<div class="fr"><span><b>Cleanup</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="cleanup-level" aria-label="Cleanup">${options}</select></div>`,
+  ];
+  if (level === "custom") {
+    const switches = settings.switches || {};
+    const own = new Set(settings.cleanup_switches || []);
+    rows.push(...SWITCHES.filter(([key]) => own.has(key) && key in switches).map((spec) => switchRow(spec, switches)));
+  }
+  let note = "";
+  if (level === "polished") {
+    const cloud = editor(settings);
+    note = cloud
+      ? `Each dictation is sent to ${esc(cloud.company)} through ${esc(cloud.name)} to be edited, which takes a few seconds. If it fails, or you press Cancel, it goes in with the Standard cleanup.`
+      : `A model on ${where()} (Ollama or LM Studio) edits each dictation before it’s pasted. If none is running, it goes in with the Standard cleanup.`;
+  }
+  return ["Cleanup", rows, note];
+}
+
+async function setCleanupLevel(value) {
+  try {
+    const response = await sendJson("/api/options", "POST", { key: "cleanup_level", value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* "Edit text with": the model that edits text (Command Mode, transforms, Rewrite by app,
+   Polished): this computer's, or a subscription CLI that is installed. Choosing a CLI says
+   exactly what it sends, and to whom, and waits for one click. */
+function editor(settings) {
+  const id = settings.edit_provider || "local";
+  if (id === "local") return null;
+  return (settings.edit_providers || []).find((choice) => choice.id === id) || { id, name: id, company: "" };
+}
+
+function editGroup(settings) {
+  const choices = settings.edit_providers;
+  if (!Array.isArray(choices)) return null; // an older service
+  const current = S.editPending || settings.edit_provider || "local";
+  const options = choices
+    .map((choice) => {
+      const label = choice.id === "local" ? `A model on ${where()} (Ollama, LM Studio)` : `${choice.label}${choice.installed === false ? " (not installed)" : ""}`;
+      return `<option value="${esc(choice.id)}"${choice.id === current ? " selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+  const rows = [
+    `<div class="fr"><span><b>Edit text with</b><span class="s">Command Mode, transforms, Rewrite by app and Polished cleanup</span></span><select class="pop" data-input="edit-provider" aria-label="Edit text with">${options}</select></div>`,
+  ];
+  const pending = S.editPending && choices.find((choice) => choice.id === S.editPending);
+  if (pending) {
+    rows.push(
+      `<div class="fr"><span><b>${esc(pending.consent)}</b></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="edit-provider-confirm">Use ${esc(pending.name)}</button><button type="button" class="btn" data-action="edit-provider-cancel">Cancel</button></span></div>`,
+    );
+  } else {
+    const chosen = choices.find((choice) => choice.id === settings.edit_provider && choice.consent);
+    if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
+  }
+  const note =
+    (settings.edit_provider || "local") === "local"
+      ? `The text never leaves ${where()}. ${choices.length > 1 ? "Claude Code or Codex can edit instead, on the plan you already pay for: they send the text to Anthropic or OpenAI, and take a few seconds each time." : "Claude Code or Codex, once installed, can edit instead."}`
+      : "Each edit takes a few seconds. The pill shows it working; press Cancel on it to stop.";
+  return ["AI editing", rows, note];
+}
+
+async function chooseEditProvider(value) {
+  // Anything but this computer sends text away: nothing changes until the user confirms.
+  if (value !== "local") {
+    S.editPending = value;
+    updatePage();
+    return;
+  }
+  await saveEditProvider(value);
+}
+
+async function saveEditProvider(value) {
+  S.editPending = null;
+  try {
+    const response = await sendJson("/api/options", "POST", { key: "edit_provider", value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+/* Transforms: an instruction by name, with an optional shortcut. A tap with text selected
+   rewrites it; held, Talkies listens, then rewrites what you said. */
+function savedTransform(name) {
+  const key = String(name || "").toLowerCase();
+  return key ? (S.settings?.named_transforms || []).find((t) => t.name.toLowerCase() === key) : undefined;
+}
+
+function transformsGroup(settings) {
+  const saved = settings.named_transforms;
+  if (!Array.isArray(saved)) return null; // an older service
+  const t = S.tx;
+  const editing = t.editing.toLowerCase();
+  const rows = saved
+    .filter((x) => x.name.toLowerCase() !== editing)
+    .map(
+      (x) =>
+        `<div class="fr"><span><b>${esc(x.name)}</b><span class="s">${esc(x.instruction)}</span></span><span class="acts" style="margin:0">${x.key ? `<span class="keys">${caps(x.key)}</span>` : ""}<button type="button" class="btn" data-action="tx-edit" data-name="${esc(x.name)}">Edit</button><button type="button" class="icon-btn" data-action="tx-remove" data-name="${esc(x.name)}" aria-label="Remove ${esc(x.name)}" title="Remove">${svg("x")}</button></span></div>`,
+    );
+  rows.push(`<form class="addform xform" data-form="tx">
+      <label>Name<input class="field" name="name" data-input="tx-name" maxlength="40" required placeholder="Translate to Spanish" value="${esc(t.name)}" autocomplete="off"></label>
+      <label>Instruction<textarea class="field" name="instruction" data-input="tx-text" maxlength="500" required rows="2" placeholder="Translate this into Spanish" spellcheck="true">${esc(t.text)}</textarea></label>
+      <label>Shortcut (optional)<span class="talk-key"><input class="field" name="key" data-input="tx-key" value="${esc(t.key)}" placeholder="${mac() ? "Control+Alt+s" : "Control+Alt+s"}" autocomplete="off" spellcheck="false" aria-label="Shortcut"><button type="button" class="btn" data-action="tx-capture">Detect keys…</button></span></label>
+      <span class="acts" style="margin:0"><button type="submit" class="btn pri">${t.editing ? "Save" : "Add"}</button>${t.editing ? '<button type="button" class="btn" data-action="tx-cancel">Cancel</button>' : ""}</span>
+    </form><p class="form-state" data-region="tx-state" role="status">${esc(S.txState)}</p>`);
+  const keys = mac()
+    ? "Talkies keeps a shortcut’s keys from the app in front."
+    : "On Linux the app in front also sees a shortcut’s keys: choose one it doesn’t use, such as Ctrl+Alt and a letter. Shortcuts work on X11.";
+  const note = `Select text in any app and press a transform’s shortcut to rewrite it, or hold the shortcut and speak to dictate, then rewrite. ${keys} Transforms are also in the ${mac() ? "menu bar" : "top-bar"} menu, and <code>talkies transform NAME</code> runs one.`;
+  return ["Transforms", rows, note];
+}
+
+async function saveTransform(name, instruction, key) {
+  const previous = S.tx.editing;
+  try {
+    const body = instruction === null ? { name, instruction } : { name, instruction, key, previous, adding: !previous };
+    const response = await sendJson("/api/named-transforms", "POST", body);
+    S.settings = response.settings || S.settings;
+    S.tx = { name: "", text: "", key: "", editing: "" };
+    S.txState = "";
+    showToast(instruction === null ? `Removed ${name}` : previous ? `Saved ${name}` : `Added ${name}`);
+  } catch (error) {
+    S.txState = error.message;
+    if (instruction === null) showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+async function captureTransformKey(button) {
+  button.disabled = true;
+  S.txState = "Press the shortcut you want to use";
+  paintTxState();
+  try {
+    const response = await sendJson("/api/hotkey/capture", "POST", {});
+    let capture = response.capture || response;
+    for (let i = 0; i < 30 && !capture.binding && !["timeout", "error"].includes(capture.state) && !capture.error; i += 1) {
+      await sleep(700);
+      capture = (await getJson("/api/hotkey/capture")).capture || {};
+    }
+    if (capture.binding) {
+      S.tx.key = capture.binding;
+      S.txState = `Detected ${describeBinding(capture.binding)}. ${S.tx.editing ? "Save" : "Add"} to use it.`;
+      const input = nodes.page.querySelector('[data-input="tx-key"]');
+      if (input) input.value = capture.binding;
+    } else {
+      S.txState = capture.error || "No key press detected. Try again.";
+    }
+  } catch (error) {
+    S.txState = `Can’t detect keys: ${error.message}`;
+  }
+  button.disabled = false;
+  paintTxState();
+}
+
+function paintTxState() {
+  const state = region("tx-state");
+  if (state) state.textContent = S.txState;
 }
 
 async function setStyle(select) {
@@ -2596,6 +2799,32 @@ async function onClick(event) {
       S.notesPending = null;
       updatePage();
       break;
+    case "edit-provider-confirm":
+      if (S.editPending) await saveEditProvider(S.editPending);
+      break;
+    case "edit-provider-cancel":
+      S.editPending = null;
+      updatePage();
+      break;
+    case "tx-edit": {
+      const saved = savedTransform(target.dataset.name);
+      if (saved) S.tx = { name: saved.name, text: saved.instruction, key: saved.key || "", editing: saved.name };
+      S.txState = "";
+      updatePage();
+      break;
+    }
+    case "tx-cancel":
+      S.tx = { name: "", text: "", key: "", editing: "" };
+      S.txState = "";
+      updatePage();
+      break;
+    case "tx-remove":
+      S.tx = { name: "", text: "", key: "", editing: "" };
+      await saveTransform(target.dataset.name, null, "");
+      break;
+    case "tx-capture":
+      await captureTransformKey(target);
+      break;
     case "forget-person":
       await forgetPerson(target.dataset.name);
       break;
@@ -2648,6 +2877,12 @@ function onInput(event) {
     S.askMtg.question = event.target.value;
   } else if (kind === "xform-text") {
     S.xform.text = event.target.value;
+  } else if (kind === "tx-name") {
+    S.tx.name = event.target.value;
+  } else if (kind === "tx-text") {
+    S.tx.text = event.target.value;
+  } else if (kind === "tx-key") {
+    S.tx.key = event.target.value;
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
@@ -2668,6 +2903,14 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "notes-provider") {
     chooseNotesProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "edit-provider") {
+    chooseEditProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "cleanup-level") {
+    setCleanupLevel(event.target.value);
     return;
   }
   const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone" }[event.target.dataset.input];
@@ -2720,6 +2963,15 @@ async function onSubmit(event) {
     const app = String(data.get("app") || "").trim();
     const instruction = String(data.get("instruction") || "").trim();
     if (app && instruction) await saveRewrite(app, instruction);
+    return;
+  }
+  const tx = event.target.closest('[data-form="tx"]');
+  if (tx) {
+    event.preventDefault();
+    const data = new FormData(tx);
+    const name = String(data.get("name") || "").trim();
+    const instruction = String(data.get("instruction") || "").trim();
+    if (name && instruction) await saveTransform(name, instruction, String(data.get("key") || "").trim());
     return;
   }
   const snip = event.target.closest('[data-form="snip"]');
@@ -3177,11 +3429,13 @@ const MAC_KEYS = {
   Fn: "fn", Control_L: "⌃ control", Control_R: "right ⌃", Alt_L: "⌥ option", Alt_R: "right ⌥",
   Super_L: "⌘ command", Super_R: "right ⌘", Shift_L: "⇧ shift", Shift_R: "right ⇧",
   Caps_Lock: "⇪ caps lock", Escape: "esc", space: "space", Hyper_L: "hyper",
+  Control: "⌃", Alt: "⌥", Shift: "⇧", Super: "⌘",
 };
 const LINUX_KEYS = {
   Control_L: "Ctrl", Control_R: "Right Ctrl", Alt_L: "Alt", Alt_R: "Right Alt", Super_L: "Super",
   Super_R: "Right Super", Shift_L: "Shift", Shift_R: "Right Shift", Caps_Lock: "Caps Lock",
   Hyper_L: "Hyper", Escape: "Esc", space: "Space",
+  Control: "Ctrl", Alt: "Alt", Shift: "Shift", Super: "Super",
 };
 
 function keyLabel(part) {
