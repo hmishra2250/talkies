@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -229,13 +230,44 @@ def send_request(
 
     path = socket_path()
     if not path.exists() and autostart:
-        _start_daemon()
-        # The app has to start before it starts the daemon, so give it longer.
-        for _ in range(150 if _app_bundle() else 50):
-            if path.exists():
-                break
-            time.sleep(0.1)
-    return client.request(request, timeout=timeout, path=path)
+        _start_and_wait(path)
+    response = client.request(request, timeout=timeout, path=path)
+    if autostart and response.get("refused") and _abandoned(path):
+        # A daemon that crashed left its socket behind: it would never be started again.
+        # Nothing was sent, so the request is sent again to the one started now.
+        path.unlink(missing_ok=True)
+        _start_and_wait(path)
+        response = client.request(request, timeout=timeout, path=path)
+    return response
+
+
+def _start_and_wait(path: Path) -> None:
+    _start_daemon()
+    # The app has to start before it starts the daemon, so give it longer.
+    for _ in range(150 if _app_bundle() else 50):
+        if path.exists():
+            break
+        time.sleep(0.1)
+
+
+def _abandoned(path: Path) -> bool:
+    """Whether nothing listens on the socket at ``path``, asked twice: a daemon starting
+    binds its socket a moment before it listens, and its file must not be taken from it."""
+
+    for attempt in range(2):
+        if attempt:
+            time.sleep(0.3)
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.connect(str(path))
+        except ConnectionRefusedError:
+            continue
+        except OSError:
+            return False  # gone already, or not ours to judge
+        finally:
+            probe.close()
+        return False  # someone listens
+    return True
 
 
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
