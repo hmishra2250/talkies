@@ -5,11 +5,12 @@ import os
 import re
 import selectors
 import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 LOG = logging.getLogger(__name__)
 
@@ -922,6 +923,11 @@ class XInputHotkeyListener(HotkeyListener):
             self._process.terminate()
 
     def run_forever(self) -> None:
+        # xinput's errors go to a file, read if it stops: a pipe nobody reads could fill.
+        with tempfile.TemporaryFile() as errors:
+            self._listen(errors)
+
+    def _listen(self, errors: Any) -> None:
         keymap = resolve_keymap()
         with self._lock:
             self._keymap = keymap
@@ -931,7 +937,7 @@ class XInputHotkeyListener(HotkeyListener):
             self._process = subprocess.Popen(
                 self.xinput_command,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
+                stderr=errors,
                 bufsize=0,
             )
         except FileNotFoundError:
@@ -960,7 +966,27 @@ class XInputHotkeyListener(HotkeyListener):
             selector.close()
             if self._process.poll() is None:
                 self._process.terminate()
-            self._process.wait(timeout=1)
+            code = self._process.wait(timeout=1)
+            if not self._stop.is_set():
+                self._log_stopped(code, errors)
+
+    @staticmethod
+    def _log_stopped(code: int | None, errors: Any) -> None:
+        """xinput stopped by itself: the keys no longer work, so say why. BadAccess is another
+        program already listening to the whole screen (often another Talkies)."""
+
+        errors.seek(0)
+        said = errors.read().decode("utf-8", errors="replace").strip().splitlines()
+        reason = said[0] if said else f"exit status {code}"
+        hint = (
+            " Another program is already listening to the keyboard this way, often another "
+            "Talkies running for this display."
+            if any("BadAccess" in line for line in said)
+            else ""
+        )
+        LOG.warning(
+            "The talk key and shortcuts stopped working: xinput ended (%s).%s", reason, hint
+        )
 
 
 def resolve_keymap() -> dict[int, tuple[str, ...]]:

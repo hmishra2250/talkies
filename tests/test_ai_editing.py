@@ -1192,3 +1192,48 @@ def test_transform_shortcuts_work_on_the_wayland_key_listener() -> None:
     assert captured == ["transform_tap:Fix grammar"]
     # Other keys stay anonymous.
     assert keys.event_for(35, KEY_PRESS, 0.0).key != "h"
+
+
+def test_rewriting_a_table_keeps_the_next_tables_comments_and_spacing(tmp_path: Path) -> None:
+    from talkies import config as config_module
+
+    path = tmp_path / "config.toml"
+    path.write_text(config_module.DEFAULT_CONFIG)
+    config_module._save_table("transforms", {"Slack": "Make it friendly"}, path)
+    config_module.save_named_transforms(
+        dict(config_module.DEFAULT_NAMED_TRANSFORMS), {"Make it formal": "Control+Alt+1"}, path
+    )
+    text = path.read_text()
+    assert "# Transforms: select text and press a transform's shortcut" in text  # kept
+    assert '"Make it formal" = "Control+Alt+1"\n\n[styles]' in text
+    assert '"Slack" = "Make it friendly"\n\n# Transforms:' in text
+    loaded = load_config(path)
+    assert loaded.transforms == {"Slack": "Make it friendly"}
+    assert loaded.transform_keys == {"Make it formal": "Control+Alt+1"}
+
+
+def test_the_key_listener_says_why_when_xinput_stops(tmp_path: Path, caplog) -> None:
+    # Another Talkies (or any client) already listening on the root window: xinput fails with
+    # BadAccess, and the keys silently did nothing. Now it is in the log.
+    script = tmp_path / "xinput"
+    script.write_text("#!/bin/sh\necho 'X Error of failed request:  BadAccess (attempt to access "
+                      "private resource denied)' >&2\nexit 1\n")  # fmt: skip
+    script.chmod(0o755)
+    listener = hotkeys.XInputHotkeyListener(lambda _a: None, hold_key="Alt_R",
+                                            xinput_command=(str(script),))  # fmt: skip
+    with caplog.at_level("WARNING"):
+        listener.run_forever()
+    said = " ".join(record.getMessage() for record in caplog.records)
+    assert "xinput ended (X Error of failed request:  BadAccess" in said
+    assert "often another Talkies" in said
+
+
+def test_a_transform_is_logged_as_a_transform(tmp_path: Path, monkeypatch, caplog) -> None:
+    instance = service(tmp_path, monkeypatch)
+    _local(monkeypatch)
+    instance.injector.copy_selection = lambda: None
+    with caplog.at_level("INFO"):
+        instance.handle({"command": "transform", "name": "Fix grammar", "source": "hotkey"})
+    said = [record.getMessage() for record in caplog.records]
+    assert "Transform requested: Fix grammar from hotkey" in said
+    assert not any(line.startswith("Recording requested") for line in said)

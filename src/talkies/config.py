@@ -422,9 +422,10 @@ cleanup_level = ""
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
 background = "rich"
 
-# Rewrite dictations into an app with the model on this computer (the notes model above) before
-# they are pasted. None by default; for example: "Slack" = "Turn this into a short, friendly
-# Slack message". If the model isn't running or takes too long, the dictation is pasted as said.
+# Rewrite dictations into an app before they are pasted, with the model behavior.edit_provider
+# names (this computer's unless you chose Claude Code or Codex). None by default; for example:
+# "Slack" = "Turn this into a short, friendly Slack message". If the model isn't running or takes
+# too long, the dictation is pasted as said.
 [transforms]
 
 # Transforms: select text and press a transform's shortcut to rewrite it, or hold the shortcut and
@@ -728,7 +729,15 @@ def _with_table(original: str, name: str, values: dict[str, str]) -> str:
     if section:
         next_section = re.search(_ANY_SECTION, original[section.end() :])
         end = section.end() + next_section.start() if next_section else len(original)
-        return original[: section.end()] + "\n" + lines + original[end:]
+        # A blank line before the next table (its comments included), as the file had.
+        rest = original[end:]
+        if next_section:
+            before = original[section.end() : end]
+            comments = re.search(r"(?:^[ \t]*#[^\n]*\n)+\Z", before, re.M)
+            if comments:
+                rest = comments.group(0) + rest
+            rest = "\n" + rest
+        return original[: section.end()] + "\n" + lines + rest
     return original.rstrip() + f"\n\n[{name}]\n" + lines
 
 

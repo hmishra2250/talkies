@@ -4850,7 +4850,14 @@ class TalkiesService:
                 command in {"start", "toggle", "record_meeting", "record_note", "transform"}
                 and not self.active
             )
-            if starts:
+            if starts and command == "transform":
+                # A transform of the selection records nothing: say which one, and who asked.
+                LOG.info(
+                    "Transform requested: %s from %s",
+                    request.get("name") or "?",
+                    request.get("source") or "a client",
+                )
+            elif starts:
                 # Which key, menu or client began each recording: one began unexplained.
                 LOG.info(
                     "Recording requested: %s %s from %s%s",
