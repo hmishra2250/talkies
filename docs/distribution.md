@@ -14,10 +14,9 @@ suites, headers and command-line tools, and a second copy of ONNX Runtime), stri
 symbols from the binaries before signing them, and imports every module Talkies runs from the
 result before it signs (`scripts/trim-site-packages.sh` is shared with the Linux package).
 
-A Mac needs nothing else installed, with two exceptions:
-
-- ffmpeg, unless you package one (see below);
-- the speech model, which is not bundled (see below).
+A Mac needs nothing else installed except the speech model, which is not bundled (see below).
+An ffmpeg executable is optional: without one, Talkies records in-process with PyAV's own LGPL
+FFmpeg libraries (see [ffmpeg](#ffmpeg)).
 
 The script downloads nothing. It uses uv's managed CPython and uv's package cache, pinned by
 `uv.lock`. It installs the wheels built for the oldest macOS it supports (`--min-macos`,
@@ -64,12 +63,16 @@ macOS or later.
 
 ### ffmpeg
 
-Talkies records through an `ffmpeg` process:
+Talkies records the microphone through AVFoundation and, for meetings, the speaker side from
+`talkies-systap`, in one of two ways, chosen when the service starts (`audio.recorder`, or
+`TALKIES_RECORDER`; `"auto"` by default):
 
-- the microphone through AVFoundation;
-- for meetings, the speaker side from `talkies-systap`.
+- an `ffmpeg` process, when an `ffmpeg` executable is on `PATH`;
+- otherwise, in-process with PyAV (`capture.py`), whose wheel ships LGPL FFmpeg libraries with
+  the AVFoundation input. It writes the same WAV the ffmpeg command writes.
 
-Transcribing files does not use it; PyAV decodes those with its own LGPL libraries.
+So a packaged app without an ffmpeg executable still records. Transcribing files does not use
+ffmpeg either; PyAV decodes those with its own LGPL libraries.
 
 The launcher puts `Contents/Helpers` first on `PATH`, so an ffmpeg packaged there is the one
 Talkies uses. Pass a self-contained build with `--ffmpeg /path/to/ffmpeg`. The script refuses:
@@ -86,7 +89,8 @@ Homebrew's ffmpeg is not suitable for any Mac but this one:
 - it loads 27 dylibs from `/opt/homebrew`;
 - it is built for the macOS it was installed on.
 
-Without a packaged ffmpeg, the app falls back to one on `PATH` (`brew install ffmpeg`).
+Without a packaged ffmpeg, the app uses one on `PATH` (`brew install ffmpeg`) if there is one,
+and records with PyAV if there isn't.
 
 ### Developer ID and notarization
 

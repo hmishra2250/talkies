@@ -107,5 +107,7 @@ argument `mcp`. The server speaks newline-delimited JSON-RPC 2.0. It accepts pro
 - **The tools only read.** They mark themselves `readOnlyHint` and call only read methods. If you
   have no history yet, the server doesn't create the database. It never starts Talkies: if the
   daemon isn't running, `live_meeting` reports that.
-- Speaker labels are "You" (your microphone) and "Them" (everyone on the speaker side). Talkies
-  doesn't identify individual people.
+- Speaker labels: a saved meeting's transcript uses the names you gave its speakers (Speaker 1,
+  Speaker 2 until you name them); the live meeting is "You" (your microphone) and "Them"
+  (everyone on the speaker side), as voices are told apart only after it ends. Voiceprints are
+  never returned, only names.

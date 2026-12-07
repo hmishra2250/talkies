@@ -128,8 +128,9 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   supported yet.
 - The hold-key listener depends on `xinput` and `xmodmap`; it does not run in a pure Wayland session.
 - GNOME custom shortcuts are toggle-only because they do not expose key-release events.
-- Transcription still runs after stop/cancel. The code does not perform true partial streaming while
-  the user speaks.
+- Dictations, notes and meetings are transcribed in pause-aligned chunks while they record, so
+  a stop only waits for the last chunk; a recording whose live transcription failed is
+  transcribed whole at the end.
 - The meeting recorder uses the default input/output devices selected when recording starts.
 - The daemon handles one recording stop/transcribe operation at a time.
 

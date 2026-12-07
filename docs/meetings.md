@@ -3,7 +3,9 @@
 Talkies records meetings without a bot joining the call, transcribes them on this machine
 while they happen, and lets the user bring the conversation to their own AI assistant (Claude,
 ChatGPT, or a local model) during the meeting, not just after it. Nothing leaves the machine
-unless the user sends it, one explicit action at a time.
+unless the user sends it, one explicit action at a time, or chose Claude Code or Codex to write
+up notes (below), in which case Write up sends the transcript and Ask about your meetings sends
+the matching excerpts through that CLI. Private meetings are never sent.
 
 ## What exists
 
@@ -17,7 +19,8 @@ unless the user sends it, one explicit action at a time.
 | Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `writeup.py` |
 | Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
-| Write-ups: summary, decisions, action items; local model or Claude/ChatGPT | `writeup.py`, `talkies write-up` |
+| Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
+| Ask about your meetings: a question answered from past meetings, with citations | `ask.py` |
 | Call detection (Zoom, Teams, Meet and others) with notify or auto-record | `meetings.py` |
 | Private meetings, never handed to an assistant | `daemon.py`, `talkies private` |
 | MCP server: live meeting, history, notes, write-ups, and meeting prompts | `mcp.py`, [mcp.md](mcp.md) |
@@ -32,7 +35,10 @@ the microphone (speaker bleed at 15%). Call detection costs about a millisecond 
 - **Botless and local.** Audio and transcripts stay on the machine. No account.
 - **The user sends, Talkies never does.** Handing context to a cloud assistant is always an
   explicit keypress or click, with the exact text visible first (clipboard, a paste into the
-  focused chat box, or a prefilled-but-unsent prompt).
+  focused chat box, or a prefilled-but-unsent prompt). The one exception is a subscription CLI
+  (Claude Code or Codex) the user chose, and confirmed, in Settings for meeting notes: then
+  **Write up** sends the transcript and **Ask about your meetings** sends excerpts through it
+  without showing them first. Private meetings are never sent.
 - **Useful during the meeting, not only after.** Live text is the base for everything else:
   the companion, the MCP tools, and quick notes.
 - **Graceful fallbacks.** If live transcription fails the whole file is transcribed at the end;
@@ -76,6 +82,18 @@ voiceprint from up to 30 s of its longest turns, and voices whose prints still m
 0.85 or more) are merged: clustering compares a few seconds at a time and sometimes splits one
 person in two, which a half-minute print does not. Each line from the call takes the voice
 heard most while it was said; voices are numbered by their first line.
+
+**Nemotron (the default since December 2026).** `behavior.speaker_separation` picks how the
+call is split: `"auto"` (the default) uses NVIDIA's Nemotron 3 Diarization, run on ONNX Runtime
+(`nemotron.py`, the full-precision export, about 400 MB, fetched by `talkies download-model
+voices` unless the setting is `"classic"`), to find who speaks when, then splits a voice in two
+when the CAM++ voiceprints of its halves differ (each half 30 s or more, similarity under 0.55;
+never merging). `"nemotron"` asks for it; `"classic"` is the pyannote and sherpa-onnx path
+described below. A missing or failing Nemotron falls back to the classic way, on Linux too.
+Scored with the same harness on six AMI meetings (ES2004a-c, IS1009a-c; Mix-Headset, 0.25 s
+collar), diarization error went from 8.82% (classic) to 5.36%; its settings were chosen on these
+meetings. On four AMI meetings used for no choice (TS3003a-d), it went from 10.93% to 9.01%.
+Nemotron was trained on AMI's training and development sets, so AMI recordings may flatter it.
 
 It runs in a process of its own because sherpa-onnx 2.0.3 ends its whole process when the
 segmentation hears a voice only in the zero padding of the last window (k2-fsa/sherpa-onnx#4288;
@@ -279,8 +297,9 @@ Permission facts that shape the design:
   rebuilding it never changes the bundle's code signature, which under ad-hoc signing resets
   the user's Accessibility and Input Monitoring grants. Add `NSAudioCaptureUsageDescription`
   to the bundle's Info.plist once, together with any other bundle change.
-- Onboarding offers "Enable meeting audio", which runs the helper for a second to raise the
-  prompt at a calm moment. BlackHole stays as the fallback.
+- There is no onboarding step for it: the prompt appears the first time a meeting records the
+  speaker side, and Talkies checks the permission when a meeting starts and says so if it is
+  missing. BlackHole stays as the fallback.
 
 ### 5. Meetings page (done)
 
@@ -308,8 +327,13 @@ invented owners or dates.
   is written up in parts: notes on each part ("part 2 of 5" while it works), then the write-up
   from those notes. Ollama's default context is 4,096 tokens; raise `OLLAMA_CONTEXT_LENGTH` for
   long meetings.
+- **With Claude Code or Codex** (Settings > Write meeting notes with, `behavior.notes_provider`
+  `"claude-cli"` or `"codex-cli"`): the CLI the user already has writes it, the transcript going
+  to Anthropic or OpenAI. Talkies says so and saves nothing until the user confirms the choice.
+  The write-up is saved like a local one. Each run gets a fresh, empty working folder.
 - **With Claude or ChatGPT**: the whole meeting (up to 120,000 characters) handed over like
-  Ask: prefilled in Claude Desktop when it fits, otherwise on the clipboard.
+  Ask: prefilled in Claude Desktop when it fits, otherwise on the clipboard. This only opens the
+  assistant; its answer stays there and is not saved with the meeting.
 
 A new transcription of the recording keeps the user's notes, the write-up and the private flag.
 
@@ -317,14 +341,26 @@ A new transcription of the recording keeps the user's notes, the write-up and th
 
 `talkies private on|off [ID]`, or the Private switch in the window, during a meeting or after.
 A private meeting is never handed to an assistant: Ask, paste or copy for an assistant,
-write-ups with Claude or ChatGPT, and MCP all leave it out, and say why. A write-up on this
-computer is still allowed.
+write-ups with Claude, ChatGPT, Claude Code or Codex, Ask about your meetings, and MCP all leave
+it out, and say why. A write-up on this computer is still allowed.
+
+### 8. Ask about your meetings (done)
+
+A question typed on the Meetings page (or posted to `/api/meetings/ask`) is answered from past
+meetings by the model that writes up notes. Each word of the question is searched on its own in
+the history database, private meetings excluded; the matching meetings are cut into passages,
+ranked by the question's words, and as many as fit the model's window are sent, with each
+meeting's written-up notes when it has them, oldest meeting first. The answer cites them as
+[M1], [M2], and the window turns each into a link to the meeting. A preview step first says
+which meetings would be sent, and to whom: nothing leaves the computer with a local model;
+with Claude Code or Codex the excerpts go to Anthropic or OpenAI. A meeting made private while
+it was being searched stops the question.
 
 ### Later
 
 Calendar matching (EventKit / Evolution Data Server) for titles and attendees; a floating
-companion panel answered by a local model; speaker names from the calendar, the call app,
-and voices remembered across meetings; export to
+companion panel answered by a local model; speaker names from the calendar and the call app (voices
+are already remembered across meetings, see 1b); export to
 Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in
 `avconferenced`, which has no bundle id); `NSAudioCaptureUsageDescription` in the bundle with
 the next change that touches it.
