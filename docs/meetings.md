@@ -166,7 +166,10 @@ with everyone known: 0.7 or more names it (`named_by: "voice"`, shown as "Recogn
 0.55-0.7 offers the name (`suggestion`), and each person goes to one voice at most, best match
 first. Recognised voices become samples too; renaming or clearing a voice replaces its sample,
 so a corrected mistake doesn't stay in anyone's voice. A discarded meeting's samples stop
-counting. `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
+counting (and a discarded meeting is left out of Ask and MCP); **Delete permanently** removes a
+discarded meeting's row, samples, recording, sidecar, Markdown note and any file kept beside the
+note or the recording under its name (`notefile.delete_meeting_assets`, which a feature that keeps
+a file with a meeting relies on: name it `<note>.<something>`). `people` / `forget_person` (Settings, `talkies speakers --people / --forget`) list
 and forget. MCP never returns embeddings.
 
 Measured on two AMI series (ES2004a-c, four people; IS1009a-c, four women), naming everyone in

@@ -203,6 +203,7 @@ const S = {
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
   txState: "",
+  deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
@@ -1229,7 +1230,7 @@ function detailCard(item) {
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
     : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
-  const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
+  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
     return `<div class="det">${head}
@@ -1278,7 +1279,7 @@ function detailCard(item) {
   const menu = [
     item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
     item.status === "cancelled"
-      ? '<button type="button" role="menuitem" data-action="restore">Restore</button>'
+      ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
   return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
@@ -1436,8 +1437,16 @@ function learnedCard(item) {
 
 function statusButton(item) {
   return item.status === "cancelled"
-    ? '<button type="button" class="btn" data-action="restore">Restore</button>'
+    ? '<button type="button" class="btn" data-action="restore">Restore</button><button type="button" class="btn del" data-action="delete-ask">Delete permanently…</button>'
     : '<button type="button" class="btn del" data-action="discard">Discard</button>';
+}
+
+// Delete permanently, asked once more: Discard can be undone, this can't.
+function deleteCard(item) {
+  if (S.deleting !== item.id) return "";
+  const what = [item.audio_path ? "its recording" : "", item.note_path ? "its Markdown note" : ""].filter(Boolean);
+  const files = what.length ? `, ${what.join(" and ")}, and anything Talkies keeps with it` : "";
+  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete permanently?</b> This removes it from History${files}. It can’t be undone or restored.</p><div class="acts" style="margin:0"><button type="button" class="btn pri del" data-action="delete-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Delete permanently</button><button type="button" class="btn" data-action="delete-cancel">Cancel</button></div></div>`;
 }
 
 function player(item) {
@@ -3741,7 +3750,20 @@ async function onClick(event) {
       break;
     case "discard":
     case "restore":
+      S.deleting = null;
       if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
+      break;
+    case "delete-ask":
+      if (item) S.deleting = item.id;
+      target.closest("details")?.removeAttribute("open");
+      updateHistory();
+      break;
+    case "delete-cancel":
+      S.deleting = null;
+      updateHistory();
+      break;
+    case "delete-confirm":
+      if (item && S.deleting === item.id) await deleteItem(item);
       break;
     case "retry":
       if (item) await retry(item);
@@ -4321,7 +4343,19 @@ async function setStatus(item, status) {
     const response = await sendJson(`/api/transcripts/${item.id}/status`, "POST", { status });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats." : "Restored");
+    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats or in Ask." : "Restored");
+    await loadStats();
+  });
+}
+
+async function deleteItem(item) {
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
+    S.deleting = null;
+    S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
+    if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
+    S.insights.clear();
+    showToast(response.message || "Deleted permanently", response.left?.length ? "error" : "ok");
     await loadStats();
   });
 }

@@ -174,7 +174,8 @@ def test_stats_keep_word_totals_but_ignore_untrusted_durations_for_wpm(tmp_path:
     assert stats["speaking_seconds"] == 6.0
 
 
-def test_stats_include_cancelled_dictations_when_duration_is_trusted(tmp_path: Path) -> None:
+def test_stats_leave_out_cancelled_dictations(tmp_path: Path) -> None:
+    # Cancelled or discarded: History says it no longer counts in stats (it is still listed).
     store = TranscriptStore(tmp_path / "history.sqlite3")
     store.save(
         mode="dictation",
@@ -188,7 +189,7 @@ def test_stats_include_cancelled_dictations_when_duration_is_trusted(tmp_path: P
 
     stats = store.stats()
 
-    assert stats["words_per_minute"] == 20
+    assert stats["words_per_minute"] == 0 and stats["total_words"] == 0
     assert stats["by_status"]["cancelled"] == 1
 
 

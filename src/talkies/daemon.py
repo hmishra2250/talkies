@@ -3912,6 +3912,38 @@ class TalkiesService:
                 cancel()
         return {"ok": True, "private": private, "transcript_id": transcript_id}
 
+    def delete_permanently(self, transcript_id: int) -> dict[str, Any]:
+        """Delete a discarded item for good: its History row and voice samples, its recording
+        and the sidecar beside it, its Markdown note and anything kept beside the note under
+        its name (notefile.delete_meeting_assets). Only a discarded item: Discard is the step
+        that can be undone (Restore), this is the one that can't."""
+
+        row = self.store.get(transcript_id)
+        if row is None:
+            raise ValueError("That recording no longer exists")
+        if row.get("status") != "cancelled":
+            raise ValueError("Discard it first: only a discarded item can be deleted permanently")
+        if transcript_id in self._writing_up or transcript_id in self._separating:
+            raise ValueError("Talkies is still working on it: try again when that's done")
+        with self._privacy_lock:
+            # A send under way stops before its next request, as when it is made private.
+            for cancel in self._sending.pop(transcript_id, set()):
+                cancel()
+            deleted = self.store.delete_discarded(transcript_id)
+        if deleted is None:
+            raise ValueError("It was restored meanwhile, so it wasn't deleted")
+        left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())
+        LOG.info("Deleted #%s permanently", transcript_id)
+        if left:
+            names = ", ".join(str(path) for path in left)
+            return {
+                "ok": True,
+                "deleted": True,
+                "left": [str(path) for path in left],
+                "message": f"Deleted from History, but couldn’t remove {names}: delete it yourself",
+            }
+        return {"ok": True, "deleted": True, "message": "Deleted permanently"}
+
     def _send_gate(
         self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
@@ -4976,6 +5008,8 @@ class TalkiesService:
                 return self.send_preview(transcript_id, destination_id, parts)
             fingerprint = str(request.get("fingerprint") or "")
             return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
+        if command == "delete_permanently":
+            return self.delete_permanently(int(request.get("transcript_id") or 0))
         if command == "transform_transcript":
             # Outside the lock: the model may take seconds, and a dictation needn't wait.
             return self.transform_transcript(
@@ -5068,6 +5102,7 @@ class TalkiesService:
             "transform_transcript",
             "send_preview",
             "send_to",
+            "delete_permanently",
             "calendar_status",
             "calendar_allow",
             "calendar_next",

@@ -159,11 +159,12 @@ def update(
     return True
 
 
-def delete_meeting_assets(row: dict[str, Any]) -> list[Path]:
+def delete_meeting_assets(row: dict[str, Any], *, in_use: set[str] = frozenset()) -> list[Path]:
     """Remove a recording's files: its audio and the sidecar beside it, its Markdown note and
     any file kept beside the note under the same name (``<note>.partial``, a chat thread's
-    ``<note>.chat.json``...). Other features that keep a file with a meeting name it after the
-    note or the audio, and so are removed here too. Returns what couldn't be removed."""
+    ``<note>.chat.json``...). A feature that keeps a file with a meeting names it after the
+    note or the audio, and so it goes here too. ``in_use``: files another History row names
+    (and so the files beside them), which stay. Returns what couldn't be removed."""
 
     paths: set[Path] = set()
     try:
@@ -174,7 +175,7 @@ def delete_meeting_assets(row: dict[str, Any]) -> list[Path]:
     if isinstance(metadata, dict):
         named.append(metadata.get("voices_audio"))
     for value in named:
-        if not value:
+        if not value or str(value) in in_use:
             continue
         path = Path(str(value))
         paths.add(path)

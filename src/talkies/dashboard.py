@@ -1092,6 +1092,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "result": result})
                 return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/delete"):
+                # Delete permanently: only a discarded item, after the window's confirm step.
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/delete"))
+                self._send_json(
+                    self.server.context.service_call(
+                        {"command": "delete_permanently", "transcript_id": transcript_id}
+                    )
+                )
+                return
             if parsed.path.endswith("/status"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/status"))
                 payload = self._read_json()

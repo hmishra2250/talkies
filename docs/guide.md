@@ -372,7 +372,12 @@ pasting does); on Linux, AT-SPI (see [Screen context](#screen-context)). Suggest
 memory until answered and are gone after a restart.
 
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
-and **Restore** change an item's history status.
+keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
+Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
+stay. **Restore** undoes that. A discarded item also has **Delete permanently…** (in its **More**
+menu): after you confirm, it removes the item from History together with its recording, the
+sidecar beside it, its Markdown note, its voice samples and anything else Talkies keeps with it
+under the same name. That can't be undone. A file another History item also names is kept.
 
 ## Screen context
 
