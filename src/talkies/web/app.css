@@ -769,6 +769,8 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 .chat-wait { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .chat-consent { margin-top: 12px; padding: 10px 12px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--hair); }
 .chat-starters { margin-top: 12px; }
+.chat-starters .chip { height: 26px; }
+.chat-starters .chip:disabled { opacity: 0.5; }
 .chat .askq { margin-top: 10px; }
 .chat-foot { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 10px; }
 .panel-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; font-weight: var(--ui-strong); }

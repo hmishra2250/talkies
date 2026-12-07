@@ -2231,7 +2231,7 @@ function chatHtml() {
   }
   if (!c.unavailable) {
     const off = c.busy || c.pendingConsent ? " disabled" : "";
-    parts.push(`<div class="ask chat-starters">${ASK.map(([preset, label]) => `<button type="button" class="btn" data-action="chat-ask" data-preset="${preset}"${off}>${label}</button>`).join("")}</div>`);
+    parts.push(`<div class="ask chat-starters">${ASK.map(([preset, label]) => `<button type="button" class="chip" data-action="chat-ask" data-preset="${preset}"${off}>${label}</button>`).join("")}</div>`);
     parts.push(`<form class="askq" data-form="chat"><input class="field" name="question" data-input="chat-q" maxlength="2000" placeholder="Ask about this meeting" aria-label="Ask about this meeting" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri"${off}>Send</button></form>`);
   }
   const clear = messages.length
