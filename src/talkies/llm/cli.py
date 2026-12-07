@@ -91,7 +91,33 @@ INSTALL_DIRS = (
     "/usr/local/bin",
     "~/.npm-global/bin",
     "~/.bun/bin",
+    "~/.volta/bin",
 )
+# Node version managers keep a bin folder per Node version; Codex installed with npm under nvm
+# lives in one of them. Newest version first.
+NODE_VERSION_GLOBS = (
+    "~/.nvm/versions/node/*/bin",
+    "~/.local/share/fnm/node-versions/*/installation/bin",
+)
+
+
+def _version_key(folder: Path) -> tuple[int, ...]:
+    name = folder.parent.name if folder.parent.name != "installation" else folder.parent.parent.name
+    return tuple(int(part) for part in name.lstrip("v").split(".") if part.isdigit())
+
+
+def node_bin_dirs(globs: tuple[str, ...] = NODE_VERSION_GLOBS) -> tuple[str, ...]:
+    """The nvm and fnm bin folders, newest Node first."""
+
+    found: list[Path] = []
+    for pattern in globs:
+        root = Path(pattern.split("*", 1)[0]).expanduser()
+        rest = pattern.split("*", 1)[1].lstrip("/")
+        if root.is_dir():
+            found.extend(path for path in root.glob(f"*/{rest}") if path.is_dir())
+    return tuple(str(path) for path in sorted(found, key=_version_key, reverse=True))
+
+
 # A cloud model reads a whole hour-long meeting (about 60k characters) at once; past this a
 # meeting is still written up in parts.
 CLOUD_WINDOW_CHARS = 150_000
@@ -108,7 +134,7 @@ def find_cli(
     found = which(name)
     if found:
         return found
-    for folder in install_dirs:
+    for folder in (*install_dirs, *node_bin_dirs()):
         candidate = Path(folder).expanduser() / name
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return str(candidate)

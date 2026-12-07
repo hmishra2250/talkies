@@ -329,3 +329,18 @@ def test_the_gate_keeps_a_way_to_stop_the_run_until_it_ends(tmp_path: Path, monk
         ClaudeCLI(executable).complete(SYSTEM, TRANSCRIPT, timeout=30, gate=gate)
     assert time.monotonic() - started < 10 and held and released == [True]
     assert not Path(str(record) + ".finished").exists()
+
+
+def test_codex_installed_under_nvm_is_found_newest_first(tmp_path, monkeypatch) -> None:
+    from talkies.llm import cli
+
+    for version in ("v18.20.1", "v22.23.4", "v22.13.0"):
+        folder = tmp_path / ".nvm/versions/node" / version / "bin"
+        folder.mkdir(parents=True)
+        tool = folder / "codex"
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    found = find_cli("codex", which=lambda _name: None, install_dirs=())
+    assert found == str(tmp_path / ".nvm/versions/node/v22.23.4/bin/codex")
+    assert cli.node_bin_dirs()[-1].endswith("v18.20.1/bin")
