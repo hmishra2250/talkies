@@ -695,6 +695,19 @@ def ask_submenu() -> tuple[MenuItem, ...]:
     return tuple(items)
 
 
+def transform_submenu(transforms: object) -> tuple[MenuItem, ...]:
+    """Transform Selection: each transform by name, applied to the text selected in the app in
+    front (the menu doesn't take focus from it)."""
+
+    if not isinstance(transforms, list):
+        return ()
+    return tuple(
+        MenuItem(str(entry["name"]), "runTransform:", represented=str(entry["name"]))
+        for entry in transforms
+        if isinstance(entry, dict) and entry.get("name")
+    )
+
+
 def size_label(size: object) -> str:
     """Bytes as Finder shows them: "2.5 GB", "661 MB"."""
 
@@ -805,6 +818,12 @@ def menu_items(
     idle = usable and not state.recording
     add("Paste Last Transcript", "pasteLast:", key="v", modifiers="ctrl+cmd", enabled=idle)
     add("Copy Last Transcript", "copyLast:", key="c", modifiers="ctrl+cmd", enabled=idle)
+    if status.get("editing"):
+        # A model is rewriting text (a transform, Command Mode, a dictation's rewrite).
+        add("Cancel Editing", "cancelRecording:", enabled=state.available)
+    transforms = transform_submenu(status.get("transforms"))
+    if transforms:
+        items.append(MenuItem("Transform Selection", enabled=idle, submenu=transforms))
     items.append(SEPARATOR)
     add("Open Talkies…", "openWindow:", key=",")
     add("Shortcuts…", "openShortcuts:")
@@ -1416,6 +1435,11 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def pasteContext_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "paste_context"})
+
+        def runTransform_(self, sender):  # noqa: N802
+            name = str(sender.representedObject())
+            # In the background: the socket stays free, so the menu can offer Cancel Editing.
+            self.core.dispatch({"command": "transform", "name": name, "background": True})
 
         def askAssistant_(self, sender):  # noqa: N802
             assistant, preset = str(sender.representedObject()).split(":", 1)

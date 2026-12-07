@@ -16,8 +16,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import gnome_window
+from . import cleanup, gnome_window
 from .llm import notes_providers
+from .transforms import edit_provider_choices
 
 WEB_ROOT = resources.files("talkies") / "web"
 
@@ -97,6 +98,14 @@ class DashboardHandle:
         self.server.server_close()
         if self.thread:
             self.thread.join(timeout=2)
+
+
+def _cleanup_level(behavior: object) -> str | None:
+    """The cleanup level Settings shows; None for a service without the switches."""
+
+    if not all(hasattr(behavior, key) for key in cleanup.CLEANUP_SWITCHES):
+        return None
+    return cleanup.level_of(behavior)
 
 
 class DashboardError(Exception):
@@ -360,6 +369,7 @@ class _DashboardContext:
                 "replacements": [],
                 "snippets": [],
                 "transforms": [],
+                "named_transforms": [],
                 "apps": [],
                 "background": "rich",
             }
@@ -367,6 +377,7 @@ class _DashboardContext:
         behavior = getattr(config, "behavior", None)
         replacements = getattr(config, "replacements", {}) or {}
         notes_provider = str(getattr(behavior, "notes_provider", "local") or "local")
+        edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -382,6 +393,20 @@ class _DashboardContext:
             # Who writes up meetings, and the choices: this computer, and the CLIs installed.
             "notes_provider": notes_provider,
             "notes_providers": notes_providers(notes_provider),
+            # Who edits text (Command Mode, transforms, Rewrite by app, Polished), and the
+            # choices, each saying what it sends and to whom.
+            "edit_provider": edit_provider,
+            "edit_providers": edit_provider_choices(edit_provider),
+            # One level for the cleanup switches, or "custom" (cleanup.py).
+            "cleanup_level": _cleanup_level(behavior),
+            "cleanup_switches": list(cleanup.CLEANUP_SWITCHES),
+            "cloud_edit_timeout": getattr(behavior, "cloud_edit_timeout_seconds", None),
+            # Transforms by name, each with its shortcut ("" for none).
+            "named_transforms": [
+                {"name": name, "instruction": instruction, "key": keys.get(name, "")}
+                for name, instruction in (getattr(config, "named_transforms", {}) or {}).items()
+                for keys in [getattr(config, "transform_keys", {}) or {}]
+            ],
             "switches": {
                 key: getattr(behavior, key)
                 for key in (
@@ -578,6 +603,28 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
 
+    def update_named_transform(self, payload: dict[str, object]) -> dict[str, object]:
+        """Add, change, rename or (no instruction) remove a transform; the settings after."""
+
+        if not hasattr(self.target, "handle"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Settings require the service")
+        instruction = payload.get("instruction")
+        request: dict[str, object] = {
+            "command": "remove_named_transform" if instruction is None else "set_named_transform",
+            "name": str(payload.get("name") or ""),
+        }
+        if instruction is not None:
+            request.update(
+                instruction=str(instruction),
+                key=str(payload.get("key") or ""),
+                previous=str(payload.get("previous") or ""),
+                adding=bool(payload.get("adding")),
+            )
+        response = self.target.handle(request)
+        if not response.get("ok"):
+            raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
+        return self.settings()
+
     def transform(self, transcript_id: int, action: str) -> dict[str, object]:
         """Put a rewritten dictation back as said, or rewrite it again; the row as it is now."""
 
@@ -730,6 +777,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     str(payload.get("app", "")),
                     None if instruction is None else str(instruction),
                 )
+                self._send_json({"ok": True, "settings": settings})
+                return
+            if parsed.path == "/api/named-transforms":
+                settings = self.server.context.update_named_transform(self._read_json())
                 self._send_json({"ok": True, "settings": settings})
                 return
             if parsed.path in MEETING_COMMANDS:

@@ -17,7 +17,8 @@ def test_mac_keycodes_use_x11_style_names() -> None:
     assert macos.mac_key_name(RIGHT_OPTION) == "Alt_R"
     assert macos.mac_key_name(54) == "Super_R"
     assert macos.mac_key_name(79) == "F18"
-    assert macos.mac_key_name(18) == "keycode:18"
+    assert macos.mac_key_name(18) == "1"  # digits, for transform shortcuts
+    assert macos.mac_key_name(50) == "keycode:50"  # ` is not one Talkies names
 
 
 def test_flags_changed_uses_the_device_specific_bit() -> None:

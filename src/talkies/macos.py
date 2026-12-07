@@ -15,12 +15,14 @@ import time
 
 from .hotkeys import (
     DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
+    GENERIC_MODIFIERS,
     KEY_PRESS,
     KEY_RELEASE,
     HotkeyAction,
     HotkeyCallback,
     HotkeyListener,
     KeyEvent,
+    _shortcut_parts,
     parse_binding,
 )
 
@@ -108,6 +110,16 @@ MAC_KEY_NAMES: dict[int, str] = {
     7: "x",
     16: "y",
     6: "z",
+    18: "1",
+    19: "2",
+    20: "3",
+    21: "4",
+    23: "5",
+    22: "6",
+    26: "7",
+    28: "8",
+    25: "9",
+    29: "0",
 }
 
 MAC_KEY_LABELS = {
@@ -160,6 +172,46 @@ MAC_COMMAND_SHORTCUTS: dict[int, str] = {
     _C_KEYCODE: "copy_last",
     _M_KEYCODE: "paste_context",  # the meeting so far, into an assistant's chat box
 }
+
+
+# The tap's own shortcuts, which a transform can't also have (hotkeys.check_shortcut).
+MAC_RESERVED_SHORTCUTS = {
+    "Paste last transcript": "Control+Super+v",
+    "Copy last transcript": "Control+Super+c",
+    "Paste meeting so far": "Control+Super+m",
+}
+# A transform shortcut's modifiers (hotkeys.GENERIC_MODIFIERS) as the flags a key event has.
+_GENERIC_FLAGS = {
+    "Control": _CONTROL_FLAG,
+    "Alt": _OPTION_FLAG,
+    "Shift": _SHIFT_FLAG,
+    "Super": _COMMAND_FLAG,
+}
+assert set(_GENERIC_FLAGS) == set(GENERIC_MODIFIERS)
+
+
+def mac_knows_key(name: str) -> bool:
+    """Whether the event tap can name (and so swallow) this key."""
+    return _key_keycode(name) is not None
+
+
+def shortcut_keys(shortcuts: dict[str, str]) -> dict[int, set[int]]:
+    """Keycode -> the modifier flags it is a transform's shortcut with (see _on_event)."""
+
+    keys: dict[int, set[int]] = {}
+    for binding in shortcuts.values():
+        try:
+            modifiers, key = _shortcut_parts(binding)
+        except ValueError:
+            continue
+        keycode = _key_keycode(key)
+        if keycode is None:
+            continue
+        flags = 0
+        for modifier in modifiers:
+            flags |= _GENERIC_FLAGS[modifier]
+        keys.setdefault(keycode, set()).add(flags)
+    return keys
 
 
 def mac_key_name(keycode: int) -> str:
@@ -252,6 +304,9 @@ class MacHotkeyListener(HotkeyListener):
         self._cancel_keycode = _key_keycode(cancel_key) if cancel_key else None
         self._note_keycode = note_keycode
         self._shortcuts = dict(MAC_COMMAND_SHORTCUTS if shortcuts is None else shortcuts)
+        # Transforms' shortcuts: keycode -> the modifier flags it is one with (swallowed, so
+        # the app in front never sees them).
+        self._transform_keys: dict[int, set[int]] = {}
         # keycode -> whether its key-down was queued, for swallowed keys awaiting key-up.
         self._swallowed: dict[int, bool] = {}
 
@@ -271,6 +326,10 @@ class MacHotkeyListener(HotkeyListener):
     def set_hold_key(self, binding: str) -> None:
         super().set_hold_key(binding)
         self._hold_tokens = _binding_tokens(self.hold_key)
+
+    def set_shortcuts(self, shortcuts: dict[str, str]) -> None:
+        super().set_shortcuts(shortcuts)
+        self._transform_keys = shortcut_keys(shortcuts)
 
     def _interrupt(self) -> None:
         if self._tap_run_loop is not None:
@@ -319,11 +378,18 @@ class MacHotkeyListener(HotkeyListener):
             return True
         if event_type == _KEY_DOWN:
             if self._capture_state != "waiting":
-                if not autorepeat and keycode == self._cancel_keycode and self.machine.recording:
+                if not autorepeat and keycode == self._cancel_keycode and self.recording:
                     # Like Wispr Flow: Esc during dictation cancels it and is not passed on,
                     # so it cannot also close a dialog or clear a field in the target app.
                     self._swallowed[keycode] = True
                     self._queue(KEY_PRESS, keycode)
+                    return True
+                if (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ()):
+                    # A transform's shortcut: Talkies', not the focused app's. Queued as a
+                    # press (and its key-up as a release), so a tap and a hold differ.
+                    self._swallowed[keycode] = not autorepeat
+                    if not autorepeat:
+                        self._queue(KEY_PRESS, keycode)
                     return True
                 command = self._shortcut_command(keycode, flags)
                 if command is not None:

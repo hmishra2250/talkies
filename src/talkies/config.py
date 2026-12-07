@@ -149,6 +149,28 @@ class BehaviorConfig:
     # How long a rewrite by app (see Config.transforms) may take, finding the local model
     # included, before the dictation is pasted as spoken instead.
     transform_timeout_seconds: float = 4.0
+    # Who edits text: Command Mode, transforms, Rewrite by app and the Polished cleanup level.
+    # "local" (the notes model above, on this computer), or "claude-cli" / "codex-cli": these
+    # send the text being edited to Anthropic or OpenAI, so they are only ever chosen by the
+    # user in Settings. The model is the CLI's name for one; empty for its default.
+    edit_provider: str = "local"
+    edit_provider_model: str = ""
+    # How long a subscription CLI may take over a dictation's rewrite or polish before it is
+    # pasted as spoken (they take 2 to 10 seconds; the local model has the timeout above).
+    cloud_edit_timeout_seconds: float = 30.0
+    # How much a dictation is cleaned up: "none", "light", "standard" (the switches as they
+    # come), "polished" (standard, then the edit provider smooths it), or "custom" (the
+    # switches as the user set them). Empty: whichever level the switches match (see cleanup.py).
+    cleanup_level: str = ""
+
+
+# Transforms a new install starts with: no shortcut each, and nothing is sent anywhere until one
+# is used (with the edit provider chosen in Settings; a model on this computer by default).
+DEFAULT_NAMED_TRANSFORMS = {
+    "Fix grammar": "Fix spelling, grammar and punctuation. Change nothing else.",
+    "Make it formal": "Rewrite this in a clear, formal tone.",
+    "Make it shorter": "Make this shorter and clearer, keeping every fact.",
+}
 
 
 # The field of colour behind the window (design system v2, "Glass and gradient"): the rich
@@ -177,6 +199,12 @@ class Config:
     # it is pasted ("Slack" -> "Turn this into a short, friendly Slack message"). None by
     # default; see transforms.py.
     transforms: dict[str, str] = field(default_factory=dict)
+    # Transforms by name: an instruction applied to the selected text, or to a dictation, when
+    # its shortcut is pressed or held ("Make it formal" -> "Rewrite this in a formal tone").
+    # A config with no [named_transforms] table has these; an empty table has none.
+    named_transforms: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_NAMED_TRANSFORMS))
+    # Transform name -> its shortcut, in the hold key's key names ("Control+Alt+f"); optional.
+    transform_keys: dict[str, str] = field(default_factory=dict)
     window: WindowConfig = field(default_factory=WindowConfig)
 
 
@@ -261,6 +289,12 @@ hold_hotkey = true
 note_key = "n"
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
 transform_timeout_seconds = 4
+# Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
+# model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
+edit_provider = "local"
+# How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
+# Empty follows the switches above.
+cleanup_level = ""
 
 [window]
 # The colour behind the window: "rich" (the shoreline gradient), "subtle" or "off".
@@ -270,6 +304,16 @@ background = "rich"
 # they are pasted. None by default; for example: "Slack" = "Turn this into a short, friendly
 # Slack message". If the model isn't running or takes too long, the dictation is pasted as said.
 [transforms]
+
+# Transforms: select text and press a transform's shortcut to rewrite it, or hold the shortcut and
+# speak to dictate and then rewrite. Shortcuts go under [transform_keys], e.g. "Fix grammar" =
+# "Control+Alt+g". An empty table here means no transforms.
+[named_transforms]
+"Fix grammar" = "Fix spelling, grammar and punctuation. Change nothing else."
+"Make it formal" = "Rewrite this in a clear, formal tone."
+"Make it shorter" = "Make this shorter and clearer, keeping every fact."
+
+[transform_keys]
 
 [styles]
 # How dictations read in each kind of app: "as-said", "formal", "casual" (no final full stop)
@@ -321,6 +365,20 @@ def load_config(path: Path | None = None) -> Config:
         for app, instruction in _section(raw, "transforms").items()
         if str(app).strip() and str(instruction).strip()
     }
+    named = (
+        {
+            " ".join(str(name).split()): " ".join(str(instruction).split())
+            for name, instruction in _section(raw, "named_transforms").items()
+            if str(name).strip() and str(instruction).strip()
+        }
+        if "named_transforms" in raw
+        else dict(DEFAULT_NAMED_TRANSFORMS)
+    )
+    keys = {
+        " ".join(str(name).split()): str(binding).strip()
+        for name, binding in _section(raw, "transform_keys").items()
+        if str(binding).strip()
+    }
     background = _section(raw, "window").get("background")
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
@@ -338,6 +396,8 @@ def load_config(path: Path | None = None) -> Config:
         snippets={str(k): str(v) for k, v in snippets.items()},
         styles=styles,
         transforms=transforms,
+        named_transforms=named,
+        transform_keys={name: key for name, key in keys.items() if name in named},
         window=WindowConfig(background=background if background in BACKGROUNDS else "rich"),
     )
 
@@ -465,6 +525,15 @@ def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
 
 def save_transforms(transforms: dict[str, str], path: Path | None = None) -> None:
     _save_table("transforms", transforms, path)
+
+
+def save_named_transforms(
+    transforms: dict[str, str], keys: dict[str, str], path: Path | None = None
+) -> None:
+    """The transforms and their shortcuts, each its own table (an empty one: none at all)."""
+
+    _save_table("named_transforms", transforms, path)
+    _save_table("transform_keys", keys, path)
 
 
 def _header(name: str) -> str:

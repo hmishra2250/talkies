@@ -787,6 +787,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    transform = subparsers.add_parser(
+        "transform",
+        help='rewrite the selected text with a saved transform, such as "Fix grammar"; '
+        "with no name, list them",
+    )
+    transform.add_argument("name", nargs="*", help="the transform's name (see Settings)")
     start = subparsers.add_parser("start", help="begin recording")
     start.add_argument(
         "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
@@ -1159,6 +1165,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": command, **options}
     elif args.command == "speakers":
         return _speakers(args)
+    elif args.command == "transform":
+        return _transform(" ".join(args.name))
     elif args.command == "private":
         request = {
             "command": "set_private",
@@ -1202,6 +1210,23 @@ def main(argv: list[str] | None = None) -> int:
         print(_context_summary(response))
         return 0
     return print_response(response, quiet=False)
+
+
+def _transform(name: str) -> int:
+    """`talkies transform NAME` rewrites the selection; `talkies transform` lists them."""
+
+    if name.strip():
+        return print_response(send_request({"command": "transform", "name": name}), quiet=False)
+    response = send_request({"command": "status"})
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    transforms = response.get("transforms") or []
+    if not transforms:
+        print("No transforms yet: add one in Settings, Transforms.")
+    for entry in transforms:
+        key = f"  ({entry['key']})" if entry.get("key") else ""
+        print(f"  {entry['name']}{key}")
+    return 0
 
 
 def _people(response: dict[str, Any]) -> int:

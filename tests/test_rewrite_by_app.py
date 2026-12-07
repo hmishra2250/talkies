@@ -72,7 +72,8 @@ def test_only_dictations_into_the_app_are_rewritten(tmp_path: Path, monkeypatch)
     assert record["original"] == "The build is green" and record["instruction"] == SLACK
     assert record["app"] == "slack" and record["model"] == "qwen3" and "fallback" not in record
     assert "transform" in metadata["timing"]
-    assert {"kind": "work", "message": "Rewriting", "detail": "Slack"} in states
+    # The pill says what is happening, and offers Cancel (which pastes it as spoken).
+    assert {"kind": "work", "message": "Rewriting", "detail": "Slack", "action": "cancel"} in states
     assert states[-1]["detail"] == "Rewritten for Slack" and states[-1]["action"] == "undo_paste"
 
     _no_model_wanted(monkeypatch)

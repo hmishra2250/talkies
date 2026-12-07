@@ -592,6 +592,10 @@ class TrayIcon:
             self.core.dispatch(mode_request(state, "meeting"))
         elif action in REQUESTS:
             self.core.dispatch(dict(REQUESTS[action]))
+        elif action == "runTransform:" and item.represented:
+            self.core.dispatch(
+                {"command": "transform", "name": item.represented, "background": True}
+            )
         elif action == "askAssistant:" and item.represented:
             assistant, preset = item.represented.split(":", 1)
             self.core.dispatch({"command": "ask", "assistant": assistant, "preset": preset})
