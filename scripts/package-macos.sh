@@ -92,7 +92,7 @@ rm -rf "$BUILD"
 mkdir -p "$BUILD" "$STAGE" "$DIST"
 
 step "Talkies $VERSION: wheel and locked requirements (offline)"
-uv build --wheel "${OFFLINE[@]}" --quiet --out-dir "$BUILD/wheel"
+uv build --wheel ${OFFLINE[@]+"${OFFLINE[@]}"} --quiet --out-dir "$BUILD/wheel"
 uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements.txt \
   --quiet -o "$BUILD/requirements.txt"
 
@@ -105,7 +105,7 @@ step "Packages for macOS $MIN_MACOS and later, from uv's cache"
 # MACOSX_DEPLOYMENT_TARGET picks the wheels built for the oldest supported macOS, not for this
 # Mac (MLX publishes a separate build per macOS release). --link-mode=copy: the bundle must own
 # its files rather than share them with the cache.
-if ! MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" uv pip install "${OFFLINE[@]}" --python "$PY" \
+if ! MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS" uv pip install ${OFFLINE[@]+"${OFFLINE[@]}"} --python "$PY" \
   --python-platform aarch64-apple-darwin --break-system-packages --no-deps --link-mode=copy \
   --quiet -r "$BUILD/requirements.txt" "$BUILD/wheel"/talkies_local-*.whl; then
   die "a wheel for macOS $MIN_MACOS is not in uv's cache (named above). Rerun with --online to

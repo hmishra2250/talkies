@@ -96,10 +96,14 @@ fi
 uv pip freeze --python "$PY" | grep -v '^talkies-local' > "$BUILD/installed.txt"
 if ! diff -q <(grep -v '^ *#' "$BUILD/requirements.txt" | sed 's/ *;.*//' | sort) \
   <(sort "$BUILD/installed.txt") >/dev/null; then
-  echo "Versions that differ from uv.lock (left: locked, right: bundled):"
-  diff <(grep -v '^ *#' "$BUILD/requirements.txt" | sed 's/ *;.*//' | sort) \
-    <(sort "$BUILD/installed.txt") | grep '^[<>]' |
-    grep -v -E 'mlx|pyobjc|^< (colorama|setuptools)' || true
+  # Only what was bundled and isn't uv.lock's: a locked line alone is for another platform or
+  # Python (numpy has one per Python), or a command-line package trimmed below.
+  differ=$(diff <(grep -v '^ *#' "$BUILD/requirements.txt" | sed 's/ *;.*//' | sort) \
+    <(sort "$BUILD/installed.txt") | grep '^>' || true)
+  if [[ -n "$differ" ]]; then
+    echo "Bundled versions that aren't uv.lock's:"
+    echo "$differ"
+  fi
 fi
 SITE="$STDLIB/site-packages"
 [[ -f "$SITE/talkies/gnome_window.py" ]] || { echo "talkies did not install" >&2; exit 1; }
