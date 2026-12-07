@@ -373,7 +373,10 @@ async function loadStats() {
 async function loadSettings() {
   try {
     const response = await getJson("/api/settings");
+    const typing = S.settings?.options?.typing_wpm;
     S.settings = response.settings || {};
+    // The typing speed changed elsewhere (another window, config.toml): time saved is recounted.
+    if (typing !== undefined && S.settings.options?.typing_wpm !== typing) S.insights.clear();
     applyBackground();
     renderNav();
     if (S.page === "dictionary" || S.page === "settings" || S.page === "home") updatePage();
@@ -394,7 +397,10 @@ async function loadHotkey() {
 }
 
 async function loadInsights(days) {
-  if (S.insights.has(days)) return S.insights.get(days);
+  const kept = S.insights.get(days);
+  const typing = S.settings?.options?.typing_wpm;
+  // Kept unless counted at another typing speed than the one set now.
+  if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
   const response = await getJson(`/api/insights?days=${days}`);
   S.insights.set(days, response.insights);
   return response.insights;

@@ -194,8 +194,18 @@ await H.advance(0);
 const after = {{ chosen: chosen("typing_wpm"), lead: lead() }};
 go("settings");
 await H.advance(0);
+const settingsShows = chosen("typing_wpm");
+go("insights");
+await H.advance(0);
+// Changed in another window: the next refresh counts Insights again at that speed.
+typing = 80;
+settings = {{ ...settings, options: {{ ...settings.options, typing_wpm: 80 }} }};
+await loadSettings();
+await load("insights");
+updatePage();
+await H.advance(0);
 return {{ before, after, sent: H.sent("/api/options").map((r) => r.body),
-  settings: chosen("typing_wpm") }};
+  settings: settingsShows, elsewhere: lead() }};
 """,
     )
     assert result["before"] == {
@@ -208,3 +218,4 @@ return {{ before, after, sent: H.sent("/api/options").map((r) => r.body),
         "lead": "Dictating at 120 wpm saved about 1 min over typing at 60 wpm.",
     }
     assert result["settings"] == "60"
+    assert result["elsewhere"].endswith("over typing at 80 wpm."), result

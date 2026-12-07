@@ -35,13 +35,22 @@ APT_PACKAGES=(
   xinput
 )
 
+# The .deb's minimum versions (its Depends line): an older one installed is upgraded.
+declare -A MINIMUM_VERSIONS=([gir1.2-adw-1]=1.5 [python3]=3.11)
+
+# Installed, and at least its minimum version.
+package_ok() {
+  [[ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" == installed ]] || return 1
+  local minimum="${MINIMUM_VERSIONS[$1]:-}"
+  [[ -z "$minimum" ]] ||
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$1")" ge "$minimum"
+}
+
 # Missing a package, not only a command: the window's libraries have no command to look for.
 missing_packages=()
 if command -v dpkg-query >/dev/null 2>&1; then
   for package in "${APT_PACKAGES[@]}"; do
-    if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
-      missing_packages+=("$package")
-    fi
+    package_ok "$package" || missing_packages+=("$package")
   done
 else
   for command in curl ffmpeg pactl xclip xdotool xprop xinput xmodmap notify-send; do
@@ -66,6 +75,13 @@ if [[ ${#missing_packages[@]} -gt 0 ]]; then
   printf 'Installing required Ubuntu/Debian packages: %s\n' "${missing_packages[*]}"
   sudo apt-get update
   sudo apt-get install -y "${missing_packages[@]}"
+  for package in "${!MINIMUM_VERSIONS[@]}"; do
+    if ! package_ok "$package"; then
+      printf 'Talkies needs %s %s or newer; this system has an older one.\n' \
+        "$package" "${MINIMUM_VERSIONS[$package]}" >&2
+      exit 1
+    fi
+  done
 fi
 
 if ! command -v uv >/dev/null 2>&1; then

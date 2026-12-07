@@ -58,7 +58,7 @@ def test_opening_an_old_database_adds_folders_and_keeps_every_row(tmp_path: Path
     assert [row[:width] for row in after] == before
     assert all(row[width] is None for row in after)
     assert [row[width + 1] for row in after][0] == (
-        "send the slides to the design team before lunch!\n"
+        "send the slides to the design team before lunch!\x1f"
         "send the slides to the design team before lunch."
     )
     assert _dump(path, "voice_samples") == voices

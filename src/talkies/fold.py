@@ -29,7 +29,7 @@ def fold(text: str) -> str:
 
 def fold_find(text: str, query: str) -> tuple[int, int] | None:
     """Where ``query`` is in ``text``, compared folded: (start, end) in ``text`` as written,
-    or None."""
+    or None. Found whenever search finds it in ``text``."""
 
     needle = fold(query)
     if not needle:
@@ -37,19 +37,29 @@ def fold_find(text: str, query: str) -> tuple[int, int] | None:
     if text.isascii() and needle.isascii():
         start = text.lower().find(needle)
         return (start, start + len(needle)) if start >= 0 else None
-    # Each character folded on its own, remembering which character each folded one came from.
-    # A combining accent folds to nothing, so it belongs to the letter before it.
+    # Folded a run of text at a time (between spaces), as search folds it whole: a letter and
+    # the marks after it (カ and a combining dakuten, Hangul written as jamo) fold together.
+    # Within a run each folded character is traced to the one it came from where folding
+    # character by character gives the same; otherwise to its place in proportion.
     folded: list[str] = []
     origin: list[int] = []
-    for index, character in enumerate(text):
-        piece = fold(character)
+    for run in re.finditer(r"\s+|\S+", text):
+        piece = fold(run.group())
         folded.append(piece)
-        origin.extend([index] * len(piece))
+        singles = [fold(character) for character in run.group()]
+        if "".join(singles) == piece:
+            for offset, single in enumerate(singles):
+                origin.extend([run.start() + offset] * len(single))
+        else:
+            length = len(run.group())
+            origin.extend(
+                run.start() + min(length - 1, index * length // len(piece))
+                for index in range(len(piece))
+            )
     start = "".join(folded).find(needle)
     if start < 0:
         return None
-    last = origin[start + len(needle) - 1]
-    end = last + 1
+    end = origin[start + len(needle) - 1] + 1
     while end < len(text) and not fold(text[end]):
         end += 1  # the accents on the last letter
     return origin[start], end

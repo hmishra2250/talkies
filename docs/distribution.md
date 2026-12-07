@@ -209,7 +209,10 @@ It writes `dist/talkies_<build>_amd64.deb` (about 90 MB; about 400 MB installed)
 the version and the commit built (`scripts/build-id.sh`, as for the Mac), and is the package's
 version, so apt installs each new build over the last, and `talkies-package.json` records it,
 so the first command after an upgrade sets the user up again even when the version number has
-not changed. `TALKIES_BUILD_ID` sets it by hand. It runs
+not changed. The commit count orders builds, so it needs the whole history: from a shallow clone
+or a copy that isn't a git checkout, set `TALKIES_BUILD_ID` (a version without a hyphen, such as
+`0.1.0+500.ci`) and `TALKIES_BUILD_NUMBER` (a whole number that grows with each build) instead.
+It runs
 offline: the Python is a copy of a uv-managed CPython (3.12 if installed, else 3.13; set
 `TALKIES_PYTHON_VERSION` to choose), and the dependencies come from uv's cache. When the cache
 lacks some of `uv.lock`'s versions, it installs the newest cached versions `pyproject.toml`

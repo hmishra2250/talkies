@@ -243,6 +243,9 @@ class ReadOnlyStore(TranscriptStore):
     date as it opens it; this server only reads, so it leaves that to Talkies itself, and a
     database Talkies has not updated yet is reported as unreadable rather than changed."""
 
+    # Rows not folded or counted yet are worked out as they are read, never written back.
+    read_only = True
+
     def __init__(self, database: Path) -> None:
         self.database = database  # no schema set-up: that writes
 

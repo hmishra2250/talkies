@@ -194,3 +194,49 @@ def test_mcp_search_reads_a_history_not_yet_folded(tmp_path: Path) -> None:
         assert connection.execute(
             "SELECT count(*) FROM transcripts WHERE search_text IS NOT NULL"
         ).fetchone() == (0,)
+
+
+def test_fold_find_traces_letters_whose_marks_fold_with_them() -> None:
+    # Search folds the whole text, so a mark composes with its letter: so must the quote.
+    text = "intro " * 30 + "ガラス and 한 later"
+    for query in ("ガ", "한"):
+        found = fold_find(text, query)
+        assert found is not None and 175 <= found[0] <= found[1] <= 192, query
+
+
+def test_a_query_of_only_accents_finds_nothing(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    _save(store, "dictation", "Élodie")
+    assert store.search(query="́") == []
+
+
+def test_a_match_never_spans_the_text_and_the_text_first_heard(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    _save(store, "dictation", "hello", raw_text="raw")
+    assert store.search(query="hello\nraw") == []
+    assert store.search(query="hello\x1fraw") == []
+
+
+def test_folding_is_done_a_batch_at_a_time(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    for number in range(50):
+        _save(store, "dictation", f"Zoë {number}")
+    with sqlite3.connect(store.database) as connection:
+        connection.execute("UPDATE transcripts SET search_text = NULL")
+    store._FILL_BATCH = 2
+    # Every row is found; this search kept the folded text of five batches, the rest next time.
+    assert len(store.search(query="zoe", limit=100)) == 50
+    with sqlite3.connect(store.database) as connection:
+        left = connection.execute("SELECT count(*) FROM transcripts WHERE search_text IS NULL")
+        assert left.fetchone() == (40,)
+
+
+def test_an_unmigrated_history_read_only_still_has_stats_and_insights(tmp_path: Path) -> None:
+    database = tmp_path / "history.sqlite3"
+    shutil.copyfile(
+        Path(__file__).with_name("fixtures") / "history-before-folders.sqlite3", database
+    )
+    readonly = mcp.ReadOnlyStore(database)
+    stats = readonly.stats()
+    assert stats["count"] == 5 and stats["total_words"] == 9  # as History shows it
+    assert readonly.insights(days=0)["words"] >= 9

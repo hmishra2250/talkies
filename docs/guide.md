@@ -758,9 +758,9 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 
 The installer:
 
-1. Installs the Ubuntu/Debian packages that are missing with `apt`: the audio and desktop tools,
-   and GTK 4, libadwaita, WebKitGTK 6 and bubblewrap for the window (the same packages the
-   `.deb` depends on).
+1. Installs the Ubuntu/Debian packages that are missing, or older than Talkies needs, with
+   `apt`: the audio and desktop tools, and GTK 4, libadwaita 1.5 or newer, WebKitGTK 6 and
+   bubblewrap for the window (the same packages the `.deb` depends on).
 2. Installs `uv` when it is missing.
 3. Installs Talkies as an isolated `uv tool`.
 4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).

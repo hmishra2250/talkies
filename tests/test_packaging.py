@@ -67,6 +67,38 @@ def test_each_commit_builds_a_different_identity(tmp_path: Path) -> None:
     dirty = _build_id(repo)
     assert dirty.startswith(second + ".dirty") and dirty != second
     assert _build_id(repo, env={"TALKIES_BUILD_ID": "1.2.3+local"}) == "1.2.3+local"
+    assert _build_id(repo, "--number", env={"TALKIES_BUILD_NUMBER": "90"}) == "90"
+
+
+@pytest.mark.skipif(GIT is None, reason="needs git")
+def test_a_build_without_the_whole_history_is_numbered_by_hand(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "src/talkies").mkdir(parents=True)
+    shutil.copy(SCRIPTS / "build-id.sh", repo / "scripts")
+    shutil.copy(REPO / "src/talkies/__init__.py", repo / "src/talkies")
+    with pytest.raises(subprocess.CalledProcessError) as refused:
+        _build_id(repo)  # not a git checkout: its count would order it before every build
+    assert "TALKIES_BUILD_NUMBER" in refused.value.stderr
+    by_hand = {"TALKIES_BUILD_ID": "0.1.0+500.ci", "TALKIES_BUILD_NUMBER": "500"}
+    assert _build_id(repo, env=by_hand) == "0.1.0+500.ci"
+    assert _build_id(repo, "--number", env=by_hand) == "500"
+    for wrong in (
+        {**by_hand, "TALKIES_BUILD_ID": "1.0-"},
+        {**by_hand, "TALKIES_BUILD_NUMBER": "5a"},
+    ):
+        with pytest.raises(subprocess.CalledProcessError):
+            _build_id(repo, env=wrong)
+    # A shallow clone counts one commit: refused too.
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "one")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "two")
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(shallow))
+    with pytest.raises(subprocess.CalledProcessError) as refused:
+        _build_id(shallow)
+    assert "shallow" in refused.value.stderr
 
 
 def test_the_packages_carry_the_build_identity() -> None:
@@ -168,6 +200,17 @@ def test_the_source_install_looks_for_missing_packages_not_only_commands() -> No
     script = (SCRIPTS / "install.sh").read_text()
     assert "dpkg-query -W -f='${db:Status-Status}'" in script
     assert 'sudo apt-get install -y "${missing_packages[@]}"' in script
+
+
+def test_the_source_install_asks_for_the_debs_minimum_versions() -> None:
+    script = (SCRIPTS / "package-linux.sh").read_text()
+    depends = re.search(r"^Depends: (.*)$", script, re.MULTILINE).group(1)
+    minimums = dict(re.findall(r"([\w.+-]+) \(>= ([^)]+)\)", depends))
+    minimums.pop("libc6")
+    install_script = (SCRIPTS / "install.sh").read_text()
+    declared = re.search(r"^declare -A MINIMUM_VERSIONS=\((.*)\)$", install_script, re.MULTILINE)
+    assert declared, "install.sh declares no minimum versions"
+    assert dict(re.findall(r"\[([^\]]+)\]=(\S+)", declared.group(1))) == minimums
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")

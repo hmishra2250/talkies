@@ -116,7 +116,8 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   (`fold.py`: NFKC, case folded, accents off), which History, `talkies history --search`, the MCP
   server and Ask search; and `word_count` for dictations and notes, which the stats the window
   polls and Insights add up in SQL without reading any text. Both are filled for existing history
-  when the store opens and for new or changed rows when next needed; a plain-SQL trigger empties
+  when the store opens and for new or changed rows when next needed (100 rows to a write
+  transaction, so a transcript being saved never waits long); a plain-SQL trigger empties
   them whenever `text` or `raw_text` changes, so a row changed by an older Talkies is redone. A
   read-only reader (the MCP server) folds and counts unfilled rows as it reads them.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected

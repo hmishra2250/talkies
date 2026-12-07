@@ -26,6 +26,9 @@ from .fold import fold
 CHUNK_CHARS = 1500
 # Room left in the model's window for its answer: a few sentences or short bullets.
 REPLY_ROOM = 2_000
+# Room for what a provider puts between the instructions and the prompt (a CLI given one text
+# joins them with a blank line).
+JOIN_ROOM = 16
 # The most excerpts sent, even to a model with a far larger window: less leaves the computer,
 # and past this the best passages are already in.
 MAX_EXCERPT_CHARS = 40_000
@@ -167,16 +170,17 @@ def choose(
     budget: int,
     *,
     cost: Callable[[Passage], int] | None = None,
-    opening: Callable[[int], int] | None = None,
+    opening: Callable[[int, int], int] | None = None,
     text_limit: int | None = None,
 ) -> list[Passage]:
     """The best passages that fit in ``budget``, then the written notes of the meetings they
     come from, while those fit too. A passage costs ``cost`` (its length, unless given), and
-    the first from a meeting also ``opening`` (that meeting's header in the request); the
+    the first from a meeting also ``opening(meeting id, how many meetings with it)`` (that
+    meeting's header in the request); the
     passages' own text comes to no more than ``text_limit`` (``budget``, unless given)."""
 
     cost = cost or (lambda passage: len(passage.text))
-    opening = opening or (lambda _meeting_id: 0)
+    opening = opening or (lambda _meeting_id, _number: 0)
     text_limit = budget if text_limit is None else text_limit
     chosen: list[Passage] = []
     opened: set[int] = set()
@@ -184,7 +188,9 @@ def choose(
 
     def take(passage: Passage) -> None:
         nonlocal used, text
-        extra = cost(passage) + (0 if passage.meeting_id in opened else opening(passage.meeting_id))
+        extra = cost(passage)
+        if passage.meeting_id not in opened:
+            extra += opening(passage.meeting_id, len(opened) + 1)
         if used + extra > budget or text + len(passage.text) > text_limit:
             return
         chosen.append(passage)
@@ -268,19 +274,21 @@ def fit(
     window_chars: int,
 ) -> tuple[list[Passage], str, dict[str, int]]:
     """The passages that fit the model's window, the prompt holding them and their meetings'
-    references. The whole request counts (SYSTEM_PROMPT and the prompt as built_prompt writes
-    it), with REPLY_ROOM left for the answer; the excerpts come to MAX_EXCERPT_CHARS at most.
+    references. The whole request counts (SYSTEM_PROMPT and the prompt as build_prompt writes
+    it, and JOIN_ROOM between them), with REPLY_ROOM left for the answer; the excerpts come to
+    MAX_EXCERPT_CHARS at most.
     Nothing chosen: not even one passage fits."""
 
-    limit = window_chars - REPLY_ROOM
+    limit = window_chars - REPLY_ROOM - JOIN_ROOM
     budget = limit - len(SYSTEM_PROMPT) - len(build_prompt(question, []))
-    widest = f"M{max(1, len(rows))}"  # the longest reference any meeting can have
+    # The nth meeting taken costs the header of a reference with n's digits: references are
+    # given out oldest first, but n meetings have M1 to Mn whichever has which.
     chosen = choose(
         ranked,
         notes,
         budget,
         cost=passage_cost,
-        opening=lambda meeting_id: meeting_cost(widest, rows[meeting_id]),
+        opening=lambda meeting_id, number: meeting_cost(f"M{number}", rows[meeting_id]),
         text_limit=MAX_EXCERPT_CHARS,
     )
     prompt, refs = request(question, chosen, rows)

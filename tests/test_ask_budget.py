@@ -14,8 +14,11 @@ REPLY_ROOM = ask.REPLY_ROOM
 
 
 def _sent(provider: FakeProvider) -> int:
+    """The request as the longest-joining provider sends it (Codex: one text, a blank line
+    between the instructions and the prompt)."""
+
     [(system, prompt)] = provider.calls
-    return len(system) + len(prompt)
+    return len(f"{system}\n\n{prompt}")
 
 
 def test_many_short_matches_fit_a_small_window(tmp_path: Path, monkeypatch) -> None:
@@ -72,3 +75,23 @@ def test_a_window_too_small_for_any_passage_says_so(tmp_path: Path, monkeypatch)
     refused = instance.handle({"command": "ask_meetings", "question": "rollout"})
     assert refused["ok"] is False and "too small" in refused["error"]
     assert provider.calls == []
+
+
+def test_a_request_that_fits_exactly_is_sent(tmp_path: Path, monkeypatch) -> None:
+    # Ten meetings found, one passage ranked: its meeting is M1, and is charged as M1.
+    provider = FakeProvider("Yes [M1].", cloud=False)
+    instance = _asking(tmp_path, monkeypatch, provider)
+    for number in range(9):
+        _meeting(instance, f"The prerollout checklist, part {number}.", days_ago=number + 1)
+    meeting = _meeting(instance, "The rollout is on track.")
+    rows = {meeting: instance.store.get(meeting)}
+    passage = ask.Passage(meeting, "The rollout is on track.", 0)
+    prompt, _refs = ask.request("rollout", [passage], rows)
+    provider.window_chars = len(ask.SYSTEM_PROMPT) + len(prompt) + ask.JOIN_ROOM + REPLY_ROOM
+    answer = instance.handle({"command": "ask_meetings", "question": "rollout"})
+    assert answer["ok"], answer
+    assert [source["id"] for source in answer["sources"]] == [meeting]
+    provider.window_chars -= 1
+    provider.calls.clear()
+    refused = instance.handle({"command": "ask_meetings", "question": "rollout"})
+    assert refused["ok"] is False and provider.calls == []

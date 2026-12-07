@@ -29,6 +29,7 @@ VOICE_NOTES_APP = "Voice notes"
 SCHEMA_VERSION = 2
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
+SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
 class TranscriptStore:
@@ -142,8 +143,8 @@ class TranscriptStore:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         # The history kept so far, folded and counted now rather than when first needed.
         with self._connect() as connection:
-            self._fold_unfolded(connection)
-            self._words(connection)
+            self._fold_unfolded(connection, batches=1_000_000)
+            self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -183,70 +184,83 @@ class TranscriptStore:
         return True
 
     _UNCOUNTED = "word_count IS NULL AND mode != 'meeting'"
-    # A row's words: as counted, else counted as read (talkies_words, see _words).
-    _WORDS = "coalesce(word_count, talkies_words(text))"
+    # A batch is filled in its own short write transaction, so a transcript being saved meanwhile
+    # waits at most one batch. A search or a stats poll fills a few; the rest are folded or
+    # counted as read (see search and _words), and filled by the next.
+    _FILL_BATCH = 100
+    _FILL_BATCHES_WHEN_ASKED = 5
+    # Set by a store that only reads (the MCP server's): it never writes what it works out.
+    read_only = False
 
-    def _words(self, connection: sqlite3.Connection) -> None:
-        """Count the words of the dictations and notes saved or changed since last counted (the
-        MCP server's read-only history is left as it is), and let a query count any still not
-        counted as it reads them."""
+    def _words_sql(self, connection: sqlite3.Connection) -> str:
+        """A row's words in a query: as counted, else counted as read (talkies_words)."""
 
         connection.create_function("talkies_words", 1, _word_count, deterministic=True)
-        if not self._has_column(connection, "word_count"):
-            return
-        if (
-            connection.execute(
-                f"SELECT 1 FROM transcripts WHERE {self._UNCOUNTED} LIMIT 1"
-            ).fetchone()
-            is None
-        ):
-            return
-        try:
-            connection.execute("BEGIN IMMEDIATE")
-        except sqlite3.OperationalError:
-            return
-        try:
-            while rows := connection.execute(
-                f"SELECT id, text FROM transcripts WHERE {self._UNCOUNTED} LIMIT 500"
-            ).fetchall():
-                connection.executemany(
-                    "UPDATE transcripts SET word_count = ? WHERE id = ?",
-                    [(_word_count(text), row_id) for row_id, text in rows],
-                )
-            connection.commit()
-        except sqlite3.Error:
-            connection.rollback()
+        if self._has_column(connection, "word_count"):
+            return "coalesce(word_count, talkies_words(text))"
+        return "talkies_words(text)"  # a history not brought up to date (read-only)
 
-    def _fold_unfolded(self, connection: sqlite3.Connection) -> None:
-        """Fold the rows saved or changed since the last search, keeping the folded text. A
-        read-only history (the MCP server's) is left as it is: search folds those rows as it
-        reads them."""
+    def _words(self, connection: sqlite3.Connection, *, batches: int | None = None) -> None:
+        """Count the words of the dictations and notes saved or changed since last counted."""
 
-        if not self._has_column(connection, "search_text"):
+        if self._has_column(connection, "word_count"):
+            self._fill(
+                connection,
+                f"SELECT id, text FROM transcripts WHERE {self._UNCOUNTED}",
+                "UPDATE transcripts SET word_count = ? WHERE id = ?",
+                lambda row: _word_count(row[1]),
+                batches=batches or self._FILL_BATCHES_WHEN_ASKED,
+            )
+
+    def _fold_unfolded(self, connection: sqlite3.Connection, *, batches: int | None = None) -> None:
+        """Fold the rows saved or changed since last folded, keeping the folded text."""
+
+        if self._has_column(connection, "search_text"):
+            self._fill(
+                connection,
+                "SELECT id, text, raw_text FROM transcripts WHERE search_text IS NULL",
+                "UPDATE transcripts SET search_text = ? WHERE id = ?",
+                lambda row: _folded(row[1], row[2]),
+                batches=batches or self._FILL_BATCHES_WHEN_ASKED,
+            )
+
+    def _fill(
+        self,
+        connection: sqlite3.Connection,
+        select: str,
+        update: str,
+        compute: Any,
+        *,
+        batches: int,
+    ) -> None:
+        """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
+        each batch read and written in one transaction (a row changed meanwhile is not given a
+        value worked out from its old text). Never on a read-only store; a busy database is left
+        for next time."""
+
+        if self.read_only:
             return
-        if (
-            connection.execute(
-                "SELECT 1 FROM transcripts WHERE search_text IS NULL LIMIT 1"
-            ).fetchone()
-            is None
-        ):
-            return
-        try:
-            connection.execute("BEGIN IMMEDIATE")
-        except sqlite3.OperationalError:
-            return  # read-only, or busy writing: folded as searched this time
-        try:
-            # In batches: a long history's meetings are not all held at once.
-            while rows := connection.execute(
-                "SELECT id, text, raw_text FROM transcripts WHERE search_text IS NULL LIMIT 200"
-            ).fetchall():
-                connection.executemany(
-                    "UPDATE transcripts SET search_text = ? WHERE id = ?",
-                    [(_folded(text, raw), row_id) for row_id, text, raw in rows],
-                )
-            connection.commit()
-        except sqlite3.Error:
-            connection.rollback()
+        for _ in range(batches):
+            if connection.execute(f"{select} LIMIT 1").fetchone() is None:
+                return
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                if _busy(exc):
+                    return  # another writer: worked out as read this time
+                raise
+            try:
+                rows = connection.execute(f"{select} LIMIT {self._FILL_BATCH}").fetchall()
+                connection.executemany(update, [(compute(row), row[0]) for row in rows])
+                connection.commit()
+            except sqlite3.OperationalError as exc:
+                connection.rollback()
+                if _busy(exc):
+                    return
+                raise
+            except BaseException:
+                connection.rollback()
+                raise
 
     def save(
         self,
@@ -294,6 +308,18 @@ class TranscriptStore:
     )
     _NOT_EMPTY = "NOT (mode = 'dictation' AND status != 'failed' AND trim(coalesce(text, '')) = '')"
 
+    def _not_empty(self, connection: sqlite3.Connection) -> str:
+        """_NOT_EMPTY, deciding from the counted words where it can: a dictation with words is
+        not empty, without its text being read. One with none counted (or not counted yet) is
+        looked at as _NOT_EMPTY does (a tab alone has no words but isn't empty to trim)."""
+
+        if not self._has_column(connection, "word_count"):
+            return self._NOT_EMPTY
+        return (
+            "NOT (mode = 'dictation' AND status != 'failed' AND coalesce(word_count, 0) = 0 "
+            "AND trim(coalesce(text, '')) = '')"
+        )
+
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
         return self.search(limit=limit)
 
@@ -325,8 +351,13 @@ class TranscriptStore:
             parameters.append(mode)
         if query:
             # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
-            clauses.append("instr({folded}, ?) > 0")
-            parameters.append(fold(query))
+            needle = fold(query)
+            if needle and SEARCH_SEPARATOR not in needle:
+                clauses.append("instr({folded}, ?) > 0")
+                parameters.append(needle)
+            else:
+                # Nothing but accents (folded to nothing) finds nothing, not everything.
+                clauses.append("0")
         if status:
             clauses.append("status = ?")
             parameters.append(status)
@@ -858,14 +889,19 @@ class TranscriptStore:
         now = datetime.now().astimezone()
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week = now - timedelta(days=7)
-        # As _valid_wpm_duration has it: at least a second, at most MAX_PLAUSIBLE_WPM.
+        # As _valid_wpm_duration has it: at least a second, finite (9e999 is SQLite's infinity;
+        # NaN is stored as NULL), at most MAX_PLAUSIBLE_WPM.
         timed = (
             f"words > 0 AND duration_seconds >= {MIN_WPM_SAMPLE_SECONDS} "
-            "AND duration_seconds < 1e9 "
+            "AND duration_seconds < 9e999 "
             f"AND words * 60.0 / duration_seconds <= {MAX_PLAUSIBLE_WPM}"
         )
         with self._connect() as connection:
             self._words(connection)
+            words = self._words_sql(connection)
+            not_empty = self._not_empty(connection)
+            # Both counts from one snapshot of the history, not two moments apart.
+            connection.execute("BEGIN")
             # Only dictations can be empty (_NOT_EMPTY): the rest are counted from the index.
             others = connection.execute(
                 "SELECT mode, status, COUNT(*) FROM transcripts WHERE mode != 'dictation' "
@@ -880,11 +916,12 @@ class TranscriptStore:
                           coalesce(sum(words), 0),
                           coalesce(sum(CASE WHEN {timed} THEN words END), 0),
                           coalesce(sum(CASE WHEN {timed} THEN duration_seconds END), 0.0)
-                   FROM (SELECT status, created_at, duration_seconds, {self._WORDS} AS words
-                         FROM transcripts WHERE mode = 'dictation' AND {self._NOT_EMPTY})
+                   FROM (SELECT status, created_at, duration_seconds, {words} AS words
+                         FROM transcripts WHERE mode = 'dictation' AND {not_empty})
                    GROUP BY status""",
                 (today.isoformat(), week.isoformat()),
             ).fetchall()
+            connection.commit()
         by_status: dict[str, int] = {}
         by_mode: dict[str, int] = {}
         for mode, status, count in [*others, *(("dictation", *row[:2]) for row in dictations)]:
@@ -927,11 +964,10 @@ class TranscriptStore:
         with self._connect() as connection:
             self._words(connection)
             rows = connection.execute(
-                f"""SELECT created_at, {self._WORDS}, duration_seconds, mode, status, app_name,
-                          edited_at
+                f"""SELECT created_at, {self._words_sql(connection)}, duration_seconds, mode,
+                          status, app_name, edited_at
                    FROM transcripts WHERE status != 'failed' AND mode IN ('dictation', 'note')
-                   AND """
-                + self._NOT_EMPTY
+                   AND {self._not_empty(connection)}"""
             ).fetchall()
         entries = []
         for created, words, duration, mode, _status, app_name, edited_at in rows:
@@ -1090,6 +1126,10 @@ class TranscriptStore:
         ]
 
 
+def _busy(error: sqlite3.OperationalError) -> bool:
+    return any(word in str(error).lower() for word in ("locked", "busy"))
+
+
 def _word_count(text: object) -> int:
     return len(str(text or "").split())
 
@@ -1097,8 +1137,10 @@ def _word_count(text: object) -> int:
 def _folded(text: object, raw_text: object) -> str:
     """A row's text and the text first heard, as search compares them (fold.py)."""
 
+    # Apart by a character no query has (a search is one line of text, and fold keeps control
+    # characters as they are), so no match spans the end of one and the start of the other.
     folded = fold(str(text or ""))
-    return folded + "\n" + fold(str(raw_text)) if raw_text else folded
+    return folded + SEARCH_SEPARATOR + fold(str(raw_text)) if raw_text else folded
 
 
 def _streaks(active: set[Any], today: Any) -> dict[str, int]:
