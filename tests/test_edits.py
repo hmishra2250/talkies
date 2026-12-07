@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from test_service import FakeTranscriber, service
 
 from talkies import daemon, edits, linux_context
@@ -345,7 +346,10 @@ def test_the_helpers_watch_reports_fixes_as_json_lines(monkeypatch) -> None:
 
 
 def test_the_dictionary_offers_what_was_fixed_in_an_app(tmp_path: Path) -> None:
-    from test_web_app import run_page
+    from test_web_app import NODE, run_page
+
+    if NODE is None:
+        pytest.skip("node runs the window's script")
 
     result = run_page(
         tmp_path,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from test_service import service
-from test_web_app import run_page
+from test_web_app import NODE, run_page
 
 from talkies import config as config_module
 from talkies import dashboard, diarize
@@ -151,6 +151,8 @@ def test_option_values_lists_what_the_window_shows() -> None:
     assert set(values) == {*CHOICES, *NUMBERS, *TEXTS}
 
 
+needs_node = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+
 # --- the page ------------------------------------------------------------------------------------
 
 PAGE = """
@@ -180,6 +182,7 @@ const change = (key, value, number) =>
 """
 
 
+@needs_node
 def test_settings_groups_the_new_settings_and_saves_a_choice(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -224,6 +227,7 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
     assert result["detection"] == "auto" and result["retention"] == "90"
 
 
+@needs_node
 def test_a_typed_setting_survives_a_redraw_and_is_saved_when_left(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
@@ -249,6 +253,7 @@ return { kept, sent: H.sent("/api/options").map((r) => r.body), draft: S.optDraf
     }
 
 
+@needs_node
 def test_a_value_set_by_hand_is_shown_and_keeping_no_audio_hides_its_retention(
     tmp_path: Path,
 ) -> None:
@@ -285,6 +290,7 @@ return { offered: page().includes('data-key="screen_ocr"'),
 """
 
 
+@needs_node
 def test_screen_reading_is_offered_on_a_mac_and_says_when_it_needs_permission(
     tmp_path: Path,
 ) -> None:
@@ -294,6 +300,7 @@ def test_screen_reading_is_offered_on_a_mac_and_says_when_it_needs_permission(
     }
 
 
+@needs_node
 def test_linux_has_no_screen_reading_switch(tmp_path: Path) -> None:
     linux = run_page(tmp_path, PAGE + SCREEN, search="?skin=gnome")
     assert linux == {"offered": False, "needed": False}
