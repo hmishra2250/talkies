@@ -112,6 +112,9 @@ class BehaviorConfig:
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
     separate_speakers: bool = True
+    # How: "nemotron" (Nemotron finds who spoke when, voiceprints split anyone it ran together),
+    # "classic" (pyannote segmentation and clustering), or "auto": Nemotron once downloaded.
+    speaker_separation: str = "auto"
     # Recognise people named in earlier meetings by their voice (kept on this machine only).
     remember_voices: bool = True
     # "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations
@@ -230,6 +233,8 @@ spoken_lists = true
 remove_verbal_tics = true
 # After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
 separate_speakers = true
+# How: "auto" (Nemotron once downloaded, else the classic way), "nemotron" or "classic".
+speaker_separation = "auto"
 # Name people you named in earlier meetings by their voice (voiceprints stay on this computer).
 remember_voices = true
 # Your dictionary words are spelled your way when the transcript nearly has them.

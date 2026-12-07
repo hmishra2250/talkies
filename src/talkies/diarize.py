@@ -4,7 +4,9 @@ A meeting is recorded in stereo: the microphone on the left, what the computer p
 right. The channel already says whether a line was the user's ("you") or the call's ("them");
 this module tells the people on the call apart. It runs pyannote segmentation 3.0 and a
 speaker-embedding model through sherpa-onnx, clusters the voices it hears, and gives each one
-an average voiceprint, so a name given once can be recognised in later meetings.
+an average voiceprint, so a name given once can be recognised in later meetings. Where
+Nemotron-3-Diarization is downloaded it finds who spoke when instead (see ``METHODS``), and the
+same voiceprints split any speaker it ran together.
 
 It runs in a short-lived process of its own (``python -m talkies.diarize``): sherpa-onnx ends
 its whole process on some inputs (k2-fsa/sherpa-onnx#4288), and the models' memory goes back
@@ -107,6 +109,37 @@ YOU_SIMILARITY = 0.5
 ROOM_MIN_SECONDS = 20.0
 ENROLL_SECONDS = 60.0
 ENROLL_MIN_SECONDS = 1.5
+
+# How voices are told apart: "nemotron" (Nemotron-3-Diarization finds who spoke when, the
+# voiceprints above split any speaker it ran together), "classic" (pyannote segmentation and
+# clustering through sherpa-onnx, as before), or "auto": Nemotron once it is downloaded.
+METHODS = ("auto", "nemotron", "classic")
+# Nemotron reports, every 10 ms, how likely each of up to 8 speakers is to be talking. Turning
+# that into turns was tuned on two AMI series (ES2004, IS1009), each series' setting picked on
+# the other one: on ES the best was threshold 0.3, pad 0.1 s; on IS, 0.6 and 0.05 s; both
+# bridged gaps under 1 s. One setting has to serve every meeting: of the 186 tried, only four
+# came within 0.3 of the best on both series, all at threshold 0.5, halfway between the two;
+# this is the best of them (5.39% errors vs 5.25 on ES, 7.18 vs 6.89 on IS), with the wider
+# pad, the same bridge, and the shortest turn the classic way keeps. Bridging matters most:
+# without it each pause inside a sentence ends a turn, and errors more than double.
+NEMOTRON_FRAME = 0.01  # seconds per row of Nemotron's output
+SPEECH_THRESHOLD = 0.5
+SPEECH_PAD = 0.1  # seconds added to each side of what Nemotron hears
+SPEECH_BRIDGE = 1.0  # a speaker's pauses shorter than this stay inside one turn
+SPEECH_SHORTEST = MIN_SPEECH_ON
+# Nemotron sometimes hears two quiet people as one speaker (two of four in AMI IS1009a). Each
+# of its speakers is cut in two by clustering their turn prints; the halves become two voices
+# when both were heard for half a minute (the bar for a voice of its own, as FRAGMENT_SECONDS)
+# and their voiceprints match below 0.55. On six AMI meetings the two people run together
+# matched at 0.49 (75 s and 72 s) and one person's two halves at 0.59 or more whenever both had
+# 30 s: 0.55 sits between them, and is MIXED_SIMILARITY's line too. Every setting tried, 0.5 to
+# 0.85 and 15 or 30 s, beat the classic way on all six; 0.6 and above split one person in
+# IS1009b (2.84 -> 3.84% errors). Speakers are never merged: Nemotron joining two people is the
+# mistake it makes, splitting one person in two is not, and re-clustering every turn joined two
+# people in IS1009 (21-25% errors).
+SPLIT_SECONDS = 30.0
+SPLIT_SIMILARITY = 0.55
+SPLIT_MIN_TURNS = 4  # turns with a print, at least, to cut a speaker in two
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,6 +375,139 @@ def refine_turns(turns: list[Turn], prints: Any, alone: list[float]) -> list[Tur
     )
 
 
+def speech_turns(
+    probs: Any,
+    seconds: float,
+    *,
+    threshold: float = SPEECH_THRESHOLD,
+    pad: float = SPEECH_PAD,
+    bridge: float = SPEECH_BRIDGE,
+    shortest: float = SPEECH_SHORTEST,
+) -> list[Turn]:
+    """Turns from Nemotron's speaker activity (a row per 10 ms, a column per speaker).
+
+    Each speaker's frames above ``threshold`` are runs of speech, widened by ``pad`` on each
+    side and kept within the recording's ``seconds``; runs less than ``bridge`` apart are one
+    turn, and a turn shorter than ``shortest`` is dropped.
+    """
+
+    import numpy as np
+
+    probs = np.asarray(probs, dtype=np.float32)
+    if probs.size == 0:
+        return []
+    probs = probs.reshape(-1, probs.shape[-1])
+    raw: list[tuple[float, float, int]] = []
+    for speaker in range(probs.shape[1]):
+        edges = np.diff(np.concatenate([[0], (probs[:, speaker] > threshold).astype(int), [0]]))
+        starts = np.where(edges == 1)[0] * NEMOTRON_FRAME
+        ends = np.where(edges == -1)[0] * NEMOTRON_FRAME
+        joined: list[list[float]] = []
+        for start, end in zip(starts, ends, strict=True):
+            start, end = max(0.0, start - pad), min(seconds, end + pad)
+            if joined and start - joined[-1][1] < bridge:
+                joined[-1][1] = max(joined[-1][1], end)
+            else:
+                joined.append([start, end])
+        raw += [(float(a), float(b), speaker) for a, b in joined if b - a >= shortest]
+    # Speech heard only in the last moment (or past the end) has no audio to print.
+    return _numbered([turn for turn in raw if turn[0] < seconds - 0.05])
+
+
+def split_voices(
+    turns: list[Turn],
+    prints: Any,
+    alone: list[float],
+    voiceprint: Any = None,
+) -> list[Turn]:
+    """Each voice cut in two where it is two people (see ``SPLIT_SIMILARITY``); none merged.
+
+    ``prints`` and ``alone`` hold each turn's voiceprint and the seconds it was heard alone.
+    A voice's turns with a print are clustered into two halves; the others go with the
+    nearest turn of the voice that has one. ``voiceprint(turns)`` gives a half's print (in
+    ``separate``, ``_voiceprint`` of the whole turns); without it, its turn prints averaged.
+    """
+
+    import numpy as np
+    import sherpa_onnx
+
+    if len(turns) < SPLIT_MIN_TURNS or len(prints) != len(turns) or len(alone) != len(turns):
+        return turns
+    prints = np.asarray(prints, dtype=np.float32)
+    clear = np.asarray(alone, dtype=np.float32)
+    usable = (clear >= TURN_PRINT_MIN) & np.any(prints != 0, axis=1)
+    voice = np.array([turn.voice for turn in turns])
+    starts = np.array([turn.start for turn in turns])
+    ends = np.array([turn.end for turn in turns])
+    length = ends - starts
+
+    def print_of(member: Any) -> Any:
+        if voiceprint is not None:
+            return voiceprint([turns[i] for i in member])
+        centre = (prints[member] * clear[member, None]).sum(0)
+        norm = float(np.linalg.norm(centre))
+        return centre / norm if norm else None
+
+    label = voice.copy()
+    fresh = int(voice.max()) + 1
+    for key in sorted(set(voice.tolist())):
+        printed = np.where(usable & (voice == key))[0]
+        if len(printed) < SPLIT_MIN_TURNS:
+            continue
+        clustering = sherpa_onnx.FastClustering(
+            sherpa_onnx.FastClusteringConfig(num_clusters=2, threshold=THRESHOLD)
+        )
+        half = np.full(len(turns), -1)
+        half[printed] = clustering(np.ascontiguousarray(prints[printed]))
+        for index in np.where((voice == key) & ~usable)[0]:
+            gaps = np.maximum(
+                np.maximum(starts[printed] - ends[index], starts[index] - ends[printed]), 0.0
+            )
+            half[index] = half[printed[np.argmin(gaps)]]
+        members = [np.where((voice == key) & (half == side))[0] for side in (0, 1)]
+        if min(float(length[member].sum()) for member in members) < SPLIT_SECONDS:
+            continue
+        a, b = (print_of(member) for member in members)
+        if a is None or b is None or float(np.dot(a, b)) >= SPLIT_SIMILARITY:
+            continue
+        label[members[1]] = fresh
+        fresh += 1
+    return _numbered(
+        [(turn.start, turn.end, int(key)) for turn, key in zip(turns, label, strict=True)]
+    )
+
+
+def uses_nemotron(method: str, num_speakers: int = 0) -> bool:
+    """Whether ``separate`` finds who spoke when with Nemotron (see ``METHODS``).
+
+    "auto" leaves a known number of speakers to the classic way, which can be told it.
+    Asked for but not downloaded (or not installed), Nemotron gives way to the classic way.
+    """
+
+    if method == "classic" or (method != "nemotron" and num_speakers > 0):
+        return False
+    try:
+        from . import nemotron
+
+        return bool(nemotron.available())
+    except Exception as exc:  # noqa: BLE001 - a missing engine means the classic way
+        LOG.debug("Nemotron unavailable: %s", exc)
+        return False
+
+
+def configured_method() -> str:
+    """The ``[behavior] speaker_separation`` setting, "auto" when unset or not one of ours."""
+
+    from .config import load_config
+
+    try:
+        method = str(load_config().behavior.speaker_separation)
+    except Exception as exc:  # noqa: BLE001 - an unreadable config still separates voices
+        LOG.debug("Couldn't read the speaker separation setting: %s", exc)
+        return "auto"
+    return method if method in METHODS else "auto"
+
+
 def separate(
     samples: Any,
     *,
@@ -350,14 +516,90 @@ def separate(
     threads: int = 2,
     offline: bool = True,
     embedding_model: str = "",
+    method: str = "auto",
 ) -> dict[str, Any]:
-    """Who spoke when, and a voiceprint per voice. Runs in this process: see ``run``."""
+    """Who spoke when, and a voiceprint per voice. Runs in this process: see ``run``.
+
+    ``method`` is one of ``METHODS``. Both ways give the same shape: ``turns`` as [start,
+    end, voice] and ``voices`` keyed by that number, with seconds heard and a voiceprint.
+    """
 
     import numpy as np
-    import sherpa_onnx
 
     if float(np.abs(samples).max(initial=0.0)) < 1e-4:
         return {"turns": [], "voices": {}}  # nothing played on the call
+    if uses_nemotron(method, num_speakers):
+        try:
+            return _separate_nemotron(
+                samples, threads=threads, offline=offline, embedding_model=embedding_model
+            )
+        except Exception as exc:  # noqa: BLE001 - the classic way still tells voices apart
+            LOG.warning("Nemotron failed (%s): telling voices apart the classic way", exc)
+    elif method == "nemotron":
+        LOG.warning("Nemotron isn't downloaded: telling voices apart the classic way")
+    return _separate_classic(
+        samples,
+        threshold=threshold,
+        num_speakers=num_speakers,
+        threads=threads,
+        offline=offline,
+        embedding_model=embedding_model,
+    )
+
+
+def _separate_nemotron(
+    samples: Any, *, threads: int, offline: bool, embedding_model: str
+) -> dict[str, Any]:
+    """Nemotron's turns, its speakers split where they are two people, then voiceprints."""
+
+    import sherpa_onnx
+
+    from . import nemotron
+
+    _segmentation, embedding = model_files(offline=offline, embedding=embedding_model)
+    probs = nemotron.activity(samples, threads=threads, offline=offline)
+    turns = speech_turns(probs, len(samples) / SAMPLE_RATE)
+    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(embedding), num_threads=threads)
+    )
+    prints, alone = _turn_prints(extractor, samples, turns)
+    turns = split_voices(
+        turns, prints, alone, voiceprint=lambda own: _voiceprint(extractor, samples, own)
+    )
+    return {
+        "turns": [[t.start, t.end, t.voice] for t in turns],
+        "voices": _voices(extractor, samples, turns),
+    }
+
+
+def _voices(extractor: Any, samples: Any, turns: list[Turn]) -> dict[str, Any]:
+    """Each voice's talk time and voiceprint, keyed by its number."""
+
+    voices: dict[str, Any] = {}
+    for voice in sorted({turn.voice for turn in turns}):
+        own = [turn for turn in turns if turn.voice == voice]
+        spoken = sum(turn.end - turn.start for turn in own)
+        vector = _voiceprint(extractor, samples, own)
+        voices[str(voice)] = {
+            "seconds": round(spoken, 1),
+            "embedding": [round(float(x), 5) for x in vector] if vector is not None else None,
+        }
+    return voices
+
+
+def _separate_classic(
+    samples: Any,
+    *,
+    threshold: float,
+    num_speakers: int,
+    threads: int,
+    offline: bool,
+    embedding_model: str,
+) -> dict[str, Any]:
+    """pyannote segmentation and clustering, then folding, merging and mixtures undone."""
+
+    import sherpa_onnx
+
     segmentation, embedding = model_files(offline=offline, embedding=embedding_model)
     seconds = len(samples) / SAMPLE_RATE
     config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
@@ -387,15 +629,7 @@ def separate(
     )
     prints, alone = _turn_prints(extractor, samples, turns)
     turns = refine_turns(turns, prints, alone)
-    voices: dict[str, Any] = {}
-    for voice in sorted({turn.voice for turn in turns}):
-        own = [turn for turn in turns if turn.voice == voice]
-        spoken = sum(turn.end - turn.start for turn in own)
-        vector = _voiceprint(extractor, samples, own)
-        voices[str(voice)] = {
-            "seconds": round(spoken, 1),
-            "embedding": [round(float(x), 5) for x in vector] if vector is not None else None,
-        }
+    voices = _voices(extractor, samples, turns)
     found = {"turns": [[t.start, t.end, t.voice] for t in turns], "voices": voices}
     # Merging only relabels turns, so the turn prints still line up with them.
     return dissolve_mixtures(merge_similar(found, MERGE_SIMILARITY), prints, alone)
@@ -871,12 +1105,18 @@ def run(
     num_speakers: int = 0,
     offline: bool = True,
     timeout: float = TIMEOUT_SECONDS,
+    method: str = "",
 ) -> dict[str, Any]:
-    """``separate`` on one channel of a recording, in a process of its own."""
+    """``separate`` on one channel of a recording, in a process of its own.
+
+    ``method`` (see ``METHODS``) is left to the process when empty: it reads the setting.
+    """
 
     command = python_command("talkies.diarize", str(path), "--channel", str(channel))
     if num_speakers:
         command += ["--speakers", str(num_speakers)]
+    if method:
+        command += ["--method", method]
     if not offline:
         command.append("--download")
     done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
@@ -893,6 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--speakers", type=int, default=0, help="how many, if known")
     parser.add_argument("--threshold", type=float, default=THRESHOLD)
     parser.add_argument("--download", action="store_true", help="fetch missing models")
+    parser.add_argument("--method", choices=METHODS, help="who spoke when (default: the setting)")
     parser.add_argument("--embedding", default="", help=argparse.SUPPRESS)  # for measuring
     parser.add_argument(
         "--enroll", action="store_true", help="one voice from these recordings of it alone"
@@ -909,6 +1150,7 @@ def main(argv: list[str] | None = None) -> int:
         num_speakers=args.speakers,
         offline=not args.download,
         embedding_model=args.embedding,
+        method=args.method or configured_method(),
     )
     result["seconds"] = round(time.perf_counter() - clock, 2)
     json.dump(result, sys.stdout)
