@@ -188,15 +188,25 @@ def _parity_files() -> tuple[Path, Path] | None:
     _parity_files() is None,
     reason="opt-in: needs the model cached and TALKIES_NEMOTRON_PARITY (clip.wav, nemo.npz)",
 )
-def test_parity_with_nemo_on_a_short_clip() -> None:
-    # clip.wav: the first 32 s of AMI ES2004a (Mix-Headset); nemo.npz: NeMo's probabilities for
-    # the whole meeting's first chunk (27.2 s), which only that much audio decides.
+def test_parity_with_nemo_through_three_chunks() -> None:
+    # clip.wav: the first 88 s of AMI ES2004a (Mix-Headset); nemo.npz: NeMo's probabilities,
+    # from the whole meeting, for its first three chunks (3 x 27.2 s), which that much audio
+    # decides (the third sees 3.2 s ahead). The second and third chunks hear the meeting only
+    # through the speaker cache and FIFO, compressed once the cache fills: a chunk that ignored
+    # them would number the speakers afresh, so each speaker's column is compared in order.
     wav, ref = _parity_files()  # type: ignore[misc]
     with wave.open(str(wav)) as w:
         samples = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
     expected = np.load(ref)["probs"].reshape(-1, 8)
     got = nm.activity(samples)[: len(expected)]
-    assert len(got) == len(expected) == 2720
-    assert np.abs(got - expected).mean() < 1e-4
-    assert np.abs(got - expected).max() < 0.02
-    assert ((got > 0.5) == (expected > 0.5)).mean() > 0.999
+    chunk = nm.CHUNK * nm.SUBSAMPLING
+    assert len(got) == len(expected) == 3 * chunk
+    for first in range(0, len(expected), chunk):
+        part, want = got[first : first + chunk], expected[first : first + chunk]
+        assert np.abs(part - want).mean() < 1e-4
+        assert np.abs(part - want).max() < 0.02
+        for speaker in range(8):
+            agree = ((part[:, speaker] > 0.5) == (want[:, speaker] > 0.5)).mean()
+            assert agree > 0.999, (first // chunk, speaker, agree)
+    # Someone speaks in every chunk, so the comparison above is not of silence.
+    assert all((expected[f : f + chunk] > 0.5).any() for f in range(0, len(expected), chunk))
