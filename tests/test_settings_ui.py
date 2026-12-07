@@ -333,3 +333,32 @@ def test_an_older_config_keeps_what_its_missing_settings_meant(tmp_path: Path) -
     assert load_config(path).behavior.learn_from_edits is True
     path.write_text('[audio]\nmicrophone = "auto"\n')
     assert load_config(path).audio.microphone == "auto"
+
+
+@needs_node
+def test_settings_show_a_change_made_elsewhere_when_opened_again(tmp_path: Path) -> None:
+    # Changed by the menu bar, another window or the CLI while this window was open: opening
+    # Settings again shows it as it is now, not as it was when the window first loaded.
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await loadSettings();
+go("settings");
+await H.advance(0);
+const before = chosen("meeting_detection");
+settings = { ...settings, options: { ...settings.options, meeting_detection: "off" } };
+go("home");
+await H.advance(0);
+go("settings");
+await H.advance(0);
+return { before, after: chosen("meeting_detection") };
+""",
+    )
+    assert result == {"before": "notify", "after": "off"}
+
+
+def test_where_a_suggestion_was_fixed_sits_on_its_own_line() -> None:
+    # "write Priya" then "You fixed it in TextEdit" below it, not run together on one line.
+    css = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.css").read_text()
+    assert ".learn-row .s { display: block;" in css

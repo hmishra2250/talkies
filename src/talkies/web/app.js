@@ -285,8 +285,9 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
-      // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await Promise.all([loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null]);
+      // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
+      // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");

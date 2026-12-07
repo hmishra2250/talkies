@@ -695,6 +695,8 @@ html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
 .side-note { margin: 0 0 16px; padding: 12px 0; border-top: 1px solid var(--hair); display: grid; gap: 8px; justify-items: start; }
 .side-note .note { margin: 0; }
 .learn-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.learn-row .s { display: block; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
+html[data-skin="gnome"] .learn-row .s { font-size: 13px; line-height: 18px; }
 .writeup { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
 .writeup .note { margin: 0; }
 select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px; }
