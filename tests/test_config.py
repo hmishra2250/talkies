@@ -148,6 +148,18 @@ def test_an_unknown_background_is_refused_and_read_as_rich(tmp_path: Path) -> No
     assert "neon" in path.read_text()  # left as it was
 
 
+def test_meeting_channels_are_mixed_unless_set_apart(tmp_path: Path) -> None:
+    import tomllib
+
+    from talkies.config import DEFAULT_CONFIG
+
+    assert tomllib.loads(DEFAULT_CONFIG)["behavior"]["meeting_channels"] == "mixed"
+    assert load_config(tmp_path / "missing.toml").behavior.meeting_channels == "mixed"
+    path = tmp_path / "config.toml"
+    path.write_text('[behavior]\nmeeting_channels = "separate"\n', encoding="utf-8")
+    assert load_config(path).behavior.meeting_channels == "separate"
+
+
 def test_the_default_config_names_the_background() -> None:
     import tomllib
 

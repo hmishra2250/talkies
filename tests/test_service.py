@@ -6,6 +6,8 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
+import pytest
+
 from talkies.audio import AudioError
 from talkies.config import Config, config_dir, load_config
 from talkies.daemon import TalkiesService
@@ -765,8 +767,10 @@ def _all_speech(mono, rate):  # the fake recordings are tones: the voice detecto
     return [(0.0, len(mono) / rate)]
 
 
-def test_meeting_is_transcribed_live_and_labelled(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("channels", ["mixed", "separate"])
+def test_meeting_is_transcribed_live_and_labelled(tmp_path: Path, monkeypatch, channels) -> None:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.meeting_channels = channels
     instance.recorder = StereoMeetingRecorder()
     instance.transcriber = LiveTranscriber()
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
@@ -774,7 +778,7 @@ def test_meeting_is_transcribed_live_and_labelled(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
     instance.handle({"command": "start", "mode": "meeting"})
     live = instance.active.live
-    assert live.by_channel  # each side transcribed by itself
+    assert live.by_channel is (channels == "separate")  # each side by itself, or mixed
     live.cancel()  # drive it by hand instead of on its timer
     live.chunk_seconds = 4
     live.step()
@@ -2408,6 +2412,42 @@ def test_transcribing_a_meeting_again_keeps_the_names_of_its_voices(tmp_path, mo
         ("them", "them-1"),
     ]
     assert "Sam: hello" in Path(retried["item"]["note_path"]).read_text()
+
+
+def test_meetings_are_mixed_unless_the_channels_are_set_apart(tmp_path, monkeypatch) -> None:
+    from talkies.config import BehaviorConfig
+
+    assert BehaviorConfig().meeting_channels == "mixed"
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    assert instance.active.live.by_channel is False
+    instance.handle({"command": "cancel"})
+    instance.config.behavior.meeting_channels = "separate"
+    instance.handle({"command": "start", "mode": "meeting"})
+    assert instance.active.live.by_channel is True
+    instance.handle({"command": "cancel"})
+
+
+@pytest.mark.parametrize("channels", ["mixed", "separate"])
+def test_transcribe_again_mixes_the_channels_unless_set_apart(
+    tmp_path, monkeypatch, channels
+) -> None:
+    from talkies.live import LiveTranscript
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    finished = instance.handle({"command": "stop"})
+    made: list[bool] = []
+
+    class Watched(LiveTranscript):
+        def __init__(self, *args, **kwargs) -> None:
+            super().__init__(*args, **kwargs)
+            made.append(self.by_channel)
+
+    monkeypatch.setattr("talkies.daemon.LiveTranscript", Watched)
+    instance.config.behavior.meeting_channels = channels
+    instance.handle({"command": "retry_transcript", "transcript_id": finished["transcript_id"]})
+    assert made == [channels == "separate"]
 
 
 def test_a_plain_retry_still_keeps_the_names_given(tmp_path, monkeypatch) -> None:

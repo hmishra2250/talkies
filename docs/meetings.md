@@ -49,6 +49,13 @@ silent chunks, and transcribes the rest with the already-loaded model. Each segm
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
 segments become the saved text. Voice notes use the same path in mono, without labels.
 
+With `behavior.meeting_channels = "separate"` (off by default) each chunk's two channels are
+transcribed and hole-filled by themselves and labelled by channel, and "Transcribe again"
+does the same. Scored against AMI's human word transcripts (three excerpts, four chunk
+phases) it kept more words said over the other side (correctly attributed overlap words
+36% to 60%) but took 1.58x the wall time live and 1.61x on Transcribe again, past the
+1.5x limit set beforehand, so mixed stays the default.
+
 The recorder passes `-flush_packets 1` to ffmpeg. Without it ffmpeg held the WAV back until
 the recording stopped (0 bytes after 3 s from a PulseAudio source, and on macOS), so there was
 nothing to read live and the live transcript filled in only at the end. Earlier measurements
