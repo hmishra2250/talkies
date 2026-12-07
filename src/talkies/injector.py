@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 from dataclasses import dataclass
 
 from .platform import IS_MACOS
@@ -17,6 +18,9 @@ LOG = logging.getLogger(__name__)
 SUBMIT_DELAY_SECONDS = 0.15
 _RETURN_KEYCODE = 36  # kVK_Return
 _C_KEYCODE = 8  # kVK_ANSI_C
+_DELETE_KEYCODE = 51  # kVK_Delete (backspace)
+_LEFT_KEYCODE = 123  # kVK_LeftArrow
+_RIGHT_KEYCODE = 124  # kVK_RightArrow
 
 
 def _press_mac_key(keycode: int) -> None:
@@ -32,8 +36,30 @@ def _press_mac_key(keycode: int) -> None:
         time.sleep(0.01)
 
 
+def _press_mac_arrow(keycode: int, *, shift: bool = False, times: int = 1) -> None:
+    """Post an arrow key, with Shift or nothing else, flagged as the arrow keys are."""
+
+    import Quartz
+
+    flags = Quartz.kCGEventFlagMaskNumericPad | Quartz.kCGEventFlagMaskSecondaryFn
+    if shift:
+        flags |= Quartz.kCGEventFlagMaskShift
+    source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+    for _ in range(times):
+        for down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(source, keycode, down)
+            Quartz.CGEventSetFlags(event, flags)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
+            time.sleep(0.002)
+
+
 class InjectionError(RuntimeError):
     pass
+
+
+class EditRefused(InjectionError):
+    """A spoken edit not made: what Talkies pasted is not just before the cursor any more (or
+    can't be checked there). Raised before anything in the app has changed."""
 
 
 class AccessibilityRequired(InjectionError):
@@ -50,6 +76,9 @@ FOCUS_CHANGED = (
 )
 
 
+# Mac terminals: their text is the session, not an editable field; keys there go to the shell.
+TERMINAL_APPS = {"Terminal", "iTerm2", "Ghostty", "Alacritty", "kitty", "WezTerm", "Warp", "Hyper"}
+
 TERMINAL_WINDOW_CLASSES = {
     "alacritty",
     "gnome-terminal",
@@ -61,6 +90,83 @@ TERMINAL_WINDOW_CLASSES = {
     "tilix",
     "xterm",
 }
+
+
+def _utf16_length(text: str) -> int:
+    """Length as Accessibility counts it (UTF-16 code units: an emoji is two)."""
+
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _keystrokes(text: str) -> int:
+    """How many Left presses step back over ``text``: one per character as an editor sees it,
+    so accents, emoji modifiers and joined emoji count with the character they belong to."""
+
+    count = 0
+    joined = False
+    previous_flag = False
+    for character in text:
+        code = ord(character)
+        if joined:  # the character after a zero-width joiner is part of the one before
+            joined = False
+            continue
+        if character == "\u200d":
+            joined = True
+            continue
+        if (
+            unicodedata.combining(character)
+            or 0xFE00 <= code <= 0xFE0F
+            or 0x1F3FB <= code <= 0x1F3FF
+        ):
+            continue
+        flag = 0x1F1E6 <= code <= 0x1F1FF  # a flag is two regional indicators
+        if flag and previous_flag:
+            previous_flag = False
+            continue
+        previous_flag = flag
+        count += 1
+    return count
+
+
+def _tidy(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\u00a0", " ").strip()
+
+
+def _same_text(copied: str | None, expected: str) -> bool:
+    return copied is not None and _tidy(copied) == _tidy(expected)
+
+
+def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
+    """The focused text control of the app: (element, its text, cursor, selection length), in
+    UTF-16 units; None when it shows no text through Accessibility."""
+
+    import ApplicationServices as AX
+
+    from .context import _get, _secure
+
+    app = AX.AXUIElementCreateApplication(int(pid))
+    AX.AXUIElementSetMessagingTimeout(app, 0.25)
+    focused = _get(app, AX.kAXFocusedUIElementAttribute)
+    if focused is None:
+        return None
+    if _secure(focused):
+        raise EditRefused("Not in a password field")
+    value = _get(focused, AX.kAXValueAttribute)
+    selected = _get(focused, AX.kAXSelectedTextRangeAttribute)
+    if not isinstance(value, str) or not value or selected is None:
+        return None
+    ok, span = AX.AXValueGetValue(selected, AX.kAXValueCFRangeType, None)
+    if not ok:
+        return None
+    return focused, value, int(span.location), int(span.length)
+
+
+def _mac_select(element: object, location: int, length: int) -> bool:
+    import ApplicationServices as AX
+
+    span = AX.AXValueCreate(AX.kAXValueCFRangeType, (location, length))
+    error = AX.AXUIElementSetAttributeValue(element, AX.kAXSelectedTextRangeAttribute, span)
+    return error == AX.kAXErrorSuccess
 
 
 def _run(command: list[str], *, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -322,6 +428,97 @@ class TextInjector:
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not press Return")
         return True
+
+    def replace_typed(self, old: str, new: str, *, target: str | None) -> str:
+        """Put ``new`` in place of ``old``, the text Talkies pasted, which must be just before
+        the cursor in the app in front (``target``, from capture_target): selected, then the
+        new text pasted over it, or deleted when ``new`` is empty.
+
+        Checked first: on macOS through Accessibility, the field's text before the cursor; where
+        that shows no text (some apps, and Linux), by selecting back over it with Shift+Left and
+        reading what was selected, put back as it was with Right if it differs. Returns how it
+        was checked ("accessibility" or "keys"). EditRefused, with the reason, when it can't
+        be found there; nothing in the app has changed then.
+        """
+
+        if not old:
+            raise EditRefused("Nothing to edit")
+        current = self.capture_target()
+        if not target or current != target:
+            raise EditRefused("Another app is in front")
+        if IS_MACOS:
+            from . import macos
+
+            if not macos.permissions()["accessibility"]:
+                raise AccessibilityRequired("Editing needs Accessibility permission")
+            if macos.frontmost_app()[1] in TERMINAL_APPS:
+                raise EditRefused("Not in a terminal")
+            field = _mac_focused_text(target)
+            if field is not None:
+                element, value, cursor, selected = field
+                encoded = value.encode("utf-16-le")[: 2 * cursor]
+                if selected or not encoded.endswith(old.encode("utf-16-le")):
+                    raise EditRefused("The text has changed")
+                start = cursor - _utf16_length(old)
+                if not _mac_select(element, start, _utf16_length(old)):
+                    raise EditRefused("Couldn’t select the text")
+                again = _mac_focused_text(target)
+                if again is None or again[2:] != (start, _utf16_length(old)):
+                    _mac_select(element, cursor, 0)
+                    raise EditRefused("Couldn’t select the text")
+                self._replace_selection(new, target)
+                return "accessibility"
+        elif active_window_paste_shortcut(target) != "ctrl+v":
+            raise EditRefused("Not in a terminal")
+        # No text to read: select back over it with the keyboard, then read the selection.
+        if "\n" in old:
+            raise EditRefused("Can’t check text on several lines here")
+        self._shift_left(_keystrokes(old))
+        if not _same_text(self.copy_selection(), old):
+            self._collapse_right()
+            raise EditRefused("The text has changed")
+        self._replace_selection(new, target)
+        return "keys"
+
+    def _replace_selection(self, new: str, target: str) -> None:
+        if new:
+            self.inject(new, target_window_id=target, same_target=True)
+            return
+        if IS_MACOS:
+            _press_mac_key(_DELETE_KEYCODE)
+            return
+        result = _run(["xdotool", "key", "--clearmodifiers", "BackSpace"])
+        if result.returncode != 0:
+            raise InjectionError(result.stderr.strip() or "Could not delete the text")
+
+    def _shift_left(self, times: int) -> None:
+        if IS_MACOS:
+            _press_mac_arrow(_LEFT_KEYCODE, shift=True, times=times)
+            return
+        if not shutil.which("xdotool"):
+            raise EditRefused("xdotool is required to select the text")
+        result = _run(
+            [
+                "xdotool",
+                "key",
+                "--clearmodifiers",
+                "--delay",
+                "2",
+                "--repeat",
+                str(times),
+                "shift+Left",
+            ]
+        )
+        if result.returncode != 0:
+            raise EditRefused(result.stderr.strip() or "Couldn’t select the text")
+
+    def _collapse_right(self) -> None:
+        """Right with a selection ends it where it ends: the cursor is back where it was."""
+
+        if IS_MACOS:
+            _press_mac_arrow(_RIGHT_KEYCODE)
+        else:
+            _run(["xdotool", "key", "--clearmodifiers", "Right"])
 
     def copy_selection(self) -> str | None:
         """The text selected in the focused app, or None; the clipboard is left as it was.

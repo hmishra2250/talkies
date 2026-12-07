@@ -229,8 +229,18 @@ class TranscriptStore:
                 ids.add(str(metadata["source_id"]))
         return ids
 
-    def update_text(self, transcript_id: int, text: str) -> dict[str, object] | None:
+    def update_text(
+        self, transcript_id: int, text: str, *, by_user: bool = True
+    ) -> dict[str, object] | None:
+        """New text for a transcript. ``by_user``: a fix the user made, marked as edited (and
+        learnt from); a spoken edit is not one, and leaves the mark as it was."""
+
         with self._connect() as connection:
+            if not by_user:
+                result = connection.execute(
+                    "UPDATE transcripts SET text = ? WHERE id = ?", (text, transcript_id)
+                )
+                return self.get(transcript_id) if result.rowcount else None
             result = connection.execute(
                 "UPDATE transcripts SET text = ?, edited_at = ? WHERE id = ?",
                 (text, datetime.now().astimezone().isoformat(timespec="seconds"), transcript_id),

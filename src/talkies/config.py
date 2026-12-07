@@ -108,6 +108,10 @@ class BehaviorConfig:
     backtrack: bool = True
     # Ending a dictation with "press enter" pastes it and then presses Return.
     press_enter_command: bool = True
+    # A dictation that is only "change X to Y", "delete that", "make that a list" (edits.py)
+    # edits the dictation pasted just before, when Talkies can check it is still there. Off
+    # until it has been measured against more real dictations; see docs/guide.md.
+    spoken_edits: bool = False
     # "First, milk. Second, eggs." and "bullet point ..." are written as lists.
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
@@ -232,6 +236,9 @@ remove_fillers = true
 backtrack = true
 # End a dictation with "press enter" to paste it and press Return (to send a chat message).
 press_enter_command = true
+# Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
+# dictation you just pasted (within 2 minutes, in the same app).
+spoken_edits = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).

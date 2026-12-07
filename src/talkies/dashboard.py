@@ -392,6 +392,7 @@ class _DashboardContext:
                     "remember_voices",
                     "backtrack",
                     "press_enter_command",
+                    "spoken_edits",
                     "spoken_lists",
                     "spell_vocabulary",
                     "context_awareness",
