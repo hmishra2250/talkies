@@ -147,10 +147,17 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   `xclip` call has a timeout.
 - An edit of a selection (a transform, Command Mode) records the window, field and selected
   range where it started (Accessibility on macOS, AT-SPI on Linux) and pastes only if they are
-  unchanged when the model answers (the window last, after the field and range are read; the
-  selected words compared last of all); otherwise its result stays on the clipboard. If the
-  keyboard moved while Command Mode read the selection, nothing is sent to the model. At a bare
-  cursor, a transform is refused and Command Mode types at the cursor.
+  unchanged when the model answers; otherwise its result stays on the clipboard. Every copy of
+  the selection and every paste is bracketed: the destination is read right before the key and
+  again right after, and both must match the start (after a paste, the window and field only:
+  the paste moves the range). A copy that fails this is never sent to a model (Command Mode
+  stops; a transform says so). At a bare cursor, a transform is refused and Command Mode types
+  at the cursor.
+- The clipboard is put back only over a state Talkies can prove is its own, read immediately
+  before writing: on X11 the same targets and text (the GTK helper rereads them itself just
+  before it takes the clipboard); on Wayland every type; on macOS the change count. An unknown
+  state (nothing, an image, a failed read) counts as someone else's. A snapshot that can't read
+  a text type, or whose owner times out, stops the paste.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.

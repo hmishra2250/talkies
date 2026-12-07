@@ -96,6 +96,7 @@ from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import (
     AccessibilityRequired,
     EditRefused,
+    FocusChanged,
     InjectionError,
     TextInjector,
     window_app_name,
@@ -1175,20 +1176,18 @@ class TalkiesService:
                 self.active.selection = None
             else:
                 try:
-                    self.active.selection = self.injector.copy_selection()
+                    self.active.selection = self._copy_where(self.active.destination)
+                except FocusChanged:
+                    # Moved as the selection was read: the words may be another field's. They
+                    # are dropped here and never sent to a model; the command stops at the end.
+                    self.active.selection = None
+                    self.active.destination = _MOVED
                 except InjectionError as exc:
                     LOG.warning("Could not read the selection: %s", exc)
                 if not self.active.selection and _has_selection(self.active.destination):
                     # Text is selected and the copy didn't give it: the answer would replace
                     # words the model never saw. Stopped at the end, nothing sent.
                     self.active.destination = _UNREAD
-            if self.active.destination is _UNREAD:
-                pass
-            elif not self._read_where_taken(self.active.destination):
-                # Moved while the selection was read: the words may be another field's. They
-                # are dropped here and never sent to a model; the command stops at the end.
-                self.active.selection = None
-                self.active.destination = _MOVED
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
@@ -2905,12 +2904,15 @@ class TalkiesService:
         destination = self._edit_destination(target)
         try:
             # At a bare cursor some apps (VS Code) copy the whole line: not a selection.
-            selection = None if _at_bare_cursor(destination) else self.injector.copy_selection()
+            selection = None if _at_bare_cursor(destination) else self._copy_where(destination)
+        except FocusChanged:
+            # Moved as it was read: which text was copied is not known, and none of it is sent.
+            message = "The keyboard moved as the selection was read. Select the text again"
+            publish({"kind": "error", "message": "Not changed", "detail": "Focus moved"})
+            return {"ok": False, "error": message, "status": "moved"}
         except InjectionError as exc:
             LOG.warning("Could not read the selection: %s", exc)
             selection = None
-        if selection and not self._read_where_taken(destination):
-            selection = None  # moved while it was read: which text was copied is not known
         if not selection or not selection.strip():
             publish({"kind": "error", "message": "Select text first", "detail": name})
             return {
@@ -2993,14 +2995,14 @@ class TalkiesService:
             "status": "pasted" if error is None and paste else "saved",
         }
 
-    def _read_where_taken(self, destination: Any) -> bool:
-        """After the selection is copied at the start of an edit: False when the keyboard
-        moved while it was read (the words copied may be another field's)."""
+    def _copy_where(self, destination: Any) -> str | None:
+        """The selection, copied with the keyboard checked to be at ``destination`` right
+        before the copy key and right after the copy (FocusChanged when it isn't); without a
+        destination (none could be read, or an injector without it), copied as it is."""
 
-        confirm = getattr(self.injector, "confirm_destination", None)
-        if destination is None or confirm is None:
-            return True
-        return confirm(destination) is not False
+        if destination is None:
+            return self.injector.copy_selection()
+        return self.injector.copy_selection(destination)
 
     def _edit_destination(self, target: str | None) -> Any:
         """Where an edit of the selection starts (injector.Destination): the window, field and
@@ -3039,8 +3041,11 @@ class TalkiesService:
             pass  # still the bare cursor it started at: copying would give VS Code's line
         else:
             try:
-                if (self.injector.copy_selection() or "") != selection:
+                if (self._copy_where(destination) or "") != selection:
                     return False
+            except FocusChanged:
+                LOG.info("The selection moved to another window, field or place: not replaced")
+                return False
             except InjectionError as exc:
                 LOG.warning("Could not read the selection again: %s", exc)
                 return False

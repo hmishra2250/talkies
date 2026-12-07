@@ -90,6 +90,20 @@ class AXWorld:
         return self
 
 
+def _copies(monkeypatch, platform: str, copy) -> None:
+    """The copy keystroke of ``platform`` (_copy_selection_macos, _copy_selection_x11) faked:
+    ``copy()`` is what it copies (and may move the keyboard). The checks around it, right
+    before the key and right after the copy, are the real ones."""
+
+    def copied(_self, unmoved):
+        unmoved()
+        text = copy()
+        unmoved()
+        return text
+
+    monkeypatch.setattr(injector.TextInjector, platform, copied)
+
+
 def _mac(monkeypatch, instance, world: AXWorld, *, selected: str = "send it") -> dict:
     """The service with the real injector on a faked Mac: TextEdit (pid 42) in front, ``selected``
     selected wherever the focus is. Returns what happened: pastes and clipboard writes."""
@@ -112,7 +126,7 @@ def _mac(monkeypatch, instance, world: AXWorld, *, selected: str = "send it") ->
     monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "TextEdit")
     real = injector.TextInjector(restore_clipboard=False, restore_delay_ms=0)
     # The same words, wherever they are selected.
-    monkeypatch.setattr(injector.TextInjector, "copy_selection", lambda _self: selected)
+    _copies(monkeypatch, "_copy_selection_macos", lambda: selected)
     instance.injector = real
     world.install(monkeypatch)
     return seen
@@ -256,8 +270,11 @@ class X11World:
             return b""
         return self.clipboard.get(kind)
 
-    def own(self, offered: dict[str, bytes], expect=None) -> bool:
-        # The GTK helper, holding every type at once.
+    def own(self, offered: dict[str, bytes], expect=None) -> bool | str:
+        # The GTK helper, holding every type at once; with ``expect``, only if the clipboard
+        # still holds that, looked at just before (as linux_clipboard.still_expected does).
+        if expect is not None and injector._x11_state() != expect:
+            return "changed"
         self.clipboard = {
             ("UTF8_STRING" if kind.startswith("text/plain") else kind): data
             for kind, data in offered.items()
@@ -308,7 +325,7 @@ ATSPI_ELSEWHERE = {
 def _linux(monkeypatch, instance, x11: X11World) -> None:
     monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "gedit")
     real = injector.TextInjector(restore_clipboard=False, restore_delay_ms=0)
-    monkeypatch.setattr(injector.TextInjector, "copy_selection", lambda _self: "send it")
+    _copies(monkeypatch, "_copy_selection_x11", lambda: "send it")
     instance.injector = real
     x11.install(monkeypatch)
 
@@ -421,11 +438,11 @@ def test_a_selection_read_while_the_keyboard_moved_is_not_used(tmp_path, monkeyp
     _mac(monkeypatch, instance, world)
     asked = _local(monkeypatch, "Send it today, please.")
 
-    def copy(_self) -> str:
+    def copy() -> str:
         world.move("B", 2, "B-body", (10, 7))  # Command+C reached draft B, or A: unknown
         return "send it"
 
-    monkeypatch.setattr(injector.TextInjector, "copy_selection", copy)
+    _copies(monkeypatch, "_copy_selection_macos", copy)
     done = instance.handle({"command": "transform", "name": "Make it formal"})
     assert done["ok"] is False and asked == []
 

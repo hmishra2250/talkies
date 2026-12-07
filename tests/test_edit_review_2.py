@@ -13,7 +13,7 @@ import types
 import pytest
 from test_ai_editing import _local
 from test_clipboard_restore import RICH, X11_RICH, FakeHelper, _mac_board, _wayland
-from test_edit_targeting import PLAIN, AXWorld, X11World, _mac
+from test_edit_targeting import PLAIN, AXWorld, X11World, _copies, _mac
 from test_injector import _FakeBoard, _FakeItem
 from test_service import service
 
@@ -50,11 +50,11 @@ def test_command_mode_sends_nothing_once_the_keyboard_moved_while_copying(
     seen = _mac(monkeypatch, instance, world)
     asked = _local(monkeypatch, "Formal.")
 
-    def copy(_self) -> str:
+    def copy() -> str:
         world.move("B", 2, "B-body", (10, 7))
         return "words in draft B"
 
-    monkeypatch.setattr(injector.TextInjector, "copy_selection", copy)
+    _copies(monkeypatch, "_copy_selection_macos", copy)
     instance.transcriber.transcribe = lambda _path: ("make it formal", {})
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
@@ -94,16 +94,17 @@ def test_the_selected_words_are_compared_last_before_the_paste(tmp_path, monkeyp
         "confirm_destination",
         lambda self, start: order.append("field") or confirm(self, start),
     )
-    monkeypatch.setattr(
-        injector.TextInjector, "copy_selection", lambda _self: order.append("words") or "send it"
-    )
+    _copies(monkeypatch, "_copy_selection_macos", lambda: order.append("words") or "send it")
     monkeypatch.setattr(
         injector.TextInjector,
         "inject",
         lambda self, text, **kw: order.append("inject") or inject(self, text, **kw),
     )
     instance.handle({"command": "transform", "name": "Make it formal"})
-    assert order[order.index("inject") - 1] == "words"
+    # The words are copied last, then the field is checked once more (evidence from after the
+    # copy) before the paste.
+    at = order.index("inject")
+    assert order[at - 2 : at] == ["words", "field"]
 
 
 # --- macOS clipboard ---------------------------------------------------------------------------
@@ -278,7 +279,7 @@ def test_x11_clipboard_reads_give_up_on_an_owner_that_never_answers(monkeypatch)
 
     monkeypatch.setattr(injector.subprocess, "run", run)
     assert injector._x11_text() is None
-    assert injector._x11_holds_only("hello there") is False
+    assert injector._x11_state() is None
 
 
 def test_the_gtk_helper_starts_on_x11(monkeypatch) -> None:
@@ -386,7 +387,7 @@ def test_command_mode_with_a_selection_it_couldn_t_read_sends_nothing(
     instance = service(tmp_path, monkeypatch)
     seen = _mac(monkeypatch, instance, AXWorld("A", 1, "A-body", (10, 7)))
     asked = _local(monkeypatch, "Formal.")
-    monkeypatch.setattr(injector.TextInjector, "copy_selection", lambda _self: None)
+    _copies(monkeypatch, "_copy_selection_macos", lambda: None)
     instance.transcriber.transcribe = lambda _path: ("make it formal", {})
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
@@ -423,7 +424,9 @@ def test_wayland_ownership_is_read_after_the_clipboard() -> None:
     assert reply["own"] is False
 
 
-def test_x11_selection_read_that_copies_an_image_puts_the_clipboard_back(monkeypatch) -> None:
+def test_x11_selection_read_that_copies_an_image_leaves_it(monkeypatch) -> None:
+    # An image can't be told from a screenshot copied meanwhile (the fourth review): what is
+    # there is not provably Talkies' own, so it is left, and the old clipboard isn't restored.
     x11 = X11World(clipboard={"UTF8_STRING": b"older copy"}).install(monkeypatch)
     real = x11.run
 
@@ -436,7 +439,7 @@ def test_x11_selection_read_that_copies_an_image_puts_the_clipboard_back(monkeyp
     monkeypatch.setattr(injector, "_run", run)
     monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _w=None: "ctrl+v")
     assert injector.TextInjector().copy_selection() is None
-    assert x11.clipboard == {"UTF8_STRING": b"older copy"}
+    assert x11.clipboard == {"image/png": b"\x89PNG selected picture"}
 
 
 def test_a_wayland_clipboard_whose_text_can_t_be_read_is_not_half_kept(monkeypatch) -> None:

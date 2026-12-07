@@ -360,7 +360,9 @@ def clipboard_get(every: bool = True) -> Saved:
             from .injector import _x11_clipboard
 
             return _x11_clipboard()
-        return None
+        # A helper that is there and failed (or didn't answer in time) leaves the clipboard
+        # unknown, not empty: nothing is pasted over it.
+        return None if exc.kind == "unavailable" else UNREADABLE
     if isinstance(reply.get("own"), bool):
         _owned = reply["own"]
     if reply.get("empty"):

@@ -284,6 +284,12 @@ pasted (a paste could insert that copy instead). If the clipboard can't be read 
 is pasted and the clipboard is left as it was (on Linux, also when the app holding it doesn't
 answer within 3 seconds). In both cases the text is in History.
 
+Talkies puts your clipboard back only when it can tell that what is there is still its own: the
+text it placed, or the text the copy keystroke left, with the same formats. Anything else stays,
+even something it can't tell apart from its own. So if the copy keystroke puts an image on the
+clipboard (an image selected), the image stays there. If the keyboard moves as the result is
+pasted, Talkies says the result may have gone elsewhere, and leaves it on the clipboard.
+
 A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
 function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The
 talk key, and on the Mac ⌃⌘V, ⌃⌘C and ⌃⌘M, can't be used, nor can one transform's shortcut be

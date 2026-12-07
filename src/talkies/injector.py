@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from . import wayland
@@ -347,6 +348,10 @@ CLIPBOARD_UNREADABLE = (
     "The clipboard couldn't be read, so nothing was pasted and it was left as it was. "
     "The text is in History"
 )
+PASTE_UNCERTAIN = (
+    "The keyboard moved as Talkies pasted, so the result may have gone elsewhere. It is on "
+    "the clipboard and in History"
+)
 COPIED_MEANWHILE = (
     "Something else was copied as Talkies pasted, so nothing was pasted. The text is in History"
 )
@@ -406,29 +411,43 @@ def _x11_targets() -> list[str] | None:
     return sorted(targets.stdout.split()) if targets.returncode == 0 else None
 
 
-def _x11_holds_only(text: str, targets: list[str] | None = None) -> bool:
-    """Whether the X11 clipboard still holds just ``text`` as Talkies placed it: with
-    ``targets`` (what it offered right after), exactly those (another app copying the same
-    words offers others); without, no type beyond text."""
+def _x11_reading() -> dict | None:
+    """What the X11 clipboard offers now ({"targets": sorted names, "text": its text or None
+    when it has none}), to tell one clipboard from the next; None when it couldn't be read."""
 
-    from .linux_clipboard import is_text
+    from .linux_clipboard import decode_text
 
     names = _x11_targets()
     if names is None:
-        return False
-    if targets is not None and names != sorted(targets):
-        return False
-    if any("/" in name and not is_text(name) for name in names):
-        return False
-    held = _x11_text()
-    return held is not None and _holds_only(("text", held), text)
+        return None
+    read = _run([*_X11_CLIPBOARD, "-o"])
+    if read.returncode == TIMED_OUT:
+        return None
+    text = read.stdout if read.returncode == 0 else None
+    if text is None:
+        plain = next((name for name in names if name.casefold().startswith("text/plain")), None)
+        if plain is not None:
+            data = _run_bytes([*_X11_CLIPBOARD, "-t", plain, "-o"])
+            if data is None:
+                return None
+            text = decode_text(plain, data)
+    return {"targets": names, "text": _lines(text)}
+
+
+def _x11_state() -> dict | None:
+    """The X11 clipboard as an expectation to restore against ({"targets", "text"}): only
+    when it holds text. Anything else (nothing, an image, a failed read) can't be told apart
+    from a later copy of the same kind, so it is never taken as Talkies' own."""
+
+    reading = _x11_reading()
+    return reading if reading is not None and reading["text"] is not None else None
 
 
 def _x11_clipboard() -> Saved:
     """What the X11 clipboard holds, to put back later (Saved): its text and every other type
     it offers (linux_clipboard.keep_types), not only the text."""
 
-    from .linux_clipboard import decode_text, is_data, read_types
+    from .linux_clipboard import decode_text, is_data, is_text, read_types
 
     targets = _run([*_X11_CLIPBOARD, "-t", "TARGETS", "-o"])
     names = targets.stdout.split() if targets.returncode == 0 else []
@@ -441,6 +460,8 @@ def _x11_clipboard() -> Saved:
         plain = next((name for name in names if name.casefold().startswith("text/plain")), None)
         data = _run_bytes([*_X11_CLIPBOARD, "-t", plain, "-o"]) if plain else None
         text = decode_text(plain, data) if plain and data is not None else None
+    if text is None and any(is_text(name) for name in names):
+        return wayland.UNREADABLE  # its text is offered and didn't come: not safe to replace
     others = read_types(names, lambda kind: _run_bytes([*_X11_CLIPBOARD, "-t", kind, "-o"]))
     saved = _saved(text, others)
     if saved is None and any(is_data(name) for name in names):
@@ -454,28 +475,30 @@ def _own_clipboard(types: dict[str, bytes], expect: dict | None = None) -> bool 
     return linux_clipboard.own(types, expect=expect)
 
 
-def _x11_restore(saved: Saved, expect: dict | None = None) -> None:
-    """Put ``saved`` back. With ``expect`` ({"text", "targets"}: Talkies' text as it placed
-    it), only while the clipboard still holds that, checked again just before."""
+def _x11_restore(saved: Saved, expect: dict | None = None) -> bool:
+    """Put ``saved`` back; whether it was. With ``expect`` (an _x11_state: what Talkies left
+    there), only while the clipboard still holds exactly that, read again immediately before
+    writing (by the GTK helper, when it does the writing)."""
 
     if saved == wayland.UNREADABLE:
-        return
+        return False
     if saved is not None and saved[0] == "types":
         types = dict(saved[1])  # type: ignore[arg-type]
         owned = _own_clipboard(types, expect)
         if owned == "changed":
-            return  # copied while the helper started: that copy stays
+            return False  # copied while the helper started: that copy stays
         if owned:
-            return
-        if expect is not None and not _x11_holds_only(expect["text"], expect["targets"]):
-            return
+            return True
         # No GTK 4 helper: the text alone (or the first type) goes back, through xclip.
         text = _saved_text(saved)
         saved = ("text", text) if text is not None else next(iter(types.items()))
+    if expect is not None and _x11_state() != expect:
+        return False  # something else was copied: it stays
     if saved is not None and saved[0] != "text":
         _run_bytes([*_X11_CLIPBOARD, "-t", saved[0], "-in"], data=bytes(saved[1]))  # type: ignore[arg-type]
-        return
+        return True
     _run([*_X11_CLIPBOARD, "-in"], input_text=str(saved[1]) if saved else "")
+    return True
 
 
 def _general_pasteboard():
@@ -643,7 +666,7 @@ class TextInjector:
             LOG.debug("Could not read the focused field", exc_info=True)
             return Destination(target=target)
 
-    def confirm_destination(self, start: Destination | None) -> bool | None:
+    def confirm_destination(self, start: Destination | None, *, span: bool = True) -> bool | None:
         """Whether the keyboard is still where ``start`` was taken: the same app or window in
         front, and the same window, control and selected range in it, each that could be read
         then. False when any of them differs or can't be read now. True only when the control
@@ -669,7 +692,7 @@ class TextInjector:
             (start.window, now.window, same),
             (start.field, now.field, same),
             (start.window_number, now.window_number, None),
-            (start.span, now.span, None),
+            (start.span if span else None, now.span, None),
         ):
             if before is None:
                 continue
@@ -685,6 +708,14 @@ class TextInjector:
 
         if destination is not None and self.confirm_destination(destination) is False:
             raise FocusChanged(FIELD_CHANGED)
+
+    def _landed(self, destination: Destination | None) -> None:
+        """Right after the paste key of an edit: InjectionError when the keyboard is no longer
+        in the window and field it started in (the paste may have gone there). The range is
+        not compared: the paste itself moves it."""
+
+        if destination is not None and self.confirm_destination(destination, span=False) is False:
+            raise InjectionError(PASTE_UNCERTAIN)
 
     def inject(
         self,
@@ -734,7 +765,8 @@ class TextInjector:
             raise InjectionError(CLIPBOARD_UNREADABLE)
         clipboard_changed = False
         pressed = False
-        placed: list[str] | None = None
+        placed: dict | None = None
+        keep = False  # the result stays on the clipboard (not pasted, or pasted elsewhere)
         try:
             result = _run(["xclip", "-selection", "clipboard", "-in"], input_text=text)
             if result.returncode != 0:
@@ -742,7 +774,7 @@ class TextInjector:
                 raise InjectionError(message)
             clipboard_changed = True
             if self.restore_clipboard and paste:
-                placed = _x11_targets()  # what xclip offers: another owner offers otherwise
+                placed = _x11_state()  # what xclip offers: another owner offers otherwise
             if paste:
                 if not shutil.which("xdotool"):
                     raise InjectionError(
@@ -755,12 +787,6 @@ class TextInjector:
                 if current != target and same_target:
                     clipboard_changed = False  # the text stays there for the user to paste
                     raise FocusChanged(FOCUS_CHANGED)
-                if same_target and destination is not None:
-                    try:
-                        self._still_there(destination)
-                    except FocusChanged:
-                        clipboard_changed = False
-                        raise
                 moved = current != target
                 if moved:
                     LOG.warning(
@@ -771,28 +797,36 @@ class TextInjector:
                     if not target:
                         raise InjectionError("Could not identify the target window")
                 self.pasted_into = target
-                result = _run(
-                    [
-                        "xdotool",
-                        "key",
-                        "--clearmodifiers",
-                        active_window_paste_shortcut(target),
-                    ]
-                )
+                shortcut = active_window_paste_shortcut(target)
+                if same_target:
+                    # The last look before the key: the window, then the field and range.
+                    try:
+                        if active_window_id() != target:
+                            raise FocusChanged(FOCUS_CHANGED)
+                        self._still_there(destination)
+                    except FocusChanged:
+                        clipboard_changed = False
+                        raise
+                result = _run(["xdotool", "key", "--clearmodifiers", shortcut])
                 if result.returncode != 0:
                     message = result.stderr.strip() or "Could not paste into the active window"
                     raise InjectionError(message)
+                if same_target:
+                    try:
+                        self._landed(destination)
+                    except InjectionError:
+                        keep = True
+                        raise
                 if submit and moved:
                     LOG.warning("Not pressing Return: the text went to another window")
                 elif submit:
                     pressed = self.press_return(target)
         finally:
-            if self.restore_clipboard and clipboard_changed and paste:
+            if self.restore_clipboard and clipboard_changed and paste and not keep:
                 time.sleep(self.restore_delay_ms / 1000)
-                # Only over the text placed here: a copy made meanwhile stays.
-                if _x11_holds_only(text, placed):
-                    _x11_restore(previous, {"text": text, "targets": placed or []})
-                else:
+                # Only over the text placed here, read again just before: a copy made
+                # meanwhile stays.
+                if placed is None or not _x11_restore(previous, placed):
                     LOG.info("Something was copied meanwhile: the clipboard is left as it is")
         return pressed
 
@@ -971,17 +1005,27 @@ class TextInjector:
         else:
             _run(["xdotool", "key", "--clearmodifiers", "Right"])
 
-    def copy_selection(self) -> str | None:
+    def copy_selection(self, destination: Destination | None = None) -> str | None:
         """The text selected in the focused app, or None; the clipboard is left as it was.
 
         Sends the copy shortcut and watches the clipboard: on macOS its change count moves
-        only if something was copied; on Linux a marker put there first is replaced.
+        only if something was copied; on Linux a marker put there first is replaced. With
+        ``destination`` (where an edit started), the keyboard is checked to be there right
+        before the copy key and again right after the copy: FocusChanged when it isn't (what
+        was copied may be another field's, and is not returned).
         """
 
+        def unmoved() -> None:
+            if destination is not None and self.confirm_destination(destination) is False:
+                raise FocusChanged(FIELD_CHANGED)
+
         if IS_MACOS:
-            return self._copy_selection_macos()
+            return self._copy_selection_macos(unmoved)
         if wayland.is_wayland():
-            return self._copy_selection_wayland()
+            return self._copy_selection_wayland(unmoved)
+        return self._copy_selection_x11(unmoved)
+
+    def _copy_selection_x11(self, unmoved: Callable[[], None]) -> str | None:
         if not shutil.which("xclip") or not shutil.which("xdotool"):
             return None
         target = active_window_id()
@@ -993,32 +1037,31 @@ class TextInjector:
         marker = f"talkies-selection-{time.monotonic_ns()}"
         if _run(["xclip", "-selection", "clipboard", "-in"], input_text=marker).returncode != 0:
             return None
-        read: str | None = None
-        restore = True
+        # What is put back is only ever put back over this, or over the text the copy left.
+        expect = _x11_state()
         try:
+            unmoved()  # the last look before the key
             _run(["xdotool", "key", "--clearmodifiers", shortcut])
             for _ in range(15):
                 time.sleep(0.02)
-                copied = _x11_text()
-                if copied is not None and copied != marker:
-                    # The app's copy changes it once; a second change (a clipboard manager)
-                    # means what is there may not be the selection: not used, not touched.
-                    time.sleep(SETTLE_SECONDS)
-                    if _x11_text() != copied:
-                        restore = False
-                        return None
-                    read = copied
-                    return copied or None
+                now = _x11_reading()
+                if now is None or now == expect:
+                    continue
+                # Changed: the copy, if it settles. Only text can be told from a later copy;
+                # an image (or a screenshot taken meanwhile) is left as it is.
+                expect = now if now["text"] is not None else None
+                unmoved()  # right after the copy, before anything is used
+                time.sleep(SETTLE_SECONDS)
+                if _x11_reading() != now:
+                    expect = None  # changed again (a clipboard manager): not ours
+                    return None
+                return now["text"] or None
             return None
         finally:
-            # Only over what was read here, the marker, or what isn't text (an image the
-            # copy keystroke took): a text copy made since stays.
-            now = _x11_text() if restore else None
-            if restore and (now == read if read is not None else now in (marker, None)):
-                expect = {"text": now, "targets": _x11_targets() or []} if now is not None else None
+            if expect is not None:
                 _x11_restore(previous, expect)
 
-    def _copy_selection_macos(self) -> str | None:
+    def _copy_selection_macos(self, unmoved: Callable[[], None]) -> str | None:
         from AppKit import NSPasteboardTypeString
 
         from . import macos
@@ -1028,6 +1071,7 @@ class TextInjector:
         board = _general_pasteboard()
         # Every type, not only text: a copied screenshot must survive reading the selection.
         before, previous = _mac_snapshot(board)
+        unmoved()  # the last look before the key
         _post_mac_copy()
         for _ in range(15):
             time.sleep(0.02)
@@ -1042,7 +1086,10 @@ class TextInjector:
             time.sleep(SETTLE_SECONDS)
             if board.changeCount() != count:
                 return None
-            _mac_restore_pasteboard(board, previous)
+            try:
+                unmoved()  # right after the copy, before anything is used
+            finally:
+                _mac_restore_pasteboard(board, previous)
             return str(text) if text else None
         return None  # nothing selected: the clipboard never changed
 
@@ -1108,22 +1155,30 @@ class TextInjector:
             if same_target and moved:
                 restore = False  # the text stays there for the user to paste
                 raise FocusChanged(FOCUS_CHANGED)
-            if same_target and destination is not None:
-                try:
-                    self._still_there(destination)
-                except FocusChanged:
-                    restore = False
-                    raise
             if moved:
                 LOG.warning(
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
             terminal = _wayland_terminal(current)
+            if same_target:
+                try:  # the last look before the key
+                    if target is not None and wayland.active_target() != target:
+                        raise FocusChanged(FOCUS_CHANGED)
+                    self._still_there(destination)
+                except FocusChanged:
+                    restore = False
+                    raise
             try:
                 _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
             except InjectionError:
                 restore = False  # nothing was pasted: the text stays on the clipboard
                 raise
+            if same_target:
+                try:
+                    self._landed(destination)
+                except InjectionError:
+                    restore = False
+                    raise
             if submit and moved:
                 LOG.warning("Not pressing Return: the text went to another window")
             elif submit:
@@ -1140,7 +1195,7 @@ class TextInjector:
                     LOG.info("Something was copied meanwhile: the clipboard is left as it is")
         return pressed
 
-    def _copy_selection_wayland(self) -> str | None:
+    def _copy_selection_wayland(self, unmoved: Callable[[], None]) -> str | None:
         target = wayland.active_target()
         shortcut = "ctrl+shift+c" if _wayland_terminal(target) else "ctrl+c"
         previous = _wayland_saved()
@@ -1151,27 +1206,31 @@ class TextInjector:
             wayland.clipboard_set(marker)
         except wayland.HelperError:
             return None
-        read: str | None = None
-        restore = True
+        # What is put back is only ever put back over the marker, or over the text the copy
+        # left: every type read, as the restore of a paste does.
+        expect: Saved = ("text", marker)
         try:
+            unmoved()  # the last look before the key
             try:
                 _wayland_press(shortcut)
             except InjectionError:
                 return None
             for _ in range(15):
                 time.sleep(0.02)
-                held = _saved_text(_wayland_saved(every=False))
-                if held is not None and held != marker:
-                    time.sleep(SETTLE_SECONDS)  # changed again: not known to be the selection
-                    if _saved_text(_wayland_saved(every=False)) != held:
-                        restore = False
-                        return None
-                    read = held
-                    return held or None
+                now = _wayland_saved()
+                if now is None or now == wayland.UNREADABLE or now == expect:
+                    continue
+                held = _saved_text(now)
+                expect = now if held is not None else None  # not text: left as it is
+                unmoved()  # right after the copy, before anything is used
+                time.sleep(SETTLE_SECONDS)
+                if _wayland_saved() != now:
+                    expect = None  # changed again (a clipboard manager): not ours
+                    return None
+                return held or None
             return None
         finally:
-            now = _saved_text(_wayland_saved(every=False)) if restore else None
-            if restore and (now == read if read is not None else now in (marker, None)):
+            if expect is not None and _wayland_saved() == expect:
                 wayland.clipboard_restore(previous)
                 if previous is None:
                     with contextlib.suppress(wayland.HelperError):
@@ -1215,8 +1274,7 @@ class TextInjector:
         current, _name = macos.frontmost_app()
         if same_target and target_app_id and current != target_app_id:
             raise FocusChanged(FOCUS_CHANGED)  # the text stays on the clipboard
-        if same_target:
-            self._still_there(destination)  # the text stays on the clipboard
+        keep = False  # the result stays on the clipboard (not pasted, or pasted elsewhere)
         try:
             moved = bool(target_app_id) and current != target_app_id
             if moved:
@@ -1226,7 +1284,23 @@ class TextInjector:
             self.pasted_into = current
             if placed is not None and board.changeCount() != placed:
                 raise InjectionError(COPIED_MEANWHILE)  # Command+V would paste that copy
+            if same_target:
+                # The last look before Command+V, after the clipboard's: the app, then the
+                # window, field and range.
+                try:
+                    if target_app_id and macos.frontmost_app()[0] != target_app_id:
+                        raise FocusChanged(FOCUS_CHANGED)
+                    self._still_there(destination)
+                except FocusChanged:
+                    keep = True
+                    raise
             macos.send_paste()
+            if same_target:
+                try:
+                    self._landed(destination)
+                except InjectionError:
+                    keep = True
+                    raise
             if submit and moved:
                 LOG.warning("Not pressing Return: the text went to another app")
                 return False
@@ -1235,7 +1309,7 @@ class TextInjector:
             return self.press_return(current) if submit else False
         finally:
             # An empty clipboard is left holding the dictated text rather than wiped.
-            if previous:
+            if previous and not keep:
                 time.sleep(self.restore_delay_ms / 1000)
                 if board.changeCount() == placed:
                     _mac_restore_pasteboard(board, previous)
