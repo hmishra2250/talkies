@@ -1039,6 +1039,7 @@ def test_destinations_are_shown_without_secrets_and_sends_go_to_the_service(
             "transcript_id": meeting,
             "destination": dest,
             "parts": ["notes"],
+            "fingerprint": "",
         }
         _send_json(url, "POST", {"action": "delete", "id": dest})
         assert _read_json(url)["destinations"] == []

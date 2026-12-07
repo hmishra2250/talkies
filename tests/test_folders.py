@@ -20,6 +20,11 @@ from talkies.store import SCHEMA_VERSION, TranscriptStore, meeting_title
 FIXTURE = Path(__file__).with_name("fixtures") / "history-before-folders.sqlite3"
 
 
+@pytest.fixture
+def store(tmp_path: Path) -> TranscriptStore:
+    return TranscriptStore(tmp_path / "h.sqlite3")
+
+
 def _old_copy(tmp_path: Path) -> Path:
     copy = tmp_path / "history.sqlite3"
     shutil.copyfile(FIXTURE, copy)
@@ -222,8 +227,58 @@ def test_a_read_only_reader_of_an_old_database_sees_no_folders(tmp_path: Path) -
     path = _old_copy(tmp_path)
     reader = ReadOnlyStore(path)
     assert reader.folders() == []
-    assert reader.search(folder="none") == []
+    # Before folders, everything is in none (and still only what isn't private, for MCP).
+    everything = [row["id"] for row in reader.search(include_private=False)]
+    assert (
+        everything
+        and [row["id"] for row in reader.search(folder="none", include_private=False)] == everything
+    )
+    assert reader.search(folder=1) == []
     assert [row["id"] for row in reader.search(limit=2)] == [6, 5]
     assert "folder_name" not in reader.get(1)
     TranscriptStore(path).create_folder("Work")
     assert [f["name"] for f in ReadOnlyStore(path).folders()] == ["Work"]
+
+
+def test_counts_for_an_assistant_leave_private_items_out(store: TranscriptStore) -> None:
+    folder = store.create_folder("Work")
+    shown = store.save(mode="note", text="a", audio_path=None, note_path=None, metadata={})
+    hidden = store.save(
+        mode="note", text="b", audio_path=None, note_path=None, metadata={"private": True}
+    )
+    store.move_to_folder([shown, hidden], int(folder["id"]))
+    assert store.folders()[0]["count"] == 2
+    assert store.folders(include_private=False)[0]["count"] == 1
+
+
+def test_names_are_matched_as_they_are_kept_unique(store: TranscriptStore) -> None:
+    straße = store.create_folder("Straße")
+    strasse = store.create_folder("STRASSE")  # different to SQLite, so to Talkies as well
+    assert store.folder("straße")["id"] == straße["id"]
+    assert store.folder("strasse")["id"] == strasse["id"]
+    assert store.folder(str(strasse["id"]))["id"] == strasse["id"]
+
+
+def test_a_move_with_a_missing_item_moves_nothing(store: TranscriptStore) -> None:
+    folder = store.create_folder("Work")
+    item = store.save(mode="note", text="a", audio_path=None, note_path=None, metadata={})
+    with pytest.raises(ValueError, match="No item 999 in History"):
+        store.move_to_folder([item, 999], int(folder["id"]))
+    assert store.get(item)["folder_id"] is None
+
+
+def test_a_rule_doesnt_undo_a_move_by_hand(store: TranscriptStore, monkeypatch) -> None:
+    by_rule = store.create_folder("Acme", rule="acme")
+    by_hand = store.create_folder("Elsewhere")
+    meeting = store.save(
+        mode="meeting", text="x", audio_path=None, note_path=None, metadata={"title": "Acme sync"}
+    )
+    plain = store.folders
+
+    def filed_meanwhile(**kwargs):  # the user files it while the rule is being checked
+        store.move_to_folder([meeting], int(by_hand["id"]))
+        return plain(**kwargs)
+
+    monkeypatch.setattr(store, "folders", filed_meanwhile)
+    assert store.apply_folder_rules(meeting) is None
+    assert store.get(meeting)["folder_id"] == by_hand["id"] != by_rule["id"]

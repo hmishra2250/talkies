@@ -2923,11 +2923,17 @@ class TalkiesService:
         destination_id: str,
         parts: list[str],
         *,
+        fingerprint: str = "",
         auto: bool = False,
     ) -> dict[str, Any]:
         """Send a meeting's or note's notes and/or transcript to a destination the user set
         up: only when they press Send, or after a write-up if they turned that on. The result,
-        sent or why not, is kept with the meeting so its pane can say so and offer Retry."""
+        sent or why not, is kept with the meeting so its pane can say so and offer Retry.
+
+        Pressing Send carries the ``fingerprint`` of the preview the user saw: if the meeting
+        or the destination changed since, nothing is sent and the window shows it again.
+        Before every request (each Notion batch too) the item is read again, and the send
+        stops if it was made private or deleted meanwhile."""
 
         row = self._sendable(transcript_id)
         destination = destinations.get(destination_id)
@@ -2937,12 +2943,25 @@ class TalkiesService:
             "parts": [part for part in destinations.PARTS if part in parts],
             "auto": auto,
         }
+
+        def proceed() -> str:
+            current = self.store.get(transcript_id)
+            if current is None:
+                return "It was deleted, so the rest wasn't sent"
+            return PRIVATE_SEND_REFUSAL if is_private(current) else ""
+
         try:
             outgoing = destinations.build(destination, self._send_item(row), parts)
-            # Private switched on while it was being built: still not sent.
-            if is_private(self.store.get(transcript_id)):
-                raise ValueError(PRIVATE_SEND_REFUSAL)
-            message = destinations.deliver(outgoing)
+        except destinations.SendError as exc:
+            raise ValueError(str(exc)) from None
+        if not auto and fingerprint != outgoing.fingerprint():
+            return {
+                "ok": False,
+                "changed": True,
+                "error": "What would be sent has changed since it was shown. Check it again",
+            }
+        try:
+            message = destinations.deliver(outgoing, proceed=proceed)
         except destinations.SendError as exc:
             # Said without secrets (deliver takes them out); the cause is not logged with it.
             LOG.warning(
@@ -2957,28 +2976,30 @@ class TalkiesService:
         return {"ok": True, "sent": True, "message": message}
 
     def _record_send(self, transcript_id: int, destination_id: str, record: dict[str, Any]) -> None:
-        current = self.store.get(transcript_id)
-        if current is None:
-            return
-        sends = json.loads(str(current.get("metadata_json") or "{}")).get("sends") or {}
-        sends = {**(sends if isinstance(sends, dict) else {}), destination_id: record}
-        self.store.update_metadata(transcript_id, {"sends": sends})
+        # One destination's entry, set in one write transaction: sends to two destinations at
+        # once each keep their result.
+        self.store.update_metadata_entry(transcript_id, "sends", destination_id, record)
 
     def _auto_send(self, transcript_id: int) -> None:
-        """After a write-up: send to each destination the user turned auto-send on for."""
+        """After a write-up: send to each destination the user turned auto-send on for. Each
+        is read again just before its turn, so turning it off (or changing what it gets) while
+        an earlier one is sending counts."""
 
         try:
-            chosen = [d for d in destinations.load() if d.auto_send]
+            queued = [d.id for d in destinations.load() if d.auto_send]
         except Exception:
             LOG.exception("Reading the send-to destinations failed")
             return
-        for destination in chosen:
+        for destination_id in queued:
             try:
+                destination = destinations.get(destination_id)
+                if not destination.auto_send:
+                    continue
                 result = self.send_to(
                     transcript_id, destination.id, list(destination.auto_parts), auto=True
                 )
-            except ValueError as exc:  # private, or gone
-                LOG.info("Not sent to a %s destination: %s", destination.kind, exc)
+            except ValueError as exc:  # private, gone, or nothing to send
+                LOG.info("Not sent to a destination: %s", exc)
                 continue
             if result.get("ok"):
                 publish(
@@ -3414,7 +3435,8 @@ class TalkiesService:
             parts = [str(part) for part in parts] if isinstance(parts, list) else []
             if command == "send_preview":
                 return self.send_preview(transcript_id, destination_id, parts)
-            return self.send_to(transcript_id, destination_id, parts)
+            fingerprint = str(request.get("fingerprint") or "")
+            return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
         if command == "transform_transcript":
             # Outside the lock: the model may take seconds, and a dictation needn't wait.
             return self.transform_transcript(

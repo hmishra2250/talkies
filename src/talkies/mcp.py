@@ -572,7 +572,7 @@ class Server:
 
     def list_folders(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         store = self._history()
-        folders = store.folders() if store else []
+        folders = store.folders(include_private=False) if store else []
         items = [
             {"id": f["id"], "name": f["name"], "count": f["count"], "rule": f["rule"] or None}
             for f in folders

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .config import config_dir, write_private_file
+from .config import config_dir, locked_file, write_private_file
 from .writeup import DEFAULT_TEMPLATE, GROUNDING, TEMPLATES
 
 MAX_NAME = 60
@@ -80,19 +80,30 @@ BUILTIN: tuple[Template, ...] = tuple(
 )
 
 
-def _read(path: Path) -> list[Template]:
+def _read(path: Path, *, strict: bool = False) -> list[Template]:
+    """The user's templates. A file edited by hand into something unreadable gives none (or
+    leaves out what is wrong), rather than no write-ups at all; but before a change
+    (``strict``) it is refused, so that saving doesn't write over what couldn't be read."""
+
+    unreadable = TemplateError(
+        f"Talkies can't read {path.name}: fix it or move it away, then try again"
+    )
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
-        # A file edited by hand into something unreadable: no custom templates, rather than
-        # no write-ups at all. Saving one rewrites it.
+        if strict:
+            raise unreadable from None
         return []
     items = raw.get("templates") if isinstance(raw, dict) else None
+    if strict and not isinstance(items, list):
+        raise unreadable
     found: list[Template] = []
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict):
+            if strict:
+                raise unreadable
             continue
         try:
             found.append(
@@ -105,6 +116,8 @@ def _read(path: Path) -> list[Template]:
                 )
             )
         except TemplateError:
+            if strict:
+                raise unreadable from None
             continue
     return found
 
@@ -248,8 +261,8 @@ def save(
     """Add a template (no id) or change one of the user's own (its id)."""
 
     path = path or templates_path()
-    with _lock:
-        current = _read(path)
+    with _lock, locked_file(path):
+        current = _read(path, strict=True)
         if template_id:
             if template_id in TEMPLATES:
                 raise TemplateError("Built-in templates can't be changed. Duplicate it instead")
@@ -275,8 +288,8 @@ def delete(template_id: str, path: Path | None = None) -> None:
     path = path or templates_path()
     if template_id in TEMPLATES:
         raise TemplateError("Built-in templates can't be deleted")
-    with _lock:
-        current = _read(path)
+    with _lock, locked_file(path):
+        current = _read(path, strict=True)
         kept = [t for t in current if t.id != template_id]
         if len(kept) == len(current):
             raise TemplateError("That template no longer exists")
@@ -290,13 +303,16 @@ def duplicate(template_id: str, path: Path | None = None) -> Template:
     if source is None:
         raise TemplateError("That template no longer exists")
     taken = {t.name.casefold() for t in all_templates(path)}
-    name = f"{source.name} copy"
-    number = 2
-    while name.casefold() in taken:
-        name = f"{source.name} copy {number}"
+    number = 1
+    while True:
+        suffix = " copy" if number == 1 else f" copy {number}"
+        # Room kept for the suffix, so a long name's copy is still a different name.
+        name = source.name[: MAX_NAME - len(suffix)].rstrip() + suffix
+        if name.casefold() not in taken:
+            break
         number += 1
     return save(
-        name=name[:MAX_NAME],
+        name=name,
         instructions=source.instructions,
         sections=list(source.sections),
         path=path,

@@ -180,3 +180,23 @@ def test_mcp_offers_your_templates_for_the_write_up_prompt() -> None:
     assert asked[-1] == {"command": "meeting_context", "template": "retro"}
     with pytest.raises(mcp.JsonRpcError, match="template must be one of general"):
         server.dispatch("prompts/get", {"name": "write_up", "arguments": {"template": "x"}})
+
+
+def test_a_long_name_can_still_be_duplicated() -> None:
+    long = templates.save(name="N" * templates.MAX_NAME, instructions="Short notes.")
+    first = templates.duplicate(long.id)
+    second = templates.duplicate(long.id)
+    names = {long.name, first.name, second.name}
+    assert len(names) == 3 and all(len(name) <= templates.MAX_NAME for name in names)
+    assert first.name.endswith(" copy") and second.name.endswith(" copy 2")
+
+
+def test_a_templates_file_that_cant_be_read_is_not_written_over() -> None:
+    templates.save(name="Sales call", instructions="Notes for the account team.")
+    path = templates.templates_path()
+    damaged = path.read_text().replace('"templates": [', '"templates": [7, ')
+    path.write_text(damaged)
+    assert [t.name for t in templates.custom()] == ["Sales call"]  # write-ups still work
+    with pytest.raises(templates.TemplateError, match="can't read templates.json"):
+        templates.save(name="Retro", instructions="What went well.")
+    assert path.read_text() == damaged

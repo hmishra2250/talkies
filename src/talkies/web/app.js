@@ -412,6 +412,13 @@ async function loadHistory({ reset = false, append = false } = {}) {
     if (reset) S.hist.items = [];
   }
   S.hist.loaded = true;
+  if (!append) {
+    // Items chosen for a move that the filter or search now hides are no longer chosen: a
+    // move files only what is shown.
+    const shown = new Set(S.hist.items.map((item) => item.id));
+    for (const id of [...S.multi]) if (!shown.has(id)) S.multi.delete(id);
+    if (S.newFolder?.ids.some((id) => !shown.has(id))) S.newFolder = null;
+  }
   if (!S.hist.items.some((item) => item.id === S.sel)) {
     S.sel = S.hist.items[0]?.id ?? null;
     S.editing = false;
@@ -1403,7 +1410,8 @@ function sendPanel(item) {
   else if (x.preview) {
     const p = x.preview;
     const headers = Object.entries(p.headers || {}).map(([k, v]) => `${k}: ${v}`).join("\n");
-    shown = `<details class="preview" open><summary>Exactly what will be sent</summary><pre>${esc(`${p.method} ${p.address}\n${headers}\n\n${p.body}`)}</pre>${p.more ? `<p class="note">${esc(p.more)}</p>` : ""}</details>`;
+    const later = (p.follow_on || []).map((r) => `<pre>${esc(`${r.method} ${r.address}\n${headers}\n\n${r.body}`)}</pre>`).join("");
+    shown = `<details class="preview" open><summary>Exactly what will be sent</summary><pre>${esc(`${p.method} ${p.address}\n${headers}\n\n${p.body}`)}</pre>${p.more ? `<p class="note">${esc(p.more)}</p>` : ""}${later}</details>`;
   }
   const error = x.error ? `<p class="why err" role="alert">Couldn’t send: ${esc(x.error)}</p>` : "";
   const ready = x.preview && !x.loading && !x.busy;
@@ -1435,23 +1443,26 @@ async function sendPreview() {
   if (S.page === "history") updateHistory();
 }
 
-async function sendNow(id, destination, parts) {
+async function sendNow(id) {
   const x = S.send?.id === id ? S.send : null;
-  if (x) {
-    x.busy = true;
-    x.error = "";
-    updateHistory();
-  }
+  if (!x?.preview) return;
+  x.busy = true;
+  x.error = "";
+  updateHistory();
   try {
-    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination, parts });
+    // The preview's fingerprint: what was shown is what goes, or nothing does.
+    const response = await sendJson(`/api/transcripts/${id}/send`, "POST", { destination: x.destination, parts: x.parts, fingerprint: x.preview.fingerprint });
     if (response.item) replaceItem(response.item);
     if (S.send === x) S.send = null;
     showToast(response.message || "Sent");
   } catch (error) {
-    if (x) {
-      x.busy = false;
-      x.error = error.message;
-    } else showToast(`Couldn’t send: ${error.message}`, "error");
+    x.busy = false;
+    if (error.body?.changed) {
+      await sendPreview();
+      x.problem = "";
+      x.error = "";
+      showToast(error.message, "error");
+    } else x.error = error.message;
     // The pane says how it went: read the item again for the failure it kept.
     try {
       replaceItem((await getJson(`/api/transcripts/${id}`)).item);
@@ -1462,9 +1473,10 @@ async function sendNow(id, destination, parts) {
   if (S.page === "history") updateHistory();
 }
 
-function openSend(item) {
+function openSend(item, destination = "", parts = null) {
   const hasNotes = Boolean(item.metadata?.summary || item.metadata?.notes);
-  S.send = { id: item.id, destination: S.destinations[0]?.id || "", parts: hasNotes ? ["notes"] : ["transcript"], preview: null, loading: false, busy: false, error: "", problem: "" };
+  const known = S.destinations.some((d) => d.id === destination);
+  S.send = { id: item.id, destination: known ? destination : S.destinations[0]?.id || "", parts: parts?.length ? parts : hasNotes ? ["notes"] : ["transcript"], preview: null, loading: false, busy: false, error: "", problem: "" };
   sendPreview();
 }
 
@@ -1482,7 +1494,7 @@ const DEST_AUTO = [
 const DEST_HELP = {
   webhook: "Talkies posts JSON to this address: the title, date, length and folder, with the notes and transcript you choose. Zapier’s Catch Hook, Make’s custom webhook and n8n’s Webhook node take it.",
   slack: "In Slack, add an incoming webhook for the channel (Apps, Incoming WebHooks), and paste its address here. Talkies posts one message.",
-  notion: "Make an internal integration at notion.so/my-integrations, connect it to the page (its ••• menu, Connections), and paste the integration’s key and the page’s link. Talkies adds a page under it.",
+  notion: "Make an internal integration at notion.so/my-integrations, connect it to the page (its ••• menu, Connections), and paste the integration’s key and the page’s link. Talkies adds a page under it. For a database with several data sources, choose A data source and paste that source’s id.",
 };
 
 function destinationGroup() {
@@ -1502,9 +1514,9 @@ function destinationGroup() {
       : `<label>Send to${err("kind")}<select class="pop" name="kind" data-input="dest-kind" aria-label="Kind">${DEST_KINDS.map(([value, label]) => `<option value="${value}"${value === d.kind ? " selected" : ""}>${label}</option>`).join("")}</select></label>`;
     const fields = d.kind === "notion"
       ? `<label>Integration key${err("token")}<input class="field" type="password" name="token" data-input="dest-token" maxlength="300" value="${esc(d.token)}" placeholder="${esc(kept || "ntn_…")}" autocomplete="off" spellcheck="false"></label>
-        <label>Add pages under${err("parent")}<select class="pop" name="parent_kind" data-input="dest-parent-kind" aria-label="Add pages under"><option value="page"${d.parent_kind !== "database" ? " selected" : ""}>A page</option><option value="database"${d.parent_kind === "database" ? " selected" : ""}>A database</option></select></label>
+        <label>Add pages under${err("parent")}<select class="pop" name="parent_kind" data-input="dest-parent-kind" aria-label="Add pages under"><option value="page"${d.parent_kind !== "database" ? " selected" : ""}>A page</option><option value="database"${d.parent_kind === "database" ? " selected" : ""}>A database</option><option value="data_source"${d.parent_kind === "data_source" ? " selected" : ""}>A data source of a database</option></select></label>
         <label>Its link or id<input class="field" name="parent_id" data-input="dest-parent-id" maxlength="400" value="${esc(d.parent_id)}" placeholder="${esc(kept ? "Saved. Paste another to change it" : "https://www.notion.so/…")}" autocomplete="off" spellcheck="false"></label>
-        ${d.parent_kind === "database" ? `<label>The database’s title column<input class="field" name="title_property" data-input="dest-title-property" maxlength="100" value="${esc(d.title_property)}" placeholder="Name" autocomplete="off" spellcheck="false"></label>` : ""}`
+        ${d.parent_kind !== "page" ? `<label>The database’s title column<input class="field" name="title_property" data-input="dest-title-property" maxlength="100" value="${esc(d.title_property)}" placeholder="Name" autocomplete="off" spellcheck="false"></label>` : ""}`
       : `<label>Address${err("url")}<input class="field" type="password" name="url" data-input="dest-url" maxlength="2000" value="${esc(d.url)}" placeholder="${esc(kept || (d.kind === "slack" ? "https://hooks.slack.com/services/…" : "https://hooks.zapier.com/…"))}" autocomplete="off" spellcheck="false"></label>`;
     rows.push(`<form class="addform stack" data-form="dest">${kind}
       <label>Name${err("name")}<input class="field" name="name" data-input="dest-name" maxlength="40" required value="${esc(d.name)}" placeholder="${d.kind === "slack" ? "Team channel" : d.kind === "notion" ? "Meeting notes" : "Zapier"}" autocomplete="off" spellcheck="true"></label>
@@ -3104,10 +3116,11 @@ async function onClick(event) {
       }
       break;
     case "send-go":
-      if (item && S.send?.preview) await sendNow(item.id, S.send.destination, S.send.parts);
+      if (item && S.send?.preview) await sendNow(item.id);
       break;
     case "send-retry":
-      if (item) await sendNow(item.id, target.dataset.dest, String(target.dataset.parts || "notes").split(","));
+      // Opens Send with what failed, showing what will go again before it goes.
+      if (item) openSend(item, target.dataset.dest, String(target.dataset.parts || "").split(",").filter(Boolean));
       break;
     case "dest-new":
       S.dest = destDraft(null);

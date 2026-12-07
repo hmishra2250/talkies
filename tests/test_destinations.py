@@ -224,7 +224,9 @@ def test_notion_gets_a_page_of_blocks_and_the_rest_in_batches() -> None:
     assert request.headers["Notion-Version"] == destinations.NOTION_VERSION
     body = request.body
     assert body["parent"] == {"page_id": PAGE_ID}
-    assert body["properties"] == {"title": [{"type": "text", "text": {"content": "Acme weekly"}}]}
+    assert body["properties"] == {
+        "title": {"title": [{"type": "text", "text": {"content": "Acme weekly"}}]}
+    }
     kinds = [block["type"] for block in body["children"]]
     assert kinds == [
         "paragraph",
@@ -247,6 +249,11 @@ def test_notion_gets_a_page_of_blocks_and_the_rest_in_batches() -> None:
     body = destinations.build(database, ITEM, ["notes"]).requests[0].body
     assert body["parent"] == {"database_id": PAGE_ID}
     assert list(body["properties"]) == ["Meeting"]
+    assert body["properties"]["Meeting"]["title"][0]["text"]["content"] == "Acme weekly"
+    source = replace(notion, parent_kind="data_source")
+    assert destinations.build(source, ITEM, ["notes"]).requests[0].body["parent"] == {
+        "data_source_id": PAGE_ID
+    }
 
     # A long meeting: whole lines in paragraphs of at most 2,000 characters, 100 blocks a request.
     lines = "\n".join(f"[00:{i % 60:02d}] Them: " + "x" * 300 for i in range(1200))
@@ -273,7 +280,7 @@ def test_the_preview_shows_exactly_what_goes_with_the_secrets_masked() -> None:
     shown = destinations.build(notion, replace(ITEM, transcript=lines), ["transcript"]).preview()
     assert shown["headers"]["Authorization"] == "Bearer ••••••"
     assert NOTION_KEY not in json.dumps(shown)
-    assert shown["more"].startswith("Then 1 more request (PATCH")
+    assert shown["more"].startswith("Then 1 more request, shown below")
 
 
 # Sending, to a local server ------------------------------------------------------------------
@@ -310,22 +317,27 @@ def test_slack_and_notion_requests_as_their_servers_see_them(server: Recorder) -
 
 
 @pytest.mark.parametrize(
-    ("answer", "said"),
+    ("kind", "answer", "said"),
     [
+        # A webhook's own words are left out (any server can echo anything back), and its own
+        # wording of the status too: the standard one is used.
         (
+            "webhook",
             (500, {"message": "workflow is off"}),
-            "127.0.0.1 answered 500 Internal Server Error: workflow is off",
+            "127.0.0.1 answered 500 Internal Server Error",
         ),
-        ((404, "no_service"), "127.0.0.1 answered 404 Not Found: no_service"),
-        ((302, ""), "it sent Talkies elsewhere, which Talkies doesn't follow"),
+        ("webhook", (404, "no_service"), "127.0.0.1 answered 404 Not Found"),
+        ("webhook", (302, ""), "it sent Talkies elsewhere, which Talkies doesn't follow"),
+        ("slack", (404, "no_service"), "Slack answered 404 Not Found: no_service"),
+        ("slack", (400, "invalid_payload"), "Slack answered 400 Bad Request: invalid_payload"),
     ],
 )
-def test_a_refused_send_says_why(server: Recorder, answer, said) -> None:
-    hook = Destination("abcdef123456", "webhook", "Hook", url=f"{server.url}/hook/secret1")
+def test_a_refused_send_says_why(server: Recorder, kind, answer, said) -> None:
+    hook = Destination("abcdef123456", kind, "Hook", url=f"{server.url}/services/secret1")
     server.answers = [answer]
     with pytest.raises(SendError) as caught:
         destinations.deliver(destinations.build(hook, ITEM, ["notes"]))
-    assert said in str(caught.value)
+    assert str(caught.value) == said or (said in str(caught.value) and answer[0] == 302)
     assert len(server.requests) == 1  # a redirect is not followed
 
 
@@ -368,6 +380,15 @@ def test_errors_never_carry_the_secret(server: Recorder) -> None:
 # The service: Send, auto-send after a write-up, private meetings, and the log ---------------
 
 
+def _send(instance: Any, **request: Any) -> dict[str, Any]:
+    """Send as the window does: the preview first, then Send with its fingerprint."""
+
+    preview = instance.handle({"command": "send_preview", **request})
+    assert preview["ok"], preview
+    fingerprint = preview["preview"]["fingerprint"]
+    return instance.handle({"command": "send_to", **request, "fingerprint": fingerprint})
+
+
 def _saved_meeting(tmp_path: Path, monkeypatch) -> tuple[Any, int]:
     from test_service import _live_meeting
 
@@ -389,7 +410,8 @@ def test_send_sends_what_was_chosen_and_says_so_with_the_meeting(
     shown = json.loads(preview["preview"]["body"])
     assert shown["transcript"].startswith("[00:00] You: hello") and "notes" not in shown
 
-    sent = instance.handle({"command": "send_to", **request})
+    fingerprint = preview["preview"]["fingerprint"]
+    sent = instance.handle({"command": "send_to", **request, "fingerprint": fingerprint})
     assert sent == {"ok": True, "sent": True, "message": "Sent to n8n"}
     assert server.requests[0]["body"] == shown  # exactly what the preview showed
     sends = json.loads(instance.store.get(meeting)["metadata_json"])["sends"]
@@ -402,11 +424,11 @@ def test_send_sends_what_was_chosen_and_says_so_with_the_meeting(
     }
 
     server.answers = [(503, "busy")]
-    failed = instance.handle({"command": "send_to", **request, "parts": ["notes"]})
+    failed = _send(instance, **request)
     assert failed == {
         "ok": False,
         "retry": True,
-        "error": "127.0.0.1 answered 503 Service Unavailable: busy",
+        "error": "127.0.0.1 answered 503 Service Unavailable",  # a webhook's own words left out
     }
     record = json.loads(instance.store.get(meeting)["metadata_json"])["sends"][hook.id]
     assert record["ok"] is False and record["error"] == failed["error"]
@@ -500,14 +522,7 @@ def test_no_secret_reaches_the_log(tmp_path: Path, monkeypatch, server: Recorder
         (401, {"message": f"API token {NOTION_KEY} is invalid"}),
     ]
     results = [
-        instance.handle(
-            {
-                "command": "send_to",
-                "transcript_id": meeting,
-                "destination": d.id,
-                "parts": ["transcript"],
-            }
-        )
+        _send(instance, transcript_id=meeting, destination=d.id, parts=["transcript"])
         for d in (hook, hook, notion)
     ]
     assert [r["ok"] for r in results] == [False, True, False]
@@ -519,3 +534,119 @@ def test_no_secret_reaches_the_log(tmp_path: Path, monkeypatch, server: Recorder
     assert "Sending #" in caplog.text and "failed" in caplog.text  # it was logged, masked
     # The Notion key went in the Authorization header, where it belongs, and nowhere else.
     assert server.requests[-1]["headers"]["Authorization"] == f"Bearer {NOTION_KEY}"
+
+
+# What Codex's review found, each kept fixed -------------------------------------------------
+
+
+def test_a_send_stops_before_any_request_once_the_item_is_private(server: Recorder) -> None:
+    notion = Destination("abcdef123456", "notion", "Notion", token=NOTION_KEY, parent_id=PAGE_ID)
+    lines = "\n".join("[00:00] Them: " + "z" * 1900 for _ in range(250))
+    outgoing = destinations.build(notion, replace(ITEM, transcript=lines), ["transcript"])
+    assert len(outgoing.follow_on) == 2
+    server.answers = [(200, {"id": "new-page"})] * 3
+    asked = iter(["", "This is private"])  # made private after the page was made
+    with pytest.raises(SendError) as caught:
+        destinations.deliver(
+            outgoing, notion_api=f"{server.url}/v1", proceed=lambda: next(asked, "stop")
+        )
+    assert len(server.requests) == 1
+    assert str(caught.value).startswith("This is private. Notion has a page with only the first")
+
+
+def test_send_is_refused_when_the_item_changed_since_its_preview(
+    tmp_path: Path, monkeypatch, server: Recorder
+) -> None:
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/q9"})
+    request = {"transcript_id": meeting, "destination": hook.id, "parts": ["transcript"]}
+    seen = instance.handle({"command": "send_preview", **request})["preview"]["fingerprint"]
+    instance.store.update_text(meeting, "[00:00] You: something else entirely")
+    changed = instance.handle({"command": "send_to", **request, "fingerprint": seen})
+    assert changed["ok"] is False and changed["changed"] is True
+    # A new address for the destination counts too, and so does no preview at all.
+    seen = instance.handle({"command": "send_preview", **request})["preview"]["fingerprint"]
+    destinations.save({"id": hook.id, "name": "n8n", "url": f"{server.url}/hook/other"})
+    assert instance.handle({"command": "send_to", **request, "fingerprint": seen})["changed"]
+    assert instance.handle({"command": "send_to", **request})["changed"]
+    assert server.requests == []
+
+
+def test_auto_send_reads_each_destination_again_before_its_turn(
+    tmp_path: Path, monkeypatch, server: Recorder
+) -> None:
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    instance.store.update_metadata(meeting, {"summary": "- ship it"})
+    first = destinations.save({"kind": "webhook", "name": "A", "url": f"{server.url}/a/111111"})
+    second = destinations.save({"kind": "webhook", "name": "B", "url": f"{server.url}/b/222222"})
+    destinations.set_auto(first.id, True, ["notes", "transcript"])
+    destinations.set_auto(second.id, True, ["notes", "transcript"])
+    plain = destinations.deliver
+
+    def deliver_then_change(outgoing, **kwargs):
+        result = plain(outgoing, **kwargs)
+        if outgoing.destination.id == first.id:  # while A was sending, B was turned off
+            destinations.set_auto(second.id, False)
+        return result
+
+    monkeypatch.setattr(destinations, "deliver", deliver_then_change)
+    instance._auto_send(meeting)
+    assert [r["path"] for r in server.requests] == ["/a/111111"]
+
+    # What it gets is read then too: notes only now, so no transcript goes.
+    destinations.set_auto(first.id, False)
+    destinations.set_auto(second.id, True, ["notes"])
+    instance._auto_send(meeting)
+    assert server.requests[-1]["path"] == "/b/222222"
+    assert "transcript" not in server.requests[-1]["body"]
+
+
+def test_two_sends_at_once_each_keep_their_result(tmp_path: Path, monkeypatch) -> None:
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    threads = [
+        threading.Thread(
+            target=instance._record_send, args=(meeting, f"dest{i:08d}", {"ok": True, "n": i})
+        )
+        for i in range(8)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    sends = json.loads(instance.store.get(meeting)["metadata_json"])["sends"]
+    assert sorted(sends) == [f"dest{i:08d}" for i in range(8)]
+
+
+def test_notion_keeps_every_piece_and_each_request_under_its_size_limit() -> None:
+    notion = Destination("abcdef123456", "notion", "Notion", token=NOTION_KEY, parent_id=PAGE_ID)
+    spans = " ".join(f"**b{i}** plain{i}" for i in range(150))  # 300 pieces in one paragraph
+    body = destinations.build(notion, replace(ITEM, notes=spans, my_notes=""), ["notes"])
+    texts = [
+        piece["text"]["content"]
+        for block in body.requests[0].body["children"]
+        for piece in block[block["type"]]["rich_text"]
+    ]
+    assert "".join(texts).endswith("**b149** plain149".replace("**", "")[-12:])
+    assert all(
+        len(block[block["type"]]["rich_text"]) <= 100 for block in body.requests[0].body["children"]
+    )
+    # Three bytes a character: 100 full paragraphs would be about 600 KB, over Notion's 500 KB.
+    lines = "\n".join("[00:00] Them: " + "日" * 1900 for _ in range(150))
+    outgoing = destinations.build(notion, replace(ITEM, transcript=lines), ["transcript"])
+    for children in [outgoing.requests[0].body["children"], *outgoing.follow_on]:
+        size = len(json.dumps({"children": children}, ensure_ascii=False).encode("utf-8"))
+        assert len(children) <= 100 and size < 500_000
+    preview = outgoing.preview()
+    assert len(preview["follow_on"]) == len(outgoing.follow_on) >= 1  # every request shown
+    assert preview["follow_on"][0]["method"] == "PATCH"
+
+
+def test_a_destinations_file_that_cant_be_read_is_not_written_over() -> None:
+    destinations.save({"kind": "slack", "name": "Team", "url": SLACK_URL})
+    path = destinations.destinations_path()
+    damaged = path.read_text().replace('"kind": "slack"', '"kind": "pigeon"')
+    path.write_text(damaged)
+    assert destinations.load() == []  # sending uses none of it
+    with pytest.raises(DestinationError, match="can't read destinations.json"):
+        destinations.save({"kind": "webhook", "name": "Hook", "url": "https://x.example/a"})
+    assert path.read_text() == damaged  # the Slack address is still there to fix

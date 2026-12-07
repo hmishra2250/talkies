@@ -221,7 +221,11 @@ class TranscriptStore:
         parameters.append(max(1, min(limit, 500)))
         with self._connect() as connection:
             if folder not in (None, "") and not self._has_folders(connection):
-                return []  # no folders yet, so nothing is in one (nor counted as in none)
+                if folder != "none":
+                    return []  # no folders yet, so nothing is in one
+                # A database from before folders (read, not migrated): everything is in none.
+                clauses.remove("folder_id IS NULL")
+                where = " WHERE " + " AND ".join(clauses)
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
                 f"{self._select(connection)}{where} ORDER BY id DESC LIMIT ?", parameters
@@ -256,9 +260,11 @@ class TranscriptStore:
 
     # Folders -----------------------------------------------------------------------------------
 
-    def folders(self) -> list[dict[str, object]]:
-        """Every folder, by name, with how many items are in it (as History counts them)."""
+    def folders(self, *, include_private: bool = True) -> list[dict[str, object]]:
+        """Every folder, by name, with how many items are in it (as History counts them;
+        without private ones, for an assistant, when ``include_private`` is False)."""
 
+        hidden = "" if include_private else f" AND {self._NOT_PRIVATE}"
         with self._connect() as connection:
             if not self._has_folders(connection):
                 return []
@@ -266,22 +272,30 @@ class TranscriptStore:
             rows = connection.execute(
                 f"""SELECT f.id, f.name, f.rule, f.created_at,
                        (SELECT COUNT(*) FROM transcripts
-                        WHERE folder_id = f.id AND {self._NOT_EMPTY}) AS count
+                        WHERE folder_id = f.id AND {self._NOT_EMPTY}{hidden}) AS count
                     FROM folders f ORDER BY f.name COLLATE NOCASE"""
             ).fetchall()
         return [dict(row) for row in rows]
 
     def folder(self, key: int | str) -> dict[str, object] | None:
-        """A folder by id, or by name (any case)."""
+        """A folder by id, or by name in any case (as SQLite's NOCASE compares names, the
+        same comparison that keeps names unique)."""
 
-        for folder in self.folders():
-            if (isinstance(key, int) and folder["id"] == key) or (
-                isinstance(key, str) and str(folder["name"]).casefold() == key.strip().casefold()
-            ):
-                return folder
         if isinstance(key, str) and key.strip().isdigit():
-            return self.folder(int(key.strip()))
-        return None
+            key = int(key.strip())
+        with self._connect() as connection:
+            if not self._has_folders(connection):
+                return None
+            if isinstance(key, int):
+                found = connection.execute("SELECT id FROM folders WHERE id = ?", (key,))
+            else:
+                found = connection.execute(
+                    "SELECT id FROM folders WHERE name = ? COLLATE NOCASE", (key.strip(),)
+                )
+            row = found.fetchone()
+        if row is None:
+            return None
+        return next((f for f in self.folders() if f["id"] == row[0]), None)
 
     @staticmethod
     def _folder_name(name: object) -> str:
@@ -373,6 +387,15 @@ class TranscriptStore:
             ):
                 raise ValueError("That folder no longer exists")
             marks = ", ".join("?" for _ in ids)
+            found = {
+                row[0]
+                for row in connection.execute(
+                    f"SELECT id FROM transcripts WHERE id IN ({marks})", ids
+                )
+            }
+            if missing := [item for item in ids if item not in found]:
+                # All or none: the window and the CLI say every item moved.
+                raise ValueError(f"No item {', '.join(map(str, missing))} in History")
             cursor = connection.execute(
                 f"UPDATE transcripts SET folder_id = ? WHERE id IN ({marks})", (folder_id, *ids)
             )
@@ -389,8 +412,14 @@ class TranscriptStore:
         for folder in self.folders():
             rule = str(folder["rule"] or "").casefold()
             if rule and rule in title:
-                self.move_to_folder([transcript_id], int(folder["id"]))
-                return folder
+                with self._connect() as connection:
+                    # Only if still in no folder: a move by hand meanwhile wins.
+                    moved = connection.execute(
+                        "UPDATE transcripts SET folder_id = ? WHERE id = ? AND folder_id IS NULL"
+                        " AND EXISTS (SELECT 1 FROM folders WHERE id = ?)",
+                        (folder["id"], transcript_id, folder["id"]),
+                    ).rowcount
+                return folder if moved else None
         return None
 
     def save_many(self, items: list[dict[str, Any]]) -> int:
@@ -440,6 +469,28 @@ class TranscriptStore:
                 (text, datetime.now().astimezone().isoformat(timespec="seconds"), transcript_id),
             )
         return self.get(transcript_id) if result.rowcount else None
+
+    def update_metadata_entry(
+        self, transcript_id: int, key: str, entry_key: str, value: object
+    ) -> dict[str, object] | None:
+        """Set one entry of a dictionary in a transcript's metadata (one destination's send
+        result in ``sends``, say) in one write transaction, keeping the others."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT metadata_json FROM transcripts WHERE id = ?", (transcript_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            metadata = json.loads(row[0] or "{}")
+            entries = metadata.get(key) if isinstance(metadata.get(key), dict) else {}
+            metadata[key] = {**entries, entry_key: value}
+            connection.execute(
+                "UPDATE transcripts SET metadata_json = ? WHERE id = ?",
+                (json.dumps(metadata, sort_keys=True), transcript_id),
+            )
+        return metadata
 
     def update_metadata(
         self,

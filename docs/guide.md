@@ -326,16 +326,21 @@ up at first, and nothing is sent until you press **Send** or turn on auto-send f
 | --- | --- | --- |
 | Webhook (Zapier, Make, n8n, your own) | The hook's `https://` address (`http://` only on this computer) | One JSON `POST`: `source`, `type` (`meeting` or `voice_note`), `id`, `title`, `created_at`, `duration_seconds`, `folder`, and the parts you choose: `notes` and `my_notes`, `transcript` |
 | Slack | An incoming webhook address, `https://hooks.slack.com/services/…` | One message (`{"text": …}`): the title, date, length and folder, then the parts you choose, in Slack's formatting. Past about 40,000 characters it is cut and says so |
-| Notion | An internal integration's key, and the link to a page or database shared with that integration | A new page under it, titled after the meeting, with the parts you choose as headings, lists, to-dos and paragraphs. A long transcript is sent in batches of 100 blocks |
+| Notion | An internal integration's key, and the link to a page or database shared with that integration | A new page under it, titled after the meeting, with the parts you choose as headings, lists, to-dos and paragraphs. A long transcript is added in further requests, at most 100 blocks and well under 500 KB each |
 
 For Notion, make an integration at notion.so/my-integrations, then on the page choose ••• ›
-Connections and add it. For a database, say which column is its title (usually "Name").
+Connections and add it. For a database, say which column is its title (usually "Name"). A
+database with several data sources needs the data source's id: choose **A data source of a
+database** and paste it.
 
 **Send.** In History, open a meeting or voice note and press **Send to…**. Choose where, and
 **Notes**, **Transcript** or both; the pane shows exactly what will be sent (the method, address,
-headers and body, with the secret parts masked) before you press **Send**. The pane then says
-when it was sent, or why it wasn't ("Slack answered 404 Not Found: no_service", "Couldn't reach
-hooks.example.com: …") with **Retry**.
+headers and body of every request, with the secret parts masked) before you press **Send**.
+What goes is exactly what was shown: if the meeting or the destination changed since, nothing is
+sent and the pane shows what would go now. The pane then says when it was sent, or why it
+wasn't ("Slack answered 404 Not Found: no_service", "Couldn't reach hooks.example.com: …") with
+**Retry**, which shows what will go again before you send it. For a webhook, Talkies gives the
+status only, not the server's own words, which could repeat the address's secret.
 
 **Auto-send.** Each destination has a menu: "Only when you press Send" (the default), "The
 notes, after each write-up", or "Notes and transcript, after each write-up". A notification says
@@ -343,19 +348,23 @@ whether it was sent.
 
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
+  Making an item private, or deleting it, while it is being sent stops the send before its next
+  request (a request already under way can't be called back).
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each
   destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing
   keeps what is saved.
 - They are taken out of logs and of any error message, and the log names only the kind of
   destination.
-- Talkies sends straight to the address: it doesn't follow redirects, and gives up after 20
-  seconds.
+- Talkies sends straight to the address: it doesn't follow redirects, and gives up on a
+  request when the server is silent for 20 seconds.
 
 **What has been tested.** The webhook and Slack requests are tested against a local test server.
 The Notion requests follow Notion's public API reference (`POST /v1/pages` with
 `Notion-Version: 2026-03-11`, then `PATCH /v1/blocks/{id}/children`) and are unit-tested against
-a local server only; they have not been tried against Notion itself.
+a local server only; they have not been tried against Notion itself. If a later request fails,
+Notion has a page with only the first part; the pane says so, and Retry makes a new page, so
+delete the partial one first.
 
 ## macOS
 

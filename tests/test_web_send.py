@@ -48,7 +48,7 @@ let sendAnswer = { ok: true, sent: true, message: "Sent to Team" };
 H.routes["/api/transcripts/7/send"] = ({ body }) => body.preview
   ? { ok: true, preview: { method: "POST", address: "https://hooks.slack.com/•••••• (secret)",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: body.parts.join("+") }), more: "" } }
+      body: JSON.stringify({ text: body.parts.join("+") }), more: "", fingerprint: "fp1" } }
   : sendAnswer;
 H.routes["/api/transcripts/7"] = () => ({ ok: true, item: { ...meeting, metadata: {
   ...meeting.metadata, sends: { d1: { name: "Team", at: new Date().toISOString(), ok: false,
@@ -131,7 +131,7 @@ return { asked, shown, both, sent: H.sent("/api/transcripts/7/send").pop().body,
         "asked": [{"destination": "d1", "parts": ["notes"], "preview": True}],
         "shown": True,
         "both": {"destination": "d1", "parts": ["notes", "transcript"], "preview": True},
-        "sent": {"destination": "d1", "parts": ["notes", "transcript"]},
+        "sent": {"destination": "d1", "parts": ["notes", "transcript"], "fingerprint": "fp1"},
         "toast": "Sent to Team",
         "closed": None,
     }
@@ -146,26 +146,43 @@ def test_a_failed_send_is_said_plainly_with_retry(tmp_path: Path) -> None:
 sendAnswer = { ok: false, error: "Slack answered 404 Not Found: no_service", retry: true };
 await click({ action: "send-open" });
 await H.advance(0);
-H.routes["/api/transcripts/7/send"] = ({ body }) => (body.preview
-  ? { ok: true, preview: { method: "POST", address: "x", headers: {}, body: "{}", more: "" } }
-  : sendAnswer);
 await click({ action: "send-go" });
 await H.advance(0);
 const failed = {
   said: detail().includes("Couldn’t send: Slack answered 404 Not Found: no_service"),
   retry: detail().includes(">Retry<"),
   kept: detail().includes('data-action="send-retry" data-dest="d1" data-parts="notes"') };
-sendAnswer = { ok: true, sent: true, message: "Sent to Team", item: meeting };
+// Retry from what the pane kept: Send opens again with what will go, and goes on Send.
+S.send = null;
 await click({ action: "send-retry", dest: "d1", parts: "notes" });
 await H.advance(0);
-return { failed, retried: H.sent("/api/transcripts/7/send").pop().body,
-  toast: nodes.toast.textContent };
+const reopened = { parts: S.send.parts, previewed: H.sent("/api/transcripts/7/send").pop().body };
+sendAnswer = { ok: true, sent: true, message: "Sent to Team", item: meeting };
+await click({ action: "send-go" });
+await H.advance(0);
+const retried = H.sent("/api/transcripts/7/send").pop().body;
+// Changed since it was shown: nothing goes, and what would go now is shown.
+await click({ action: "send-open" });
+await H.advance(0);
+sendAnswer = { ok: false, changed: true,
+  error: "What would be sent has changed since it was shown. Check it again" };
+const before = H.sent("/api/transcripts/7/send").length;
+await click({ action: "send-go" });
+await H.advance(0);
+return { failed, reopened, retried, toast: nodes.toast.textContent,
+  changed: { previewedAgain: H.sent("/api/transcripts/7/send").slice(before + 1)[0]?.body.preview,
+    open: Boolean(S.send?.preview) } };
 """,
     )
     assert result == {
         "failed": {"said": True, "retry": True, "kept": True},
-        "retried": {"destination": "d1", "parts": ["notes"]},
-        "toast": "Sent to Team",
+        "reopened": {
+            "parts": ["notes"],
+            "previewed": {"destination": "d1", "parts": ["notes"], "preview": True},
+        },
+        "retried": {"destination": "d1", "parts": ["notes"], "fingerprint": "fp1"},
+        "toast": "What would be sent has changed since it was shown. Check it again",
+        "changed": {"previewedAgain": True, "open": True},
     }
 
 

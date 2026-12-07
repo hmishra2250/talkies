@@ -26,6 +26,7 @@ Formats:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -37,15 +38,19 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .config import config_dir, write_private_file
+from .config import config_dir, locked_file, write_private_file
 
 LOG = logging.getLogger(__name__)
 
 KINDS = {"webhook": "Webhook", "slack": "Slack", "notion": "Notion"}
+# Where a Notion destination adds pages: a page, a database (with one data source), or one
+# data source of a database that has several (Notion-Version 2025-09-03 and later).
+NOTION_PARENTS = {"page": "page", "database": "database", "data_source": "data source"}
 PARTS = ("notes", "transcript")
 MAX_NAME = 40
 MAX_DESTINATIONS = 20
@@ -55,6 +60,9 @@ NOTION_API = "https://api.notion.com/v1"
 NOTION_VERSION = "2026-03-11"
 NOTION_BLOCKS_PER_REQUEST = 100
 NOTION_TEXT_CHARS = 2000
+NOTION_RICH_TEXT_ITEMS = 100
+# Notion takes at most 500 KB a request; batches are kept well under it.
+NOTION_REQUEST_BYTES = 400_000
 # Slack cuts a message's text at 40,000 characters; past this, it is cut here and says so.
 SLACK_TEXT_CHARS = 39_000
 SLACK_HOSTS = {"hooks.slack.com"}
@@ -102,13 +110,15 @@ class Destination:
                 values.extend(piece for piece in parts.path.split("/") if len(piece) >= 6)
             if parts.query:
                 values.append(parts.query)
+                for pair in parts.query.split("&"):
+                    values.extend(piece for piece in pair.split("=", 1) if len(piece) >= 4)
         return [value for value in values if value]
 
     def where(self) -> str:
         """Where it sends, without its secrets: for the window and the log."""
 
         if self.kind == "notion":
-            kind = "database" if self.parent_kind == "database" else "page"
+            kind = NOTION_PARENTS.get(self.parent_kind, "page")
             return f"Notion {kind} …{self.parent_id.replace('-', '')[-6:]}"
         host = urlsplit(self.url).hostname or "?"
         return host
@@ -151,22 +161,36 @@ def destinations_path() -> Path:
     return config_dir() / "destinations.json"
 
 
-def load(path: Path | None = None) -> list[Destination]:
+def load(path: Path | None = None, *, strict: bool = False) -> list[Destination]:
+    """The destinations. One that can't be read is left out (and an unreadable file gives
+    none), but before a change (``strict``) that is refused instead: saving would otherwise
+    write over the addresses and keys that couldn't be read."""
+
     path = path or destinations_path()
+    unreadable = DestinationError(
+        f"Talkies can't read {path.name}: fix it or move it away, then try again"
+    )
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
+        if strict:
+            raise unreadable from None
         LOG.warning("Couldn't read the send-to destinations file; none are used")
         return []
+    entries = raw.get("destinations") if isinstance(raw, dict) else None
+    if strict and not isinstance(entries, list):
+        raise unreadable
     found: list[Destination] = []
-    for entry in raw.get("destinations", []) if isinstance(raw, dict) else []:
-        if not isinstance(entry, dict):
-            continue
+    for entry in entries if isinstance(entries, list) else []:
         try:
+            if not isinstance(entry, dict):
+                raise DestinationError("not a destination")
             found.append(_checked(entry, taken=found))
         except DestinationError:
+            if strict:
+                raise unreadable from None
             continue
     return found
 
@@ -267,7 +291,8 @@ def _checked(entry: dict[str, Any], *, taken: list[Destination]) -> Destination:
         raise DestinationError("Paste the Notion integration's key", "token")
     if len(token) > 300 or any(ch.isspace() or not ch.isprintable() for ch in token):
         raise DestinationError("That isn't a Notion key", "token")
-    parent_kind = "database" if entry.get("parent_kind") == "database" else "page"
+    parent_kind = str(entry.get("parent_kind") or "page")
+    parent_kind = parent_kind if parent_kind in NOTION_PARENTS else "page"
     title_property = " ".join(str(entry.get("title_property") or "Name").split())[:100] or "Name"
     return Destination(
         token=token,
@@ -283,8 +308,8 @@ def save(fields: dict[str, Any], path: Path | None = None) -> Destination:
     the one saved: the window never has it to send back."""
 
     path = path or destinations_path()
-    with _lock:
-        current = load(path)
+    with _lock, locked_file(path):
+        current = load(path, strict=True)
         destination_id = str(fields.get("id") or "")
         entry = {key: fields.get(key) for key in fields}
         if destination_id:
@@ -316,8 +341,8 @@ def set_auto(
     destination_id: str, on: bool, parts: Any = None, path: Path | None = None
 ) -> Destination:
     path = path or destinations_path()
-    with _lock:
-        current = load(path)
+    with _lock, locked_file(path):
+        current = load(path, strict=True)
         for index, destination in enumerate(current):
             if destination.id == destination_id:
                 changed = replace(
@@ -333,8 +358,8 @@ def set_auto(
 
 def delete(destination_id: str, path: Path | None = None) -> None:
     path = path or destinations_path()
-    with _lock:
-        current = load(path)
+    with _lock, locked_file(path):
+        current = load(path, strict=True)
         kept = [d for d in current if d.id != destination_id]
         if len(kept) == len(current):
             raise DestinationError("That destination no longer exists")
@@ -389,12 +414,12 @@ class Outgoing:
         }
         more = ""
         if self.follow_on:
+            count = len(self.follow_on)
             blocks = sum(len(chunk) for chunk in self.follow_on)
             more = (
-                f"Then {len(self.follow_on)} more request{'s' if len(self.follow_on) != 1 else ''}"
-                f" (PATCH {NOTION_API}/blocks/<the new page>/children) add the other "
-                f"{blocks} block{'s' if blocks != 1 else ''}, {NOTION_BLOCKS_PER_REQUEST} at a "
-                "time, as Notion takes them."
+                f"Then {count} more request{'s' if count != 1 else ''}, shown below, add the "
+                f"other {blocks} block{'s' if blocks != 1 else ''} to the new page: Notion takes "
+                f"at most {NOTION_BLOCKS_PER_REQUEST} at a time."
             )
         return {
             "destination": self.destination.public(),
@@ -403,8 +428,33 @@ class Outgoing:
             "headers": shown_headers,
             "body": json.dumps(first.body, indent=2, ensure_ascii=False),
             "more": more,
-            "follow_on": [{"children": chunk} for chunk in self.follow_on],
+            "follow_on": [
+                {
+                    "method": "PATCH",
+                    "address": f"{NOTION_API}/blocks/<the new page>/children",
+                    "body": json.dumps({"children": chunk}, indent=2, ensure_ascii=False),
+                }
+                for chunk in self.follow_on
+            ],
+            "fingerprint": self.fingerprint(),
         }
+
+    def fingerprint(self) -> str:
+        """Names exactly what goes where: Send carries the one its preview showed, and is
+        refused if the meeting or the destination changed since."""
+
+        where = {
+            key: value
+            for key, value in self.destination.stored().items()
+            if key not in {"auto_send", "auto_parts"}
+        }
+        whole = {
+            "destination": where,
+            "requests": [[r.method, r.url, r.body] for r in self.requests],
+            "follow_on": self.follow_on,
+        }
+        encoded = json.dumps(whole, sort_keys=True, ensure_ascii=True).encode()
+        return hashlib.sha256(encoded).hexdigest()[:32]
 
 
 def masked_address(destination: Destination, url: str) -> str:
@@ -530,11 +580,20 @@ def _rich(text: str) -> list[dict[str, Any]]:
             if index % 2:
                 piece["annotations"] = {"bold": True}
             pieces.append(piece)
-    return pieces[:100] or [{"type": "text", "text": {"content": ""}}]
+    return pieces or [{"type": "text", "text": {"content": ""}}]
 
 
-def _block(kind: str, text: str, **extra: Any) -> dict[str, Any]:
-    return {"object": "block", "type": kind, kind: {"rich_text": _rich(text), **extra}}
+def _block(kind: str, text: str, **extra: Any) -> list[dict[str, Any]]:
+    """A block, and if its text has more pieces than one block takes (100), paragraphs after
+    it with the rest: nothing is left out."""
+
+    pieces = _rich(text)
+    step = NOTION_RICH_TEXT_ITEMS
+    blocks = [{"object": "block", "type": kind, kind: {"rich_text": pieces[:step], **extra}}]
+    for start in range(step, len(pieces), step):
+        chunk = pieces[start : start + step]
+        blocks.append({"object": "block", "type": "paragraph", "paragraph": {"rich_text": chunk}})
+    return blocks
 
 
 def notion_blocks(markdown: str) -> list[dict[str, Any]]:
@@ -543,7 +602,7 @@ def notion_blocks(markdown: str) -> list[dict[str, Any]]:
 
     def flush() -> None:
         if paragraph:
-            blocks.append(_block("paragraph", " ".join(paragraph)))
+            blocks.extend(_block("paragraph", " ".join(paragraph)))
             paragraph.clear()
 
     for raw in markdown.strip().splitlines():
@@ -553,13 +612,13 @@ def notion_blocks(markdown: str) -> list[dict[str, Any]]:
             continue
         if heading := re.match(r"^#{1,6}\s+(.*)$", line):
             flush()
-            blocks.append(_block("heading_3", heading.group(1).strip("* ")))
+            blocks.extend(_block("heading_3", heading.group(1).strip("* ")))
         elif todo := re.match(r"^[-*] \[( |x|X)\] (.*)$", line):
             flush()
-            blocks.append(_block("to_do", todo.group(2), checked=todo.group(1) != " "))
+            blocks.extend(_block("to_do", todo.group(2), checked=todo.group(1) != " "))
         elif bullet := re.match(r"^[-*] (.*)$", line):
             flush()
-            blocks.append(_block("bulleted_list_item", bullet.group(1)))
+            blocks.extend(_block("bulleted_list_item", bullet.group(1)))
         else:
             paragraph.append(line)
     flush()
@@ -591,27 +650,48 @@ def _plain_paragraph(text: str) -> dict[str, Any]:
     }
 
 
+def _batched(blocks: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Blocks in batches Notion takes: at most 100 blocks, and well under its 500 KB a
+    request, measured as they are sent (UTF-8)."""
+
+    batches: list[list[dict[str, Any]]] = [[]]
+    size = 0
+    for block in blocks:
+        weight = len(json.dumps(block, ensure_ascii=False).encode("utf-8")) + 2
+        current = batches[-1]
+        if current and (
+            len(current) >= NOTION_BLOCKS_PER_REQUEST or size + weight > NOTION_REQUEST_BYTES
+        ):
+            batches.append([])
+            size = 0
+        batches[-1].append(block)
+        size += weight
+    return batches
+
+
 def notion_outgoing(destination: Destination, item: Item, parts: list[str]) -> Outgoing:
     summary = _when(item) + (f" · {item.folder}" if item.folder else "")
     blocks: list[dict[str, Any]] = [_plain_paragraph(f"From Talkies: {summary}")]
     if "notes" in parts:
         if item.notes.strip():
-            blocks.append(_block("heading_2", "Notes"))
+            blocks.extend(_block("heading_2", "Notes"))
             blocks.extend(notion_blocks(item.notes))
         if item.my_notes.strip():
-            blocks.append(_block("heading_2", "My notes"))
+            blocks.extend(_block("heading_2", "My notes"))
             blocks.extend(notion_blocks(item.my_notes))
     if "transcript" in parts:
-        blocks.append(_block("heading_2", "Transcript"))
+        blocks.extend(_block("heading_2", "Transcript"))
         blocks.extend(_transcript_blocks(item.transcript))
-    title = [{"type": "text", "text": {"content": item.title[:NOTION_TEXT_CHARS]}}]
-    if destination.parent_kind == "database":
-        parent = {"database_id": destination.parent_id}
-        properties: dict[str, Any] = {destination.title_property: {"title": title}}
+    title = {"title": [{"type": "text", "text": {"content": item.title[:NOTION_TEXT_CHARS]}}]}
+    if destination.parent_kind in {"database", "data_source"}:
+        parent = {f"{destination.parent_kind}_id": destination.parent_id}
+        properties: dict[str, Any] = {destination.title_property: title}
     else:
+        # Under a page, "title" is the only property a new page can have.
         parent = {"page_id": destination.parent_id}
         properties = {"title": title}
-    first, rest = blocks[:NOTION_BLOCKS_PER_REQUEST], blocks[NOTION_BLOCKS_PER_REQUEST:]
+    batches = _batched(blocks)
+    first, follow_on = batches[0], batches[1:]
     headers = {
         "Authorization": f"Bearer {destination.token}",
         "Notion-Version": NOTION_VERSION,
@@ -619,10 +699,6 @@ def notion_outgoing(destination: Destination, item: Item, parts: list[str]) -> O
         "User-Agent": USER_AGENT,
     }
     body = {"parent": parent, "properties": properties, "children": first}
-    follow_on = [
-        rest[start : start + NOTION_BLOCKS_PER_REQUEST]
-        for start in range(0, len(rest), NOTION_BLOCKS_PER_REQUEST)
-    ]
     return Outgoing(destination, [Request("POST", f"{NOTION_API}/pages", headers, body)], follow_on)
 
 
@@ -677,19 +753,27 @@ def _open(
 
 
 def _problem(destination: Destination, status: int, reason: str, answer: bytes) -> str:
-    """What went wrong, in a sentence, from the service's own answer where it gives one."""
+    """What went wrong, in a sentence. Slack's and Notion's own explanation is added; a
+    webhook's answer is not (any server can say anything, an address's secret included), nor
+    is any server's own wording of the status: the standard one is used."""
 
     detail = ""
-    with contextlib.suppress(ValueError, UnicodeDecodeError):
-        text = answer.decode("utf-8").strip()
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict):
-                detail = str(parsed.get("message") or parsed.get("error") or "")
-        except ValueError:
-            detail = text if len(text) <= 200 and "<" not in text else ""
+    if destination.kind != "webhook":
+        with contextlib.suppress(ValueError, UnicodeDecodeError):
+            text = answer.decode("utf-8").strip()
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict):
+                    detail = str(parsed.get("message") or parsed.get("error") or "")
+            except ValueError:
+                detail = text if len(text) <= 200 and "<" not in text else ""
+        detail = " ".join(detail.split())[:200]
+    try:
+        phrase = HTTPStatus(status).phrase
+    except ValueError:
+        phrase = ""
     name = KINDS[destination.kind] if destination.kind != "webhook" else destination.where()
-    message = f"{name} answered {status} {reason}".strip()
+    message = f"{name} answered {status} {phrase}".strip()
     if 300 <= status < 400:
         message += ": it sent Talkies elsewhere, which Talkies doesn't follow"
     elif status in {401, 403} and destination.kind == "notion":
@@ -701,60 +785,80 @@ def _problem(destination: Destination, status: int, reason: str, answer: bytes) 
     return redact(message, destination)
 
 
-def deliver(outgoing: Outgoing, *, opener: Opener = _open, notion_api: str = "") -> str:
+def deliver(
+    outgoing: Outgoing,
+    *,
+    opener: Opener = _open,
+    notion_api: str = "",
+    proceed: Callable[[], str] | None = None,
+) -> str:
     """Send it all; a sentence saying what was sent. A failure raises SendError, said plainly
-    and with no secret in it (the caller logs and shows that, never the exception's cause)."""
+    and with no secret in it (the caller logs and shows that, never the exception's cause).
+
+    ``proceed`` is asked before every request, Notion's later batches included: anything
+    but "" (the item was made private or deleted meanwhile, say) stops the send there."""
 
     destination = outgoing.destination
     created = ""
     for index, request in enumerate(_requests(outgoing, notion_api or NOTION_API)):
-        if index and destination.kind == "notion":
-            if not created:
-                raise SendError("Notion didn't say which page it made")
-            request.url = request.url.replace("{page}", created)
-        payload = json.dumps(request.body, ensure_ascii=False).encode("utf-8")
         try:
-            status, reason, answer = opener(
-                request.method, request.url, request.headers, payload, TIMEOUT_SECONDS
-            )
-        except SendError:
-            raise
-        except TimeoutError:
-            raise SendError(
-                f"{destination.name} didn't answer within {TIMEOUT_SECONDS} seconds"
-            ) from None
-        except ssl.SSLError as exc:
-            raise SendError(
-                redact(
-                    f"Couldn't make a secure connection to {destination.where()}: "
-                    f"{exc.reason or exc}",
-                    destination,
-                )
-            ) from None
-        except OSError as exc:
-            why = exc.strerror or exc.__class__.__name__
-            raise SendError(
-                redact(f"Couldn't reach {destination.where()}: {why}", destination)
-            ) from None
-        except http.client.HTTPException as exc:
-            raise SendError(
-                redact(
-                    f"{destination.where()} gave an answer Talkies can't read "
-                    f"({exc.__class__.__name__})",
-                    destination,
-                )
-            ) from None
-        if not 200 <= status < 300:
+            refusal = proceed() if proceed else ""
+            if refusal:
+                raise SendError(refusal)
+            if index and destination.kind == "notion":
+                if not created:
+                    raise SendError("Notion didn't say which page it made")
+                request.url = request.url.replace("{page}", created)
+            answer = _send_one(destination, request, opener)
+        except SendError as exc:
             if index:
+                # A Retry starts again with a new page; say so rather than leave a doubt.
                 raise SendError(
-                    _problem(destination, status, reason, answer)
-                    + ". The page was made with only part of it; delete it and send again"
-                )
-            raise SendError(_problem(destination, status, reason, answer))
+                    f"{exc}. Notion has a page with only the first part of it: delete it in "
+                    "Notion before you retry"
+                ) from None
+            raise
         if destination.kind == "notion" and index == 0:
             with contextlib.suppress(ValueError, UnicodeDecodeError, AttributeError):
                 created = str(json.loads(answer.decode("utf-8")).get("id") or "")
     return f"Sent to {destination.name}"
+
+
+def _send_one(destination: Destination, request: Request, opener: Opener) -> bytes:
+    payload = json.dumps(request.body, ensure_ascii=False).encode("utf-8")
+    try:
+        status, reason, answer = opener(
+            request.method, request.url, request.headers, payload, TIMEOUT_SECONDS
+        )
+    except SendError:
+        raise
+    except TimeoutError:
+        raise SendError(
+            f"{destination.name} didn't answer within {TIMEOUT_SECONDS} seconds"
+        ) from None
+    except ssl.SSLError as exc:
+        raise SendError(
+            redact(
+                f"Couldn't make a secure connection to {destination.where()}: {exc.reason or exc}",
+                destination,
+            )
+        ) from None
+    except OSError as exc:
+        why = exc.strerror or exc.__class__.__name__
+        raise SendError(
+            redact(f"Couldn't reach {destination.where()}: {why}", destination)
+        ) from None
+    except http.client.HTTPException as exc:
+        raise SendError(
+            redact(
+                f"{destination.where()} gave an answer Talkies can't read "
+                f"({exc.__class__.__name__})",
+                destination,
+            )
+        ) from None
+    if not 200 <= status < 300:
+        raise SendError(_problem(destination, status, reason, answer))
+    return answer
 
 
 def _requests(outgoing: Outgoing, notion_api: str) -> list[Request]:

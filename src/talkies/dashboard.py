@@ -449,10 +449,15 @@ class _DashboardContext:
             made = None
             moved = 0
             if action == "create":
-                made = self.store.create_folder(payload.get("name"), payload.get("rule") or "")
                 ids = payload.get("move") or []
-                if isinstance(ids, list) and ids:  # "New folder…" from an item: file it there
-                    moved = self.store.move_to_folder([int(i) for i in ids], int(made["id"]))
+                ids = [int(i) for i in ids] if isinstance(ids, list) else []
+                # "New folder…" from an item: file it there. Checked first, so a folder isn't
+                # made for items that are gone.
+                if missing := [i for i in dict.fromkeys(ids) if self.store.get(i) is None]:
+                    raise ValueError(f"No item {', '.join(map(str, missing))} in History")
+                made = self.store.create_folder(payload.get("name"), payload.get("rule") or "")
+                if ids:
+                    moved = self.store.move_to_folder(ids, int(made["id"]))
             elif action == "update" and folder_id is not None:
                 made = self.store.update_folder(
                     folder_id, name=payload.get("name"), rule=payload.get("rule")
@@ -549,12 +554,15 @@ class _DashboardContext:
             "transcript_id": transcript_id,
             "destination": str(payload.get("destination") or ""),
             "parts": [str(part) for part in parts] if isinstance(parts, list) else [],
+            "fingerprint": str(payload.get("fingerprint") or ""),
         }
         response = self.target.handle(request)
         if not isinstance(response, dict) or not response.get("ok"):
             error = str(response.get("error") if isinstance(response, dict) else "") or "Not sent"
             if isinstance(response, dict) and response.get("retry"):
                 raise DashboardError(HTTPStatus.BAD_GATEWAY, error, {"retry": True})
+            if isinstance(response, dict) and response.get("changed"):
+                raise DashboardError(HTTPStatus.CONFLICT, error, {"changed": True})
             raise DashboardError(HTTPStatus.BAD_REQUEST, error)
         if not payload.get("preview"):
             response = {**response, "item": self.get(transcript_id)}
