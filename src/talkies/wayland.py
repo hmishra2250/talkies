@@ -360,9 +360,9 @@ def clipboard_get(every: bool = True) -> Saved:
             from .injector import _x11_clipboard
 
             return _x11_clipboard()
-        # A helper that is there and failed (or didn't answer in time) leaves the clipboard
-        # unknown, not empty: nothing is pasted over it.
-        return None if exc.kind == "unavailable" else UNREADABLE
+        # A helper that failed, stopped or didn't answer in time leaves the clipboard unknown,
+        # not empty: nothing is pasted over it.
+        return UNREADABLE
     if isinstance(reply.get("own"), bool):
         _owned = reply["own"]
     if reply.get("empty"):
@@ -388,26 +388,54 @@ def clipboard_set(text: str) -> None:
         raise HelperError("Could not update the clipboard")
 
 
-def clipboard_restore(saved: Saved) -> None:
+def _reply_of(saved: Saved) -> dict[str, Any]:
+    """``saved`` as the helper's get_clipboard reply gives it (without "ok"): what the helper
+    compares the clipboard with before it writes."""
+
+    if saved is None:
+        return {"empty": True}
+    kind, data = saved
+    if kind == "text":
+        return {"text": str(data)}
+    if kind == "types":
+        return {"types": {k: base64.b64encode(bytes(v)).decode("ascii") for k, v in data.items()}}  # type: ignore[union-attr]
+    return {"type": kind, "data": base64.b64encode(bytes(data)).decode("ascii")}  # type: ignore[arg-type]
+
+
+def clipboard_restore(saved: Saved, expect: Saved = None) -> None:
+    """Put ``saved`` back. With ``expect`` (what the caller read there: Talkies' own), only
+    while the clipboard still holds exactly that, which the helper reads again just before
+    it writes."""
+
     if saved is None or saved == UNREADABLE:
         return  # an empty clipboard stays holding the text rather than wiped
     kind, data = saved
+    check = {"expect": _reply_of(expect)} if expect is not None else {}
     try:
         if kind == "text":
-            helper().request("set_clipboard", timeout=START_TIMEOUT, text=str(data))
+            helper().request("set_clipboard", timeout=START_TIMEOUT, text=str(data), **check)
         elif kind == "types":
             encoded = {k: base64.b64encode(bytes(v)).decode("ascii") for k, v in data.items()}
-            helper().request("set_clipboard", timeout=START_TIMEOUT, types=encoded)
+            helper().request("set_clipboard", timeout=START_TIMEOUT, types=encoded, **check)
         else:
             encoded = base64.b64encode(bytes(data)).decode("ascii")
-            helper().request("set_clipboard", timeout=START_TIMEOUT, type=kind, data=encoded)
+            helper().request(
+                "set_clipboard", timeout=START_TIMEOUT, type=kind, data=encoded, **check
+            )
         return
-    except HelperError:
-        if not _xclip_ready():
-            return
-    from .injector import _x11_restore
+    except HelperError as exc:
+        if exc.kind == "changed" or not _xclip_ready():
+            return  # copied meanwhile: that copy stays
+    from .injector import _lines, _saved_text, _x11_restore, _x11_state
 
-    _x11_restore(saved)
+    if expect is None:
+        _x11_restore(saved)
+        return
+    # Through Xwayland: only over the expected text, read again just before writing.
+    wanted = _saved_text(expect)
+    now = _x11_state()
+    if wanted is not None and now is not None and now["text"] == _lines(wanted):
+        _x11_restore(saved, now)
 
 
 def helper_loads(python: str | None = None) -> bool:

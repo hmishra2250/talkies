@@ -337,7 +337,7 @@ class FakeWayland:
         self.sets.append(text)
         self.clipboard = ("text", text)
 
-    def restore(self, saved):
+    def restore(self, saved, expect=None):
         self.sets.append(("restored", saved))
 
 

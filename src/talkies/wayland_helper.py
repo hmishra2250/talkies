@@ -725,6 +725,12 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
             portal.keys(str(request["combo"]))
             return {"ok": True}
         if op == "set_clipboard":
+            if "expect" in request:
+                # Only over what the caller saw there: read again right before writing.
+                now = held_reply(portal.get_clipboard_all())
+                now.pop("ok", None)
+                if now != request["expect"]:
+                    return {"ok": False, "error": "The clipboard changed", "kind": "changed"}
             if "text" in request:
                 offer = text_offer(str(request["text"]))
             elif "types" in request:

@@ -208,6 +208,16 @@ class _Mac:
             ),
         )
         monkeypatch.setattr(TextInjector, "capture_target", lambda _self: "42")
+        # Where the keyboard is, as Accessibility would read it from this fake field.
+        monkeypatch.setattr(
+            TextInjector,
+            "capture_destination",
+            lambda _self, target: injector.Destination(
+                target,
+                field=self.element if self.value else None,
+                span=(self.cursor, self.selected) if self.value else None,
+            ),
+        )
         monkeypatch.setattr(
             TextInjector, "inject", lambda _self, text, **_kw: self.pasted.append(text) or False
         )

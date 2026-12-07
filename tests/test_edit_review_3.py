@@ -4,14 +4,16 @@ test_edit_targeting.py: no real clipboard, keyboard or accessibility)."""
 from __future__ import annotations
 
 import subprocess
+import types
 
 import pytest
 from test_ai_editing import _local
-from test_clipboard_restore import RICH, _mac_board
+from test_clipboard_restore import RICH, _mac_board, _wayland
 from test_edit_targeting import AtspiWorld, AXWorld, X11World, _mac
+from test_injector import _FakeItem
 from test_service import service
 
-from talkies import injector, macos
+from talkies import injector, macos, wayland
 
 PLAIN = "public.utf8-plain-text"
 
@@ -182,3 +184,166 @@ def test_a_mac_paste_that_focus_left_during_is_reported_and_kept(monkeypatch) ->
         paster.inject("hello there", target_window_id="42", same_target=True, destination=start)
     assert seen["pastes"] == 1
     assert [item.kinds for item in board.items] == [{PLAIN: b"hello there"}]  # not restored
+
+
+# --- the fifth review (high severity) ----------------------------------------------------------
+
+
+def test_x11_text_copied_as_talkies_writes_is_neither_pasted_nor_erased(monkeypatch) -> None:
+    x11 = X11World(clipboard={"UTF8_STRING": b"older copy"}).install(monkeypatch)
+    real = x11.run
+
+    def run(command, *, input_text=None):
+        answer = real(command, input_text=input_text)
+        if command[-1] == "-in" and input_text == "hello there":
+            x11.clipboard = {"UTF8_STRING": b"a private copy"}  # another app, right after
+        return answer
+
+    monkeypatch.setattr(injector, "_run", run)
+    with pytest.raises(injector.InjectionError):
+        injector.TextInjector().inject("hello there", target_window_id="10")
+    assert "ctrl+v" not in x11.keys
+    assert x11.clipboard == {"UTF8_STRING": b"a private copy"}
+
+
+def _copied_meanwhile(board) -> None:
+    board.items = [_FakeItem({PLAIN: b"copied meanwhile"})]
+    board.count += 1
+
+
+def test_a_mac_copy_made_during_the_last_field_check_is_not_pasted(monkeypatch) -> None:
+    board, seen = _mac_board(monkeypatch, RICH)
+    AXWorld("A", 1, "A-body", (10, 7)).install(monkeypatch)
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    paster = injector.TextInjector()
+    start = paster.capture_destination("42")
+    confirm = injector.TextInjector.confirm_destination
+
+    def check(self, where, **kw):
+        if board.items and board.items[0].kinds.get(PLAIN) == b"hello there":
+            _copied_meanwhile(board)
+        return confirm(self, where, **kw)
+
+    monkeypatch.setattr(injector.TextInjector, "confirm_destination", check)
+    with pytest.raises(injector.InjectionError):
+        paster.inject("hello there", target_window_id="42", same_target=True, destination=start)
+    assert seen["pastes"] == 0
+    assert [item.kinds for item in board.items] == [{PLAIN: b"copied meanwhile"}]
+
+
+def _mac_copier(monkeypatch, board, after_copy) -> None:
+    def copy() -> None:
+        after_copy()
+        board.count += 1
+
+    monkeypatch.setattr(injector, "_post_mac_copy", copy)
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+
+
+def test_a_mac_copy_made_during_the_check_after_reading_the_selection_is_kept(
+    monkeypatch,
+) -> None:
+    board, _seen = _mac_board(monkeypatch, RICH)
+    AXWorld("A", 1, "A-body", (10, 7)).install(monkeypatch)
+    _mac_copier(monkeypatch, board, lambda: setattr(board, "items", [_FakeItem({PLAIN: "picked"})]))
+    paster = injector.TextInjector()
+    start = paster.capture_destination("42")
+    calls = {"n": 0}
+    confirm = injector.TextInjector.confirm_destination
+
+    def check(self, where, **kw):
+        calls["n"] += 1
+        if calls["n"] == 2:  # the check right after the copy
+            _copied_meanwhile(board)
+        return confirm(self, where, **kw)
+
+    monkeypatch.setattr(injector.TextInjector, "confirm_destination", check)
+    paster.copy_selection(start)
+    assert [item.kinds for item in board.items] == [{PLAIN: b"copied meanwhile"}]
+
+
+def test_a_mac_selection_read_that_copies_an_image_leaves_it(monkeypatch) -> None:
+    # As on Linux: an image can't be told from a screenshot copied meanwhile.
+    board, _seen = _mac_board(monkeypatch, RICH)
+    picture = {"public.png": b"\x89PNG"}
+    _mac_copier(monkeypatch, board, lambda: setattr(board, "items", [_FakeItem(picture)]))
+    assert injector.TextInjector().copy_selection() is None
+    assert [item.kinds for item in board.items] == [picture]
+
+
+def test_a_wayland_helper_that_stops_during_the_snapshot_stops_the_paste(monkeypatch) -> None:
+    fake = _wayland(monkeypatch, {"image/png": b"\x89PNG screenshot"})
+    request = fake.request
+
+    def stopped(op, timeout=None, **fields):
+        if op == "get_clipboard" and fields.get("all"):
+            raise wayland.HelperError("The Wayland helper stopped", "unavailable")
+        return request(op, timeout=timeout, **fields)
+
+    fake.request = stopped
+    with pytest.raises(injector.InjectionError, match="clipboard"):
+        injector.TextInjector().inject("hello there", target_window_id="wayland:7:gedit")
+    assert fake.pressed == [] and fake.held == {"image/png": b"\x89PNG screenshot"}
+
+
+def test_a_wayland_screenshot_copied_just_before_the_restore_is_kept(monkeypatch) -> None:
+    fake = _wayland(monkeypatch, {"text/plain;charset=utf-8": b"before"})
+    request = fake.request
+
+    def screenshot_first(op, timeout=None, **fields):
+        restoring = op == "set_clipboard" and fields.get("text") == "before"
+        if restoring:
+            fake.held = {"image/png": b"\x89PNG screenshot"}  # between the check and the write
+        return request(op, timeout=timeout, **fields)
+
+    fake.request = screenshot_first
+    injector.TextInjector().inject("hello there", target_window_id="wayland:7:gedit")
+    assert fake.held == {"image/png": b"\x89PNG screenshot"}
+
+
+def test_the_wayland_helper_writes_only_over_what_was_expected() -> None:
+    from talkies import wayland_helper
+
+    class Portal:
+        own = False
+        offered = None
+
+        def get_clipboard_all(self):
+            return {"image/png": b"\x89PNG screenshot"}
+
+        def set_clipboard(self, offer) -> None:
+            self.offered = offer
+
+    portal = Portal()
+    focus = types.SimpleNamespace()
+    reply = wayland_helper.handle(
+        portal, focus, {"op": "set_clipboard", "text": "before", "expect": {"text": "hello there"}}
+    )
+    assert reply["ok"] is False and reply["kind"] == "changed" and portal.offered is None
+
+
+def test_the_xwayland_fallback_restores_only_over_the_expected_text(monkeypatch) -> None:
+    x11 = X11World(clipboard={"UTF8_STRING": b"a newer copy"}).install(monkeypatch)
+    monkeypatch.setattr(wayland, "_xclip_ready", lambda: True)
+
+    class Down:
+        def request(self, *_a, **_k):
+            raise wayland.HelperError("no portal", "unavailable")
+
+    monkeypatch.setattr(wayland, "helper", lambda: Down())
+    wayland.clipboard_restore(("text", "before"), expect=("text", "hello there"))
+    assert x11.clipboard == {"UTF8_STRING": b"a newer copy"}
+
+
+def test_a_spoken_replacement_pastes_only_into_the_field_it_selected(monkeypatch) -> None:
+    from test_edits import _Mac
+
+    mac = _Mac(monkeypatch, "Dear Sam, meet Tuesday.")
+    handed = {}
+    monkeypatch.setattr(
+        injector.TextInjector, "inject", lambda _self, text, **kw: handed.update(kw) or False
+    )
+    injector.TextInjector().replace_typed("meet Tuesday.", "meet Wednesday.", target="42")
+    assert handed["same_target"] is True
+    assert handed["destination"].field == mac.element
+    assert handed["destination"].span == (10, 13)

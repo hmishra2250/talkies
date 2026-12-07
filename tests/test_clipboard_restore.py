@@ -128,6 +128,11 @@ class FakeHelper:
             self.pressed.append(fields["combo"])
             return {"ok": True}
         if op == "set_clipboard":
+            if "expect" in fields:  # as the helper: only over what the caller saw there
+                now = {k: v for k, v in self.request("get_clipboard", all=True).items()}
+                now.pop("ok", None)
+                if now != fields["expect"]:
+                    raise wayland.HelperError("The clipboard changed", "changed")
             if "text" in fields:
                 self.held = {"text/plain;charset=utf-8": fields["text"].encode()}
             elif "types" in fields:

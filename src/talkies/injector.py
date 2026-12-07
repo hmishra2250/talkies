@@ -773,8 +773,13 @@ class TextInjector:
                 message = (result.stderr or "").strip() or "Could not update the clipboard"
                 raise InjectionError(message)
             clipboard_changed = True
-            if self.restore_clipboard and paste:
-                placed = _x11_state()  # what xclip offers: another owner offers otherwise
+            if paste:
+                # What xclip offers, with the text placed: anything else (another app's copy
+                # landing as it wrote) would be what Ctrl+V pastes.
+                placed = _x11_state()
+                if placed is None or placed["text"] != _lines(text):
+                    clipboard_changed = False  # that copy stays
+                    raise InjectionError(COPIED_MEANWHILE)
             if paste:
                 if not shutil.which("xdotool"):
                     raise InjectionError(
@@ -807,6 +812,9 @@ class TextInjector:
                     except FocusChanged:
                         clipboard_changed = False
                         raise
+                if _x11_state() != placed:  # copied meanwhile: Ctrl+V would paste that
+                    clipboard_changed = False
+                    raise InjectionError(COPIED_MEANWHILE)
                 result = _run(["xdotool", "key", "--clearmodifiers", shortcut])
                 if result.returncode != 0:
                     message = result.stderr.strip() or "Could not paste into the active window"
@@ -945,30 +953,44 @@ class TextInjector:
                 ):
                     _mac_select(element, cursor, 0)
                     raise EditRefused("Couldn’t select the text")
-                self._replace_selection(new, target)
+                # Pasted (or deleted) only while that control still has that range selected.
+                where = Destination(target, field=element, span=(start, length))
+                self._replace_selection(new, target, where)
                 return "accessibility"
         elif active_window_paste_shortcut(target) != "ctrl+v":
             raise EditRefused("Not in a terminal", paste=True)
         # No text to read: select back over it with the keyboard, then read the selection.
         if "\n" in old:
             raise EditRefused("Can’t check text on several lines here")
-        if self.copy_selection() is not None:
+        start = self.capture_destination(target)
+        if self._copy_at(start) is not None:
             # Shift+Left would only shrink a selection already there: never start from one.
             raise EditRefused("Text is selected")
         self._shift_left(_keystrokes(old))
-        if not _same_text(self.copy_selection(), old):
+        # Still the field it started in (the range moved: Shift+Left made it), then the words.
+        where = self.capture_destination(target)
+        if start.known and self.confirm_destination(start, span=False) is False:
+            raise FocusChanged(FIELD_CHANGED)
+        if not _same_text(self._copy_at(where), old):
             self._collapse_right()
             raise EditRefused("The text has changed", paste=True)
-        self._replace_selection(new, target)
+        self._replace_selection(new, target, where if where.known else None)
         return "keys"
 
-    def _replace_selection(self, new: str, target: str) -> None:
+    def _copy_at(self, where: Destination) -> str | None:
+        """copy_selection, bracketed by ``where`` when anything of it could be read."""
+
+        return self.copy_selection(where) if where.known else self.copy_selection()
+
+    def _replace_selection(self, new: str, target: str, where: Destination | None = None) -> None:
         if new:
-            self.inject(new, target_window_id=target, same_target=True)
+            extra = {"destination": where} if where is not None else {}
+            self.inject(new, target_window_id=target, same_target=True, **extra)
             return
         # Delete goes to whatever is in front: still the app checked, or nothing is pressed.
         if self.capture_target() != target:
             raise FocusChanged("Another app came to the front, so nothing was deleted")
+        self._still_there(where)  # and the field and range selected, if they are known
         if IS_MACOS:
             _press_mac_key(_DELETE_KEYCODE)
             return
@@ -1086,11 +1108,16 @@ class TextInjector:
             time.sleep(SETTLE_SECONDS)
             if board.changeCount() != count:
                 return None
+            if text is None:
+                # Not text (an image), which can't be told from a screenshot copied meanwhile:
+                # left as it is, as on Linux.
+                return None
             try:
                 unmoved()  # right after the copy, before anything is used
             finally:
-                _mac_restore_pasteboard(board, previous)
-            return str(text) if text else None
+                if board.changeCount() == count:  # still the copy: a newer one stays
+                    _mac_restore_pasteboard(board, previous)
+            return str(text) or None
         return None  # nothing selected: the clipboard never changed
 
     def undo(self) -> None:
@@ -1189,8 +1216,9 @@ class TextInjector:
                 # Only over the text placed here: a copy made meanwhile stays (every type
                 # read: the same words with formatting are another copy; and the portal says
                 # whether another app owns it now).
-                if _holds_only(_wayland_saved(), text) and wayland.last_owned() is not False:
-                    wayland.clipboard_restore(previous)
+                now = _wayland_saved()
+                if _holds_only(now, text) and wayland.last_owned() is not False:
+                    wayland.clipboard_restore(previous, expect=now)
                 else:
                     LOG.info("Something was copied meanwhile: the clipboard is left as it is")
         return pressed
@@ -1231,7 +1259,7 @@ class TextInjector:
             return None
         finally:
             if expect is not None and _wayland_saved() == expect:
-                wayland.clipboard_restore(previous)
+                wayland.clipboard_restore(previous, expect=expect)
                 if previous is None:
                     with contextlib.suppress(wayland.HelperError):
                         wayland.clipboard_set("")
@@ -1294,6 +1322,9 @@ class TextInjector:
                 except FocusChanged:
                     keep = True
                     raise
+                if placed is not None and board.changeCount() != placed:
+                    keep = True  # copied during the field check: that copy stays
+                    raise InjectionError(COPIED_MEANWHILE)
             macos.send_paste()
             if same_target:
                 try:

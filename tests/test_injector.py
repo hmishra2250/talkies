@@ -343,11 +343,18 @@ def _x11(monkeypatch, windows: list[str]) -> list[list[str]]:
 
     commands: list[list[str]] = []
     answers = iter(windows)
+    held = {"text": None}  # what xclip was last given: the clipboard
 
     def run(command, *, input_text=None):
         commands.append(command)
         if command[-1] == "getactivewindow":
             return result(next(answers))
+        if command[0] == "xclip" and command[-1] == "-in":
+            held["text"] = input_text
+        elif command[0] == "xclip" and command[-2:] == ["TARGETS", "-o"]:
+            return result("TARGETS\nUTF8_STRING\n" if held["text"] is not None else "")
+        elif command[0] == "xclip" and command[-1] == "-o" and held["text"] is not None:
+            return result(held["text"])
         return result()
 
     monkeypatch.setattr(injector, "IS_MACOS", False)

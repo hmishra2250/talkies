@@ -92,7 +92,7 @@ def test_the_selected_words_are_compared_last_before_the_paste(tmp_path, monkeyp
     monkeypatch.setattr(
         injector.TextInjector,
         "confirm_destination",
-        lambda self, start: order.append("field") or confirm(self, start),
+        lambda self, start, **kw: order.append("field") or confirm(self, start, **kw),
     )
     _copies(monkeypatch, "_copy_selection_macos", lambda: order.append("words") or "send it")
     monkeypatch.setattr(
@@ -100,7 +100,8 @@ def test_the_selected_words_are_compared_last_before_the_paste(tmp_path, monkeyp
         "inject",
         lambda self, text, **kw: order.append("inject") or inject(self, text, **kw),
     )
-    instance.handle({"command": "transform", "name": "Make it formal"})
+    done = instance.handle({"command": "transform", "name": "Make it formal"})
+    assert done["ok"] is True and done["status"] == "pasted"
     # The words are copied last, then the field is checked once more (evidence from after the
     # copy) before the paste.
     at = order.index("inject")
