@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build dist/talkies_<version>_amd64.deb: Talkies for Ubuntu 24.04 (GNOME), installed with
-# `sudo apt install ./talkies_<version>_amd64.deb`. Run it on an x86_64 Linux machine with uv.
+# Build dist/talkies_<build>_amd64.deb: Talkies for Ubuntu 24.04 (GNOME), installed with
+# `sudo apt install ./talkies_<build>_amd64.deb`. Run it on an x86_64 Linux machine with uv.
+# <build> is the version and the commit built (scripts/build-id.sh: 0.1.0+412.g1a2b3c4d5), so
+# each build is a newer package than the one before and sets itself up again on first run.
 #
 # What goes in, under /opt/talkies:
 #   python/       a self-contained CPython (a copy of uv's python-build-standalone, which runs
@@ -40,8 +42,7 @@ done
 OFFLINE=(--offline)
 [[ "${TALKIES_PACKAGE_ONLINE:-0}" == 1 ]] && OFFLINE=()
 
-VERSION="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/talkies/__init__.py)"
-[[ -n "$VERSION" ]] || { echo "no __version__ in src/talkies/__init__.py" >&2; exit 1; }
+VERSION="$(scripts/build-id.sh)"
 MAINTAINER="${TALKIES_MAINTAINER:-$(git log -1 --format='%an <%ae>' 2>/dev/null || true)}"
 MAINTAINER="${MAINTAINER:-Talkies <talkies@localhost>}"
 
@@ -109,6 +110,8 @@ if ! diff -q <(grep -v '^ *#' "$BUILD/requirements.txt" | sed 's/ *;.*//' | sort
 fi
 SITE="$STDLIB/site-packages"
 [[ -f "$SITE/talkies/gnome_window.py" ]] || { echo "talkies did not install" >&2; exit 1; }
+# Which build this is (talkies.build(), `talkies --version`).
+printf '%s\n' "$VERSION" > "$SITE/talkies/BUILD"
 
 # -- what Talkies never runs
 # shellcheck source=scripts/trim-site-packages.sh

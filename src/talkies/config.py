@@ -179,6 +179,8 @@ class BehaviorConfig:
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
+    # Insights' "time saved" compares each dictation with typing it at this many words a minute.
+    typing_wpm: int = 40
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
@@ -259,6 +261,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
+    "typing_wpm": ("behavior", int, 10, 200),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
     "transform_timeout_seconds": ("behavior", float, 1, 60),
     "cloud_edit_timeout_seconds": ("behavior", float, 5, 300),
@@ -456,6 +459,8 @@ sound_cues = false
 live_words = false
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
+# Insights' time saved compares each dictation with typing it at this many words a minute.
+typing_wpm = 40
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).

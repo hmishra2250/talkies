@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import __version__, client, gnome_window
+from . import build, client, gnome_window
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -854,7 +854,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="talkies",
         description="Private, local-first dictation and meeting transcription",
     )
-    parser.add_argument("--version", action="version", version=__version__)
+    parser.add_argument("--version", action="version", version=build())
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("toggle", help="toggle dictation and paste into the active window")
     subparsers.add_parser("note", help="toggle a recorded voice note")

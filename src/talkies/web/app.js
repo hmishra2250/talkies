@@ -374,7 +374,10 @@ async function loadStats() {
 async function loadSettings() {
   try {
     const response = await getJson("/api/settings");
+    const typing = S.settings?.options?.typing_wpm;
     S.settings = response.settings || {};
+    // The typing speed changed elsewhere (another window, config.toml): time saved is recounted.
+    if (typing !== undefined && S.settings.options?.typing_wpm !== typing) S.insights.clear();
     applyBackground();
     renderNav();
     if (S.page === "dictionary" || S.page === "settings" || S.page === "home") updatePage();
@@ -395,7 +398,10 @@ async function loadHotkey() {
 }
 
 async function loadInsights(days) {
-  if (S.insights.has(days)) return S.insights.get(days);
+  const kept = S.insights.get(days);
+  const typing = S.settings?.options?.typing_wpm;
+  // Kept unless counted at another typing speed than the one set now.
+  if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
   const response = await getJson(`/api/insights?days=${days}`);
   S.insights.set(days, response.insights);
   return response.insights;
@@ -1093,14 +1099,15 @@ function insightsPage() {
   const maxHour = Math.max(1, ...data.hours.flat());
   const lastFix = fixes.length ? fixes[fixes.length - 1] : null;
   const typing = data.typing_wpm || TYPING_WPM;
+  // Time saved: each dictation typed at the user's typing speed against the time it took to say.
   const lead = data.wpm
-    ? `Speaking at ${data.wpm} wpm saved about ${fmtMin(data.saved_minutes)} over typing at ${typing} wpm.`
+    ? `Dictating at ${data.wpm} wpm saved about ${fmtMin(data.saved_minutes)} over typing at ${typing} wpm.`
     : `Time saved shows here once you’ve dictated, against typing at ${typing} wpm.`;
   const streak = data.streak;
   const numbers = [
     [plural(data.dictations, "Dictation"), fmt(data.dictations), ""],
     ["Average pace", data.wpm ? `${data.wpm} wpm` : "–", data.previous_wpm && data.wpm > data.previous_wpm ? `Up from ${data.previous_wpm} wpm` : ""],
-    ["Time saved", fmtMin(data.saved_minutes), `Against typing at ${typing} wpm`],
+    ["Time saved", fmtMin(data.saved_minutes), `Each dictation against typing it at ${typing} wpm`],
     streak ? ["Day streak", `${streak.current} ${plural(streak.current, "day")}`, streak.longest > streak.current ? `Your best is ${streak.longest}` : ""] : null,
     ["Dictations you fixed", lastFix === null ? "–" : fmtPct(lastFix), fixes.length > 1 ? `Was ${fmtPct(fixes[0])}` : ""],
   ].filter(Boolean);
@@ -1143,7 +1150,7 @@ function insightsPage() {
     <div class="sh"><h2>In numbers</h2></div>
     <div class="grp">${numbers
       .map(([label, value, detail]) => `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><span class="v">${esc(value)}</span></div>`)
-      .join("")}</div>
+      .join("")}${optionRows(S.settings?.options || {}, ["typing_wpm"]).join("")}</div>
     <p class="note">Calculated on ${where()} from your history.</p>`;
 }
 
@@ -2704,7 +2711,7 @@ function settingsPage() {
   if (cleanupGroup) groups.push(cleanupGroup);
   // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
-  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes"])];
+  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes", "typing_wpm"])];
   if (dictating.length) groups.push(["While you dictate", dictating]);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
@@ -3535,6 +3542,7 @@ const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "h
 // Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
 // field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
+  typing_wpm: ["Your typing speed", "Time saved compares each dictation with typing it at this speed", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
@@ -3594,6 +3602,10 @@ async function setValue(key, value) {
     S.settings = response.settings || S.settings;
     delete S.optDraft[key];
     if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+    if (key === "typing_wpm") {
+      S.insights.clear(); // time saved is counted again at the new speed
+      await load(S.page);
+    }
     showToast(response.settings?.pending ? "Saved. It applies once this recording ends" : "Saved");
   } catch (error) {
     showToast(error.message, "error");

@@ -518,7 +518,11 @@ every measurement are in [meetings.md](meetings.md).
   meetings on this computer, sends the matching excerpts to the model that writes up notes, and
   answers with citations ([M1], [M2]) that open each meeting. Private meetings are never
   searched. With a local model nothing leaves the computer; with Claude Code or Codex the
-  excerpts go to Anthropic or OpenAI.
+  excerpts go to Anthropic or OpenAI. Words are matched ignoring case and accents, as History's
+  search does ("Elodie" finds Élodie, "STRASSE" finds Straße). As many of the best excerpts are
+  sent as fit the model's window with the instructions, each meeting's header and the question,
+  leaving about 2,000 characters for the answer (a local model reads about 24,000 characters at
+  once); a window too small for even one excerpt says so instead.
 - **Write-ups.** **Write up** in History or on the Meetings page (or `talkies write-up`) turns the
   transcript and your notes into a summary, decisions and action items, from a template (general,
   standup, 1:1, interview, customer call). Who writes it is chosen in Settings › Write meeting
@@ -586,7 +590,8 @@ Dictations, voice notes and meetings can each be in one folder.
 - **Several at once.** ⌘-click (Ctrl-click on Linux) items in the list to choose them, or
   Shift-click for a range; the pane then files them all together.
 - **Filter** History with the filter menu: a folder, or "Not in a folder". Search works within
-  the filter.
+  the filter, and ignores case and accents: "elodie" finds Élodie, "strasse" finds Straße, as
+  `talkies history --search` and the MCP server's `search_transcripts` do.
 - **Rules.** Give a folder a rule ("meetings whose title contains *Acme*"), and meetings whose
   title contains it go into that folder when they are saved or renamed. Matching ignores case. A
   meeting already in a folder isn't moved; if several rules match, the first folder by name wins.
@@ -793,7 +798,9 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 
 The installer:
 
-1. Installs missing Ubuntu/Debian audio and desktop packages with `apt` when necessary.
+1. Installs the Ubuntu/Debian packages that are missing, or older than Talkies needs, with
+   `apt`: the audio and desktop tools, and GTK 4, libadwaita 1.5 or newer, WebKitGTK 6 and
+   bubblewrap for the window (the same packages the `.deb` depends on).
 2. Installs `uv` when it is missing.
 3. Installs Talkies as an isolated `uv tool`.
 4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
@@ -900,6 +907,7 @@ Useful defaults:
 | `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |

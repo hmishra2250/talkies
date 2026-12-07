@@ -371,6 +371,11 @@ class _DashboardContext:
     def insights(self, days: int) -> dict[str, object]:
         if not hasattr(self.store, "insights"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store insights are unavailable")
+        # Time saved is against the user's own typing speed (Settings), where there is one.
+        behavior = getattr(getattr(self.target, "config", None), "behavior", None)
+        typing = getattr(behavior, "typing_wpm", None)
+        if isinstance(typing, int) and not isinstance(typing, bool) and typing > 0:
+            return dict(self.store.insights(days=days, typing_wpm=typing))
         return dict(self.store.insights(days=days))
 
     def service_status(self) -> dict[str, object]:

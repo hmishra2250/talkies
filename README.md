@@ -55,8 +55,9 @@
 
 ### History
 
-Search everything you said, replay the audio, fix a word, copy it again. A dictation rewritten
-for its app shows what you actually said, with a button to use that instead.
+Search everything you said, replay the audio, fix a word, copy it again. Search ignores case and
+accents: "elodie" finds Élodie, "strasse" finds Straße. A dictation rewritten for its app shows
+what you actually said, with a button to use that instead.
 
 </td>
 <td width="50%" valign="top">
@@ -111,8 +112,9 @@ offers to add it. Snippets turn a phrase into saved text.
 
 ### Insights
 
-Words per day, speaking pace, how often you fix a dictation, where you dictate and when. All
-computed from your own history, on your computer.
+Words per day, speaking pace, how often you fix a dictation, where you dictate and when, and the
+time dictating saved over typing at a speed you set. All computed from your own history, on your
+computer.
 
 </td>
 </tr>
@@ -162,8 +164,12 @@ the Mac disk image or the Linux package yourself.
 
 | | From source | Self-contained package |
 | --- | --- | --- |
-| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<version>-arm64.dmg` (macOS 14.2+, Apple silicon) |
-| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
+| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<build>-arm64.dmg` (macOS 14.2+, Apple silicon) |
+| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<build>_amd64.deb` |
+
+`<build>` is the version and the commit it was built from, such as `0.1.0+412.g1a2b3c4d5`
+(`scripts/build-id.sh`), so each build installs over the one before. `talkies --version` says
+which build is installed.
 
 ### macOS
 
@@ -314,8 +320,9 @@ written up and made private like meetings.
   explain terms, decisions and actions, draft a follow-up. Claude Desktop gets it prefilled;
   otherwise it is on the clipboard. Nothing is sent until you press Return.
 - **Across past meetings:** type a question under **Ask about your meetings**. Talkies searches
-  your meetings on this computer, sends only the matching excerpts to the model that writes up
-  notes, and shows the answer with clickable citations. Private meetings are never searched.
+  your meetings on this computer (ignoring case and accents), sends only the matching excerpts
+  that fit the model's window, with room for its answer, to the model that writes up notes, and
+  shows the answer with clickable citations. Private meetings are never searched.
   With a local model, nothing leaves the computer; with Claude Code or Codex, the excerpts go to
   Anthropic or OpenAI.
 

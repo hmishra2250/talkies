@@ -5,7 +5,9 @@ in the saved meetings (private ones never), each matching transcript is cut into
 about CHUNK_CHARS on line boundaries, and the passages are ranked by how many of the words they
 hold, a rare word counting for more than a common one. The best passages that fit the model's
 window go to it with the question, each meeting marked [M1], [M2], ..., and the model is told to
-answer only from them and to cite the meetings it used.
+answer only from them and to cite the meetings it used. What fits is counted on the whole request
+as sent (the instructions, each meeting's header and tags, the question twice), with room left
+for the answer.
 """
 
 from __future__ import annotations
@@ -13,15 +15,20 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .fold import fold
+
 # A passage is about this long: a minute or two of talk, enough to hold a decision and why.
 CHUNK_CHARS = 1500
-# Room in the model's window for the instructions, the question and the meetings' headers.
-PROMPT_ROOM = 4_000
+# Room left in the model's window for its answer: a few sentences or short bullets.
+REPLY_ROOM = 2_000
+# Room for what a provider puts between the instructions and the prompt (a CLI given one text
+# joins them with a blank line).
+JOIN_ROOM = 16
 # The most excerpts sent, even to a model with a far larger window: less leaves the computer,
 # and past this the best passages are already in.
 MAX_EXCERPT_CHARS = 40_000
@@ -55,7 +62,8 @@ def question_terms(question: str) -> list[str]:
     """The question's distinctive words, as stems to search for: "launch", "dat"."""
 
     terms: list[str] = []
-    for word in WORD.findall(question.casefold()):
+    # Folded as the history is searched (fold.py): "Élodie" is "elodie", "Straße" "strasse".
+    for word in WORD.findall(fold(question)):
         # "Priya's" is Priya; "didn't" and "we're" say nothing.
         word = word.replace("’", "'").removesuffix("'s")
         if word in STOPWORDS or "'" in word:
@@ -129,7 +137,7 @@ def term_hits(text: str, terms: Iterable[str]) -> Counter[str]:
 
     hits: Counter[str] = Counter()
     terms = list(terms)
-    for word in WORD.findall(text.casefold()):
+    for word in WORD.findall(fold(text)):
         for term in terms:
             if word.startswith(term):
                 hits[term] += 1
@@ -156,27 +164,47 @@ def rank_passages(passages: list[Passage], terms: list[str]) -> list[Passage]:
     return found
 
 
-def choose(ranked: list[Passage], notes: dict[int, Passage], budget: int) -> list[Passage]:
-    """The best passages that fit in ``budget`` characters, then the written notes of the
-    meetings they come from, while those fit too."""
+def choose(
+    ranked: list[Passage],
+    notes: dict[int, Passage],
+    budget: int,
+    *,
+    cost: Callable[[Passage], int] | None = None,
+    opening: Callable[[int, int], int] | None = None,
+    text_limit: int | None = None,
+) -> list[Passage]:
+    """The best passages that fit in ``budget``, then the written notes of the meetings they
+    come from, while those fit too. A passage costs ``cost`` (its length, unless given), and
+    the first from a meeting also ``opening(meeting id, how many meetings with it)`` (that
+    meeting's header in the request); the
+    passages' own text comes to no more than ``text_limit`` (``budget``, unless given)."""
 
+    cost = cost or (lambda passage: len(passage.text))
+    opening = opening or (lambda _meeting_id, _number: 0)
+    text_limit = budget if text_limit is None else text_limit
     chosen: list[Passage] = []
-    used = 0
-    for passage in ranked:
-        if used + len(passage.text) > budget:
-            continue
+    opened: set[int] = set()
+    used = text = 0
+
+    def take(passage: Passage) -> None:
+        nonlocal used, text
+        extra = cost(passage)
+        if passage.meeting_id not in opened:
+            extra += opening(passage.meeting_id, len(opened) + 1)
+        if used + extra > budget or text + len(passage.text) > text_limit:
+            return
         chosen.append(passage)
-        used += len(passage.text)
+        opened.add(passage.meeting_id)
+        used += extra
+        text += len(passage.text)
+
+    for passage in ranked:
+        take(passage)
     for meeting_id in dict.fromkeys(p.meeting_id for p in chosen):
         written = notes.get(meeting_id)
-        if written and written not in chosen and used + len(written.text) <= budget:
-            chosen.append(written)
-            used += len(written.text)
+        if written and written not in chosen:
+            take(written)
     return chosen
-
-
-def excerpt_budget(window_chars: int, question: str) -> int:
-    return max(CHUNK_CHARS, min(window_chars - PROMPT_ROOM - len(question), MAX_EXCERPT_CHARS))
 
 
 SYSTEM_PROMPT = (
@@ -196,6 +224,81 @@ def meeting_label(row: dict[str, Any]) -> str:
         return what
 
 
+def meeting_header(ref: str, row: dict[str, Any]) -> str:
+    return f'<meeting ref="{ref}" name="{meeting_label(row)}">'
+
+
+def passage_cost(passage: Passage) -> int:
+    """What a passage adds to the request built by build_prompt: its text, its tags, and the
+    line breaks between them."""
+
+    tag = "notes" if passage.notes else "excerpt"
+    return len(passage.text) + len(f"<{tag}>") + len(f"</{tag}>") + 3
+
+
+def meeting_cost(ref: str, row: dict[str, Any]) -> int:
+    """What a meeting adds to the request beside its passages: a blank line, its header and its
+    closing tag, each on a line."""
+
+    return 1 + len(meeting_header(ref, row)) + 1 + len("</meeting>") + 1
+
+
+def request(
+    question: str, chosen: list[Passage], rows: dict[int, dict[str, Any]]
+) -> tuple[str, dict[str, int]]:
+    """The prompt for ``chosen``, and the reference each meeting has in it ("M1": its id).
+    Oldest meeting first, so a decision that changed reads in order; its passages in the order
+    they were said, its notes first."""
+
+    meetings = sorted({p.meeting_id for p in chosen}, key=lambda i: str(rows[i]["created_at"]))
+    refs = {f"M{number}": meeting_id for number, meeting_id in enumerate(meetings, start=1)}
+    prompt = build_prompt(
+        question,
+        [
+            (
+                ref,
+                rows[meeting_id],
+                sorted((p for p in chosen if p.meeting_id == meeting_id), key=lambda p: p.position),
+            )
+            for ref, meeting_id in refs.items()
+        ],
+    )
+    return prompt, refs
+
+
+def fit(
+    question: str,
+    ranked: list[Passage],
+    notes: dict[int, Passage],
+    rows: dict[int, dict[str, Any]],
+    window_chars: int,
+) -> tuple[list[Passage], str, dict[str, int]]:
+    """The passages that fit the model's window, the prompt holding them and their meetings'
+    references. The whole request counts (SYSTEM_PROMPT and the prompt as build_prompt writes
+    it, and JOIN_ROOM between them), with REPLY_ROOM left for the answer; the excerpts come to
+    MAX_EXCERPT_CHARS at most.
+    Nothing chosen: not even one passage fits."""
+
+    limit = window_chars - REPLY_ROOM - JOIN_ROOM
+    budget = limit - len(SYSTEM_PROMPT) - len(build_prompt(question, []))
+    # The nth meeting taken costs the header of a reference with n's digits: references are
+    # given out oldest first, but n meetings have M1 to Mn whichever has which.
+    chosen = choose(
+        ranked,
+        notes,
+        budget,
+        cost=passage_cost,
+        opening=lambda meeting_id, number: meeting_cost(f"M{number}", rows[meeting_id]),
+        text_limit=MAX_EXCERPT_CHARS,
+    )
+    prompt, refs = request(question, chosen, rows)
+    # Counted above as written; checked as built, dropping the last chosen while too long.
+    while chosen and len(SYSTEM_PROMPT) + len(prompt) > limit:
+        chosen.pop()
+        prompt, refs = request(question, chosen, rows)
+    return chosen, prompt, refs
+
+
 def build_prompt(question: str, meetings: list[tuple[str, dict[str, Any], list[Passage]]]) -> str:
     """The request: the question, then each meeting's excerpts (and notes) under its reference,
     oldest meeting first, so a decision that changed reads in order."""
@@ -211,7 +314,7 @@ def build_prompt(question: str, meetings: list[tuple[str, dict[str, Any], list[P
         f"Question: {question}",
     ]
     for ref, row, passages in meetings:
-        lines += ["", f'<meeting ref="{ref}" name="{meeting_label(row)}">']
+        lines += ["", meeting_header(ref, row)]
         for passage in passages:
             tag = "notes" if passage.notes else "excerpt"
             lines += [f"<{tag}>", passage.text, f"</{tag}>"]
@@ -234,7 +337,7 @@ def cite(answer: str, refs: dict[str, int]) -> tuple[str, list[str]]:
 
 
 def no_match_message(terms: list[str], question: str) -> str:
-    words = [word for word in WORD.findall(question) if word_stem(word.casefold()) in terms]
+    words = [word for word in WORD.findall(question) if word_stem(fold(word)) in terms]
     shown = list(dict.fromkeys(words))[:4] or terms[:4]
     listed = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " or " + shown[-1]
     return f"No past meeting mentions {listed}. Try words someone would have said in it."

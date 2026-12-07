@@ -11,12 +11,14 @@ from typing import Any
 
 from . import notefile
 from .config import data_dir, state_dir
+from .fold import fold
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
 RECORDING_MODES = {"dictation", "note", "meeting"}
 EMPTY_WAV_BYTES = 44
-# "Time saved" compares speaking with typing at this speed, a common average for adults.
+# "Time saved" compares each dictation with typing it at this speed, a common average for adults
+# (the typing_wpm setting changes it).
 TYPING_WPM = 40
 INSIGHT_DAYS = 30
 INSIGHT_WEEKS = 12
@@ -25,9 +27,10 @@ VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
 # Talkies can still open it: it reads the columns it knows and never sees the rest.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
+SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
 class TranscriptStore:
@@ -59,6 +62,12 @@ class TranscriptStore:
                 "edited_at": "TEXT",
                 # The folder it is filed in (folders.id), or NULL: in none.
                 "folder_id": "INTEGER",
+                # text and raw_text folded as search compares them (fold.py), or NULL until
+                # folded: a row saved or changed since is folded when next searched.
+                "search_text": "TEXT",
+                # How many words text holds (as str.split counts them), or NULL until counted:
+                # the stats the window polls add these up rather than reading every text.
+                "word_count": "INTEGER",
             }
             for name, definition in additions.items():
                 if name not in columns:
@@ -103,9 +112,40 @@ class TranscriptStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS transcripts_folder_idx ON transcripts(folder_id)"
             )
+            # Text changed (by this Talkies or an older one, which knows nothing of the folded
+            # copy or the count): folded and counted again when next needed. Plain SQL, so any
+            # SQLite can run it.
+            connection.execute("DROP TRIGGER IF EXISTS transcripts_text_changed")
+            connection.execute(
+                """CREATE TRIGGER transcripts_text_changed
+                   AFTER UPDATE OF text, raw_text ON transcripts
+                   BEGIN
+                     UPDATE transcripts SET search_text = NULL, word_count = NULL
+                     WHERE id = new.id;
+                   END"""
+            )
+            # The rows still to fold or count, found without reading the table. Meetings' words
+            # are never counted: no number adds them up.
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS transcripts_unfolded_idx ON transcripts(id) "
+                "WHERE search_text IS NULL"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS transcripts_uncounted_idx ON transcripts(id) "
+                f"WHERE {self._UNCOUNTED}"
+            )
+            # The stats the window polls count meetings and notes from this, not their rows.
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS transcripts_mode_status_idx "
+                "ON transcripts(mode, status)"
+            )
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        # The history kept so far, folded and counted now rather than when first needed.
+        with self._connect() as connection:
+            self._fold_unfolded(connection, batches=1_000_000)
+            self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -132,6 +172,96 @@ class TranscriptStore:
 
     def _select(self, connection: sqlite3.Connection) -> str:
         return self._WITH_FOLDER if self._has_folders(connection) else "SELECT * FROM transcripts"
+
+    def _has_column(self, connection: sqlite3.Connection, name: str) -> bool:
+        """Whether the history has this column yet (one opened read-only may be older)."""
+
+        known: set[str] = getattr(self, "_columns_known", set())
+        if name not in known:
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}
+            if name not in columns:
+                return False
+            self._columns_known = known | {name}  # once there, it stays
+        return True
+
+    _UNCOUNTED = "word_count IS NULL AND mode != 'meeting'"
+    # A batch is filled in its own short write transaction, so a transcript being saved meanwhile
+    # waits at most one batch. A search or a stats poll fills a few; the rest are folded or
+    # counted as read (see search and _words), and filled by the next.
+    _FILL_BATCH = 100
+    _FILL_BATCHES_WHEN_ASKED = 5
+    # Set by a store that only reads (the MCP server's): it never writes what it works out.
+    read_only = False
+
+    def _words_sql(self, connection: sqlite3.Connection) -> str:
+        """A row's words in a query: as counted, else counted as read (talkies_words)."""
+
+        connection.create_function("talkies_words", 1, _word_count, deterministic=True)
+        if self._has_column(connection, "word_count"):
+            return "coalesce(word_count, talkies_words(text))"
+        return "talkies_words(text)"  # a history not brought up to date (read-only)
+
+    def _words(self, connection: sqlite3.Connection, *, batches: int | None = None) -> None:
+        """Count the words of the dictations and notes saved or changed since last counted."""
+
+        if self._has_column(connection, "word_count"):
+            self._fill(
+                connection,
+                f"SELECT id, text FROM transcripts WHERE {self._UNCOUNTED}",
+                "UPDATE transcripts SET word_count = ? WHERE id = ?",
+                lambda row: _word_count(row[1]),
+                batches=batches or self._FILL_BATCHES_WHEN_ASKED,
+            )
+
+    def _fold_unfolded(self, connection: sqlite3.Connection, *, batches: int | None = None) -> None:
+        """Fold the rows saved or changed since last folded, keeping the folded text."""
+
+        if self._has_column(connection, "search_text"):
+            self._fill(
+                connection,
+                "SELECT id, text, raw_text FROM transcripts WHERE search_text IS NULL",
+                "UPDATE transcripts SET search_text = ? WHERE id = ?",
+                lambda row: _folded(row[1], row[2]),
+                batches=batches or self._FILL_BATCHES_WHEN_ASKED,
+            )
+
+    def _fill(
+        self,
+        connection: sqlite3.Connection,
+        select: str,
+        update: str,
+        compute: Any,
+        *,
+        batches: int,
+    ) -> None:
+        """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
+        each batch read and written in one transaction (a row changed meanwhile is not given a
+        value worked out from its old text). Never on a read-only store; a busy database is left
+        for next time."""
+
+        if self.read_only:
+            return
+        for _ in range(batches):
+            if connection.execute(f"{select} LIMIT 1").fetchone() is None:
+                return
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+            except sqlite3.OperationalError as exc:
+                if _busy(exc):
+                    return  # another writer: worked out as read this time
+                raise
+            try:
+                rows = connection.execute(f"{select} LIMIT {self._FILL_BATCH}").fetchall()
+                connection.executemany(update, [(compute(row), row[0]) for row in rows])
+                connection.commit()
+            except sqlite3.OperationalError as exc:
+                connection.rollback()
+                if _busy(exc):
+                    return
+                raise
+            except BaseException:
+                connection.rollback()
+                raise
 
     def save(
         self,
@@ -181,6 +311,18 @@ class TranscriptStore:
     _NOT_DISCARDED = "status != 'cancelled'"
     _NOT_EMPTY = "NOT (mode = 'dictation' AND status != 'failed' AND trim(coalesce(text, '')) = '')"
 
+    def _not_empty(self, connection: sqlite3.Connection) -> str:
+        """_NOT_EMPTY, deciding from the counted words where it can: a dictation with words is
+        not empty, without its text being read. One with none counted (or not counted yet) is
+        looked at as _NOT_EMPTY does (a tab alone has no words but isn't empty to trim)."""
+
+        if not self._has_column(connection, "word_count"):
+            return self._NOT_EMPTY
+        return (
+            "NOT (mode = 'dictation' AND status != 'failed' AND coalesce(word_count, 0) = 0 "
+            "AND trim(coalesce(text, '')) = '')"
+        )
+
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
         return self.search(limit=limit)
 
@@ -218,9 +360,14 @@ class TranscriptStore:
             clauses.append("mode = ?")
             parameters.append(mode)
         if query:
-            clauses.append("(text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')")
-            term = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            parameters.extend((term, term))
+            # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
+            needle = fold(query)
+            if needle and SEARCH_SEPARATOR not in needle:
+                clauses.append("instr({folded}, ?) > 0")
+                parameters.append(needle)
+            else:
+                # Nothing but accents (folded to nothing) finds nothing, not everything.
+                clauses.append("0")
         if status:
             clauses.append("status = ?")
             parameters.append(status)
@@ -230,6 +377,17 @@ class TranscriptStore:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         parameters.append(max(1, min(limit, 500)))
         with self._connect() as connection:
+            if query:
+                self._fold_unfolded(connection)
+                connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+                # A row not folded yet (read-only, or changed a moment ago) is folded as read.
+                folded = (
+                    "coalesce(search_text, talkies_fold(text, raw_text))"
+                    if self._has_column(connection, "search_text")
+                    else "talkies_fold(text, raw_text)"
+                )
+                clauses = [clause.replace("{folded}", folded) for clause in clauses]
+                where = " WHERE " + " AND ".join(clauses)
             if folder not in (None, "") and not self._has_folders(connection):
                 if folder != "none":
                     return []  # no folders yet, so nothing is in one
@@ -765,33 +923,59 @@ class TranscriptStore:
         return recovered
 
     def stats(self) -> dict[str, object]:
+        """What the window polls every few seconds: counts, and the dictations' words and pace.
+        Added up in SQL from each row's counted words, and the counts of everything but
+        dictations from an index: no meeting's text is read (a dictation or note saved or
+        changed since is counted once, here)."""
+
         now = datetime.now().astimezone()
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         week = now - timedelta(days=7)
+        # As _valid_wpm_duration has it: at least a second, finite (9e999 is SQLite's infinity;
+        # NaN is stored as NULL), at most MAX_PLAUSIBLE_WPM.
+        timed = (
+            f"words > 0 AND duration_seconds >= {MIN_WPM_SAMPLE_SECONDS} "
+            "AND duration_seconds < 9e999 "
+            f"AND words * 60.0 / duration_seconds <= {MAX_PLAUSIBLE_WPM}"
+        )
         with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT created_at, text, duration_seconds, mode, status FROM transcripts WHERE "
-                + self._NOT_EMPTY
+            self._words(connection)
+            words = self._words_sql(connection)
+            not_empty = self._not_empty(connection)
+            # Both counts from one snapshot of the history, not two moments apart.
+            connection.execute("BEGIN")
+            # Only dictations can be empty (_NOT_EMPTY): the rest are counted from the index.
+            others = connection.execute(
+                "SELECT mode, status, COUNT(*) FROM transcripts WHERE mode != 'dictation' "
+                "GROUP BY mode, status"
             ).fetchall()
-        words_today = words_week = total_words = 0
-        wpm_words = 0
-        speaking_seconds = 0.0
+            dictations = connection.execute(
+                f"""SELECT status, COUNT(*),
+                          coalesce(sum(CASE WHEN julianday(created_at) >= julianday(?)
+                                       THEN words END), 0),
+                          coalesce(sum(CASE WHEN julianday(created_at) >= julianday(?)
+                                       THEN words END), 0),
+                          coalesce(sum(words), 0),
+                          coalesce(sum(CASE WHEN {timed} THEN words END), 0),
+                          coalesce(sum(CASE WHEN {timed} THEN duration_seconds END), 0.0)
+                   FROM (SELECT status, created_at, duration_seconds, {words} AS words
+                         FROM transcripts WHERE mode = 'dictation' AND {not_empty})
+                   GROUP BY status""",
+                (today.isoformat(), week.isoformat()),
+            ).fetchall()
+            connection.commit()
         by_status: dict[str, int] = {}
-        for created, value, duration, mode, status in rows:
-            by_status[status] = by_status.get(status, 0) + 1
-            # A discarded dictation is in History, to restore, but no longer counts.
-            if mode != "dictation" or status in {"failed", "cancelled"}:
-                continue
-            words = len(value.split())
-            stamp = datetime.fromisoformat(created)
-            words_today += words if stamp >= today else 0
-            words_week += words if stamp >= week else 0
-            total_words += words
-            valid_duration = _valid_wpm_duration(duration, words)
-            if valid_duration is None:
-                continue
-            wpm_words += words
-            speaking_seconds += valid_duration
+        by_mode: dict[str, int] = {}
+        for mode, status, count in [*others, *(("dictation", *row[:2]) for row in dictations)]:
+            by_status[status] = by_status.get(status, 0) + count
+            by_mode[mode] = by_mode.get(mode, 0) + count
+        # A failed dictation has no words to count; a discarded one is in History, to restore,
+        # but no longer counts.
+        counted = [row[2:] for row in dictations if row[0] not in {"failed", "cancelled"}]
+        words_today, words_week, total_words, wpm_words = (
+            sum(row[index] for row in counted) for index in range(4)
+        )
+        speaking_seconds = float(sum(row[4] for row in counted))
         average_wpm = round(wpm_words * 60 / speaking_seconds) if speaking_seconds else 0
         return {
             "words_today": words_today,
@@ -801,33 +985,40 @@ class TranscriptStore:
             "words_per_minute": average_wpm,
             "total_words": total_words,
             "by_status": by_status,
-            "count": len(rows),
+            "by_mode": by_mode,
+            "count": sum(by_status.values()),
         }
 
-    def insights(self, days: int = 7, now: datetime | None = None) -> dict[str, object]:
+    def insights(
+        self, days: int = 7, now: datetime | None = None, *, typing_wpm: int = TYPING_WPM
+    ) -> dict[str, object]:
         """Aggregate history for the Home and Insights pages; everything stays on this device.
 
         ``days`` picks the range the headline numbers cover (0 means all time). The daily series
         always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
-        charts keep their shape whichever range is picked.
+        charts keep their shape whichever range is picked. Time saved: each dictation in the
+        range with a speaking time to measure, typed at ``typing_wpm`` against said in that time
+        (never below nothing); voice notes are thinking aloud, not text that would be typed.
         """
         # Bucket days and hours in the caller's timezone (the machine's own when none is given).
         now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        typing_wpm = typing_wpm if typing_wpm > 0 else TYPING_WPM
         with self._connect() as connection:
+            self._words(connection)
             rows = connection.execute(
-                """SELECT created_at, text, duration_seconds, mode, status, app_name, edited_at
+                f"""SELECT created_at, {self._words_sql(connection)}, duration_seconds, mode,
+                          status, app_name, edited_at
                    FROM transcripts WHERE status NOT IN ('failed', 'cancelled')
                    AND mode IN ('dictation', 'note')
-                   AND """
-                + self._NOT_EMPTY
+                   AND {self._not_empty(connection)}"""
             ).fetchall()
         entries = []
-        for created, text, duration, mode, _status, app_name, edited_at in rows:
+        for created, words, duration, mode, _status, app_name, edited_at in rows:
             stamp = _local_stamp(created, now)
             if stamp is None or stamp > now + timedelta(minutes=5):
                 continue
-            words = len(text.split())
+            words = int(words or 0)
             entries.append(
                 {
                     "stamp": stamp,
@@ -851,7 +1042,11 @@ class TranscriptStore:
         dictations = [entry for entry in current if entry["mode"] == "dictation"]
         # Pace is about dictation: voice notes include thinking pauses and would drag it down.
         wpm = _pace(dictations)
-        saved_minutes = words / TYPING_WPM - (words / wpm if wpm else words / TYPING_WPM)
+        saved_minutes = sum(
+            max(0.0, entry["words"] / typing_wpm - float(entry["seconds"]) / 60)
+            for entry in dictations
+            if entry["seconds"]
+        )
 
         daily_totals: dict[object, int] = {}
         for entry in entries:
@@ -902,7 +1097,7 @@ class TranscriptStore:
             "fixed": sum(entry["edited"] for entry in dictations),
             "wpm": wpm,
             "previous_wpm": previous_wpm or None,
-            "typing_wpm": TYPING_WPM,
+            "typing_wpm": typing_wpm,
             "saved_minutes": round(max(0.0, saved_minutes), 1),
             "daily": daily,
             "weekly": weekly,
@@ -985,6 +1180,23 @@ class TranscriptStore:
             for audio_path, text in rows
             if Path(audio_path).is_file() and text.strip()
         ]
+
+
+def _busy(error: sqlite3.OperationalError) -> bool:
+    return any(word in str(error).lower() for word in ("locked", "busy"))
+
+
+def _word_count(text: object) -> int:
+    return len(str(text or "").split())
+
+
+def _folded(text: object, raw_text: object) -> str:
+    """A row's text and the text first heard, as search compares them (fold.py)."""
+
+    # Apart by a character no query has (a search is one line of text, and fold keeps control
+    # characters as they are), so no match spans the end of one and the start of the other.
+    folded = fold(str(text or ""))
+    return folded + SEARCH_SEPARATOR + fold(str(raw_text)) if raw_text else folded
 
 
 def _streaks(active: set[Any], today: Any) -> dict[str, int]:

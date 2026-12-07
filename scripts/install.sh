@@ -8,6 +8,10 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
   exec "$REPO_ROOT/scripts/install-macos.sh" "$@"
 fi
 
+# Every package the .deb depends on (scripts/package-linux.sh's Depends; tests/test_packaging.py
+# keeps the two lists in step), and what this install needs besides: the window is GTK 4,
+# libadwaita and WebKitGTK 6 through the system Python (python3-gi), WebKit's sandbox is
+# bubblewrap, and the pill and the top-bar icon are GTK 3.
 APT_PACKAGES=(
   ca-certificates
   curl
@@ -15,10 +19,15 @@ APT_PACKAGES=(
   libglib2.0-bin
   libnotify-bin
   pulseaudio-utils
+  python3
   python3-gi
   python3-gi-cairo
   gir1.2-atspi-2.0
   gir1.2-gtk-3.0
+  gir1.2-gtk-4.0
+  gir1.2-adw-1
+  gir1.2-webkit-6.0
+  bubblewrap
   x11-utils
   x11-xserver-utils
   xclip
@@ -26,27 +35,53 @@ APT_PACKAGES=(
   xinput
 )
 
-missing_system_command=false
-for command in curl ffmpeg pactl xclip xdotool xprop xinput xmodmap notify-send; do
-  if ! command -v "$command" >/dev/null 2>&1; then
-    missing_system_command=true
-    break
-  fi
-done
+# The .deb's minimum versions (its Depends line): an older one installed is upgraded.
+declare -A MINIMUM_VERSIONS=([gir1.2-adw-1]=1.5 [python3]=3.11)
 
-if $missing_system_command; then
+# Installed, and at least its minimum version.
+package_ok() {
+  [[ "$(dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null)" == installed ]] || return 1
+  local minimum="${MINIMUM_VERSIONS[$1]:-}"
+  [[ -z "$minimum" ]] ||
+    dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$1")" ge "$minimum"
+}
+
+# Missing a package, not only a command: the window's libraries have no command to look for.
+missing_packages=()
+if command -v dpkg-query >/dev/null 2>&1; then
+  for package in "${APT_PACKAGES[@]}"; do
+    package_ok "$package" || missing_packages+=("$package")
+  done
+else
+  for command in curl ffmpeg pactl xclip xdotool xprop xinput xmodmap notify-send; do
+    if ! command -v "$command" >/dev/null 2>&1; then
+      missing_packages=("${APT_PACKAGES[@]}")
+      break
+    fi
+  done
+fi
+
+if [[ ${#missing_packages[@]} -gt 0 ]]; then
   if ! command -v apt-get >/dev/null 2>&1; then
     printf 'Talkies currently supports automatic dependency installation on Debian/Ubuntu.\n' >&2
-    printf 'Install these commands, then rerun this script: ffmpeg pactl xclip xdotool xprop notify-send\n' >&2
+    printf 'Install these, then rerun this script: ffmpeg pactl xclip xdotool xprop notify-send,\n' >&2
+    printf 'and for the window GTK 4, libadwaita and WebKitGTK 6 with their GObject introspection data.\n' >&2
     exit 1
   fi
   if ! command -v sudo >/dev/null 2>&1; then
     printf 'sudo is required to install missing system packages.\n' >&2
     exit 1
   fi
-  printf 'Installing required Ubuntu/Debian packages…\n'
+  printf 'Installing required Ubuntu/Debian packages: %s\n' "${missing_packages[*]}"
   sudo apt-get update
-  sudo apt-get install -y "${APT_PACKAGES[@]}"
+  sudo apt-get install -y "${missing_packages[@]}"
+  for package in "${!MINIMUM_VERSIONS[@]}"; do
+    if ! package_ok "$package"; then
+      printf 'Talkies needs %s %s or newer; this system has an older one.\n' \
+        "$package" "${MINIMUM_VERSIONS[$package]}" >&2
+      exit 1
+    fi
+  done
 fi
 
 if ! command -v uv >/dev/null 2>&1; then
