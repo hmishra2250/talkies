@@ -1807,7 +1807,7 @@ class TalkiesService:
             # The call's voices; or, with nobody on the call, people sharing the microphone,
             # told apart once the user's own voice is known.
             and ("them" in sides or ("you" in sides and self._your_voice_known()))
-            and diarize.available()
+            and diarize.available(method=self.config.behavior.speaker_separation)
         )
 
     def _your_voice_known(self) -> bool:
@@ -2084,7 +2084,7 @@ class TalkiesService:
         path = Path(str(row["audio_path"])) if row.get("audio_path") else None
         if path is None or not path.exists():
             raise ValueError("This meeting's audio was not kept")
-        if not diarize.available():
+        if not diarize.available(method=self.config.behavior.speaker_separation):
             raise ValueError("The voice models are missing: run talkies download-model voices")
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         if metadata.get("voices_status") == "working":

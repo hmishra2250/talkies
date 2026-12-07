@@ -279,3 +279,16 @@ def test_blank_rewrites_are_ignored_and_the_timeout_is_read(tmp_path: Path) -> N
     config = load_config(path)
     assert config.transforms == {"Slack": "Shorter"}
     assert config.behavior.transform_timeout_seconds == 2.5
+
+
+def test_speaker_separation_defaults_to_auto_and_is_read(tmp_path: Path) -> None:
+    import tomllib
+
+    from talkies.config import DEFAULT_CONFIG
+
+    assert tomllib.loads(DEFAULT_CONFIG)["behavior"]["speaker_separation"] == "auto"
+    path = tmp_path / "config.toml"
+    path.write_text("[behavior]\nseparate_speakers = true\n", encoding="utf-8")
+    assert load_config(path).behavior.speaker_separation == "auto"
+    path.write_text('[behavior]\nspeaker_separation = "classic"\n', encoding="utf-8")
+    assert load_config(path).behavior.speaker_separation == "classic"

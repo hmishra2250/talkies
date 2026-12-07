@@ -112,6 +112,9 @@ class BehaviorConfig:
     spoken_lists: bool = True
     # Tell apart the people on a call after a meeting (Speaker 1, 2, ...; name them in History).
     separate_speakers: bool = True
+    # How: "nemotron" (Nemotron finds who spoke when, voiceprints split anyone it ran together),
+    # "classic" (pyannote segmentation and clustering), or "auto": Nemotron once downloaded.
+    speaker_separation: str = "auto"
     # A meeting's microphone and call transcribed each by itself, rather than mixed with each line
     # labelled You or Them by the louder side. It keeps more of two people talking at once (60%
     # of their words against 36%, against human transcripts) but takes about 1.6x the time, over
@@ -235,6 +238,8 @@ spoken_lists = true
 remove_verbal_tics = true
 # After a meeting, tell apart the people on the call (Speaker 1, 2, ...; name them in History).
 separate_speakers = true
+# How: "auto" (Nemotron once downloaded, else the classic way), "nemotron" or "classic".
+speaker_separation = "auto"
 # Transcribe your microphone and the call each by itself: more of two people talking at once
 # is kept, but it takes longer.
 separate_channels = false

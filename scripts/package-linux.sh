@@ -285,7 +285,7 @@ Description: dictation, voice notes and meetings, transcribed on this computer
  (Parakeet and Whisper): nothing leaves the computer.
  .
  This build is for GNOME on Xorg (paste uses xdotool and xclip). It brings its
- own Python under /opt/talkies; the speech models (up to about 1.2 GB: Parakeet
+ own Python under /opt/talkies; the speech models (up to about 1.6 GB: Parakeet
  v3, or Whisper small.en on an NVIDIA GPU) are downloaded the first time each
  user runs it.
 EOF

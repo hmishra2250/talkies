@@ -350,8 +350,20 @@ def _voices_line(config: Any) -> str:
         return "Telling speakers apart: off"
     if not diarize.runtime_installed():
         return "Telling speakers apart: sherpa-onnx missing (run the installer again)"
-    if not diarize.available():
+    method = config.behavior.speaker_separation
+    if not diarize.available(method):
         return "Telling speakers apart: models missing (talkies download-model voices)"
+    if diarize.uses_nemotron(method):
+        problem = diarize.nemotron_problem()
+        if not problem:
+            return (
+                "Telling speakers apart: ready, with Nemotron (after each meeting, on this device)"
+            )
+        if not diarize.available("classic"):
+            return (
+                f"Telling speakers apart: Nemotron doesn't load ({problem}), classic models missing"
+            )
+        return f"Telling speakers apart: ready, the classic way (Nemotron doesn't load: {problem})"
     return "Telling speakers apart: ready (after each meeting, on this device)"
 
 
@@ -549,6 +561,7 @@ def _download_model(model: str) -> int:
             print("Downloading the voice models for telling speakers apart…")
             paths = diarize.model_files(offline=False)
         print(f"Ready: {paths[1].parent}")
+        _download_nemotron()
         return 0
     from . import speech_model
 
@@ -566,12 +579,44 @@ def _download_model(model: str) -> int:
     return 0
 
 
+def _download_nemotron() -> None:
+    """Nemotron, beside the voice models: it finds who spoke when better than they do.
+
+    Optional: when it isn't part of this install, the setting is "classic", or the download
+    fails, meetings are told apart the classic way and setup carries on.
+    """
+
+    try:
+        method = load_config().behavior.speaker_separation
+    except Exception as exc:  # noqa: BLE001 - the voice models are in; this part is optional
+        print(f'Couldn\'t read the settings ({exc}); Nemotron is fetched as for "auto"')
+        method = "auto"
+    if method == "classic":
+        return
+    try:
+        from . import nemotron
+    except ImportError:
+        return
+    try:
+        try:
+            path = nemotron.model_files(offline=True)
+            print("Already available offline: Nemotron (who spoke when)")
+        except Exception:  # noqa: BLE001 - not in the cache yet
+            print(f"Downloading Nemotron for telling speakers apart ({NEMOTRON_SIZE} more)…")
+            path = nemotron.model_files(offline=False)
+    except Exception as exc:  # noqa: BLE001 - optional: the classic way still works
+        print(f"Couldn't download Nemotron ({exc}); speakers are told apart the classic way")
+        return
+    print(f"Ready: {path}")
+
+
 # A packaged install (the .deb) sets itself up for each user the first time it runs: the
 # speech models, the background service and the keyboard shortcuts. Not before these: the
 # service itself, the setup and downloads, an assistant's MCP pipe (stdout is its protocol),
 # checks, and the macOS app.
 NO_SETUP = {"daemon", "install", "setup", "download-model", "mcp", "doctor", "app", "build-app"}
-MODELS_SIZE = "about 1.2 GB"  # Parakeet (int8), Whisper small.en and the voice models
+MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
+NEMOTRON_SIZE = "about 400 MB"
 
 
 def _terminal(command: list[str]) -> list[str] | None:

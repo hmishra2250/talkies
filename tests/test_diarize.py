@@ -128,9 +128,9 @@ def test_run_uses_a_process_of_its_own(tmp_path: Path, monkeypatch) -> None:
         diarize.run(tmp_path / "a.wav", num_speakers=3)
 
 
-@pytest.mark.skipif(not diarize.available(), reason="voice models not downloaded")
-def test_two_different_voices_are_told_apart() -> None:
-    # Two synthetic "voices": buzzy harmonics at different pitches, taking turns.
+def _buzz_voices() -> np.ndarray:
+    """Two synthetic "voices": buzzy harmonics at different pitches, taking turns."""
+
     rate, rng = 16000, np.random.default_rng(1)
 
     def voice(pitch: float, seconds: float) -> np.ndarray:
@@ -141,8 +141,13 @@ def test_two_different_voices_are_told_apart() -> None:
         return (0.1 * wave_ * syllables + 0.002 * rng.standard_normal(len(t))).astype(np.float32)
 
     gap = np.zeros(rate // 2, np.float32)
-    samples = np.concatenate([voice(110, 6), gap, voice(260, 6), gap, voice(110, 6)])
-    result = diarize.separate(samples)
+    return np.concatenate([voice(110, 6), gap, voice(260, 6), gap, voice(110, 6)])
+
+
+@pytest.mark.skipif(not diarize.available("classic"), reason="voice models not downloaded")
+def test_two_different_voices_are_told_apart() -> None:
+    # The classic way: Nemotron, trained on speech, hears no one in synthetic buzz.
+    result = diarize.separate(_buzz_voices(), method="classic")
     assert result["turns"], "no speech found"
     assert all(set(v) == {"seconds", "embedding"} for v in result["voices"].values())
 
@@ -437,3 +442,478 @@ def test_a_quiet_person_like_only_one_other_voice_is_kept():
     }
     out = dissolve_mixtures(result, np.stack([a, b, c, quiet]), [60, 60, 60, 20])
     assert out is result
+
+
+# Nemotron: turns from its speaker activity, speakers split by voiceprint, and the choice of way.
+
+
+def _activity(seconds: float, speakers: int = 2) -> np.ndarray:
+    return np.zeros((int(seconds * 100), speakers), dtype=np.float32)
+
+
+def _speak(probs: np.ndarray, speaker: int, start: float, end: float, p: float = 0.9) -> None:
+    probs[int(round(start * 100)) : int(round(end * 100)), speaker] = p
+
+
+def test_speech_turns_pad_bridge_short_pauses_and_drop_blips() -> None:
+    probs = _activity(20)
+    _speak(probs, 0, 1.0, 2.0)
+    _speak(probs, 0, 2.5, 3.0)  # a pause of 0.5 s: the same turn
+    _speak(probs, 0, 4.5, 5.0)  # 1.3 s after the padded turn: a turn of its own
+    _speak(probs, 1, 8.0, 8.05)  # a blip: 0.25 s even padded, under the shortest turn
+    _speak(probs, 1, 10.0, 10.2)  # 0.4 s padded: kept
+    turns = diarize.speech_turns(probs, 20.0)
+    assert [(t.start, t.end, t.voice) for t in turns] == [
+        (0.9, 3.1, 1),
+        (4.4, 5.1, 1),
+        (9.9, 10.3, 2),
+    ]
+
+
+def test_speech_turns_keep_only_frames_above_the_threshold() -> None:
+    probs = _activity(10)
+    _speak(probs, 0, 1.0, 3.0, p=0.5)  # not above 0.5: silence
+    _speak(probs, 1, 5.0, 7.0, p=0.51)
+    assert [(t.start, t.end) for t in diarize.speech_turns(probs, 10.0)] == [(4.9, 7.1)]
+    assert len(diarize.speech_turns(probs, 10.0, threshold=0.3)) == 2
+
+
+def test_speech_turns_stop_at_the_edges_of_the_recording() -> None:
+    probs = _activity(10, speakers=8)[None]  # as Nemotron gives it: [1, frames, 8]
+    _speak(probs[0], 5, 0.0, 2.0)
+    _speak(probs[0], 2, 8.0, 10.0)
+    turns = diarize.speech_turns(probs, 10.0)
+    # Padding stops at the edges; voices are numbered by who spoke first, not by column.
+    assert [(t.start, t.end, t.voice) for t in turns] == [(0.0, 2.1, 1), (7.9, 10.0, 2)]
+    blip = _activity(10)
+    _speak(blip, 0, 9.97, 10.0)  # starts in the last moment: nothing to print
+    assert diarize.speech_turns(blip, 10.0, pad=0.0, shortest=0.0) == []
+    assert diarize.speech_turns(np.zeros((0, 8), np.float32), 0.0) == []
+
+
+def _two_people_as_one(seconds_each: float, turns_each: int = 4):
+    """Nemotron's speaker 1 is two people taking turns (prints a and b); speaker 2 is c."""
+
+    a, b, c = np.eye(3, dtype=np.float32)
+    turns, prints, alone, clock = [], [], [], 0.0
+    length = seconds_each / turns_each
+    for index in range(2 * turns_each):
+        turns.append(diarize.Turn(clock, clock + length, 1))
+        prints.append(a if index % 2 == 0 else b)
+        alone.append(length)
+        clock += length + 1
+    for _ in range(4):
+        turns.append(diarize.Turn(clock, clock + 20, 2))
+        prints.append(c)
+        alone.append(20.0)
+        clock += 21
+    return turns, np.stack(prints), alone
+
+
+def test_a_speaker_that_is_two_people_is_split_in_two() -> None:
+    pytest.importorskip("sherpa_onnx")
+    turns, prints, alone = _two_people_as_one(40.0)
+    out = diarize.split_voices(turns, prints, alone)
+    voices = [t.voice for t in out]
+    assert voices[:8] == [1, 2, 1, 2, 1, 2, 1, 2]  # a and b apart, numbered by first turn
+    assert voices[8:] == [3, 3, 3, 3]  # c untouched
+    assert [(t.start, t.end) for t in out] == [(t.start, t.end) for t in turns]
+
+
+def test_a_turn_without_a_print_goes_with_the_nearest_half() -> None:
+    pytest.importorskip("sherpa_onnx")
+    turns, prints, alone = _two_people_as_one(40.0)
+    # A short turn right after one of b's, heard too little alone to print.
+    turns.insert(4, diarize.Turn(turns[3].end + 0.1, turns[3].end + 0.6, 1))
+    prints = np.insert(prints, 4, np.zeros(3, np.float32), axis=0)
+    alone.insert(4, 0.2)
+    out = diarize.split_voices(turns, prints, alone)
+    assert out[4].voice == out[3].voice != out[2].voice
+
+
+def test_splitting_needs_half_a_minute_each_and_voices_that_differ() -> None:
+    pytest.importorskip("sherpa_onnx")
+    turns, prints, alone = _two_people_as_one(20.0)  # 20 s each: too little to be sure
+    assert [t.voice for t in diarize.split_voices(turns, prints, alone)] == [t.voice for t in turns]
+    turns, prints, alone = _two_people_as_one(40.0)
+    alike = _unit(1, 0.4, 0)  # 0.93 like a: one person, a little different now and then
+    prints = np.where((prints == np.eye(3, dtype=np.float32)[1]).all(1)[:, None], alike, prints)
+    assert [t.voice for t in diarize.split_voices(turns, prints, alone)] == [t.voice for t in turns]
+    # The halves' prints come from ``voiceprint`` when given (``separate`` passes whole turns).
+    halves = []
+
+    def voiceprint(own):
+        halves.append(own)
+        return np.eye(3, dtype=np.float32)[len(halves) % 2]
+
+    turns, prints, alone = _two_people_as_one(40.0)
+    out = diarize.split_voices(turns, prints, alone, voiceprint=voiceprint)
+    assert len(halves) == 2 and len({t.voice for t in out}) == 3
+
+
+def test_split_voices_never_merges() -> None:
+    pytest.importorskip("sherpa_onnx")
+    a = np.eye(3, dtype=np.float32)[0]
+    # Nemotron's two speakers sound alike: they stay two voices.
+    turns = [diarize.Turn(i * 21.0, i * 21.0 + 20, 1 + i % 2) for i in range(10)]
+    out = diarize.split_voices(turns, np.stack([a] * 10), [20.0] * 10)
+    assert [t.voice for t in out] == [1, 2] * 5
+    # Too few turns, or prints that don't line up: left as they are.
+    assert diarize.split_voices(turns[:3], np.stack([a] * 3), [20.0] * 3) == turns[:3]
+    assert diarize.split_voices(turns, np.stack([a] * 9), [20.0] * 10) == turns
+
+
+class _Stream:
+    def __init__(self) -> None:
+        self.samples = np.zeros(0, np.float32)
+
+    def accept_waveform(self, rate, samples) -> None:
+        self.samples = samples
+
+    def input_finished(self) -> None:
+        pass
+
+
+class _Extractor:
+    """CAM++ stand-in: a voice is a constant level, its print says which level it is."""
+
+    dim = 3
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        pass
+
+    def create_stream(self) -> _Stream:
+        return _Stream()
+
+    def is_ready(self, stream: _Stream) -> bool:
+        return len(stream.samples) > 0
+
+    def compute(self, stream: _Stream) -> list[float]:
+        level = float(np.median(stream.samples))
+        return [float(abs(level - x) < 0.03) + 0.01 for x in (0.1, -0.1, 0.2)]
+
+
+def _nemotron(monkeypatch, *, ready: bool = True, activity=None):
+    """A stand-in ``talkies.nemotron``: only ever inside tests."""
+
+    import sys
+    import types
+
+    import talkies
+
+    module = types.ModuleType("talkies.nemotron")
+    module.available = lambda: ready
+    module.model_files = lambda *, offline=True: Path("/nowhere/nemotron")
+    module.calls = []
+
+    def fake_activity(samples, *, threads=2, offline=True):
+        module.calls.append({"threads": threads, "offline": offline})
+        if activity is None:
+            raise AssertionError("Nemotron should not have run")
+        return activity
+
+    module.activity = fake_activity
+    monkeypatch.setitem(sys.modules, "talkies.nemotron", module)
+    monkeypatch.setattr(talkies, "nemotron", module, raising=False)
+    return module
+
+
+def test_separate_with_nemotron_keeps_the_output_format(monkeypatch) -> None:
+    sherpa_onnx = pytest.importorskip("sherpa_onnx")
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractor", _Extractor)
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractorConfig", lambda **_: None)
+    monkeypatch.setattr(diarize, "embedding_file", lambda **_: Path("emb"))
+    # Two people (levels 0.1 and -0.1) Nemotron hears as one, taking 10 s turns 2 s apart; a
+    # third (0.2) on a column of their own.
+    rate, samples = diarize.SAMPLE_RATE, np.zeros(diarize.SAMPLE_RATE * 140, np.float32)
+    probs = _activity(140)
+    for index in range(8):
+        start = index * 12
+        samples[start * rate : (start + 10) * rate] = 0.1 if index % 2 == 0 else -0.1
+        _speak(probs, 0, start, start + 10)
+    for start in (96, 106, 116, 126):
+        samples[start * rate : (start + 8) * rate] = 0.2
+        _speak(probs, 1, start, start + 8)
+    engine = _nemotron(monkeypatch, activity=probs)
+    result = diarize.separate(samples, method="nemotron", threads=3)
+    assert engine.calls == [{"threads": 3, "offline": True}]
+    assert set(result) == {"turns", "voices"}
+    assert all(len(turn) == 3 for turn in result["turns"])
+    assert [turn[2] for turn in result["turns"]] == [1, 2, 1, 2, 1, 2, 1, 2, 3, 3, 3, 3]
+    assert set(result["voices"]) == {"1", "2", "3"}
+    for voice in result["voices"].values():
+        assert set(voice) == {"seconds", "embedding"}
+        assert abs(np.linalg.norm(voice["embedding"]) - 1) < 1e-3
+    assert result["voices"]["3"]["seconds"] == 32.8  # four 8 s turns, padded by 0.1 s a side
+    # The callers read it as before.
+    segments = [{"speaker": "them", "start": 1.0, "end": 5.0, "text": "hello"}]
+    labelled, voices = diarize.label(segments, result)
+    assert labelled[0]["voice"] == "them-1" and set(voices) == {"them-1"}
+
+
+@pytest.mark.parametrize(
+    ("method", "ready", "speakers", "expected"),
+    [
+        ("auto", True, 0, "nemotron"),
+        ("auto", False, 0, "classic"),
+        ("auto", True, 3, "classic"),  # a known count: only the classic way can be told it
+        ("nemotron", True, 3, "nemotron"),
+        ("nemotron", False, 0, "classic"),  # asked for but not downloaded
+        ("classic", True, 0, "classic"),
+        ("something else", True, 0, "nemotron"),  # read as "auto"
+    ],
+)
+def test_separate_picks_nemotron_or_the_classic_way(
+    monkeypatch, method, ready, speakers, expected
+) -> None:
+    _nemotron(monkeypatch, ready=ready)
+    used = []
+    monkeypatch.setattr(diarize, "_separate_nemotron", lambda *a, **k: used.append("nemotron"))
+    monkeypatch.setattr(diarize, "_separate_classic", lambda *a, **k: used.append("classic"))
+    diarize.separate(np.ones(16000, np.float32), method=method, num_speakers=speakers)
+    assert used == [expected]
+
+
+def test_without_nemotron_installed_the_classic_way_is_used(monkeypatch) -> None:
+    import sys
+
+    import talkies
+
+    monkeypatch.setitem(sys.modules, "talkies.nemotron", None)  # import fails
+    monkeypatch.delattr(talkies, "nemotron", raising=False)
+    assert diarize.uses_nemotron("auto") is False
+    assert diarize.uses_nemotron("nemotron") is False
+    classic = {"turns": [[0.0, 1.0, 1]], "voices": {"1": {"seconds": 1.0, "embedding": None}}}
+    monkeypatch.setattr(diarize, "_separate_classic", lambda *a, **k: classic)
+    assert diarize.separate(np.ones(16000, np.float32), method="nemotron") is classic
+
+
+def test_nemotron_failing_falls_back_to_the_classic_way(monkeypatch, caplog) -> None:
+    _nemotron(monkeypatch)  # available, but its activity raises
+    monkeypatch.setattr(diarize, "embedding_file", lambda **_: Path("emb"))
+    classic = {"turns": [], "voices": {}}
+    monkeypatch.setattr(diarize, "_separate_classic", lambda *a, **k: classic)
+    assert diarize.separate(np.ones(16000, np.float32)) is classic
+    assert "classic way" in caplog.text
+
+
+def test_the_setting_chooses_the_way_in_the_process_that_separates(monkeypatch) -> None:
+    from talkies import config
+
+    path = config.config_dir() / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    assert diarize.configured_method() == "auto"  # no config yet
+    path.write_text('[behavior]\nspeaker_separation = "classic"\n', encoding="utf-8")
+    assert diarize.configured_method() == "classic"
+    path.write_text('[behavior]\nspeaker_separation = "pyannote"\n', encoding="utf-8")
+    assert diarize.configured_method() == "auto"
+    path.write_text('[behavior]\nspeaker_separation = "nemotron"\n', encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(diarize, "read_channel", lambda *a, **k: np.zeros(16000, np.float32))
+    monkeypatch.setattr(diarize, "separate", lambda samples, **k: seen.append(k) or {})
+    diarize.main(["a.wav"])
+    diarize.main(["a.wav", "--method", "classic"])
+    assert [k["method"] for k in seen] == ["nemotron", "classic"]
+
+
+def test_run_passes_the_way_on_only_when_asked(tmp_path: Path, monkeypatch) -> None:
+    seen = []
+
+    def fake(command, **kwargs):
+        seen.append(command)
+        return subprocess.CompletedProcess(command, 0, json.dumps({"turns": [], "voices": {}}), "")
+
+    monkeypatch.setattr(diarize.subprocess, "run", fake)
+    diarize.run(tmp_path / "a.wav")
+    diarize.run(tmp_path / "a.wav", method="classic")
+    assert "--method" not in seen[0]
+    assert seen[1][-2:] == ["--method", "classic"]
+
+
+# Review fixes (Codex, PR #1).
+
+
+class _LengthExtractor(_Extractor):
+    """Remembers how much audio each embedding was asked of: CAM++'s memory grows with it."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.lengths: list[int] = []
+
+    def compute(self, stream: _Stream) -> list[float]:
+        self.lengths.append(len(stream.samples))
+        return super().compute(stream)
+
+
+def test_long_turns_are_embedded_a_bounded_piece_at_a_time() -> None:
+    rate = diarize.SAMPLE_RATE
+    samples = np.full(rate * 125, 0.1, np.float32)
+    extractor = _LengthExtractor()
+    turns = [diarize.Turn(0.0, 120.0, 1), diarize.Turn(121.0, 125.0, 2)]
+    prints, alone = diarize._turn_prints(extractor, samples, turns)
+    assert max(extractor.lengths) <= diarize.EMBED_SECONDS * rate
+    assert alone == [120.0, 4.0] and np.allclose(np.linalg.norm(prints, axis=1), 1)
+    extractor.lengths.clear()
+    vector = diarize._voiceprint(extractor, samples, turns)
+    assert max(extractor.lengths) <= diarize.EMBED_SECONDS * rate
+    assert abs(np.linalg.norm(vector) - 1) < 1e-5
+
+
+def test_a_short_turn_is_still_embedded_whole() -> None:
+    rate = diarize.SAMPLE_RATE
+    samples = np.full(rate * 8, 0.1, np.float32)
+    extractor = _LengthExtractor()
+    diarize._turn_prints(extractor, samples, [diarize.Turn(0.0, 8.0, 1)])
+    assert extractor.lengths == [8 * rate]
+
+
+def test_nemotron_needs_no_segmentation_model(monkeypatch) -> None:
+    sherpa_onnx = pytest.importorskip("sherpa_onnx")
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractor", _Extractor)
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractorConfig", lambda **_: None)
+    monkeypatch.setattr(diarize, "runtime_installed", lambda: True)
+
+    def segmentation_file(*, offline=True):
+        raise FileNotFoundError("the pyannote model was removed")
+
+    monkeypatch.setattr(diarize, "segmentation_file", segmentation_file)
+    monkeypatch.setattr(diarize, "embedding_file", lambda **_: Path("emb"))
+    probs = _activity(10)
+    _speak(probs, 0, 1.0, 4.0)
+    _nemotron(monkeypatch, activity=probs)
+    assert diarize.available(method="auto") and diarize.available(method="nemotron")
+    assert not diarize.available(method="classic")
+    samples = np.zeros(diarize.SAMPLE_RATE * 10, np.float32)
+    samples[diarize.SAMPLE_RATE : 4 * diarize.SAMPLE_RATE] = 0.1
+    assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.1, 1]]
+    _nemotron(monkeypatch, ready=False)
+    assert not diarize.available(method="auto")  # the classic way then needs it
+
+
+def test_nemotron_hears_the_recording_unpadded(monkeypatch) -> None:
+    sherpa_onnx = pytest.importorskip("sherpa_onnx")
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractor", _Extractor)
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractorConfig", lambda **_: None)
+    monkeypatch.setattr(diarize, "embedding_file", lambda **_: Path("emb"))
+    rate = diarize.SAMPLE_RATE
+    samples = np.full(rate * 3, 0.1, np.float32)  # 3.00 s, speech to the very end
+    heard = []
+    module = _nemotron(monkeypatch, activity=None)
+
+    def activity(samples, **_):
+        heard.append(len(samples))
+        probs = _activity(len(samples) / rate)
+        _speak(probs, 0, 1.0, len(samples) / rate)
+        return probs
+
+    module.activity = activity
+    seen = []
+    monkeypatch.setattr(diarize, "read_channel", lambda *a, pad=True: seen.append(pad) or samples)
+    out = []
+    monkeypatch.setattr(diarize.json, "dump", lambda result, _out: out.append(result))
+    diarize.main(["a.wav", "--method", "nemotron"])
+    assert seen == [False] and heard == [3 * rate]
+    assert out[0]["turns"] == [[0.9, 3.0, 1]]  # not past the end of the recording
+
+
+@pytest.mark.skipif(not diarize.available("classic"), reason="voice models not downloaded")
+def test_the_classic_way_pads_for_sherpa_itself() -> None:
+    # The separating process no longer pads (Nemotron must hear the recording as it is): the
+    # classic way, chosen or fallen back to, gives what it gave on padded samples.
+    samples = _buzz_voices()[:-1234]  # not a whole number of windows
+    assert len(samples) != diarize.padded_length(len(samples))
+    unpadded = diarize.separate(samples, method="classic")
+    assert unpadded["turns"]
+    assert unpadded == diarize.separate(diarize.padded(samples), method="classic")
+
+
+def test_an_online_request_for_nemotron_downloads_it_first(monkeypatch) -> None:
+    module = _nemotron(monkeypatch, ready=False)
+    fetched = []
+
+    def model_files(*, offline=True):
+        fetched.append(offline)
+        if not offline:
+            module.available = lambda: True
+        return Path("/cache/nemotron")
+
+    module.model_files = model_files
+    assert diarize.uses_nemotron("nemotron", offline=False)
+    assert fetched == [False]
+    # Offline, or for "auto", nothing is fetched.
+    module.available = lambda: False
+    fetched.clear()
+    assert not diarize.uses_nemotron("nemotron") and not diarize.uses_nemotron(
+        "auto", offline=False
+    )
+    assert fetched == []
+
+
+def test_a_failed_online_request_for_nemotron_falls_back(monkeypatch) -> None:
+    module = _nemotron(monkeypatch, ready=False)
+
+    def model_files(*, offline=True):
+        raise OSError("no network")
+
+    module.model_files = model_files
+    assert not diarize.uses_nemotron("nemotron", offline=False)
+
+
+def test_an_explicit_threshold_goes_to_the_classic_way_in_auto(monkeypatch) -> None:
+    _nemotron(monkeypatch)
+    used = []
+    monkeypatch.setattr(diarize, "_separate_nemotron", lambda *a, **k: used.append("nemotron"))
+    monkeypatch.setattr(
+        diarize, "_separate_classic", lambda *a, **k: used.append(("classic", k["threshold"]))
+    )
+    samples = np.ones(16000, np.float32)
+    diarize.separate(samples, threshold=0.25)
+    diarize.separate(samples)
+    diarize.separate(samples, threshold=0.25, method="nemotron")
+    assert used == [("classic", 0.25), "nemotron", "nemotron"]
+    seen = []
+    monkeypatch.setattr(diarize, "read_channel", lambda *a, **k: samples)
+    monkeypatch.setattr(diarize, "separate", lambda s, **k: seen.append(k["threshold"]) or {})
+    monkeypatch.setattr(diarize.json, "dump", lambda *a: None)
+    diarize.main(["a.wav"])
+    diarize.main(["a.wav", "--threshold", "0.25"])
+    assert seen == [None, 0.25]
+
+
+@pytest.mark.parametrize("start", [0.2, 0.4, 1.3, 7.77, 123.45])
+def test_a_burst_gives_the_same_turn_wherever_it_is(start: float) -> None:
+    probs = _activity(200, speakers=1)
+    first = int(round(start * 100))
+    probs[first : first + 10, 0] = 0.9  # 100 ms: 300 ms with the pads, the shortest kept
+    turns = diarize.speech_turns(probs, 200.0)
+    assert [(round(t.end - t.start, 2)) for t in turns] == [0.3]
+
+
+@pytest.mark.parametrize("start", [1.0, 3.3, 47.11, 150.07])
+def test_a_gap_of_exactly_the_bridge_is_never_bridged(start: float) -> None:
+    probs = _activity(200, speakers=1)
+    first = int(round(start * 100))
+    probs[first : first + 50, 0] = 0.9
+    # The next burst starts so that the padded gap is exactly 1 s (120 frames unpadded).
+    probs[first + 170 : first + 220, 0] = 0.9
+    assert len(diarize.speech_turns(probs, 200.0)) == 2
+    probs[first + 169, 0] = 0.9  # 0.99 s: one turn
+    assert len(diarize.speech_turns(probs, 200.0)) == 1
+
+
+def test_run_passes_the_childs_warnings_on(tmp_path: Path, monkeypatch, caplog) -> None:
+    def fake(command, **kwargs):
+        stderr = (
+            "some library chatter\n"
+            "talkies.diarize WARNING Nemotron failed (bad graph): telling voices apart the"
+            " classic way\n"
+        )
+        return subprocess.CompletedProcess(
+            command, 0, json.dumps({"turns": [], "voices": {}}), stderr
+        )
+
+    monkeypatch.setattr(diarize.subprocess, "run", fake)
+    with caplog.at_level("WARNING", logger="talkies.diarize"):
+        assert diarize.run(tmp_path / "a.wav") == {"turns": [], "voices": {}}
+    assert "Nemotron failed (bad graph)" in caplog.text
+    assert "chatter" not in caplog.text
