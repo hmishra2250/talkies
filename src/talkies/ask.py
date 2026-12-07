@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from .fold import fold
+
 # A passage is about this long: a minute or two of talk, enough to hold a decision and why.
 CHUNK_CHARS = 1500
 # Room in the model's window for the instructions, the question and the meetings' headers.
@@ -55,7 +57,8 @@ def question_terms(question: str) -> list[str]:
     """The question's distinctive words, as stems to search for: "launch", "dat"."""
 
     terms: list[str] = []
-    for word in WORD.findall(question.casefold()):
+    # Folded as the history is searched (fold.py): "Élodie" is "elodie", "Straße" "strasse".
+    for word in WORD.findall(fold(question)):
         # "Priya's" is Priya; "didn't" and "we're" say nothing.
         word = word.replace("’", "'").removesuffix("'s")
         if word in STOPWORDS or "'" in word:
@@ -129,7 +132,7 @@ def term_hits(text: str, terms: Iterable[str]) -> Counter[str]:
 
     hits: Counter[str] = Counter()
     terms = list(terms)
-    for word in WORD.findall(text.casefold()):
+    for word in WORD.findall(fold(text)):
         for term in terms:
             if word.startswith(term):
                 hits[term] += 1
@@ -234,7 +237,7 @@ def cite(answer: str, refs: dict[str, int]) -> tuple[str, list[str]]:
 
 
 def no_match_message(terms: list[str], question: str) -> str:
-    words = [word for word in WORD.findall(question) if word_stem(word.casefold()) in terms]
+    words = [word for word in WORD.findall(question) if word_stem(fold(word)) in terms]
     shown = list(dict.fromkeys(words))[:4] or terms[:4]
     listed = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " or " + shown[-1]
     return f"No past meeting mentions {listed}. Try words someone would have said in it."

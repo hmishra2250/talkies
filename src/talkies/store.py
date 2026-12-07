@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import data_dir, state_dir
+from .fold import fold
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
@@ -24,7 +25,7 @@ VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
 # Talkies can still open it: it reads the columns it knows and never sees the rest.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
 
@@ -58,6 +59,9 @@ class TranscriptStore:
                 "edited_at": "TEXT",
                 # The folder it is filed in (folders.id), or NULL: in none.
                 "folder_id": "INTEGER",
+                # text and raw_text folded as search compares them (fold.py), or NULL until
+                # folded: a row saved or changed since is folded when next searched.
+                "search_text": "TEXT",
             }
             for name, definition in additions.items():
                 if name not in columns:
@@ -102,9 +106,25 @@ class TranscriptStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS transcripts_folder_idx ON transcripts(folder_id)"
             )
+            # Text changed (by this Talkies or an older one, which knows nothing of the folded
+            # copy): folded again when next searched. Plain SQL, so any SQLite can run it.
+            connection.execute("DROP TRIGGER IF EXISTS transcripts_text_changed")
+            connection.execute(
+                """CREATE TRIGGER transcripts_text_changed
+                   AFTER UPDATE OF text, raw_text ON transcripts
+                   BEGIN UPDATE transcripts SET search_text = NULL WHERE id = new.id; END"""
+            )
+            # The rows still to fold, found without reading the table.
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS transcripts_unfolded_idx ON transcripts(id) "
+                "WHERE search_text IS NULL"
+            )
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        # The history kept so far, folded now rather than at the first search.
+        with self._connect() as connection:
+            self._fold_unfolded(connection)
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.database)
@@ -131,6 +151,45 @@ class TranscriptStore:
 
     def _select(self, connection: sqlite3.Connection) -> str:
         return self._WITH_FOLDER if self._has_folders(connection) else "SELECT * FROM transcripts"
+
+    def _has_search_text(self, connection: sqlite3.Connection) -> bool:
+        if not getattr(self, "_search_text_known", False):
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(transcripts)")}
+            if "search_text" not in columns:
+                return False
+            self._search_text_known = True  # once there, it stays
+        return True
+
+    def _fold_unfolded(self, connection: sqlite3.Connection) -> None:
+        """Fold the rows saved or changed since the last search, keeping the folded text. A
+        read-only history (the MCP server's) is left as it is: search folds those rows as it
+        reads them."""
+
+        if not self._has_search_text(connection):
+            return
+        if (
+            connection.execute(
+                "SELECT 1 FROM transcripts WHERE search_text IS NULL LIMIT 1"
+            ).fetchone()
+            is None
+        ):
+            return
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            return  # read-only, or busy writing: folded as searched this time
+        try:
+            # In batches: a long history's meetings are not all held at once.
+            while rows := connection.execute(
+                "SELECT id, text, raw_text FROM transcripts WHERE search_text IS NULL LIMIT 200"
+            ).fetchall():
+                connection.executemany(
+                    "UPDATE transcripts SET search_text = ? WHERE id = ?",
+                    [(_folded(text, raw), row_id) for row_id, text, raw in rows],
+                )
+            connection.commit()
+        except sqlite3.Error:
+            connection.rollback()
 
     def save(
         self,
@@ -208,9 +267,9 @@ class TranscriptStore:
             clauses.append("mode = ?")
             parameters.append(mode)
         if query:
-            clauses.append("(text LIKE ? ESCAPE '\\' OR raw_text LIKE ? ESCAPE '\\')")
-            term = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-            parameters.extend((term, term))
+            # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
+            clauses.append("instr({folded}, ?) > 0")
+            parameters.append(fold(query))
         if status:
             clauses.append("status = ?")
             parameters.append(status)
@@ -220,6 +279,17 @@ class TranscriptStore:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         parameters.append(max(1, min(limit, 500)))
         with self._connect() as connection:
+            if query:
+                self._fold_unfolded(connection)
+                connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+                # A row not folded yet (read-only, or changed a moment ago) is folded as read.
+                folded = (
+                    "coalesce(search_text, talkies_fold(text, raw_text))"
+                    if self._has_search_text(connection)
+                    else "talkies_fold(text, raw_text)"
+                )
+                clauses = [clause.replace("{folded}", folded) for clause in clauses]
+                where = " WHERE " + " AND ".join(clauses)
             if folder not in (None, "") and not self._has_folders(connection):
                 if folder != "none":
                     return []  # no folders yet, so nothing is in one
@@ -929,6 +999,13 @@ class TranscriptStore:
             for audio_path, text in rows
             if Path(audio_path).is_file() and text.strip()
         ]
+
+
+def _folded(text: object, raw_text: object) -> str:
+    """A row's text and the text first heard, as search compares them (fold.py)."""
+
+    folded = fold(str(text or ""))
+    return folded + "\n" + fold(str(raw_text)) if raw_text else folded
 
 
 def _streaks(active: set[Any], today: Any) -> dict[str, int]:

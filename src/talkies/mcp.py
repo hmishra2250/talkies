@@ -19,6 +19,7 @@ from typing import IO, Any
 
 from .companion import PRESETS
 from .config import state_dir
+from .fold import fold_find
 from .live import format_segments
 from .store import TranscriptStore, is_private
 from .templates import all_templates, find
@@ -768,11 +769,12 @@ def _preview(text: str, length: int) -> str:
 
 def _snippet(text: str, query: str, radius: int = 80) -> str:
     flat = " ".join(text.split())
-    index = flat.lower().find(" ".join(query.split()).lower())
-    if index < 0:
+    # Found as search finds it: folded, so "elodie" quotes "Élodie" (fold.py).
+    found = fold_find(flat, " ".join(query.split()))
+    if found is None:
         return _preview(flat, 2 * radius)
-    start = max(0, index - radius)
-    end = min(len(flat), index + len(query) + radius)
+    start = max(0, found[0] - radius)
+    end = min(len(flat), found[1] + radius)
     return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
 
 
