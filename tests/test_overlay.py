@@ -508,3 +508,58 @@ def test_the_linux_pill_sits_at_the_bottom_of_the_monitor_with_the_pointer() -> 
     # Without xrandr: the whole screen, as before.
     assert overlay.osd_origin(200, (5, 5), [], (1920, 1080)) == (860, 1080 - height - margin)
     assert overlay.x_monitors(lambda *a, **k: (_ for _ in ()).throw(OSError())) == []
+
+
+def test_the_words_so_far_reach_the_pill_as_words_not_as_a_ready_state() -> None:
+    # As with the level: normalised into a state, the words would become a "Ready" pill.
+    states: queue.Queue = queue.Queue()
+    handle = overlay.OverlayHandle(states, queue.Queue(), None, None, lambda _action: None)
+    handle.publish({"kind": "live", "message": "Listening"})
+    handle.publish({"kind": "partial", "text": "hello there"})
+    first, second = states.get_nowait(), states.get_nowait()
+    assert overlay.pill_content(first).shape == "listening"
+    assert second == {"kind": "partial", "text": "hello there"}
+    assert overlay.partial_update(second) == "hello there"
+    assert overlay.partial_update({"kind": "partial"}) == ""
+    assert overlay.partial_update({"kind": "level", "level": 0.3}) is None
+    assert overlay.level_update(second) is None
+
+
+def test_the_pill_keeps_the_last_eight_words_cut_from_the_left() -> None:
+    said = "one two three four five six seven eight nine ten"
+    assert overlay.partial_tail(said) == "…three four five six seven eight nine ten"
+    assert overlay.partial_tail("  just   this ") == "just this"
+    assert overlay.partial_tail("") == ""
+
+    def measure(text: str) -> float:
+        return 7.0 * len(text)
+
+    assert overlay.fit_from_left("short", 100, measure) == "short"
+    fitted = overlay.fit_from_left("…three four five six seven", 105, measure)
+    assert fitted == "…five six seven" and measure(fitted) <= 105
+    assert overlay.fit_from_left("supercalifragilistic", 70, measure) == "…agilistic"
+    assert overlay.fit_from_left("anything", 1, measure) == "…"
+
+
+def test_the_listening_pill_shows_the_words_so_far_beside_its_bars() -> None:
+    listening = {"kind": "live", "message": "Listening", "started_at": 1.0}
+    plain = overlay.pill_content(listening)
+    assert plain.text == "" and not plain.partial
+    with_words = overlay.pill_content(listening, partial="…said so far")
+    assert with_words.shape == "listening"  # the microphone and the bars stay
+    assert with_words.text == "…said so far" and with_words.partial
+    assert with_words.spoken == "Listening"  # VoiceOver isn't read every partial
+    assert not with_words.clock and with_words.action == ""
+    handsfree = overlay.pill_content(
+        {"kind": "handsfree", "message": "Hands-free"}, partial="said so far"
+    )
+    assert handsfree.text == "said so far" and handsfree.control == "stop" and handsfree.clock
+    # A warning or a voice note keeps its words, and a result is never the partial.
+    warning = overlay.pill_content(
+        {"kind": "live", "message": "Microphone is silent"}, partial="said so far"
+    )
+    assert warning.text == "Microphone is silent" and not warning.partial
+    done = overlay.pill_content({"kind": "done", "message": "3 words"}, partial="said so far")
+    assert done.text == "3 words" and not done.partial
+    assert overlay.live_words_label({"kind": "work", "message": "Transcribing"}, "x") == ""
+    assert overlay.live_words_label({"kind": "live", "message": "Listening"}, "") == ""

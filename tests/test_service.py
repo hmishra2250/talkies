@@ -2782,3 +2782,82 @@ def test_notes_provider_selection(tmp_path: Path, monkeypatch) -> None:
     assert failed["ok"] is False and "isn't installed" in failed["error"]
     back = instance.handle({"command": "set_option", "key": "notes_provider", "value": "local"})
     assert back["ok"] and isinstance(instance._notes_provider(), LocalProvider)
+
+
+class ToneRecorder(FakeRecorder):
+    """Writes two seconds of a 16 kHz tone, as a recording in progress would."""
+
+    def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+        import math
+        import struct
+
+        from talkies.capture import wav_header
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        samples = [int(8000 * math.sin(2 * math.pi * 220 * i / 16000)) for i in range(32000)]
+        path.write_bytes(wav_header(16000, 1) + struct.pack(f"<{len(samples)}h", *samples))
+        self.path = path
+        self.system_audio = include_system_audio
+
+
+class SampleTranscriber(FakeTranscriber):
+    def __init__(self) -> None:
+        self.partials = 0
+
+    def transcribe_samples(self, samples):
+        self.partials += 1
+        return [(0.0, len(samples) / 16000, "my private words so far")]
+
+
+def test_words_as_you_speak_is_a_switch_off_by_default(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    assert instance.config.behavior.live_words is False
+    assert "live_words = false" in (config_dir() / "config.toml").read_text()
+    assert instance.handle({"command": "set_option", "key": "live_words", "value": True})["ok"]
+    assert instance.config.behavior.live_words is True
+    assert load_config(config_dir() / "config.toml").behavior.live_words is True
+    assert not instance.handle({"command": "set_option", "key": "live_words", "value": "on"})["ok"]
+
+
+def test_the_pill_shows_the_words_so_far_only_while_dictating(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    published: list = []
+    monkeypatch.setattr("talkies.daemon.publish", published.append)
+    monkeypatch.setattr("talkies.daemon.overlay_running", lambda: True)
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = ToneRecorder()
+    instance.transcriber = SampleTranscriber()
+
+    def partials() -> list:
+        return [p for p in published if isinstance(p, dict) and p.get("kind") == "partial"]
+
+    # Off (the default): nothing but the usual states.
+    instance.handle({"command": "start", "mode": "dictation"})
+    time.sleep(0.1)
+    assert instance.active.words is None
+    instance.handle({"command": "stop"})
+    assert not partials()
+
+    instance.config.behavior.live_words = True
+    with caplog.at_level("DEBUG"):
+        instance.handle({"command": "start", "mode": "dictation"})
+        words = instance.active.words
+        deadline = time.time() + 5
+        while not partials() and time.time() < deadline:
+            words.tick()
+            time.sleep(0.01)
+        assert partials()[0] == {"kind": "partial", "text": "my private words so far"}
+        instance.handle({"command": "stop"})
+    after_work = published[
+        max(i for i, p in enumerate(published) if isinstance(p, dict) and p.get("kind") == "work") :
+    ]
+    assert not [p for p in after_work if p.get("kind") == "partial"]  # none after the final
+    assert words.tick() is False  # and none starts any more
+    assert "private words" not in caplog.text  # never logged
+
+    # A voice note shows its clock, not words.
+    published.clear()
+    instance.handle({"command": "start", "mode": "note"})
+    assert instance.active.words is None
+    instance.handle({"command": "stop"})

@@ -362,6 +362,7 @@ class _DashboardContext:
                     "context_awareness",
                     "mute_while_dictating",
                     "sound_cues",
+                    "live_words",
                     "keep_dictation_audio",
                 )
                 if isinstance(getattr(behavior, key, None), bool)

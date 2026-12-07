@@ -348,6 +348,7 @@ Useful defaults:
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
+| `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
@@ -494,7 +495,9 @@ Talkies is built for a computer that only you log in to. Three things to know:
 - GNOME custom shortcuts do not expose key-up events; use **Ctrl+Super+Space** as a toggle
   fallback rather than a hold shortcut.
 - Dictation is transcribed in pause-aligned chunks while you speak, so a long dictation is ready
-  about a second after you stop; text is not shown word by word as you talk.
+  about a second after you stop. With `behavior.live_words` (Settings, "Shows words as you
+  speak"; off by default) the pill shows the last few words heard, about once a second; what
+  is pasted is still the final transcription.
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
 - "You" and "Them" come from the louder channel. People in the room with you, on your
   microphone, are told apart from you after the meeting ("In the room") once Talkies knows

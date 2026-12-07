@@ -88,6 +88,45 @@ def level_update(item: Any) -> float | None:
     return None
 
 
+PARTIAL_KIND = "partial"
+# The words as you speak (Settings, "Shows words as you speak"): the pill shows at most the
+# last few, one line, cut from the left, so the newest word is always in view.
+PARTIAL_WORDS = 8
+ELLIPSIS = "…"
+
+
+def partial_tail(text: str, words: int = PARTIAL_WORDS) -> str:
+    """The last ``words`` words of ``text``, after an ellipsis when some were left out."""
+
+    parts = str(text or "").split()
+    if len(parts) <= words:
+        return " ".join(parts)
+    return ELLIPSIS + " ".join(parts[-words:])
+
+
+def partial_update(item: Any) -> str | None:
+    """The words carried by a queue item that is only words so far (maybe ""), else None."""
+
+    if isinstance(item, dict) and item.get("kind") == PARTIAL_KIND:
+        return partial_tail(str(item.get("text") or ""))
+    return None
+
+
+def fit_from_left(text: str, max_width: float, measure: Callable[[str], float]) -> str:
+    """``text`` cut from the left, after an ellipsis, until ``measure`` says it fits."""
+
+    if not text or measure(text) <= max_width:
+        return text
+    body = text.removeprefix(ELLIPSIS)
+    while body:
+        # Whole words while there are several, so a word isn't cut in half needlessly.
+        space = body.find(" ")
+        body = body[space + 1 :] if 0 <= space < len(body) - 1 else body[1:]
+        if measure(ELLIPSIS + body) <= max_width:
+            return ELLIPSIS + body
+    return ELLIPSIS
+
+
 def stop_overlay() -> None:
     """Stop the active overlay, if one exists."""
 
@@ -116,9 +155,10 @@ class OverlayHandle:
         if self._closed:
             return
         try:
-            # A level is not a state: it goes as is, or it would become a "Ready" pill that
-            # replaced "Listening" a dozen times a second.
-            item = state if level_update(state) is not None else _normalise_state(state)
+            # A level, or the words so far, is not a state: it goes as is, or it would become
+            # a "Ready" pill that replaced "Listening" a dozen times a second.
+            passes = level_update(state) is not None or partial_update(state) is not None
+            item = state if passes else _normalise_state(state)
             self.state_queue.put(item, block=False)
         except Exception:
             LOG.debug("Could not publish overlay state", exc_info=True)
@@ -318,6 +358,7 @@ PILL_SHAPES = ("listening", "working", "pasted", "copied", "check", "error", "pl
 # capsule with a word in it, or nothing.
 PILL_CONTROLS = ("", "stop", "hint", "chip")
 PILL_MAX_WIDTH = 200  # results are at most this wide; listening and working are far narrower
+PILL_WORDS_MAX_WIDTH = 320  # listening with the words so far: about eight words fit
 _PILL_DEFAULT_TEXT = {"live": "Listening", "handsfree": "Hands-free", "work": "Transcribing"}
 _PILL_SPOKEN = {"live": "Listening", "handsfree": "Listening hands-free", "work": "Working"}
 # Plain misses read as errors in the spec ("Didn't catch that": a coral dot and plain words).
@@ -349,16 +390,34 @@ class PillContent:
     control_name: str  # the control's accessible name
     spoken: str  # said once by VoiceOver when the pill changes
     auto_hide_ms: int
+    partial: bool = False  # the text is the words so far: cut from the left, not the right
 
     @property
     def live(self) -> bool:
         return self.shape == "listening"
 
 
-def pill_content(state: dict[str, Any], *, labels: bool = False) -> PillContent | None:
+def live_words_label(state: dict[str, Any], partial: str) -> str:
+    """The words so far, when they take the place of a listening pill's label, else "".
+
+    Only plain listening: a voice note, a meeting or a warning ("Microphone is silent",
+    "Stopping in 30 s") keeps its words, which matter more.
+    """
+
+    kind = state.get("kind")
+    if not partial or kind not in LIVE_KINDS:
+        return ""
+    message = str(state.get("message") or "").strip()
+    return partial if message == _PILL_DEFAULT_TEXT[kind] else ""
+
+
+def pill_content(
+    state: dict[str, Any], *, labels: bool = False, partial: str = ""
+) -> PillContent | None:
     """What the pill shows for a normalised overlay state; None when it is hidden.
 
     ``labels`` is the spec's optional "With labels" variant: words beside the listening bars.
+    ``partial`` is the words heard so far, shown beside the bars of a plain listening pill.
     """
 
     state = _normalise_state(state)
@@ -366,7 +425,7 @@ def pill_content(state: dict[str, Any], *, labels: bool = False) -> PillContent 
         return None
     kind, message, detail = state["kind"], state["message"].strip(), state["detail"].strip()
     action = state["action"]
-    text, shape, clock = message, "plain", False
+    text, shape, clock, words = message, "plain", False, ""
     if kind in LIVE_KINDS:
         shape = "listening"
         custom = message != _PILL_DEFAULT_TEXT[kind]
@@ -379,6 +438,9 @@ def pill_content(state: dict[str, Any], *, labels: bool = False) -> PillContent 
         # Esc cancels a dictation and the talk key stops it; the pill only offers Stop when
         # there is no key held down to let go of (hands-free).
         action = "stop" if kind == "handsfree" else ""
+        words = live_words_label(state, partial)
+        if words:
+            text = words
     elif kind == "work":
         shape = "working"
         text = "" if message == _PILL_DEFAULT_TEXT["work"] else message
@@ -415,8 +477,10 @@ def pill_content(state: dict[str, Any], *, labels: bool = False) -> PillContent 
         control=control,
         control_text=_PILL_CONTROL_TEXT.get(action, ""),
         control_name=_PILL_CONTROL_NAMES.get(action, ""),
-        spoken=text or _PILL_SPOKEN.get(kind, ""),
+        # The words so far change every second or so: VoiceOver hears "Listening", once.
+        spoken=(_PILL_SPOKEN[kind] if words else text) or _PILL_SPOKEN.get(kind, ""),
         auto_hide_ms=state["auto_hide_ms"],
+        partial=bool(words),
     )
 
 
@@ -486,6 +550,7 @@ _OSD_LEVEL_HEIGHT = 6
 _OSD_BUTTON = 32
 _OSD_BUTTON_PAD = 10
 _OSD_BOTTOM_MARGIN = 48
+_OSD_WORDS_MAX = 300  # the words so far take at most this much of the label's room
 
 
 Monitor = tuple[int, int, int, int]  # x, y, width, height on the X screen
@@ -858,6 +923,9 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     hide_after_id: str | None = None
     frame_after_id: str | None = None
     heard = {"level": 0.0, "at": 0.0}  # the last microphone level from the service, and when
+    # The words heard so far in this dictation, and the widest their label has been: it only
+    # grows while they come, so the pill doesn't twitch with each update.
+    words: dict[str, Any] = {"text": "", "floor": 0}
     hovering = False
     mid = _OSD_HEIGHT / 2
 
@@ -995,8 +1063,15 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             else (meta_font.measure(meta) if meta else 0)
         )
         action = state["action"]
+        label = live_words_label(state, words["text"]) or state["message"]
+        label_width = label_font.measure(label)
+        if label != state["message"]:
+            # The newest words stay in view: the line is cut from the left.
+            label = fit_from_left(label, _OSD_WORDS_MAX, label_font.measure)
+            label_width = max(label_font.measure(label), words["floor"])
+            words["floor"] = label_width
         layout = _osd_layout(
-            label_font.measure(state["message"]),
+            label_width,
             level=live,
             meta_width=meta_width,
             button_width=button_width(action),
@@ -1010,7 +1085,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             canvas.create_rectangle(x, y, x + w, y + h, fill=_OSD_EDGE, outline="", width=0)
         draw_indicator(kind, layout.indicator_x)
         canvas.create_text(
-            layout.label_x, mid, anchor="w", text=state["message"], font=label_font, fill=_OSD_TEXT
+            layout.label_x, mid, anchor="w", text=label, font=label_font, fill=_OSD_TEXT
         )
         if layout.level_x is not None:
             x0, y = layout.level_x, mid
@@ -1087,6 +1162,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         hide_after_id = None
         stop_animation()
         current.clear()
+        words.update(text="", floor=0)
         window.withdraw()
 
     def schedule_hide(delay_ms: int) -> None:
@@ -1160,6 +1236,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
 
     def poll() -> None:
         latest = None
+        words_changed = False
         while True:
             try:
                 item = state_queue.get_nowait()
@@ -1175,12 +1252,28 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             if level is not None:
                 heard["level"], heard["at"] = level, time.time()
                 continue
+            said = partial_update(item)
+            if said is not None:
+                # Only for a listening pill: none is sent after the key is let go, and a late
+                # one must not bring back the words over the result.
+                pending = _normalise_state(latest) if latest is not None else current
+                if pending.get("kind") in LIVE_KINDS:
+                    words["text"], words_changed = said, True
+                continue
             latest = item
-        if latest is not None:
-            try:
-                show(_normalise_state(latest))
-            except Exception:
-                LOG.exception("Could not draw the overlay")
+        try:
+            if latest is not None:
+                state = _normalise_state(latest)
+                started = state["started_at"]
+                new_recording = started > 0 and bool(current) and started != clock_base
+                if state["kind"] not in LIVE_KINDS or new_recording:
+                    # The final text, or the next recording, replaces the words so far.
+                    words.update(text="", floor=0)
+                show(state)
+            elif words_changed and current.get("kind") in LIVE_KINDS:
+                show(dict(current))
+        except Exception:
+            LOG.exception("Could not draw the overlay")
         root.after(80, poll)
 
     root.after(80, poll)

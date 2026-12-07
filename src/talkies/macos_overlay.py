@@ -57,11 +57,14 @@ from Foundation import NSObject
 from . import macos_fonts
 from .overlay import (
     _STOP,
+    LIVE_KINDS,
     PILL_HEIGHT,
     PILL_MAX_WIDTH,
+    PILL_WORDS_MAX_WIDTH,
     PillContent,
     _normalise_state,
     level_update,
+    partial_update,
     pill_content,
     pill_origin,
     pill_row,
@@ -377,6 +380,8 @@ class OverlayController:
         self.state: dict[str, Any] = {}
         self.level: float | None = None
         self.started: float | None = None  # epoch seconds the recording began
+        self.partial = ""  # the words heard so far in this dictation (never stored elsewhere)
+        self.words_width = 0.0  # their label only grows while they come, so the pill holds still
         self.hide_timer: Any = None
         self.frame_timer: Any = None
         self.generation = 0
@@ -628,7 +633,14 @@ class OverlayController:
         if self.hide_timer is not None:
             self.hide_timer.invalidate()
             self.hide_timer = None
-        content = pill_content(state, labels=self.labels)
+        state = _normalise_state(state)
+        started = float(state.get("started_at") or 0.0)
+        new_recording = started > 0 and self.started is not None and started != self.started
+        if state["kind"] not in LIVE_KINDS or new_recording:
+            # The final text, or the next recording, replaces the words so far.
+            self.partial = ""
+            self.words_width = 0.0
+        content = pill_content(state, labels=self.labels, partial=self.partial)
         if content is None:
             self.hide()
             return
@@ -645,6 +657,19 @@ class OverlayController:
             self.hide_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
                 content.auto_hide_ms / 1000, False, lambda _timer: self.hide()
             )
+
+    def show_words(self, words: str) -> None:
+        """The words so far, beside the bars of a listening pill; ignored once it isn't one."""
+
+        if self.content is None or not self.content.live:
+            return
+        self.partial = words
+        content = pill_content(self.state, labels=self.labels, partial=words)
+        if content is None:
+            return
+        self.render(content, self.state)
+        if self.visible:
+            self.place(self.width)
 
     def render(self, content: PillContent, state: dict[str, Any] | None = None) -> float:
         """Apply content to the views (no window ordering); returns the capsule width."""
@@ -669,6 +694,8 @@ class OverlayController:
         self.content = content
         self.state = dict(state)
         self._apply_glyph(content)
+        # The words so far are cut at the left, so the newest stay in view.
+        self.label.setLineBreakMode_(3 if content.partial else 4)  # TruncatingHead / Tail
         self.label.setStringValue_(content.text)
         self.quiet.setStringValue_(self._quiet_text(content))
         self.chip_label.setStringValue_(content.control_text if content.control == "chip" else "")
@@ -700,7 +727,11 @@ class OverlayController:
         elif content.shape == "error":
             parts.append((self.error_dot, ERROR_DOT))
         if content.text:
-            parts.append((self.label, _text_width(self.label)))
+            width = _text_width(self.label)
+            if content.partial:
+                # Never narrower than the words before it: the pill grows, it doesn't twitch.
+                width = max(width, self.words_width)
+            parts.append((self.label, width))
         quiet = self.quiet.stringValue()
         if quiet and (detail or content.clock or content.control == "hint"):
             parts.append((self.quiet, _text_width(self.quiet)))
@@ -715,20 +746,23 @@ class OverlayController:
         if content is None:
             return
         tight = content.control == "stop"
+        limit = PILL_WORDS_MAX_WIDTH if content.partial else PILL_MAX_WIDTH
         parts = self._row(content, detail=True)
         row = pill_row([w for _, w in parts], tight_end=tight)
-        if row.width > PILL_MAX_WIDTH and content.detail and not content.clock:
+        if row.width > limit and content.detail and not content.clock:
             parts = self._row(content, detail=False)  # the detail goes first
             row = pill_row([w for _, w in parts], tight_end=tight)
-        if row.width > PILL_MAX_WIDTH and any(view is self.label for view, _ in parts):
+        if row.width > limit and any(view is self.label for view, _ in parts):
             # Then the label is cut short, with an ellipsis.
-            over = row.width - PILL_MAX_WIDTH
+            over = row.width - limit
             parts = [
                 (view, max(24.0, width - over) if view is self.label else width)
                 for view, width in parts
             ]
             row = pill_row([w for _, w in parts], tight_end=tight)
         self.width = float(row.width)
+        if content.partial:
+            self.words_width = next((w for view, w in parts if view is self.label), 0.0)
 
         shown = {id(view) for view, _ in parts}
         for view in self.parts:
@@ -932,6 +966,8 @@ class OverlayController:
         self.started = None
         self.content = None
         self.spoken = ""
+        self.partial = ""
+        self.words_width = 0.0
         if not self.visible:
             return
         self.visible = False
@@ -1073,6 +1109,10 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             level = level_update(item)
             if level is not None:  # the microphone, measured: moves the bars, nothing else
                 controller.level = level
+                continue
+            words = partial_update(item)
+            if words is not None:  # the words so far: the listening pill's label, nothing else
+                controller.show_words(words)
                 continue
             state = item if isinstance(item, dict) else _normalise_state(item)
             controller.show(state)

@@ -874,3 +874,23 @@ def test_settings_offer_who_writes_up_notes_and_switch_it(tmp_path: Path, monkey
         assert changed["settings"]["notes_provider"] == "claude-cli"
     finally:
         handle.shutdown()
+
+
+def test_settings_offer_words_as_you_speak_off_until_switched_on(tmp_path: Path) -> None:
+    from talkies.config import BehaviorConfig
+
+    service = FakeService(TranscriptStore(tmp_path / "history.sqlite3"))
+    service.config.behavior = BehaviorConfig()
+    handle = start_dashboard(service, port=0, token=TOKEN)
+    try:
+        settings = _read_json(f"{handle.url}api/settings")["settings"]
+        assert settings["switches"]["live_words"] is False
+        changed = _send_json(
+            f"{handle.url}api/options", "POST", {"key": "live_words", "value": True}
+        )
+        assert service.requests[-1] == {"command": "set_option", "key": "live_words", "value": True}
+        assert changed["settings"]["switches"]["live_words"] is True
+    finally:
+        handle.shutdown()
+    app = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.js").read_text()
+    assert '["live_words", "Shows words as you speak"' in app  # in "While you dictate"

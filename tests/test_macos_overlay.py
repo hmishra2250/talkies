@@ -201,3 +201,43 @@ def _alpha(colour) -> float:
     import Quartz
 
     return float(Quartz.CGColorGetAlpha(colour))
+
+
+def test_the_words_so_far_sit_beside_the_bars_cut_from_the_left(controller, monkeypatch) -> None:
+    monkeypatch.setattr(controller, "place", lambda _width: None)
+    listening = {"kind": "live", "message": "Listening", "started_at": time.time()}
+    controller.show(listening)
+    plain = controller.width
+    controller.show_words("hello there")
+
+    shown = [view for view in controller.parts if not view.isHidden()]
+    assert shown == [controller.mic, controller.bars_view, controller.label]  # bars stay
+    assert controller.label.stringValue() == "hello there"
+    assert controller.label.lineBreakMode() == 3  # the newest words stay in view
+    assert controller.width > plain
+    grown = controller.width
+    controller.show_words("…" + "wordy " * 20 + "newest")
+    assert controller.width == ov.PILL_WORDS_MAX_WIDTH
+    controller.show_words("short")  # a shorter line keeps the width: the pill doesn't twitch
+    assert controller.width == ov.PILL_WORDS_MAX_WIDTH > grown
+    # A warning keeps its words over the partial ones.
+    controller.show({**listening, "message": "Microphone is silent"})
+    assert controller.label.stringValue() == "Microphone is silent"
+    assert controller.label.lineBreakMode() == 4
+
+    # The final text replaces them, and a late partial can't bring them back.
+    controller.show({"kind": "done", "message": "3 words", "detail": "→ Mail"})
+    assert controller.label.stringValue() == "Pasted in Mail" and controller.partial == ""
+    controller.show_words("late words")
+    assert controller.label.stringValue() == "Pasted in Mail"
+    controller.show({**listening, "started_at": time.time() + 5})  # the next dictation
+    assert controller.label.isHidden() and controller.width == plain
+
+
+def test_a_new_recording_starts_without_the_last_ones_words(controller, monkeypatch) -> None:
+    monkeypatch.setattr(controller, "place", lambda _width: None)
+    first = {"kind": "live", "message": "Listening", "started_at": 100.0}
+    controller.show(first)
+    controller.show_words("from the first")
+    controller.show({**first, "started_at": 200.0})
+    assert controller.partial == "" and controller.label.isHidden()

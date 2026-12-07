@@ -453,3 +453,143 @@ class LiveTranscript:
     @property
     def healthy(self) -> bool:
         return self.error is None
+
+
+# ---- words as you speak ---------------------------------------------------------------------
+#
+# While a dictation records, the pill can show the words recognised so far (Settings, "Shows
+# words as you speak"; [behavior] live_words). Every WORDS_INTERVAL_SECONDS the audio so far,
+# or its last WORDS_WINDOW_SECONDS, goes through the same loaded model on a thread of its own.
+# The paste must not wait for this: one partial runs at a time (the next is skipped while one
+# is busy), none starts once the key is let go, and the final transcription waits only for the
+# one already under way. The words go to the pill and nowhere else: never logged or saved.
+
+WORDS_INTERVAL_SECONDS = 1.2
+# The pill shows about 8 words (3 s of speech); 8 s gives them context. A partial costs about
+# the same at 5, 8 or 20 s (150-180 ms on MLX, mostly fixed), but 8 s took 40 ms off the worst
+# case, a key let go just as a partial begins (a 10 s dictation on Apple silicon).
+WORDS_WINDOW_SECONDS = 8.0
+WORDS_MIN_SECONDS = 0.6  # less audio than this has no words worth showing yet
+WORDS_JOIN_SECONDS = 10.0  # how long stopping waits for a partial already under way
+
+
+def read_tail(path: Path, seconds: float) -> tuple[Any, float] | None:
+    """(the last ``seconds`` of a growing 16-bit WAV as mono float32, seconds written so far),
+    or None while it has no complete header."""
+
+    import numpy as np
+
+    try:
+        with path.open("rb") as handle:
+            found = wav_data_offset(handle.read(4096))
+            if found is None:
+                return None
+            offset, channels, rate = found
+            frame = 2 * channels
+            size = handle.seek(0, 2) - offset
+            size -= size % frame
+            if size <= 0:
+                return np.zeros(0, dtype=np.float32), 0.0
+            want = min(size, int(seconds * rate) * frame)
+            handle.seek(offset + size - want)
+            data = handle.read(want)
+    except OSError:
+        return None
+    data = data[: len(data) - len(data) % frame]
+    samples = np.frombuffer(data, dtype="<i2").reshape(-1, channels).astype(np.float32) / 32768.0
+    return samples.mean(axis=1), size / frame / rate
+
+
+class LiveWords:
+    """Shows the words of a dictation so far, every ``interval`` seconds, until stopped."""
+
+    def __init__(
+        self,
+        path: Path,
+        transcribe: SegmentTranscriber,
+        show: Callable[[str], None],
+        *,
+        interval: float = WORDS_INTERVAL_SECONDS,
+        window: float = WORDS_WINDOW_SECONDS,
+        ready: Callable[[], bool] = lambda: True,
+    ) -> None:
+        self.path = path
+        self._transcribe = transcribe
+        self._show = show
+        self.interval = interval
+        self.window = window
+        self._ready = ready
+        self._stop = threading.Event()
+        self._busy = threading.Lock()  # held while a partial transcribes
+        self._showing = threading.Lock()  # a partial is shown, or stopping is, never both
+        self._thread: threading.Thread | None = None
+        self._heard = 0.0  # seconds of audio the last partial covered
+        self._shown = ""
+        self.runs = 0  # partials transcribed
+        self.skipped = 0  # partials skipped because the last was still busy
+        self.failed = False
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, name="talkies-words", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            self.tick()
+            if self.failed:
+                return
+
+    def tick(self) -> bool:
+        """Transcribe the audio so far and show its words; False when skipped or stopped."""
+
+        if self._stop.is_set() or not self._ready():
+            return False
+        if not self._busy.acquire(blocking=False):
+            self.skipped += 1
+            return False
+        try:
+            if self._stop.is_set():
+                return False
+            tail = read_tail(self.path, self.window)
+            if tail is None:
+                return False
+            samples, written = tail
+            if written < WORDS_MIN_SECONDS or written <= self._heard:
+                return False  # nothing new since the last partial
+            self._heard = written
+            if not len(samples) or float((samples**2).mean()) ** 0.5 < SILENCE_RMS:
+                return False
+            text = " ".join(
+                str(segment[2]).strip() for segment in self._transcribe(samples)
+            ).strip()
+            self.runs += 1
+        except Exception:  # noqa: BLE001 - the words are a nicety: the paste goes on without
+            # Not the text: what was said is never logged.
+            LOG.warning("Words as you speak stopped for this dictation", exc_info=True)
+            self.failed = True
+            return False
+        finally:
+            self._busy.release()
+        with self._showing:
+            if self._stop.is_set() or not text or text == self._shown:
+                return False
+            self._shown = text
+            self._show(text)
+        return True
+
+    def stop(self) -> None:
+        """Start no partial and show none from now on (returns at once)."""
+
+        with self._showing:
+            self._stop.set()
+
+    def join(self, timeout: float = WORDS_JOIN_SECONDS) -> None:
+        """Stop, and wait for a partial under way, so the final transcription has the model."""
+
+        self.stop()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout)
+        # A tick called on another thread (tests) is waited for too.
+        if self._busy.acquire(timeout=timeout):
+            self._busy.release()

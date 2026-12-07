@@ -5,8 +5,10 @@ import numpy as np
 
 from talkies.live import (
     LiveTranscript,
+    LiveWords,
     Segment,
     format_segments,
+    read_tail,
     speaker_label,
     split_segment,
     wav_data_offset,
@@ -282,3 +284,140 @@ def test_people_in_the_room_are_labelled_apart_from_the_call() -> None:
     assert speaker_label({"speaker": "you", "voice": "room-2"}, two) == "Sam"
     assert speaker_label({"speaker": "you"}, two) == "You"
     assert speaker_label({"speaker": "them", "voice": "them-1"}, two) == "Them"
+
+
+# ---- words as you speak -----------------------------------------------------------------------
+
+
+class Words:
+    """A fake transcriber for the words so far: says how much audio it got, can be held."""
+
+    def __init__(self, *, hold: bool = False) -> None:
+        import threading
+
+        self.lengths: list[float] = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+        if not hold:
+            self.release.set()
+
+    def __call__(self, mono: np.ndarray) -> list[tuple[float, float, str]]:
+        self.lengths.append(len(mono) / RATE)
+        self.started.set()
+        assert self.release.wait(5)
+        return [(0.0, len(mono) / RATE, f"words {len(self.lengths)}")]
+
+
+def dictation(tmp_path: Path, seconds: float = 2.0) -> Path:
+    path = tmp_path / "dictation.wav"
+    path.write_bytes(wav_header(1))
+    append(path, tone(seconds))
+    return path
+
+
+def test_the_words_so_far_are_the_audio_so_far_or_its_last_twenty_seconds(tmp_path) -> None:
+    path = dictation(tmp_path, 3.0)
+    samples, written = read_tail(path, 20.0)
+    assert written == 3.0 and len(samples) == 3 * RATE
+    append(path, tone(25.0))
+    samples, written = read_tail(path, 20.0)
+    assert written == 28.0 and len(samples) == 20 * RATE
+    assert read_tail(tmp_path / "missing.wav", 20.0) is None
+    shown: list[str] = []
+    words = Words()
+    live = LiveWords(path, words, shown.append, window=20.0)
+    assert live.tick() and shown == ["words 1"] and words.lengths == [20.0]
+
+
+def test_a_partial_is_skipped_while_the_last_is_still_busy(tmp_path) -> None:
+    import threading
+
+    path = dictation(tmp_path)
+    shown: list[str] = []
+    words = Words(hold=True)
+    live = LiveWords(path, words, shown.append)
+    first = threading.Thread(target=live.tick)
+    first.start()
+    assert words.started.wait(5)
+    append(path, tone(1.0))
+    assert live.tick() is False and live.skipped == 1  # busy: skipped, not queued
+    words.release.set()
+    first.join(5)
+    assert shown == ["words 1"] and len(words.lengths) == 1
+    assert live.tick() and shown == ["words 1", "words 2"]  # the next one runs
+
+
+def test_nothing_new_silence_or_a_cold_model_runs_no_partial(tmp_path) -> None:
+    path = dictation(tmp_path)
+    shown: list[str] = []
+    words = Words()
+    live = LiveWords(path, words, shown.append)
+    assert live.tick()
+    assert live.tick() is False  # no new audio since
+    quiet = tmp_path / "quiet.wav"
+    quiet.write_bytes(wav_header(1))
+    append(quiet, silence(2.0))
+    assert LiveWords(quiet, words, shown.append).tick() is False
+    cold = LiveWords(path, words, shown.append, ready=lambda: False)
+    assert cold.tick() is False  # it never loads the model itself
+    assert words.lengths == [2.0] and shown == ["words 1"]
+
+
+def test_partials_stop_before_the_final_and_none_is_shown_after_it(tmp_path) -> None:
+    import threading
+
+    path = dictation(tmp_path)
+    shown: list[str] = []
+    words = Words(hold=True)
+    live = LiveWords(path, words, shown.append)
+    under_way = threading.Thread(target=live.tick)
+    under_way.start()
+    assert words.started.wait(5)
+    live.stop()  # the key is let go while a partial transcribes
+    joined = threading.Event()
+    joiner = threading.Thread(target=lambda: (live.join(), joined.set()))
+    joiner.start()
+    assert not joined.wait(0.1)  # the final waits for the partial under way...
+    words.release.set()
+    assert joined.wait(5)  # ...and only for it
+    under_way.join(5)
+    append(path, tone(1.0))
+    assert live.tick() is False  # none starts after the stop
+    assert shown == []  # and the one under way is never shown over the final text
+    assert len(words.lengths) == 1
+
+
+def test_partials_run_on_their_own_thread_until_stopped(tmp_path) -> None:
+    import time
+
+    path = dictation(tmp_path)
+    shown: list[str] = []
+    live = LiveWords(path, Words(), shown.append, interval=0.01)
+    live.start()
+    deadline = time.time() + 5
+    while not shown and time.time() < deadline:
+        append(path, tone(0.1))
+        time.sleep(0.02)
+    live.join()
+    count = len(shown)
+    append(path, tone(1.0))
+    time.sleep(0.05)
+    assert count >= 1 and len(shown) == count
+
+
+def test_a_failing_partial_stops_the_words_and_logs_no_text(tmp_path, caplog) -> None:
+    path = dictation(tmp_path)
+
+    def broken(_mono: np.ndarray) -> list:
+        raise RuntimeError("model gone")
+
+    live = LiveWords(path, broken, lambda _text: None)
+    with caplog.at_level("DEBUG", logger="talkies.live"):
+        assert live.tick() is False
+    assert live.failed
+    shown: list[str] = []
+    said = LiveWords(path, lambda _mono: [(0.0, 1.0, "my secret words")], shown.append)
+    with caplog.at_level("DEBUG", logger="talkies.live"):
+        assert said.tick()
+    assert shown == ["my secret words"]
+    assert "secret" not in caplog.text

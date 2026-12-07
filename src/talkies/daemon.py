@@ -51,11 +51,20 @@ from .config import (
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .injector import AccessibilityRequired, InjectionError, TextInjector, window_app_name
-from .live import LiveTranscript, format_segments, speaker_label, wav_data_offset
+from .live import LiveTranscript, LiveWords, format_segments, speaker_label, wav_data_offset
 from .llm import CLI_PROVIDERS, PROVIDERS, LocalProvider, Provider, cli_provider
 from .media import Speakers
 from .meetings import MeetingEvent, MeetingWatcher
-from .overlay import LEVEL_KIND, mic_level, overlay_running, publish, start_overlay, stop_overlay
+from .overlay import (
+    LEVEL_KIND,
+    PARTIAL_KIND,
+    mic_level,
+    overlay_running,
+    partial_tail,
+    publish,
+    start_overlay,
+    stop_overlay,
+)
 from .platform import IS_MACOS, python_command
 from .store import (
     TranscriptStore,
@@ -253,6 +262,7 @@ class ActiveRecording:
     app_name: str | None = None
     hands_free: bool = False
     live: LiveTranscript | None = None  # transcribes meetings and notes while they record
+    words: LiveWords | None = None  # a dictation's words so far, for the pill (live_words)
     notes: str = ""  # what the user typed on the Meeting page while it recorded
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
@@ -386,6 +396,7 @@ SWITCHES = (
     "mute_while_dictating",
     "sound_cues",
     "keep_dictation_audio",
+    "live_words",
 )
 
 
@@ -750,6 +761,7 @@ class TalkiesService:
         )
         self._write_sidecar(self.active)
         self._start_level_meter(self.active)
+        self._start_words(self.active)
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             try:
@@ -980,6 +992,51 @@ class TalkiesService:
 
         threading.Thread(target=run, name="talkies-level", daemon=True).start()
 
+    def _start_words(self, active: ActiveRecording) -> None:
+        """Show a dictation's words so far on the pill, when Settings asks for it.
+
+        Off by default. Only for a dictation, with a pill up to show them, and a transcriber
+        that takes samples at the rate recorded (as live transcription). The words go to the
+        pill only: never logged, never saved.
+        """
+
+        transcribe = getattr(self.transcriber, "transcribe_samples", None)
+        if (
+            active.mode != "dictation"
+            or not self.config.behavior.live_words
+            or transcribe is None
+            or self.config.audio.sample_rate != 16000
+            or not overlay_running()
+        ):
+            return
+        transcriber = self.transcriber
+
+        def show(text: str) -> None:
+            publish({"kind": PARTIAL_KIND, "text": partial_tail(text)})
+
+        active.words = LiveWords(
+            active.path,
+            transcribe,
+            show,
+            # Never loads the model itself: warm_model_in_background does, and a partial
+            # waiting on it would only hold up the final transcription.
+            ready=lambda: bool(transcriber.loaded),
+        )
+        active.words.start()
+
+    @staticmethod
+    def _stop_words(active: ActiveRecording, *, wait: bool = False) -> None:
+        """No more words so far: none starts or is shown from now on. ``wait`` also waits for
+        one under way, so the final transcription doesn't queue behind it."""
+
+        words = active.words
+        if words is None:
+            return
+        if wait:
+            words.join()
+        else:
+            words.stop()
+
     def check_recording(self, now: float | None = None) -> None:
         """Warn about a silent microphone, and stop a dictation at its time limit.
 
@@ -1071,6 +1128,7 @@ class TalkiesService:
         The recording keeps its file (named for a dictation, so a crash before it is saved
         recovers it as one, with its audio) and its clock.
         """
+        self._stop_words(active)  # a note shows its clock, not words
         active.mode = "note"
         active.hands_free = True
         active.target_window_id = None
@@ -1109,6 +1167,7 @@ class TalkiesService:
             return self._finish_command(active, cancelled=cancelled)
         target_window_id = active.target_window_id
         clock = time.perf_counter()
+        self._stop_words(active)  # at once: no words after the key is let go
         self.speakers.restore()  # the user's audio comes back while Talkies transcribes
         if self.config.behavior.sound_cues and active.mode != "meeting":
             self.speakers.play("stop")
@@ -1133,6 +1192,9 @@ class TalkiesService:
         timing["audio"] = time.perf_counter() - clock
         notify("Transcribing locally…", self._model_name, urgency="low")
         publish({"kind": "work", "message": "Transcribing"})
+        # The words so far never share the model with the final transcription: one under
+        # way (a fraction of a second; it ran on while the recorder stopped) ends first.
+        self._stop_words(active, wait=True)
         try:
             live_result = self._finish_live(active)
             if live_result is not None and live_result[0]:

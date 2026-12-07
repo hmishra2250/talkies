@@ -127,6 +127,9 @@ class BehaviorConfig:
     mute_while_dictating: bool = False
     # A short tone when a dictation or note starts and stops (not meetings: the call would hear it).
     sound_cues: bool = False
+    # The pill shows the words heard so far while you dictate (the pasted text is still the
+    # final transcription). Off until it is verified on the real pill on both platforms.
+    live_words: bool = False
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
@@ -228,6 +231,8 @@ spell_vocabulary = true
 mute_while_dictating = false
 # A short tone when a dictation or note starts and stops.
 sound_cues = false
+# Show the words heard so far in the pill while you dictate.
+live_words = false
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
 hold_key = "{DEFAULT_HOLD_KEY}"
