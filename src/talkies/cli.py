@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -828,6 +829,16 @@ def build_parser() -> argparse.ArgumentParser:
     speakers.add_argument(
         "--forget", metavar="NAME", help="forget a person's voice (meetings keep the name)"
     )
+    calendar = subparsers.add_parser(
+        "calendar",
+        help="whether Talkies can read your calendar (Settings > Calendar), and the next meeting",
+    )
+    calendar.add_argument(
+        "--next", action="store_true", help="the next meeting in the hour, with its brief"
+    )
+    calendar.add_argument(
+        "--allow", action="store_true", help="ask macOS for calendar access, as Talkies"
+    )
     write = subparsers.add_parser(
         "write-up",
         help="write up notes for the latest (or a given) meeting: on this computer, or with "
@@ -1159,6 +1170,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": command, **options}
     elif args.command == "speakers":
         return _speakers(args)
+    elif args.command == "calendar":
+        return _calendar(args)
     elif args.command == "private":
         request = {
             "command": "set_private",
@@ -1265,10 +1278,69 @@ def _speakers(args: argparse.Namespace) -> int:
             hint = "  (recognised by voice)"
         elif voice.get("suggestion"):
             hint = f"  (sounds like {voice['suggestion']['name']}?)"
+        elif voice.get("invited"):
+            hint = f"  ({voice['invited']}, the one person invited not named yet?)"
         print(f"  {voice['voice']:<8} {voice['label']:<20} {talk}{voice['lines']} lines{hint}")
     if not response.get("voices"):
         print("  No one on the call was heard.")
+    if response.get("invited"):
+        print(f"  Invited, not named yet: {', '.join(response['invited'])}")
     return 0
+
+
+def _calendar(args: argparse.Namespace) -> int:
+    """Asked of the service, so a Mac reads Calendar (and asks for access) as Talkies."""
+
+    if args.allow:
+        response = send_request({"command": "calendar_allow"})
+        if response.get("ok"):
+            print("macOS asks for access to your calendars; answer its prompt.")
+            return 0
+        return print_response(response, quiet=False)
+    if args.next:
+        response = send_request({"command": "calendar_next"})
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+        upcoming = response.get("next")
+        if not upcoming:
+            print("No meeting in the next hour.")
+            return 0
+        event = upcoming["event"]
+        start = datetime.fromisoformat(event["start"]).astimezone().strftime("%H:%M")
+        names = ", ".join(person["name"] for person in event.get("attendees") or [])
+        print(f"{start}  {event['title']}" + (f"  (with {names})" if names else ""))
+        brief = upcoming.get("brief")
+        if brief:
+            print(f"  {brief['headline']}")
+            for item in brief.get("actions") or []:
+                print(f"  [ ] {item['text']}")
+            for item in brief.get("decisions") or []:
+                print(f"  Decided: {item['text']}")
+            for meeting in brief.get("meetings") or []:
+                print(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
+        return 0
+    response = send_request({"command": "calendar_status"})
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    source = (
+        f"the address {response.get('address')}"
+        if response.get("source") == "ics"
+        else response.get("system_label", "the system calendar")
+    )
+    state = response.get("state")
+    if state == "off":
+        print("Calendar: off. Turn on Settings > Calendar > Names meetings from your calendar.")
+    elif state == "ok":
+        upcoming = response.get("next")
+        then = ""
+        if upcoming:
+            when = datetime.fromisoformat(upcoming["start"]).astimezone().strftime("%H:%M")
+            then = f"; next: {upcoming['title']} at {when}"
+        print(f"Calendar: reading {source}, {response.get('events', 0)} events today{then}")
+    else:
+        print(f"Calendar: {source}: {response.get('message') or state}")
+    print(f"Briefs before meetings: {'on' if response.get('brief') else 'off'}")
+    return 0 if state in {"ok", "off"} else 1
 
 
 def _context_summary(response: dict[str, Any]) -> str:

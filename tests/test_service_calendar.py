@@ -202,3 +202,18 @@ def test_calendar_settings_are_checked_and_saved(tmp_path: Path, monkeypatch) ->
     status = instance.handle({"command": "calendar_status"})
     assert status["ok"] and status["state"] == "off" and status["address"].endswith("/…/basic.ics")
     assert "private-abc123" not in json.dumps(status)
+
+
+def test_the_next_meeting_on_request(tmp_path: Path, monkeypatch) -> None:
+    notes: list[str] = []
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: notes.append(title))
+    refused = instance.handle({"command": "calendar_next"})
+    assert refused["ok"] is False and "Settings" in refused["error"]
+    instance.config.behavior.calendar_names = True
+    instance.config.behavior.meeting_brief = True
+    with_calendar(instance, [sync_event(datetime.now().astimezone() + timedelta(minutes=2))])
+    answer = instance.handle({"command": "calendar_next"})
+    assert answer["next"]["event"]["title"] == "Launch sync"
+    assert answer["next"]["brief"]["headline"].startswith("No earlier meetings")
+    assert notes == []  # asking never announces

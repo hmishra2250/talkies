@@ -1087,7 +1087,9 @@ class TalkiesService:
         self._briefed.add(key)
         return True
 
-    def check_calendar(self, now: datetime | None = None) -> dict[str, Any] | None:
+    def check_calendar(
+        self, now: datetime | None = None, *, announce: bool = True
+    ) -> dict[str, Any] | None:
         """The next meeting and its brief, for the Meetings page; announced shortly before.
 
         Runs about once a minute. The brief is announced (a notification, and the pill when
@@ -1113,7 +1115,7 @@ class TalkiesService:
         brief = self._brief_for(meta, now) if behavior.meeting_brief else None
         self._upcoming = {"event": meta, **({"brief": brief} if brief else {})}
         soon = event.start - BRIEF_LEAD <= now
-        if brief and brief["meetings"] and soon and self._first_brief(meta):
+        if announce and brief and brief["meetings"] and soon and self._first_brief(meta):
             notify(f"Up next: {meta['title']}", brief["headline"])
             if self.active is None:
                 publish(
@@ -3459,6 +3461,10 @@ class TalkiesService:
             return self.calendar_status()
         if command == "calendar_allow":
             return self.allow_calendar()
+        if command == "calendar_next":
+            if not self.config.behavior.calendar_names:
+                raise ValueError("The calendar is off: turn on Settings › Calendar first")
+            return {"ok": True, "next": self.check_calendar(announce=False)}
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
         if command == "transform_transcript":
@@ -3531,6 +3537,7 @@ class TalkiesService:
             "transform_transcript",
             "calendar_status",
             "calendar_allow",
+            "calendar_next",
         }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.

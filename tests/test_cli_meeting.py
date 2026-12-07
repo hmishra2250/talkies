@@ -154,3 +154,59 @@ def test_speakers_shows_who_was_recognised_and_the_people_known(monkeypatch, cap
     )
     assert code == 0 and sent == [{"command": "forget_person", "name": "Priya"}]
     assert out.out.startswith("Forgot Priya's voice")
+
+
+def test_calendar_status_and_the_next_meeting(monkeypatch, capsys) -> None:
+    code, sent, out = run(
+        monkeypatch,
+        capsys,
+        ["calendar"],
+        {"ok": True, "state": "ok", "source": "ics", "address": "https://example.com/…/a.ics",
+         "events": 4, "brief": True,
+         "next": {"title": "Launch sync", "start": "2026-12-07T10:00:00+00:00"}},
+    )  # fmt: skip
+    assert code == 0 and sent == [{"command": "calendar_status"}]
+    assert (
+        "reading the address https://example.com/…/a.ics, 4 events today; next: Launch" in out.out
+    )
+    assert "Briefs before meetings: on" in out.out
+    code, _sent, out = run(
+        monkeypatch,
+        capsys,
+        ["calendar"],
+        {"ok": True, "state": "permission", "source": "system", "system_label": "Calendar",
+         "message": "Talkies needs access to your calendars", "brief": False},
+    )  # fmt: skip
+    assert code == 1 and "Calendar: Talkies needs access to your calendars" in out.out
+    upcoming = {
+        "event": {"title": "Launch sync", "start": "2026-12-07T10:00:00+00:00",
+                  "attendees": [{"name": "Ana Lopez"}]},
+        "brief": {"headline": "1 earlier meeting, 1 open action item",
+                  "actions": [{"text": "Ana: draft the post"}],
+                  "decisions": [{"text": "Ship on Friday"}],
+                  "meetings": [{"id": 4, "title": "Launch sync", "why": "Same meeting"}]},
+    }  # fmt: skip
+    code, sent, out = run(
+        monkeypatch, capsys, ["calendar", "--next"], {"ok": True, "next": upcoming}
+    )
+    assert code == 0 and sent == [{"command": "calendar_next"}]
+    assert "Launch sync  (with Ana Lopez)" in out.out
+    assert "  [ ] Ana: draft the post\n" in out.out and "  Decided: Ship on Friday\n" in out.out
+    code, sent, out = run(
+        monkeypatch, capsys, ["calendar", "--allow"], {"ok": True, "asking": True}
+    )
+    assert sent == [{"command": "calendar_allow"}] and "answer its prompt" in out.out
+
+
+def test_speakers_names_the_invitees(monkeypatch, capsys) -> None:
+    code, _sent, out = run(
+        monkeypatch,
+        capsys,
+        ["speakers"],
+        {"ok": True, "transcript_id": 3, "invited": ["Ben Okafor"],
+         "voices": [{"voice": "them-2", "label": "Speaker 2", "seconds": 20, "lines": 2,
+                     "invited": "Ben Okafor"}]},
+    )  # fmt: skip
+    assert code == 0
+    assert "(Ben Okafor, the one person invited not named yet?)" in out.out
+    assert "Invited, not named yet: Ben Okafor" in out.out
