@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Build dist/Talkies-<version>-arm64.dmg: one self-contained Talkies.app, with its own Python,
+# Build dist/Talkies-<build>-arm64.dmg: one self-contained Talkies.app, with its own Python,
 # the Talkies window and the meeting audio helper inside, for a Mac with nothing else installed.
+# <build> is the version and the commit built (scripts/build-id.sh: 0.1.0+412.g1a2b3c4d5); the
+# app's Info.plist carries it as TalkiesBuild, and the commit count as CFBundleVersion.
 #
 #   scripts/package-macos.sh                        ad hoc signed (for a teammate; see docs)
 #   scripts/package-macos.sh --sign "Developer ID Application: Name (TEAMID)" \
@@ -84,7 +86,9 @@ BUILD="$REPO_ROOT/build/package-macos"
 DIST="$REPO_ROOT/dist"
 STAGE="$BUILD/dmg"
 APP="$STAGE/Talkies.app"
-DMG="$DIST/Talkies-$VERSION-arm64.dmg"
+BUILD_ID="$("$REPO_ROOT/scripts/build-id.sh")"
+BUILD_NUMBER="$("$REPO_ROOT/scripts/build-id.sh" --number)"
+DMG="$DIST/Talkies-$BUILD_ID-arm64.dmg"
 PYREL="Contents/Resources/python"
 PYBIN="$PYREL/bin/python$PY_VERSION"
 
@@ -124,14 +128,19 @@ find "$BUILD/python/bin" -name "*-config" -delete
 rm -f "$BUILD/python/lib/libpython$PY_VERSION.dylib" "$site/config-$PY_VERSION-darwin"/libpython*
 rm -rf "$site/pydoc_data"
 trim_site_packages "$site/site-packages"
+# Which build this is (talkies.build(), `talkies --version`).
+printf '%s\n' "$BUILD_ID" > "$site/site-packages/talkies/BUILD"
 
 step "Talkies.app (relocatable launcher)"
 "$PY" -I -B -c '
 import sys
 from pathlib import Path
 from talkies.macos_bundle import assemble_bundled_app
-assemble_bundled_app(Path(sys.argv[1]), sys.argv[2], version=sys.argv[3], min_macos=sys.argv[4])
-' "$APP" "$PYBIN" "$VERSION" "$MIN_MACOS"
+assemble_bundled_app(
+    Path(sys.argv[1]), sys.argv[2], version=sys.argv[3], min_macos=sys.argv[4],
+    build=sys.argv[5], build_number=sys.argv[6],
+)
+' "$APP" "$PYBIN" "$VERSION" "$MIN_MACOS" "$BUILD_ID" "$BUILD_NUMBER"
 mv "$BUILD/python" "$APP/$PYREL"
 PY="$APP/$PYBIN"
 

@@ -43,6 +43,8 @@ def request(
                 "ok": False,
                 "error": f"Could not reach Talkies daemon: {exc}",
                 "unreachable": True,
+                # The socket file is there and nothing listens on it: a daemon that crashed.
+                **({"refused": True} if isinstance(exc, ConnectionRefusedError) else {}),
             }
         client.sendall((json.dumps(message) + "\n").encode("utf-8"))
         payload = b""

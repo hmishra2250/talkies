@@ -15,6 +15,7 @@ field_watch.py. A helper per dictation also keeps a slow or hung app from stalli
 
     python3 -I linux_context.py read     # prints the parts as a JSON list
     python3 -I linux_context.py watch    # stdin: {"pasted": ...}, then "stop"; prints regions
+    python3 -I linux_context.py focus    # the focused window, object and selection, as JSON
 """
 
 from __future__ import annotations
@@ -152,6 +153,41 @@ def read(
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
     return [str(part) for part in parts if part] if isinstance(parts, list) else []
+
+
+def focus(
+    window: str | None = None,
+    *,
+    pid: int | None = None,
+    timeout: float = READ_TIMEOUT,
+    run: Callable[..., Any] = subprocess.run,
+) -> dict[str, Any] | None:
+    """Where the keyboard is in the X11 window ``window`` (or, on Wayland, the app ``pid``),
+    through AT-SPI: {"window", "field": keys naming them on the bus, "span": [start, length]
+    of the selection, or the cursor with length 0}, each when it could be read; None when
+    AT-SPI or the system Python's gi is missing, the app is no longer in front, or the helper
+    takes too long. An edit of a selection compares two of these (injector.Destination)."""
+
+    python = helper_python()
+    if python is None:
+        return None
+    if window and pid is None:
+        pid = window_pid(window, run)
+        if pid is None:
+            return None  # can't say which app it was: nothing rather than another app's
+    try:
+        done = run(
+            [*helper_command(python, "focus"), *(["--pid", str(pid)] if pid else [])],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
+        found = json.loads(done.stdout or "null") if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return found if isinstance(found, dict) and found else None
 
 
 def watch_edits(
@@ -378,6 +414,48 @@ def read_here(deadline: float = DEADLINE, pid: int | None = None) -> list[str]:
     return [part for part in parts if part]
 
 
+def _key(element: Any) -> str | None:
+    """A name for the object that stays the same while it exists: its app's bus name and its
+    path there (two text views of one window, or two windows of one app, have different ones)."""
+
+    try:
+        bus, path = element.app.bus_name, element.path
+    except Exception:  # noqa: BLE001 - a vanished element
+        return None
+    return f"{bus}{path}" if bus and path else None
+
+
+def _span(Atspi: Any, element: Any) -> list[int] | None:
+    """The first selection as [start, length] in characters, or the cursor as [offset, 0]."""
+
+    try:
+        if Atspi.Text.get_n_selections(element) > 0:
+            selected = Atspi.Text.get_selection(element, 0)
+            start, end = int(selected.start_offset), int(selected.end_offset)
+            return [min(start, end), abs(end - start)]
+        caret = int(Atspi.Text.get_caret_offset(element))
+    except Exception:  # noqa: BLE001 - no Text interface
+        return None
+    return [caret, 0] if caret >= 0 else None
+
+
+def focus_here(deadline: float = DEADLINE, pid: int | None = None) -> dict[str, Any]:
+    """In the helper: the active window (of the app ``pid``), its focused object and selection."""
+
+    Atspi = _atspi()
+    until = time.monotonic() + deadline
+    window = active_window(Atspi, pid)
+    if window is None:
+        return {}
+    found: dict[str, Any] = {"window": _key(window), "title": window.get_name() or ""}
+    element = focused_element(Atspi, window, until)
+    if element is not None:
+        found["field"] = _key(element)
+        if element.get_text_iface() is not None:
+            found["span"] = _span(Atspi, element)
+    return {name: value for name, value in found.items() if value is not None}
+
+
 class AtspiField:
     """The focused AT-SPI text field (field_watch.Field) in the active window."""
 
@@ -445,10 +523,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if action == "watch":
             return watch_here()
+        if action == "focus":
+            pid = int(args[args.index("--pid") + 1]) if "--pid" in args else None
+            print(json.dumps(focus_here(pid=pid)))
+            return 0
     except Exception as exc:  # noqa: BLE001 - no context, never a crash the service sees
         print(f"talkies: no AT-SPI context: {exc}", file=sys.stderr)
         if action == "read":
             print("[]")
+        if action == "focus":
+            print("{}")
         return 1
     print(f"talkies: unknown action {action}", file=sys.stderr)
     return 2

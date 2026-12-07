@@ -58,7 +58,7 @@ def test_the_meeting_command_reads_the_speakers_from_the_helper() -> None:
     assert command[second - 6 : second + 2] == [
         "-f", "s16le", "-ar", "16000", "-ac", "1", "-i", "pipe:0"
     ]  # fmt: skip
-    assert "[mic][out]amerge=inputs=2" in command[command.index("-filter_complex") + 1]
+    assert "[mic][out]amix=inputs=2" in command[command.index("-filter_complex") + 1]
 
 
 def test_stopping_never_waits_on_a_stuck_helper() -> None:

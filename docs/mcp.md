@@ -20,7 +20,8 @@ history. It also offers prompts that put the meeting into the chat with a reques
 
 Meetings and voice notes you marked private (`talkies private`, or the Private switch in the
 window) are left out: lists and searches don't show them, and `get_transcript` and
-`live_meeting` say they are private instead of returning them.
+`live_meeting` say they are private instead of returning them. Items you discarded in History
+are left out the same way (`get_transcript` says it was discarded) until you restore them.
 
 ## Prompts
 

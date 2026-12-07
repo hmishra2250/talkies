@@ -55,8 +55,9 @@
 
 ### History
 
-Search everything you said, replay the audio, fix a word, copy it again. A dictation rewritten
-for its app shows what you actually said, with a button to use that instead.
+Search everything you said, replay the audio, fix a word, copy it again. Search ignores case and
+accents: "elodie" finds Élodie, "strasse" finds Straße. A dictation rewritten for its app shows
+what you actually said, with a button to use that instead.
 
 </td>
 <td width="50%" valign="top">
@@ -112,8 +113,9 @@ offers to add it. Snippets turn a phrase into saved text.
 
 ### Insights
 
-Words per day, speaking pace, how often you fix a dictation, where you dictate and when. All
-computed from your own history, on your computer.
+Words per day, speaking pace, how often you fix a dictation, where you dictate and when, and the
+time dictating saved over typing at a speed you set. All computed from your own history, on your
+computer.
 
 </td>
 </tr>
@@ -137,8 +139,9 @@ never pasted anywhere.
 Speech model, language and microphone (Automatic picks a headset over the built-in one); one
 cleanup level (None, Light, Standard, Polished, or Custom for each switch); meeting detection,
 speaker separation and who writes up meetings; who edits text; your calendar; how long audio is
-kept; style and rewrite by app; transforms with their shortcuts. Every setting is here, and
-applies at once.
+kept; style and rewrite by app; transforms with their shortcuts; under Advanced, the recorder,
+sample rate and how the speech model runs. Every setting is here, and applies at once, or from
+the next recording for the recorder and the speech model.
 
 </td>
 </tr>
@@ -162,8 +165,12 @@ the Mac disk image or the Linux package yourself.
 
 | | From source | Self-contained package |
 | --- | --- | --- |
-| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<version>-arm64.dmg` (macOS 14.2+, Apple silicon) |
-| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
+| **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<build>-arm64.dmg` (macOS 14.2+, Apple silicon) |
+| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<build>_amd64.deb` |
+
+`<build>` is the version and the commit it was built from, such as `0.1.0+412.g1a2b3c4d5`
+(`scripts/build-id.sh`), so each build installs over the one before. `talkies --version` says
+which build is installed.
 
 ### macOS
 
@@ -322,8 +329,9 @@ written up and made private like meetings.
   Code's or Codex's copy of it. A private meeting's chat stays on this computer (a local model,
   or none). `talkies chat "question"` asks from the terminal.
 - **Across past meetings:** type a question under **Ask about your meetings**. Talkies searches
-  your meetings on this computer, sends only the matching excerpts to the model that writes up
-  notes, and shows the answer with clickable citations. Private meetings are never searched.
+  your meetings on this computer (ignoring case and accents), sends only the matching excerpts
+  that fit the model's window, with room for its answer, to the model that writes up notes, and
+  shows the answer with clickable citations. Private meetings are never searched.
   With a local model, nothing leaves the computer; with Claude Code or Codex, the excerpts go to
   Anthropic or OpenAI.
 
@@ -388,7 +396,9 @@ Notion itself.**
 - **Transforms** (Settings › Transforms): a name and an instruction, such as "Make it formal",
   with an optional shortcut. Select text and tap the shortcut to rewrite it in place; hold it and
   speak to dictate, then rewrite. Also in the menu bar or top-bar menu, and `talkies transform`.
-  Three come ready: Fix grammar, Make it formal, Make it shorter.
+  Three come ready: Fix grammar, Make it formal, Make it shorter. The rewrite replaces the
+  selection only in the field and place you selected it; if you moved elsewhere meanwhile, it is
+  left on the clipboard.
 - **Edit text with** (Settings › AI editing): who does Command Mode, transforms, Rewrite by app
   and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude Code or
   Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits for
@@ -465,7 +475,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
 - **Audio retention.** Dictation audio is pruned after 14 days (Settings › Recordings: from a
-  day to always). Note and meeting audio is kept until you delete it, or not at all (the
+  day to always), except a failed or untranscribed dictation's, which can still be transcribed again. Note and meeting audio is kept until you delete it, or not at all (the
   **Keeps voice note audio** and **Keeps meeting audio** switches).
 - **Reading the screen.** Names are read from the window you dictate into through Accessibility
   (macOS) or AT-SPI (Linux). On a Mac, **Reads the screen when an app shows no text** (off by
@@ -567,10 +577,9 @@ Known limits:
 - **Cleanup in meetings:** meeting lines keep verbal tics, backtracking and spoken commands as
   said, but "um"/"uh" are dropped (if that switch is on) and your dictionary's spellings apply.
 - **One operation at a time:** the service transcribes one stop at a time.
-- **Settings:** every behaviour setting is in the window and applies without a restart (speech
-  changes between recordings). Only the recorder, sample rate and the speech model's compute
-  settings (`device`, `compute_type`, `beam_size`, `cpu_threads`) are `config.toml` alone, and
-  need `talkies restart`.
+- **Settings:** every setting is in the window and applies without a restart. The recorder,
+  sample rate and the speech model's compute settings (Settings › Advanced) apply between
+  recordings, never during one: the next recording uses them, and the speech model reloads.
 - **Screen reading from pixels (OCR) is Mac-only.** Linux reads windows through AT-SPI; apps
   that don't describe themselves there (some Electron apps without accessibility turned on) give
   no names.

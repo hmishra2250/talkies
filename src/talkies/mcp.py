@@ -19,6 +19,7 @@ from typing import IO, Any
 
 from .companion import PRESETS
 from .config import state_dir
+from .fold import fold_find
 from .live import format_segments
 from .store import TranscriptStore, is_private
 from .templates import all_templates, find
@@ -241,6 +242,9 @@ class ReadOnlyStore(TranscriptStore):
     """The history opened read-only. TranscriptStore() brings an older database's tables up to
     date as it opens it; this server only reads, so it leaves that to Talkies itself, and a
     database Talkies has not updated yet is reported as unreadable rather than changed."""
+
+    # Rows not folded or counted yet are worked out as they are read, never written back.
+    read_only = True
 
     def __init__(self, database: Path) -> None:
         self.database = database  # no schema set-up: that writes
@@ -495,6 +499,8 @@ class Server:
             raise ToolError(f"No transcript with id {transcript_id}.")
         if is_private(row):
             raise ToolError(f"#{transcript_id} is private: the user keeps it away from assistants.")
+        if row.get("status") == "cancelled":
+            raise ToolError(f"#{transcript_id} was discarded by the user.")
         item = _summary(row)
         text = str(row["text"] or "")
         metadata = _metadata(row.get("metadata_json"))
@@ -768,11 +774,12 @@ def _preview(text: str, length: int) -> str:
 
 def _snippet(text: str, query: str, radius: int = 80) -> str:
     flat = " ".join(text.split())
-    index = flat.lower().find(" ".join(query.split()).lower())
-    if index < 0:
+    # Found as search finds it: folded, so "elodie" quotes "Élodie" (fold.py).
+    found = fold_find(flat, " ".join(query.split()))
+    if found is None:
         return _preview(flat, 2 * radius)
-    start = max(0, index - radius)
-    end = min(len(flat), index + len(query) + radius)
+    start = max(0, found[0] - radius)
+    end = min(len(flat), found[1] + radius)
     return ("…" if start else "") + flat[start:end].strip() + ("…" if end < len(flat) else "")
 
 

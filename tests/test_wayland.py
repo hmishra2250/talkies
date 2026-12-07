@@ -319,7 +319,7 @@ class FakeWayland:
         monkeypatch.setattr(injector, "IS_MACOS", False)
         monkeypatch.setattr(wayland, "active_target", self.active_target)
         monkeypatch.setattr(wayland, "press", self.press)
-        monkeypatch.setattr(wayland, "clipboard_get", lambda: self.clipboard)
+        monkeypatch.setattr(wayland, "clipboard_get", lambda every=True: self.clipboard)
         monkeypatch.setattr(wayland, "clipboard_set", self.set)
         monkeypatch.setattr(wayland, "clipboard_restore", self.restore)
         monkeypatch.setattr(injector.time, "sleep", lambda _s: None)

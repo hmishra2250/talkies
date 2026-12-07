@@ -1848,3 +1848,34 @@ return [
         "Telling the voices on the call apart…",
         "Telling the voices on the call apart…",
     ]
+
+
+def test_history_says_which_input_stopped_mid_recording(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const at = "2026-12-07T12:04:00Z";
+const mic = [{ input: "microphone", at, error: "Input/output error" }];
+const call = [{ input: "call", at, error: null }];
+return {
+  meeting: detailCard(meeting(1, { metadata: { inputs_ended: mic } })),
+  failed: detailCard(
+    meeting(2, { status: "failed", audio_path: "/a.wav", metadata: { inputs_ended: mic } }),
+  ),
+  call: detailCard(meeting(3, { metadata: { inputs_ended: call } })),
+  dictation: detailCard(meeting(4, { mode: "dictation", metadata: { inputs_ended: mic } })),
+  none: detailCard(meeting(5)),
+  clock: timeLabel(at),
+};
+""",
+    )
+    clock = result["clock"]
+    assert f"Your microphone stopped at {clock}; the call kept recording." in result["meeting"]
+    assert f"Your microphone stopped at {clock}; the call kept recording." in result["failed"]
+    assert (
+        f"The other side of the call stopped recording at {clock}; your microphone kept recording."
+        in result["call"]
+    )
+    assert f"Your microphone stopped at {clock}." in result["dictation"]
+    assert "stopped at" not in result["none"]

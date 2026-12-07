@@ -206,6 +206,7 @@ const S = {
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
   txState: "",
+  deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 
@@ -376,7 +377,10 @@ async function loadStats() {
 async function loadSettings() {
   try {
     const response = await getJson("/api/settings");
+    const typing = S.settings?.options?.typing_wpm;
     S.settings = response.settings || {};
+    // The typing speed changed elsewhere (another window, config.toml): time saved is recounted.
+    if (typing !== undefined && S.settings.options?.typing_wpm !== typing) S.insights.clear();
     applyBackground();
     renderNav();
     if (S.page === "dictionary" || S.page === "settings" || S.page === "home") updatePage();
@@ -397,7 +401,10 @@ async function loadHotkey() {
 }
 
 async function loadInsights(days) {
-  if (S.insights.has(days)) return S.insights.get(days);
+  const kept = S.insights.get(days);
+  const typing = S.settings?.options?.typing_wpm;
+  // Kept unless counted at another typing speed than the one set now.
+  if (kept && (typing === undefined || kept.typing_wpm === undefined || kept.typing_wpm === typing)) return kept;
   const response = await getJson(`/api/insights?days=${days}`);
   S.insights.set(days, response.insights);
   return response.insights;
@@ -1095,14 +1102,15 @@ function insightsPage() {
   const maxHour = Math.max(1, ...data.hours.flat());
   const lastFix = fixes.length ? fixes[fixes.length - 1] : null;
   const typing = data.typing_wpm || TYPING_WPM;
+  // Time saved: each dictation typed at the user's typing speed against the time it took to say.
   const lead = data.wpm
-    ? `Speaking at ${data.wpm} wpm saved about ${fmtMin(data.saved_minutes)} over typing at ${typing} wpm.`
+    ? `Dictating at ${data.wpm} wpm saved about ${fmtMin(data.saved_minutes)} over typing at ${typing} wpm.`
     : `Time saved shows here once you’ve dictated, against typing at ${typing} wpm.`;
   const streak = data.streak;
   const numbers = [
     [plural(data.dictations, "Dictation"), fmt(data.dictations), ""],
     ["Average pace", data.wpm ? `${data.wpm} wpm` : "–", data.previous_wpm && data.wpm > data.previous_wpm ? `Up from ${data.previous_wpm} wpm` : ""],
-    ["Time saved", fmtMin(data.saved_minutes), `Against typing at ${typing} wpm`],
+    ["Time saved", fmtMin(data.saved_minutes), `Each dictation against typing it at ${typing} wpm`],
     streak ? ["Day streak", `${streak.current} ${plural(streak.current, "day")}`, streak.longest > streak.current ? `Your best is ${streak.longest}` : ""] : null,
     ["Dictations you fixed", lastFix === null ? "–" : fmtPct(lastFix), fixes.length > 1 ? `Was ${fmtPct(fixes[0])}` : ""],
   ].filter(Boolean);
@@ -1145,7 +1153,7 @@ function insightsPage() {
     <div class="sh"><h2>In numbers</h2></div>
     <div class="grp">${numbers
       .map(([label, value, detail]) => `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><span class="v">${esc(value)}</span></div>`)
-      .join("")}</div>
+      .join("")}${optionRows(S.settings?.options || {}, ["typing_wpm"]).join("")}</div>
     <p class="note">Calculated on ${where()} from your history.</p>`;
 }
 
@@ -1235,7 +1243,7 @@ function detailCard(item) {
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
     : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
-  const discarded = item.status === "cancelled" ? '<p class="why">Discarded: it no longer counts in your stats.</p>' : "";
+  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
     return `<div class="det">${head}
@@ -1245,7 +1253,7 @@ function detailCard(item) {
   if (failed) {
     return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
       <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
-      ${discarded}${player(item)}
+      ${inputsEnded(item)}${discarded}${player(item)}
       <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
@@ -1262,8 +1270,13 @@ function detailCard(item) {
   const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
   const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
+  // Written up from a transcript corrected since: said here as in the Markdown note.
+  const rewrite = S.notesModel && !(S.notesModel.cloud && item.metadata?.private)
+    ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
+    : "";
+  const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
   const summary = long && item.metadata?.summary
-    ? `<div class="sect">Notes</div><div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
@@ -1279,19 +1292,35 @@ function detailCard(item) {
   const menu = [
     item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
     item.status === "cancelled"
-      ? '<button type="button" role="menuitem" data-action="restore">Restore</button>'
+      ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${discarded}${note}${learnedCard(item)}
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
-    ${long && item.status !== "failed" && item.text ? chatPanel({ transcript_id: item.id }) : ""}
+    ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
     ${folderRow([item.id], item.folder_id)}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+}
+
+// An input that ended while it recorded (a microphone unplugged mid-call), and what went on.
+function inputsEnded(item) {
+  const ended = item.metadata?.inputs_ended;
+  if (!Array.isArray(ended) || !ended.length) return "";
+  const meeting = item.mode === "meeting";
+  const gone = new Set(ended.map((e) => e?.input));
+  return ended.map((e) => {
+    const at = timeLabel(e?.at);
+    const when = at ? ` at ${at}` : "";
+    if (e?.input === "call") {
+      return `<p class="why">The other side of the call stopped recording${esc(when)}${gone.has("microphone") ? "." : "; your microphone kept recording."}</p>`;
+    }
+    return `<p class="why">Your microphone stopped${esc(when)}${meeting && !gone.has("call") ? "; the call kept recording." : "."}</p>`;
+  }).join("");
 }
 
 // A dictation the local model rewrote for its app (not one pasted as spoken, or put back).
@@ -1438,8 +1467,16 @@ function learnedCard(item) {
 
 function statusButton(item) {
   return item.status === "cancelled"
-    ? '<button type="button" class="btn" data-action="restore">Restore</button>'
+    ? '<button type="button" class="btn" data-action="restore">Restore</button><button type="button" class="btn del" data-action="delete-ask">Delete permanently…</button>'
     : '<button type="button" class="btn del" data-action="discard">Discard</button>';
+}
+
+// Delete permanently, asked once more: Discard can be undone, this can't.
+function deleteCard(item) {
+  if (S.deleting !== item.id) return "";
+  const what = [item.audio_path ? "its recording" : "", item.note_path ? "its Markdown note" : "", "anything else Talkies keeps with it"].filter(Boolean);
+  const files = `${what.slice(0, -1).join(", ")}${what.length > 1 ? " and " : ""}${what[what.length - 1]}`;
+  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete permanently?</b> This deletes it from History, with ${files}. It can’t be undone or restored.</p><div class="acts" style="margin:0"><button type="button" class="btn del" data-action="delete-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Delete permanently</button><button type="button" class="btn" data-action="delete-cancel">Cancel</button></div></div>`;
 }
 
 function player(item) {
@@ -1483,7 +1520,10 @@ function sendRecords(item) {
 }
 
 function sendRow(item) {
-  if (item.metadata?.private) return '<p class="why">Private: Talkies doesn’t send it anywhere.</p>';
+  // Private stops what hasn't gone; a copy already sent stays where it was sent.
+  // Any attempt, not only the latest success: a failed retry may follow a copy that arrived.
+  const sentBefore = Object.keys(item.metadata?.sends || {}).length > 0;
+  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>${sendRecords(item)}`;
   const panel = S.send?.id === item.id ? sendPanel(item) : "";
   const button = S.destinations.length
     ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
@@ -1509,6 +1549,7 @@ function sendPanel(item) {
   const ready = x.preview && !x.loading && !x.busy;
   return `<div class="side-note send"><div class="acts"><span class="note">Send</span><span class="acts">${parts}</span><span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
     ${shown}${error}
+    <p class="note">Once sent, Talkies can’t take it back. Making it private or deleting it stops only what hasn’t gone yet.</p>
     <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
 }
 
@@ -2502,7 +2543,8 @@ async function nameVoice(item, voice, name) {
   try {
     const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
     if (response.item) replaceItem(response.item);
-    if (response.merged_into) showToast(`${name}: one person now`);
+    if (response.note_error) showToast(response.note_error, "error");
+    else if (response.merged_into) showToast(`${name}: one person now`);
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -2902,7 +2944,7 @@ function settingsPage() {
   if (cleanupGroup) groups.push(cleanupGroup);
   // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
-  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes"])];
+  const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes", "typing_wpm"])];
   if (dictating.length) groups.push(["While you dictate", dictating]);
   const styles = settings.styles || {};
   if (Object.keys(styles).length) {
@@ -2969,8 +3011,15 @@ function settingsPage() {
   ]);
   const people = peopleGroup();
   if (people) groups.push(people);
-  const advanced = [...switchRows(switches, "advanced"), ...optionRows(options, ["clipboard_restore_delay_ms", "model_idle_timeout_seconds"])];
-  if (advanced.length) groups.push(["Advanced", advanced]);
+  // Then how it records (from the next recording) and how the speech model runs (reloaded
+  // between recordings), each only where this computer has a choice (settings.choices).
+  const advanced = [
+    ...switchRows(switches, "advanced"),
+    ...optionRows(options, ["clipboard_restore_delay_ms", "model_idle_timeout_seconds", "recorder", "sample_rate", "channels", "device", "compute_type", "cpu_threads", "beam_size"], settings.choices),
+    ...switchRows(switches, "speech"),
+    ...optionRows(options, ["initial_prompt"]),
+  ];
+  if (advanced.length) groups.push(["Advanced", advanced, "Recording settings apply from the next recording, and speech model settings reload the model between recordings, never during one."]);
   if (service.permissions) {
     groups.push([
       "Permissions",
@@ -2990,7 +3039,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">${privacyNote(settings)} Changes here apply at once. The recorder, sample rate and the speech model’s compute settings are in <code>~/.config/talkies/config.toml</code>; run <code>talkies restart</code> after changing them.</p></div>`;
+    <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where Settings says so: a recording under way keeps the recorder, sample rate and speech model it started with.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -3693,6 +3742,8 @@ const SWITCHES = [
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
+  ["vad_filter", "Skips silence before Whisper transcribes", "Whisper makes up fewer words in long pauses. Parakeet finds the speech itself", "speech"],
+  ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t downloaded may be fetched as it loads. Download works either way", "speech"],
 ];
 
 // Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
@@ -3724,6 +3775,7 @@ const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "h
 // Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
 // field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
+  typing_wpm: ["Your typing speed", "Time saved compares each dictation with typing it at this speed", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
@@ -3737,17 +3789,35 @@ const OPTIONS = {
   notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
   clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+  recorder: ["Records with", "Automatic uses the ffmpeg program where there is one, else the recorder built into Talkies. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
+  sample_rate: ["Sample rate", "The speech models hear 16 kHz; other rates turn off live transcription. Applies at the next recording", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
+  channels: ["Microphone channels", "Meetings always record two, you and the call. Applies at the next recording", [[1, "Mono"], [2, "Stereo"]]],
+  device: ["Runs Whisper on", "Automatic uses the NVIDIA GPU. Reloads the speech model between recordings", [["auto", "Automatic"], ["cpu", "CPU"], ["cuda", "NVIDIA GPU (CUDA)"]]],
+  compute_type: ["Whisper precision", "Lower is faster and uses less memory. Reloads the speech model between recordings", [["auto", "Automatic"], ["int8", "8-bit (int8)"], ["int8_float16", "8-bit, 16-bit maths (int8_float16)"], ["float16", "16-bit (float16)"], ["float32", "32-bit (float32)"]]],
+  cpu_threads: ["CPU threads", "For Parakeet and Whisper. Automatic leaves two cores free. Reloads the speech model between recordings", [[0, "Automatic"], [2, "2"], [4, "4"], [6, "6"], [8, "8"], [12, "12"], [16, "16"]]],
+  beam_size: ["Whisper search width", "Wider is a little more careful and slower. Parakeet doesn’t use it. Reloads the speech model between recordings", [[1, "1 (fastest)"], [2, "2"], [3, "3"], [5, "5 (most careful)"]]],
+  initial_prompt: ["Whisper prompt", "Words Whisper should expect. Parakeet takes no prompt; words after “Glossary:” are also spelled your way. Reloads the speech model between recordings", "Glossary: Talkies, Kubernetes."],
 };
+// On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
+const MAC_OPTION_DETAILS = { cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings" };
 
-function optionRows(options, keys) {
+// ``offered``: the values this computer has for some (settings.choices). A setting with only
+// one is left out, unless what is chosen isn't one of them (a config from another computer):
+// then it shows, so another can be picked.
+function optionRows(options, keys, offered = {}) {
+  const here = (key) => offered?.[key] || null;
   return keys
-    .filter((key) => key in options && OPTIONS[key])
+    .filter((key) => key in options && OPTIONS[key] && !(here(key) && here(key).length < 2 && here(key).includes(options[key])))
     .map((key) => {
-      const [label, detail, choices] = OPTIONS[key];
+      let [label, detail, choices] = OPTIONS[key];
+      if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
+      if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
       const value = options[key];
       let control;
       if (Array.isArray(choices)) {
-        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value)]];
+        const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];
+        const extra = here(key) && named ? `${named} (not on this computer)` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
+        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, extra]];
         control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
           .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)
           .join("")}</select>`;
@@ -3765,7 +3835,11 @@ async function setValue(key, value) {
     S.settings = response.settings || S.settings;
     delete S.optDraft[key];
     if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
-    showToast("Saved");
+    if (key === "typing_wpm") {
+      S.insights.clear(); // time saved is counted again at the new speed
+      await load(S.page);
+    }
+    showToast(response.settings?.pending ? "Saved. It applies once this recording ends" : "Saved");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -3782,6 +3856,7 @@ async function setOption(button) {
     // These show or hide a setting of their own.
     if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
+    if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {
     button.setAttribute("aria-checked", String(!value));
     showToast(error.message, "error");
@@ -3998,7 +4073,20 @@ async function onClick(event) {
       break;
     case "discard":
     case "restore":
+      S.deleting = null;
       if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
+      break;
+    case "delete-ask":
+      if (item) S.deleting = item.id;
+      target.closest("details")?.removeAttribute("open");
+      updateHistory();
+      break;
+    case "delete-cancel":
+      S.deleting = null;
+      updateHistory();
+      break;
+    case "delete-confirm":
+      if (item && S.deleting === item.id) await deleteItem(item);
       break;
     case "retry":
       if (item) await retry(item);
@@ -4574,7 +4662,9 @@ async function saveEdit(item) {
     S.learned = response.learned?.length ? { id: item.id, pairs: response.learned } : null;
     S.editing = false;
     S.insights.clear();
-    showToast("Saved");
+    // History has it; the Markdown note may not (a full disk, a read-only folder): say so.
+    if (response.item.note_error) showToast(response.item.note_error, "error");
+    else showToast("Saved");
   });
 }
 
@@ -4583,7 +4673,22 @@ async function setStatus(item, status) {
     const response = await sendJson(`/api/transcripts/${item.id}/status`, "POST", { status });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats." : "Restored");
+    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats or in Ask." : "Restored");
+    await loadStats();
+  });
+}
+
+async function deleteItem(item) {
+  await withBusy(item, async () => {
+    const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
+    S.deleting = null;
+    S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
+    if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
+    S.insights.clear();
+    // Meetings and Voice notes list it too: they load afresh when next shown.
+    S.meetings = null;
+    S.notes = null;
+    showToast(response.message || "Deleted permanently", response.left?.length ? "error" : "ok");
     await loadStats();
   });
 }
@@ -4594,7 +4699,8 @@ async function retry(item) {
     replaceItem(response.item);
     S.insights.clear();
     const words = response.item.words || 0;
-    showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
+    if (response.item.note_error) showToast(response.item.note_error, "error");
+    else showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
     await loadStats();
   });
 }

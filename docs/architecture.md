@@ -111,7 +111,15 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   another port that relays the check can't pass). The Mac window takes the port from
   `dashboard-port`, written 0600 next to the key, never from its talkies-window:// link. The Unix socket refuses any peer that isn't its owner.
 - **History:** `TranscriptStore` stores transcript text, raw text, status, duration, app name,
-  retained audio path, note path, and edit timestamp in SQLite.
+  retained audio path, note path, and edit timestamp in SQLite. Beside them it keeps two derived
+  columns (schema 2): `search_text`, the text and raw text folded as search compares them
+  (`fold.py`: NFKC, case folded, accents off), which History, `talkies history --search`, the MCP
+  server and Ask search; and `word_count` for dictations and notes, which the stats the window
+  polls and Insights add up in SQL without reading any text. Both are filled for existing history
+  when the store opens and for new or changed rows when next needed (100 rows to a write
+  transaction, so a transcript being saved never waits long); a plain-SQL trigger empties
+  them whenever `text` or `raw_text` changes, so a row changed by an older Talkies is redone. A
+  read-only reader (the MCP server) folds and counts unfilled rows as it reads them.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected
   retained-audio pairs, and `talkies benchmark` compares local models with word error rate, elapsed
   time, and process peak RSS.
@@ -129,7 +137,13 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - Audio startup checks that `ffmpeg` remains alive before reporting recording state.
 - Failed transcriptions are saved with status `failed`, and the raw audio path is kept.
 - Cancelled dictations are transcribed and saved before returning control to the user.
-- Clipboard restoration is delayed until the target application has consumed the paste.
+- Clipboard restoration is delayed until the target application has consumed the paste, keeps
+  every format (macOS: each pasteboard item and type; X11: several types through a GTK 4 helper,
+  `linux_clipboard.py`; Wayland: the portal), and is skipped if something else was copied
+  meanwhile (macOS: the pasteboard's change count; Linux: the clipboard's text).
+- An edit of a selection (a transform, Command Mode) records the window, field and selected
+  range where it started (Accessibility on macOS, AT-SPI on Linux) and pastes only if they are
+  unchanged when the model answers; otherwise its result stays on the clipboard.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.

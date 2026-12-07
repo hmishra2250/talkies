@@ -214,7 +214,8 @@ does the edit: by default a local model server, [Ollama](https://ollama.com) or 
 any chat model (set `behavior.notes_model` to pick one), so the text never leaves the computer;
 or Claude Code or Codex. While it works the pill says so, counting the seconds, with a Cancel
 button (Esc does not cancel it: the key goes to the app). The recording is not kept; History
-keeps the instruction, the result, and who edited it.
+keeps the instruction, the result, and who edited it. As with transforms, the result goes in
+only [where you selected the text](#only-where-you-selected-it).
 
 ## Cleanup levels
 
@@ -252,6 +253,20 @@ Make it formal and Make it shorter; none has a shortcut until you give it one.
   pasted as spoken.
 - **Menu:** Transform Selection in the Mac menu bar or the Linux top-bar menu.
 - **Terminal:** `talkies transform "Make it formal"`; `talkies transform` lists them.
+
+### Only where you selected it
+
+The model takes seconds, and you may move on meanwhile. Talkies notes where the selection is
+when a transform or Command Mode starts: the app and window, the field, and the place in the
+field. When the result is ready it replaces the selection only if all of them are the same and
+the same words are still selected. If you went to another document, another field, or another
+part of the text (even one with the same words selected), nothing is replaced: the result is on
+the clipboard and in History, and a notification says so.
+
+On a Mac this is read through Accessibility; on Linux through AT-SPI, which most GTK and Qt apps,
+Firefox and LibreOffice provide (Chromium and Electron apps once their accessibility is on). An
+app that shows neither is checked as before, by app (and window, on Xorg) and by the selected
+words, and the log says the field was not verified.
 
 A shortcut is one key with at least one modifier (Control, Alt/Option, Shift, Super/Command), or a
 function key alone (F1–F24). Settings' **Detect keys…** records one; you can also type it. The
@@ -345,6 +360,18 @@ dates, numbers, case and punctuation, rewrites, and words the dictionary already
 suggested: run over 883 of Wispr Flow's own style edits it suggested one entry, and over the
 benchmark's misheard terms it suggested only the right words.
 
+A fix to a meeting or voice note reaches its Markdown note too, and what Send to sends. Talkies
+owns two sections of that note, `## Summary` and `## Transcript`, and changes only those: a fix,
+**Transcribe again**, a write-up and a speaker's name each replace their section and leave the
+rest of the file (My notes, a `## Follow-up` you added in your editor) as it is. Changes to one
+note are made one at a time, each reading the file again first, so two of them at once can't
+undo each other. That covers Talkies' own changes: an edit your editor saves in the same instant
+Talkies writes the note can still be lost. A write-up made before the transcript was corrected (or transcribed again) is
+marked "Summary written before the transcript was corrected", in History, in the note and in
+what is sent, with **Rewrite** beside it in History. If the note can't be written (a full disk,
+a read-only folder), the fix is kept in History, the note keeps its earlier version whole, and
+Talkies says which file still has it.
+
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
 (Settings › While you dictate, `behavior.learn_from_edits`, on by default) Talkies reads the field
 it pasted into once more a few seconds after the paste, and again when you move to another field
@@ -361,7 +388,12 @@ pasting does); on Linux, AT-SPI (see [Screen context](#screen-context)). Suggest
 memory until answered and are gone after a restart.
 
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
-and **Restore** change an item's history status.
+keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
+Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
+stay. **Restore** undoes that. A discarded item also has **Delete permanently…** (in its **More**
+menu): after you confirm, it removes the item from History together with its recording, the
+sidecar beside it, its Markdown note, its voice samples and anything else Talkies keeps with it
+under the same name. That can't be undone. A file another History item also names is kept.
 
 ## Screen context
 
@@ -425,7 +457,11 @@ every measurement are in [meetings.md](meetings.md).
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
-  The microphone and output chosen when the meeting starts are the ones recorded.
+  The microphone and output chosen when the meeting starts are the ones recorded. If one side
+  stops mid-call (a headset unplugged, the speaker capture ending), the other keeps recording
+  and the missing side is silence: a notification says so ("Your microphone stopped at 12:04;
+  the call kept recording", or Talkies isn't hearing the call), and History shows which side
+  stopped and when.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
   separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
   call each by itself instead of labelling each line by the louder side. Against AMI's human
@@ -507,8 +543,9 @@ every measurement are in [meetings.md](meetings.md).
     the model on your computer, or not at all. Making a meeting private stops an answer being
     written.
   - **Clear chat** deletes the chat and the session Claude Code (`claude purge` of the chat's
-    folder) or Codex (`codex delete`) kept of it; if one can't be deleted, it says so. Talkies has
-    no way to delete a meeting yet; when it does, the meeting's chat goes with it.
+    folder) or Codex (`codex delete`) kept of it; if one can't be deleted, it says so, and it is
+    tried again at the next Clear chat. A discarded meeting has no chat until it is restored;
+    **Delete permanently** deletes its chat the same way.
   - **From the terminal:** `talkies chat "Who owns the runbook?"` asks the chat of the meeting
     being recorded, else the latest (`--meeting ID` for another, `--preset catch_up`, `--show`,
     `--clear`; `--yes` agrees to the first-use confirmation).
@@ -516,7 +553,11 @@ every measurement are in [meetings.md](meetings.md).
   meetings on this computer, sends the matching excerpts to the model that writes up notes, and
   answers with citations ([M1], [M2]) that open each meeting. Private meetings are never
   searched. With a local model nothing leaves the computer; with Claude Code or Codex the
-  excerpts go to Anthropic or OpenAI.
+  excerpts go to Anthropic or OpenAI. Words are matched ignoring case and accents, as History's
+  search does ("Elodie" finds Élodie, "STRASSE" finds Straße). As many of the best excerpts are
+  sent as fit the model's window with the instructions, each meeting's header and the question,
+  leaving about 2,000 characters for the answer (a local model reads about 24,000 characters at
+  once); a window too small for even one excerpt says so instead.
 - **Write-ups.** **Write up** in History or on the Meetings page (or `talkies write-up`) turns the
   transcript and your notes into a summary, decisions and action items, from a template (general,
   standup, 1:1, interview, customer call). Who writes it is chosen in Settings › Write meeting
@@ -584,7 +625,8 @@ Dictations, voice notes and meetings can each be in one folder.
 - **Several at once.** ⌘-click (Ctrl-click on Linux) items in the list to choose them, or
   Shift-click for a range; the pane then files them all together.
 - **Filter** History with the filter menu: a folder, or "Not in a folder". Search works within
-  the filter.
+  the filter, and ignores case and accents: "elodie" finds Élodie, "strasse" finds Straße, as
+  `talkies history --search` and the MCP server's `search_transcripts` do.
 - **Rules.** Give a folder a rule ("meetings whose title contains *Acme*"), and meetings whose
   title contains it go into that folder when they are saved or renamed. Matching ignores case. A
   meeting already in a folder isn't moved; if several rules match, the first folder by name wins.
@@ -636,7 +678,11 @@ whether it was sent.
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
   Making an item private, or deleting it, while it is being sent stops the send before its next
-  request (a request already under way can't be called back).
+  request. The last check and the start of each request are made under the same lock Make
+  Private takes, so Make Private either finishes before a request starts (and it isn't sent) or
+  waits until that request has been handed over (for a long transcript, until it has been
+  uploaded). What a destination has already received can't be called
+  back: Talkies can't delete it there, and says so beside Send and on a private item sent before.
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each
   destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing
@@ -787,7 +833,9 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 
 The installer:
 
-1. Installs missing Ubuntu/Debian audio and desktop packages with `apt` when necessary.
+1. Installs the Ubuntu/Debian packages that are missing, or older than Talkies needs, with
+   `apt`: the audio and desktop tools, and GTK 4, libadwaita 1.5 or newer, WebKitGTK 6 and
+   bubblewrap for the window (the same packages the `.deb` depends on).
 2. Installs `uv` when it is missing.
 3. Installs Talkies as an isolated `uv tool`.
 4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
@@ -804,8 +852,8 @@ Two things need you once:
 - **Pasting.** When Talkies starts, GNOME asks to allow remote interaction. Turn on **Allow
   Remote Interaction**, keep **Allow Clipboard Access** and **Remember This Selection** on, and
   choose **Share**. GNOME remembers it, so later starts don't ask. Talkies then puts the text on
-  the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back,
-  as on Xorg. If you choose Cancel, each dictation is only copied, with a message saying so,
+  the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
+  with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a message saying so,
   until `talkies restart`.
 - **The hold key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
@@ -831,19 +879,42 @@ Python has GTK 4, libadwaita and WebKitGTK (the `.deb` brings them), otherwise y
 
 ## Configuration
 
-Every behaviour setting is in Settings and applies without a restart: the switches, the
-language, speech model and microphone (a speech change made during a recording applies when it
-ends), the talk key and voice note key, **Recordings** (what audio is kept, and dictation audio
-for how long), **Meetings** (what happens when a call starts, and how voices are told apart),
-**Meeting notes** (the local model's server and name, or the subscription's model) and
-**Advanced** (clipboard restore and its delay, and when the speech model's memory is released).
-Everything is saved to `~/.config/talkies/config.toml`. Only the recorder, the sample rate and
-the speech model's compute settings (`device`, `compute_type`, `beam_size`, `cpu_threads`,
-`vad_filter`) are in that file alone; after editing it, restart the service:
+Every setting is in Settings and applies without a restart: the switches, the language,
+speech model and microphone, the talk key and voice note key, **Recordings** (what audio is
+kept, and dictation audio for how long), **Meetings** (what happens when a call starts, and how
+voices are told apart), **Meeting notes** (the local model's server and name, or the
+subscription's model) and **Advanced**: clipboard restore and its delay, when the speech model's
+memory is released, how Talkies records and how the speech model runs. Everything is saved to
+`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
-```bash
-talkies restart    # systemctl --user restart talkies.service on Linux; the app's service on macOS
-```
+**Advanced** applies its recording and speech model settings between recordings, never during
+one:
+
+- **Records with**, **Sample rate** and **Microphone channels** (`audio.recorder`,
+  `audio.sample_rate`, `audio.channels`) apply from the next recording. A recording under way
+  keeps the rate and recorder it started with.
+- **Runs Whisper on**, **Whisper precision**, **CPU threads**, **Whisper search width**,
+  **Skips silence before Whisper transcribes**, **Whisper prompt** and **Never goes online to
+  transcribe** (`transcription.device`, `compute_type`, `cpu_threads`, `beam_size`,
+  `vad_filter`, `initial_prompt`, `offline`) reload the speech model at once when nothing is
+  recording, as choosing another model does, or as soon as the recording under way ends. The
+  model loads again in the background if it was loaded. Words after "Glossary:" in the Whisper
+  prompt are spelled your way at once, as dictionary entries are.
+
+The pickers offer common values; any whole number in range works in `config.toml` (beam size 1
+to 10, CPU threads 0 to 64) and shows in Settings as set by hand.
+
+Settings shows only what applies to the computer it runs on. On a Mac, Parakeet runs on the GPU
+with MLX, so there is no device to choose and the CPU threads and precision are Whisper's
+alone; on Linux, **Runs Whisper on** appears where there is an NVIDIA driver, and the 16-bit
+precisions only for CUDA (CTranslate2 can't load them on the CPU). **Records with** lists the
+ffmpeg program where it is installed and the built-in recorder (PyAV) where it can open the
+microphones (always in the packaged Mac app); the `TALKIES_RECORDER` environment variable, set,
+overrides the setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off live
+transcription and the pill's live words, since the speech models hear 16 kHz.
+
+Changing `config.toml` by hand still works; run `talkies restart` afterwards so the service
+reads it again.
 
 Useful defaults:
 
@@ -854,9 +925,9 @@ Useful defaults:
 | `behavior.hold_hotkey` | `true` | Listens for the talk key (`xinput` on Xorg, the keyboards' device files on Wayland, the event tap on a Mac, which also hears the Control+Command shortcuts: off turns those off too) |
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
-| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds |
+| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
-| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
+| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
@@ -871,6 +942,7 @@ Useful defaults:
 | `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
 | `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
@@ -895,16 +967,23 @@ Useful defaults:
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
-| `transcription.beam_size` | `1` | Default dictation decoding beam size |
+| `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
+| `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |
+| `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
+| `transcription.vad_filter` | `true` | Whisper skips stretches without speech |
+| `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
+| `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else, on a Mac, PyAV in-process), `"ffmpeg"` or `"pyav"` |
+| `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
 
 Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).
 Transforms are under `[named_transforms]` (name = instruction) and their shortcuts under
 `[transform_keys]` (name = keys); an empty `[named_transforms]` table means none.
 
 The speech model downloads only when you ask: **Download the speech model** on Home (or in the
-Mac menu bar), `talkies download-model`, or `talkies setup`. Once the download finishes, Talkies
+Mac menu bar), `talkies download-model`, or `talkies setup` (or as it loads, if you turn off
+**Never goes online to transcribe**). Once the download finishes, Talkies
 uses the model at once, without a restart.
 
 ## How dictionary spelling works
@@ -939,6 +1018,8 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
 rows; note and meeting audio is never pruned (see `keep_note_audio` and `keep_meeting_audio`).
+Nor is the audio of a dictation that failed or was recovered after a crash (it can still be
+transcribed again), or one with no transcript at all: it stays until you discard it.
 Talkies' folders are private to your account (0700, files 0600). The window's data is served on
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).

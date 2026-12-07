@@ -16,9 +16,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window
+from . import cleanup, gnome_window, notefile
 from .calendars import masked
-from .config import SWITCHES, option_values
+from .config import option_values, switch_values
 from .llm import notes_providers
 from .transforms import edit_provider_choices
 
@@ -295,6 +295,16 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, "Transcript text cannot be empty")
         if not hasattr(self.store, "update_text"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store text updates are unavailable")
+        # The service keeps a meeting's or voice note's Markdown file in step (correct_text).
+        correct = getattr(self.target, "correct_text", None)
+        if callable(correct):
+            result = correct(transcript_id, text)
+            if not result:
+                raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+            item = self.get(transcript_id)
+            if result.get("note_error"):
+                item["note_error"] = str(result["note_error"])
+            return item
         updated = self.store.update_text(transcript_id, text)
         if not updated:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
@@ -368,6 +378,11 @@ class _DashboardContext:
     def insights(self, days: int) -> dict[str, object]:
         if not hasattr(self.store, "insights"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store insights are unavailable")
+        # Time saved is against the user's own typing speed (Settings), where there is one.
+        behavior = getattr(getattr(self.target, "config", None), "behavior", None)
+        typing = getattr(behavior, "typing_wpm", None)
+        if isinstance(typing, int) and not isinstance(typing, bool) and typing > 0:
+            return dict(self.store.insights(days=days, typing_wpm=typing))
         return dict(self.store.insights(days=days))
 
     def service_status(self) -> dict[str, object]:
@@ -397,6 +412,7 @@ class _DashboardContext:
         replacements = getattr(config, "replacements", {}) or {}
         notes_provider = str(getattr(behavior, "notes_provider", "local") or "local")
         edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
+        offered = getattr(self.target, "option_choices", None)
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
             if hasattr(self.store, "term_counts")
@@ -433,11 +449,7 @@ class _DashboardContext:
                 "address": masked(str(getattr(behavior, "calendar_ics", "") or "")),
                 "brief": bool(getattr(behavior, "meeting_brief", False)),
             },
-            "switches": {
-                key: getattr(behavior, key)
-                for key in SWITCHES
-                if isinstance(getattr(behavior, key, None), bool)
-            },
+            "switches": switch_values(config),
             "replacements": [
                 {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
                 for phrase, replacement in sorted(replacements.items())
@@ -462,6 +474,9 @@ class _DashboardContext:
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
+            # The recorders, devices and compute types this computer has (the rest of CHOICES
+            # is the same everywhere); Settings leaves out a setting with only one.
+            "choices": offered() if callable(offered) else {},
         }
 
     def folders(self) -> dict[str, object]:
@@ -709,7 +724,10 @@ class _DashboardContext:
                 HTTPStatus.CONFLICT,
                 str(response.get("error", "Retry failed")),
             )
-        return self.get(transcript_id)
+        item = self.get(transcript_id)
+        if response.get("note_error"):
+            item["note_error"] = str(response["note_error"])
+        return item
 
     def update_replacement(self, phrase: str, replacement: str | None) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
@@ -743,7 +761,8 @@ class _DashboardContext:
         response = self.target.handle({"command": "set_option", "key": key, "value": value})
         if not response.get("ok"):
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
-        return self.settings()
+        # Saved now, used once the recording under way ends: the window says so.
+        return {**self.settings(), "pending": bool(response.get("pending"))}
 
     def set_background(self, background: str) -> dict[str, object]:
         """The window's background (Settings, Window): saved to config.toml, and to the running
@@ -1088,6 +1107,15 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "result": result})
                 return
+            if parsed.path.startswith("/api/transcripts/") and parsed.path.endswith("/delete"):
+                # Delete permanently: only a discarded item, after the window's confirm step.
+                transcript_id = self._transcript_id(parsed.path.removesuffix("/delete"))
+                self._send_json(
+                    self.server.context.service_call(
+                        {"command": "delete_permanently", "transcript_id": transcript_id}
+                    )
+                )
+                return
             if parsed.path.endswith("/status"):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/status"))
                 payload = self._read_json()
@@ -1423,6 +1451,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
+        # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
+        "summary_stale": notefile.summary_is_stale(row),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,
         "folder": str(row["folder_name"]) if row.get("folder_name") else None,
     }

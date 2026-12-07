@@ -29,8 +29,10 @@ def test_meeting_recording_command_mixes_monitor() -> None:
     assert "speakers.monitor" in command
     assert "-filter_complex" in command
     graph = command[command.index("-filter_complex") + 1]
-    assert "[mic][out]amerge=inputs=2" in graph  # microphone left, speakers right
-    assert ",apad[out]" in graph  # the speaker side ending early never ends the recording
+    # Microphone left, speakers right.
+    assert "pan=stereo|c0=c0[mic]" in graph and "pan=stereo|c1=c0[out]" in graph
+    # Either side ending early never ends the recording (test_capture runs it).
+    assert "[mic][out]amix=inputs=2:duration=longest:normalize=0" in graph
     assert command[command.index("-ac") + 1] == "2"
 
 

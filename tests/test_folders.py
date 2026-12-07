@@ -53,9 +53,14 @@ def test_opening_an_old_database_adds_folders_and_keeps_every_row(tmp_path: Path
     store = TranscriptStore(path)
 
     after = _dump(path, "transcripts")
-    # Every row as it was, with a new last column: in no folder.
-    assert [row[:-1] for row in after] == before
-    assert all(row[-1] is None for row in after)
+    # Every row as it was, with new last columns: in no folder, and its text folded for search.
+    width = len(before[0])
+    assert [row[:width] for row in after] == before
+    assert all(row[width] is None for row in after)
+    assert [row[width + 1] for row in after][0] == (
+        "send the slides to the design team before lunch!\x1f"
+        "send the slides to the design team before lunch."
+    )
     assert _dump(path, "voice_samples") == voices
     with sqlite3.connect(path) as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

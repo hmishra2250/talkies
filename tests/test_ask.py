@@ -228,7 +228,7 @@ def test_without_a_model_it_says_what_to_start(tmp_path: Path, monkeypatch) -> N
 
 def test_a_local_model_gets_only_what_fits_its_window(tmp_path: Path, monkeypatch) -> None:
     provider = FakeProvider("Nothing in these meetings says.", cloud=False)
-    provider.window_chars = ask.PROMPT_ROOM + 3_200
+    provider.window_chars = ask.REPLY_ROOM + 4_200
     instance = _asking(tmp_path, monkeypatch, provider)
     lines = [f"Line {i}: the budget is fine, we said, at some length here." for i in range(400)]
     lines[350] = "Line 350: the launch date is 3 March, the budget too."
@@ -236,8 +236,7 @@ def test_a_local_model_gets_only_what_fits_its_window(tmp_path: Path, monkeypatc
     answer = instance.handle({"command": "ask_meetings", "question": "launch budget"})
     [(_, prompt)] = provider.calls
     assert "launch date is 3 March" in prompt
-    excerpts = prompt.split("<excerpt>")[1:]
-    assert sum(len(e.split("</excerpt>")[0]) for e in excerpts) <= 3_200
+    assert len(ask.SYSTEM_PROMPT) + len(prompt) <= 4_200  # the answer has the rest
     assert answer["consent"] == "" and answer["cited"] == []
     assert answer["sources"][0]["cited"] is False
 

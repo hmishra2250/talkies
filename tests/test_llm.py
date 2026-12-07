@@ -255,7 +255,9 @@ def test_the_environment_is_built_from_an_allowlist() -> None:
     }
 
 
-def test_clis_are_found_off_a_minimal_path(tmp_path: Path) -> None:
+def test_clis_are_found_off_a_minimal_path(tmp_path: Path, monkeypatch) -> None:
+    # A home with no nvm/fnm folders, so a Codex installed on this computer isn't found.
+    monkeypatch.setenv("HOME", str(tmp_path))
     folder = tmp_path / "bin"
     folder.mkdir()
     (folder / "claude").write_text("#!/bin/sh\n")

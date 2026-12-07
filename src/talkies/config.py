@@ -179,6 +179,8 @@ class BehaviorConfig:
     # A dictation stops (and is transcribed) after this many minutes: a stuck or missed key
     # release can't record forever. 0 for no limit. Notes and meetings have none.
     max_dictation_minutes: int = 10
+    # Insights' "time saved" compares each dictation with typing it at this many words a minute.
+    typing_wpm: int = 40
     hold_key: str = DEFAULT_HOLD_KEY
     hold_hotkey: bool = True
     # On a Mac, this key pressed with the hold key held records a voice note (Fn+N), and again
@@ -240,20 +242,32 @@ SWITCHES = (
     "separate_channels",
     "stop_with_call",
     "hold_hotkey",
+    "vad_filter",
+    "offline",
 )
-# One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it).
-CHOICES: dict[str, tuple[str, ...]] = {
+# One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
+# recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
+# this computer has is the service's to say (TalkiesService.option_choices).
+CHOICES: dict[str, tuple[str | int, ...]] = {
     "meeting_detection": ("notify", "auto", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
+    "recorder": ("auto", "ffmpeg", "pyav"),
+    "sample_rate": (16000, 22050, 32000, 44100, 48000),
+    "channels": (1, 2),
+    "device": ("auto", "cpu", "cuda"),
+    "compute_type": ("auto", "int8", "int8_float16", "float16", "float32"),
 }
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
+    "typing_wpm": ("behavior", int, 10, 200),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
     "transform_timeout_seconds": ("behavior", float, 1, 60),
     "cloud_edit_timeout_seconds": ("behavior", float, 5, 300),
     "model_idle_timeout_seconds": ("transcription", int, 0, 7 * 86400),
+    "beam_size": ("transcription", int, 1, 10),
+    "cpu_threads": ("transcription", int, 0, 64),
 }
 # A line of text, at most this long.
 TEXTS: dict[str, int] = {
@@ -262,7 +276,27 @@ TEXTS: dict[str, int] = {
     "notes_provider_model": 200,
     "edit_provider_model": 200,
     "note_key": 1,
+    "initial_prompt": 1000,
 }
+# The table each switch, choice and text above is in, when it isn't [behavior] (a number's is
+# in NUMBERS). [audio] applies at the next recording; [transcription] reloads the speech model
+# between recordings (daemon.TalkiesService._speech_changed).
+SECTIONS: dict[str, str] = {
+    "recorder": "audio",
+    "sample_rate": "audio",
+    "channels": "audio",
+    "device": "transcription",
+    "compute_type": "transcription",
+    "vad_filter": "transcription",
+    "offline": "transcription",
+    "initial_prompt": "transcription",
+}
+
+
+def section_of(key: str) -> str:
+    """The config.toml table a setting from SWITCHES, CHOICES, NUMBERS or TEXTS is in."""
+
+    return NUMBERS[key][0] if key in NUMBERS else SECTIONS.get(key, "behavior")
 
 
 def option_values(config: Any) -> dict[str, Any]:
@@ -271,9 +305,21 @@ def option_values(config: Any) -> dict[str, Any]:
 
     values: dict[str, Any] = {}
     for key in (*CHOICES, *NUMBERS, *TEXTS):
-        section = getattr(config, NUMBERS[key][0] if key in NUMBERS else "behavior", None)
+        section = getattr(config, section_of(key), None)
         if hasattr(section, key):
             values[key] = getattr(section, key)
+    return values
+
+
+def switch_values(config: Any) -> dict[str, bool]:
+    """The current value of each switch in SWITCHES, for the window (those the configuration
+    has)."""
+
+    values: dict[str, bool] = {}
+    for key in SWITCHES:
+        value = getattr(getattr(config, section_of(key), None), key, None)
+        if isinstance(value, bool):
+            values[key] = value
     return values
 
 
@@ -413,6 +459,8 @@ sound_cues = false
 live_words = false
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10
+# Insights' time saved compares each dictation with typing it at this many words a minute.
+typing_wpm = 40
 hold_key = "{DEFAULT_HOLD_KEY}"
 hold_hotkey = true
 # On a Mac, the hold key and this key record a voice note, and again save it ("" for none).

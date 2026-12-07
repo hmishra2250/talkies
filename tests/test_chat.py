@@ -1095,3 +1095,72 @@ def test_a_session_a_cli_kept_is_tried_again_at_the_next_clear(tmp_path: Path, m
     done = instance.handle({"command": "chat_clear", "transcript_id": second})
     assert "kept" not in done and instance.chats.leftovers() == []
     assert tried[0] == tried[2] and not folder.exists()
+
+
+def test_deleting_a_meeting_permanently_deletes_its_chat_and_the_clis_copy(
+    tmp_path: Path, monkeypatch
+) -> None:
+    cli = FakeChatCLI()
+    instance = chatting(tmp_path, monkeypatch, cli)
+    instance.chats.consent("claude-cli")
+    meeting, other = saved_meeting(instance), saved_meeting(instance)
+    thread_id = ask(instance, "When?", transcript_id=meeting)["thread"]["id"]
+    kept_id = ask(instance, "Who?", transcript_id=other)["thread"]["id"]
+    forgotten: list[tuple[str, Path]] = []
+
+    class Forgetful:
+        program = "Claude Code"
+
+        def __init__(self, executable: str) -> None:
+            pass
+
+        def forget_session(self, session_id: str, where: Path) -> bool:
+            forgotten.append((session_id, where))
+            return True
+
+    monkeypatch.setitem(
+        __import__("talkies.daemon", fromlist=["CLI_PROVIDERS"]).CLI_PROVIDERS,
+        "claude-cli",
+        (Forgetful, "claude"),
+    )
+    # Discarded: no chat (it can be restored, so its chat stays, and can still be cleared).
+    instance.store.set_status(meeting, "cancelled")
+    refused = ask(instance, "Again?", transcript_id=meeting)
+    assert refused["ok"] is False and "discarded" in refused["error"]
+    shown = instance.handle({"command": "chat_thread", "transcript_id": meeting})
+    assert shown["ok"] is False and "discarded" in shown["error"]
+    assert instance.chats.load(thread_id) is not None and forgotten == []
+    deleted = instance.handle({"command": "delete_permanently", "transcript_id": meeting})
+    assert deleted["ok"] and deleted["message"] == "Deleted permanently"
+    folder = instance.chats.sessions / thread_id
+    assert [where for _sid, where in forgotten] == [folder]
+    assert instance.chats.load(thread_id) is None and not folder.exists()
+    assert instance.chats.load(kept_id) is not None  # another meeting's chat stays
+
+
+def test_a_cli_copy_left_by_a_permanent_delete_is_said(tmp_path: Path, monkeypatch) -> None:
+    cli = FakeChatCLI()
+    instance = chatting(tmp_path, monkeypatch, cli)
+    instance.chats.consent("claude-cli")
+    meeting = saved_meeting(instance)
+    ask(instance, "When?", transcript_id=meeting)
+
+    class Stubborn:
+        program = "Claude Code"
+
+        def __init__(self, executable: str) -> None:
+            pass
+
+        def forget_session(self, session_id: str, where: Path) -> bool:
+            return False
+
+    monkeypatch.setitem(
+        __import__("talkies.daemon", fromlist=["CLI_PROVIDERS"]).CLI_PROVIDERS,
+        "claude-cli",
+        (Stubborn, "claude"),
+    )
+    instance.store.set_status(meeting, "cancelled")
+    deleted = instance.handle({"command": "delete_permanently", "transcript_id": meeting})
+    assert deleted["ok"] and deleted["kept"] == ["Claude Code"]
+    assert "Claude Code still has a copy of its chat" in deleted["message"]
+    assert len(instance.chats.leftovers()) == 1  # tried again at the next clear

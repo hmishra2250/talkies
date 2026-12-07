@@ -108,9 +108,56 @@ def pick_type(types: list[str]) -> str | None:
         if kind in types:
             return kind
     for kind in types:
-        if "/" in kind:
+        if is_text(kind) or "/" in kind:
             return kind
     return None
+
+
+MAX_TYPES = 12  # as linux_clipboard.py: what is put back of a clipboard besides its text
+MAX_BYTES = 32 * 1024 * 1024
+
+
+def is_text(kind: str) -> bool:
+    return kind in TEXT_TYPES or kind.casefold().startswith("text/plain")
+
+
+def keep_types(names: list[str]) -> list[str]:
+    """As linux_clipboard.keep_types (this helper imports nothing of Talkies): MIME types
+    besides the text, one image (PNG first), at most MAX_TYPES."""
+
+    kept: list[str] = []
+    image = False
+    for name in sorted(names, key=lambda kind: kind != "image/png"):
+        if "/" not in name or is_text(name):
+            continue
+        if name.startswith("image/"):
+            if image:
+                continue
+            image = True
+        if name not in kept:
+            kept.append(name)
+        if len(kept) >= MAX_TYPES:
+            break
+    return kept
+
+
+def held_reply(held: dict[str, bytes] | None) -> dict[str, Any]:
+    """get_clipboard's answer for every type: the text alone as text, else each type."""
+
+    if not held:
+        return {"ok": True, "empty": True}
+    text = next((held[kind] for kind in TEXT_TYPES if kind in held), None)
+    if text is None:
+        text = next((data for kind, data in held.items() if is_text(kind)), None)
+    others = {kind: data for kind, data in held.items() if not is_text(kind)}
+    if not others and text is not None:
+        return {"ok": True, "text": text.decode("utf-8", errors="replace")}
+    if text is not None:
+        others = {TEXT_TYPES[0]: text, **others}
+    return {
+        "ok": True,
+        "types": {k: base64.b64encode(v).decode("ascii") for k, v in others.items()},
+    }
 
 
 class Portal:
@@ -490,6 +537,45 @@ class Portal:
 
         return self._again(read)
 
+    def get_clipboard_all(self) -> dict[str, bytes] | None:
+        """Every type the clipboard holds worth putting back (keep_types, and the text)."""
+
+        def read() -> dict[str, bytes] | None:
+            if not self.clipboard:
+                raise PortalError("The desktop portal did not share the clipboard")
+            if self.own:
+                return dict(self.offer) or None
+            from gi.repository import GLib
+
+            def fetch(kind: str) -> bytes | None:
+                fd = self._fd_call("SelectionRead", GLib.Variant("(os)", (self.session, kind)))
+                return _read_all(fd)
+
+            held: dict[str, bytes] = {}
+            text = next((kind for kind in TEXT_TYPES if kind in self.owned_types), None)
+            if text is None:  # text/plain;charset=UTF-8 and the like
+                text = next((kind for kind in self.owned_types if is_text(kind)), None)
+            if text is not None:
+                data = fetch(text)
+                if data is None:
+                    raise PortalError("The app that owns the clipboard did not hand it over")
+                held[TEXT_TYPES[0]] = data
+            total = 0
+            for kind in keep_types(self.owned_types):
+                try:
+                    data = fetch(kind)
+                except (PortalError, GLib.Error):
+                    data = None  # this type is left out; the others still come back
+                if not data:
+                    continue
+                total += len(data)
+                if held and total > MAX_BYTES:
+                    break
+                held[kind] = data
+            return held or None
+
+        return self._again(read)
+
 
 def _string_list(values: list[str]):
     from gi.repository import GLib
@@ -612,10 +698,20 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
         if op == "set_clipboard":
             if "text" in request:
                 offer = text_offer(str(request["text"]))
+            elif "types" in request:
+                offer = {}
+                for kind, encoded in dict(request["types"]).items():
+                    data = base64.b64decode(encoded)
+                    if kind in TEXT_TYPES:
+                        offer.update(text_offer(data.decode("utf-8", errors="replace")))
+                    else:
+                        offer[str(kind)] = data
             else:
                 offer = {str(request["type"]): base64.b64decode(request["data"])}
             portal.set_clipboard(offer)
             return {"ok": True}
+        if op == "get_clipboard" and request.get("all"):
+            return held_reply(portal.get_clipboard_all())
         if op == "get_clipboard":
             held = portal.get_clipboard()
             if held is None:

@@ -1,18 +1,28 @@
 """Every setting in the window: the ones that were only in config.toml (meeting detection, how
-long dictation audio is kept, the local notes model, how voices are told apart, ...) are
-changed from Settings, saved to config.toml, and used at once."""
+long dictation audio is kept, the local notes model, how voices are told apart, the recorder,
+the speech model's compute settings, ...) are changed from Settings, saved to config.toml, and
+used at once, or from the next recording (never during one)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from test_service import service
+from test_service import FakeRecorder, FakeTranscriber, service
 from test_web_app import NODE, run_page
 
+from talkies import audio, dashboard, diarize, transcriber
 from talkies import config as config_module
-from talkies import dashboard, diarize
-from talkies.config import CHOICES, NUMBERS, SWITCHES, TEXTS, Config, load_config, option_values
+from talkies.config import (
+    CHOICES,
+    NUMBERS,
+    SWITCHES,
+    TEXTS,
+    Config,
+    load_config,
+    option_values,
+    section_of,
+)
 
 
 def _set(instance, key: str, value) -> dict:
@@ -20,9 +30,17 @@ def _set(instance, key: str, value) -> dict:
 
 
 def _saved(key: str):
-    loaded = load_config()
-    section = NUMBERS[key][0] if key in NUMBERS else "behavior"
-    return getattr(getattr(loaded, section), key)
+    return getattr(getattr(load_config(), section_of(key)), key)
+
+
+def _everything_offered(monkeypatch) -> None:
+    """A computer with every recorder, an NVIDIA GPU and so every compute type."""
+
+    monkeypatch.setattr("talkies.daemon.recorder_choices", lambda: ["auto", "ffmpeg", "pyav"])
+    monkeypatch.setattr("talkies.daemon.device_choices", lambda: ["auto", "cpu", "cuda"])
+    monkeypatch.setattr(
+        "talkies.daemon.compute_type_choices", lambda _config: list(CHOICES["compute_type"])
+    )
 
 
 def test_every_setting_with_a_value_is_offered_by_the_window() -> None:
@@ -33,18 +51,43 @@ def test_every_setting_with_a_value_is_offered_by_the_window() -> None:
     for key in SWITCHES:
         assert f'["{key}", ' in script, key
     assert CHOICES["speaker_separation"] == diarize.METHODS
+    assert set(CHOICES["recorder"]) == {"auto", *audio.RECORDERS}
+    assert set(CHOICES["compute_type"]) == {
+        *transcriber.CPU_COMPUTE_TYPES,
+        *transcriber.CUDA_COMPUTE_TYPES,
+    }
 
 
-def test_every_behaviour_setting_is_in_the_window_or_said_to_be_technical() -> None:
+def test_every_setting_in_every_section_is_in_the_window() -> None:
+    # Every field of every table config.toml has: nothing is left to edit by hand.
     offered = {*SWITCHES, *CHOICES, *NUMBERS, *TEXTS}
-    # Changed from their own pickers or groups: talk key, notes provider, the speech model, and
-    # Settings' Calendar group (calendarGroup in app.js).
-    elsewhere = {"hold_key", "notes_provider", "model", "language"}
+    # Changed from their own pickers or groups: talk key (Shortcuts), notes provider, the
+    # language, speech model and microphone (Settings, Transcription), and Settings' Calendar
+    # group (calendarGroup in app.js).
+    elsewhere = {"hold_key", "notes_provider", "model", "language", "microphone"}
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
-    # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js).
-    elsewhere |= {"cleanup_level", "edit_provider"}
-    behavior = set(config_module.BehaviorConfig.__annotations__)
-    assert behavior - offered - elsewhere == set()
+    # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js), the window's
+    # background (Settings, Window).
+    elsewhere |= {"cleanup_level", "edit_provider", "background"}
+    sections = {
+        "audio": config_module.AudioConfig,
+        "transcription": config_module.TranscriptionConfig,
+        "behavior": config_module.BehaviorConfig,
+        "window": config_module.WindowConfig,
+    }
+    for name, section in sections.items():
+        fields = set(section.__annotations__)
+        assert fields - offered - elsewhere == set(), name
+        for key in fields & offered:
+            assert section_of(key) == name, key  # saved where it is read from
+    # The tables of entries, each with a page or group of its own: the Dictionary, Snippets,
+    # Style by app, Rewrite by app and Transforms (their shortcuts with them).
+    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms"}
+    tables |= {"transform_keys"}
+    assert set(Config.__annotations__) - set(sections) == tables
+    script = (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms"):
+        assert f'"/api/{route}"' in script, route
 
 
 @pytest.mark.parametrize(
@@ -71,15 +114,38 @@ def test_every_behaviour_setting_is_in_the_window_or_said_to_be_technical() -> N
         ("keep_meeting_audio", False),
         ("live_transcription", False),
         ("spoken_commands", False),
+        # Settings, Advanced: how it records, and how the speech model runs.
+        ("recorder", "pyav"),
+        ("recorder", "ffmpeg"),
+        ("sample_rate", 48000),
+        ("channels", 2),
+        ("device", "cuda"),
+        ("device", "cpu"),
+        ("compute_type", "float32"),
+        ("compute_type", "int8_float16"),
+        ("cpu_threads", 6),
+        ("cpu_threads", 0),
+        ("beam_size", 5),
+        ("vad_filter", False),
+        ("offline", False),
+        ("initial_prompt", "Glossary: Talkies, Kubernetes."),
     ],
 )
 def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, key, value) -> None:
+    _everything_offered(monkeypatch)
+    monkeypatch.setattr("talkies.daemon.make_transcriber", lambda *_a, **_k: FakeTranscriber())
     instance = service(tmp_path, monkeypatch)
     answer = _set(instance, key, value)
-    assert answer == {"ok": True, "key": key, "value": value}
+    assert {name: answer[name] for name in ("ok", "key", "value")} == {
+        "ok": True,
+        "key": key,
+        "value": value,
+    }
+    assert answer.get("pending", False) is False  # nothing records: in use now
     assert _saved(key) == value  # in config.toml, for the next start
-    section = NUMBERS[key][0] if key in NUMBERS else "behavior"
-    assert getattr(getattr(instance.config, section), key) == value  # and in use now
+    if key in CHOICES:
+        assert type(_saved(key)) is type(value)  # 48000, not 48000.0
+    assert getattr(getattr(instance.config, section_of(key)), key) == value  # and in use now
     shown = dashboard._DashboardContext.from_target(instance).settings()
     assert (shown["switches"] if key in SWITCHES else shown["options"])[key] == value
 
@@ -101,11 +167,30 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
         ("note_key", "nm", "at most 1"),
         ("note_key", "!", "a letter or a digit"),
         ("live_transcription", "yes", "true or false"),
+        ("recorder", "sox", "one of auto, ffmpeg, pyav"),
+        ("sample_rate", 12345, "one of 16000, 22050, 32000, 44100, 48000"),
+        ("sample_rate", "48000", "one of 16000"),
+        ("channels", True, "one of 1, 2"),
+        ("channels", 6, "one of 1, 2"),
+        ("device", "tpu", "one of auto, cpu, cuda"),
+        ("compute_type", "int4", "one of auto, int8"),
+        ("beam_size", 0, "from 1 to 10"),
+        ("beam_size", 2.5, "whole number"),
+        ("cpu_threads", 65, "from 0 to 64"),
+        ("cpu_threads", -1, "from 0 to 64"),
+        ("vad_filter", 1, "true or false"),
+        ("offline", "no", "true or false"),
+        ("initial_prompt", "Glossary:\nTalkies", "one line"),
+        ("initial_prompt", "Glossary:\rTalkies", "one line"),
+        ("beam_size", float("inf"), "from 1 to 10"),  # JSON 1e309
+        ("cpu_threads", float("nan"), "from 0 to 64"),
+        ("initial_prompt", "x" * 1001, "at most 1000"),
     ],
 )
 def test_a_value_out_of_range_is_refused_and_nothing_is_saved(
     tmp_path: Path, monkeypatch, key, value, error
 ) -> None:
+    _everything_offered(monkeypatch)
     instance = service(tmp_path, monkeypatch)
     before = _saved(key)
     answer = _set(instance, key, value)
@@ -362,3 +447,398 @@ def test_where_a_suggestion_was_fixed_sits_on_its_own_line() -> None:
     # "write Priya" then "You fixed it in TextEdit" below it, not run together on one line.
     css = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.css").read_text()
     assert ".learn-row .s { display: block;" in css
+
+
+# --- Advanced: the recorder and the speech model's compute settings, applied live -------------
+
+
+class Built(FakeTranscriber):
+    """A transcriber as make_transcriber builds it, remembering the settings it was built with."""
+
+    def __init__(self, config) -> None:
+        self.config = config
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _built(tmp_path: Path, monkeypatch):
+    _everything_offered(monkeypatch)
+    builds: list = []
+
+    def make(config, **_kwargs):
+        builds.append(config)
+        return Built(config)
+
+    monkeypatch.setattr("talkies.daemon.make_transcriber", make)
+    monkeypatch.setattr("talkies.daemon.resolve_model", lambda _config, **_: "small.en")
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = Built(instance.config.transcription)
+    instance._built_for = instance._speech_key()
+    builds.clear()  # the one the service started with
+    warmed: list[str] = []
+    monkeypatch.setattr(instance, "warm_model_in_background", lambda: warmed.append("warm"))
+    return instance, builds, warmed
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("compute_type", "float32"),
+        ("device", "cuda"),
+        ("cpu_threads", 4),
+        ("beam_size", 5),
+        ("vad_filter", False),
+        ("offline", False),
+        ("initial_prompt", "Glossary: Talkies."),
+    ],
+)
+def test_a_compute_setting_reloads_the_speech_model_between_recordings(
+    tmp_path: Path, monkeypatch, key, value
+) -> None:
+    instance, builds, warmed = _built(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert _set(instance, key, value)["pending"] is False
+    assert instance.transcriber is not old and len(builds) == 1
+    assert getattr(instance.transcriber.config, key) == value  # built with the new setting
+    assert warmed == ["warm"]  # the old one was loaded: the new one loads now, not at dictation
+    instance.switch_to_downloaded_model(now=0.0)
+    assert old.closed  # its memory let go
+    assert _set(instance, key, value)["ok"] is True  # the same again: nothing to load
+    assert len(builds) == 1
+
+
+def test_a_compute_setting_chosen_while_recording_waits_for_it_to_end(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, builds, _warmed = _built(tmp_path, monkeypatch)
+    old = instance.transcriber
+    assert instance.handle({"command": "start", "mode": "dictation"})["state"] == "recording"
+    answer = _set(instance, "compute_type", "float32")
+    assert answer["ok"] is True and answer["pending"] is True
+    assert instance.transcriber is old and builds == []  # never swapped mid-recording
+    assert load_config().transcription.compute_type == "float32"  # but saved already
+    instance.handle({"command": "cancel"})
+    instance.switch_to_downloaded_model(now=0.0)  # the service's loop, between recordings
+    assert instance.transcriber is not old
+    assert instance.transcriber.config.compute_type == "float32"
+
+
+def test_the_window_says_a_change_waits_for_the_recording(tmp_path: Path, monkeypatch) -> None:
+    instance, _builds, _warmed = _built(tmp_path, monkeypatch)
+    context = dashboard._DashboardContext.from_target(instance)
+    assert context.set_option("beam_size", 3)["pending"] is False
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert context.set_option("beam_size", 5)["pending"] is True
+    assert context.set_option("sample_rate", 48000)["pending"] is True
+    assert context.set_option("paste", False)["pending"] is False  # used at once, as before
+
+
+def test_cpu_only_compute_types_and_moving_off_the_gpu(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.transcriber.shutil.which", lambda _name: None)  # no NVIDIA
+    assert transcriber.device_choices() == ["auto"]
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.make_transcriber", lambda c, **_: Built(c))
+    assert instance.option_choices()["compute_type"] == ["auto", "int8", "float32"]
+    refused = _set(instance, "compute_type", "float16")
+    assert "float16 isn’t available on this computer" in refused["error"]
+    assert "cuda isn’t available" in _set(instance, "device", "cuda")["error"]
+    assert load_config().transcription.compute_type == "auto"
+    # With a GPU: 16-bit on CUDA, then back to the CPU puts the compute type back to Automatic.
+    monkeypatch.setattr("talkies.transcriber.shutil.which", lambda _name: "/usr/bin/nvidia-smi")
+    assert transcriber.device_choices() == ["auto", "cpu", "cuda"]
+    assert _set(instance, "device", "cuda")["ok"] is True
+    assert _set(instance, "compute_type", "float16")["ok"] is True
+    assert _set(instance, "device", "cpu")["ok"] is True
+    assert instance.config.transcription.compute_type == "auto"
+    assert load_config().transcription.compute_type == "auto"
+    assert _set(instance, "device", "cuda")["ok"] is True
+    assert _set(instance, "compute_type", "int8")["ok"] is True
+    assert _set(instance, "device", "cpu")["ok"] is True
+    assert instance.config.transcription.compute_type == "int8"  # int8 runs on both: kept
+
+
+def test_the_recorders_offered_are_those_this_computer_has(monkeypatch) -> None:
+    monkeypatch.setattr(audio, "_pyav_records", lambda kind: kind == "avfoundation")
+    found = lambda _name: "/usr/bin/ffmpeg"  # noqa: E731
+    none = lambda _name: None  # noqa: E731
+    assert audio.recorder_choices(environ={}, which=found, macos=True) == [
+        "auto",
+        "ffmpeg",
+        "pyav",
+    ]
+    # The packaged Mac app has no ffmpeg program; a Linux PyAV without PulseAudio can't record.
+    assert audio.recorder_choices(environ={}, which=none, macos=True) == ["auto", "pyav"]
+    assert audio.recorder_choices(environ={}, which=found, macos=False) == ["auto", "ffmpeg"]
+    # TALKIES_RECORDER overrides the setting: Settings has nothing to choose.
+    forced = {"TALKIES_RECORDER": "ffmpeg"}
+    assert audio.recorder_choices(environ=forced, which=found, macos=True) == ["ffmpeg"]
+    forced = {"TALKIES_RECORDER": "auto"}  # read before the setting too, as "auto"
+    assert audio.recorder_choices(environ=forced, which=found, macos=True) == ["auto"]
+
+
+def test_a_recorder_chosen_applies_at_the_next_recording_never_during_one(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _everything_offered(monkeypatch)
+    made: list[str] = []
+
+    def make(config):
+        made.append(config.recorder)
+        return FakeRecorder()
+
+    monkeypatch.setattr("talkies.daemon.make_recorder", make)
+    instance = service(tmp_path, monkeypatch)
+    made.clear()  # the one the service started with
+    first = instance.recorder
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert _set(instance, "recorder", "pyav")["pending"] is True
+    assert instance.recorder is first and made == []  # the recording keeps its recorder
+    stopped = instance.handle({"command": "stop"})
+    assert stopped["ok"] is True  # stopped by the recorder that started it
+    assert instance.recorder is first  # nothing records: nothing to make yet
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert made == ["pyav"] and instance.recorder is not first  # the next recording has it
+    second = instance.recorder
+    instance.handle({"command": "cancel"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.recorder is second and made == ["pyav"]  # made once, not each time
+    instance.handle({"command": "cancel"})
+
+
+def test_a_sample_rate_chosen_while_recording_leaves_that_recording_as_it_is(
+    tmp_path: Path, monkeypatch
+) -> None:
+    _everything_offered(monkeypatch)
+    instance = service(tmp_path, monkeypatch)
+    read: list[tuple[int, int]] = []
+
+    def level(_path, _seconds, *, sample_rate, channels):
+        read.append((sample_rate, channels))
+        return 1.0, 100.0
+
+    monkeypatch.setattr("talkies.daemon.tail_level", level)
+    instance.handle({"command": "start", "mode": "dictation"})
+    active = instance.active
+    assert _set(instance, "sample_rate", 48000)["pending"] is True
+    assert _set(instance, "channels", 2)["pending"] is True
+    instance.check_recording(now=active.started_at.timestamp() + 10)
+    assert read == [(16000, 1)]  # the silence check reads it as it is recorded
+    assert (instance.config.audio.sample_rate, instance.config.audio.channels) == (48000, 2)
+    instance.handle({"command": "cancel"})
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert (instance.active.sample_rate, instance.active.channels) == (48000, 2)
+    instance.handle({"command": "cancel"})
+    assert _set(instance, "sample_rate", 44100.0)["value"] == 44100  # a whole number in the file
+    assert type(load_config().audio.sample_rate) is int
+
+
+def test_settings_lists_this_computers_choices(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.recorder_choices", lambda: ["auto", "pyav"])
+    monkeypatch.setattr("talkies.daemon.device_choices", lambda: ["auto"])
+    instance = service(tmp_path, monkeypatch)
+    shown = dashboard._DashboardContext.from_target(instance).settings()
+    assert shown["choices"]["recorder"] == ["auto", "pyav"]
+    assert shown["choices"]["device"] == ["auto"]
+    assert shown["options"]["sample_rate"] == 16000 and shown["options"]["beam_size"] == 1
+    assert shown["switches"]["vad_filter"] is True and shown["switches"]["offline"] is True
+
+
+ADVANCED = """
+settings.switches = { ...settings.switches, vad_filter: true, offline: true };
+settings.options = { ...settings.options, recorder: "auto", sample_rate: 16000, channels: 1,
+  device: "auto", compute_type: "auto", cpu_threads: 0, beam_size: 1, initial_prompt: "" };
+settings.choices = CHOICES;
+await loadSettings();
+go("settings");
+await H.advance(0);
+const options = (key) => [...select(key).matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]);
+const shown = (key) => page().includes(`data-key="${key}"`);
+const before = { recorder: options("recorder"), device: shown("device"),
+  compute: options("compute_type"), rate: options("sample_rate"), vad: shown("vad_filter"),
+  offline: shown("offline"), prompt: shown("initial_prompt"), threads: shown("cpu_threads"),
+  config: page().includes("config.toml"), restart: page().includes("talkies restart") };
+change("sample_rate", "48000", true);
+await H.advance(0);
+return { before, sent: H.sent("/api/options").map((r) => r.body) };
+"""
+
+
+@needs_node
+def test_advanced_on_a_mac_shows_what_a_mac_can_change(tmp_path: Path) -> None:
+    mac = run_page(
+        tmp_path,
+        PAGE.replace(
+            "let settings",
+            "const CHOICES = { recorder: ['auto', 'pyav'], "
+            "device: ['auto'], compute_type: ['auto', 'int8', 'float32'] };\nlet settings",
+        )
+        + ADVANCED,
+        search="?shell=native",
+    )
+    assert mac["before"] == {
+        "recorder": ["auto", "pyav"],
+        "device": False,  # Whisper runs on the CPU on a Mac, Parakeet on the GPU with MLX
+        "compute": ["auto", "int8", "float32"],
+        "rate": ["16000", "22050", "32000", "44100", "48000"],
+        "vad": True,
+        "offline": True,
+        "prompt": True,
+        "threads": True,
+        "config": False,  # nothing to edit by hand
+        "restart": False,
+    }
+    assert mac["sent"] == [{"key": "sample_rate", "value": 48000}]
+
+
+@needs_node
+def test_advanced_on_linux_with_an_nvidia_gpu_offers_cuda(tmp_path: Path) -> None:
+    linux = run_page(
+        tmp_path,
+        PAGE.replace(
+            "let settings",
+            "const CHOICES = { recorder: ['auto', 'ffmpeg'], "
+            "device: ['auto', 'cpu', 'cuda'], compute_type: ['auto', 'int8', 'int8_float16', "
+            "'float16', 'float32'] };\nlet settings",
+        )
+        + ADVANCED,
+        search="?skin=gnome",
+    )
+    assert linux["before"]["recorder"] == ["auto", "ffmpeg"]
+    assert linux["before"]["device"] is True
+    assert linux["before"]["compute"] == ["auto", "int8", "int8_float16", "float16", "float32"]
+
+
+@needs_node
+def test_a_change_saved_during_a_recording_says_when_it_applies(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE.replace("let settings", "const CHOICES = {};\nlet settings")
+        + """
+settings.options = { ...settings.options, sample_rate: 16000 };
+H.routes["/api/options"] = ({ body }) => {
+  settings = { ...settings, options: { ...settings.options, [body.key]: body.value } };
+  return { ok: true, settings: { ...settings, pending: true } };
+};
+await loadSettings();
+go("settings");
+await H.advance(0);
+change("sample_rate", "44100", true);
+await H.advance(0);
+return { toast: nodes.toast.textContent };
+""",
+    )
+    assert result == {"toast": "Saved. It applies once this recording ends"}
+
+
+def test_two_changes_in_a_row_leave_the_newest_model_loaded(tmp_path: Path, monkeypatch) -> None:
+    # Seen live: a second change while the first one's model loaded left the newest cold.
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance, "model_ready", lambda: True)
+
+    class Cold(FakeTranscriber):
+        def __init__(self, then=None) -> None:
+            self.loaded, self.then = False, then
+
+        def load(self) -> None:
+            if self.then is not None:
+                instance.transcriber = self.then  # Settings rebuilt it meanwhile
+            self.loaded = True
+
+    newest = Cold()
+    instance.transcriber = Cold(then=newest)
+    instance.warm_model()
+    assert newest.loaded is True
+
+
+def test_a_refused_setting_is_not_reported_as_a_fault(tmp_path: Path, monkeypatch) -> None:
+    notified: list = []
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.notify", lambda *args, **_: notified.append(args))
+    assert _set(instance, "beam_size", 99)["ok"] is False
+    assert notified == []  # the window says why; no "Something went wrong"
+
+
+def test_a_change_waiting_for_a_recording_is_applied_only_between_requests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # The service's loop applies it under the operation lock, as start() takes it: a recording
+    # can't start with the old model while the new one is being built.
+    instance, builds, _warmed = _built(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    _set(instance, "beam_size", 4)
+    instance.handle({"command": "cancel"})
+    with instance._operation_lock:  # a start (or any request) under way
+        instance.switch_to_downloaded_model(now=0.0)
+        assert builds == [] and instance._speech_pending is True
+    instance.switch_to_downloaded_model(now=0.0)
+    assert len(builds) == 1 and instance.transcriber.config.beam_size == 4
+
+
+def test_a_warm_up_asked_for_while_one_runs_loads_the_newest_after_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance, "model_ready", lambda: True)
+    started, release = threading.Event(), threading.Event()
+
+    class Cold(FakeTranscriber):
+        def __init__(self, block=False, fail=False) -> None:
+            self.loaded, self.block, self.fail = False, block, fail
+
+        def load(self) -> None:
+            if self.block:
+                started.set()
+                release.wait(5)
+            if self.fail:
+                raise RuntimeError("superseded and broken")
+            self.loaded = True
+
+    instance.transcriber = Cold(block=True, fail=True)
+    instance.warm_model_in_background()
+    assert started.wait(5)
+    newest = Cold()
+    instance.transcriber = newest  # Settings rebuilt it while the old one loads
+    instance.warm_model_in_background()
+    release.set()
+    for _ in range(100):
+        if instance._warming_thread is None:
+            break
+        threading.Event().wait(0.02)
+    assert newest.loaded is True  # the old one's failure didn't stop the new one loading
+
+
+def test_a_failed_gpu_moves_16_bit_whisper_to_a_compute_type_the_cpu_has() -> None:
+    from talkies.config import TranscriptionConfig
+
+    moved = transcriber.on_cpu(TranscriptionConfig(device="cuda", compute_type="float16"))
+    assert (moved.device, moved.compute_type) == ("cpu", "auto")
+    kept = transcriber.on_cpu(TranscriptionConfig(device="cuda", compute_type="float32"))
+    assert (kept.device, kept.compute_type) == ("cpu", "float32")
+
+
+@needs_node
+def test_a_choice_this_computer_lacks_still_shows_so_it_can_be_changed(tmp_path: Path) -> None:
+    # A config from a computer with an NVIDIA GPU, on one without: the row stays, saying so.
+    result = run_page(
+        tmp_path,
+        PAGE.replace(
+            "let settings",
+            "const CHOICES = { device: ['auto'], compute_type: ['auto', 'int8', 'float32'] };"
+            "\nlet settings",
+        )
+        + """
+settings.options = { ...settings.options, device: "cuda", compute_type: "auto" };
+settings.choices = CHOICES;
+await loadSettings();
+go("settings");
+await H.advance(0);
+return { device: select("device").includes(">NVIDIA GPU (CUDA) (not on this computer)<"),
+  auto: select("device").includes('<option value="auto">Automatic<') };
+""",
+        search="?skin=gnome",
+    )
+    assert result == {"device": True, "auto": True}

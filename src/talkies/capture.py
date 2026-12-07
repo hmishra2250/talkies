@@ -8,8 +8,8 @@ PyAVRecorder writes what the ffmpeg command writes (audio.recording_command): a 
 WAV at the configured rate, grown as audio arrives so the level meter, the silence check and
 live transcription read it while it records, with placeholder sizes that are filled in at stop.
 A meeting is stereo, the microphone left and the speaker side right (the tap helper's output,
-or a loopback device); like ffmpeg's amerge, a frame is written once both sides have it, and
-once the speaker side ends the microphone carries on against silence (ffmpeg's apad).
+or a loopback device); a frame is written once both sides have it, and once either side ends
+the other carries on against silence (as the ffmpeg command's amix of two panned inputs).
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Protocol
 
@@ -92,7 +93,9 @@ class Mixer:
 
     One input is written as it comes (it already has the file's channel count). Two are
     interleaved, the first (the microphone) left: a frame is written when both sides have it,
-    and after the second ends its side is silence. ``finish`` writes what the first has left.
+    and after either ends its side is silence while the other carries on (a microphone
+    unplugged mid-call must not lose the rest of the call). ``finish`` writes what either
+    has left.
     """
 
     def __init__(self, writer: WavWriter, inputs: int) -> None:
@@ -125,19 +128,22 @@ class Mixer:
             return
         import numpy as np
 
-        microphone, speaker = self._parts
-        ended = final or self._ended[1]
-        size = len(microphone) if ended else min(len(microphone), len(speaker))
+        # A side still recording paces the file; a side that ended (or everything, at stop)
+        # is padded with silence up to the other.
+        pairs = zip(self._parts, self._ended, strict=True)
+        live = [part for part, ended in pairs if not (final or ended)]
+        size = min(len(part) for part in live) if live else max(map(len, self._parts))
         size -= size % 2
         if size <= 0:
             return
-        left = np.frombuffer(bytes(microphone[:size]), dtype="<i2")
-        right = np.zeros(size // 2, dtype="<i2")
-        have = min(size, len(speaker) - len(speaker) % 2)
-        right[: have // 2] = np.frombuffer(bytes(speaker[:have]), dtype="<i2")
-        self.writer.write(np.stack([left, right], axis=1).tobytes())
-        del microphone[:size]
-        del speaker[:have]
+        sides = []
+        for part in self._parts:
+            side = np.zeros(size // 2, dtype="<i2")
+            have = min(size, len(part) - len(part) % 2)
+            side[: have // 2] = np.frombuffer(bytes(part[:have]), dtype="<i2")
+            del part[:have]
+            sides.append(side)
+        self.writer.write(np.stack(sides, axis=1).tobytes())
 
 
 class Source(Protocol):
@@ -276,6 +282,10 @@ class PipeSource:
         self._stream.close()
 
 
+# What each input of a meeting is, in the order the recorder opens them.
+INPUT_NAMES = ("microphone", "call")
+
+
 class Capture:
     """Reads each source on a thread of its own into the mixer, until stopped."""
 
@@ -284,6 +294,9 @@ class Capture:
         self.sources = sources
         self.mixer = Mixer(writer, len(sources))
         self.error: str | None = None
+        # The inputs that ended before the recording was stopped (unplugged, failed), in the
+        # order they ended: {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
+        self.endings: list[dict[str, Any]] = []
         self.first_audio_at: float | None = None  # time.monotonic() of the first audio
         self._stop = threading.Event()
         self._threads = [
@@ -297,10 +310,13 @@ class Capture:
             thread.start()
 
     def _run(self, index: int, source: Source) -> None:
+        error = None
+        by_itself = False  # ended before the recording was stopped
         try:
             while not self._stop.is_set():
                 pcm = source.read()
                 if pcm is None:
+                    by_itself = not self._stop.is_set()
                     break
                 if not pcm:
                     time.sleep(IDLE_SECONDS)
@@ -311,8 +327,20 @@ class Capture:
             self.mixer.push(index, source.flush())
         except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
             LOG.exception("Recording input %d failed", index)
-            self.error = self.error or str(exc) or type(exc).__name__
+            error = str(exc) or type(exc).__name__
+            self.error = self.error or error
+            by_itself = by_itself or not self._stop.is_set()
         finally:
+            if by_itself:  # the recording goes on without it
+                name = INPUT_NAMES[index]
+                LOG.warning("The %s input ended mid-recording: %s", name, error or "end of stream")
+                self.endings.append(
+                    {
+                        "input": name,
+                        "at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                        "error": error,
+                    }
+                )
             try:
                 source.close()
             except Exception:  # noqa: BLE001
@@ -373,16 +401,21 @@ class PyAVRecorder(AudioRecorder):
                 systap.stop(tap)  # or it would go on capturing everything the Mac plays
             raise
         capture = Capture(writer, sources)
+        self.endings = capture.endings
         capture.start()
         self.process = capture
         self.system_tap = tap
         self.destination = destination
+
+    def _note_ending(self, name: str, error: str | None) -> None:
+        """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
 
     def stop(self) -> Path:
         if self.process is None or self.destination is None:
             raise AudioError("No recording is in progress")
         capture, destination = self.process, self.destination
         capture.stop(before_join=self._stop_tap)
+        self.endings = list(capture.endings)
         self.process = None
         self.destination = None
         self.monitor = None
