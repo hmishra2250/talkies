@@ -913,6 +913,31 @@ def test_a_refused_key_asks_the_window_to_load_the_page_again(tmp_path: Path) ->
     assert result == 1
 
 
+def test_a_new_key_in_a_later_fragment_is_taken_and_used(tmp_path: Path) -> None:
+    # Seen on Linux: after a restart the window loaded the same address with only #t= changed,
+    # which WebKit treats as a move within the page; the page kept the old key for good.
+    result = run_page(
+        tmp_path,
+        """
+        await H.advance(0);
+        window.location.hash = "#t=new-key&page=meetings";
+        await H.advance(0);
+        await H.advance(0);
+        const keys = H.requests.map((r) => r.headers?.["X-Talkies-Token"]).filter(Boolean);
+        return { last: keys.at(-1), page: S.page, hash: window.location.hash,
+          stored: window.sessionStorage.getItem("talkies.key") };
+        """,
+        search="?shell=native",
+        hash="#t=old-key",
+    )
+    assert result == {
+        "last": "new-key",
+        "page": "meetings",
+        "hash": "#meetings",
+        "stored": "new-key",
+    }
+
+
 # Settings' "Write meeting notes with": this computer, or a subscription CLI that is installed.
 NOTES_PROVIDERS = """
 const CONSENT = "Meeting transcripts are sent to Anthropic (Claude) when you write up notes.";

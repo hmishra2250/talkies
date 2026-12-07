@@ -62,9 +62,12 @@ function svg(name, style = "", cls = "") {
    the page keeps it for this tab only and takes it out of the address at once, so it is not left
    in the history or shown to anyone looking at the address. */
 const KEY_ITEM = "talkies.key";
-(function takeKey() {
+// Also on a later change of the fragment: a window giving the page a new key (Talkies restarted)
+// loads the same address with only #t=… changed, which WebKit treats as a move within this
+// page, not a new load. Taking the key only at load left the Linux window refused for good.
+function takeKey() {
   const hash = window.location.hash.slice(1);
-  if (!hash.startsWith("t=")) return;
+  if (!hash.startsWith("t=")) return false;
   const given = new URLSearchParams(hash);
   try {
     if (given.get("t")) window.sessionStorage.setItem(KEY_ITEM, given.get("t"));
@@ -73,7 +76,9 @@ const KEY_ITEM = "talkies.key";
   }
   const page = given.get("page") || "";
   window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${page ? `#${page}` : ""}`);
-})();
+  return true;
+}
+takeKey();
 
 function keyHeaders(headers = {}) {
   let key = "";
@@ -3395,7 +3400,15 @@ function boot() {
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.banner.addEventListener("click", onClick);
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => {
+    if (takeKey()) {
+      // A new key: everything the old one was refused is asked for again.
+      route();
+      refreshAll();
+      return;
+    }
+    route();
+  });
   nodes.player.addEventListener("timeupdate", paintProgress);
   nodes.player.addEventListener("ended", () => {
     S.playing = null;
