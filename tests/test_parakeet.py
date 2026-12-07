@@ -296,7 +296,10 @@ def test_a_careful_pass_decodes_with_beam_search_on_mlx(monkeypatch) -> None:
     transcriber.close()
 
 
-def test_cuda_needs_cudnn_as_well_as_cublas(monkeypatch) -> None:
+def test_cuda_needs_cublas_but_not_cudnn(monkeypatch) -> None:
+    """A laptop GPU ran Whisper with no cuDNN installed: asking for it sent dictation to the
+    CPU for nothing. A GPU that fails when transcribing still hands over (WhisperOnGpu)."""
+
     import ctypes
     import sys
     import types
@@ -304,10 +307,11 @@ def test_cuda_needs_cudnn_as_well_as_cublas(monkeypatch) -> None:
     from talkies import transcriber
 
     loaded: list[str] = []
+    missing = {"libcudnn.so.9"}
 
     def cdll(name: str):
         loaded.append(name)
-        if name.startswith("libcudnn"):
+        if name in missing:
             raise OSError(f"{name}: cannot open shared object file")
         return object()
 
@@ -316,11 +320,11 @@ def test_cuda_needs_cudnn_as_well_as_cublas(monkeypatch) -> None:
     monkeypatch.setattr(ctypes, "CDLL", cdll)
     transcriber._cuda_runs.cache_clear()
     try:
-        assert transcriber._cuda_runs() is False
-        assert loaded == ["libcublas.so.12", "libcudnn.so.9"]
-        monkeypatch.setattr(ctypes, "CDLL", lambda name: object())
-        transcriber._cuda_runs.cache_clear()
         assert transcriber._cuda_runs() is True
+        assert loaded == ["libcublas.so.12"]
+        missing.add("libcublas.so.12")
+        transcriber._cuda_runs.cache_clear()
+        assert transcriber._cuda_runs() is False
     finally:
         transcriber._cuda_runs.cache_clear()
 

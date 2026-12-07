@@ -254,7 +254,7 @@ next `talkies` command restarts the service on the new version.
 
 Dictation pastes with xdotool and xclip, so it needs an **Xorg** session ("Ubuntu on Xorg" on
 the login screen). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12
-cuBLAS and cuDNN 9 libraries are installed, and falls back to the CPU without them.
+cuBLAS library is installed, and falls back to the CPU without it or when the GPU fails.
 
 ### Uninstalling
 

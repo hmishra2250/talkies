@@ -28,8 +28,9 @@ when one is available and the CPU otherwise.
 - **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet v3 and Whisper
   `small.en`, the fallback).
 - **GPU (optional).** Talkies works on the CPU without any extra setup. To use an NVIDIA GPU you also
-  need the CUDA 12 libraries that `faster-whisper` uses (cuBLAS for CUDA 12 and cuDNN 9). The
-  installer does not add them. If they are missing, Talkies falls back to the CPU on its own. With
+  need cuBLAS for CUDA 12, which `faster-whisper` uses (an RTX laptop ran it without cuDNN). The
+  installer does not add it. If it is missing, or the GPU fails while transcribing, Talkies
+  falls back to the CPU on its own. With
   a working GPU, English dictation uses Whisper `small.en` on it: faster than Parakeet on the CPU,
   with about as many mistakes (see [Speech models](#speech-models)).
 

@@ -76,10 +76,11 @@ def nvidia_gpu(config: TranscriptionConfig) -> bool:
 
 @cache
 def _cuda_runs() -> bool:
-    """CTranslate2 sees a GPU and the CUDA 12 libraries it needs load: cuBLAS, and cuDNN 9,
-    which it only reaches for on the first transcription (so a missing cuDNN loads fine and
-    then fails). With only the driver installed, Whisper would end up on the CPU, slower than
-    Parakeet there. Asked once: about 0.1 s."""
+    """CTranslate2 sees a GPU and cuBLAS for CUDA 12 loads. With only the driver installed,
+    Whisper would end up on the CPU, slower than Parakeet there. cuDNN is not asked for:
+    Whisper small.en transcribed on an RTX laptop GPU (int8_float16) with no cuDNN installed,
+    and a GPU that does fail when transcribing hands over to the CPU (``WhisperOnGpu``).
+    Asked once: about 0.1 s."""
 
     try:
         import ctypes
@@ -89,7 +90,6 @@ def _cuda_runs() -> bool:
         if ctranslate2.get_cuda_device_count() < 1:
             return False
         ctypes.CDLL("libcublas.so.12")
-        ctypes.CDLL("libcudnn.so.9")
     except (ImportError, OSError, RuntimeError):
         return False
     return True
