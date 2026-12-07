@@ -2325,7 +2325,8 @@ class TalkiesService:
             if self._alternate is None or self._alternate[0] != model:
                 self._release_alternate()
                 config = replace(self.config.transcription, model=model)
-                self._alternate = (model, make_transcriber(config))
+                # Strict: the comparison is labelled with this model, so nothing stands in.
+                self._alternate = (model, make_transcriber(config, strict=True))
                 loaded_now = True
             self._alternate_used = time.monotonic()
             try:

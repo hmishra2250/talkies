@@ -6,6 +6,7 @@ import queue
 import re
 import sys
 import time
+import unicodedata
 import wave
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -13,14 +14,20 @@ from pathlib import Path
 from typing import Any
 
 from .config import TranscriptionConfig
-from .transcriber import make_transcriber
+from .transcriber import candidates, make_transcriber
 
 try:
     import resource
 except ImportError:  # pragma: no cover - resource is unavailable on Windows.
     resource = None
 
-TOKEN_PATTERN = re.compile(r"[a-z0-9]+(?:'[a-z0-9]+)?")
+# Scripts written without spaces between words: Chinese, Japanese, Thai, Lao, Burmese and
+# Khmer. Their words cannot be told apart from the text alone, so a reference in one of them
+# is scored by characters (CER) instead of words.
+UNSPACED_SCRIPT = re.compile(
+    "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u31f0-\u31ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f]"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,10 +50,15 @@ class BenchmarkOptions:
 
 
 def word_error_rate(reference: str, hypothesis: str, *, normalize: bool = True) -> float:
-    """Word error rate; ``normalize=False`` keeps case and punctuation (raw WER)."""
-    tokens = _tokens if normalize else _raw_tokens
-    reference_words = tokens(reference)
-    hypothesis_words = tokens(hypothesis)
+    """Word error rate; ``normalize=False`` keeps case and punctuation (raw WER). A reference
+    in a script written without spaces is scored by characters instead (see error_unit)."""
+    if normalize:
+        unit = error_unit(reference)
+        reference_words = _tokens(reference, unit)
+        hypothesis_words = _tokens(hypothesis, unit)
+    else:
+        reference_words = _raw_tokens(reference)
+        hypothesis_words = _raw_tokens(hypothesis)
     if not reference_words:
         return 0.0 if not hypothesis_words else 1.0
     return _edit_distance(reference_words, hypothesis_words) / len(reference_words)
@@ -116,18 +128,22 @@ def _benchmark_model(
     pairs: list[BenchmarkPair],
     options: BenchmarkOptions,
 ) -> dict[str, Any]:
-    transcriber = make_transcriber(
-        TranscriptionConfig(
-            model=model_name,
-            device=options.device,
-            compute_type=options.compute_type,
-            language=options.language,
-            beam_size=options.beam_size,
-            vad_filter=options.vad_filter,
-            initial_prompt=options.initial_prompt,
-            offline=options.offline,
-        )
+    config = TranscriptionConfig(
+        model=model_name,
+        device=options.device,
+        compute_type=options.compute_type,
+        language=options.language,
+        beam_size=options.beam_size,
+        vad_filter=options.vad_filter,
+        initial_prompt=options.initial_prompt,
+        offline=options.offline,
     )
+    # Strict: a model that is not here (offline) or cannot be fetched (online) fails the run,
+    # rather than letting Whisper stand in and score under the requested name.
+    transcriber = make_transcriber(config, strict=True)
+    actual_model = transcriber.config.model
+    if model_name != "auto" and actual_model != candidates(config)[0]:
+        raise RuntimeError(f"{model_name} was asked for, but {actual_model} would run")
     load_seconds: float | None = None
     load = getattr(transcriber, "load", None)
     if callable(load):
@@ -144,12 +160,20 @@ def _benchmark_model(
     timed_elapsed = 0.0
     case_rtfs: list[float] = []
     peak_rss_mb: float | None = None
+    units: set[str] = set()
     for pair in pairs:
         started = time.perf_counter()
         text, metadata = transcriber.transcribe(pair.audio_path)
         elapsed = time.perf_counter() - started
-        reference_words = _tokens(pair.reference_text)
-        errors = _edit_distance(reference_words, _tokens(text))
+        # The engine says which model it ran; a different one means its words are not the
+        # requested model's, whatever swapped it in.
+        ran = metadata.get("model") if isinstance(metadata, dict) else None
+        if ran is not None and ran != actual_model:
+            raise RuntimeError(f"{model_name} was asked for, but {ran} ran")
+        unit = error_unit(pair.reference_text)
+        units.add(unit)
+        reference_words = _tokens(pair.reference_text, unit)
+        errors = _edit_distance(reference_words, _tokens(text, unit))
         words = len(reference_words)
         raw_reference = _raw_tokens(pair.reference_text)
         raw_errors = _edit_distance(raw_reference, _raw_tokens(text))
@@ -171,6 +195,7 @@ def _benchmark_model(
                 "audio": str(pair.audio_path),
                 "reference": pair.reference_text,
                 "hypothesis": text,
+                "metric": _METRICS[unit],
                 "word_count": words,
                 "word_errors": errors,
                 "wer": _ratio(errors, words),
@@ -184,9 +209,22 @@ def _benchmark_model(
                 "metadata": metadata,
             }
         )
+    # Read after the run: a Whisper that gave up on CUDA has moved to the CPU by now.
+    identity = getattr(transcriber, "runtime_identity", None)
+    runtime = identity() if callable(identity) else {}
     return {
         "status": "ok",
         "model": model_name,
+        "requested_model": model_name,
+        "actual_model": actual_model,
+        "runtime": runtime.get("runtime"),
+        "device": runtime.get("device"),
+        "precision": runtime.get("precision"),
+        "repository": runtime.get("repository"),
+        "revision": runtime.get("revision"),
+        # "wer", "cer", or "wer+cer" when some references are scored by words and some by
+        # characters; word_count and word_errors then count both units together.
+        "metric": "+".join(_METRICS[unit] for unit in ("word", "character") if unit in units),
         "wer": _ratio(total_errors, total_words),
         "word_count": total_words,
         "word_errors": total_errors,
@@ -241,6 +279,7 @@ def _benchmark_model_isolated(
         result = {
             "status": "failed",
             "model": model_name,
+            "requested_model": model_name,
             "error": f"Benchmark worker exited or timed out with status {process.exitcode}",
             "cases": [],
         }
@@ -269,6 +308,7 @@ def _benchmark_model_result(
         return {
             "status": "failed",
             "model": model_name,
+            "requested_model": model_name,
             "error": f"{type(exc).__name__}: {exc}",
             "cases": [],
         }
@@ -289,8 +329,58 @@ def _validate_pairs(pairs: list[BenchmarkPair]) -> None:
             raise ValueError(f"Benchmark pair {index} audio is not a file: {pair.audio_path}")
 
 
-def _tokens(text: str) -> list[str]:
-    return TOKEN_PATTERN.findall(text.casefold())
+_METRICS = {"word": "wer", "character": "cer"}
+
+
+def error_unit(reference: str) -> str:
+    """What a reference is scored in: "character" for a script written without spaces
+    (Chinese, Japanese, Thai...), else "word"."""
+
+    text = unicodedata.normalize("NFKC", reference)  # half-width katakana, for one
+    return "character" if UNSPACED_SCRIPT.search(text) else "word"
+
+
+def _tokens(text: str, unit: str = "word") -> list[str]:
+    """The words (or characters) compared, after NFKC and casefolding: letters, digits and the
+    marks that belong to them, in any script, with an apostrophe kept inside a word (don't).
+    Punctuation and spacing do not count. Accents are kept: café and cafe are different words.
+    For English this is the [a-z0-9]+('[a-z0-9]+)? the benchmark always used."""
+
+    text = unicodedata.normalize("NFKC", text).casefold()
+    if unit == "character":
+        characters: list[str] = []
+        for char in text:
+            kind = unicodedata.category(char)[0]
+            if kind == "M" and characters:
+                characters[-1] += char  # a vowel sign or tone mark belongs to its letter
+            elif kind in "LN":
+                characters.append(char)
+        return characters
+    words: list[str] = []
+    word = ""
+    for index, char in enumerate(text):
+        # One apostrophe between letters stays in the word (don't, o'clock), as before.
+        inner_apostrophe = (
+            char == "'"
+            and word
+            and "'" not in word
+            and index + 1 < len(text)
+            and _word_character(text[index + 1])
+        )
+        if _word_character(char) or inner_apostrophe:
+            word += char
+        elif word:
+            words.append(word)
+            word = ""
+    if word:
+        words.append(word)
+    return words
+
+
+def _word_character(char: str) -> bool:
+    # Letters, digits, and the combining marks of scripts such as Devanagari, which Python's
+    # \w leaves out and would split a word at.
+    return unicodedata.category(char)[0] in "LMN"
 
 
 def _raw_tokens(text: str) -> list[str]:

@@ -1469,7 +1469,8 @@ def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> 
     class Other:
         closed = False
 
-        def __init__(self, config) -> None:
+        def __init__(self, config, *, strict=False) -> None:
+            assert strict  # a comparison is that model or an error
             made.append(config.model)
             self.calls = 0
 

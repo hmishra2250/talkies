@@ -31,7 +31,7 @@ when one is available and the CPU otherwise.
   need the CUDA 12 libraries that `faster-whisper` uses (cuBLAS for CUDA 12 and cuDNN 9). The
   installer does not add them. If they are missing, Talkies falls back to the CPU on its own. With
   a working GPU, English dictation uses Whisper `small.en` on it: faster than Parakeet on the CPU,
-  with as few mistakes (see [Speech models](#speech-models)).
+  with about as many mistakes (see [Speech models](#speech-models)).
 
 The main dictation flow is press-and-hold with a configurable key:
 
@@ -344,7 +344,7 @@ Useful defaults:
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
 | `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings stay verbatim). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500". Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
-| `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS when you start) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it made no change Flow's final text undid; it restored 40 of 42 names misheard by one sound |
+| `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS when you start) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
 | `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
@@ -407,10 +407,17 @@ talkies download-model distil-large-v3
 
 ### Speech models
 
-The default is the fastest model with the fewest mistakes on each kind of computer, measured on
-36 of the author's own dictations (20 minutes, median 24 s; the references are Wispr Flow's
-transcripts) and on synthesized clips of 5, 15 and 60 seconds. Word errors are counted after
-fillers ("um", "uh") are taken out, as Talkies does by default. Each model ran in a fresh process.
+The defaults were chosen from the measurements below: 36 dictations by one speaker, the author
+(20 minutes, median 24 s), and synthesized clips of 5, 15 and 60 seconds. The references are
+Wispr Flow's own transcripts of those dictations, not human corrections, so the word errors
+measure agreement with Wispr. They are counted after fillers ("um", "uh") are taken out, as
+Talkies does by default. Each model ran in a fresh process. One speaker and 36 clips is a small
+sample: treat differences of a point or two as unsettled.
+
+On the Mac, v3 disagreed least with the references, 7.05% against v2's 9.34%, but v2 was a little
+faster. Much of that gap is one 23-second clip that v2 truncated (below); without it, v3 is at
+7.15% and v2 at 7.89%. On Linux with a GPU, `small.en` is the fastest, but `large-v3-turbo`
+made fewer errors.
 
 On an Apple Silicon Mac (M5, 16 GB):
 
@@ -432,9 +439,11 @@ On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 
 | Parakeet TDT 0.6B v3, CPU (ONNX int8): **default without a GPU** | 9.9% | 0.34 s | 0.83 s | 3.53 s |
 | Whisper small.en, CPU (int8) | 10.5% | 1.22 s | 1.43 s | 3.53 s |
 
-Parakeet runs on the CPU on Linux (ONNX Runtime's CPU build), in 8-bit weights, which cost it
-accuracy: the same v3 made 7.1% word errors on the Mac. Other European languages use v3 with or
-without a GPU, and other languages (or `language = ""`, any language) use Whisper `small`.
+Parakeet runs on the CPU on Linux (ONNX Runtime's CPU build, 8-bit weights). The same v3 made
+7.1% word errors on the Mac and 9.9% here. What causes the gap was not measured: the runtime
+(MLX against ONNX Runtime), the platform and the precision of the weights all differ. Other
+European languages use v3 with or without a GPU, and other languages (or `language = ""`, any
+language) use Whisper `small`.
 
 Whisper on the CPU keeps about eight cores busy while it transcribes; Parakeet on the CPU about
 two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8) about
@@ -495,7 +504,8 @@ Talkies is built for a computer that only you log in to. Three things to know:
 - GNOME custom shortcuts do not expose key-up events; use **Ctrl+Super+Space** as a toggle
   fallback rather than a hold shortcut.
 - Dictation is transcribed in pause-aligned chunks while you speak, so a long dictation is ready
-  about a second after you stop. With `behavior.live_words` (Settings, "Shows words as you
+  about a second after you stop (measured with recorded audio played in, not end to end from a
+  real key release to the paste). With `behavior.live_words` (Settings, "Shows words as you
   speak"; off by default) the pill shows the last few words heard, about once a second; what
   is pasted is still the final transcription.
 - Meeting mode captures the default microphone and default sink monitor selected at start time.
