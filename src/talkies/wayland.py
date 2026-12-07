@@ -19,11 +19,9 @@ import grp
 import json
 import logging
 import os
-import select
 import shutil
 import subprocess
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -130,7 +128,13 @@ class HelperError(RuntimeError):
 
 
 class Helper:
-    """The wayland_helper.py process, started on first use and again if it exits."""
+    """The wayland_helper.py process, started on first use and again if it exits.
+
+    Requests carry an id, and a reader thread hands each answer to its caller, so a quick
+    request (the app in front) isn't held up by a slow one (GNOME's dialog, the first time).
+    """
+
+    TIMEOUTS_BEFORE_RESTART = 3
 
     def __init__(self, python: str | None = None, script: Path = HELPER) -> None:
         self.python = python
@@ -138,6 +142,8 @@ class Helper:
         self.process: subprocess.Popen[str] | None = None
         self.lock = threading.Lock()
         self.counter = 0
+        self.pending: dict[int, tuple[threading.Event, list[dict[str, Any]]]] = {}
+        self.timeouts = 0
 
     def _python(self) -> str | None:
         if self.python:
@@ -165,37 +171,59 @@ class Helper:
             bufsize=1,
             start_new_session=True,
         )
+        threading.Thread(
+            target=self._read, args=(process,), name="talkies-wayland-replies", daemon=True
+        ).start()
         return process
 
+    def _read(self, process: subprocess.Popen[str]) -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                continue
+            with self.lock:
+                waiter = self.pending.pop(reply.get("id"), None)
+            if waiter:
+                waiter[1].append(reply)
+                waiter[0].set()
+        with self.lock:  # it exited: nobody waits for an answer that can't come
+            if self.process is process:
+                self.process = None
+            waiting, self.pending = self.pending, {}
+        for event, _answer in waiting.values():
+            event.set()
+
     def request(self, op: str, timeout: float = REQUEST_TIMEOUT, **fields: Any) -> dict[str, Any]:
+        event = threading.Event()
+        answer: list[dict[str, Any]] = []
         with self.lock:
             if self.process is None or self.process.poll() is not None:
                 self.process = self._spawn()
             process = self.process
             self.counter += 1
             ident = self.counter
-            message = json.dumps({"op": op, "id": ident, **fields})
+            self.pending[ident] = (event, answer)
             try:
-                assert process.stdin is not None and process.stdout is not None
-                process.stdin.write(message + "\n")
+                assert process.stdin is not None
+                process.stdin.write(json.dumps({"op": op, "id": ident, **fields}) + "\n")
                 process.stdin.flush()
-                deadline = time.monotonic() + timeout
-                while True:
-                    left = deadline - time.monotonic()
-                    ready, _, _ = select.select([process.stdout], [], [], max(0.0, left))
-                    if not ready:
-                        self._kill()
-                        raise HelperError("The Wayland helper did not answer in time")
-                    line = process.stdout.readline()
-                    if not line:
-                        self._kill()
-                        raise HelperError("The Wayland helper stopped", "unavailable")
-                    reply = json.loads(line)
-                    if reply.get("id") == ident:
-                        break
-            except (OSError, ValueError) as exc:
+            except OSError as exc:
+                self.pending.pop(ident, None)
                 self._kill()
-                raise HelperError(f"The Wayland helper failed: {exc}") from exc
+                raise HelperError(f"The Wayland helper failed: {exc}", "unavailable") from exc
+        if not event.wait(timeout):
+            with self.lock:
+                self.pending.pop(ident, None)
+                self.timeouts += 1
+                if self.timeouts >= self.TIMEOUTS_BEFORE_RESTART:
+                    self._kill()  # stuck: the next request starts a fresh one
+            raise HelperError("The Wayland helper did not answer in time")
+        if not answer:
+            raise HelperError("The Wayland helper stopped", "unavailable")
+        self.timeouts = 0
+        reply = answer[0]
         if not reply.get("ok"):
             raise HelperError(str(reply.get("error") or "failed"), str(reply.get("kind")))
         return reply
@@ -207,14 +235,14 @@ class Helper:
 
     def close(self) -> None:
         with self.lock:
-            if self.process and self.process.poll() is None:
-                try:
-                    assert self.process.stdin is not None
-                    self.process.stdin.close()
-                    self.process.wait(timeout=2)
-                except (OSError, subprocess.TimeoutExpired):
-                    self.process.kill()
-            self.process = None
+            process, self.process = self.process, None
+        if process and process.poll() is None:
+            try:
+                assert process.stdin is not None
+                process.stdin.close()
+                process.wait(timeout=6)
+            except (OSError, subprocess.TimeoutExpired):
+                process.kill()
 
 
 _helper: Helper | None = None

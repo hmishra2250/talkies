@@ -486,3 +486,35 @@ def test_settings_say_why_the_hold_key_is_off_on_wayland(monkeypatch) -> None:
     info = TalkiesService.hotkey_info(fake)
     assert info["session"] == "wayland" and info["available"] is False
     assert "sudo usermod -aG input $USER" in info["recommendation_reason"]
+
+
+SLOW_HELPER = """
+import json, sys, threading, time
+def answer(request):
+    if request["op"] == "start":
+        time.sleep(1.5)  # GNOME's dialog, waiting for the user
+    print(json.dumps({"ok": True, "op": request["op"], "id": request["id"]}), flush=True)
+for line in sys.stdin:
+    threading.Thread(target=answer, args=(json.loads(line),)).start()
+"""
+
+
+def test_a_quick_request_does_not_wait_behind_the_dialog(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    script = tmp_path / "helper.py"
+    script.write_text(SLOW_HELPER)
+    client = wayland.Helper(python=sys.executable, script=script)
+    try:
+        started = threading.Thread(target=client.request, args=("start",))
+        started.start()
+        time.sleep(0.2)
+        began = time.monotonic()
+        assert client.request("focused")["op"] == "focused"
+        assert time.monotonic() - began < 1.0
+        with pytest.raises(wayland.HelperError, match="in time"):
+            client.request("start", timeout=0.2)
+        started.join()
+    finally:
+        client.close()

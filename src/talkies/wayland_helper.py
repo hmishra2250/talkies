@@ -29,6 +29,7 @@ import base64
 import contextlib
 import json
 import os
+import queue
 import select
 import sys
 import threading
@@ -628,6 +629,26 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()
 
+    def work(jobs: queue.Queue) -> None:
+        while (request := jobs.get()) is not None:
+            try:
+                reply = handle(portal, focus, request)
+            except Exception as exc:  # noqa: BLE001 - one bad request must not end the helper
+                reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "kind": "failed"}
+            reply["id"] = request.get("id")
+            answer(reply)
+
+    # Two queues: asking for the app in front must not wait behind a paste, nor behind GNOME's
+    # dialog the first time (each queue is served by one thread: AT-SPI is not thread-safe).
+    portal_jobs: queue.Queue = queue.Queue()
+    focus_jobs: queue.Queue = queue.Queue()
+    workers = [
+        threading.Thread(target=work, args=(jobs,), daemon=True)
+        for jobs in (portal_jobs, focus_jobs)
+    ]
+    for worker in workers:
+        worker.start()
+
     def serve() -> None:
         for line in sys.stdin:
             try:
@@ -635,12 +656,12 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError:
                 answer({"ok": False, "error": "Not JSON", "kind": "failed"})
                 continue
-            try:
-                reply = handle(portal, focus, request)
-            except Exception as exc:  # noqa: BLE001 - one bad request must not end the helper
-                reply = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "kind": "failed"}
-            reply["id"] = request.get("id")
-            answer(reply)
+            jobs = focus_jobs if request.get("op") in ("focused", "ping") else portal_jobs
+            jobs.put(request)
+        for jobs in (portal_jobs, focus_jobs):
+            jobs.put(None)
+        for worker in workers:
+            worker.join(timeout=5)
         GLib.idle_add(loop.quit)
 
     threading.Thread(target=serve, name="talkies-wayland-requests", daemon=True).start()
