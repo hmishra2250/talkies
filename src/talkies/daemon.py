@@ -24,6 +24,7 @@ from typing import Any
 
 from . import (
     ask,
+    calendars,
     context,
     diarize,
     languages,
@@ -33,6 +34,7 @@ from . import (
     speech_model,
     systap,
 )
+from . import brief as briefs
 from .audio import DEFAULT_MICROPHONE, AudioError, input_devices, make_recorder, tail_level
 from .companion import (
     ASSISTANTS,
@@ -146,6 +148,8 @@ KEPT_ON_RETRY = (
     "voices",
     "voices_status",
     "voices_error",
+    # The calendar event the meeting was named after.
+    "calendar",
 )
 PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
@@ -192,6 +196,9 @@ def _context_options(
 
 TOGGLE_DEBOUNCE_SECONDS = 0.75
 MEETING_POLL_SECONDS = 3.0
+CALENDAR_POLL_SECONDS = 60.0
+# The brief is offered this long before a meeting starts (and up to 5 minutes after).
+BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
 UNDO_PASTE_SECONDS = 10.0
 _NOTIFICATION_ID: str | None = None
@@ -286,6 +293,8 @@ class ActiveRecording:
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     selection: str | None = None  # Command Mode: the text selected when it started
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
+    calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
+    brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
 
 
 @dataclass(slots=True)
@@ -461,6 +470,10 @@ class TalkiesService:
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
         self.meeting_watcher = MeetingWatcher()
+        # The user's calendar (off until Settings turns it on): meeting names and briefs.
+        self.calendar = calendars.CalendarReader(lambda: self.config.behavior)
+        self._upcoming: dict[str, Any] | None = None  # the next meeting and its brief
+        self._briefed: set[tuple[str, str]] = set()  # (uid, start) already announced
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings being written up now
@@ -798,6 +811,15 @@ class TalkiesService:
             context=seen,
         )
         self._write_sidecar(self.active)
+        if mode == "meeting" and self.config.behavior.calendar_names:
+            # Reading the calendar can take a moment (an address fetched): the recording
+            # doesn't wait for it, and takes the event's name once it is found.
+            threading.Thread(
+                target=self._name_from_calendar,
+                args=(self.active, call),
+                name="talkies-calendar-match",
+                daemon=True,
+            ).start()
         self._start_level_meter(self.active)
         self._start_words(self.active)
         if mode == "command":
@@ -895,6 +917,7 @@ class TalkiesService:
         # Only a meeting or voice note is shown or handed over: a dictation or a spoken
         # Command Mode instruction is the user's own input, not something to share.
         if active is None or live is None or active.mode not in SHAREABLE_MODES:
+            upcoming = self._upcoming if self.config.behavior.calendar_names else None
             return {
                 "ok": True,
                 "active": False,
@@ -904,6 +927,7 @@ class TalkiesService:
                 "elapsed": 0.0,
                 "segments": [],
                 "pending_seconds": 0.0,
+                **({"upcoming": upcoming} if upcoming else {}),
             }
         # As the saved transcript will read: dictionary applied, fillers dropped. Word times
         # are of no use to the window or an assistant, and are left out as when saved.
@@ -925,6 +949,8 @@ class TalkiesService:
             "private": active.private,
             "app": active.app_name,
             "detected": detected,
+            **({"calendar": active.calendar} if active.calendar else {}),
+            **({"brief": active.brief} if active.brief else {}),
         }
 
     def _check_system_audio_permission(self) -> None:
@@ -1013,11 +1039,155 @@ class TalkiesService:
         else:
             LOG.info("Auto-stop deferred: %s", response.get("error"))
 
+    # ---- the calendar: meeting names and briefs (off by default; see calendars.py) ----------
+
+    def _name_from_calendar(self, active: ActiveRecording, call: Any = None) -> None:
+        """Name the meeting ``active`` records after the calendar event it is, if one is."""
+
+        now = active.started_at
+        try:
+            match = self.calendar.find(
+                now,
+                app=getattr(call, "app", None),
+                window_title=getattr(call, "title", None),
+            )
+        except calendars.CalendarError as exc:
+            LOG.info("No calendar for this meeting: %s", exc)
+            return
+        except Exception:  # noqa: BLE001 - the meeting records on, unnamed
+            LOG.exception("Reading the calendar failed")
+            return
+        if match is None:
+            return
+        meta = calendars.as_meta(
+            match.event, source=self.calendar.source_name(), matched_by=match.reason
+        )
+        brief = self._brief_for(meta, now) if self.config.behavior.meeting_brief else None
+        active.calendar, active.brief = meta, brief
+        LOG.info("Meeting named from the calendar (by %s)", match.reason)
+        if self.active is active and self._finishing is None:
+            publish(self._recording_state())
+        if brief and brief["meetings"] and self._first_brief(meta):
+            notify(meta["title"], brief["headline"])
+
+    def _brief_for(self, event: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+        try:
+            rows = self.store.search(limit=400, mode="meeting")
+            return briefs.build(event, rows, now=now)
+        except Exception:  # noqa: BLE001 - a brief is a nicety; the meeting goes on
+            LOG.exception("Building the meeting brief failed")
+            return None
+
+    def _first_brief(self, event: dict[str, Any]) -> bool:
+        """Whether the brief for this event (this occurrence) is announced for the first time."""
+
+        key = (str(event.get("uid") or event.get("title") or ""), str(event.get("start") or ""))
+        if key in self._briefed:
+            return False
+        self._briefed.add(key)
+        return True
+
+    def check_calendar(self, now: datetime | None = None) -> dict[str, Any] | None:
+        """The next meeting and its brief, for the Meetings page; announced shortly before.
+
+        Runs about once a minute. The brief is announced (a notification, and the pill when
+        nothing is recording) once per meeting, from 5 minutes before it starts.
+        """
+
+        behavior = self.config.behavior
+        if not behavior.calendar_names:
+            self._upcoming = None
+            return None
+        now = now or datetime.now().astimezone()
+        try:
+            coming = self.calendar.next_meetings(now, timedelta(minutes=60))
+        except calendars.CalendarError as exc:
+            LOG.debug("Calendar not read: %s", exc)
+            self._upcoming = None
+            return None
+        if not coming:
+            self._upcoming = None
+            return None
+        event = coming[0]
+        meta = calendars.as_meta(event, source=self.calendar.source_name())
+        brief = self._brief_for(meta, now) if behavior.meeting_brief else None
+        self._upcoming = {"event": meta, **({"brief": brief} if brief else {})}
+        soon = event.start - BRIEF_LEAD <= now
+        if brief and brief["meetings"] and soon and self._first_brief(meta):
+            notify(f"Up next: {meta['title']}", brief["headline"])
+            if self.active is None:
+                publish(
+                    {
+                        "kind": "info",
+                        "message": meta["title"],
+                        "detail": brief["headline"],
+                        "auto_hide_ms": 8000,
+                    }
+                )
+        return self._upcoming
+
+    def calendar_status(self) -> dict[str, Any]:
+        """Settings' Calendar group: the source, and whether it can be read now."""
+
+        behavior = self.config.behavior
+        info = calendars.describe(self.calendar)
+        if IS_MACOS and info.get("state") == "unavailable" and self.calendar.source() == "system":
+            info["message"] = info.get("message") or "Talkies couldn’t read Calendar"
+        return {
+            "ok": True,
+            **info,
+            "brief": bool(behavior.meeting_brief),
+            "permission_url": calendars.PERMISSION_URL if IS_MACOS else None,
+        }
+
+    def allow_calendar(self) -> dict[str, Any]:
+        """Ask macOS for calendar access (its prompt names Talkies). Answers at once; the
+        prompt stays up until the user chooses, and Settings asks again for the status."""
+
+        if not IS_MACOS:
+            return {"ok": True, "state": "ok"}
+
+        def ask() -> None:
+            state = calendars.eventkit_permission(ask=True)
+            LOG.info("Calendar access: %s", state)
+            self.calendar.forget()
+
+        threading.Thread(target=ask, name="talkies-calendar-allow", daemon=True).start()
+        return {"ok": True, "asking": True}
+
+    def _set_calendar(self, key: str, value: object) -> dict[str, Any]:
+        behavior = self.config.behavior
+        if key in {"calendar_names", "meeting_brief"}:
+            if not isinstance(value, bool):
+                raise ValueError("A switch is true or false")
+            saved: str | bool = value
+        elif key == "calendar_source":
+            if value not in calendars.SOURCES:
+                raise ValueError("The calendar is: " + ", ".join(calendars.SOURCES))
+            saved = str(value)
+        else:  # calendar_ics
+            saved = calendars.normalise_address(str(value or ""))
+        save_setting("behavior", key, saved)
+        setattr(behavior, key, saved)
+        self.calendar.forget()
+        self._upcoming = None
+        if key == "calendar_ics" and not saved:
+            self.calendar.cache.clear()  # the address is gone: so is its copy
+        if key == "calendar_names" and saved and IS_MACOS and self.calendar.source() == "system":
+            # Turning it on is the user asking: build the helper if needed, then macOS asks.
+            self.allow_calendar()
+        return {
+            "ok": True,
+            "key": key,
+            "value": calendars.masked(saved) if key == "calendar_ics" else saved,
+        }
+
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
         assert active is not None
         kind = "handsfree" if active.hands_free else "live"
-        message = active.warning or {"note": "Voice note", "meeting": "Meeting"}.get(
+        meeting = (active.calendar or {}).get("title") or "Meeting"
+        message = active.warning or {"note": "Voice note", "meeting": meeting}.get(
             active.mode, "Hands-free" if active.hands_free else "Listening"
         )
         return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
@@ -1264,6 +1434,7 @@ class TalkiesService:
                     "error": str(exc),
                     **({"notes": notes} if notes else {}),
                     **({"private": True} if active.private else {}),
+                    **({"calendar": active.calendar} if active.calendar else {}),
                 },
                 status="failed",
                 duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
@@ -1320,6 +1491,8 @@ class TalkiesService:
             metadata = {**metadata, "notes": active.notes.strip()}
         if active.private:
             metadata = {**metadata, "private": True}
+        if active.calendar:
+            metadata = {**metadata, "calendar": active.calendar}
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
             # A silent note or meeting with its audio kept is saved as failed, to retry.
@@ -1403,7 +1576,12 @@ class TalkiesService:
         if active.mode in {"note", "meeting"} and text:
             labelled = format_segments(metadata.get("segments") or [])
             note_path = write_note(
-                active.mode, labelled or text, saved_audio, active.started_at, notes=active.notes
+                active.mode,
+                labelled or text,
+                saved_audio,
+                active.started_at,
+                notes=active.notes,
+                calendar=active.calendar,
             )
         # Voices on the call are told apart after the meeting is saved; the audio stays until
         # that is done, even when the user keeps no meeting audio. The row names that audio, so
@@ -1746,7 +1924,12 @@ class TalkiesService:
             started_at = datetime.fromisoformat(str(item["created_at"]))
             labelled = format_segments(metadata.get("segments") or [], kept.get("voices"))
             note_path = write_note(
-                mode, labelled or text, path, started_at, notes=str(kept.get("notes") or "")
+                mode,
+                labelled or text,
+                path,
+                started_at,
+                notes=str(kept.get("notes") or ""),
+                calendar=kept.get("calendar"),
             )
             if kept.get("summary"):
                 add_to_note(note_path, str(kept["summary"]))
@@ -1914,11 +2097,17 @@ class TalkiesService:
                     "lines": lines["them"],
                 }
             )
+        invited = calendars.attendee_suggestions(metadata.get("calendar"), voices)
+        for entry in listing:
+            if entry["voice"] in invited["by_voice"]:
+                entry["invited"] = invited["by_voice"][entry["voice"]]
         return {
             "ok": True,
             "transcript_id": int(row["id"]),
             "status": metadata.get("voices_status"),
             "voices": listing,
+            # Who the calendar says was invited and no voice is named after yet.
+            "invited": invited["invited"],
         }
 
     def name_voice(self, voice: str, name: str, transcript_id: int | None = None) -> dict[str, Any]:
@@ -3039,6 +3228,8 @@ class TalkiesService:
 
         if key == "notes_provider":
             return self._set_notes_provider(value)
+        if key in {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}:
+            return self._set_calendar(key, value)
         if key in {"language", "model"}:
             return self._set_speech(key, value)
         if key == "microphone":
@@ -3264,6 +3455,10 @@ class TalkiesService:
             return self.separate_voices(_meeting_id(request))
         if command == "people":
             return self.people()
+        if command == "calendar_status":
+            return self.calendar_status()
+        if command == "calendar_allow":
+            return self.allow_calendar()
         if command == "forget_person":
             return self.forget_person(str(request.get("name") or ""))
         if command == "transform_transcript":
@@ -3334,6 +3529,8 @@ class TalkiesService:
             "people",
             "forget_person",
             "transform_transcript",
+            "calendar_status",
+            "calendar_allow",
         }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.
@@ -3575,6 +3772,18 @@ class Daemon:
                 time.sleep(MEETING_POLL_SECONDS * 5)
             time.sleep(MEETING_POLL_SECONDS)
 
+    def _watch_calendar(self) -> None:
+        """The next meeting and its brief, once a minute while the calendar is on."""
+
+        if IS_MACOS and self.service.config.behavior.calendar_names:
+            calendars.helper_available()  # rebuilt after an update, before the first meeting
+        while self.running:
+            try:
+                self.service.check_calendar()
+            except Exception:
+                LOG.exception("Checking the calendar failed")
+            time.sleep(CALENDAR_POLL_SECONDS)
+
     def _stop_companions(self) -> None:
         if self.hotkeys:
             self.hotkeys.stop()
@@ -3675,6 +3884,7 @@ class Daemon:
             threading.Thread(
                 target=self._watch_meetings, name="talkies-meetings", daemon=True
             ).start()
+        threading.Thread(target=self._watch_calendar, name="talkies-calendar", daemon=True).start()
         if IS_MACOS:
             # After an update changes the helper's source, rebuild it now rather than inside the
             # first meeting's start (which holds every other request while swiftc runs).

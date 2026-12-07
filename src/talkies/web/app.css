@@ -875,3 +875,15 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   .btn:active, .keycap.lit { transform: none; }
   .det { animation-name: fade-in; }
 }
+
+/* Settings > Calendar: the address on a line of its own, under what it does. */
+.grp > .fr + .calform { box-shadow: inset 0 1px 0 var(--hair); }
+.fr.calform { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+.calform .acts { display: flex; gap: 8px; margin: 0; }
+.calform .field { flex: 1; min-width: 0; }
+
+/* The brief before a meeting: what earlier meetings like it decided and left open. */
+.brief .sect { margin: 14px 0 6px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
+.brief ul { margin: 0; padding-left: 18px; }
+.brief li { margin: 2px 0; line-height: 20px; }
+.brief .row { margin: 0 -16px; }

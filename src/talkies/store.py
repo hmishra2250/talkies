@@ -718,17 +718,35 @@ def _valid_wpm_duration(value: object, word_count: int) -> float | None:
 
 
 def write_note(
-    mode: str, text: str, audio_path: Path | None, started_at: datetime, *, notes: str = ""
+    mode: str,
+    text: str,
+    audio_path: Path | None,
+    started_at: datetime,
+    *,
+    notes: str = "",
+    calendar: dict[str, Any] | None = None,
 ) -> Path:
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     directory.mkdir(parents=True, exist_ok=True)
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
     path = directory / f"{stamp}-{mode}.md"
     title = "Meeting transcript" if mode == "meeting" else "Voice note"
+    event_title = " ".join(str((calendar or {}).get("title") or "").split())
+    if mode == "meeting" and event_title:
+        title = event_title  # named after the calendar event it was
+    invited = [
+        " ".join(str(person.get("name") or "").split())
+        for person in (calendar or {}).get("attendees") or []
+        if isinstance(person, dict)
+    ]
+    invited_line = (
+        f"- Invited: {', '.join(name for name in invited if name)}\n" if any(invited) else ""
+    )
     audio_line = f"- Audio: `{audio_path}`\n" if audio_path else ""
     path.write_text(
         f"# {title}\n\n"
         f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
+        f"{invited_line}"
         f"{audio_line}\n"
         + (f"## My notes\n\n{notes.strip()}\n\n" if notes.strip() else "")
         + f"## Transcript\n\n{text}\n",

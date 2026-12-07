@@ -17,6 +17,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import gnome_window
+from .calendars import masked
 from .llm import notes_providers
 
 WEB_ROOT = resources.files("talkies") / "web"
@@ -382,6 +383,13 @@ class _DashboardContext:
             # Who writes up meetings, and the choices: this computer, and the CLIs installed.
             "notes_provider": notes_provider,
             "notes_providers": notes_providers(notes_provider),
+            # The calendar (off by default): the address is shown without its secret part.
+            "calendar": {
+                "names": bool(getattr(behavior, "calendar_names", False)),
+                "source": str(getattr(behavior, "calendar_source", "system") or "system"),
+                "address": masked(str(getattr(behavior, "calendar_ics", "") or "")),
+                "brief": bool(getattr(behavior, "meeting_brief", False)),
+            },
             "switches": {
                 key: getattr(behavior, key)
                 for key in (
@@ -709,6 +717,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path == "/api/calendar/allow":
+                self._read_json()
+                self._send_json(self.server.context.service_call({"command": "calendar_allow"}))
+                return
             if parsed.path == "/api/appearance":
                 payload = self._read_json()
                 settings = self.server.context.set_background(str(payload.get("background", "")))
@@ -919,6 +931,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/people":
             self._send_json(self.server.context.service_call({"command": "people"}))
+            return
+        if path == "/api/calendar":
+            # Settings' Calendar group: the source, and whether it can be read now.
+            self._send_json(context.service_call({"command": "calendar_status"}))
             return
         if path == "/api/models":
             self._send_json(context.service_call({"command": "models"}))

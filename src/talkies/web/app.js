@@ -259,7 +259,7 @@ async function load(page, { fresh = false } = {}) {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up.
-      await loadSpeech();
+      await Promise.all([loadSpeech(), S.settings?.calendar?.names ? loadCalendar() : null]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -1550,7 +1550,7 @@ function mountMeetings() {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
         <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="lines" data-region="mtg-lines"></div></div></div>
-        <div>${askPanel("Ask about this meeting")}
+        <div><div data-region="mtg-brief"></div>${askPanel("Ask about this meeting")}
           <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
       </div>${past}`;
@@ -1604,7 +1604,7 @@ function askWho() {
 function askSources(sources) {
   return `<div class="grp srcs">${sources
     .map((source) => {
-      const what = [source.app_name ? `${source.app_name} call` : "Meeting", source.duration_seconds ? fmtSeconds(source.duration_seconds) : ""].filter(Boolean).join(", ");
+      const what = [meetingTitle(source), source.duration_seconds ? fmtSeconds(source.duration_seconds) : ""].filter(Boolean).join(", ");
       return `<button type="button" class="row" data-action="open-item" data-id="${source.id}"><span><span class="say"><b class="ref">${esc(source.ref)}</b>${esc(source.text || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(source.created_at))}</span></button>`;
     })
     .join("")}</div>`;
@@ -1723,10 +1723,12 @@ function speakersCard(item) {
   const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
   if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
   if (!rows.length) return "";
+  const invitation = invitedNames(meta.calendar, voices);
   const known = new Set((S.people || []).map((person) => person.name));
   for (const other of S.hist.items) {
     for (const value of Object.values(other.metadata?.voices || {})) if (value.name) known.add(value.name);
   }
+  for (const name of invitation.invited) known.delete(name); // listed first, below
   const busy = meta.voices_status === "working";
   const again = item.audio_path && !busy
     ? `<button type="button" class="btn" data-action="voices-again">Tell apart again</button>`
@@ -1741,13 +1743,32 @@ function speakersCard(item) {
           ? `<span class="hint">Recognised by voice</span>`
           : row.suggestion && !row.name
             ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(row.suggestion.name)}" title="Sounds like ${esc(row.suggestion.name)} from earlier meetings">It’s ${esc(row.suggestion.name)}</button>`
-            : "";
+            : invitation.byVoice[row.key] && !row.name
+              ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(invitation.byVoice[row.key])}" title="The one person invited who isn’t named yet">It’s ${esc(invitation.byVoice[row.key])}</button>`
+              : "";
         return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
       })
       .join("")}
-    <datalist id="voice-names">${[...known].sort().map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
-    <p class="note" style="margin:0">Type a name; the same name twice makes them one person.</p>
+    <datalist id="voice-names">${[...invitation.invited, ...[...known].sort()].map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <p class="note" style="margin:0">Type a name; the same name twice makes them one person.${invitation.invited.length ? ` Invited: ${esc(invitation.invited.join(", "))}.` : ""}</p>
     ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
+}
+
+// Names from the meeting's calendar invitation to offer (calendars.attendee_suggestions):
+// those no voice has yet, and, with one unnamed voice and one person left, that voice's.
+function invitedNames(calendar, voices) {
+  const taken = new Set(Object.values(voices || {}).map((value) => String(value.name || "").toLowerCase()));
+  const invited = [];
+  for (const person of calendar?.attendees || []) {
+    const name = String(person.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 60);
+    if (name && !taken.has(name.toLowerCase()) && !invited.includes(name)) invited.push(name);
+  }
+  let open = Object.entries(voices || {})
+    .filter(([key, value]) => !value.name && !value.suggestion && !key.startsWith("room-"))
+    .map(([key]) => key);
+  if (!Object.keys(voices || {}).length) open = ["them"];
+  const byVoice = open.length === 1 && invited.length === 1 ? { [open[0]]: invited[0] } : {};
+  return { invited, byVoice };
 }
 
 async function nameVoice(item, voice, name) {
@@ -1795,7 +1816,9 @@ function updateMeetings() {
   }
   if (live.active) {
     const title = region("mtg-title");
-    if (title) title.innerHTML = `<span class="live-dot"></span>${esc(live.app ? `${live.app} call` : live.mode === "note" ? "Voice note" : "Meeting")}`;
+    if (title) title.innerHTML = `<span class="live-dot"></span>${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`;
+    const brief = region("mtg-brief");
+    if (brief) brief.innerHTML = live.brief ? briefCard(live.brief, "Before this meeting") : "";
     const clock = region("mtg-clock");
     if (clock) {
       const pending = Number(live.pending_seconds || 0);
@@ -1812,9 +1835,10 @@ function updateMeetings() {
   } else {
     const idle = region("mtg-idle");
     if (idle) {
-      idle.innerHTML = live.detected
-        ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
-        : "";
+      idle.innerHTML =
+        (live.detected
+          ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
+          : "") + upcomingCard(live.upcoming);
     }
   }
   const pastRegion = region("mtg-past");
@@ -1823,7 +1847,7 @@ function updateMeetings() {
     pastRegion.innerHTML = items.length
       ? `<div class="grp">${items
           .map((item) => {
-            const what = [item.app_name ? `${item.app_name} call` : "Meeting", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
+            const what = [meetingTitle(item), item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
             return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
@@ -1831,6 +1855,47 @@ function updateMeetings() {
   }
   updateAskMeetings();
   renderHeader();
+}
+
+/* The calendar's next meeting and its brief: earlier meetings with the same name or people,
+   their decisions and open action items, built on this device from saved write-ups. */
+
+function upcomingCard(upcoming) {
+  const event = upcoming?.event;
+  if (!event) return "";
+  const start = new Date(event.start);
+  const end = new Date(event.end);
+  const now = Date.now();
+  const when = start.getTime() <= now
+    ? `Started at ${timeLabel(event.start)}`
+    : `${timeLabel(event.start)}${Number.isNaN(end.getTime()) ? "" : `–${timeLabel(event.end)}`}`;
+  const names = (event.attendees || []).map((person) => person.name).filter(Boolean);
+  const who = names.length ? `, with ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}` : "";
+  const head = `<div class="sh"><h2>Up next: ${esc(event.title || "Meeting")}</h2><span class="aside">${esc(when)}</span></div>`;
+  const brief = upcoming.brief ? briefBody(upcoming.brief) : "";
+  return `${head}<div class="grp pad brief"><p class="dim" style="margin:0">From your calendar${esc(who)}.</p>${brief}</div>`;
+}
+
+function briefCard(brief, heading) {
+  return `<div class="sh"><h2>${esc(heading)}</h2></div><div class="grp pad brief">${briefBody(brief)}</div>`;
+}
+
+function briefBody(brief) {
+  const meetings = brief.meetings || [];
+  if (!meetings.length) return `<p class="note" style="margin:8px 0 0">${esc(brief.headline || "No earlier meetings with this name or these people")}.</p>`;
+  const list = (items) => `<ul>${items.map((item) => `<li>${esc(item.text)}</li>`).join("")}</ul>`;
+  const parts = [`<p class="note" style="margin:8px 0 0">${esc(brief.headline)}.</p>`];
+  if (brief.actions?.length) parts.push(`<div class="sect">Open action items</div>${list(brief.actions)}`);
+  if (brief.decisions?.length) parts.push(`<div class="sect">Decisions</div>${list(brief.decisions)}`);
+  parts.push(
+    `<div class="sect">Earlier meetings</div>${meetings
+      .map((meeting) => {
+        const what = [meeting.why, meeting.written ? "" : "no notes written up"].filter(Boolean).join(", ");
+        return `<button type="button" class="row" data-action="open-item" data-id="${meeting.id}"><span><span class="say">${esc(meeting.title)}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(meeting.created_at))}</span></button>`;
+      })
+      .join("")}`,
+  );
+  return parts.join("");
 }
 
 // Notes typed on this page and not yet saved. They name the meeting they were typed for, so a
@@ -2053,6 +2118,8 @@ function settingsPage() {
   ]);
   const notes = notesGroup(settings);
   if (notes) groups.push(notes);
+  const calendar = calendarGroup(settings);
+  if (calendar) groups.push(calendar);
   const background = settings.background || "rich";
   groups.push([
     "Window",
@@ -2262,6 +2329,86 @@ async function saveNotesProvider(value) {
     showToast(error.message, "error");
   }
   updatePage();
+}
+
+/* Calendar: off by default. Names meetings after the event under way and offers who was invited
+   as speaker names; the brief needs it. Read on this device; an address is fetched by Talkies. */
+function calendarGroup(settings) {
+  const calendar = settings.calendar;
+  if (!calendar) return null; // an older service
+  const status = S.calendar || {};
+  const sw = (key, on, label, detail) =>
+    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="calendar-option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+  const system = mac() ? "Calendar on this Mac" : "GNOME Calendar";
+  const rows = [
+    sw("calendar_names", calendar.names, "Names meetings from your calendar", `Reads the event under way when a meeting starts: its name and who’s invited. Read on ${where()}; nothing is sent anywhere.`),
+  ];
+  if (calendar.names) {
+    const sources = [
+      ["system", mac() ? "Calendar (its accounts on this Mac)" : "GNOME Calendar (its accounts)"],
+      ["ics", "A calendar address (iCal)"],
+    ];
+    rows.push(
+      `<div class="fr"><span><b>Calendar</b><span class="s">${calendar.source === "ics" ? "Talkies fetches this address itself, at most every 15 minutes, and keeps a copy here" : mac() ? "macOS asks once for access to your calendars" : "The calendars shown in GNOME Calendar"}</span></span><select class="pop" data-input="calendar-source" aria-label="Calendar">${sources
+        .map(([value, label]) => `<option value="${value}"${calendar.source === value ? " selected" : ""}>${esc(label)}</option>`)
+        .join("")}</select></div>`,
+    );
+    if (calendar.source === "ics") {
+      rows.push(
+        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button></span></form>`,
+      );
+    }
+    rows.push(calendarState(status, system));
+    rows.push(sw("meeting_brief", calendar.brief, "Briefs you before meetings", "Earlier meetings with the same name or people, with their decisions and open action items, from write-ups on this device. Five minutes before, and on the Meetings page."));
+  }
+  return ["Calendar", rows];
+}
+
+function calendarState(status, system) {
+  const line = (text, action = "") => `<div class="fr"><span><span class="s">${esc(text)}</span></span>${action}</div>`;
+  if (!status.state || status.state === "off") return line("Checking the calendar…");
+  if (status.state === "ok") {
+    const next = status.next ? ` Next: ${status.next.title}, ${timeLabel(status.next.start)}.` : "";
+    return line(`Reading ${status.source === "ics" ? "your calendar address" : system}: ${status.events} ${plural(status.events, "event")} today.${next}`);
+  }
+  if (status.state === "permission") {
+    return line(status.message || "Talkies needs access to your calendars", `<button type="button" class="btn" data-action="calendar-allow">Allow access</button>`);
+  }
+  return line(status.message || "The calendar couldn’t be read");
+}
+
+async function loadCalendar() {
+  try {
+    S.calendar = await getJson("/api/calendar");
+  } catch {
+    S.calendar = null; /* an older service */
+  }
+  if (S.page === "settings") updatePage();
+}
+
+async function setCalendar(key, value) {
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    showToast(error.message, "error");
+    updatePage();
+    return false;
+  }
+  updatePage();
+  await loadCalendar();
+  return true;
+}
+
+async function allowCalendar() {
+  try {
+    await sendJson("/api/calendar/allow", "POST", {});
+    showToast("macOS asks for access to your calendars");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  // The prompt stays up until answered: look again in a moment.
+  window.setTimeout(loadCalendar, 4000);
 }
 
 const BACKGROUNDS = [
@@ -2582,6 +2729,12 @@ async function onClick(event) {
     case "option":
       await setOption(target);
       break;
+    case "calendar-option":
+      await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
+      break;
+    case "calendar-allow":
+      await allowCalendar();
+      break;
     case "speech-confirm":
       if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
       break;
@@ -2670,6 +2823,10 @@ function onChange(event) {
     chooseNotesProvider(event.target.value);
     return;
   }
+  if (event.target.dataset.input === "calendar-source") {
+    setCalendar("calendar_source", event.target.value);
+    return;
+  }
   const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone" }[event.target.dataset.input];
   if (speechKey) {
     chooseSpeech(speechKey, event.target.value);
@@ -2720,6 +2877,13 @@ async function onSubmit(event) {
     const app = String(data.get("app") || "").trim();
     const instruction = String(data.get("instruction") || "").trim();
     if (app && instruction) await saveRewrite(app, instruction);
+    return;
+  }
+  const calendarForm = event.target.closest('[data-form="calendar-ics"]');
+  if (calendarForm) {
+    event.preventDefault();
+    const address = String(new FormData(calendarForm).get("address") || "").trim();
+    if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
     return;
   }
   const snip = event.target.closest('[data-form="snip"]');
@@ -3105,9 +3269,16 @@ function spark(values, from, to) {
   return `<div class="spk"><svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><path d="M${points.join(" L")}" fill="none" stroke="var(--barNow)" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg></div><div class="spkl"><span>${esc(from)}</span><b>${esc(to)}</b></div>`;
 }
 
+// A meeting's name: its calendar event's, else the call app's ("Zoom call"), else "Meeting".
+function meetingTitle(item, fallback = "Meeting") {
+  const title = (item?.metadata?.calendar?.title || item?.calendar?.title || "").trim();
+  if (title) return title;
+  return item?.app_name ? `${item.app_name} call` : fallback;
+}
+
 function appName(item) {
   if (item.mode === "note") return "Voice note";
-  if (item.mode === "meeting") return "Meeting";
+  if (item.mode === "meeting") return item.metadata?.calendar?.title?.trim() || "Meeting";
   if (item.mode === "command") return item.app_name ? `Command in ${appLabel(item.app_name)}` : "Command";
   return appLabel(item.app_name) || "Dictation";
 }
