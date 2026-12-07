@@ -2,8 +2,11 @@
 
 ## macOS: one Talkies.app in a disk image
 
-`scripts/package-macos.sh` builds `dist/Talkies-<version>-arm64.dmg`. The app inside carries
-everything it runs:
+`scripts/package-macos.sh` builds `dist/Talkies-<build>-arm64.dmg`, where `<build>` is the
+version and the commit it was built from (`scripts/build-id.sh`: `0.1.0+412.g1a2b3c4d5`, with
+`.dirty<time>` added when tracked files have uncommitted changes). Info.plist keeps it as
+`TalkiesBuild`, with the commit count as `CFBundleVersion`. The app inside carries everything it
+runs:
 
 - its own Python 3.12, in `Contents/Resources/python`;
 - the Talkies window and the meeting audio helper, in `Contents/Helpers`.
@@ -190,7 +193,7 @@ context. Developer ID with notarization is the route for the real app.
 
 ## Linux
 
-Talkies for Linux ships as one Debian package, `talkies_<version>_amd64.deb`, for Ubuntu 24.04
+Talkies for Linux ships as one Debian package, `talkies_<build>_amd64.deb`, for Ubuntu 24.04
 on GNOME, on Xorg or Wayland. It needs no browser and nothing installed beforehand: apt brings the
 desktop pieces, and Talkies brings its own Python.
 
@@ -202,7 +205,11 @@ On an x86_64 Linux machine with [uv](https://docs.astral.sh/uv/) and `dpkg-deb`:
 scripts/package-linux.sh
 ```
 
-It writes `dist/talkies_<version>_amd64.deb` (about 90 MB; about 400 MB installed). It runs
+It writes `dist/talkies_<build>_amd64.deb` (about 90 MB; about 400 MB installed). `<build>` is
+the version and the commit built (`scripts/build-id.sh`, as for the Mac), and is the package's
+version, so apt installs each new build over the last, and `talkies-package.json` records it,
+so the first command after an upgrade sets the user up again even when the version number has
+not changed. `TALKIES_BUILD_ID` sets it by hand. It runs
 offline: the Python is a copy of a uv-managed CPython (3.12 if installed, else 3.13; set
 `TALKIES_PYTHON_VERSION` to choose), and the dependencies come from uv's cache. When the cache
 lacks some of `uv.lock`'s versions, it installs the newest cached versions `pyproject.toml`
@@ -228,7 +235,7 @@ Copy the `.deb` over with its checksum (`sha256sum dist/talkies_*.deb`, sent ano
 They check it with `sha256sum talkies_*.deb`, then:
 
 ```bash
-sudo apt install ./talkies_0.1.0_amd64.deb
+sudo apt install ./talkies_0.1.0+412.g1a2b3c4d5_amd64.deb
 ```
 
 The `./` matters: it tells apt this is a file, so apt also installs the dependencies (GTK 4,
