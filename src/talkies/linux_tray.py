@@ -111,6 +111,9 @@ LINUX_KEY_NAMES = {
     "space": "Space",
 }
 LINUX_DEFAULT_HOLD_KEY = "Control_R"  # config.DEFAULT_HOLD_KEY off a Mac
+# The Copilot key on Linux laptops arrives as Super + Shift + a spare keysym; it is one key, so
+# it is named as one (app.js describeBinding).
+COPILOT_PARTS = {"XF86TouchpadOff", "F23", "XF86Copilot", "XF86Assistant"}
 
 # Menu actions (the Mac controller's selectors) that are one daemon request each.
 REQUESTS = {
@@ -133,6 +136,9 @@ def linux_key_label(binding: str | None) -> str:
         return LINUX_KEY_NAMES.get(part) or part.removeprefix("XF86").replace("_", " ")
 
     parts = [part for part in (binding or LINUX_DEFAULT_HOLD_KEY).split("+") if part]
+    held = {part.removesuffix("_L").removesuffix("_R") for part in parts[:-1]}
+    if parts[-1] in COPILOT_PARTS and held <= {"Super", "Shift"}:
+        return "the Copilot key"
     return " + ".join(name(part) for part in parts)
 
 

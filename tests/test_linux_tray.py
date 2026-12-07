@@ -501,9 +501,9 @@ def test_the_daemon_going_away_shows_on_the_icon() -> None:
 def test_hold_keys_are_named_as_on_a_pc_keyboard() -> None:
     assert linux_tray.linux_key_label("Control_R") == "Right Ctrl"
     assert linux_tray.linux_key_label("Super_R") == "Right Super"
-    assert linux_tray.linux_key_label("Super_L+Shift_L+XF86TouchpadOff") == (
-        "Super + Shift + TouchpadOff"
-    )
+    assert linux_tray.linux_key_label("Super_L+Shift_L+XF86TouchpadOff") == "the Copilot key"
+    assert linux_tray.linux_key_label("Control_L+XF86TouchpadOff") == "Ctrl + TouchpadOff"
+    assert linux_tray.linux_key_label("Alt_R+x") == "Right Alt + X"
     assert linux_tray.linux_key_label(None) == "Right Ctrl"
     tooltip = "Talkies is ready. Hold Right Command to dictate."
     assert linux_tray.linux_text(tooltip, "Super_R") == (
