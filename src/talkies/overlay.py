@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import math
 import multiprocessing
+import os
 import queue
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -222,6 +225,12 @@ class OverlayHandle:
 
 
 def _create_overlay(callback: ActionCallback) -> OverlayHandle:
+    from .platform import IS_MACOS
+
+    if not IS_MACOS:
+        handle = _start_gtk_pill(callback)
+        if handle is not None:
+            return handle
     try:
         context = multiprocessing.get_context("spawn")
         state_queue = context.Queue()
@@ -249,6 +258,136 @@ def _create_overlay(callback: ActionCallback) -> OverlayHandle:
         reader_thread=None,
         callback=callback,
     )
+    reader = threading.Thread(target=_read_actions, args=(handle,), daemon=True)
+    handle.reader_thread = reader
+    reader.start()
+    return handle
+
+
+# ---- the GNOME pill: GTK 3 under the system Python (gtk_pill.py), else the Tk pill ---------------
+
+GTK_PILL_READY_SECONDS = 8.0
+SYSTEM_PYTHON = "/usr/bin/python3"
+
+
+def gtk_pill_command(env: dict[str, str]) -> list[str] | None:
+    """How to start the GTK pill, or None for the Tk pill (TALKIES_PILL=tk, or no system
+    Python). TALKIES_GNOME_PYTHON names another Python with PyGObject, as for the window."""
+
+    if env.get("TALKIES_PILL", "").casefold() == "tk":
+        return None
+    python = env.get("TALKIES_GNOME_PYTHON") or SYSTEM_PYTHON
+    if not os.path.exists(python):
+        return None
+    return [python, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gtk_pill.py")]
+
+
+class _PipeQueue:
+    """The state queue's put(), as JSON lines on the GTK pill's standard input. It never
+    blocks the daemon: a pill that has stopped reading loses levels, not the service."""
+
+    def __init__(self, pipe: Any) -> None:
+        self.pipe = pipe
+        self.lock = threading.Lock()
+        with suppress(OSError, ValueError):
+            os.set_blocking(pipe.fileno(), False)
+
+    def put(self, item: object, *, block: bool = True) -> None:
+        with self.lock:
+            if item == _STOP:
+                with suppress(OSError, ValueError):
+                    self.pipe.close()
+                return
+            data = (json.dumps(item, ensure_ascii=False, default=str) + "\n").encode()
+            deadline = time.monotonic() + 0.5
+            try:
+                fd = self.pipe.fileno()
+                while data:
+                    try:
+                        written = os.write(fd, data)
+                    except BlockingIOError:
+                        if len(data) <= 4096 or time.monotonic() > deadline:
+                            return  # a whole line or none: dropped
+                        time.sleep(0.01)
+                        continue
+                    data = data[written:]
+            except (OSError, ValueError):
+                return
+
+
+class _HelperProcess:
+    """A subprocess.Popen with the multiprocessing.Process calls OverlayHandle makes."""
+
+    def __init__(self, process: Any) -> None:
+        self.process = process
+
+    def is_alive(self) -> bool:
+        return self.process.poll() is None
+
+    def join(self, timeout: float | None = None) -> None:
+        with suppress(subprocess.TimeoutExpired):
+            self.process.wait(timeout)
+
+    def terminate(self) -> None:
+        with suppress(OSError):
+            self.process.terminate()
+
+
+def _first_line(stream: Any, timeout: float) -> bytes:
+    found: list[bytes] = []
+    reader = threading.Thread(target=lambda: found.append(stream.readline()), daemon=True)
+    reader.start()
+    reader.join(timeout)
+    return found[0].strip() if found else b""
+
+
+def _pump_actions(stream: Any, actions: queue.Queue) -> None:
+    with suppress(OSError, ValueError):
+        for line in stream:
+            action = line.decode("utf-8", "replace").strip()
+            if action:
+                actions.put(action)
+    actions.put(_STOP)  # the pill has gone
+
+
+def _start_gtk_pill(
+    callback: ActionCallback,
+    *,
+    env: dict[str, str] | None = None,
+    popen: Callable[..., Any] = subprocess.Popen,
+    timeout: float = GTK_PILL_READY_SECONDS,
+) -> OverlayHandle | None:
+    """Start the GTK pill; None (and the Tk pill is used) when it can't say "ready"."""
+
+    env = dict(os.environ if env is None else env)
+    command = gtk_pill_command(env)
+    if command is None:
+        return None
+    # On GNOME's Wayland session through Xwayland: an X11 window may place itself and stay on
+    # top, which a Wayland one may not.
+    env["GDK_BACKEND"] = "x11"
+    try:
+        process = popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    except OSError:
+        LOG.info("The GTK pill could not start", exc_info=True)
+        return None
+    first = _first_line(process.stdout, timeout)
+    if first != b"ready":
+        LOG.info(
+            "The GTK pill is unavailable (%s): using the Tk pill", first.decode() or "no answer"
+        )
+        with suppress(OSError):
+            process.kill()
+        return None
+    actions: queue.Queue = queue.Queue()
+    handle = OverlayHandle(
+        state_queue=_PipeQueue(process.stdin),
+        action_queue=actions,
+        process=_HelperProcess(process),  # type: ignore[arg-type]
+        reader_thread=None,
+        callback=callback,
+    )
+    threading.Thread(target=_pump_actions, args=(process.stdout, actions), daemon=True).start()
     reader = threading.Thread(target=_read_actions, args=(handle,), daemon=True)
     handle.reader_thread = reader
     reader.start()
@@ -549,19 +688,30 @@ PILL_MIN_WIDTH = 44.0
 PILL_STOP_OVERHANG = 5.0  # the stop button sits 5 pt closer to the end (CSS margin-right:-5px)
 
 
-def pill_row(widths: list[float], *, tight_end: bool = False) -> PillRow:
-    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last."""
+def pill_row(
+    widths: list[float],
+    *,
+    tight_end: bool = False,
+    pad: float = PILL_PAD,
+    gap: float = PILL_GAP,
+    min_width: float = PILL_MIN_WIDTH,
+    overhang: float = PILL_STOP_OVERHANG,
+) -> PillRow:
+    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last.
 
-    content = sum(widths) + PILL_GAP * max(0, len(widths) - 1)
+    The defaults are the Mac pill's points; the GNOME pill (linux_pill.py) passes its pixels.
+    """
+
+    content = sum(widths) + gap * max(0, len(widths) - 1)
     if tight_end:
-        content -= PILL_STOP_OVERHANG
-    natural = PILL_PAD * 2 + content
-    width = max(PILL_MIN_WIDTH, natural)
-    x = PILL_PAD + (width - natural) / 2
+        content -= overhang
+    natural = pad * 2 + content
+    width = max(min_width, natural)
+    x = pad + (width - natural) / 2
     xs = []
     for part in widths:
         xs.append(x)
-        x += part + PILL_GAP
+        x += part + gap
     return PillRow(width=width, xs=tuple(xs))
 
 

@@ -282,7 +282,7 @@ Maintainer: $MAINTAINER
 Installed-Size: $INSTALLED_KB
 Section: sound
 Priority: optional
-Depends: libc6 (>= 2.35), python3 (>= 3.11), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
+Depends: libc6 (>= 2.35), python3 (>= 3.11), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), gir1.2-webkit-6.0, bubblewrap, ffmpeg, pulseaudio-utils, xclip, xdotool, x11-utils, x11-xserver-utils, xinput, libnotify-bin
 Recommends: apparmor, gir1.2-atspi-2.0, gnome-terminal | x-terminal-emulator
 Description: dictation, voice notes and meetings, transcribed on this computer
  Hold a key, speak, and the text is pasted at your cursor. Talkies also records

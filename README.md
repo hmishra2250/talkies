@@ -505,7 +505,7 @@ On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 
   without a GPU, and other languages (or `language = ""`, any language) use Whisper `small`.
 - Whisper on the CPU keeps about eight cores busy while it transcribes; Parakeet on the CPU about
   two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8)
-  about 1 GB. Each runs in the Talkies process (the recording pill is a second, 40 MB process),
+  about 1 GB. Each runs in the Talkies process (the recording pill is a second, small process),
   and none uses the CPU while idle.
 - An install from before v3 keeps dictating with v2 until v3 is downloaded; Home and the menu bar
   offer **Download the better speech model**, and Talkies moves to it between dictations without

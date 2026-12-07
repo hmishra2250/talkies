@@ -164,9 +164,11 @@ under the pointer.
   while recording would turn the bars into a true level meter. `_normalise_state` would need to
   pass it through.
 
-The Linux Tk overlay follows the same palette in a simpler form: an ink panel with a hairline
-border, Cloud Dancer title, a muted detail on the same line, an aqua status dot that pulses while
-recording, and a flat Cancel button.
+The Linux pill follows design system v2's pill for GNOME (`linux_pill.py`, drawn by
+`gtk_pill.py`): the Mac pill's states, symbols and words, 32 px tall (the height of GNOME's top
+bar, just under which it sits, top centre), 14 px Atkinson Hyperlegible Next at 600 and 500, a
+78% `#1C2729` capsule with the rim, a soft shadow, and anti-aliased ends. Without a compositor it
+is opaque and cut to shape; without GTK 3 a plainer Tk pill stands in.
 
 ## 8. Native macOS shell spec (for `macos_app.py`)
 

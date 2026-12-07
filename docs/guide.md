@@ -37,7 +37,10 @@ arrives.
 
 The pill shows what Talkies is doing: listening, working, and where the words went. On a Mac it
 sits just above the Dock. On Linux it sits at the top of the screen with the pointer, just under
-GNOME's top bar, where it never covers a call's controls or a chat's text box. Drag it anywhere
+GNOME's top bar, where it never covers a call's controls or a chat's text box. On Linux it is
+drawn with GTK 3 under the system Python (`python3-gi`, `gir1.2-gtk-3.0` and `python3-gi-cairo`,
+all on a standard Ubuntu desktop); without them Talkies uses a plainer Tk pill, and
+`TALKIES_PILL=tk` in the service's environment chooses that one. Drag it anywhere
 to move it (a click on its Stop or Undo still clicks): later pills on that screen come back to the
 same spot, after a restart or a change of resolution too. Double-click the pill, or use
 Settings › Pill › Reset, to put it back in its own place.

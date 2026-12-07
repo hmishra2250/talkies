@@ -104,6 +104,7 @@ def test_stop_signals_overlay_and_terminates_stubborn_process() -> None:
 
 def test_start_overlay_falls_back_to_noop_when_process_cannot_start(monkeypatch) -> None:
     overlay.stop_overlay()
+    monkeypatch.setenv("TALKIES_PILL", "tk")  # not the GTK pill, on a Linux host
 
     def fail_context(_method: str) -> object:
         raise RuntimeError("spawn unavailable")
@@ -805,3 +806,111 @@ def test_reset_reaches_the_pill_as_itself_not_as_a_ready_state(tmp_path: Path, m
     assert overlay.load_pill_spots() == {}
     item = states.get_nowait()
     assert overlay.pill_reset_update(item) and item == {"kind": overlay.PILL_RESET_KIND}
+
+
+# ---- the GTK pill's process ----------------------------------------------------------------
+
+
+class _FakePill:
+    """A GTK pill process: says its first line, then sends ``actions``; keeps what it is sent."""
+
+    def __init__(self, first: bytes, actions: list[bytes] = ()) -> None:
+        import io
+        import os
+
+        read, write = os.pipe()
+        self.stdin = os.fdopen(write, "wb", buffering=0)
+        self.inbox = os.fdopen(read, "rb")
+        self.stdout = io.BytesIO(first + b"".join(actions))
+        self.killed = False
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, _timeout: float | None = None) -> int:
+        self.returncode = 0
+        return 0
+
+    def terminate(self) -> None:
+        self.returncode = -15
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def test_the_gtk_pill_is_sent_json_lines_and_its_actions_come_back(tmp_path: Path) -> None:
+    import json
+    import threading
+
+    python = tmp_path / "python3"
+    python.write_text("")
+    pill = _FakePill(b"ready\n", [b"stop\n"])
+    commands: list[Any] = []
+    acted = threading.Event()
+    actions: list[str] = []
+
+    def popen(command: list[str], **kwargs: Any) -> _FakePill:
+        commands.append((command, kwargs["env"]))
+        return pill
+
+    def callback(action: str) -> None:
+        actions.append(action)
+        acted.set()
+
+    handle = overlay._start_gtk_pill(
+        callback, env={"TALKIES_GNOME_PYTHON": str(python)}, popen=popen, timeout=2
+    )
+    assert handle is not None and handle.running
+    ((command, env),) = commands
+    assert command[:2] == [str(python), "-I"] and command[2].endswith("gtk_pill.py")
+    assert env["GDK_BACKEND"] == "x11"  # Xwayland under GNOME's Wayland session
+    assert acted.wait(2) and actions == ["stop"]
+    handle.publish({"kind": "handsfree", "message": "Meeting", "started_at": 5.0})
+    handle.publish({"kind": "level", "level": 0.5})
+    first = json.loads(pill.inbox.readline())
+    assert first["kind"] == "handsfree" and first["action"] == "stop"
+    assert json.loads(pill.inbox.readline()) == {"kind": "level", "level": 0.5}
+    handle.stop()
+    assert pill.inbox.read() == b""  # its input closed: the pill quits
+
+
+def test_without_gtk_the_tk_pill_is_used(tmp_path: Path) -> None:
+    python = tmp_path / "python3"
+    python.write_text("")
+    env = {"TALKIES_GNOME_PYTHON": str(python)}
+    pill = _FakePill(b"unavailable\n")
+    assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=lambda *a, **k: pill) is None
+    assert pill.killed
+    silent = _FakePill(b"")
+    assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=lambda *a, **k: silent) is None
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("no such file")
+
+    assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=broken) is None
+    assert overlay.gtk_pill_command({**env, "TALKIES_PILL": "tk"}) is None
+    assert overlay.gtk_pill_command({"TALKIES_GNOME_PYTHON": str(tmp_path / "none")}) is None
+
+
+def test_the_gtk_pill_script_says_unavailable_without_gi(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    script = Path(overlay.__file__).with_name("gtk_pill.py")
+    try:
+        import gi  # noqa: F401
+
+        pytest.skip("this Python has PyGObject")
+    except ImportError:
+        pass
+    done = subprocess.run(
+        [sys.executable, "-I", str(script)],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+    )
+    assert done.returncode == 0
+    assert done.stdout.splitlines()[0] == "unavailable"
