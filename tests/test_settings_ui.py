@@ -181,6 +181,9 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
         ("vad_filter", 1, "true or false"),
         ("offline", "no", "true or false"),
         ("initial_prompt", "Glossary:\nTalkies", "one line"),
+        ("initial_prompt", "Glossary:\rTalkies", "one line"),
+        ("beam_size", float("inf"), "from 1 to 10"),  # JSON 1e309
+        ("cpu_threads", float("nan"), "from 0 to 64"),
         ("initial_prompt", "x" * 1001, "at most 1000"),
     ],
 )
@@ -571,6 +574,8 @@ def test_the_recorders_offered_are_those_this_computer_has(monkeypatch) -> None:
     # TALKIES_RECORDER overrides the setting: Settings has nothing to choose.
     forced = {"TALKIES_RECORDER": "ffmpeg"}
     assert audio.recorder_choices(environ=forced, which=found, macos=True) == ["ffmpeg"]
+    forced = {"TALKIES_RECORDER": "auto"}  # read before the setting too, as "auto"
+    assert audio.recorder_choices(environ=forced, which=found, macos=True) == ["auto"]
 
 
 def test_a_recorder_chosen_applies_at_the_next_recording_never_during_one(
@@ -753,3 +758,87 @@ def test_a_refused_setting_is_not_reported_as_a_fault(tmp_path: Path, monkeypatc
     monkeypatch.setattr("talkies.daemon.notify", lambda *args, **_: notified.append(args))
     assert _set(instance, "beam_size", 99)["ok"] is False
     assert notified == []  # the window says why; no "Something went wrong"
+
+
+def test_a_change_waiting_for_a_recording_is_applied_only_between_requests(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # The service's loop applies it under the operation lock, as start() takes it: a recording
+    # can't start with the old model while the new one is being built.
+    instance, builds, _warmed = _built(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    _set(instance, "beam_size", 4)
+    instance.handle({"command": "cancel"})
+    with instance._operation_lock:  # a start (or any request) under way
+        instance.switch_to_downloaded_model(now=0.0)
+        assert builds == [] and instance._speech_pending is True
+    instance.switch_to_downloaded_model(now=0.0)
+    assert len(builds) == 1 and instance.transcriber.config.beam_size == 4
+
+
+def test_a_warm_up_asked_for_while_one_runs_loads_the_newest_after_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance, "model_ready", lambda: True)
+    started, release = threading.Event(), threading.Event()
+
+    class Cold(FakeTranscriber):
+        def __init__(self, block=False, fail=False) -> None:
+            self.loaded, self.block, self.fail = False, block, fail
+
+        def load(self) -> None:
+            if self.block:
+                started.set()
+                release.wait(5)
+            if self.fail:
+                raise RuntimeError("superseded and broken")
+            self.loaded = True
+
+    instance.transcriber = Cold(block=True, fail=True)
+    instance.warm_model_in_background()
+    assert started.wait(5)
+    newest = Cold()
+    instance.transcriber = newest  # Settings rebuilt it while the old one loads
+    instance.warm_model_in_background()
+    release.set()
+    for _ in range(100):
+        if instance._warming_thread is None:
+            break
+        threading.Event().wait(0.02)
+    assert newest.loaded is True  # the old one's failure didn't stop the new one loading
+
+
+def test_a_failed_gpu_moves_16_bit_whisper_to_a_compute_type_the_cpu_has() -> None:
+    from talkies.config import TranscriptionConfig
+
+    moved = transcriber.on_cpu(TranscriptionConfig(device="cuda", compute_type="float16"))
+    assert (moved.device, moved.compute_type) == ("cpu", "auto")
+    kept = transcriber.on_cpu(TranscriptionConfig(device="cuda", compute_type="float32"))
+    assert (kept.device, kept.compute_type) == ("cpu", "float32")
+
+
+@needs_node
+def test_a_choice_this_computer_lacks_still_shows_so_it_can_be_changed(tmp_path: Path) -> None:
+    # A config from a computer with an NVIDIA GPU, on one without: the row stays, saying so.
+    result = run_page(
+        tmp_path,
+        PAGE.replace(
+            "let settings",
+            "const CHOICES = { device: ['auto'], compute_type: ['auto', 'int8', 'float32'] };"
+            "\nlet settings",
+        )
+        + """
+settings.options = { ...settings.options, device: "cuda", compute_type: "auto" };
+settings.choices = CHOICES;
+await loadSettings();
+go("settings");
+await H.advance(0);
+return { device: select("device").includes(">NVIDIA GPU (CUDA) (not on this computer)<"),
+  auto: select("device").includes('<option value="auto">Automatic<') };
+""",
+        search="?skin=gnome",
+    )
+    assert result == {"device": True, "auto": True}

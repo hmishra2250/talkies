@@ -2764,7 +2764,7 @@ function settingsPage() {
   ]);
   return `<div class="form">
     ${groups.map(([title, rows, note]) => `<div class="sh"><h2>${title}</h2></div><div class="grp">${rows.join("")}</div>${note ? `<p class="note">${note}</p>` : ""}`).join("")}
-    <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where Settings says so. A recording under way is never changed.</p></div>`;
+    <p class="note">${privacyNote(settings)} Changes here apply at once, or at the next recording where Settings says so: a recording under way keeps the recorder, sample rate and speech model it started with.</p></div>`;
 }
 
 /* Transcription: the language, the speech model and the microphone. A choice whose model isn't
@@ -3525,19 +3525,23 @@ const OPTIONS = {
 // On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
 const MAC_OPTION_DETAILS = { cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings" };
 
-// ``offered``: the values this computer has for some (settings.choices); a setting with only
-// one is left out, and the others' choices are those.
+// ``offered``: the values this computer has for some (settings.choices). A setting with only
+// one is left out, unless what is chosen isn't one of them (a config from another computer):
+// then it shows, so another can be picked.
 function optionRows(options, keys, offered = {}) {
+  const here = (key) => offered?.[key] || null;
   return keys
-    .filter((key) => key in options && OPTIONS[key] && !(offered?.[key] && offered[key].length < 2))
+    .filter((key) => key in options && OPTIONS[key] && !(here(key) && here(key).length < 2 && here(key).includes(options[key])))
     .map((key) => {
       let [label, detail, choices] = OPTIONS[key];
       if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
-      if (offered?.[key] && Array.isArray(choices)) choices = choices.filter(([v]) => offered[key].includes(v));
+      if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
       const value = options[key];
       let control;
       if (Array.isArray(choices)) {
-        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value)]];
+        const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];
+        const extra = here(key) && named ? `${named} (not on this computer)` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
+        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, extra]];
         control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
           .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)
           .join("")}</select>`;

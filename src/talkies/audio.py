@@ -581,8 +581,8 @@ def recorder_choices(
 
     environ = os.environ if environ is None else environ
     forced = (environ.get("TALKIES_RECORDER") or "").strip().lower()
-    if forced in RECORDERS:
-        return [forced]
+    if forced:
+        return [forced if forced in RECORDERS else "auto"]  # as recorder_kind reads it
     macos = IS_MACOS if macos is None else macos
     return [
         "auto",

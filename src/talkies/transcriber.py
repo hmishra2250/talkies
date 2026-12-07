@@ -181,7 +181,7 @@ def make_transcriber(
         return ParakeetOrWhisper(engine, replace(resolved, model=whisper_stand_in(config)))
     if fallback and not strict and Transcriber(resolved).preferred_backend()[0] == "cuda":
         gpu = Transcriber(resolved, cpu_fallback=False)
-        return WhisperOnGpu(gpu, replace(config, device="cpu"))
+        return WhisperOnGpu(gpu, on_cpu(config))
     return Transcriber(resolved)
 
 
@@ -388,6 +388,14 @@ CPU_COMPUTE_TYPES = ("auto", "int8", "float32")
 CUDA_COMPUTE_TYPES = ("auto", "int8", "int8_float16", "float16", "float32")
 
 
+def on_cpu(config: TranscriptionConfig) -> TranscriptionConfig:
+    """``config`` moved to the CPU, as a failed GPU hands over: a 16-bit compute type, which
+    the CPU can't load, becomes Automatic (int8)."""
+
+    compute = config.compute_type if config.compute_type in CPU_COMPUTE_TYPES else "auto"
+    return replace(config, device="cpu", compute_type=compute)
+
+
 def device_choices() -> list[str]:
     """Where Settings lets Whisper run here: "auto" alone without an NVIDIA driver (always so
     on a Mac, where Parakeet runs on the GPU with MLX and Whisper on the CPU), else "auto",
@@ -510,7 +518,7 @@ class Transcriber:
                 raise TranscriptionError(f"Transcription failed: {exc}") from exc
             LOG.exception("CUDA inference failed; retrying on CPU")
             self._model = None
-            self.config.device = "cpu"
+            self.config = on_cpu(self.config)
             self.load()
             try:
                 return self._transcribe(audio_path)

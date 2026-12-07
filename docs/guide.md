@@ -816,7 +816,11 @@ one:
   transcribe** (`transcription.device`, `compute_type`, `cpu_threads`, `beam_size`,
   `vad_filter`, `initial_prompt`, `offline`) reload the speech model at once when nothing is
   recording, as choosing another model does, or as soon as the recording under way ends. The
-  model loads again in the background if it was loaded.
+  model loads again in the background if it was loaded. Words after "Glossary:" in the Whisper
+  prompt are spelled your way at once, as dictionary entries are.
+
+The pickers offer common values; any whole number in range works in `config.toml` (beam size 1
+to 10, CPU threads 0 to 64) and shows in Settings as set by hand.
 
 Settings shows only what applies to the computer it runs on. On a Mac, Parakeet runs on the GPU
 with MLX, so there is no device to choose and the CPU threads and precision are Whisper's
@@ -887,7 +891,7 @@ Useful defaults:
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
-| `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else PyAV in-process), `"ffmpeg"` or `"pyav"` |
+| `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else, on a Mac, PyAV in-process), `"ffmpeg"` or `"pyav"` |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
 
 Set names and product vocabulary in `[replacements]` (the Dictionary page writes there too).
@@ -895,7 +899,8 @@ Transforms are under `[named_transforms]` (name = instruction) and their shortcu
 `[transform_keys]` (name = keys); an empty `[named_transforms]` table means none.
 
 The speech model downloads only when you ask: **Download the speech model** on Home (or in the
-Mac menu bar), `talkies download-model`, or `talkies setup`. Once the download finishes, Talkies
+Mac menu bar), `talkies download-model`, or `talkies setup` (or as it loads, if you turn off
+**Never goes online to transcribe**). Once the download finishes, Talkies
 uses the model at once, without a restart.
 
 ## How dictionary spelling works

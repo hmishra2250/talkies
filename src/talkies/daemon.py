@@ -4,6 +4,7 @@ import contextlib
 import functools
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -636,6 +637,8 @@ class TalkiesService:
         self._last_toggle_request = float("-inf")
         self._last_model_activity = time.monotonic()
         self._warming_thread: threading.Thread | None = None
+        self._warm_lock = threading.Lock()
+        self._warm_again = False  # asked to warm while a warm-up ran: once more when it ends
         self.dashboard_url: str | None = None
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
@@ -766,8 +769,14 @@ class TalkiesService:
         warm again at once if the old one was."""
 
         self._close_retired()
-        if self._speech_pending and self._model_idle():
-            self._apply_speech_change()  # chosen in Settings during the recording just ended
+        if self._speech_pending and self._model_idle() and self._operation_lock.acquire(False):
+            # Chosen in Settings during the recording just ended. Under the operation lock, as
+            # start() is: a recording can't begin with the old one while this builds the new.
+            try:
+                if self.active is None:
+                    self._apply_speech_change()
+            finally:
+                self._operation_lock.release()
         current = time.monotonic() if now is None else now
         if current - self._switch_checked < MODEL_CHECK_SECONDS:
             return
@@ -866,7 +875,12 @@ class TalkiesService:
         try:
             while True:
                 transcriber = self.transcriber
-                transcriber.load()
+                try:
+                    transcriber.load()
+                except Exception:
+                    if transcriber is not self.transcriber:
+                        continue  # replaced meanwhile: its failure no longer matters
+                    raise
                 # Settings replaced it while it loaded (two changes in a row): load the new one
                 # too, or the next dictation would wait for it.
                 if transcriber is self.transcriber:
@@ -881,10 +895,25 @@ class TalkiesService:
         if self.transcriber.loaded:
             self._last_model_activity = time.monotonic()
             return
-        if self._warming_thread and self._warming_thread.is_alive():
-            return
-        self._warming_thread = threading.Thread(target=self.warm_model, daemon=True)
-        self._warming_thread.start()
+        with self._warm_lock:
+            if self._warming_thread is not None and self._warming_thread.is_alive():
+                # Loading one that Settings may have replaced since: it loads this one next.
+                self._warm_again = True
+                return
+            self._warm_again = False
+            self._warming_thread = threading.Thread(target=self._warm, daemon=True)
+            self._warming_thread.start()
+
+    def _warm(self) -> None:
+        """The warm-up thread: load the model, and again while a newer one was asked for."""
+
+        while True:
+            self.warm_model()
+            with self._warm_lock:
+                if not self._warm_again:
+                    self._warming_thread = None  # the next ask starts a thread of its own
+                    return
+                self._warm_again = False
 
     def should_recycle_model(self, now: float | None = None) -> bool:
         timeout = self.config.transcription.model_idle_timeout_seconds
@@ -4610,13 +4639,19 @@ class TalkiesService:
             _section, kind, low, high = NUMBERS[key]
             if isinstance(value, bool) or not isinstance(value, int | float):
                 raise ValueError(f"{key} is a number")
+            if not math.isfinite(value) or not low <= value <= high:
+                raise ValueError(f"{key}: from {low:g} to {high:g}")
             if kind is int and value != int(value):
                 raise ValueError(f"{key} is a whole number")
             if not low <= value <= high:
                 raise ValueError(f"{key}: from {low:g} to {high:g}")
             value = kind(value)
         else:
-            if not isinstance(value, str) or "\n" in value or len(value.strip()) > TEXTS[key]:
+            if (
+                not isinstance(value, str)
+                or {"\n", "\r"} & set(value)
+                or len(value.strip()) > TEXTS[key]
+            ):
                 raise ValueError(f"{key}: one line, at most {TEXTS[key]} characters")
             value = value.strip()
             if key == "notes_model_url" and value:
