@@ -184,3 +184,21 @@ return { offered: pane.includes('data-action="send-open"'),
 """,
     )
     assert result == {"offered": False, "said": True}
+
+
+def test_with_no_destinations_the_pane_points_to_settings(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+dests = [];
+H.routes["/api/history"] = () => ({ ok: true, items: [{ id: 7, mode: "note", status: "saved",
+  text: "x", words: 1, created_at: new Date().toISOString(), metadata: {} }] });
+go("history");
+await H.advance(0);
+const pane = nodes.page.querySelector('[data-region="detail"]').innerHTML;
+return { offered: pane.includes('data-action="send-open"'),
+  link: pane.includes('data-page-link="settings">Set up Send to in Settings<') };
+""",
+    )
+    assert result == {"offered": False, "link": True}
