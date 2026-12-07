@@ -141,6 +141,10 @@ _TAP_DISABLED_BY_USER_INPUT = 0xFFFFFFFF
 _V_KEYCODE = 9
 _Z_KEYCODE = 6  # kVK_ANSI_Z
 _FN_KEYCODE = 63
+# The Globe key also sends a plain key down/up with this keycode (0xB3), with no fn flag.
+# That event is what opens the emoji picker (or the "Press 🌐 key to" action) on a tap or a
+# double tap, so hiding only the fn modifier change is not enough.
+_GLOBE_KEYCODE = 179
 _C_KEYCODE = 8
 _M_KEYCODE = 46  # kVK_ANSI_M
 _SHIFT_FLAG = 0x00020000  # kCGEventFlagMaskShift
@@ -301,6 +305,10 @@ class MacHotkeyListener(HotkeyListener):
         Runs on the tap thread for every key event system-wide: no locks, no blocking.
         """
 
+        if keycode == _GLOBE_KEYCODE and event_type in (_KEY_DOWN, _KEY_UP):
+            # Fn's twin Globe key event: hidden with fn, never queued (fn itself drives
+            # dictation through its flags-changed events).
+            return self._swallows_fn()
         if event_type in (_KEY_DOWN, _KEY_UP) and keycode in self._swallowed:
             # A swallowed key stays swallowed through its auto-repeats and its key-up, even
             # when the hold key or modifiers were released first.

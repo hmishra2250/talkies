@@ -211,6 +211,18 @@ def test_lone_fn_is_hidden_from_the_system_when_it_is_the_hold_key() -> None:
     assert "Fn" not in listener._down_tokens
 
 
+def test_globe_key_event_is_hidden_with_fn() -> None:
+    # A tap or double tap of fn also sends keycode 179 down/up; that opens the emoji picker.
+    listener = macos.MacHotkeyListener(lambda _command: None)
+    for _ in range(2):
+        assert listener._on_event(macos._KEY_DOWN, macos._GLOBE_KEYCODE, 0x100, False) is True
+        assert listener._on_event(macos._KEY_UP, macos._GLOBE_KEYCODE, 0x100, False) is True
+    drain_all(listener)
+    assert not listener._down_tokens
+    listener.set_hold_key("Alt_R")
+    assert listener._on_event(macos._KEY_DOWN, macos._GLOBE_KEYCODE, 0x100, False) is False
+
+
 def test_fn_passes_through_when_another_hold_key_is_chosen() -> None:
     listener = macos.MacHotkeyListener(lambda _command: None, hold_key="Alt_R")
     assert listener._on_event(macos._FLAGS_CHANGED, FN, FN_FLAG, False) is False
