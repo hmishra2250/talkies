@@ -259,8 +259,9 @@ FRAME_APPS = frozenset({"mutter-x11-frames"})
 
 
 def active_window(Atspi: Any, pid: int | None = None) -> Any:
-    """The window with the ACTIVE state (the one in front), or None; with ``pid``, only when
-    it belongs to that process (the app dictated into)."""
+    """The window with the ACTIVE state (the one in front), or None; with ``pid``, only that
+    process's (the app dictated into): None when focus has moved to another app. (gnome-shell
+    can call a window of its own active beside the app's, so other apps are passed over.)"""
 
     desktop = Atspi.get_desktop(0)
     for app in _children(desktop):
@@ -269,10 +270,10 @@ def active_window(Atspi: Any, pid: int | None = None) -> Any:
                 continue
         except Exception:  # noqa: BLE001
             continue
+        if pid is not None and _process(app) != pid:
+            continue
         for window in _children(app):
             if _has(window, Atspi.StateType.ACTIVE):
-                if pid is not None and _process(app) != pid:
-                    return None  # focus moved to another app
                 return window
     return None
 

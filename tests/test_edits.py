@@ -539,12 +539,16 @@ def test_the_helper_reads_no_window_of_another_app(monkeypatch) -> None:
         def get_process_id(self):
             return self.pid
 
-    desktop = [App("demo-editor", 7, [Window(False)]), App("demo-chat", 9, [Window(True)])]
+    desktop = [
+        App("gnome-shell", 5, [Window(True)]),  # the shell can say it is active too
+        App("demo-editor", 7, [Window(False)]),
+        App("demo-chat", 9, [Window(True)]),
+    ]
     Atspi = SimpleNamespace(get_desktop=lambda _n: desktop, StateType=SimpleNamespace(ACTIVE=1))
     monkeypatch.setattr(
         linux_context, "_children", lambda node: node if isinstance(node, list) else node.windows
     )
     monkeypatch.setattr(linux_context, "_has", lambda window, _state: window.active)
-    assert linux_context.active_window(Atspi) is desktop[1].windows[0]
-    assert linux_context.active_window(Atspi, 9) is desktop[1].windows[0]
+    assert linux_context.active_window(Atspi) is desktop[0].windows[0]
+    assert linux_context.active_window(Atspi, 9) is desktop[2].windows[0]
     assert linux_context.active_window(Atspi, 7) is None  # focus moved: read nothing
