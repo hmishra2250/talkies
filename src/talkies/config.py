@@ -101,6 +101,17 @@ class BehaviorConfig:
     # CLI's name for one ("sonnet"); empty for its default (Sonnet for Claude Code).
     notes_provider: str = "local"
     notes_provider_model: str = ""
+    # Name meetings after the calendar event they are, and keep who was invited (offered as
+    # speaker names). Off by default. Read on this computer: "system" is Calendar on a Mac
+    # (EventKit; macOS asks once) or GNOME Calendar on Linux (Evolution Data Server); "ics" is
+    # the address in calendar_ics (https, e.g. a Google Calendar secret address, or an .ics
+    # file's path), which Talkies fetches itself at most every 15 minutes.
+    calendar_names: bool = False
+    calendar_source: str = "system"
+    calendar_ics: str = ""
+    # With the calendar on: a brief before each meeting (earlier meetings with the same name or
+    # people, their decisions and open action items), from history on this computer.
+    meeting_brief: bool = False
     spoken_commands: bool = True
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
@@ -230,6 +241,14 @@ notes_model = ""
 # private meetings never are. "local" uses the model above.
 notes_provider = "local"
 notes_provider_model = ""
+# Name meetings after your calendar's events, and offer who was invited as speaker names.
+# Read on this computer: "system" (Calendar on a Mac, GNOME Calendar on Linux) or "ics" (the
+# https address or .ics file in calendar_ics, fetched by Talkies at most every 15 minutes).
+calendar_names = false
+calendar_source = "system"
+calendar_ics = ""
+# Before a meeting: earlier meetings with the same name or people, decisions, open actions.
+meeting_brief = false
 spoken_commands = true
 # Drop um, uh, er and hmm from transcripts.
 remove_fillers = true

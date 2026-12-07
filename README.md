@@ -64,7 +64,9 @@ for its app shows what you actually said, with a button to use that instead.
 ### Meetings with speakers
 
 Record a Zoom, Teams or Meet call without a bot. The transcript appears live; afterwards the
-people on the call are told apart by voice, on this computer, and you name them once.
+people on the call are told apart by voice, on this computer, and you name them once. If you
+turn it on, your calendar names the meeting, offers the invitees as names, and briefs you
+beforehand on earlier meetings' decisions and open action items.
 
 </td>
 </tr>
@@ -131,7 +133,8 @@ never pasted anywhere.
 ### Settings
 
 Speech model, language and microphone; filler and verbal-tic removal; spoken lists and
-corrections; speaker separation; who writes up meetings; style and rewrite by app.
+corrections; speaker separation; who writes up meetings; your calendar; style and rewrite by
+app.
 
 </td>
 </tr>
@@ -410,7 +413,8 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, and **Ask about your meetings** sends the matching excerpts, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it |
 | What Talkies reads on screen for spelling names (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
 | Rewrite by app and Command Mode (local models only, on `localhost`) | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
-| Your templates and folders | |
+| Your templates and folders | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
+| Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | |
 
 - **Private meetings and notes are never sent**, by any of the routes above.
 - **Send-to addresses and keys** (a Slack webhook address and a Notion key let anyone holding
@@ -515,6 +519,11 @@ Known limits:
   "You" and "Them" come from the louder channel while live; people on the call are told apart
   after the meeting, not during it. A reply of a word or two over someone else stays in their
   line. FaceTime calls aren't detected; record them from the menu bar.
+- **Calendar:** macOS reads Calendar's accounts through EventKit; Linux reads GNOME Calendar's
+  through Evolution Data Server; both can use an iCal address or `.ics` file instead. The
+  iCalendar reader covers common recurring rules and time zones, not all of them
+  ([limits](docs/meetings.md#9-calendar-names-and-briefs-done)). The macOS permission prompt
+  has not been tested in an installed app yet.
 - **Cleanup in meetings:** meeting lines keep verbal tics, backtracking and spoken commands as
   said, but "um"/"uh" are dropped (if that switch is on) and your dictionary's spellings apply.
 - **One operation at a time:** the service transcribes one stop at a time.

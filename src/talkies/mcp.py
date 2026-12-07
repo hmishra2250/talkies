@@ -511,6 +511,18 @@ class Server:
         }
         if voices:
             metadata["voices"] = voices
+        if isinstance(metadata.get("calendar"), dict):
+            # The event's name, time and who was invited, by name: not their addresses, nor
+            # the call link (it can carry the meeting's passcode).
+            calendar = metadata["calendar"]
+            metadata["calendar"] = {
+                **{key: calendar[key] for key in ("title", "start", "end") if key in calendar},
+                "attendees": [
+                    str(person.get("name") or "")
+                    for person in calendar.get("attendees") or []
+                    if isinstance(person, dict) and person.get("name")
+                ],
+            }
         if isinstance(metadata.get("segments"), list):  # word times: of no use to an assistant
             metadata["segments"] = [
                 {k: v for k, v in s.items() if k != "words"} for s in metadata["segments"]

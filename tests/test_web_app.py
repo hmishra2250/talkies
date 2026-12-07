@@ -1528,3 +1528,192 @@ return { withNotes, sent, toast,
     assert result["withNotes"] is True and result["without"] is False
     assert result["sent"] == [{"what": "notes"}]
     assert result["toast"].startswith("Notes copied")
+
+
+# The calendar: meeting names, the brief, invitees as speaker names, and Settings.
+BRIEF = """
+const brief = {
+  headline: "2 earlier meetings, 1 open action item",
+  actions: [{ text: "Ana: draft the post", meeting_id: 4 }],
+  decisions: [{ text: "Ship on Friday", meeting_id: 4 }],
+  meetings: [
+    { id: 4, title: "Launch sync", why: "Same meeting", written: true,
+      created_at: new Date().toISOString() },
+    { id: 2, title: "Zoom call", why: "With Ana Lopez", written: false,
+      created_at: new Date().toISOString() },
+  ],
+};
+const allHtml = (el) => el.innerHTML + [...el.children.values()].map(allHtml).join("");
+const event = { title: "Launch sync", start: new Date(Date.now() + 240000).toISOString(),
+  end: new Date(Date.now() + 2040000).toISOString(),
+  attendees: [{ name: "Ana Lopez" }, { name: "Ben Okafor" }] };
+"""
+
+
+def test_a_meeting_named_from_the_calendar_shows_its_brief(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + BRIEF
+        + """
+H.routes["/api/live"] = () => live("A", { app: "Zoom", calendar: { title: "Launch sync" }, brief });
+const named = meeting(4, { metadata: { calendar: { title: "Launch sync" } } });
+H.routes["/api/history"] = () => ({ ok: true, items: [named, meeting(2, { app_name: "Zoom" })] });
+go("meetings");
+await H.advance(0);
+const html = allHtml(nodes.page);
+return {
+  title: nodes.page.querySelector('[data-region="mtg-title"]').innerHTML.includes("Launch sync"),
+  brief: ["Before this meeting", "Ana: draft the post", "Ship on Friday"]
+    .every((text) => html.includes(text)),
+  past: html.includes("Launch sync, 1 min") && html.includes("Zoom call, 1 min"),
+  open: html.includes('data-action="open-item" data-id="4"'),
+};
+""",
+    )
+    assert result == {"title": True, "brief": True, "past": True, "open": True}
+
+
+def test_the_next_meeting_and_its_brief_while_idle(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + BRIEF
+        + """
+H.routes["/api/live"] = () =>
+  ({ ok: true, active: false, segments: [], upcoming: { event, brief } });
+go("meetings");
+await H.advance(0);
+const html = allHtml(nodes.page);
+return {
+  next: html.includes("Up next: Launch sync"),
+  who: html.includes("From your calendar, with Ana Lopez, Ben Okafor."),
+  brief: html.includes("2 earlier meetings, 1 open action item")
+    && html.includes("no notes written up"),
+};
+""",
+    )
+    assert result == {"next": True, "who": True, "brief": True}
+
+
+def test_invitees_are_offered_as_speaker_names(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + BRIEF
+        + """
+const item = meeting(7, { metadata: {
+  segments: [{ start: 0, end: 2, text: "Hi", speaker: "them", voice: "them-1" },
+             { start: 2, end: 4, text: "Yo", speaker: "them", voice: "them-2" }],
+  voices: { "them-1": { name: "Ana Lopez", seconds: 40 }, "them-2": { name: null, seconds: 30 } },
+  calendar: { title: "Launch sync", attendees: [{ name: "Ana Lopez" }, { name: "Ben Okafor" }] },
+} });
+H.routes["/api/history"] = () => ({ ok: true, items: [item] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item });
+H.routes["/api/transcripts/7/voices"] = ({ body }) => ({ ok: true, item });
+go("history");
+await H.advance(0);
+await openItem(7);
+await H.advance(0);
+const html = allHtml(nodes.page);
+await click({ action: "voice-accept", voice: "them-2", name: "Ben Okafor" });
+await H.advance(0);
+return {
+  button: html.includes('data-action="voice-accept" data-voice="them-2" data-name="Ben Okafor"'),
+  listed: html.includes('<datalist id="voice-names"><option value="Ben Okafor">'),
+  note: html.includes("Invited: Ben Okafor."),
+  sent: H.sent("/api/transcripts/7/voices").map((request) => request.body),
+  pure: invitedNames({ attendees: [{ name: "Ana Lopez" }] }, {}),
+};
+""",
+    )
+    assert result == {
+        "button": True,
+        "listed": True,
+        "note": True,
+        "sent": [{"voice": "them-2", "name": "Ben Okafor"}],
+        "pure": {"invited": ["Ana Lopez"], "byVoice": {"them": "Ana Lopez"}},
+    }
+
+
+def test_the_calendar_settings(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + BRIEF
+        + """
+let calendar = { names: false, source: "system", address: "", brief: false };
+const settings = () =>
+  ({ replacements: [], snippets: [], background: "rich", calendar: { ...calendar } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
+H.routes["/api/options"] = ({ body }) => {
+  const key = { calendar_names: "names", calendar_source: "source", calendar_ics: "address",
+    meeting_brief: "brief" }[body.key];
+  calendar[key] = body.key === "calendar_ics" ? "https://calendar.example.com/…" : body.value;
+  return { ok: true, settings: settings() };
+};
+H.routes["/api/calendar"] = () => ({ ok: true,
+  state: calendar.source === "ics" ? "ok" : "permission", source: calendar.source, events: 3,
+  next: { title: "Launch sync", start: new Date().toISOString() },
+  ...(calendar.address ? { refresh_error: "The calendar address answered 404 Not Found",
+    fetched_at: new Date().toISOString() } : {}),
+  message: "Talkies needs access to your calendars" });
+H.routes["/api/calendar/allow"] = () => ({ ok: true, asking: true });
+go("settings");
+await loadSettings();
+await H.advance(0);
+const off = allHtml(nodes.page);
+const toggle = { dataset: { action: "calendar-option", key: "calendar_names" },
+  getAttribute: () => "false" };
+await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? toggle : null) } });
+await H.advance(0);
+const on = allHtml(nodes.page);
+await click({ action: "calendar-allow" });
+onChange({ target: { dataset: { input: "calendar-source" }, value: "ics" } });
+await H.advance(0);
+const ics = allHtml(nodes.page);
+calendar.address = "https://calendar.example.com/…";
+await loadSettings();
+await loadCalendar();
+await H.advance(0);
+const saved = allHtml(nodes.page);
+await click({ action: "calendar-remove" });
+await H.advance(0);
+return {
+  offOnlySwitch: off.includes("Names meetings from your calendar")
+    && off.includes('data-input="calendar-source"') // chosen before turning it on
+    && !off.includes("Briefs you before meetings"),
+  saved: saved.includes("Using https://calendar.example.com/….")
+    && saved.includes('data-action="calendar-remove"')
+    && saved.includes("404 Not Found: using the copy from"),
+  onRows: ["Briefs you before meetings", "Allow access", 'data-input="calendar-source"']
+    .every((text) => on.includes(text)),
+  icsRows: ics.includes('data-form="calendar-ics"')
+    && ics.includes("Reading your calendar address: 3 events today."),
+  sent: H.requests.filter((r) => r.method === "POST").map((r) => [r.path, r.body]),
+};
+""",
+    )
+    assert result == {
+        "offOnlySwitch": True,
+        "onRows": True,
+        "icsRows": True,
+        "saved": True,
+        "sent": [
+            ["/api/options", {"key": "calendar_names", "value": True}],
+            ["/api/calendar/allow", {}],
+            ["/api/options", {"key": "calendar_source", "value": "ics"}],
+            ["/api/options", {"key": "calendar_ics", "value": ""}],
+        ],
+    }
+
+
+def test_a_live_call_without_a_calendar_event_is_named_after_its_app(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+return [meetingTitle({ app: "Zoom" }), meetingTitle({ app_name: "Teams" }), meetingTitle({})];
+""",
+    )
+    assert result == ["Zoom call", "Teams call", "Meeting"]
