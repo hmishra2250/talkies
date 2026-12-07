@@ -490,14 +490,90 @@ def test_linux_font_registration_uses_fontconfig_and_never_raises() -> None:
         FcConfigGetCurrent = _Fn("current", 1234)
         FcConfigAppFontAddFile = _Fn("add", 1)
 
-    assert overlay._register_bundled_fonts(lambda _name: FakeFontconfig()) is True
+    assert overlay._register_bundled_fonts(lambda _name: FakeFontconfig()) == {"label", "quiet"}
     assert calls[0] == ("current",)
-    assert calls[1][0] == "add" and calls[1][2].endswith(b"AtkinsonHyperlegibleNext.ttf")
+    added = sorted(call[2].decode() for call in calls[1:])
+    assert [Path(name).name for name in added] == [
+        "AtkinsonHyperlegibleNext-Medium.ttf",
+        "AtkinsonHyperlegibleNext-SemiBold.ttf",
+    ]
 
     def missing(_name: str) -> Any:
         raise OSError("no fontconfig")
 
-    assert overlay._register_bundled_fonts(missing) is False
+    assert overlay._register_bundled_fonts(missing) == set()
+
+
+def _family_names(path: Path) -> set[str]:
+    """The family names (name IDs 1 and 16) in a font's name table."""
+
+    import struct
+
+    data = path.read_bytes()
+    (tables,) = struct.unpack(">H", data[4:6])
+    for i in range(tables):
+        tag, _sum, offset, _length = struct.unpack(">4sIII", data[12 + 16 * i : 28 + 16 * i])
+        if tag == b"name":
+            break
+    _format, count, strings = struct.unpack(">HHH", data[offset : offset + 6])
+    names = set()
+    for i in range(count):
+        record = data[offset + 6 + 12 * i : offset + 18 + 12 * i]
+        platform, _enc, _lang, name_id, length, start = struct.unpack(">HHHHHH", record)
+        if name_id in (1, 16) and platform == 3:
+            raw = data[offset + strings + start : offset + strings + start + length]
+            names.add(raw.decode("utf-16-be"))
+    return names
+
+
+def test_the_pill_fonts_are_static_cuts_named_as_tk_asks_for_them() -> None:
+    web = Path(overlay.__file__).parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
+    assert overlay.font_file_is_variable(web)  # the cause of the ghosted label
+    for role, (_file, family) in overlay._PILL_FACES.items():
+        path = overlay._pill_font_path(role)
+        assert path.is_file() and not overlay.font_file_is_variable(path)
+        assert family in _family_names(path)
+        assert (path.parent / "AtkinsonHyperlegibleNext-OFL.txt").is_file()
+    assert overlay.font_file_is_variable(Path("/no/such/font.ttf"))
+
+
+def test_the_pill_never_asks_for_bold_from_a_variable_face() -> None:
+    families = {"Cantarell", "Ubuntu Sans", "Noto Sans", "Adwaita Sans"}
+    static = {"Cantarell", "Noto Sans"}  # Adwaita Sans and Ubuntu Sans are variable
+    every = overlay.pill_fonts({"label", "quiet"}, families, static.__contains__)
+    assert every == {
+        "label": overlay.PillFont("Atkinson Hyperlegible Next SemiBold", "normal"),
+        "quiet": overlay.PillFont("Atkinson Hyperlegible Next Medium", "normal"),
+    }
+    # Without the files: bold only from a static cut, so Cantarell, not Adwaita Sans.
+    none = overlay.pill_fonts(set(), families, static.__contains__)
+    assert none["label"] == overlay.PillFont("Cantarell", "bold")
+    assert none["quiet"] == overlay.PillFont("Adwaita Sans", "normal")
+    # Only variable faces: regular weight, never a smeared bold.
+    variable = overlay.pill_fonts(set(), {"Adwaita Sans"}, lambda _f: False)
+    assert variable["label"] == overlay.PillFont("Adwaita Sans", "normal")
+    assert overlay.pill_fonts(set(), set(), lambda _f: True, "Sans")["label"] == (
+        overlay.PillFont("Sans", "normal")
+    )
+    for registered in (set(), {"label"}, {"quiet"}, {"label", "quiet"}):
+        for chosen in overlay.pill_fonts(registered, families, static.__contains__).values():
+            assert chosen.weight == "normal" or chosen.family in static
+            assert not (chosen.family.startswith("Atkinson") and chosen.weight == "bold")
+
+
+def test_a_static_bold_is_told_from_a_variable_one(tmp_path: Path) -> None:
+    web = Path(overlay.__file__).parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
+    cut = overlay._pill_font_path("label")
+    answers = {"Cantarell": f"Cantarell\n{cut}", "Ubuntu Sans": f"Ubuntu Sans\n{web}"}
+    answers["Adwaita Sans"] = f"Noto Sans\n{cut}"  # substituted: not its own bold
+
+    def run(cmd: list[str], **_kwargs: Any) -> Any:
+        return SimpleNamespace(stdout=answers[cmd[-1].split(":")[0]])
+
+    assert overlay._static_bold("Cantarell", run)
+    assert not overlay._static_bold("Ubuntu Sans", run)
+    assert not overlay._static_bold("Adwaita Sans", run)
+    assert not overlay._static_bold("Inter", lambda *a, **k: (_ for _ in ()).throw(OSError()))
 
 
 def test_the_pill_level_follows_the_microphone() -> None:

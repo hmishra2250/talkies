@@ -850,9 +850,19 @@ _OSD_AQUA = "#85ced1"  # Aqua Splash: the microphone is live, nothing else
 _OSD_OK = "#7fd6aa"  # the done check
 _OSD_ERROR = "#e0574a"  # coral: the error dot
 
-# Atkinson Hyperlegible Next ships with Talkies (src/talkies/web/fonts); it is added to
-# fontconfig for this process only, so Tk can use it without installing anything.
-_OSD_FONT_FAMILIES = ("Atkinson Hyperlegible Next", "Adwaita Sans", "Cantarell", "Inter")
+# The pill's type: Atkinson Hyperlegible Next at the Mac pill's weights, 600 for the label and 500
+# for the clock and details. The bundled face (web/fonts) is a variable font, and Tk on X11 (Xft)
+# can't pick an instance of one: asked for bold it smears the regular outline into a ghosted,
+# doubled word. So the pill has two static cuts of it (assets/pill-fonts, OFL, no reserved name),
+# each its own family, asked for at weight "normal". They are added to fontconfig for the
+# overlay process only, so nothing is installed. Tk is never asked for bold from a variable face.
+_PILL_FONT_DIR = ("assets", "pill-fonts")
+_PILL_FACES = {
+    "label": ("AtkinsonHyperlegibleNext-SemiBold.ttf", "Atkinson Hyperlegible Next SemiBold"),
+    "quiet": ("AtkinsonHyperlegibleNext-Medium.ttf", "Atkinson Hyperlegible Next Medium"),
+}
+# Without those files: a system face, bold only where its bold is a real, static cut.
+_PILL_FALLBACK_FAMILIES = ("Adwaita Sans", "Cantarell", "Inter", "Noto Sans", "DejaVu Sans")
 _OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open", "record_meeting": "Record"}
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
@@ -1062,14 +1072,19 @@ class _XShape:
         self.x11.XFlush(self.display)
 
 
-def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> bool:
-    """Add the bundled UI face to fontconfig for this process; False if that is not possible."""
-
+def _pill_font_path(role: str) -> Any:
     from pathlib import Path
 
-    path = Path(__file__).resolve().parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
-    if not path.is_file():
-        return False
+    return Path(__file__).resolve().parent.joinpath(*_PILL_FONT_DIR, _PILL_FACES[role][0])
+
+
+def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> set[str]:
+    """Add the pill's static faces to fontconfig for this process; the roles that were added."""
+
+    paths = {role: _pill_font_path(role) for role in _PILL_FACES}
+    paths = {role: path for role, path in paths.items() if path.is_file()}
+    if not paths:
+        return set()
     try:
         import ctypes
         import ctypes.util
@@ -1083,18 +1098,84 @@ def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> bool:
         fontconfig.FcConfigGetCurrent.restype = ctypes.c_void_p
         fontconfig.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         config = fontconfig.FcConfigGetCurrent()
-        return bool(fontconfig.FcConfigAppFontAddFile(config, str(path).encode()))
+        return {
+            role
+            for role, path in paths.items()
+            if fontconfig.FcConfigAppFontAddFile(config, str(path).encode())
+        }
     except Exception:
-        LOG.debug("Could not add the bundled font to fontconfig", exc_info=True)
+        LOG.debug("Could not add the pill's fonts to fontconfig", exc_info=True)
+        return set()
+
+
+def font_file_is_variable(path: Any) -> bool:
+    """Whether a TrueType/OpenType file has variations (an fvar table). Unreadable files, and
+    collections, count as variable: the caller then doesn't ask for bold."""
+
+    import struct
+
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(12)
+            if len(header) < 12 or header[:4] == b"ttcf":
+                return True
+            (tables,) = struct.unpack(">H", header[4:6])
+            records = handle.read(16 * tables)
+    except OSError:
+        return True
+    return any(records[i : i + 4] == b"fvar" for i in range(0, len(records), 16))
+
+
+def _static_bold(family: str, run: Callable[..., Any] | None = None) -> bool:
+    """Whether fontconfig's bold for ``family`` is that family's own static bold cut."""
+
+    import subprocess
+
+    run = run or subprocess.run
+    try:
+        done = run(
+            ["fc-match", "-f", "%{family[0]}\n%{file}", f"{family}:weight=bold"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        matched, path = (str(done.stdout or "").split("\n", 1) + [""])[:2]
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
+    return matched.strip().casefold() == family.casefold() and not font_file_is_variable(path)
 
 
-def _osd_font_family(font_module: Any, root: Any) -> str:
-    available = set(font_module.families(root))
-    for family in _OSD_FONT_FAMILIES:
-        if family in available:
-            return family
-    return str(font_module.nametofont("TkDefaultFont").actual("family"))
+@dataclass(frozen=True, slots=True)
+class PillFont:
+    family: str
+    weight: str  # "normal" or "bold": Tk's two weights
+
+
+def pill_fonts(
+    registered: set[str],
+    available: set[str],
+    static_bold: Callable[[str], bool],
+    default: str = "TkDefaultFont",
+) -> dict[str, PillFont]:
+    """The pill's fonts by role ("label", "quiet"): the bundled static cuts, else a system face.
+
+    Bold is asked for only from a family whose bold is a real static cut (``static_bold``); a
+    variable face, or one without a bold, is used at its regular weight rather than smeared.
+    """
+
+    fallback = next((f for f in _PILL_FALLBACK_FAMILIES if f in available), default)
+    fonts = {}
+    for role in _PILL_FACES:
+        if role in registered:
+            fonts[role] = PillFont(_PILL_FACES[role][1], "normal")
+        elif role == "label":
+            bold = next(
+                (f for f in _PILL_FALLBACK_FAMILIES if f in available and static_bold(f)), None
+            )
+            fonts[role] = PillFont(bold, "bold") if bold else PillFont(fallback, "normal")
+        else:
+            fonts[role] = PillFont(fallback, "normal")
+    return fonts
 
 
 def _run_overlay(state_queue: Any, action_queue: Any) -> None:
@@ -1104,7 +1185,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     except Exception:
         return
 
-    _register_bundled_fonts()  # before Tk lists the font families
+    registered = _register_bundled_fonts()  # before Tk lists the font families
     try:
         root = tk.Tk()
     except Exception:
@@ -1121,10 +1202,16 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         window.attributes("-type", "notification")
     window.configure(bg=_OSD_BG, takefocus=0)
 
-    family = _osd_font_family(font, root)
-    label_font = font.Font(root, family=family, size=-15, weight="bold")
-    meta_font = font.Font(root, family=family, size=-15)
-    button_font = font.Font(root, family=family, size=-14, weight="bold")
+    fonts = pill_fonts(
+        registered,
+        set(font.families(root)) if len(registered) < len(_PILL_FACES) else set(),
+        _static_bold,
+        str(font.nametofont("TkDefaultFont").actual("family")),
+    )
+    label_face, quiet_face = fonts["label"], fonts["quiet"]
+    label_font = font.Font(root, family=label_face.family, size=-15, weight=label_face.weight)
+    meta_font = font.Font(root, family=quiet_face.family, size=-15, weight=quiet_face.weight)
+    button_font = font.Font(root, family=label_face.family, size=-14, weight=label_face.weight)
 
     canvas = tk.Canvas(
         window,
