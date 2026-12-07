@@ -463,6 +463,48 @@ SWITCHES = (
 )
 
 
+class _Edit:
+    """One edit by a model, for Cancel: its event, and the CLI processes it started.
+
+    A CLI passes the gate (llm.cli.run_cli) just before it sends the text. Registering there
+    and stopping here happen under one lock, so a process is either seen by Cancel or refused
+    before it sends anything; once the edit is over (closed), nothing more is sent for it.
+    """
+
+    def __init__(self) -> None:
+        self.cancel = threading.Event()
+        self._lock = threading.Lock()
+        self._kills: list[Callable[[], None]] = []
+        self._closed = False
+
+    def gate(self, kill: Callable[[], None]) -> Callable[[], None]:
+        with self._lock:
+            if self._closed or self.cancel.is_set():
+                raise ProviderError("Cancelled before anything was sent")
+            self._kills.append(kill)
+
+        def release() -> None:
+            with self._lock:
+                if kill in self._kills:
+                    self._kills.remove(kill)
+
+        return release
+
+    def stop(self) -> None:
+        with self._lock:
+            self.cancel.set()
+            kills, self._kills = self._kills, []
+        for kill in kills:
+            kill()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            kills, self._kills = self._kills, []
+        for kill in kills:
+            kill()
+
+
 class TalkiesService:
     def __init__(self, config: Config | None = None) -> None:
         ensure_user_dirs()
@@ -508,8 +550,7 @@ class TalkiesService:
         # the pill (or `talkies cancel`) sets the event and kills a CLI's run. Read outside the
         # operation lock, which the edit holds.
         self._edit_lock = threading.Lock()
-        self._edit_cancel: threading.Event | None = None
-        self._edit_kills: list[Callable[[], None]] = []
+        self._edits: set[_Edit] = set()  # the edits a model is doing now (Cancel stops them)
         self._sending: dict[int, set[Callable[[], None]]] = {}
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
@@ -766,7 +807,7 @@ class TalkiesService:
                 for name in self.config.named_transforms
             ],
             # A model is editing text: the menu and pill offer Cancel.
-            "editing": self._edit_cancel is not None,
+            "editing": bool(self._edits),
             # With the hold key held, records a voice note (Fn+N); Linux has a shortcut instead.
             "note_key": self.config.behavior.note_key if IS_MACOS else None,
             "meeting_detected": (
@@ -1674,7 +1715,7 @@ class TalkiesService:
             timeout = timeout_seconds(behavior.transform_timeout_seconds)
         if cloud is not None and label in {"Rewriting", "Polishing"}:
             label = f"{label} with {cloud.name}"
-        with self._editing(label, detail=_app_label(app_name or app), announce=announce) as cancel:
+        with self._editing(label, detail=_app_label(app_name or app), announce=announce) as edit:
             result = rewrite(
                 text,
                 app,
@@ -1686,8 +1727,8 @@ class TalkiesService:
                 ask=chat,
                 clean=_strip_fences,
                 cloud=cloud,
-                cancel=cancel,
-                gate=self._edit_gate,
+                cancel=edit.cancel,
+                gate=edit.gate,
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
             )
@@ -1711,12 +1752,13 @@ class TalkiesService:
     @contextlib.contextmanager
     def _editing(self, label: str, *, detail: str = "", announce: bool = True) -> Any:
         """While a model edits: the pill says what is happening, counts the seconds once it
-        takes a while, and offers Cancel, which sets the event this yields."""
+        takes a while, and offers Cancel. Yields the edit: its cancel event, and the gate its
+        CLI passes before sending anything."""
 
-        cancel = threading.Event()
+        edit = _Edit()
+        cancel = edit.cancel
         with self._edit_lock:
-            self._edit_cancel = cancel
-            self._edit_kills = []
+            self._edits.add(edit)
         shown = threading.Lock()
         finished = threading.Event()
         started = time.monotonic()
@@ -1739,44 +1781,26 @@ class TalkiesService:
             show()
             threading.Thread(target=count, name="talkies-edit-progress", daemon=True).start()
         try:
-            yield cancel
+            yield edit
         finally:
             with shown:
                 finished.set()
             with self._edit_lock:
-                self._edit_cancel = None
-                self._edit_kills = []
-
-    def _edit_gate(self, kill: Callable[[], None]) -> Callable[[], None]:
-        """A CLI's gate (llm.cli.run_cli), called just before the text is sent: its kill is
-        kept for Cancel, and a Cancel already pressed stops it before anything is sent."""
-
-        with self._edit_lock:
-            cancel = self._edit_cancel
-            if cancel is not None and cancel.is_set():
-                raise ProviderError("Cancelled before anything was sent")
-            self._edit_kills.append(kill)
-
-        def release() -> None:
-            with self._edit_lock:
-                if kill in self._edit_kills:
-                    self._edit_kills.remove(kill)
-
-        return release
+                self._edits.discard(edit)
+            # A CLI still running (the caller gave up waiting) is stopped, and one not yet
+            # started never sends.
+            edit.close()
 
     def cancel_edit(self) -> bool:
-        """Stop the model editing text now, if one is; whether one was."""
+        """Stop every edit a model is doing now; whether there was one."""
 
         with self._edit_lock:
-            cancel = self._edit_cancel
-            kills = list(self._edit_kills)
-        if cancel is None:
-            return False
-        cancel.set()
-        for kill in kills:
-            kill()
-        LOG.info("Edit cancelled")
-        return True
+            edits = list(self._edits)
+        for edit in edits:
+            edit.stop()
+        if edits:
+            LOG.info("Edit cancelled")
+        return bool(edits)
 
     def _edit_text(
         self, system: str, prompt: str, *, label: str, timeout: float = COMMAND_TIMEOUT
@@ -1793,8 +1817,8 @@ class TalkiesService:
             raise ValueError(f"{name} isn't installed: choose another way to edit text in Settings")
         if cloud is not None:
             who = {"model": cloud.name, "server": cloud.program, "destination": cloud.company}
-            work: Callable[[], str] = lambda: cloud.complete(  # noqa: E731
-                system, prompt, timeout=timeout, gate=self._edit_gate
+            work: Callable[[str], str] = lambda gate: cloud.complete(  # noqa: E731
+                system, prompt, timeout=timeout, gate=gate
             )
             label = f"{label} with {cloud.name}"
         else:
@@ -1802,10 +1826,11 @@ class TalkiesService:
             if local is None:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
-            work = lambda: chat(local, system, prompt, timeout=timeout)  # noqa: E731
-        with self._editing(label) as cancel:
+            work = lambda _gate: chat(local, system, prompt, timeout=timeout)  # noqa: E731
+        with self._editing(label) as edit:
+            cancel = edit.cancel
             try:
-                reply = run_cancellable(work, timeout=timeout + 1, cancel=cancel)
+                reply = run_cancellable(lambda: work(edit.gate), timeout=timeout + 1, cancel=cancel)
             except TimeoutError as exc:
                 raise ValueError("The model took too long") from exc
             except ProviderError as exc:
@@ -4042,6 +4067,20 @@ class Daemon:
             self.dashboard = None
         stop_overlay()
 
+    def _pill_action(self, action: str) -> None:
+        """A button on the pill. Cancel at once; anything else on its own thread, since Stop
+        can go on to a rewrite that takes seconds, and the pill's Cancel must reach it."""
+
+        if action == "cancel":
+            self.service.handle({"command": action})
+            return
+        threading.Thread(
+            target=self.service.handle,
+            args=({"command": action},),
+            name="talkies-pill-action",
+            daemon=True,
+        ).start()
+
     def _create_hotkey_listener(self) -> HotkeyListener | None:
         behavior = self.service.config.behavior
         if not behavior.hold_hotkey:
@@ -4053,9 +4092,13 @@ class Daemon:
             kind, _, name = action.partition(":")
             if kind == "transform_start":
                 # A transform's shortcut held: dictate, then the transform rewrites it.
-                self.service.handle(
+                response = self.service.handle(
                     {"command": "start", "mode": "dictation", "transform": name, "source": "hotkey"}
                 )
+                if not response.get("ok") and listener:
+                    # Refused (a meeting is recording, say): this press's release, or Esc,
+                    # must not stop or cancel what is running.
+                    listener[0].shortcuts.cancel()
                 return
             if kind in {"transform_tap", "transform_stop"}:
                 # The model may take seconds: off the key thread, so Esc and the talk key
@@ -4149,7 +4192,7 @@ class Daemon:
         # Key-repeat can launch several shortcut clients before debounce handles them.
         self.server.listen(64)
         self.server.settimeout(1)
-        start_overlay(lambda action: self.service.handle({"command": action}))
+        start_overlay(self._pill_action)
         if self.service.config.behavior.meeting_detection in {"notify", "auto"}:
             threading.Thread(
                 target=self._watch_meetings, name="talkies-meetings", daemon=True

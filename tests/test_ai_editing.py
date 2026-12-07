@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_service import service
 
-from talkies import cleanup, transforms
+from talkies import cleanup, hotkeys, transforms
 from talkies.config import Config, config_dir, load_config
 from talkies.hotkeys import (
     KEY_PRESS,
@@ -261,10 +261,33 @@ def test_cancel_leaves_a_selection_as_it_was(tmp_path: Path, monkeypatch) -> Non
 
 def test_cancel_before_the_text_is_sent_sends_nothing(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    with instance._editing("Rewriting", announce=False) as cancel:
-        cancel.set()
+    with instance._editing("Rewriting", announce=False) as edit:
+        assert instance.cancel_edit() is True
         with pytest.raises(ProviderError):
-            instance._edit_gate(lambda: None)
+            edit.gate(lambda: None)
+    # Once the edit is over (its caller gave up waiting), a CLI still starting sends nothing,
+    # and one already running is stopped.
+    killed: list[str] = []
+    with instance._editing("Rewriting", announce=False) as edit:
+        edit.gate(lambda: killed.append("running"))
+    assert killed == ["running"]
+    with pytest.raises(ProviderError):
+        edit.gate(lambda: None)
+    assert instance.cancel_edit() is False
+
+
+def test_cancel_stops_every_edit_running(tmp_path: Path, monkeypatch) -> None:
+    # A History retry alongside a transform: Cancel reaches both, and the first to finish
+    # does not take Cancel away from the other.
+    instance = service(tmp_path, monkeypatch)
+    killed: list[str] = []
+    with instance._editing("One", announce=False) as one:
+        with instance._editing("Two", announce=False) as two:
+            two.gate(lambda: killed.append("two"))()  # its CLI finished: released
+        one.gate(lambda: killed.append("one"))
+        assert instance.status()["editing"] is True
+        assert instance.cancel_edit() is True
+    assert killed == ["one"] and one.cancel.is_set()
 
 
 def test_run_cancellable_returns_raises_times_out_and_cancels() -> None:
@@ -828,12 +851,13 @@ def test_talkies_transform_runs_one_or_lists_them(monkeypatch, capsys) -> None:
         sent.append(request)
         if request["command"] == "status":
             return {"ok": True, "transforms": [{"name": "Fix grammar", "key": "Control+Alt+g"}]}
-        return {"ok": True, "text": "Fixed text."}
+        return {"ok": True, "working": True, "transform": "Fix grammar"}
 
     monkeypatch.setattr(cli, "send_request", send)
-    assert cli.main(["transform", "Fix", "grammar"]) == 0
-    assert sent[-1] == {"command": "transform", "name": "Fix grammar"}
-    assert capsys.readouterr().out == "Fixed text.\n"
+    assert cli.main(["transform", "fix", "grammar"]) == 0
+    # In the background: the service stays free for `talkies cancel` meanwhile.
+    assert sent[-1] == {"command": "transform", "name": "fix grammar", "background": True}
+    assert capsys.readouterr().out.startswith("Rewriting the selection with Fix grammar: ")
     assert cli.main(["transform"]) == 0
     assert "Fix grammar  (Control+Alt+g)" in capsys.readouterr().out
 
@@ -850,3 +874,62 @@ def test_the_linux_top_bar_menu_runs_a_transform() -> None:
         "name": "Fix grammar",
         "background": True,
     }
+
+
+def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monkeypatch) -> None:
+    # A transform's shortcut held during a meeting: the start is refused, and that press's
+    # release (or Esc) must not then stop or cancel the meeting.
+    from talkies import daemon
+
+    class Service:
+        config = Config()
+
+        def handle(self, request):
+            return {"ok": False, "error": "A meeting is recording"}
+
+    made: list = []
+
+    class Listener:
+        def __init__(self, callback, **_kwargs):
+            self.callback = callback
+            self.shortcuts = hotkeys.ShortcutMachine({"Fix grammar": "Control+Alt+g"})
+            made.append(self)
+
+    monkeypatch.setattr(daemon, "IS_MACOS", False)
+    monkeypatch.setattr(daemon, "XInputHotkeyListener", Listener)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
+    instance = daemon.Daemon.__new__(daemon.Daemon)
+    instance.service = Service()
+    instance._create_hotkey_listener()
+    machine = made[0].shortcuts
+    for key in ("Control_L", "Alt_L", "g"):
+        machine.feed(hotkeys.KeyEvent(hotkeys.KEY_PRESS, key, 0.0))
+    started = machine.tick(1.0)
+    assert [a.command for a in started] == ["transform_start:Fix grammar"]
+    made[0].callback(started[0].command)
+    assert machine.recording is False  # Esc is not taken as "cancel" for it
+    released = machine.feed(hotkeys.KeyEvent(hotkeys.KEY_RELEASE, "g", 1.1))
+    assert released == []
+
+
+def test_pill_buttons_other_than_cancel_run_off_the_pills_thread(monkeypatch) -> None:
+    from talkies import daemon
+
+    seen: list[tuple[str, str]] = []
+    done = threading.Event()
+
+    class Service:
+        def handle(self, request):
+            seen.append((request["command"], threading.current_thread().name))
+            if request["command"] == "stop":
+                done.set()
+            return {"ok": True}
+
+    instance = daemon.Daemon.__new__(daemon.Daemon)
+    instance.service = Service()
+    instance._pill_action("cancel")
+    instance._pill_action("stop")
+    assert done.wait(5)
+    assert seen[0] == ("cancel", threading.current_thread().name)
+    assert seen[1] == ("stop", "talkies-pill-action")

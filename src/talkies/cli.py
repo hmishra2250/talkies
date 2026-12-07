@@ -1216,7 +1216,16 @@ def _transform(name: str) -> int:
     """`talkies transform NAME` rewrites the selection; `talkies transform` lists them."""
 
     if name.strip():
-        return print_response(send_request({"command": "transform", "name": name}), quiet=False)
+        # In the background, so the service stays free meanwhile: `talkies cancel` (or Cancel on
+        # the pill) stops it.
+        response = send_request({"command": "transform", "name": name, "background": True})
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+        print(
+            f"Rewriting the selection with {response.get('transform') or name}: it is replaced "
+            "when the model answers. talkies cancel stops it."
+        )
+        return 0
     response = send_request({"command": "status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
