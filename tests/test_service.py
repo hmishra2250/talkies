@@ -770,7 +770,7 @@ def _all_speech(mono, rate):  # the fake recordings are tones: the voice detecto
 @pytest.mark.parametrize("channels", ["mixed", "separate"])
 def test_meeting_is_transcribed_live_and_labelled(tmp_path: Path, monkeypatch, channels) -> None:
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.meeting_channels = channels
+    instance.config.behavior.separate_channels = channels == "separate"
     instance.recorder = StereoMeetingRecorder()
     instance.transcriber = LiveTranscriber()
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
@@ -809,8 +809,9 @@ def test_live_transcript_answers_while_idle(tmp_path: Path, monkeypatch) -> None
     }
 
 
-def _live_meeting(tmp_path: Path, monkeypatch) -> TalkiesService:
+def _live_meeting(tmp_path: Path, monkeypatch, *, apart: bool = False) -> TalkiesService:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.separate_channels = apart
     monkeypatch.setattr("talkies.live.find_speech", _all_speech)
     instance.recorder = StereoMeetingRecorder()
     instance.transcriber = LiveTranscriber()
@@ -2417,12 +2418,12 @@ def test_transcribing_a_meeting_again_keeps_the_names_of_its_voices(tmp_path, mo
 def test_meetings_are_mixed_unless_the_channels_are_set_apart(tmp_path, monkeypatch) -> None:
     from talkies.config import BehaviorConfig
 
-    assert BehaviorConfig().meeting_channels == "mixed"
+    assert BehaviorConfig().separate_channels is False
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
     assert instance.active.live.by_channel is False
     instance.handle({"command": "cancel"})
-    instance.config.behavior.meeting_channels = "separate"
+    instance.config.behavior.separate_channels = True
     instance.handle({"command": "start", "mode": "meeting"})
     assert instance.active.live.by_channel is True
     instance.handle({"command": "cancel"})
@@ -2445,7 +2446,7 @@ def test_transcribe_again_mixes_the_channels_unless_set_apart(
             made.append(self.by_channel)
 
     monkeypatch.setattr("talkies.daemon.LiveTranscript", Watched)
-    instance.config.behavior.meeting_channels = channels
+    instance.config.behavior.separate_channels = channels == "separate"
     instance.handle({"command": "retry_transcript", "transcript_id": finished["transcript_id"]})
     assert made == [channels == "separate"]
 
@@ -3045,3 +3046,23 @@ def test_a_meeting_fills_its_holes_with_the_transcribers_careful_pass() -> None:
     _careful(Words())("samples")
     assert calls == [True]
     assert _careful(SimpleNamespace(transcribe_samples=lambda samples: [])) is None
+
+
+def test_each_meeting_says_how_its_channels_were_transcribed(tmp_path, monkeypatch) -> None:
+    """So the two ways can be compared on real calls, from History."""
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    for apart, expected in ((False, "mixed"), (True, "separate")):
+        instance = _live_meeting(tmp_path / expected, monkeypatch, apart=apart)
+        finished = instance.handle({"command": "stop"})
+        item = instance.store.get(finished["transcript_id"])
+        assert json.loads(item["metadata_json"])["channels"] == expected
+
+
+def test_the_channels_switch_is_in_settings(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    saved: list[tuple[str, str, object]] = []
+    monkeypatch.setattr("talkies.daemon.save_setting", lambda *a: saved.append(a))
+    assert instance.set_option("separate_channels", True)["value"] is True
+    assert instance.config.behavior.separate_channels is True
+    assert saved == [("behavior", "separate_channels", True)]

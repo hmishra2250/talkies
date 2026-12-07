@@ -399,6 +399,7 @@ class _DashboardContext:
                     "sound_cues",
                     "live_words",
                     "keep_dictation_audio",
+                    "separate_channels",
                 )
                 if isinstance(getattr(behavior, key, None), bool)
             },
