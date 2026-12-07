@@ -294,3 +294,77 @@ def test_a_careful_pass_decodes_with_beam_search_on_mlx(monkeypatch) -> None:
     assert configs[0] is None  # greedy, the model's default
     assert isinstance(configs[1].decoding, Beam) and configs[1].decoding.beam_size == 5
     transcriber.close()
+
+
+def test_cuda_needs_cudnn_as_well_as_cublas(monkeypatch) -> None:
+    import ctypes
+    import sys
+    import types
+
+    from talkies import transcriber
+
+    loaded: list[str] = []
+
+    def cdll(name: str):
+        loaded.append(name)
+        if name.startswith("libcudnn"):
+            raise OSError(f"{name}: cannot open shared object file")
+        return object()
+
+    fake = types.SimpleNamespace(get_cuda_device_count=lambda: 1)
+    monkeypatch.setitem(sys.modules, "ctranslate2", fake)
+    monkeypatch.setattr(ctypes, "CDLL", cdll)
+    transcriber._cuda_runs.cache_clear()
+    try:
+        assert transcriber._cuda_runs() is False
+        assert loaded == ["libcublas.so.12", "libcudnn.so.9"]
+        monkeypatch.setattr(ctypes, "CDLL", lambda name: object())
+        transcriber._cuda_runs.cache_clear()
+        assert transcriber._cuda_runs() is True
+    finally:
+        transcriber._cuda_runs.cache_clear()
+
+
+def test_a_gpu_that_fails_hands_dictation_to_the_cpu_choice(monkeypatch) -> None:
+    from talkies import transcriber
+
+    monkeypatch.setattr(transcriber.shutil, "which", lambda name: "/usr/bin/nvidia-smi")
+    monkeypatch.setattr(transcriber, "_cuda_runs", lambda: True)
+    monkeypatch.setattr(transcriber, "whisper_installed", lambda name: name == "small.en")
+    monkeypatch.setattr(parakeet, "available", lambda _model: True)
+
+    def load_on_gpu(self) -> None:
+        self._model, self._device = object(), self.config.device
+        if self._device == "auto":
+            self._device = "cuda"
+
+    def cuda_breaks(self, _path):
+        if self._device == "cuda":
+            raise RuntimeError("cuDNN failed to initialize")
+        return "whisper on the cpu", {"model": self.config.model}
+
+    monkeypatch.setattr(Transcriber, "load", load_on_gpu)
+    monkeypatch.setattr(Transcriber, "_transcribe", cuda_breaks)
+    parakeet_runs: list[str] = []
+    monkeypatch.setattr(parakeet.ParakeetTranscriber, "load", lambda self: None)
+    monkeypatch.setattr(parakeet.ParakeetTranscriber, "loaded", property(lambda self: True))
+    monkeypatch.setattr(
+        parakeet.ParakeetTranscriber,
+        "transcribe",
+        lambda self, path: parakeet_runs.append(path) or ("parakeet", {"model": self.config.model}),
+    )
+
+    dictation = make_transcriber(TranscriptionConfig(), fallback=True)
+    assert dictation.config.model == "small.en"
+
+    # The GPU fails at inference: the CPU's own choice (Parakeet v3) takes over, not Whisper.
+    assert dictation.transcribe(Path("one.wav"))[0] == "parakeet"
+    assert dictation.config.model == "parakeet-tdt-0.6b-v3"
+    assert dictation.transcribe(Path("two.wav"))[0] == "parakeet"
+    assert parakeet_runs == [Path("one.wav"), Path("two.wav")]
+
+    # Without Parakeet, Whisper itself moves to the CPU, as it did before.
+    monkeypatch.setattr(parakeet, "available", lambda _model: False)
+    dictation = make_transcriber(TranscriptionConfig(), fallback=True)
+    assert dictation.transcribe(Path("one.wav"))[0] == "whisper on the cpu"
+    assert dictation.config.model == "small.en" and dictation.config.device == "cpu"

@@ -76,9 +76,10 @@ def nvidia_gpu(config: TranscriptionConfig) -> bool:
 
 @cache
 def _cuda_runs() -> bool:
-    """CTranslate2 sees a GPU and CUDA 12's cuBLAS loads. With only the driver installed,
-    Whisper would load on the CPU instead (Transcriber falls back), slower than Parakeet there.
-    Asked once: about 0.1 s."""
+    """CTranslate2 sees a GPU and the CUDA 12 libraries it needs load: cuBLAS, and cuDNN 9,
+    which it only reaches for on the first transcription (so a missing cuDNN loads fine and
+    then fails). With only the driver installed, Whisper would end up on the CPU, slower than
+    Parakeet there. Asked once: about 0.1 s."""
 
     try:
         import ctypes
@@ -88,6 +89,7 @@ def _cuda_runs() -> bool:
         if ctranslate2.get_cuda_device_count() < 1:
             return False
         ctypes.CDLL("libcublas.so.12")
+        ctypes.CDLL("libcudnn.so.9")
     except (ImportError, OSError, RuntimeError):
         return False
     return True
@@ -163,7 +165,8 @@ def make_transcriber(
     """A transcriber for the configured model: Parakeet or Whisper.
 
     With ``fallback``, a Parakeet that fails to load (Metal unavailable, a broken runtime)
-    hands over to an installed Whisper. A model asked for by name, to compare or benchmark,
+    hands over to an installed Whisper, and a Whisper whose GPU fails hands over to the
+    model chosen for the CPU (WhisperOnGpu). A model asked for by name, to compare or benchmark,
     goes without and with ``strict`` (see resolve_model), so its results are never another
     model's under its name.
     """
@@ -176,6 +179,9 @@ def make_transcriber(
         if not fallback or strict:
             return engine
         return ParakeetOrWhisper(engine, replace(resolved, model=whisper_stand_in(config)))
+    if fallback and not strict and Transcriber(resolved).preferred_backend()[0] == "cuda":
+        gpu = Transcriber(resolved, cpu_fallback=False)
+        return WhisperOnGpu(gpu, replace(config, device="cpu"))
     return Transcriber(resolved)
 
 
@@ -280,6 +286,76 @@ class ParakeetOrWhisper:
         self._engine.close()
 
 
+class WhisperOnGpu:
+    """Whisper on an NVIDIA GPU, with the CPU's own choice taking over once the GPU fails.
+
+    A GPU that fails to load the model, or fails at inference (cuDNN missing, out of memory),
+    hands dictation to what resolve_model picks for the CPU: Parakeet when it is downloaded,
+    which is faster there than Whisper, else Whisper on the CPU. It stays there until the
+    transcriber is built again.
+    """
+
+    def __init__(self, whisper: Transcriber, cpu: TranscriptionConfig) -> None:
+        self._gpu = whisper
+        self._engine: Any = whisper
+        self._cpu = cpu
+        self._lock = Lock()
+
+    @property
+    def engine(self) -> Any:
+        return self._engine
+
+    @property
+    def config(self) -> Any:
+        return self._engine.config
+
+    @property
+    def loaded(self) -> bool:
+        return bool(self._engine.loaded)
+
+    @property
+    def backend(self) -> str:
+        return str(self._engine.backend)
+
+    def load(self) -> None:
+        self._run(lambda engine: engine.load())
+
+    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
+        return self._run(lambda engine: engine.transcribe(audio_path))
+
+    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
+        return self._run(lambda engine: engine.transcribe_samples(samples))
+
+    def transcribe_words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
+        """Parakeet's segments with word times once it has taken over; Whisper's, without."""
+
+        def words(engine: Any) -> Any:
+            words = getattr(engine, "transcribe_words", None)
+            return words(samples, careful=careful) if words else engine.transcribe_samples(samples)
+
+        return self._run(words)
+
+    def close(self) -> None:
+        self._engine.close()
+
+    def _run(self, call: Any) -> Any:
+        engine = self._engine
+        try:
+            return call(engine)
+        except Exception:
+            if engine is not self._gpu:
+                raise
+            LOG.exception("The GPU failed; handing over to the CPU's choice of model")
+        with self._lock:
+            if self._engine is engine:
+                self._engine = make_transcriber(self._cpu, fallback=True)
+                try:
+                    engine.close()
+                except Exception:  # noqa: BLE001 - only letting go of the failed GPU model
+                    LOG.debug("Closing the failed GPU model", exc_info=True)
+        return call(self._engine)
+
+
 # Whisper models worth offering to compare with, in order; others still work by name.
 COMPARE_WHISPER = ("small.en", "small", "distil-large-v3", "large-v3-turbo", "medium.en")
 
@@ -312,8 +388,11 @@ class ModelUnavailableError(TranscriptionError):
 
 
 class Transcriber:
-    def __init__(self, config: TranscriptionConfig) -> None:
+    def __init__(self, config: TranscriptionConfig, *, cpu_fallback: bool = True) -> None:
         self.config = config
+        # Off under WhisperOnGpu, which hands a GPU failure to the CPU's choice of model
+        # (often Parakeet) instead of Whisper moving itself to the CPU.
+        self._cpu_fallback = cpu_fallback
         self._model = None
         self._device = "cpu"
         self._compute_type = "int8"
@@ -342,7 +421,7 @@ class Transcriber:
             "revision": snapshot_revision(self._source),
         }
 
-    def _preferred_backend(self) -> tuple[str, str]:
+    def preferred_backend(self) -> tuple[str, str]:
         device = self.config.device
         if device == "auto":
             device = "cuda" if shutil.which("nvidia-smi") else "cpu"
@@ -363,7 +442,7 @@ class Transcriber:
                 raise TranscriptionError(
                     "faster-whisper is not installed; run the Talkies installer again"
                 ) from exc
-            device, compute_type = self._preferred_backend()
+            device, compute_type = self.preferred_backend()
             # The folder, found (or fetched, when not offline) at the pinned commit.
             source = whisper_path(self.config.model, offline=self.config.offline)
             self._source = source
@@ -377,7 +456,7 @@ class Transcriber:
                 )
                 self._device, self._compute_type = device, compute_type
             except Exception:
-                if device == "cpu":
+                if device == "cpu" or not self._cpu_fallback:
                     raise
                 LOG.exception("CUDA model load failed; falling back to CPU")
                 self._model = WhisperModel(
@@ -395,7 +474,7 @@ class Transcriber:
         try:
             return self._transcribe(audio_path)
         except Exception as exc:
-            if self._device != "cuda":
+            if self._device != "cuda" or not self._cpu_fallback:
                 raise TranscriptionError(f"Transcription failed: {exc}") from exc
             LOG.exception("CUDA inference failed; retrying on CPU")
             self._model = None
