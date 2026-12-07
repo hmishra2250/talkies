@@ -301,6 +301,26 @@ def doctor() -> int:
     config = load_config()
     if IS_MACOS:
         return _doctor_report(config, _mac_checks(config))
+    from . import wayland
+
+    session = wayland.session_type()
+    if session == wayland.WAYLAND:
+        print("Session: Wayland (hold key from the keyboards, paste through the desktop portal)")
+        checks = {
+            "ffmpeg": bool(shutil.which("ffmpeg")),
+            "pactl": bool(shutil.which("pactl")),
+            "notify-send": bool(shutil.which("notify-send")),
+        }
+        more, advice = wayland.doctor_checks(config.behavior.hold_hotkey)
+        checks.update(more)
+        for line in advice:
+            print(line)
+        return _doctor_report(config, checks)
+    print(
+        "Session: X11 (hold key with xinput, paste with xclip and xdotool)"
+        if session == wayland.X11
+        else "Session: no desktop session found (DISPLAY and WAYLAND_DISPLAY are unset)"
+    )
     checks = {
         "ffmpeg": bool(shutil.which("ffmpeg")),
         "pactl": bool(shutil.which("pactl")),

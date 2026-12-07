@@ -191,7 +191,7 @@ context. Developer ID with notarization is the route for the real app.
 ## Linux
 
 Talkies for Linux ships as one Debian package, `talkies_<version>_amd64.deb`, for Ubuntu 24.04
-on GNOME with Xorg. It needs no browser and nothing installed beforehand: apt brings the
+on GNOME, on Xorg or Wayland. It needs no browser and nothing installed beforehand: apt brings the
 desktop pieces, and Talkies brings its own Python.
 
 ### Building the package
@@ -232,7 +232,8 @@ sudo apt install ./talkies_0.1.0_amd64.deb
 ```
 
 The `./` matters: it tells apt this is a file, so apt also installs the dependencies (GTK 4,
-libadwaita, WebKitGTK, ffmpeg, xdotool, xclip and a few X11 tools). Installing loads the
+libadwaita, WebKitGTK, ffmpeg, xdotool, xclip and a few X11 tools; Xorg sessions paste with
+the last ones). Installing loads the
 AppArmor profile for the window. Nothing else needs to be set up.
 
 ### First run
@@ -258,8 +259,10 @@ If a download fails, for example when you're offline, press Retry in the window,
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
 next `talkies` command restarts the service and the top-bar icon on the new version.
 
-Dictation pastes with xdotool and xclip, so it needs an **Xorg** session ("Ubuntu on Xorg" on
-the login screen). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12
+On Xorg, dictation pastes with xdotool and xclip. On Wayland ("Ubuntu", the default), GNOME asks
+once to allow remote interaction (choose Share), and the hold key needs the user in the `input`
+group: `sudo usermod -aG input $USER`, then log out and back in. The package doesn't change
+anyone's groups. See [wayland.md](wayland.md). Talkies transcribes on the CPU. It uses an NVIDIA GPU only when the CUDA 12
 cuBLAS library is installed, and falls back to the CPU without it or when the GPU fails.
 
 ### Uninstalling

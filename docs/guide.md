@@ -524,10 +524,11 @@ Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
 
 ### Requirements
 
-- **An X11 session.** Talkies listens for the hold key with `xinput test-xi2 --root` and
-  `xmodmap`, and pastes with `xdotool`, which only work under X11. Ubuntu's default GNOME session
-  is Wayland on most machines; choose **Ubuntu on Xorg** on the login screen. Wayland is not
-  supported yet: there the hold key and pasting do not work.
+- **GNOME, on Xorg or Wayland.** On Xorg ("Ubuntu on Xorg"), Talkies listens for the hold key
+  with `xinput test-xi2 --root` and `xmodmap`, and pastes with `xclip` and `xdotool`. On Wayland
+  ("Ubuntu", the default), it reads the hold key from the keyboards' device files and pastes
+  through GNOME's remote desktop portal ([Wayland](#wayland) below). `talkies doctor` says which
+  session it found and what is missing.
 - **Ubuntu or Debian with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
   other system packages it needs with `apt`.
 - **Python 3.11 or newer.** The installer uses `uv`, which downloads a suitable Python if needed.
@@ -551,7 +552,7 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.
 
 The installer:
 
-1. Installs missing Ubuntu/Debian audio and X11 packages with `apt` when necessary.
+1. Installs missing Ubuntu/Debian audio and desktop packages with `apt` when necessary.
 2. Installs `uv` when it is missing.
 3. Installs Talkies as an isolated `uv tool`.
 4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
@@ -560,6 +561,32 @@ The installer:
 
 System packages may require your `sudo` password. The Talkies daemon runs as your normal user.
 For the self-contained `.deb`, see [distribution.md](distribution.md#linux).
+
+### Wayland
+
+Two things need you once:
+
+- **Pasting.** When Talkies starts, GNOME asks to allow remote interaction. Turn on **Allow
+  Remote Interaction**, keep **Allow Clipboard Access** and **Remember This Selection** on, and
+  choose **Share**. GNOME remembers it, so later starts don't ask. Talkies then puts the text on
+  the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back,
+  as on Xorg. If you choose Cancel, each dictation is only copied, with a message saying so,
+  until `talkies restart`.
+- **The hold key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
+  keyboards' device files, which needs the `input` group:
+
+  ```bash
+  sudo usermod -aG input $USER    # then log out and back in
+  ```
+
+  This lets programs you run read all keyboards. Talkies only reads: it watches for the hold
+  key and the keys that go with it, and keeps and logs no other key. Until you join the group,
+  Ctrl+Super+Space starts and stops a dictation.
+
+Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
+pastes. Apps that don't register there get Ctrl+V and the "other" style. Wayland support is
+new: [wayland.md](wayland.md) has the design, what was tested, and a checklist for a first
+Wayland login.
 
 ### The window
 
@@ -583,8 +610,8 @@ Useful defaults:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation |
-| `behavior.hold_hotkey` | `true` | Enables the `xinput` hold listener when `DISPLAY` is set |
+| `behavior.hold_key` | `"Control_R"` (Linux), `"Fn"` (macOS) | X11 key name, captured keycode, or key combination for press-and-hold dictation (the same names on Wayland) |
+| `behavior.hold_hotkey` | `true` | Enables the hold listener: `xinput` on Xorg, the keyboards' device files on Wayland |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |

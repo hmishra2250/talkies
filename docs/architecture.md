@@ -4,13 +4,13 @@
 
 ```text
 Ctrl+Super+Space -> talkies CLI -> Unix socket -> resident daemon
-Configured hold key -> daemon X11 xinput listener -> Talkies service
+Configured hold key -> daemon xinput listener (X11) or /dev/input listener (Wayland) -> service
 
 Talkies service
   -> ffmpeg/PulseAudio capture
   -> faster-whisper/CTranslate2
   -> SQLite history + retained audio + Markdown notes
-  -> xclip + xdotool injection
+  -> xclip + xdotool injection (X11), or the RemoteDesktop portal via wayland_helper.py (Wayland)
   -> localhost dashboard + overlay events
 ```
 
@@ -29,9 +29,9 @@ runs on both platforms. Only the edges differ, selected with `platform.IS_MACOS`
 
 | Concern | Linux | macOS |
 | --- | --- | --- |
-| Hold key | `XInputHotkeyListener` (`xinput test-xi2`) | `MacHotkeyListener`: Quartz event tap (`macos.py`) |
+| Hold key | `XInputHotkeyListener` (`xinput test-xi2`); on Wayland `EvdevHotkeyListener` (`evdev_keys.py`) | `MacHotkeyListener`: Quartz event tap (`macos.py`) |
 | Capture | ffmpeg + PulseAudio/PipeWire, sink monitor for meetings | ffmpeg + AVFoundation, BlackHole-style loopback for meetings |
-| Paste | `xclip` + `xdotool` | `pbcopy` + a posted Command+V CGEvent |
+| Paste | `xclip` + `xdotool`; on Wayland the RemoteDesktop and Clipboard portals (`wayland.py`, `wayland_helper.py`) | `pbcopy` + a posted Command+V CGEvent |
 | Overlay | Tk window in a child process | non-activating `NSPanel` in a spawned process (`macos_overlay.py`) |
 | Service | systemd user unit `talkies.service` | Talkies.app supervises the daemon (below) |
 | Dashboard | browser tab on `http://127.0.0.1:8765/` | the same page in the app's `WKWebView` window |
@@ -134,9 +134,11 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 
 ## Verified Limits
 
-- The implementation is verified on Linux/X11 and macOS 13+. Wayland, iOS, and Android are not
-  supported yet.
-- The hold-key listener depends on `xinput` and `xmodmap`; it does not run in a pure Wayland session.
+- The implementation is verified on Linux/X11 and macOS 13+. GNOME Wayland is new: pasting was
+  tested in a headless GNOME 46 session; see [wayland.md](wayland.md). iOS and Android are not
+  supported.
+- On X11 the hold-key listener depends on `xinput` and `xmodmap`; on Wayland it reads
+  `/dev/input`, which needs the `input` group.
 - GNOME custom shortcuts are toggle-only because they do not expose key-release events.
 - Dictations, notes and meetings are transcribed in pause-aligned chunks while they record, so
   a stop only waits for the last chunk; a recording whose live transcription failed is
@@ -152,7 +154,8 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
    bounded latency after releasing the hold key.
 3. Improve recognition with measured evidence: corrected-audio benchmarks first, then vocabulary
    biasing, then model changes or fine-tuning only when the benchmark supports the change.
-4. Add Wayland support with the correct permission model for capture and injection.
+4. Wayland: done on GNOME (evdev hold key, portal paste); next, the GlobalShortcuts portal
+   (GNOME 48) in place of the `input` group, and KDE and wlroots desktops.
 5. macOS: done for the hotkey, capture, paste, overlay and app shell; next are a Developer ID
    signature (so permissions survive rebuilds) and notarized distribution.
 6. Explore mobile support as a separate native shell around the same privacy model, benchmark

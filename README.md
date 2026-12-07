@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/hmishra2250/talkies/actions/workflows/ci.yml"><img src="https://github.com/hmishra2250/talkies/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-blue" alt="MIT licence"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%2013%2B%20%7C%20Linux%20(X11)-lightgrey" alt="macOS 13+ and Linux on X11">
+  <img src="https://img.shields.io/badge/platforms-macOS%2013%2B%20%7C%20Linux%20(GNOME)-lightgrey" alt="macOS 13+ and Linux on GNOME">
 </p>
 
 <p align="center">
@@ -42,7 +42,8 @@
   your home folder. Anything that leaves the computer leaves only because you chose it; see
   [Privacy](#privacy).
 - **Mac and Linux, one app.** A menu bar app with its own window on macOS; a background service
-  with a GTK window (or your browser) on Ubuntu and Debian under X11. The same pages on both.
+  with a GTK window (or your browser) on Ubuntu and Debian with GNOME, on Xorg or Wayland. The
+  same pages on both.
 - **More than dictation.** Voice notes, meetings with who-said-what, questions answered from your
   past meetings, write-ups, a personal dictionary, and per-app styles.
 
@@ -154,7 +155,7 @@ the Mac disk image or the Linux package yourself.
 | | From source | Self-contained package |
 | --- | --- | --- |
 | **macOS 13+** | `./scripts/install-macos.sh` | `scripts/package-macos.sh` builds `Talkies-<version>-arm64.dmg` (macOS 14.2+, Apple silicon) |
-| **Ubuntu / Debian (X11)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
+| **Ubuntu / Debian (GNOME)** | `./install.sh` | `scripts/package-linux.sh` builds `talkies_<version>_amd64.deb` |
 
 ### macOS
 
@@ -174,17 +175,22 @@ key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you di
 **Microphone** (on your first recording). After granting the first two, run `talkies restart` or
 quit and reopen Talkies. Details: [macOS guide](docs/guide.md#macos).
 
-### Linux (Ubuntu or Debian, X11)
+### Linux (Ubuntu or Debian, GNOME)
 
 ```bash
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./install.sh
 ```
 
-The installer adds missing audio and X11 packages with `apt`, installs `uv` and Talkies, downloads
-the speech models, starts the `talkies.service` user service and the top-bar icon
+The installer adds missing audio and desktop packages with `apt`, installs `uv` and Talkies,
+downloads the speech models, starts the `talkies.service` user service and the top-bar icon
 (`talkies-tray.service`), registers the GNOME fallback shortcut, and runs `talkies doctor`.
-Choose **Ubuntu on Xorg** on the login screen: the hold key and pasting need X11. Details:
-[Linux guide](docs/guide.md#linux).
+
+Both GNOME sessions work. On **Ubuntu on Xorg** nothing more is needed. On **Ubuntu** (Wayland,
+the default), GNOME asks once to allow remote interaction so Talkies can paste, and the hold key
+needs you in the `input` group: `sudo usermod -aG input $USER`, then log out and back in (until
+then, Ctrl+Super+Space starts and stops). Wayland support is new: pasting was tested in a headless
+GNOME 46 session, the hold key and the pill not yet on a real Wayland login. Details:
+[Linux guide](docs/guide.md#linux) and [docs/wayland.md](docs/wayland.md).
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
 as on the Mac: start and stop dictation, voice notes and meetings, paste or copy the last
@@ -196,7 +202,7 @@ window from **Talkies** in the app grid or with `talkies dashboard` instead.
 
 `scripts/package-macos.sh` makes a disk image with its own Python (about 97 MB); the build is
 signed ad hoc unless you have a Developer ID. `scripts/package-linux.sh` makes a `.deb` for
-Ubuntu 24.04 on GNOME with Xorg (about 90 MB) that installs with `sudo apt install ./talkies_*.deb`.
+Ubuntu 24.04 on GNOME (about 90 MB) that installs with `sudo apt install ./talkies_*.deb`.
 Neither bundles the speech model: it downloads on first run. See
 [docs/distribution.md](docs/distribution.md).
 
@@ -494,15 +500,17 @@ Measure speech models on your own voice:
 
 | | macOS | Linux |
 | --- | --- | --- |
-| System | macOS 13+ (meetings' built-in system audio needs 14.2+), Apple silicon or Intel | Ubuntu or Debian with GNOME, in an **X11** session; PulseAudio or PipeWire |
+| System | macOS 13+ (meetings' built-in system audio needs 14.2+), Apple silicon or Intel | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
 | Memory and disk | About 1.5 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 
 Known limits:
 
-- **Wayland and mobile are not supported.** On Linux the hold key uses `xinput` and pasting uses
-  `xdotool`, which need X11. GNOME shortcuts have no key-up, so they act as toggles.
+- **Mobile is not supported. Wayland is GNOME only, and new:** the hold key reads the keyboards'
+  device files (the `input` group), and pasting goes through GNOME's remote desktop portal,
+  which asks once. Other Wayland desktops (KDE, wlroots) are untested. GNOME shortcuts have no
+  key-up, so they act as toggles. See [docs/wayland.md](docs/wayland.md).
 - **Meetings:** the microphone and output chosen when a meeting starts are the ones recorded.
   "You" and "Them" come from the louder channel while live; people on the call are told apart
   after the meeting, not during it. A reply of a word or two over someone else stays in their

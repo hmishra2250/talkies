@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import shutil
@@ -8,6 +9,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
+from . import wayland
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
@@ -319,6 +321,8 @@ def window_app_name(window_id: str | None) -> str | None:
 
         pid, name = frontmost_app()
         return name if pid == window_id else None
+    if wayland.target_name(window_id):
+        return wayland.target_name(window_id)
     if not window_id or not shutil.which("xprop"):
         return None
     result = _run(["xprop", "-id", window_id, "WM_CLASS"])
@@ -344,6 +348,39 @@ def active_window_paste_shortcut(window_id: str | None = None) -> str:
     return "ctrl+v"
 
 
+class PasteNotAllowed(InjectionError):
+    """Wayland: GNOME's remote interaction was refused or stopped, so text is only copied."""
+
+
+def _wayland_press(combo: str) -> None:
+    try:
+        wayland.press(combo)
+    except wayland.HelperError as exc:
+        if exc.kind == "refused":
+            raise PasteNotAllowed(
+                f"{exc}. The text is on the clipboard: paste it with Ctrl+V. Restart Talkies "
+                "to be asked again."
+            ) from exc
+        raise InjectionError(f"Could not press {combo}: {exc}") from exc
+
+
+def _wayland_terminal(target: str | None) -> bool:
+    """A terminal by AT-SPI's name for it, or an Xwayland window of a terminal's class."""
+
+    if target is None:
+        return False
+    if target.startswith("wayland:"):
+        return wayland.is_terminal(target)
+    return active_window_paste_shortcut(target) != "ctrl+v"
+
+
+def _wayland_saved() -> tuple[str, str | bytes] | None:
+    try:
+        return wayland.clipboard_get()
+    except wayland.HelperError:
+        return None
+
+
 @dataclass(slots=True)
 class TextInjector:
     restore_clipboard: bool = True
@@ -356,6 +393,8 @@ class TextInjector:
             from .macos import frontmost_app
 
             return frontmost_app()[0]
+        if wayland.is_wayland():
+            return wayland.active_target()
         return active_window_id() if shutil.which("xdotool") else None
 
     def inject(
@@ -383,6 +422,14 @@ class TextInjector:
                 text,
                 paste=paste,
                 target_app_id=target_window_id,
+                submit=submit,
+                same_target=same_target,
+            )
+        if wayland.is_wayland():
+            return self._inject_wayland(
+                text,
+                paste=paste,
+                target=target_window_id,
                 submit=submit,
                 same_target=same_target,
             )
@@ -457,6 +504,9 @@ class TextInjector:
             if not macos.permissions()["accessibility"]:
                 raise AccessibilityRequired("Pressing Return needs Accessibility permission")
             _press_mac_key(_RETURN_KEYCODE)
+            return True
+        if wayland.is_wayland():
+            _wayland_press("return")
             return True
         if not shutil.which("xdotool"):
             raise InjectionError("xdotool is required to press Return")
@@ -621,6 +671,8 @@ class TextInjector:
 
         if IS_MACOS:
             return self._copy_selection_macos()
+        if wayland.is_wayland():
+            return self._copy_selection_wayland()
         if not shutil.which("xclip") or not shutil.which("xdotool"):
             return None
         target = active_window_id()
@@ -671,6 +723,11 @@ class TextInjector:
                 raise AccessibilityRequired("Undo needs Accessibility permission")
             macos.send_undo()
             return
+        if wayland.is_wayland():
+            if _wayland_terminal(wayland.active_target()):
+                raise InjectionError("Undo is not available in a terminal")
+            _wayland_press("ctrl+z")
+            return
         if not shutil.which("xdotool"):
             raise InjectionError("xdotool is required to undo in the active X11 window")
         target = active_window_id()
@@ -682,6 +739,84 @@ class TextInjector:
         result = _run(["xdotool", "key", "--clearmodifiers", "ctrl+z"])
         if result.returncode != 0:
             raise InjectionError(result.stderr.strip() or "Could not undo in the active window")
+
+    def _inject_wayland(
+        self,
+        text: str,
+        *,
+        paste: bool,
+        target: str | None,
+        submit: bool = False,
+        same_target: bool = False,
+    ) -> bool:
+        """Wayland: the clipboard and the keys go through the desktop portal (wayland.py).
+
+        The app in front is known when AT-SPI names it (or it is an Xwayland window); when
+        it is not, the text goes to whatever has the focus, as it would by hand.
+        """
+
+        previous = _wayland_saved() if self.restore_clipboard and paste else None
+        try:
+            wayland.clipboard_set(text)
+        except wayland.HelperError as exc:
+            raise InjectionError(f"Could not put the text on the clipboard: {exc}") from exc
+        if not paste:
+            return False
+        pressed = False
+        restore = self.restore_clipboard
+        try:
+            current = wayland.active_target()
+            # An app that was known and can't be named now counts as another app: a command
+            # or a Return must not land somewhere unverified.
+            moved = target is not None and current != target
+            if same_target and moved:
+                restore = False  # the text stays there for the user to paste
+                raise FocusChanged(FOCUS_CHANGED)
+            if moved:
+                LOG.warning(
+                    "Focus changed during transcription; pasting into the new active window instead"
+                )
+            terminal = _wayland_terminal(current)
+            try:
+                _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
+            except InjectionError:
+                restore = False  # nothing was pasted: the text stays on the clipboard
+                raise
+            if submit and moved:
+                LOG.warning("Not pressing Return: the text went to another window")
+            elif submit:
+                pressed = self.press_return(current)
+        finally:
+            if restore:
+                time.sleep(self.restore_delay_ms / 1000)
+                wayland.clipboard_restore(previous)
+        return pressed
+
+    def _copy_selection_wayland(self) -> str | None:
+        target = wayland.active_target()
+        shortcut = "ctrl+shift+c" if _wayland_terminal(target) else "ctrl+c"
+        previous = _wayland_saved()
+        marker = f"talkies-selection-{time.monotonic_ns()}"
+        try:
+            wayland.clipboard_set(marker)
+        except wayland.HelperError:
+            return None
+        try:
+            try:
+                _wayland_press(shortcut)
+            except InjectionError:
+                return None
+            for _ in range(15):
+                time.sleep(0.02)
+                held = _wayland_saved()
+                if held and held[0] == "text" and held[1] != marker:
+                    return str(held[1]) or None
+            return None
+        finally:
+            wayland.clipboard_restore(previous)
+            if previous is None:
+                with contextlib.suppress(wayland.HelperError):
+                    wayland.clipboard_set("")
 
     def _inject_macos(
         self,
