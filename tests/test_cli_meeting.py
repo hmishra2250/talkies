@@ -228,9 +228,7 @@ CHAT_ANSWER = {
 def test_chat_asks_the_meeting_and_prints_the_answer(monkeypatch, capsys) -> None:
     code, sent, out = run(monkeypatch, capsys, ["chat", "when", "is", "launch?"], CHAT_ANSWER)
     assert code == 0 and out.out == "On March 3.\n"
-    assert sent == [
-        {"command": "chat_turn", "question": "when is launch?", "preset": None, "consent": False}
-    ]
+    assert sent == [{"command": "chat_turn", "question": "when is launch?", "preset": None}]
     code, sent, _out = run(
         monkeypatch,
         capsys,
@@ -243,7 +241,6 @@ def test_chat_asks_the_meeting_and_prints_the_answer(monkeypatch, capsys) -> Non
             "question": "",
             "preset": "catch_up",
             "transcript_id": 12,
-            "consent": True,
         }
     ]
 
@@ -278,3 +275,32 @@ def test_chat_shows_or_clears_the_chat(monkeypatch, capsys) -> None:
         monkeypatch, capsys, ["chat", "--clear"], {"ok": True, "cleared": True, "kept": ["Codex"]}
     )
     assert code == 1 and out.out == "Chat cleared. Codex still has a copy of it.\n"
+
+
+def test_chat_agrees_to_the_cli_and_meeting_it_was_shown(monkeypatch, capsys) -> None:
+    asked = {
+        "ok": True,
+        "needs_consent": True,
+        "consent": "Sent to Anthropic (Claude).",
+        "provider": "claude-cli",
+        "started_at": "2026-12-07T10:00:00+00:00",
+    }
+    replies = iter([asked, CHAT_ANSWER])
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        cli, "send_request", lambda request, **_k: sent.append(request) or next(replies)
+    )
+    assert cli.main(["chat", "--yes", "when?"]) == 0
+    assert sent[1] == {
+        "command": "chat_turn",
+        "question": "when?",
+        "preset": None,
+        "started_at": "2026-12-07T10:00:00+00:00",
+        "consent": "claude-cli",
+    }
+    capsys.readouterr()
+
+
+def test_chat_refuses_a_meeting_number_of_zero(monkeypatch, capsys) -> None:
+    code, sent, out = run(monkeypatch, capsys, ["chat", "--meeting", "0", "--clear"], {})
+    assert code == 2 and sent == [] and "--meeting" in out.err

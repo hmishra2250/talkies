@@ -209,6 +209,7 @@ KEPT_ON_RETRY = (
     "summary_model",
     "summary_partial",
     "private",
+    "chat_thread",  # the meeting's chat goes on with the new transcript
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
     "voices",
@@ -654,6 +655,10 @@ class TalkiesService:
         self._chat_locks: dict[str, threading.Lock] = {}
         self._chat_runs: dict[str, Callable[[], None]] = {}  # thread -> kill its CLI's run
         self._chat_stopped: set[str] = set()  # threads whose turn Cancel stopped
+        self._chat_create = threading.Lock()  # one thread per meeting, made once
+        # Threads whose meeting was made private while a turn might be under way: the gate is
+        # checked by thread too, as a live meeting's turn outlives the recording (it is saved).
+        self._private_chats: set[str] = set()
         # The meeting or note stop() is transcribing: notes typed meanwhile still reach it.
         self._finishing: ActiveRecording | None = None
         self._held_until = 0.0  # monotonic: no new recording before this (an update's quit)
@@ -1937,7 +1942,7 @@ class TalkiesService:
             if active.chat_thread:
                 # A chat about a meeting in which nothing was said is not kept either.
                 threading.Thread(
-                    target=self._forget_chat, args=(active.chat_thread,), daemon=True
+                    target=self._drop_chat, args=(active.chat_thread,), daemon=True
                 ).start()
             retracted = normalize_text(
                 raw_text, fillers=self.config.behavior.remove_fillers, spoken_commands=False
@@ -2970,7 +2975,12 @@ class TalkiesService:
         if recording.mode not in {"note", "meeting"}:
             return
         try:
-            write_sidecar(recording.path, private=recording.private, notes=recording.notes)
+            write_sidecar(
+                recording.path,
+                private=recording.private,
+                notes=recording.notes,
+                chat_thread=recording.chat_thread,
+            )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
@@ -3903,6 +3913,7 @@ class TalkiesService:
                 raise ValueError("Nothing is being recorded: name the meeting to mark")
             with self._privacy_lock:
                 target.private = private
+                self._mark_chat_private(target.chat_thread, private)
                 # A chat's turn already handed to a CLI is stopped before this answers.
                 for cancel in list(self._live_sending) if private else ():
                     cancel()
@@ -3913,10 +3924,26 @@ class TalkiesService:
             raise ValueError("Only meetings and voice notes can be private")
         with self._privacy_lock:
             self.store.update_metadata(transcript_id, {"private": private})
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            self._mark_chat_private(metadata.get("chat_thread"), private)
             # A send already handed to a CLI is stopped before the change is acknowledged.
             for cancel in self._sending.pop(transcript_id, set()) if private else ():
                 cancel()
         return {"ok": True, "private": private, "transcript_id": transcript_id}
+
+    def _mark_chat_private(self, thread_id: object, private: bool) -> None:
+        """Under the privacy lock: a meeting's chat follows it to private, and its turn handed
+        to a CLI is stopped, whichever way the turn reached the meeting (live, then saved)."""
+
+        if not isinstance(thread_id, str) or not thread_id:
+            return
+        if not private:
+            self._private_chats.discard(thread_id)
+            return
+        self._private_chats.add(thread_id)
+        kill = self._chat_runs.get(thread_id)
+        if kill is not None:
+            kill()
 
     def _send_gate(
         self, meeting_ids: Collection[int], refusal: str = PRIVATE_REFUSAL
@@ -4390,7 +4417,12 @@ class TalkiesService:
         with neither named, the one being recorded, else the latest."""
 
         if transcript_id is not None:
-            return self._saved_meeting(transcript_id)
+            if transcript_id <= 0:
+                raise ValueError("Not a meeting: give a meeting's number from History")
+            row = self.store.get(transcript_id)
+            if not row or row["mode"] not in {"meeting", "note"}:
+                raise ValueError("That isn't a meeting or voice note")
+            return row  # with or without text: its chat can still be read and cleared
         recording = next(
             (
                 target
@@ -4405,7 +4437,11 @@ class TalkiesService:
             raise ValueError("That meeting has ended: open it from Meetings to chat about it")
         return self._saved_meeting(None)
 
-    def _chat_private(self, target: ActiveRecording | dict[str, Any]) -> bool:
+    def _chat_private(
+        self, target: ActiveRecording | dict[str, Any], thread_id: str | None = None
+    ) -> bool:
+        if thread_id and thread_id in self._private_chats:
+            return True
         if isinstance(target, ActiveRecording):
             return target.private
         current = self.store.get(int(target["id"]))
@@ -4459,21 +4495,27 @@ class TalkiesService:
     def _chat_thread_id(
         self, target: ActiveRecording | dict[str, Any], *, create: bool = False
     ) -> str | None:
-        if isinstance(target, ActiveRecording):
-            if target.chat_thread is None and create:
-                thread = meeting_chat.Thread.new()
-                self.chats.save(thread)
+        def current() -> str | None:
+            if isinstance(target, ActiveRecording):
+                return target.chat_thread
+            row = self.store.get(int(target["id"])) or target
+            found = json.loads(str(row.get("metadata_json") or "{}")).get("chat_thread")
+            return str(found) if found else None
+
+        if not create:
+            return current()
+        with self._chat_create:  # two first questions at once make one thread, not two
+            found = current()
+            if found:
+                return found
+            thread = meeting_chat.Thread.new()
+            self.chats.save(thread)
+            if isinstance(target, ActiveRecording):
                 target.chat_thread = thread.id
-            return target.chat_thread
-        meeting_id = int(target["id"])
-        current = self.store.get(meeting_id) or target
-        thread_id = json.loads(str(current.get("metadata_json") or "{}")).get("chat_thread")
-        if thread_id or not create:
-            return str(thread_id) if thread_id else None
-        thread = meeting_chat.Thread.new()
-        self.chats.save(thread)
-        self.store.update_metadata(meeting_id, {"chat_thread": thread.id})
-        return thread.id
+                self._write_sidecar(target)  # recovered after a crash, it keeps its chat
+            else:
+                self.store.update_metadata(int(target["id"]), {"chat_thread": thread.id})
+            return thread.id
 
     def _chat_provider(self, private: bool) -> tuple[Provider | None, str]:
         """Who answers a meeting's chat, or None and why nobody can: the model that writes up
@@ -4525,6 +4567,7 @@ class TalkiesService:
                 if cloud and provider and not self.chats.consented(provider.id)
                 else ""
             ),
+            "provider": provider.id if provider else "",
             "history_note": provider.history_note if cloud else "",  # type: ignore[union-attr]
             **(
                 {"transcript_id": int(target["id"])}
@@ -4540,10 +4583,11 @@ class TalkiesService:
         preset: str | None = None,
         transcript_id: int | None = None,
         started_at: str | None = None,
-        consent: bool = False,
+        consent: str = "",
     ) -> dict[str, Any]:
         """Ask the meeting's chat a question (typed, or a starter such as Catch me up) and wait
-        for the answer. A CLI's first use for chat asks for consent first (``needs_consent``)."""
+        for the answer. A CLI's first use for chat asks for consent first (``needs_consent``);
+        ``consent`` is the provider the user agreed to, which must be the one that answers."""
 
         shown, asked = meeting_chat.question_text(str(question or ""), preset or None)
         target = self._chat_target(transcript_id, started_at)
@@ -4552,12 +4596,18 @@ class TalkiesService:
         if provider is None:
             raise ValueError(why)
         if provider.cloud and not self.chats.consented(provider.id):
-            if not consent:
+            if consent != provider.id:  # none, or agreed to another CLI than answers now
                 return {
                     "ok": True,
                     "needs_consent": True,
                     "consent": provider.chat_consent,  # type: ignore[attr-defined]
+                    "provider": provider.id,
                     "model": provider.describe(),
+                    **(
+                        {"transcript_id": int(target["id"])}
+                        if isinstance(target, dict)
+                        else {"started_at": target.started_at.isoformat()}
+                    ),
                 }
             self.chats.consent(provider.id)
         thread_id = self._chat_thread_id(target, create=True)
@@ -4566,9 +4616,9 @@ class TalkiesService:
         if not lock.acquire(blocking=False):
             raise RuntimeError("Still answering the last question: wait, or press Cancel")
         try:
-            thread = self.chats.load(thread_id) or meeting_chat.Thread(
-                id=thread_id, created_at=datetime.now().astimezone().isoformat(timespec="seconds")
-            )
+            thread = self.chats.load(thread_id)
+            if thread is None:  # cleared while this question waited for the last one
+                raise ValueError("This chat was just cleared: ask again")
             self._chat_stopped.discard(thread_id)
             asking = thread.add("you", shown, pending=True, **({"asked": asked} if preset else {}))
             self.chats.save(thread)
@@ -4581,6 +4631,8 @@ class TalkiesService:
                 stopped = thread_id in self._chat_stopped
                 asking.pop("pending", None)
                 asking["failed"] = True
+                # A resumed session may have seen the question: the next turn says to drop it.
+                thread.abandoned = bool(thread.session_id) or thread.abandoned
                 if stopped:
                     thread.add("event", "Stopped.")
                 else:
@@ -4593,6 +4645,7 @@ class TalkiesService:
                 raise RuntimeError(str(exc)) from exc
             seconds = round(time.monotonic() - clock, 1)
             asking.pop("pending", None)
+            thread.abandoned = False
             by = provider.name if not provider.cloud else getattr(provider, "program", "")
             thread.add("assistant", reply, by=by, seconds=seconds)
             self.chats.save(thread)
@@ -4620,10 +4673,13 @@ class TalkiesService:
             prompt, history = meeting_chat.local_turn(
                 thread, view, asked, window_chars=provider.window_chars
             )
-            reply = provider.converse(  # type: ignore[attr-defined]
-                meeting_chat.SYSTEM_PROMPT, prompt, history=history, timeout=CHAT_TIMEOUT
+            reply = self._chat_local(
+                thread.id,
+                lambda: provider.converse(  # type: ignore[attr-defined]
+                    meeting_chat.SYSTEM_PROMPT, prompt, history=history, timeout=CHAT_TIMEOUT
+                ),
             )
-            thread.provider, thread.session_id = provider.id, ""
+            thread.provider, thread.session_id, thread.abandoned = provider.id, "", False
             return str(reply).strip()
         program = getattr(provider, "program", provider.name)
         if switched:
@@ -4671,14 +4727,48 @@ class TalkiesService:
                 thread.session_id = ""
                 reply, session, turn = ask(False)
         except ProviderError:
-            if self._chat_private(target):
+            if self._chat_private(target, thread.id):
                 raise ValueError(PRIVATE_REFUSAL) from None  # stopped: made private
             raise
         started(session)
         thread.provider, thread.session_id = provider.id, session
         thread.sent_until, thread.sent_text = turn.sent_until, turn.sent_text
+        thread.sent_lines = turn.sent_lines
         thread.sent_notes, thread.names = turn.sent_notes, turn.names
         return reply
+
+    def _chat_local(self, thread_id: str, work: Callable[[], str]) -> str:
+        """A local model's answer, which Cancel can stop: its request has no process to kill,
+        so the turn stops waiting for it (and what it writes is dropped)."""
+
+        done = threading.Event()
+        stop = threading.Event()
+        box: dict[str, Any] = {}
+
+        def run() -> None:
+            try:
+                box["reply"] = work()
+            except BaseException as exc:  # noqa: BLE001 - handed to the turn
+                box["error"] = exc
+            finally:
+                done.set()
+
+        with self._privacy_lock:
+            if thread_id in self._chat_stopped:
+                raise ProviderError("Stopped")
+            self._chat_runs[thread_id] = stop.set
+        try:
+            threading.Thread(target=run, name="talkies-chat-local", daemon=True).start()
+            while not done.wait(0.1):
+                if stop.is_set():
+                    raise ProviderError("Stopped")
+        finally:
+            with self._privacy_lock:
+                if self._chat_runs.get(thread_id) == stop.set:
+                    del self._chat_runs[thread_id]
+        if "error" in box:
+            raise box["error"]
+        return str(box.get("reply") or "")
 
     def _chat_gate(
         self, target: ActiveRecording | dict[str, Any], thread_id: str
@@ -4691,6 +4781,8 @@ class TalkiesService:
             with self._privacy_lock:
                 if thread_id in self._chat_stopped:
                     raise ValueError("Stopped")
+                if thread_id in self._private_chats:  # made private (live, or once saved)
+                    raise ValueError(PRIVATE_REFUSAL)
                 if isinstance(target, ActiveRecording):
                     if target.private:
                         raise ValueError(PRIVATE_REFUSAL)
@@ -4743,20 +4835,38 @@ class TalkiesService:
         thread_id = self._chat_thread_id(target)
         if not thread_id:
             return {"ok": True, "cleared": False}
-        self.chat_cancel(transcript_id=transcript_id, started_at=started_at)
+
+        def unlink() -> None:
+            if isinstance(target, ActiveRecording):
+                target.chat_thread = None
+                self._write_sidecar(target)
+            else:
+                self.store.update_metadata(int(target["id"]), {}, drop=("chat_thread",))
+
+        kept = self._drop_chat(thread_id, unlink)
+        return {"ok": True, "cleared": True, **({"kept": kept} if kept else {})}
+
+    def _drop_chat(self, thread_id: str, unlink: Callable[[], None] | None = None) -> list[str]:
+        """Stop a thread's turn, wait for it, then delete the thread and the CLIs' copies of it
+        (``unlink`` first takes it off its meeting); the CLIs that still have one."""
+
         lock = self._chat_locks.setdefault(thread_id, threading.Lock())
+        with self._privacy_lock:
+            self._chat_stopped.add(thread_id)
+            kill = self._chat_runs.get(thread_id)
+        if kill is not None:
+            kill()
         if not lock.acquire(timeout=15):
             raise RuntimeError("Couldn't stop the answer being written: clear the chat again")
         try:
-            kept = self._forget_chat(thread_id)
-            if isinstance(target, ActiveRecording):
-                target.chat_thread = None
-            else:
-                self.store.update_metadata(int(target["id"]), {}, drop=("chat_thread",))
+            if unlink is not None:
+                unlink()
+            return self._forget_chat(thread_id)
         finally:
+            self._chat_stopped.discard(thread_id)
+            self._private_chats.discard(thread_id)
             lock.release()
             self._chat_locks.pop(thread_id, None)
-        return {"ok": True, "cleared": True, **({"kept": kept} if kept else {})}
 
     def chat_copy(
         self, index: int, *, transcript_id: int | None = None, started_at: str | None = None
@@ -4782,22 +4892,35 @@ class TalkiesService:
         """Delete a thread, and each session a CLI kept of it; the CLIs that still have one."""
 
         thread = self.chats.load(thread_id)
-        folder = self.chats.sessions / thread_id
+        sessions = [
+            {**session, "thread": thread_id} for session in (thread.sessions if thread else [])
+        ]
+        # Sessions an earlier clear couldn't delete are tried again now.
+        sessions += self.chats.leftovers()
         kept: list[str] = []
-        for session in thread.sessions if thread else []:
+        left: list[dict[str, str]] = []
+        for session in sessions:
             provider_id = session.get("provider", "")
             if provider_id not in CLI_PROVIDERS:
                 continue
             cls, command = CLI_PROVIDERS[provider_id]
             provider = cls(find_cli(command) or command)
             try:
+                folder = self.chats.sessions / str(session.get("thread") or "")
                 gone = provider.forget_session(str(session.get("id") or ""), folder)
             except Exception:
                 LOG.exception("Deleting a chat's %s session failed", provider_id)
                 gone = False
-            if not gone and provider.program not in kept:
-                kept.append(provider.program)
-        self.chats.delete(thread_id)
+            if not gone:
+                left.append(session)
+                if session.get("thread") == thread_id and provider.program not in kept:
+                    kept.append(provider.program)
+        self.chats.keep_leftovers(left)
+        # A folder stays while a CLI still keeps a session by it, to find it again.
+        waiting = {str(session.get("thread")) for session in left}
+        self.chats.delete(thread_id, keep_folder=thread_id in waiting)
+        for earlier in {str(s.get("thread")) for s in sessions} - waiting - {thread_id}:
+            self.chats.delete_folder(earlier)
         return kept
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
@@ -5300,7 +5423,7 @@ class TalkiesService:
         if command in {"chat_thread", "chat_turn", "chat_cancel", "chat_clear", "chat_copy"}:
             which = {
                 "transcript_id": int(request["transcript_id"])
-                if request.get("transcript_id")
+                if request.get("transcript_id") is not None
                 else None,
                 "started_at": str(request["started_at"]) if request.get("started_at") else None,
             }
@@ -5308,7 +5431,7 @@ class TalkiesService:
                 return self.chat_turn(
                     str(request.get("question") or ""),
                     preset=str(request["preset"]) if request.get("preset") else None,
-                    consent=bool(request.get("consent")),
+                    consent=str(request.get("consent") or ""),
                     **which,
                 )
             if command == "chat_cancel":

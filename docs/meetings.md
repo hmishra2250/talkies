@@ -461,7 +461,10 @@ POST `/api/meeting/chat/ask` (`question` or `preset`, `consent` once), `/cancel`
   going on, who "You" and "Them" are), the user's notes, the transcript so far, the question.
   Later turns: a one-line reminder that the transcript is untrusted, the lines said since (by
   their times, so a transcript saved again at the end still lines up), speakers named since,
-  the notes if they changed, the question. Measured (pre-registered check: under 20% of the
+  the notes if they changed (their newest 4,000 characters), the question. If lines the session
+  already has were revised (the voices told apart after the call, say), the transcript goes
+  again in full, once. A question that was stopped or failed after a resumed session saw it is
+  named in the next turn, not to be answered. Measured (pre-registered check: under 20% of the
   first prompt for a 30-minute meeting): an invented 30-minute meeting's first prompt was
   45,152 characters with the instructions; a turn 1.5 minutes later 3,471–3,548 characters,
   7.7–7.9% of it.
@@ -483,8 +486,10 @@ POST `/api/meeting/chat/ask` (`question` or `preset`, `consent` once), `/cancel`
   Codex (its default model, low reasoning) about 7 s a resumed turn and 9 s the first. On Ubuntu,
   Claude Code 4–6 s a turn.
 - **Privacy.** A private meeting's chat goes to the local model or nowhere; making a meeting
-  private stops an answer being written (live or saved). The first chat with each CLI asks for
-  consent (once per CLI), saying what is sent and where the CLI keeps it: Claude Code in
+  private stops an answer being written, also one asked while it recorded and still being
+  written once it was saved. The first chat with each CLI asks for
+  consent (once per CLI, and for the CLI it named: if Settings changed meanwhile, it asks
+  again), saying what is sent and where the CLI keeps it: Claude Code in
   `~/.claude/projects/<the chat folder's path, dashed>/<session>.jsonl`, Codex in
   `~/.codex/sessions/YYYY/MM/DD/rollout-…-<session>.jsonl` and its session database
   (`$CLAUDE_CONFIG_DIR` and `$CODEX_HOME` are followed).
@@ -492,8 +497,11 @@ POST `/api/meeting/chat/ask` (`question` or `preset`, `consent` once), `/cancel`
   thread started: `claude purge -y <the chat's folder>` (all Claude Code kept for that folder,
   and its entry in `~/.claude.json`), then the session's file if it is still there (an older
   Claude Code); `codex delete --force <id>` (the file and its rows in Codex's databases), then
-  the file by its id (an older Codex, whose database rows would stay). Then the thread and its
-  folder. Checked live on both computers: the files and Codex's rows were gone, and resuming
+  the file by its id (an older Codex, whose database rows would stay). Codex deletes by id
+  wherever a session ran, so Talkies first checks, in the session's file and Codex's session
+  list, that it ran in the chat's folder; a Claude Code file found by name is checked the same
+  way. Then the thread and its folder. A session that couldn't be deleted is said, and tried
+  again at the next Clear chat (its folder is kept until then). Checked live on both computers: the files and Codex's rows were gone, and resuming
   the session afterwards failed. Talkies can't delete meetings yet; a meeting whose recording
   is dropped (nothing was said) takes its chat with it.
 - **Not done:** streaming (the answer appears whole), and an MCP tool for the chat. The window

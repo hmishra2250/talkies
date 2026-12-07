@@ -1354,7 +1354,10 @@ def _print_chat(thread: dict[str, Any] | None) -> None:
 def _chat(args: argparse.Namespace) -> int:
     """`talkies chat "question"`: the meeting's chat, answered by the model that writes up notes."""
 
-    which: dict[str, Any] = {"transcript_id": args.meeting} if args.meeting else {}
+    if args.meeting is not None and args.meeting <= 0:
+        print("talkies: --meeting takes a meeting's number from History", file=sys.stderr)
+        return 2
+    which: dict[str, Any] = {"transcript_id": args.meeting} if args.meeting is not None else {}
     if args.show or args.clear:
         response = send_request({"command": "chat_clear" if args.clear else "chat_thread", **which})
         if not response.get("ok"):
@@ -1376,17 +1379,23 @@ def _chat(args: argparse.Namespace) -> int:
         print("talkies: ask a question, or choose a --preset", file=sys.stderr)
         return 2
     request = {"command": "chat_turn", "question": question, "preset": args.preset, **which}
-    response = send_request({**request, "consent": args.yes})
+    response = send_request(request)
     if response.get("ok") and response.get("needs_consent"):
         print(response["consent"])
-        agreed = False
-        if sys.stdin.isatty():
+        agreed = bool(args.yes)
+        if not agreed and sys.stdin.isatty():
             with contextlib.suppress(EOFError):
                 agreed = input("Send it? [y/N] ").strip().lower() in {"y", "yes"}
         if not agreed:
             print("Nothing was sent. Run it again with --yes to agree.", file=sys.stderr)
             return 1
-        response = send_request({**request, "consent": True})
+        # Agreed to that CLI, about that meeting: if either changed meanwhile, it asks again.
+        pinned = {key: response[key] for key in ("transcript_id", "started_at") if key in response}
+        request = {k: v for k, v in request.items() if k != "transcript_id"} | pinned
+        response = send_request({**request, "consent": response.get("provider") or ""})
+        if response.get("ok") and response.get("needs_consent"):
+            print("Settings changed meanwhile: nothing was sent. Ask again.", file=sys.stderr)
+            return 1
     if not response.get("ok"):
         return print_response(response, quiet=False)
     if response.get("stopped"):

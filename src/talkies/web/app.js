@@ -2177,8 +2177,11 @@ async function askMeetings() {
    to the model on this computer). One chat is on screen at a time: the Meetings page's, or the
    one of the meeting open in History. */
 
-const CHAT_EMPTY = { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" };
+const CHAT_EMPTY = { key: "", target: null, loaded: false, loadedAt: 0, thread: null, busy: false, model: null, consent: "", consentFor: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" };
 let chatTimer = null;
+// Bumped when the chat on screen is cleared or replaced: an answer to a question asked before
+// then is not drawn into what is there now.
+let chatGen = 0;
 
 function chatKey(target) {
   return target?.transcript_id != null ? `id:${target.transcript_id}` : target?.started_at ? `live:${target.started_at}` : "";
@@ -2251,23 +2254,34 @@ function updateChat(focus = null) {
   const key = chatKey(S.chatTarget);
   if (S.chat.key !== key) {
     window.clearTimeout(chatTimer);
-    S.chat = { ...CHAT_EMPTY, key, target: S.chatTarget };
+    chatGen += 1;
+    // The meeting being recorded was saved: the same chat, so what was typed (or waits for
+    // consent) stays.
+    const saved = S.chat.key.startsWith("live:") && key.startsWith("id:");
+    const kept = saved ? { draft: S.chat.draft, pendingConsent: S.chat.pendingConsent, consent: S.chat.consent, consentFor: S.chat.consentFor } : {};
+    S.chat = { ...CHAT_EMPTY, ...kept, key, target: S.chatTarget };
     loadChat();
+  } else if (S.chat.loaded && !S.chat.busy && Date.now() - S.chat.loadedAt > (S.chat.unavailable || S.chat.private ? 5000 : 15000)) {
+    loadChat(); // made private (or not) elsewhere, or a local model started: who answers now
   }
   const html = chatHtml();
-  if (box.dataset.html === html && box.dataset.key === key) return;
+  const same = box.dataset.html === html && box.dataset.key === key;
+  if (same && !focus) return;
   const typing = focus || chatFocus();
-  box.innerHTML = html;
-  box.dataset.html = html;
-  box.dataset.key = key;
+  if (!same) {
+    box.innerHTML = html;
+    box.dataset.html = html;
+    box.dataset.key = key;
+  }
   const input = box.querySelector('[data-input="chat-q"]');
   if (input) {
-    input.value = S.chat.draft;
-    if (typing) {
+    if (!same) input.value = S.chat.draft;
+    if (typing && document.activeElement !== input) {
       input.focus();
       input.setSelectionRange(typing.start, typing.end);
     }
   }
+  if (same) return;
   const log = box.querySelector('[data-region="chat-log"]');
   if (log) log.scrollTop = log.scrollHeight;
 }
@@ -2282,9 +2296,11 @@ function chatCount() {
 
 async function loadChat() {
   const key = S.chat.key;
+  const gen = chatGen;
+  S.chat.loadedAt = Date.now();
   try {
     const shown = await getJson(`/api/meeting/chat?${new URLSearchParams(S.chat.target)}`);
-    if (S.chat.key !== key) return;
+    if (S.chat.key !== key || chatGen !== gen) return;
     const pending = [...(shown.thread?.messages || [])].reverse().find((message) => message.pending);
     const asking = S.chat.asking;
     Object.assign(S.chat, {
@@ -2293,6 +2309,7 @@ async function loadChat() {
       busy: asking || shown.busy,
       model: shown.model,
       consent: shown.consent || "",
+      consentFor: shown.consent ? shown.provider || "" : S.chat.consentFor,
       history_note: shown.history_note || "",
       unavailable: shown.unavailable || "",
       private: Boolean(shown.private),
@@ -2304,16 +2321,20 @@ async function loadChat() {
       window.setTimeout(() => S.chat.key === key && !S.chat.asking && loadChat(), 2000);
     }
   } catch (error) {
-    if (S.chat.key !== key) return;
+    if (S.chat.key !== key || chatGen !== gen) return;
     Object.assign(S.chat, { loaded: true, unavailable: error.message });
   }
   updateChat();
 }
 
-async function askChat({ question = "", preset = "", consent = false } = {}) {
+// ``consent``: the CLI the user just agreed to send it to (the service checks it is the one
+// that answers).
+async function askChat({ question = "", preset = "", consent = "" } = {}) {
   const c = S.chat;
   if (c.busy || !c.target) return;
   const key = c.key;
+  const gen = chatGen;
+  const current = () => S.chat.key === key && chatGen === gen;
   const typed = question.trim();
   if (!typed && !preset) return;
   const shown = preset ? ASK.find(([id]) => id === preset)?.[1] || preset : typed;
@@ -2323,23 +2344,23 @@ async function askChat({ question = "", preset = "", consent = false } = {}) {
   updateChat();
   chatCount();
   try {
-    const answer = await sendJson("/api/meeting/chat/ask", "POST", { ...c.target, question: typed, ...(preset ? { preset } : {}), ...(consent ? { consent: true } : {}) });
-    if (S.chat.key !== key) return;
+    const answer = await sendJson("/api/meeting/chat/ask", "POST", { ...c.target, question: typed, ...(preset ? { preset } : {}), ...(consent ? { consent } : {}) });
+    if (!current()) return;
     if (answer.needs_consent) {
       // The first chat with this CLI: what it sends, and where it keeps it, before anything goes.
       messages.pop();
-      Object.assign(S.chat, { consent: answer.consent, pendingConsent: { question: typed, preset }, draft: typed || S.chat.draft });
+      Object.assign(S.chat, { consent: answer.consent, consentFor: answer.provider || "", pendingConsent: { question: typed, preset }, draft: typed || S.chat.draft });
     } else {
       Object.assign(S.chat, { thread: answer.thread, consent: "" });
     }
   } catch (error) {
-    if (S.chat.key !== key) return;
+    if (!current()) return;
     S.chat.asking = false;
     S.chat.busy = false;
     await loadChat(); // the thread says what went wrong, with the question
     if (!S.chat.thread?.messages?.some((message) => message.error)) S.chat.error = error.message;
   } finally {
-    if (S.chat.key === key) {
+    if (current()) {
       S.chat.asking = false;
       S.chat.busy = false;
       chatCount();
@@ -2361,7 +2382,8 @@ async function clearChat() {
   const key = S.chat.key;
   const done = await chatCommand("clear");
   if (!done || S.chat.key !== key) return;
-  Object.assign(S.chat, { thread: null, confirmClear: false, busy: false });
+  chatGen += 1; // a question stopped by the clear doesn't bring the chat back
+  Object.assign(S.chat, { thread: null, confirmClear: false, busy: false, asking: false });
   showToast(done.kept?.length ? `Chat cleared. ${done.kept.join(" and ")} still has a copy` : "Chat cleared", done.kept?.length ? "error" : "ok");
   updateChat();
 }
@@ -3811,6 +3833,7 @@ async function onClick(event) {
       break;
     case "private":
       await setPrivate(target);
+      if (S.chat.key) await loadChat(); // who may answer its chat changed
       break;
     case "mtg-start":
       await meetingCommand("start", {});
@@ -3837,7 +3860,7 @@ async function onClick(event) {
       break;
     case "chat-consent": {
       const asked = S.chat.pendingConsent;
-      if (asked) await askChat({ ...asked, consent: true });
+      if (asked) await askChat({ ...asked, consent: S.chat.consentFor });
       break;
     }
     case "chat-consent-cancel":

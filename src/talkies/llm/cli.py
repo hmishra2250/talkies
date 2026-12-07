@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -37,6 +39,8 @@ from pathlib import Path
 from typing import Any
 
 from .base import ProviderError, SessionMissing, ToolUseAttempted
+
+LOG = logging.getLogger(__name__)
 
 # Called with the run's kill, just before the prompt goes to the CLI; returns what to call when
 # the run ends (see run_cli).
@@ -226,6 +230,48 @@ def claude_project_dir(folder: Path, environ: dict[str, str] | None = None) -> P
 
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(folder))
     return claude_home(environ) / "projects" / slug
+
+
+def _same_folder(cwd: object, folder: Path) -> bool:
+    return isinstance(cwd, str) and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(folder)
+
+
+def _file_cwd(path: Path, lines: int = 40) -> str | None:
+    """The folder a CLI's session file says it ran in (the first line that names one)."""
+
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for _ in range(lines):
+                line = handle.readline()
+                if not line:
+                    break
+                with contextlib.suppress(ValueError):
+                    item = json.loads(line)
+                    if isinstance(item, dict):
+                        found = item.get("cwd") or (item.get("payload") or {}).get("cwd")
+                        if isinstance(found, str) and found:
+                            return found
+    except (OSError, AttributeError):
+        return None
+    return None
+
+
+def _codex_rows(session_id: str, home: Path) -> list[str]:
+    """The folders Codex's session list says ``session_id`` ran in (read-only)."""
+
+    found: list[str] = []
+    for database in sorted(home.glob("state_*.sqlite")):
+        try:
+            with contextlib.closing(
+                sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=2)
+            ) as db:
+                found += [
+                    str(row[0])
+                    for row in db.execute("SELECT cwd FROM threads WHERE id = ?", (session_id,))
+                ]
+        except sqlite3.Error:
+            continue
+    return found
 
 
 def _session_missing(*texts: str) -> bool:
@@ -591,19 +637,33 @@ class ClaudeCLI(_CLIProvider):
         return self._answer(code, out, err), session
 
     def forget_session(self, session_id: str, folder: Path) -> bool:
-        # Claude Code's own way: everything it kept for the chat's folder (a folder no other
-        # session uses), and the folder's entry in ~/.claude.json.
-        if os.access(self.executable, os.X_OK):
-            _run_quietly([self.executable, "purge", "-y", str(folder)], self.executable)
-        # An older Claude Code without purge: the session's file alone, where it is kept.
         if not UUID.match(session_id):
             return True
-        kept = claude_project_dir(folder) / f"{session_id}.jsonl"
-        with contextlib.suppress(FileNotFoundError):
-            kept.unlink()
-        with contextlib.suppress(OSError):
-            kept.parent.rmdir()  # only if nothing else is in it
-        return not kept.exists()
+        # Claude Code's own way: everything it kept for the chat's folder (a folder of the
+        # chat's own, which only its sessions use), and the folder's entry in ~/.claude.json.
+        if os.access(self.executable, os.X_OK) and folder.is_dir():
+            _run_quietly([self.executable, "purge", "-y", str(folder)], self.executable)
+        # An older Claude Code without purge: the session's file alone, where it is kept (a
+        # long folder's name is cut short and hashed, so it is looked for by the session's
+        # name too), and only if it ran in the chat's folder.
+        projects = claude_home() / "projects"
+        candidates = {claude_project_dir(folder) / f"{session_id}.jsonl"}
+        if projects.is_dir():
+            candidates |= set(projects.glob(f"*/{session_id}.jsonl"))
+        left = False
+        for kept in candidates:
+            if not kept.exists():
+                continue
+            cwd = _file_cwd(kept)
+            if cwd is not None and not _same_folder(cwd, folder):
+                LOG.warning("Not deleting Claude Code session %s: it ran elsewhere", session_id)
+                continue
+            with contextlib.suppress(FileNotFoundError):
+                kept.unlink()
+            with contextlib.suppress(OSError):
+                kept.parent.rmdir()  # only if nothing else is in it
+            left = left or kept.exists()
+        return not left
 
     def _answer(self, code: int, out: str, err: str) -> str:
         result = None
@@ -782,17 +842,32 @@ class CodexCLI(_CLIProvider):
     def forget_session(self, session_id: str, folder: Path) -> bool:
         if not UUID.match(session_id):
             return True
+        home = codex_home()
+        sessions = home / "sessions"
+
+        def found() -> tuple[list[Path], list[str]]:
+            pattern = f"*/*/*/rollout-*-{session_id}.jsonl"
+            files = list(sessions.glob(pattern)) if sessions.is_dir() else []
+            return files, _codex_rows(session_id, home)
+
+        files, rows = found()
+        if not files and not rows:
+            return True  # nothing of it is kept
+        # Codex deletes by id, wherever it ran: only a session that ran in the chat's own
+        # folder is deleted.
+        folders = [_file_cwd(kept) for kept in files] + rows
+        if not all(_same_folder(cwd, folder) for cwd in folders if cwd is not None):
+            LOG.warning("Not deleting Codex session %s: it ran elsewhere", session_id)
+            return True  # not this chat's session: none of the chat's is kept
         # Codex's own way: the session's file and its entries in Codex's session list.
         if os.access(self.executable, os.X_OK):
             _run_quietly([self.executable, "delete", "--force", session_id], self.executable)
-        # An older Codex without delete: the session's file alone.
-        sessions = codex_home() / "sessions"
-        pattern = f"*/*/*/rollout-*-{session_id}.jsonl"
-        left = list(sessions.glob(pattern)) if sessions.is_dir() else []
-        for kept in left:
+        # An older Codex without delete: the session's file alone (its list keeps an entry).
+        for kept in found()[0]:
             with contextlib.suppress(FileNotFoundError):
                 kept.unlink()
-        return not any(kept.exists() for kept in left)
+        files, rows = found()
+        return not files and not rows
 
     def _exec(
         self,

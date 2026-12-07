@@ -87,8 +87,11 @@ class Thread:
     session_id: str = ""  # the CLI's session, resumed each turn
     # Every session this thread started, so clearing the chat deletes each of them.
     sessions: list[dict[str, str]] = field(default_factory=list)
-    sent_until: float | None = None  # the session has the lines said up to this (seconds)
+    sent_until: float | None = None  # the session has the lines up to this midpoint (seconds)
+    sent_lines: str = ""  # those lines' digest, so a revision of them is noticed
     sent_text: str = ""  # an untimed transcript's digest, as last sent
+    # The last question was stopped or failed after the session may have seen it.
+    abandoned: bool = False
     sent_notes: str = ""  # the notes' digest, as last sent
     names: dict[str, str] = field(default_factory=dict)  # voice -> what the session calls it
     # {"role": "you" | "assistant" | "event", "text", "at", ...}
@@ -176,8 +179,27 @@ def _cut(body: str, limit: int) -> tuple[str, bool]:
 
 
 def _notes_block(notes: str) -> list[str]:
-    notes = notes.strip()[:NOTES_CHARS]
+    """The notes, or their newest part when they are long: what was added last matters most."""
+
+    notes = notes.strip()
+    if len(notes) > NOTES_CHARS:
+        notes = "[…earlier notes left out]\n" + notes[-NOTES_CHARS:]
     return ["<my_notes>", notes, "</my_notes>"] if notes else []
+
+
+def _lines_digest(segments: list[dict[str, Any]], until: float | None) -> str:
+    """What the lines up to ``until`` say, and on which side, and whether their voice is known
+    (not what it is named: renames are told as renames)."""
+
+    if until is None:
+        return ""
+    return _digest(
+        "\n".join(
+            f"{s.get('speaker') or ''}|{bool(s.get('voice'))}|{s.get('text') or ''}"
+            for s in segments
+            if _midpoint(s) <= until
+        )
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +209,7 @@ class Turn:
     prompt: str
     resumed: bool
     sent_until: float | None
+    sent_lines: str
     sent_text: str
     sent_notes: str
     names: dict[str, str]
@@ -212,7 +235,7 @@ def build_turn(
     else the whole transcript so far (the newest ``max_chars`` of it), the notes, and
     ``recap``, the conversation so far, for a session started afresh."""
 
-    sent_until = max((float(s.get("end") or 0) for s in view.segments), default=None)
+    sent_until = max((_midpoint(s) for s in view.segments), default=None)
     notes_digest = _digest(view.notes)
     text_digest = "" if view.segments else _digest(view.plain_text)
     names = _names(view, view.segments)
@@ -227,15 +250,36 @@ def build_turn(
             prompt="\n".join(parts),
             resumed=False,
             sent_until=sent_until,
+            sent_lines=_lines_digest(view.segments, sent_until),
             sent_text=text_digest,
             sent_notes=notes_digest,
             names=names,
             new_lines=len(view.segments) or (1 if view.plain_text.strip() else 0),
         )
     parts = [REMINDER, ""]
+    if thread.abandoned:
+        parts += ["I stopped my last question: don't answer it.", ""]
     lines = 0
-    if view.segments:
-        since = thread.sent_until
+    since = thread.sent_until
+    revised = (
+        bool(view.segments)
+        and since is not None
+        and bool(thread.sent_lines)
+        and _lines_digest(view.segments, since) != thread.sent_lines
+    )
+    if revised:
+        # The final transcription, or the voices told apart after the call, changed lines the
+        # session already has: it gets the transcript again, once.
+        body, _cut_short = _whole(view, max_chars)
+        lines = len(view.segments)
+        parts += [
+            "The transcript has been revised since (lines corrected, or speakers told apart); "
+            "here it is in full, in place of what I sent before:",
+            "<transcript>",
+            body,
+            "</transcript>",
+        ]
+    elif view.segments:
         fresh = [s for s in view.segments if since is None or _midpoint(s) > since]
         renamed = [
             f"{thread.names[voice]} is {label}"
@@ -270,6 +314,7 @@ def build_turn(
         prompt="\n".join(parts),
         resumed=True,
         sent_until=sent_until,
+        sent_lines=_lines_digest(view.segments, sent_until),
         sent_text=text_digest,
         sent_notes=notes_digest,
         names={**thread.names, **names},
@@ -277,9 +322,9 @@ def build_turn(
     )
 
 
-def recap(thread: Thread, *, max_chars: int = 6_000) -> str:
+def recap(thread: Thread, *, max_chars: int = 6_000, each: int = LOCAL_ANSWER_CHARS) -> str:
     """The conversation so far, for a session started afresh: the newest questions and answers
-    that fit in ``max_chars``."""
+    (each cut to ``each`` characters) that fit in ``max_chars``."""
 
     lines: list[str] = []
     used = 0
@@ -287,7 +332,10 @@ def recap(thread: Thread, *, max_chars: int = 6_000) -> str:
         if not _answered(message):
             continue
         who = "Me" if message["role"] == "you" else "You"
-        line = f"{who}: {str(message.get('asked') or message['text']).strip()}"
+        text = str(message.get("asked") or message["text"]).strip()
+        if len(text) > each:
+            text = text[:each].rstrip() + " […]"
+        line = f"{who}: {text}"
         if used + len(line) > max_chars:
             break
         lines.append(line)
@@ -318,9 +366,18 @@ def local_turn(
     # A conversation must start with the user's turn, and alternate.
     while history and history[0][0] != "user":
         history.pop(0)
-    used = sum(len(text) for _role, text in history) + len(SYSTEM_PROMPT) + len(asked)
-    room = max(2_000, window_chars - used - 1_500)
-    body, _cut_short = _whole(view, room - min(len(view.notes), NOTES_CHARS))
+    notes = len(_notes_block(view.notes)[1]) if view.notes.strip() else 0
+    fixed = len(SYSTEM_PROMPT) + len(asked) + notes + len(REMINDER) + 1_500  # + header, tags
+
+    def used() -> int:
+        return fixed + sum(len(text) for _role, text in history)
+
+    # The transcript gets at least a quarter of the window: older turns give way first.
+    while history and window_chars - used() < window_chars // 4:
+        del history[:2]
+        while history and history[0][0] != "user":
+            history.pop(0)
+    body, _cut_short = _whole(view, max(1_000, window_chars - used()))
     parts = [_header(view), ""]
     parts += [*_notes_block(view.notes), ""] if view.notes.strip() else []
     parts += ["<transcript>", body, "</transcript>", "", REMINDER, "", f"Question: {asked}"]
@@ -376,11 +433,45 @@ class ThreadStore:
                 Path(temporary).unlink(missing_ok=True)
                 raise
 
-    def delete(self, thread_id: str) -> None:
+    def delete(self, thread_id: str, *, keep_folder: bool = False) -> None:
         """The thread and its CLI folder (the CLI's own copy is the caller's: forget_session)."""
 
         self._path(thread_id).unlink(missing_ok=True)
+        if not keep_folder:
+            self.delete_folder(thread_id)
+
+    def delete_folder(self, thread_id: str) -> None:
+        try:
+            self._path(thread_id)  # a thread's id, not a path
+        except ValueError:
+            return
         shutil.rmtree(self.sessions / thread_id, ignore_errors=True)
+
+    # Sessions a CLI couldn't delete when their chat was cleared: tried again at the next clear.
+
+    def _leftovers_path(self) -> Path:
+        return self.root / "leftovers.json"
+
+    def leftovers(self) -> list[dict[str, str]]:
+        try:
+            kept = json.loads(self._leftovers_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [
+            {key: str(item.get(key) or "") for key in ("provider", "id", "thread")}
+            for item in kept
+            if isinstance(kept, list) and isinstance(item, dict)
+        ]
+
+    def keep_leftovers(self, sessions: list[dict[str, str]]) -> None:
+        path = self._leftovers_path()
+        with self._lock:
+            if not sessions:
+                path.unlink(missing_ok=True)
+                return
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.write_text(json.dumps(sessions), encoding="utf-8")
+            os.chmod(path, 0o600)
 
     # Consent: a CLI's first chat asks first, once per CLI.
 

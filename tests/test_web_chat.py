@@ -91,10 +91,12 @@ def test_the_first_chat_with_a_cli_asks_first_then_sends_with_consent(tmp_path: 
         + CHAT
         + """
 H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
-H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null, model: claude, consent });
-H.routes["/api/meeting/chat/ask"] = ({ body }) => body.consent
+H.routes["/api/meeting/chat"] = () =>
+  ({ ok: true, thread: null, model: claude, consent, provider: "claude-cli" });
+const agreed = (body) => body.consent === "claude-cli";
+H.routes["/api/meeting/chat/ask"] = ({ body }) => agreed(body)
   ? { ok: true, thread: thread(msg("you", "Catch me up"), msg("assistant", "Short version.")) }
-  : { ok: true, needs_consent: true, consent, model: claude };
+  : { ok: true, needs_consent: true, consent, model: claude, provider: "claude-cli" };
 go("meetings");
 await H.advance(0);
 await click({ action: "chat-ask", preset: "catch_up" });
@@ -110,7 +112,7 @@ return { asked, done: chatText(), posts: posts("/api/meeting/chat/ask") };
     assert 'class="msg you"' not in result["asked"]  # nothing was sent
     assert result["posts"] == [
         {"transcript_id": 7, "question": "", "preset": "catch_up"},
-        {"transcript_id": 7, "question": "", "preset": "catch_up", "consent": True},
+        {"transcript_id": 7, "question": "", "preset": "catch_up", "consent": "claude-cli"},
     ]
     assert "Short version." in result["done"] and "chat-consent" not in result["done"]
 
@@ -302,3 +304,60 @@ return { waiting, done: chatText(), reads: count };
     assert "Thinking… 4 s" in result["waiting"] and "chat-cancel" in result["waiting"]
     assert "Done." in result["done"] and "Thinking" not in result["done"]
     assert result["reads"] == 2
+
+
+def test_an_answer_that_arrives_after_clear_does_not_bring_the_chat_back(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, model: claude,
+  thread: thread(msg("you", "Q"), msg("assistant", "A", { by: "Claude Code", seconds: 2 })) });
+let answer;
+H.routes["/api/meeting/chat/ask"] = () => new Promise((resolve) => { answer = resolve; });
+H.routes["/api/meeting/chat/clear"] = () => ({ ok: true, cleared: true });
+go("meetings");
+await H.advance(0);
+typeChat("A long one");
+const asking = sendChat();
+await H.advance(0);
+await click({ action: "chat-clear" });
+await click({ action: "chat-clear-yes" });
+await H.advance(0);
+// The stopped question's reply comes back after the chat was cleared.
+answer({ ok: true, stopped: true, thread: thread(msg("you", "Q"), msg("assistant", "A"),
+  msg("you", "A long one", { failed: true }), msg("event", "Stopped.")) });
+await asking;
+await H.advance(0);
+return { after: chatText(), busy: S.chat.busy };
+""",
+    )
+    assert 'class="msg' not in result["after"] and "Stopped." not in result["after"]
+    assert result["busy"] is False and 'data-input="chat-q"' in result["after"]
+
+
+def test_the_question_being_typed_stays_when_the_live_meeting_is_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + CHAT
+        + """
+H.routes["/api/live"] = () => live("A", { segments: [line(0, "hi")] });
+H.routes["/api/history"] = () => ({ ok: true, items: [] });
+H.routes["/api/meeting/chat"] = () => ({ ok: true, thread: null, model: claude });
+go("meetings");
+await H.advance(0);
+typeChat("who owns the runbook");
+// The meeting ends and is saved: the page shows it as the last meeting, with its chat.
+H.routes["/api/live"] = () => ({ ok: true, active: false });
+H.routes["/api/history"] = () => ({ ok: true, items: [meeting(7)] });
+await loadLive();
+await loadMeetings();
+updateMeetings();
+await H.advance(0);
+return { key: S.chat.key, value: chatBox().value };
+""",
+    )
+    assert result == {"key": "id:7", "value": "who owns the runbook"}
