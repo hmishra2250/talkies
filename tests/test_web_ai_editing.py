@@ -5,7 +5,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from test_web_app import pytestmark as needs_node
 from test_web_app import run_page
+
+pytestmark = needs_node
 
 SETTINGS = """
 const CONSENT = "Text you ask Talkies to edit is sent to Anthropic through Claude Code: the "
