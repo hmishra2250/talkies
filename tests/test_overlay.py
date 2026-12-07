@@ -104,6 +104,7 @@ def test_stop_signals_overlay_and_terminates_stubborn_process() -> None:
 
 def test_start_overlay_falls_back_to_noop_when_process_cannot_start(monkeypatch) -> None:
     overlay.stop_overlay()
+    monkeypatch.setenv("TALKIES_PILL", "tk")  # not the GTK pill, on a Linux host
 
     def fail_context(_method: str) -> object:
         raise RuntimeError("spawn unavailable")
@@ -490,14 +491,90 @@ def test_linux_font_registration_uses_fontconfig_and_never_raises() -> None:
         FcConfigGetCurrent = _Fn("current", 1234)
         FcConfigAppFontAddFile = _Fn("add", 1)
 
-    assert overlay._register_bundled_fonts(lambda _name: FakeFontconfig()) is True
+    assert overlay._register_bundled_fonts(lambda _name: FakeFontconfig()) == {"label", "quiet"}
     assert calls[0] == ("current",)
-    assert calls[1][0] == "add" and calls[1][2].endswith(b"AtkinsonHyperlegibleNext.ttf")
+    added = sorted(call[2].decode() for call in calls[1:])
+    assert [Path(name).name for name in added] == [
+        "AtkinsonHyperlegibleNext-Medium.ttf",
+        "AtkinsonHyperlegibleNext-SemiBold.ttf",
+    ]
 
     def missing(_name: str) -> Any:
         raise OSError("no fontconfig")
 
-    assert overlay._register_bundled_fonts(missing) is False
+    assert overlay._register_bundled_fonts(missing) == set()
+
+
+def _family_names(path: Path) -> set[str]:
+    """The family names (name IDs 1 and 16) in a font's name table."""
+
+    import struct
+
+    data = path.read_bytes()
+    (tables,) = struct.unpack(">H", data[4:6])
+    for i in range(tables):
+        tag, _sum, offset, _length = struct.unpack(">4sIII", data[12 + 16 * i : 28 + 16 * i])
+        if tag == b"name":
+            break
+    _format, count, strings = struct.unpack(">HHH", data[offset : offset + 6])
+    names = set()
+    for i in range(count):
+        record = data[offset + 6 + 12 * i : offset + 18 + 12 * i]
+        platform, _enc, _lang, name_id, length, start = struct.unpack(">HHHHHH", record)
+        if name_id in (1, 16) and platform == 3:
+            raw = data[offset + strings + start : offset + strings + start + length]
+            names.add(raw.decode("utf-16-be"))
+    return names
+
+
+def test_the_pill_fonts_are_static_cuts_named_as_tk_asks_for_them() -> None:
+    web = Path(overlay.__file__).parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
+    assert overlay.font_file_is_variable(web)  # the cause of the ghosted label
+    for role, (_file, family) in overlay._PILL_FACES.items():
+        path = overlay._pill_font_path(role)
+        assert path.is_file() and not overlay.font_file_is_variable(path)
+        assert family in _family_names(path)
+        assert (path.parent / "AtkinsonHyperlegibleNext-OFL.txt").is_file()
+    assert overlay.font_file_is_variable(Path("/no/such/font.ttf"))
+
+
+def test_the_pill_never_asks_for_bold_from_a_variable_face() -> None:
+    families = {"Cantarell", "Ubuntu Sans", "Noto Sans", "Adwaita Sans"}
+    static = {"Cantarell", "Noto Sans"}  # Adwaita Sans and Ubuntu Sans are variable
+    every = overlay.pill_fonts({"label", "quiet"}, families, static.__contains__)
+    assert every == {
+        "label": overlay.PillFont("Atkinson Hyperlegible Next SemiBold", "normal"),
+        "quiet": overlay.PillFont("Atkinson Hyperlegible Next Medium", "normal"),
+    }
+    # Without the files: bold only from a static cut, so Cantarell, not Adwaita Sans.
+    none = overlay.pill_fonts(set(), families, static.__contains__)
+    assert none["label"] == overlay.PillFont("Cantarell", "bold")
+    assert none["quiet"] == overlay.PillFont("Adwaita Sans", "normal")
+    # Only variable faces: regular weight, never a smeared bold.
+    variable = overlay.pill_fonts(set(), {"Adwaita Sans"}, lambda _f: False)
+    assert variable["label"] == overlay.PillFont("Adwaita Sans", "normal")
+    assert overlay.pill_fonts(set(), set(), lambda _f: True, "Sans")["label"] == (
+        overlay.PillFont("Sans", "normal")
+    )
+    for registered in (set(), {"label"}, {"quiet"}, {"label", "quiet"}):
+        for chosen in overlay.pill_fonts(registered, families, static.__contains__).values():
+            assert chosen.weight == "normal" or chosen.family in static
+            assert not (chosen.family.startswith("Atkinson") and chosen.weight == "bold")
+
+
+def test_a_static_bold_is_told_from_a_variable_one(tmp_path: Path) -> None:
+    web = Path(overlay.__file__).parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
+    cut = overlay._pill_font_path("label")
+    answers = {"Cantarell": f"Cantarell\n{cut}", "Ubuntu Sans": f"Ubuntu Sans\n{web}"}
+    answers["Adwaita Sans"] = f"Noto Sans\n{cut}"  # substituted: not its own bold
+
+    def run(cmd: list[str], **_kwargs: Any) -> Any:
+        return SimpleNamespace(stdout=answers[cmd[-1].split(":")[0]])
+
+    assert overlay._static_bold("Cantarell", run)
+    assert not overlay._static_bold("Ubuntu Sans", run)
+    assert not overlay._static_bold("Adwaita Sans", run)
+    assert not overlay._static_bold("Inter", lambda *a, **k: (_ for _ in ()).throw(OSError()))
 
 
 def test_the_pill_level_follows_the_microphone() -> None:
@@ -524,21 +601,37 @@ def test_a_level_reaches_the_pill_as_a_level_not_as_a_ready_state() -> None:
     assert second == {"kind": "level", "level": 0.6}
 
 
-def test_the_linux_pill_sits_at_the_bottom_of_the_monitor_with_the_pointer() -> None:
-    # ubunex: a 3440x1440 monitor above a 1920x1200 laptop panel, one 3440x2640 X screen.
+def test_the_linux_pill_sits_at_the_top_of_the_monitor_with_the_pointer() -> None:
+    # ubunex: a 3440x1440 monitor above a 1920x1200 laptop panel, one 3440x2640 X screen; GNOME's
+    # 32 px top bar is on the laptop (primary) panel only.
     listing = (
         "Monitors: 2\n 0: +*eDP-1 1920/344x1200/215+762+1440  eDP-1\n"
         " 1: +HDMI-1-0 3440/797x1440/334+0+0  HDMI-1-0\n"
     )
     monitors = overlay.x_monitors(lambda *a, **k: SimpleNamespace(stdout=listing))
     assert monitors == [(762, 1440, 1920, 1200), (0, 0, 3440, 1440)]
-    height, margin = overlay._OSD_HEIGHT, overlay._OSD_BOTTOM_MARGIN
-    on_big = overlay.osd_origin(200, (500, 300), monitors, (3440, 2640))
-    assert on_big == (1620, 1440 - height - margin)
-    on_laptop = overlay.osd_origin(200, (1000, 2000), monitors, (3440, 2640))
-    assert on_laptop == (762 + 860, 2640 - height - margin)
-    # Without xrandr: the whole screen, as before.
-    assert overlay.osd_origin(200, (5, 5), [], (1920, 1080)) == (860, 1080 - height - margin)
+    props = {
+        "_NET_CURRENT_DESKTOP": "_NET_CURRENT_DESKTOP(CARDINAL) = 1\n",
+        "_GTK_WORKAREAS_D1": "_GTK_WORKAREAS_D1(CARDINAL) = "
+        "0, 0, 3440, 1440, 762, 1472, 1920, 1168\n",
+    }
+    workareas = overlay.x_workareas(lambda cmd, **k: SimpleNamespace(stdout=props.get(cmd[2], "")))
+    assert workareas == [(0, 0, 3440, 1440), (762, 1472, 1920, 1168)]
+    laptop, big = monitors
+    gap = overlay._OSD_TOP_GAP
+    assert overlay.work_area(laptop, workareas) == (762, 1472, 1920, 1168)
+    assert overlay.osd_origin(200, laptop, overlay.work_area(laptop, workareas)) == (
+        762 + 860,
+        1472 + gap,
+    )
+    assert overlay.osd_origin(200, big, overlay.work_area(big, workareas)) == (1620, gap)
+    # Without Mutter's work areas: a top bar's height is left on every monitor.
+    bar = overlay._OSD_TOP_BAR
+    assert overlay.work_area(big, []) == (0, bar, 3440, 1440 - bar)
+    assert overlay.osd_origin(200, big, overlay.work_area(big, [])) == (1620, bar + gap)
+    # No xprop, or no such property: unknown.
+    assert overlay.x_workareas(lambda *a, **k: (_ for _ in ()).throw(OSError())) == []
+    assert overlay.x_workareas(lambda *a, **k: SimpleNamespace(stdout="")) == []
     assert overlay.x_monitors(lambda *a, **k: (_ for _ in ()).throw(OSError())) == []
 
 
@@ -713,3 +806,200 @@ def test_reset_reaches_the_pill_as_itself_not_as_a_ready_state(tmp_path: Path, m
     assert overlay.load_pill_spots() == {}
     item = states.get_nowait()
     assert overlay.pill_reset_update(item) and item == {"kind": overlay.PILL_RESET_KIND}
+
+
+# ---- the GTK pill's process ----------------------------------------------------------------
+
+
+class _FakePill:
+    """A GTK pill process: says its first line, then sends ``actions``; keeps what it is sent."""
+
+    def __init__(self, first: bytes, actions: list[bytes] = ()) -> None:
+        import io
+        import os
+
+        read, write = os.pipe()
+        self.stdin = os.fdopen(write, "wb", buffering=0)
+        self.inbox = os.fdopen(read, "rb")
+        self.stdout = io.BytesIO(first + b"".join(actions))
+        self.killed = False
+        self.returncode: int | None = None
+
+    def poll(self) -> int | None:
+        return self.returncode
+
+    def wait(self, _timeout: float | None = None) -> int:
+        self.returncode = 0
+        return 0
+
+    def terminate(self) -> None:
+        self.returncode = -15
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def test_the_gtk_pill_is_sent_json_lines_and_its_actions_come_back(tmp_path: Path) -> None:
+    import json
+    import threading
+
+    python = tmp_path / "python3"
+    python.write_text("")
+    pill = _FakePill(b"ready\n", [b"stop\n"])
+    commands: list[Any] = []
+    acted = threading.Event()
+    actions: list[str] = []
+
+    def popen(command: list[str], **kwargs: Any) -> _FakePill:
+        commands.append((command, kwargs["env"]))
+        return pill
+
+    def callback(action: str) -> None:
+        actions.append(action)
+        acted.set()
+
+    handle = overlay._start_gtk_pill(
+        callback, env={"TALKIES_GNOME_PYTHON": str(python)}, popen=popen, timeout=2
+    )
+    assert handle is not None and handle.running
+    ((command, env),) = commands
+    assert command[:2] == [str(python), "-I"] and command[2].endswith("gtk_pill.py")
+    assert env["GDK_BACKEND"] == "x11"  # Xwayland under GNOME's Wayland session
+    assert acted.wait(2) and actions == ["stop"]
+    handle.publish({"kind": "handsfree", "message": "Meeting", "started_at": 5.0})
+    handle.publish({"kind": "level", "level": 0.5})
+    first = json.loads(pill.inbox.readline())
+    assert first["kind"] == "handsfree" and first["action"] == "stop"
+    assert json.loads(pill.inbox.readline()) == {"kind": "level", "level": 0.5}
+    handle.stop()
+    assert pill.inbox.read() == b""  # its input closed: the pill quits
+
+
+def test_without_gtk_the_tk_pill_is_used(tmp_path: Path) -> None:
+    python = tmp_path / "python3"
+    python.write_text("")
+    env = {"TALKIES_GNOME_PYTHON": str(python)}
+    pill = _FakePill(b"unavailable\n")
+    assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=lambda *a, **k: pill) is None
+    assert pill.returncode is not None  # stopped and reaped, not left a zombie
+    silent = _FakePill(b"")
+    assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=lambda *a, **k: silent) is None
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError("no such file")
+
+    assert overlay._start_gtk_pill(lambda _a: None, env=env, popen=broken) is None
+    assert overlay.gtk_pill_command({**env, "TALKIES_PILL": "tk"}) is None
+    assert overlay.gtk_pill_command({"TALKIES_GNOME_PYTHON": str(tmp_path / "none")}) is None
+
+
+def test_the_gtk_pill_script_says_unavailable_without_gi(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    script = Path(overlay.__file__).with_name("gtk_pill.py")
+    try:
+        import gi  # noqa: F401
+
+        pytest.skip("this Python has PyGObject")
+    except ImportError:
+        pass
+    done = subprocess.run(
+        [sys.executable, "-I", str(script)],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"},
+    )
+    assert done.returncode == 0
+    assert done.stdout.splitlines()[0] == "unavailable"
+
+
+def test_the_daemon_never_waits_for_the_gtk_pill_and_falls_back_to_tk(tmp_path: Path) -> None:
+    import threading
+
+    python = tmp_path / "python3"
+    python.write_text("")
+    pill = _FakePill(b"unavailable\n")
+    fell_back = threading.Event()
+    handed: list[Any] = []
+
+    def fallback(handle: Any) -> None:
+        handed.append(handle)
+        fell_back.set()
+
+    handle = overlay._start_gtk_pill(
+        lambda _a: None,
+        env={"TALKIES_GNOME_PYTHON": str(python)},
+        popen=lambda *a, **k: pill,
+        fallback=fallback,
+    )
+    assert handle is not None  # at once, before the pill has answered
+    assert fell_back.wait(2) and handed == [handle]
+    handle.stop()
+
+
+def test_lines_to_the_gtk_pill_are_whole_and_levels_go_first_when_it_is_behind() -> None:
+    import json
+    import threading
+
+    class Stuck:
+        def __init__(self) -> None:
+            self.lines: list[bytes] = []
+            self.closed = False
+            self.release = threading.Event()
+
+        def write(self, data: bytes) -> None:
+            self.release.wait(2)
+            self.lines.append(data)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            self.closed = True
+
+    pipe = Stuck()
+    lines = overlay._PipeQueue(pipe)
+    for _ in range(overlay._PipeQueue.LIMIT):
+        lines.put({"kind": "level", "level": 0.5})
+    lines.put({"kind": "work", "message": "Transcribing"})  # never dropped for levels
+    assert lines.lines.qsize() <= overlay._PipeQueue.LIMIT // 2 + 2
+    pipe.release.set()
+    lines.put(overlay._STOP)
+    lines.writer.join(2)
+    assert pipe.closed
+    assert all(line.endswith(b"\n") for line in pipe.lines)
+    assert json.loads(pipe.lines[-1])["kind"] == "work"
+
+
+def test_a_helper_that_ignores_terminate_is_killed_and_reaped() -> None:
+    import subprocess
+
+    class Stubborn:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.returncode: int | None = None
+
+        def terminate(self) -> None:
+            self.calls.append("terminate")
+
+        def kill(self) -> None:
+            self.calls.append("kill")
+            self.returncode = -9
+
+        def wait(self, timeout: float | None = None) -> int:
+            self.calls.append("wait")
+            if self.returncode is None:
+                raise subprocess.TimeoutExpired("pill", timeout or 0)
+            return self.returncode
+
+        def poll(self) -> int | None:
+            return self.returncode
+
+    process = Stubborn()
+    helper = overlay._HelperProcess(process)
+    helper.terminate()
+    assert process.calls == ["terminate", "wait", "kill", "wait"]
+    assert not helper.is_alive()

@@ -17,6 +17,7 @@ import math
 import queue
 import random
 import time
+from contextlib import suppress
 from typing import Any
 
 import objc
@@ -1012,6 +1013,11 @@ class OverlayController:
     def drag_begin(self, point: tuple[float, float]) -> None:
         origin = self.panel.frame().origin
         self.drag = {"start": point, "origin": (float(origin.x), float(origin.y)), "moved": False}
+        if self.hide_timer is not None:
+            # A result held in the hand doesn't vanish mid-drag; it hides again once let go.
+            self.hide_timer.invalidate()
+            self.hide_timer = None
+            self.drag["rearm"] = True
 
     def drag_to(self, point: tuple[float, float]) -> None:
         """Follow the pointer once it has moved a few points, kept on the screen it is over."""
@@ -1037,6 +1043,10 @@ class OverlayController:
         """Remember where a dragged pill was let go, on that screen."""
 
         drag, self.drag = self.drag, None
+        if drag and drag.get("rearm") and self.content is not None:
+            self.hide_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
+                max(self.content.auto_hide_ms, 1000) / 1000, False, lambda _timer: self.hide()
+            )
         if not drag or not drag["moved"] or self.anchor is None or not self.screen_name:
             return
         area, cx, y = self.anchor
@@ -1183,18 +1193,23 @@ def _visible_area(screen: Any) -> tuple[float, float, float, float]:
 
 
 def _screen_name(screen: Any) -> str:
-    """A name for a screen that outlives a change of resolution."""
+    """A name for a screen that outlives a change of resolution: its name, and its serial
+    number where it has one, so two monitors of the same model are told apart."""
 
-    try:
-        name = screen.localizedName()
-        if name:
-            return str(name)
-    except Exception:
-        pass
-    try:
-        return f"display-{int(screen.deviceDescription()['NSScreenNumber'])}"
-    except Exception:
-        return ""
+    name, display = "", None
+    with suppress(Exception):
+        name = str(screen.localizedName() or "")
+    with suppress(Exception):
+        display = int(screen.deviceDescription()["NSScreenNumber"])
+    serial = 0
+    if display is not None:
+        try:
+            serial = int(Quartz.CGDisplaySerialNumber(display))
+        except Exception:
+            serial = 0
+    if name:
+        return f"{name} #{serial}" if serial else name
+    return f"display-{display}" if display is not None else ""
 
 
 def _screen_area_at(point: tuple[float, float]) -> tuple[str, tuple[float, float, float, float]]:

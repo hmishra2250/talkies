@@ -34,7 +34,7 @@ runs on both platforms. Only the edges differ, selected with `platform.IS_MACOS`
 | Paste | `xclip` + `xdotool`; on Wayland the RemoteDesktop and Clipboard portals (`wayland.py`, `wayland_helper.py`) | `pbcopy` + a posted Command+V CGEvent |
 | Microphone ranking | `pactl` sources: bus, form factor, class, port availability | `system_profiler SPAudioDataType` transports, then names (`audio.rank_microphones`) |
 | Screen context, fixes in the app | AT-SPI in a system-Python helper (`linux_context.py`) | Accessibility (`context.py`), Vision OCR fallback in `talkies-ocr` (`ocr.py`) |
-| Overlay | Tk window in a child process | non-activating `NSPanel` in a spawned process (`macos_overlay.py`) |
+| Overlay | GTK 3 popup drawn with Cairo and Pango under the system Python (`gtk_pill.py`, geometry in `linux_pill.py`), fed JSON lines on its standard input; a Tk window in a child process where GTK 3 is missing | non-activating `NSPanel` in a spawned process (`macos_overlay.py`) |
 | Service | systemd user unit `talkies.service` | Talkies.app supervises the daemon (below) |
 | Dashboard | browser tab on `http://127.0.0.1:8765/` | the same page in the app's `WKWebView` window |
 

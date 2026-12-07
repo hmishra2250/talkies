@@ -16,7 +16,9 @@ APT_PACKAGES=(
   libnotify-bin
   pulseaudio-utils
   python3-gi
+  python3-gi-cairo
   gir1.2-atspi-2.0
+  gir1.2-gtk-3.0
   x11-utils
   x11-xserver-utils
   xclip

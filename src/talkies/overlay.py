@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import atexit
+import json
 import logging
 import math
 import multiprocessing
+import os
 import queue
+import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -221,17 +224,45 @@ class OverlayHandle:
                 self.process.join(timeout=0.5)
 
 
-def _create_overlay(callback: ActionCallback) -> OverlayHandle:
+def _spawn_overlay_process() -> tuple[Any, Any, BaseProcess]:
+    context = multiprocessing.get_context("spawn")
+    state_queue = context.Queue()
+    action_queue = context.Queue()
+    process = context.Process(
+        target=_overlay_target(),
+        args=(state_queue, action_queue),
+        daemon=True,
+    )
+    process.start()
+    return state_queue, action_queue, process
+
+
+def _use_tk_pill(handle: OverlayHandle) -> None:
+    """The GTK pill didn't start: the Tk pill takes over the same handle (its reader thread
+    reads whichever action queue the handle has)."""
+
+    if handle._closed:
+        return
     try:
-        context = multiprocessing.get_context("spawn")
-        state_queue = context.Queue()
-        action_queue = context.Queue()
-        process = context.Process(
-            target=_overlay_target(),
-            args=(state_queue, action_queue),
-            daemon=True,
-        )
-        process.start()
+        state_queue, action_queue, process = _spawn_overlay_process()
+    except Exception:
+        LOG.info("Talkies overlay is unavailable", exc_info=True)
+        handle.state_queue, handle.process = _NullQueue(), None
+        return
+    handle.state_queue, handle.action_queue, handle.process = state_queue, action_queue, process
+
+
+def _create_overlay(callback: ActionCallback) -> OverlayHandle:
+    from .platform import IS_MACOS
+
+    if not IS_MACOS:
+        # Returns at once: the GTK pill says whether it can draw on a thread of its own, so
+        # a slow one never holds up the daemon's start, and the Tk pill steps in if it can't.
+        handle = _start_gtk_pill(callback, fallback=_use_tk_pill)
+        if handle is not None:
+            return handle
+    try:
+        state_queue, action_queue, process = _spawn_overlay_process()
     except Exception:
         LOG.info("Talkies overlay is unavailable", exc_info=True)
         return OverlayHandle(
@@ -252,6 +283,173 @@ def _create_overlay(callback: ActionCallback) -> OverlayHandle:
     reader = threading.Thread(target=_read_actions, args=(handle,), daemon=True)
     handle.reader_thread = reader
     reader.start()
+    return handle
+
+
+# ---- the GNOME pill: GTK 3 under the system Python (gtk_pill.py), else the Tk pill ---------------
+
+GTK_PILL_READY_SECONDS = 8.0
+SYSTEM_PYTHON = "/usr/bin/python3"
+
+
+def gtk_pill_command(env: dict[str, str]) -> list[str] | None:
+    """How to start the GTK pill, or None for the Tk pill (TALKIES_PILL=tk, or no system
+    Python). TALKIES_GNOME_PYTHON names another Python with PyGObject, as for the window."""
+
+    if env.get("TALKIES_PILL", "").casefold() == "tk":
+        return None
+    python = env.get("TALKIES_GNOME_PYTHON") or SYSTEM_PYTHON
+    if not os.path.exists(python):
+        return None
+    return [python, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gtk_pill.py")]
+
+
+class _PipeQueue:
+    """The state queue's put(), as JSON lines on the GTK pill's standard input, written by a
+    thread of its own so a publish never waits on the pill. A line is written whole or not at
+    all; while the pill is behind, levels are the first to go."""
+
+    LIMIT = 256
+
+    def __init__(self, pipe: Any) -> None:
+        self.pipe = pipe
+        self.lines: queue.Queue = queue.Queue(maxsize=self.LIMIT)
+        self.writer = threading.Thread(target=self._write, daemon=True)
+        self.writer.start()
+
+    def put(self, item: object, *, block: bool = True) -> None:
+        if item == _STOP:
+            with suppress(queue.Full):
+                self.lines.put(None, timeout=0.5)  # closes the pipe once what is queued is sent
+            return
+        if level_update(item) is not None and self.lines.qsize() > self.LIMIT // 2:
+            return  # behind: a level now is worth little
+        line = (json.dumps(item, ensure_ascii=False, default=str) + "\n").encode()
+        with suppress(queue.Full):
+            self.lines.put_nowait(line)
+
+    def _write(self) -> None:
+        while True:
+            line = self.lines.get()
+            if line is None:
+                break
+            try:
+                self.pipe.write(line)
+                self.pipe.flush()
+            except (OSError, ValueError):
+                break
+        with suppress(OSError, ValueError):
+            self.pipe.close()
+
+
+class _HelperProcess:
+    """A subprocess.Popen with the multiprocessing.Process calls OverlayHandle makes."""
+
+    def __init__(self, process: Any) -> None:
+        self.process = process
+
+    def is_alive(self) -> bool:
+        return self.process.poll() is None
+
+    def join(self, timeout: float | None = None) -> None:
+        with suppress(subprocess.TimeoutExpired):
+            self.process.wait(timeout)
+
+    def terminate(self) -> None:
+        """Stop it, killing it if it won't, and reap it: never a zombie or a stray pill."""
+
+        with suppress(OSError):
+            self.process.terminate()
+        try:
+            self.process.wait(1.0)
+        except subprocess.TimeoutExpired:
+            with suppress(OSError):
+                self.process.kill()
+            with suppress(subprocess.TimeoutExpired):
+                self.process.wait(1.0)
+
+
+def _first_line(stream: Any, timeout: float) -> bytes:
+    found: list[bytes] = []
+    reader = threading.Thread(target=lambda: found.append(stream.readline()), daemon=True)
+    reader.start()
+    reader.join(timeout)
+    return found[0].strip() if found else b""
+
+
+def _pump_actions(stream: Any, actions: queue.Queue) -> None:
+    with suppress(OSError, ValueError):
+        for line in stream:
+            action = line.decode("utf-8", "replace").strip()
+            if action:
+                actions.put(action)
+    actions.put(_STOP)  # the pill has gone
+
+
+def _start_gtk_pill(
+    callback: ActionCallback,
+    *,
+    env: dict[str, str] | None = None,
+    popen: Callable[..., Any] = subprocess.Popen,
+    timeout: float = GTK_PILL_READY_SECONDS,
+    fallback: Callable[[OverlayHandle], None] | None = None,
+) -> OverlayHandle | None:
+    """Start the GTK pill. Without ``fallback`` it waits for "ready" and returns None if the
+    pill can't draw. With one it returns the handle at once and calls ``fallback(handle)`` on a
+    thread if the pill then doesn't say "ready" (what the daemon does)."""
+
+    env = dict(os.environ if env is None else env)
+    command = gtk_pill_command(env)
+    if command is None:
+        return None
+    # On GNOME's Wayland session through Xwayland: an X11 window may place itself and stay on
+    # top, which a Wayland one may not.
+    env["GDK_BACKEND"] = "x11"
+    try:
+        process = popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    except OSError:
+        LOG.info("The GTK pill could not start", exc_info=True)
+        return None
+    actions: queue.Queue = queue.Queue()
+    helper = _HelperProcess(process)
+    handle = OverlayHandle(
+        state_queue=_PipeQueue(process.stdin),
+        action_queue=actions,
+        process=helper,  # type: ignore[arg-type]
+        reader_thread=None,
+        callback=callback,
+    )
+
+    def handshake() -> bool:
+        first = _first_line(process.stdout, timeout)
+        if first == b"ready":
+            pump = threading.Thread(target=_pump_actions, args=(process.stdout, actions))
+            pump.daemon = True
+            pump.start()
+            return True
+        LOG.info(
+            "The GTK pill is unavailable (%s): using the Tk pill", first.decode() or "no answer"
+        )
+        helper.terminate()
+        return False
+
+    def start_reader() -> None:
+        reader = threading.Thread(target=_read_actions, args=(handle,), daemon=True)
+        handle.reader_thread = reader
+        reader.start()
+
+    if fallback is None:
+        if not handshake():
+            return None
+        start_reader()
+        return handle
+    start_reader()
+
+    def settle() -> None:
+        if not handshake():
+            fallback(handle)
+
+    threading.Thread(target=settle, name="talkies-pill-start", daemon=True).start()
     return handle
 
 
@@ -549,19 +747,30 @@ PILL_MIN_WIDTH = 44.0
 PILL_STOP_OVERHANG = 5.0  # the stop button sits 5 pt closer to the end (CSS margin-right:-5px)
 
 
-def pill_row(widths: list[float], *, tight_end: bool = False) -> PillRow:
-    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last."""
+def pill_row(
+    widths: list[float],
+    *,
+    tight_end: bool = False,
+    pad: float = PILL_PAD,
+    gap: float = PILL_GAP,
+    min_width: float = PILL_MIN_WIDTH,
+    overhang: float = PILL_STOP_OVERHANG,
+) -> PillRow:
+    """Lay parts of the given widths out left to right; ``tight_end`` for a stop button last.
 
-    content = sum(widths) + PILL_GAP * max(0, len(widths) - 1)
+    The defaults are the Mac pill's points; the GNOME pill (linux_pill.py) passes its pixels.
+    """
+
+    content = sum(widths) + gap * max(0, len(widths) - 1)
     if tight_end:
-        content -= PILL_STOP_OVERHANG
-    natural = PILL_PAD * 2 + content
-    width = max(PILL_MIN_WIDTH, natural)
-    x = PILL_PAD + (width - natural) / 2
+        content -= overhang
+    natural = pad * 2 + content
+    width = max(min_width, natural)
+    x = pad + (width - natural) / 2
     xs = []
     for part in widths:
         xs.append(x)
-        x += part + PILL_GAP
+        x += part + gap
     return PillRow(width=width, xs=tuple(xs))
 
 
@@ -719,7 +928,8 @@ _OSD_LEVEL_WIDTH = 84
 _OSD_LEVEL_HEIGHT = 6
 _OSD_BUTTON = 32
 _OSD_BUTTON_PAD = 10
-_OSD_BOTTOM_MARGIN = 48
+_OSD_TOP_GAP = 8  # below GNOME's top bar
+_OSD_TOP_BAR = 32  # GNOME Shell's top bar (2.2 em of 11 pt Cantarell) when Mutter doesn't say
 _OSD_WORDS_MAX = 300  # the words so far take at most this much of the label's room
 
 
@@ -768,18 +978,66 @@ def screen_at(
     )
 
 
-def osd_origin(
-    width: int, pointer: tuple[int, int], monitors: list[Monitor], screen: tuple[int, int]
-) -> tuple[int, int]:
-    """Where the Linux pill goes: centred at the bottom of the monitor the pointer is on. With
-    several monitors the X screen spans them all, and its centre can be on none, or on the
-    one the user isn't looking at."""
+def x_workareas(run: Callable[..., Any] | None = None) -> list[Monitor]:
+    """Each monitor's work area on this desktop (Mutter's ``_GTK_WORKAREAS_D<n>``): the monitor
+    less GNOME's top bar and any docks. ``_NET_WORKAREA`` is no use with several monitors: it
+    is one rectangle for the whole X screen. [] when unknown (no xprop, or not Mutter)."""
 
-    _name, area = screen_at(pointer, [("", m) for m in monitors], screen)
-    left, top, area_width, area_height = area
-    x = left + int((area_width - width) / 2)
-    y = max(top, top + area_height - _OSD_HEIGHT - _OSD_BOTTOM_MARGIN)
-    return x, y
+    import re
+    import subprocess
+
+    run = run or subprocess.run
+
+    def root(name: str) -> str:
+        try:
+            done = run(["xprop", "-root", name], capture_output=True, text=True, timeout=2)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return str(getattr(done, "stdout", "") or "")
+
+    desktop = re.search(r"=\s*(\d+)", root("_NET_CURRENT_DESKTOP"))
+    numbers = re.search(
+        r"=\s*([-\d,\s]+)$", root(f"_GTK_WORKAREAS_D{desktop[1] if desktop else 0}")
+    )
+    if not numbers:
+        return []
+    values = [int(value) for value in numbers[1].replace(",", " ").split()]
+    return [
+        (values[i], values[i + 1], values[i + 2], values[i + 3])
+        for i in range(0, len(values) - 3, 4)
+        if values[i + 2] > 0 and values[i + 3] > 0
+    ]
+
+
+def work_area(monitor: Monitor, workareas: list[Monitor]) -> Monitor:
+    """The part of a monitor windows may use: its work area, or without one the monitor less a
+    top bar's height, which is where GNOME's is (on the primary monitor; on another the pill is
+    only a little lower)."""
+
+    mx, my, mw, mh = monitor
+    best, overlap = None, 0
+    for area in workareas:
+        ax, ay, aw, ah = area
+        width = min(mx + mw, ax + aw) - max(mx, ax)
+        height = min(my + mh, ay + ah) - max(my, ay)
+        if width > 0 and height > 0 and width * height > overlap:
+            best, overlap = area, width * height
+    if best is not None:
+        ax, ay, aw, ah = best
+        left, top = max(mx, ax), max(my, ay)
+        return left, top, min(mx + mw, ax + aw) - left, min(my + mh, ay + ah) - top
+    return mx, my + _OSD_TOP_BAR, mw, max(0, mh - _OSD_TOP_BAR)
+
+
+def osd_origin(width: int, monitor: Monitor, work: Monitor) -> tuple[int, int]:
+    """Where the Linux pill goes by default: centred on the monitor (under GNOME's clock), just
+    below the top bar. Every pill goes there, a short dictation as well as an hour's meeting:
+    one place to glance at, and clear of what is usually at the bottom of the screen, a call's
+    controls (Zoom, Meet, Teams) and the box you are typing into in a chat."""
+
+    left, _top, monitor_width, _height = monitor
+    x = left + int((monitor_width - width) / 2)
+    return clamp_origin(work, (x, work[1] + _OSD_TOP_GAP), (width, _OSD_HEIGHT))
 
 
 _OSD_FRAME_MS = 40
@@ -801,9 +1059,19 @@ _OSD_AQUA = "#85ced1"  # Aqua Splash: the microphone is live, nothing else
 _OSD_OK = "#7fd6aa"  # the done check
 _OSD_ERROR = "#e0574a"  # coral: the error dot
 
-# Atkinson Hyperlegible Next ships with Talkies (src/talkies/web/fonts); it is added to
-# fontconfig for this process only, so Tk can use it without installing anything.
-_OSD_FONT_FAMILIES = ("Atkinson Hyperlegible Next", "Adwaita Sans", "Cantarell", "Inter")
+# The pill's type: Atkinson Hyperlegible Next at the Mac pill's weights, 600 for the label and 500
+# for the clock and details. The bundled face (web/fonts) is a variable font, and Tk on X11 (Xft)
+# can't pick an instance of one: asked for bold it smears the regular outline into a ghosted,
+# doubled word. So the pill has two static cuts of it (assets/pill-fonts, OFL, no reserved name),
+# each its own family, asked for at weight "normal". They are added to fontconfig for the
+# overlay process only, so nothing is installed. Tk is never asked for bold from a variable face.
+_PILL_FONT_DIR = ("assets", "pill-fonts")
+_PILL_FACES = {
+    "label": ("AtkinsonHyperlegibleNext-SemiBold.ttf", "Atkinson Hyperlegible Next SemiBold"),
+    "quiet": ("AtkinsonHyperlegibleNext-Medium.ttf", "Atkinson Hyperlegible Next Medium"),
+}
+# Without those files: a system face, bold only where its bold is a real, static cut.
+_PILL_FALLBACK_FAMILIES = ("Adwaita Sans", "Cantarell", "Inter", "Noto Sans", "DejaVu Sans")
 _OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open", "record_meeting": "Record"}
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
@@ -1013,14 +1281,19 @@ class _XShape:
         self.x11.XFlush(self.display)
 
 
-def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> bool:
-    """Add the bundled UI face to fontconfig for this process; False if that is not possible."""
-
+def _pill_font_path(role: str) -> Any:
     from pathlib import Path
 
-    path = Path(__file__).resolve().parent / "web" / "fonts" / "AtkinsonHyperlegibleNext.ttf"
-    if not path.is_file():
-        return False
+    return Path(__file__).resolve().parent.joinpath(*_PILL_FONT_DIR, _PILL_FACES[role][0])
+
+
+def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> set[str]:
+    """Add the pill's static faces to fontconfig for this process; the roles that were added."""
+
+    paths = {role: _pill_font_path(role) for role in _PILL_FACES}
+    paths = {role: path for role, path in paths.items() if path.is_file()}
+    if not paths:
+        return set()
     try:
         import ctypes
         import ctypes.util
@@ -1034,18 +1307,84 @@ def _register_bundled_fonts(loader: Callable[[str], Any] | None = None) -> bool:
         fontconfig.FcConfigGetCurrent.restype = ctypes.c_void_p
         fontconfig.FcConfigAppFontAddFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         config = fontconfig.FcConfigGetCurrent()
-        return bool(fontconfig.FcConfigAppFontAddFile(config, str(path).encode()))
+        return {
+            role
+            for role, path in paths.items()
+            if fontconfig.FcConfigAppFontAddFile(config, str(path).encode())
+        }
     except Exception:
-        LOG.debug("Could not add the bundled font to fontconfig", exc_info=True)
+        LOG.debug("Could not add the pill's fonts to fontconfig", exc_info=True)
+        return set()
+
+
+def font_file_is_variable(path: Any) -> bool:
+    """Whether a TrueType/OpenType file has variations (an fvar table). Unreadable files, and
+    collections, count as variable: the caller then doesn't ask for bold."""
+
+    import struct
+
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(12)
+            if len(header) < 12 or header[:4] == b"ttcf":
+                return True
+            (tables,) = struct.unpack(">H", header[4:6])
+            records = handle.read(16 * tables)
+    except OSError:
+        return True
+    return any(records[i : i + 4] == b"fvar" for i in range(0, len(records), 16))
+
+
+def _static_bold(family: str, run: Callable[..., Any] | None = None) -> bool:
+    """Whether fontconfig's bold for ``family`` is that family's own static bold cut."""
+
+    import subprocess
+
+    run = run or subprocess.run
+    try:
+        done = run(
+            ["fc-match", "-f", "%{family[0]}\n%{file}", f"{family}:weight=bold"],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        matched, path = (str(done.stdout or "").split("\n", 1) + [""])[:2]
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
+    return matched.strip().casefold() == family.casefold() and not font_file_is_variable(path)
 
 
-def _osd_font_family(font_module: Any, root: Any) -> str:
-    available = set(font_module.families(root))
-    for family in _OSD_FONT_FAMILIES:
-        if family in available:
-            return family
-    return str(font_module.nametofont("TkDefaultFont").actual("family"))
+@dataclass(frozen=True, slots=True)
+class PillFont:
+    family: str
+    weight: str  # "normal" or "bold": Tk's two weights
+
+
+def pill_fonts(
+    registered: set[str],
+    available: set[str],
+    static_bold: Callable[[str], bool],
+    default: str = "TkDefaultFont",
+) -> dict[str, PillFont]:
+    """The pill's fonts by role ("label", "quiet"): the bundled static cuts, else a system face.
+
+    Bold is asked for only from a family whose bold is a real static cut (``static_bold``); a
+    variable face, or one without a bold, is used at its regular weight rather than smeared.
+    """
+
+    fallback = next((f for f in _PILL_FALLBACK_FAMILIES if f in available), default)
+    fonts = {}
+    for role in _PILL_FACES:
+        if role in registered:
+            fonts[role] = PillFont(_PILL_FACES[role][1], "normal")
+        elif role == "label":
+            bold = next(
+                (f for f in _PILL_FALLBACK_FAMILIES if f in available and static_bold(f)), None
+            )
+            fonts[role] = PillFont(bold, "bold") if bold else PillFont(fallback, "normal")
+        else:
+            fonts[role] = PillFont(fallback, "normal")
+    return fonts
 
 
 def _run_overlay(state_queue: Any, action_queue: Any) -> None:
@@ -1055,7 +1394,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     except Exception:
         return
 
-    _register_bundled_fonts()  # before Tk lists the font families
+    registered = _register_bundled_fonts()  # before Tk lists the font families
     try:
         root = tk.Tk()
     except Exception:
@@ -1072,10 +1411,16 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         window.attributes("-type", "notification")
     window.configure(bg=_OSD_BG, takefocus=0)
 
-    family = _osd_font_family(font, root)
-    label_font = font.Font(root, family=family, size=-15, weight="bold")
-    meta_font = font.Font(root, family=family, size=-15)
-    button_font = font.Font(root, family=family, size=-14, weight="bold")
+    fonts = pill_fonts(
+        registered,
+        set(font.families(root)) if len(registered) < len(_PILL_FACES) else set(),
+        _static_bold,
+        str(font.nametofont("TkDefaultFont").actual("family")),
+    )
+    label_face, quiet_face = fonts["label"], fonts["quiet"]
+    label_font = font.Font(root, family=label_face.family, size=-15, weight=label_face.weight)
+    meta_font = font.Font(root, family=quiet_face.family, size=-15, weight=quiet_face.weight)
+    button_font = font.Font(root, family=label_face.family, size=-14, weight=label_face.weight)
 
     canvas = tk.Canvas(
         window,
@@ -1088,17 +1433,21 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     )
     canvas.pack()
 
-    seen_monitors: list[Any] = [0.0, []]
+    seen_monitors: list[Any] = [-60.0, ([], [])]
 
-    def current_screens() -> list[tuple[str, Monitor]]:
+    def current_screens() -> tuple[list[tuple[str, Monitor]], list[Monitor]]:
         # Asked again after a while: a monitor plugged in or out moves the pill with it.
         if time.monotonic() - seen_monitors[0] > 10:
-            seen_monitors[:] = [time.monotonic(), x_screens()]
+            seen_monitors[:] = [time.monotonic(), (x_screens(), x_workareas())]
         return seen_monitors[1]
 
-    def screen_under(point: tuple[float, float]) -> tuple[str, Monitor]:
+    def screen_under(point: tuple[float, float]) -> tuple[str, Monitor, Monitor]:
+        """The monitor under a point: its name, its rectangle, and its work area."""
+
+        screens, workareas = current_screens()
         size = (window.winfo_screenwidth(), window.winfo_screenheight())
-        return screen_at(point, current_screens(), size)
+        name, monitor = screen_at(point, screens, size)
+        return name, monitor, work_area(monitor, workareas)
 
     # Map once off-screen so the X window exists before the first real state needs shaping.
     window.geometry("1x1+-10000+-10000")
@@ -1126,7 +1475,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
     # It stays there between states (a meeting's pill doesn't follow the pointer about).
     placed: dict[str, Any] = {}
     # A press on the pill: where, where the window was, and whether it has become a drag.
-    drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False, "button": False}
+    drag: dict[str, Any] = {"start": None, "origin": (0, 0), "moved": False, "button": ""}
 
     def glyph_point(ox: float, oy: float, x: float, y: float) -> tuple[float, float]:
         scale = _OSD_GLYPH / 16
@@ -1406,21 +1755,18 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         the screen with the pointer, else the default place there."""
 
         size = (width, _OSD_HEIGHT)
+        screens = current_screens()[0]
+        if placed and screens and placed["name"] not in {name for name, _m in screens}:
+            placed.clear()  # its monitor was unplugged: start again on one that is there
         if placed:
             origin = (placed["cx"] - width / 2, placed["y"])
             return clamp_origin(placed["area"], origin, size)
-        pointer = window.winfo_pointerxy()
-        name, area = screen_under(pointer)
+        name, monitor, area = screen_under(window.winfo_pointerxy())
         spot = load_pill_spots().get(name) if name else None
         if spot is not None:
             x, y = spot_origin(area, spot, size)
         else:
-            x, y = osd_origin(
-                width,
-                pointer,
-                [m for _n, m in current_screens()],
-                (window.winfo_screenwidth(), window.winfo_screenheight()),
-            )
+            x, y = osd_origin(width, monitor, area)
         placed.update(name=name, area=area, cx=x + width / 2, y=y)
         return x, y
 
@@ -1433,7 +1779,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
             start=(event.x_root, event.y_root),
             origin=(window.winfo_x(), window.winfo_y()),
             moved=False,
-            button=on_button(event),
+            # The action pressed, so a release after the state changed acts on nothing.
+            button=current.get("action", "") if on_button(event) else "",
         )
 
     def move(event: Any) -> None:
@@ -1446,7 +1793,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         drag["moved"] = True
         width = canvas.winfo_width()
         size = (width, _OSD_HEIGHT)
-        name, area = screen_under(point)
+        name, _monitor, area = screen_under(point)
         origin = (drag["origin"][0] + point[0] - start[0], drag["origin"][1] + point[1] - start[1])
         x, y = clamp_origin(area, origin, size)
         placed.update(name=name, area=area, cx=x + width / 2, y=y)
@@ -1454,7 +1801,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
 
     def release(event: Any) -> None:
         start, moved, button = drag["start"], drag["moved"], drag["button"]
-        drag.update(start=None, moved=False, button=False)
+        drag.update(start=None, moved=False, button="")
         if start is None:
             return
         if moved:
@@ -1465,9 +1812,8 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
                     placed["name"], pill_spot(placed["area"], origin, (width, _OSD_HEIGHT))
                 )
             return
-        action = current.get("action")
-        if button and action and on_button(event):
-            action_queue.put(action)
+        if button and button == current.get("action") and on_button(event):
+            action_queue.put(button)
 
     def back_to_default() -> None:
         """Double-click, or Settings' Reset: the pill goes back to its own place."""
