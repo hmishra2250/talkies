@@ -77,6 +77,10 @@ class Refused(PortalError):
     """The user said no (or closed the dialog)."""
 
 
+class Unreadable(PortalError):
+    """The clipboard holds something, and none of it could be read: it must not be replaced."""
+
+
 def keysyms(combo: str) -> list[int]:
     """``ctrl+shift+v`` as keysyms, in press order."""
 
@@ -115,10 +119,25 @@ def pick_type(types: list[str]) -> str | None:
 
 MAX_TYPES = 12  # as linux_clipboard.py: what is put back of a clipboard besides its text
 MAX_BYTES = 32 * 1024 * 1024
+HINT_TYPES = ("x-kde-passwordManagerHint",)  # as linux_clipboard.HINT_TYPES
 
 
 def is_text(kind: str) -> bool:
     return kind in TEXT_TYPES or kind.casefold().startswith("text/plain")
+
+
+def decode_text(kind: str, data: bytes) -> str:
+    """As linux_clipboard.decode_text: in the charset ``kind`` declares, else UTF-8."""
+
+    charset = "utf-8"
+    for part in kind.split(";")[1:]:
+        name, _, value = part.strip().partition("=")
+        if name.strip().casefold() == "charset" and value.strip():
+            charset = value.strip().strip('"')
+    try:
+        return data.decode(charset, errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
 
 
 def keep_types(names: list[str]) -> list[str]:
@@ -128,7 +147,9 @@ def keep_types(names: list[str]) -> list[str]:
     kept: list[str] = []
     image = False
     for name in sorted(names, key=lambda kind: kind != "image/png"):
-        if "/" not in name or is_text(name):
+        if name in HINT_TYPES:
+            pass
+        elif "/" not in name or is_text(name):
             continue
         if name.startswith("image/"):
             if image:
@@ -146,14 +167,15 @@ def held_reply(held: dict[str, bytes] | None) -> dict[str, Any]:
 
     if not held:
         return {"ok": True, "empty": True}
-    text = next((held[kind] for kind in TEXT_TYPES if kind in held), None)
-    if text is None:
-        text = next((data for kind, data in held.items() if is_text(kind)), None)
+    kind = next((kind for kind in TEXT_TYPES if kind in held), None)
+    if kind is None:
+        kind = next((kind for kind in held if is_text(kind)), None)
+    text = decode_text(kind, held[kind]) if kind is not None else None
     others = {kind: data for kind, data in held.items() if not is_text(kind)}
     if not others and text is not None:
-        return {"ok": True, "text": text.decode("utf-8", errors="replace")}
+        return {"ok": True, "text": text}
     if text is not None:
-        others = {TEXT_TYPES[0]: text, **others}
+        others = {TEXT_TYPES[0]: text.encode("utf-8"), **others}
     return {
         "ok": True,
         "types": {k: base64.b64encode(v).decode("ascii") for k, v in others.items()},
@@ -471,7 +493,7 @@ class Portal:
         self.start()
         try:
             return work()
-        except Refused:
+        except (Refused, Unreadable):
             raise
         except PortalError:
             if self._portal_owner() == self.owner:
@@ -556,10 +578,12 @@ class Portal:
             if text is None:  # text/plain;charset=UTF-8 and the like
                 text = next((kind for kind in self.owned_types if is_text(kind)), None)
             if text is not None:
-                data = fetch(text)
-                if data is None:
-                    raise PortalError("The app that owns the clipboard did not hand it over")
-                held[TEXT_TYPES[0]] = data
+                try:
+                    data = fetch(text)
+                except (PortalError, GLib.Error):
+                    data = None
+                if data is not None:
+                    held[text] = data  # under its own name: held_reply reads its charset
             total = 0
             for kind in keep_types(self.owned_types):
                 try:
@@ -572,6 +596,9 @@ class Portal:
                 if held and total > MAX_BYTES:
                     break
                 held[kind] = data
+            if not held and any("/" in kind or is_text(kind) for kind in self.owned_types):
+                # Something is there and none of it came: replacing it would lose it.
+                raise Unreadable("The app that owns the clipboard did not hand it over")
             return held or None
 
         return self._again(read)
@@ -702,29 +729,36 @@ def handle(portal: Portal | None, focus: Focus, request: dict[str, Any]) -> dict
                 offer = {}
                 for kind, encoded in dict(request["types"]).items():
                     data = base64.b64decode(encoded)
-                    if kind in TEXT_TYPES:
-                        offer.update(text_offer(data.decode("utf-8", errors="replace")))
+                    if is_text(kind):
+                        offer.update(text_offer(decode_text(kind, data)))
                     else:
                         offer[str(kind)] = data
             else:
                 offer = {str(request["type"]): base64.b64decode(request["data"])}
             portal.set_clipboard(offer)
             return {"ok": True}
-        if op == "get_clipboard" and request.get("all"):
-            return held_reply(portal.get_clipboard_all())
         if op == "get_clipboard":
+            # "own": whether this session still owns the clipboard (another app copying the
+            # same words as Talkies pasted is not Talkies' text).
+            own = getattr(portal, "own", None)
+            owner = {"own": own} if isinstance(own, bool) else {}
+            if request.get("all"):
+                return {**held_reply(portal.get_clipboard_all()), **owner}
             held = portal.get_clipboard()
             if held is None:
-                return {"ok": True, "empty": True}
+                return {"ok": True, "empty": True, **owner}
             kind, data = held
-            if kind in TEXT_TYPES:
-                return {"ok": True, "text": data.decode("utf-8", errors="replace")}
-            return {"ok": True, "type": kind, "data": base64.b64encode(data).decode("ascii")}
+            if is_text(kind):
+                return {"ok": True, "text": decode_text(kind, data), **owner}
+            encoded = base64.b64encode(data).decode("ascii")
+            return {"ok": True, "type": kind, "data": encoded, **owner}
         if op == "close":
             portal.close()
             return {"ok": True}
     except Refused as exc:
         return {"ok": False, "error": str(exc), "kind": "refused"}
+    except Unreadable as exc:
+        return {"ok": False, "error": str(exc), "kind": "unreadable"}
     except (PortalError, ValueError, KeyError) as exc:
         return {"ok": False, "error": str(exc), "kind": "failed"}
     return {"ok": False, "error": f"Unknown request: {op}", "kind": "failed"}

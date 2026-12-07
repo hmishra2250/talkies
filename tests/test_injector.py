@@ -195,10 +195,17 @@ def test_mac_paste_kept_to_its_app_stops_when_another_came_to_the_front(monkeypa
     monkeypatch.setattr(injector, "IS_MACOS", True)
     monkeypatch.setattr(macos, "permissions", lambda: {"accessibility": True})
     monkeypatch.setattr(macos, "read_clipboard", lambda: "previous")
-    monkeypatch.setattr(macos, "write_clipboard", lambda text: writes.append(text) or True)
+    board = _FakeBoard([])
+
+    def pbcopy(text: str) -> bool:
+        writes.append(text)
+        board.count += 1
+        return True
+
+    monkeypatch.setattr(macos, "write_clipboard", pbcopy)
     monkeypatch.setattr(macos, "frontmost_app", lambda: ("77", "Mail"))
     monkeypatch.setattr(macos, "send_paste", lambda: pastes.append(True))
-    monkeypatch.setattr(injector, "_general_pasteboard", lambda: _FakeBoard([]))
+    monkeypatch.setattr(injector, "_general_pasteboard", lambda: board)
     instance = injector.TextInjector(restore_delay_ms=0)
     with pytest.raises(injector.FocusChanged, match="clipboard"):
         instance.inject("rewritten", target_window_id="42", same_target=True)

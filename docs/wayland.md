@@ -72,8 +72,12 @@ a window to get the focus. So Talkies uses what GNOME offers on the session bus:
   to whichever app asks (`SelectionTransfer`, `SelectionWrite`). The previous clipboard is
   read with `SelectionRead` first, each type it offers (its text, and up to 12 others such as
   HTML, one image, a file list), and offered again once the paste has landed, as on X11, unless
-  the clipboard no longer holds the pasted text (something else was copied meanwhile). Several
-  types at once are unit-tested only (on Xorg they were tried live: text with HTML).
+  the clipboard no longer holds the pasted text alone (something else was copied meanwhile,
+  even the same words with formatting, or by another app: the portal says when Talkies no longer
+  owns the clipboard). Text in a declared charset (`text/plain;charset=iso-8859-1`) is decoded
+  in it. A clipboard that holds something none of which can be read stops the paste, and is
+  left as it was. A password manager's `x-kde-passwordManagerHint` is kept with the rest.
+  Several types at once are unit-tested only (on Xorg they were tried live: text with HTML).
 - **Asking once:** `SelectDevices` passes `persist_mode = 2` (until revoked). When the user
   keeps **Remember This Selection** on, each `Start` returns a new restore token, which Talkies keeps in `~/.local/state/talkies/wayland-portal-token`
   (mode 0600) and passes back next time. GNOME then starts the session without asking.

@@ -247,7 +247,7 @@ class X11World:
             return b""
         return self.clipboard.get(kind)
 
-    def own(self, offered: dict[str, bytes]) -> bool:
+    def own(self, offered: dict[str, bytes], expect=None) -> bool:
         # The GTK helper, holding every type at once.
         self.clipboard = {
             ("UTF8_STRING" if kind.startswith("text/plain") else kind): data

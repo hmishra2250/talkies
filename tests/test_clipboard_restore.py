@@ -99,14 +99,14 @@ def test_an_x11_copy_made_before_the_restore_is_kept(monkeypatch) -> None:
 
 def test_an_x11_image_alone_goes_back_through_xclip(monkeypatch) -> None:
     x11 = X11World(clipboard={"image/png": b"\x89PNG"}).install(monkeypatch)
-    monkeypatch.setattr(injector, "_own_clipboard", lambda _types: pytest.fail("not needed"))
+    monkeypatch.setattr(injector, "_own_clipboard", lambda *_a: pytest.fail("not needed"))
     injector.TextInjector().inject("hello there", target_window_id="10")
     assert x11.clipboard == {"image/png": b"\x89PNG"}
 
 
 def test_x11_without_the_gtk_helper_puts_back_the_text(monkeypatch) -> None:
     x11 = X11World(clipboard=X11_RICH).install(monkeypatch)
-    monkeypatch.setattr(injector, "_own_clipboard", lambda _types: False)
+    monkeypatch.setattr(injector, "_own_clipboard", lambda *_a: False)
     injector.TextInjector().inject("hello there", target_window_id="10")
     assert x11.clipboard == {"UTF8_STRING": b"Quarterly plan"}
 
@@ -256,7 +256,8 @@ def test_a_mac_copy_made_as_talkies_writes_is_kept(monkeypatch) -> None:
 
     monkeypatch.setattr(macos, "write_clipboard", racing_write)
     monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
-    injector.TextInjector().inject("hello there", target_window_id="42")
+    with pytest.raises(injector.InjectionError):  # Command+V could paste that copy instead
+        injector.TextInjector().inject("hello there", target_window_id="42")
     assert [item.kinds for item in board.items] == [{PLAIN: b"copied meanwhile"}]
 
 

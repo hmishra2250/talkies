@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -31,6 +32,10 @@ TEXT = TEXT_TYPES[0]
 MAX_TYPES = 12  # besides the text: an office app can offer dozens, each made when asked
 MAX_BYTES = 32 * 1024 * 1024
 READY_TIMEOUT = 3.0  # the helper's start (Python and GTK) until it owns the clipboard
+CHECK_TIMEOUT = 2.0  # each xclip read in the helper's last look before taking the clipboard
+# Not data, but kept with it: a password manager's mark that keeps a copied password out of
+# clipboard history (KeePassXC sets it, KDE's Klipper reads it).
+HINT_TYPES = ("x-kde-passwordManagerHint",)
 
 _owners: list[subprocess.Popen[str]] = []
 
@@ -41,6 +46,28 @@ def is_text(kind: str) -> bool:
     return kind in TEXT_TYPES or kind.casefold().startswith("text/plain")
 
 
+def decode_text(kind: str, data: bytes) -> str:
+    """Text read as ``kind``, in the charset it declares (text/plain;charset=iso-8859-1), else
+    UTF-8."""
+
+    charset = "utf-8"
+    for part in kind.split(";")[1:]:
+        name, _, value = part.strip().partition("=")
+        if name.strip().casefold() == "charset" and value.strip():
+            charset = value.strip().strip('"')
+    try:
+        return data.decode(charset, errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
+def is_data(name: str) -> bool:
+    """Whether a target names something held (text, a type, a hint), not the selection itself
+    (TARGETS, TIMESTAMP, MULTIPLE and the like)."""
+
+    return "/" in name or is_text(name) or name in HINT_TYPES
+
+
 def keep_types(names: list[str]) -> list[str]:
     """The types worth putting back from a clipboard's list, besides its text: MIME types (not
     TARGETS, TIMESTAMP and the like), one image (PNG first: an app converts the rest from it),
@@ -49,7 +76,9 @@ def keep_types(names: list[str]) -> list[str]:
     kept: list[str] = []
     image = False
     for name in sorted(names, key=lambda kind: kind != "image/png"):
-        if "/" not in name or is_text(name):
+        if name in HINT_TYPES:
+            pass
+        elif "/" not in name or is_text(name):
             continue
         if name.startswith("image/"):
             if image:
@@ -93,9 +122,14 @@ def own(
     *,
     popen: Callable[..., Any] = subprocess.Popen,
     timeout: float = READY_TIMEOUT,
-) -> bool:
+    expect: dict[str, Any] | None = None,
+) -> bool | str:
     """Put ``types`` (MIME type: bytes) on the clipboard at once, through the GTK helper; False
-    when it couldn't (no system Python with GTK 4, or it didn't take the clipboard in time)."""
+    when it couldn't (no system Python with GTK 4, or it didn't take the clipboard in time).
+
+    With ``expect`` ({"text", "targets"}: what the clipboard must still hold, as Talkies placed
+    it), the helper looks once more just before taking the clipboard, and doesn't when it holds
+    something else: "changed" then (a copy made while it started is kept)."""
 
     python = helper_python()
     if python is None:
@@ -109,6 +143,8 @@ def own(
             stderr=subprocess.DEVNULL,
             text=True,
             start_new_session=True,  # holds the clipboard after Talkies quits, as xclip does
+            # Before GTK is imported: the X11 clipboard, also Xwayland's on a Wayland desktop.
+            env={**os.environ, "GDK_BACKEND": "x11"},
         )
     except OSError:
         return False
@@ -118,7 +154,7 @@ def own(
     def handshake() -> None:
         # Writing too can block (a helper that stops reading): all of it under one deadline.
         try:
-            process.stdin.write(json.dumps({"types": encoded}) + "\n")
+            process.stdin.write(json.dumps({"types": encoded, "expect": expect}) + "\n")
             process.stdin.flush()
             process.stdin.close()
             answer.append(next(iter(process.stdout), ""))
@@ -131,6 +167,8 @@ def own(
     if answer and answer[0].strip() == "ready":
         _owners.append(process)
         return True
+    if answer and answer[0].strip() == "changed":
+        return "changed"
     process.kill()
     with contextlib.suppress(subprocess.TimeoutExpired):
         process.wait(timeout=1)
@@ -140,6 +178,33 @@ def own(
 # ---- the helper's side (system Python, gi) ----------------------------------------------------
 
 
+def still_expected(expect: dict[str, Any], run: Callable[..., Any] = subprocess.run) -> bool:
+    """Whether the X11 clipboard still holds what Talkies placed: the same targets (another app
+    copying the same words offers others) and the same text, read with xclip."""
+
+    def read(*target: str) -> str | None:
+        try:
+            done = run(
+                ["xclip", "-selection", "clipboard", *target, "-o"],
+                capture_output=True,
+                text=True,
+                timeout=CHECK_TIMEOUT,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    targets = read("-t", "TARGETS")
+    if targets is None or sorted(targets.split()) != sorted(expect.get("targets") or []):
+        return False
+    text = read()
+    lines = str.maketrans({"\r": "\n"})
+    return text is not None and text.replace("\r\n", "\n").translate(lines) == str(
+        expect.get("text", "")
+    ).replace("\r\n", "\n").translate(lines)
+
+
 def serve(stdin: Any = None, stdout: Any = None) -> int:
     """In the helper: own the clipboard with every type asked for, until another app copies."""
 
@@ -147,6 +212,8 @@ def serve(stdin: Any = None, stdout: Any = None) -> int:
     stdout = stdout or sys.stdout
     request = json.loads(stdin.readline())
     types = {str(kind): base64.b64decode(data) for kind, data in request["types"].items()}
+    expect = request.get("expect")
+    os.environ["GDK_BACKEND"] = "x11"  # before gi loads GTK, which may open a display
 
     import gi
 
@@ -169,6 +236,10 @@ def serve(stdin: Any = None, stdout: Any = None) -> int:
         names = ("text/plain;charset=utf-8", "text/plain") if kind in TEXT_TYPES else (kind,)
         for name in names:
             offer.append(Gdk.ContentProvider.new_for_bytes(name, GLib.Bytes.new(data)))
+    if expect is not None and not still_expected(expect):
+        stdout.write("changed\n")  # copied while this started: that copy stays
+        stdout.flush()
+        return 0
     if not clipboard.set_content(Gdk.ContentProvider.new_union(offer)):
         return 1
     loop = GLib.MainLoop()
