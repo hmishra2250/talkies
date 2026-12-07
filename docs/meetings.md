@@ -24,6 +24,7 @@ the matching excerpts through that CLI. Private meetings are never sent.
 | Call detection (Zoom, Teams, Meet and others) with notify or auto-record | `meetings.py` |
 | Private meetings, never handed to an assistant | `daemon.py`, `talkies private` |
 | MCP server: live meeting, history, notes, write-ups, and meeting prompts | `mcp.py`, [mcp.md](mcp.md) |
+| Calendar (opt-in): meeting names, invitees as speaker names, a brief before a meeting | `calendars.py`, `ics.py`, `brief.py`, `native/calendar.swift`, `eds_calendar.py` |
 
 Measured on an Apple Silicon Mac with `small.en` on the CPU: live transcription keeps up at
 about 7× real time (3.4 s of work for 23 s of conversation), and stopping a meeting only waits
@@ -277,8 +278,8 @@ notification say Talkies is not hearing the call, so the user can record it agai
 or its Command Line Tools (checked with `xcode-select -p`, so Apple's install dialog never
 appears); a failed build is retried by `talkies install`, not by every meeting. When the permission is denied or not
 yet asked, Talkies says so as the meeting starts instead of quietly recording one side.
-`NSAudioCaptureUsageDescription` is not in the bundle yet (macOS 26.5 prompts without it); it
-goes in with the next change that touches the bundle anyway.
+`NSAudioCaptureUsageDescription` went into the bundle's Info.plist with the calendar's usage
+strings (see 9), in one bundle change.
 
 Core Audio process taps (macOS 14.2+) capture the speaker output with only the "System Audio
 Recording" permission. Spike result: a 155-line Swift helper (`CATapDescription` global tap
@@ -295,8 +296,8 @@ Permission facts that shape the design:
   daemon must never wait on it (SIGTERM, short wait, SIGKILL).
 - Keep the helper outside the app bundle (built at install time into Talkies' data folder) so
   rebuilding it never changes the bundle's code signature, which under ad-hoc signing resets
-  the user's Accessibility and Input Monitoring grants. Add `NSAudioCaptureUsageDescription`
-  to the bundle's Info.plist once, together with any other bundle change.
+  the user's Accessibility and Input Monitoring grants. Usage descriptions go in the bundle's
+  Info.plist together, in as few bundle changes as possible.
 - There is no onboarding step for it: the prompt appears the first time a meeting records the
   speaker side, and Talkies checks the permission when a meeting starts and says so if it is
   missing. BlackHole stays as the fallback.
@@ -356,14 +357,94 @@ which meetings would be sent, and to whom: nothing leaves the computer with a lo
 with Claude Code or Codex the excerpts go to Anthropic or OpenAI. A meeting made private while
 it was being searched stops the question.
 
+### 9. Calendar names and briefs (done)
+
+Everything here is off until the user turns it on in Settings › Calendar: **Names meetings from
+your calendar** (`behavior.calendar_names`) and **Briefs you before meetings**
+(`behavior.meeting_brief`). `talkies calendar` says whether the calendar can be read and what is
+next; `talkies calendar --next` prints the next meeting's brief.
+
+**Sources** (`behavior.calendar_source`):
+
+| | macOS | Linux |
+| --- | --- | --- |
+| `"system"` (the default source) | The accounts in Calendar, through EventKit | The accounts in GNOME Calendar (Evolution Data Server) |
+| How it is read | A Swift helper, `talkies-calendar` (`native/calendar.swift`), built at install into `~/.local/share/talkies/bin` with the Command Line Tools, or shipped in a packaged app's `Contents/Helpers`. pyobjc's EventKit binding is not a dependency | `eds_calendar.py` under the system Python, over D-Bus (`Sources5`, `Calendar8`) with Gio. It does not need the ECal typelibs (`gir1.2-ecal-2.0`), which Ubuntu does not install. Only calendars enabled and shown in GNOME Calendar are read |
+| Permission | macOS asks once, as Talkies, when the switch is turned on (or **Allow access**, or `talkies calendar --allow`); never while reading | None: the session's own calendar service |
+| `"ics"` | An address the user types | Same |
+
+The helper's contract, tested with a fake helper: `status` and `request` print
+`{"status": "authorized" | "undetermined" | "denied" | "restricted" | "write-only"}`;
+`events FROM TO` (Unix times) prints the status and `events`, each with `id`, `title`, `start`,
+`end` (Unix times), `all_day`, `location`, `url`, `notes` (at most 4,000 characters),
+`calendar`, `status`, `recurring`, `organizer`, `declined` and `attendees` (`name`, `email`,
+`status`, `type`, `me`). The helper runs as the daemon's child, so macOS attributes it to
+Talkies: the descriptions are in Talkies.app's Info.plist (`NSCalendarsFullAccessUsageDescription`,
+and `NSCalendarsUsageDescription` for macOS 13). The packaged app also has the
+`com.apple.security.personal-information.calendars` entitlement. A changed Info.plist changes a
+dev install's ad-hoc signature, so the first `talkies install` with this change asks for
+Accessibility and Input Monitoring again, once.
+
+The address (`behavior.calendar_ics`) is an `https://` link (a `webcal://` one is read as
+`https://`; plain `http://` is refused, and so is a redirect away from `https`), or the path of
+an `.ics` file. Talkies fetches it itself, at most every 15 minutes while the calendar is on,
+keeps the copy in `~/.local/state/talkies/calendar/` (0600), and uses the last copy for up to 7
+days when a fetch fails. Settings and `talkies calendar` show the address shortened, because a
+private address is a password to the calendar. Emptying the field deletes the copy.
+
+`ics.py` reads iCalendar with the standard library. A tested subset, documented in the module:
+UTC, floating and TZID times (IANA names, Outlook's Windows names, and an unknown zone's
+VTIMEZONE standard offset, without daylight saving); all-day events; DTEND or DURATION; RRULE
+with DAILY, WEEKLY, MONTHLY or YEARLY and INTERVAL, COUNT, UNTIL, BYDAY (with ordinals),
+BYMONTHDAY, BYMONTH, BYSETPOS and WKST, repeated in the event's own time zone; EXDATE, RDATE,
+RECURRENCE-ID and STATUS:CANCELLED. Not expanded: BYWEEKNO, BYYEARDAY, BYHOUR and finer, and
+HOURLY or finer repeats (such an event counts on its first date only). The EDS source hands its
+VEVENTs to the same reader.
+
+**Matching.** When a meeting starts, detected or by hand, the events from 15 minutes before
+their start to 10 minutes after their end are candidates; all-day, declined and cancelled
+events are not, nor ones with nobody else invited and no call link. A detected call app picks
+the event whose link is for that app (a Zoom meeting in the calendar is not a Meet call); a
+browser tab whose title has the Meet code, or the event's name, picks that event; otherwise the
+event under way that started nearest to now. The meeting takes the event's title (History, the
+pill, the note's heading) and keeps `calendar` metadata: title, times, organiser, invitees'
+names and emails, the call link and how it matched. The note gets an `Invited:` line.
+
+**Speaker names.** The Speakers list offers the invitees whose names no voice has yet, first in
+its name suggestions, with "Invited: …" under it. When exactly one voice is unnamed and exactly
+one invitee is left, that voice gets an "It's <name>" button, as voice matches do; it is never
+applied without a click. `talkies speakers` lists them too.
+
+**Brief.** No model: `brief.py` reads earlier meetings in the history database (private ones
+never) with the same calendar event or series, the same title, or people in common (invitees or
+named voices; people alone count when six or fewer are invited, or two or more are shared). Up
+to three meetings, with the decisions and open action items (`- [ ]` items, or plain bullets
+under Action items or Next steps) from their write-ups. The Meetings page shows it as **Up
+next** in the hour before a meeting, and beside the live transcript while it records. Five
+minutes before, a notification says "Up next: <title>" and the brief's one line ("2 earlier
+meetings, 3 open action items"), and the pill shows it when nothing is recording: once per
+event, and only when there is an earlier meeting.
+
+**Privacy.** Events are read on this computer and are never sent anywhere; the only network
+request is Talkies fetching the address the user typed. Only the matched event's details are
+saved, with the meeting; its title and the invitees' names are also in the meeting's note, so
+an assistant handed the meeting or the note can see them (never for a private meeting).
+
+**Verified.** Unit tests cover the reader, matching, suggestions, the brief, the feed cache, the
+EDS D-Bus reader (with a fake bus) and the helper's JSON (with a fake helper); on a Mac the real
+helper is compiled and asked `status` and `events` (never `request`). Live: GNOME's real
+calendar service on Ubuntu, in a private D-Bus session with a scratch profile and invented
+events (the event, its invitees, the brief and `/api/live` came back right); an `.ics` file in a
+scratch Mac profile. **Not tested:** the real macOS permission prompt and EventKit reading a
+granted calendar, which need an installed Talkies.app with the new Info.plist, and an `https://`
+address from a real calendar service.
+
 ### Later
 
-Calendar matching (EventKit / Evolution Data Server) for titles and attendees; a floating
-companion panel answered by a local model; speaker names from the calendar and the call app (voices
-are already remembered across meetings, see 1b); export to
-Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in
-`avconferenced`, which has no bundle id); `NSAudioCaptureUsageDescription` in the bundle with
-the next change that touches it.
+A floating companion panel answered by a local model; speaker names from the call app (voices
+are already remembered across meetings, see 1b, and invitees are offered, see 9); export to
+Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in `avconferenced`,
+which has no bundle id).
 
 ## Not doing
 

@@ -265,6 +265,25 @@ every measurement are in [meetings.md](meetings.md).
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
   ChatGPT, Claude Code or Codex write-up, Ask about your meetings, or MCP. A write-up on your
   computer is still allowed.
+- **Calendar (off by default).** Settings › Calendar › **Names meetings from your calendar**
+  names a meeting after the calendar event under way when it starts, matched by time and by the
+  call's link or app, and keeps who was invited. The Speakers list then offers the invitees as
+  names, and "It's <name>" when one voice and one invitee are left. **Briefs you before
+  meetings** shows, in the hour before a meeting and while it records, earlier meetings with the
+  same name or people and their decisions and open action items from write-ups, with a
+  notification five minutes before. The brief uses no model. Sources:
+  - **Calendar** (macOS) through a small helper Talkies builds; macOS asks once to let Talkies
+    read your calendars (**Allow access** in Settings, or `talkies calendar --allow`);
+  - **GNOME Calendar** (Linux), the accounts it shows, through the session's calendar service;
+    no prompt;
+  - **a calendar address**: an `https://` iCal link (Google Calendar's "secret address in iCal
+    format", Outlook, Fastmail) or an `.ics` file's path. Talkies fetches it itself at most every
+    15 minutes and keeps a copy on this computer. A private address lets anyone who has it read
+    your calendar.
+
+  Events are read on this computer and never sent. `talkies calendar` says whether the calendar
+  can be read and what's next; `--next` prints the next meeting's brief. Details and limits (time
+  zones, recurring events): [meetings.md](meetings.md#9-calendar-names-and-briefs-done).
 - **AI assistants (MCP).** `talkies mcp` lets Claude Desktop, Claude Code and other MCP clients
   read the live meeting and your history, and offers prompts such as "Catch me up". See
   [mcp.md](mcp.md).
@@ -308,13 +327,14 @@ the app's signature or its permissions. Without the developer tools, or with
 
 ### Permissions
 
-macOS asks for three permissions, each naming **Talkies**:
+macOS asks for three permissions, each naming **Talkies**, and a fourth if you use your calendar:
 
 | Permission | Why | When it is asked |
 | --- | --- | --- |
 | **Input Monitoring** | hearing the hold key anywhere | when Talkies starts |
 | **Accessibility** | pasting with Command+V, and swallowing Fn, Esc and the shortcuts below | when Talkies starts |
 | **Microphone** | recording | on your first recording |
+| **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Calendar with Calendar as the source |
 
 The menu bar menu lists each permission with a check mark; choose a missing one to open the right
 pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility,
@@ -377,6 +397,9 @@ Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
 - **Ubuntu or Debian with GNOME**, and PulseAudio or PipeWire for audio. The installer adds the
   other system packages it needs with `apt`.
 - **Python 3.11 or newer.** The installer uses `uv`, which downloads a suitable Python if needed.
+- **GNOME Calendar as a meeting source (optional)** is read through the system Python 3 with
+  PyGObject (`python3-gi`, part of Ubuntu's desktop) and the session's Evolution Data Server.
+  Without them, use a calendar address instead.
 - **About 1.5 GB of free memory** and 2 GB of disk for the speech models (Parakeet v3 and Whisper
   `small.en`, the fallback).
 - **GPU (optional).** Talkies works on the CPU without any extra setup. To use an NVIDIA GPU you
@@ -451,6 +474,10 @@ Useful defaults:
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
 | `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
+| `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, and offers its invitees as speaker names |
+| `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
+| `behavior.calendar_ics` | `""` | For `"ics"`: an `https://` (or `webcal://`) iCal address, or an `.ics` file's path |
+| `behavior.meeting_brief` | `false` | Earlier meetings' decisions and open action items before a meeting (needs `calendar_names`) |
 | `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
@@ -489,6 +516,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
 | Speech and voice models | `~/.cache/huggingface/` |
+| Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
@@ -528,6 +556,7 @@ talkies ask claude      # open Claude (or chatgpt) with the meeting and a reques
 talkies write-up        # write up the latest meeting (--template, --with local|claude|chatgpt)
 talkies private on      # keep the meeting being recorded (or one by id) away from assistants
 talkies speakers        # the latest meeting's speakers (--name them-2=Priya, --again, --people)
+talkies calendar        # whether the calendar can be read (--next: the next meeting's brief; --allow)
 talkies command         # Command Mode: run, say what to do, run again
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
