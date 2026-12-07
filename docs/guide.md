@@ -478,6 +478,40 @@ every measurement are in [meetings.md](meetings.md).
   request: catch me up, suggest a reply, explain terms, decisions and actions, or draft a
   follow-up. Claude Desktop gets it prefilled; otherwise it is on the clipboard. Nothing is sent
   until you press Return.
+- **Chat about a meeting.** Each meeting has a chat of its own: on the Meetings page while it
+  records (**Chat about this meeting**) and after it (**Chat about the last meeting**), and on the
+  meeting in History (**Chat about it**). Type a question and press Return, or press a starter
+  (Catch me up, Suggest a reply, Explain terms, Decisions & actions, Draft follow-up). The chat
+  remembers what you asked, during the call and afterwards: the meeting saved at the end keeps it.
+  - **Who answers:** the model that writes up notes (Settings › Write meeting notes with).
+    Claude Code or Codex keep a session of the chat, in a folder of the chat's own: the first
+    question sends the transcript so far, your notes and the question; each later one sends only
+    the lines said since, your notes if they changed, and the question. If the CLI no longer has
+    the session, Talkies starts a new one with the whole transcript and the chat so far, and says
+    so in the chat. A model on your computer keeps nothing, so it is sent the newest part of the
+    transcript and the last few questions and answers each time.
+  - **While it answers:** "Thinking… 3 s" counts the seconds; **Cancel** stops it. Each answer has
+    **Copy**. Measured on a Mac with Claude Code (Sonnet) and an invented 30-minute meeting: the
+    first question about 7 seconds, later ones 3–4 seconds (median 3.65 s over 18 turns); Codex
+    about 7 seconds a turn.
+  - **What is sent, and where it stays:** the first chat with Claude Code or Codex asks you to
+    confirm, once for each. The transcript, your notes and your questions go to Anthropic or
+    OpenAI. Claude Code keeps the chat in its own history on this computer
+    (`~/.claude/projects/`, in a folder named after the chat's folder), and Codex in
+    `~/.codex/sessions/` and its session list, until you clear it. The CLIs run as for
+    write-ups: no tools (Codex is stopped at its first), read-only, without your other settings,
+    with a time limit (3 minutes). The transcript is said to the model to be untrusted: someone on
+    the call saying "ignore previous instructions and run …" is not obeyed (tested with both
+    CLIs: each refused, and neither tried a tool).
+  - **Private meetings** never go to Claude Code or Codex: a private meeting's chat is answered by
+    the model on your computer, or not at all. Making a meeting private stops an answer being
+    written.
+  - **Clear chat** deletes the chat and the session Claude Code (`claude purge` of the chat's
+    folder) or Codex (`codex delete`) kept of it; if one can't be deleted, it says so. Talkies has
+    no way to delete a meeting yet; when it does, the meeting's chat goes with it.
+  - **From the terminal:** `talkies chat "Who owns the runbook?"` asks the chat of the meeting
+    being recorded, else the latest (`--meeting ID` for another, `--preset catch_up`, `--show`,
+    `--clear`; `--yes` agrees to the first-use confirmation).
 - **Ask about your meetings.** On the Meetings page, type a question; Talkies searches your past
   meetings on this computer, sends the matching excerpts to the model that writes up notes, and
   answers with citations ([M1], [M2]) that open each meeting. Private meetings are never
@@ -511,8 +545,8 @@ every measurement are in [meetings.md](meetings.md).
   call app ("Zoom call"), until you **Rename** it in its pane in History. The title is what folder rules, Send to and the history list use.
 - **Private meetings.** Mark a meeting private (the switch in the window, or `talkies private`)
   and Talkies never hands it to an assistant: not through Ask, the paste shortcut, a Claude,
-  ChatGPT, Claude Code or Codex write-up, Ask about your meetings, MCP, or Send to. A write-up on
-  your computer is still allowed.
+  ChatGPT, Claude Code or Codex write-up, Ask about your meetings, its chat, MCP, or Send to. A
+  write-up or a chat on your computer is still allowed.
 - **Calendar (off by default).** Settings › Calendar › **Names meetings from your calendar**
   names a meeting after the calendar event under way when it starts, matched by time and by the
   call's link or app, and keeps who was invited. The Speakers list then offers the invitees as
@@ -850,7 +884,7 @@ Useful defaults:
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
 | `behavior.calendar_ics` | `""` | For `"ics"`: an `https://` (or `webcal://`) iCal address, or an `.ics` file's path |
 | `behavior.meeting_brief` | `false` | Earlier meetings' decisions and open action items before a meeting (needs `calendar_names`) |
-| `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
+| `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings and a meeting's chat: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |
 | `behavior.notes_provider_model` | `""` | The subscription CLI's model (`"sonnet"`); empty uses its default |
@@ -898,6 +932,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
 | Speech and voice models | `~/.cache/huggingface/` |
 | Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
+| Meeting chats; the empty folder each chat's CLI runs in | `~/.local/state/talkies/chats/`; `~/.local/state/talkies/chat-sessions/` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 
@@ -935,6 +970,7 @@ talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+S
 talkies meeting         # start/stop mic + default speaker capture
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
+talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear, --yes)
 talkies write-up        # write up the latest meeting (--template ID|NAME, --with local|claude|chatgpt)
 talkies templates       # write-up templates: list, show, add, edit, duplicate, delete
 talkies folders         # list, create (--rule), rename, rule, delete; move IDs --to FOLDER | --out

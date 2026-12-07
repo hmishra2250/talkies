@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from test_web_app import MEETING, run_page
+import pytest
+from test_web_app import MEETING, NODE, run_page
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
 
 CHAT = """
 // The page's clock follows the harness's (its timers are fake).
