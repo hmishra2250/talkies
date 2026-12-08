@@ -171,7 +171,7 @@ def test_mcp_search_folds_and_quotes_the_match(tmp_path: Path, monkeypatch) -> N
     text, structured = server.search_transcripts({"query": "elodie"})
     [item] = structured["items"]
     assert item["id"] == meeting and "Élodie approved it" in item["snippet"]
-    assert text.startswith("1 match for 'elodie'")
+    assert text.startswith(mcp.UNTRUSTED_NOTICE + "\n\n1 match for 'elodie'")
 
 
 def test_mcp_search_reads_a_history_not_yet_folded(tmp_path: Path) -> None:

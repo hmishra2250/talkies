@@ -239,6 +239,11 @@ PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
     "Turn Private off to share it."
 )
+# An AI assistant asked to change a meeting (rename a speaker, add a note) with the setting off.
+MCP_CHANGES_OFF = (
+    "Assistants can only read Talkies: turn on Settings › Advanced › "
+    "“Lets AI assistants rename speakers and add notes” first."
+)
 WRITE_UP_HANDOFF_CHARS = 120_000
 # The most a meeting's typed notes may hold (the window's notes box stops there too).
 MEETING_NOTES_CHARS = 100_000
@@ -1389,8 +1394,13 @@ class TalkiesService:
             return metadata
         return {**metadata, "segments": labelled, "voices": voices}
 
-    def live_transcript(self, since_seconds: float | None = None) -> dict[str, Any]:
-        """What has been said so far in the meeting or note being recorded."""
+    def live_transcript(
+        self, since_seconds: float | None = None, after_segment: int | None = None
+    ) -> dict[str, Any]:
+        """What has been said so far in the meeting or note being recorded: all of it, its
+        last ``since_seconds``, or the lines heard after the first ``after_segment`` (an
+        assistant's "what's new since I looked"; ``segment_count`` is where the next look
+        starts)."""
 
         active = self.active
         live = active.live if active else None
@@ -1414,15 +1424,19 @@ class TalkiesService:
             }
         # As the saved transcript will read: dictionary applied, fillers dropped. Word times
         # are of no use to the window or an assistant, and are left out as when saved.
-        chosen = live.segments(since_seconds)
+        everything = live.segments()
+        if after_segment is not None:
+            chosen = everything[max(0, after_segment) :]
+        else:
+            chosen = live.segments(since_seconds) if since_seconds is not None else everything
         cleaned = self._clean_segments(chosen)
         voices = None
         if active.speakers is not None:
             known = active.known_voices if self.config.behavior.remember_voices else None
-            if since_seconds is not None and len(chosen) < len(live.segments()):
+            if len(chosen) < len(everything):
                 # Voices are numbered by their first line in the whole meeting, whatever part
                 # of it is asked for first.
-                active.speakers.label(self._clean_segments(live.segments()), known)
+                active.speakers.label(self._clean_segments(everything), known)
             cleaned, voices = active.speakers.label(cleaned, known)
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
         shown_voices = {
@@ -1436,6 +1450,8 @@ class TalkiesService:
             "started_at": active.started_at.isoformat(),
             "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
             "segments": segments,
+            # Lines heard so far, before any are cleaned away: a later after_segment.
+            "segment_count": len(everything),
             "text": format_segments(segments, voices),
             "pending_seconds": round(live.pending_seconds(), 1),
             **({"voices": shown_voices} if active.speakers is not None else {}),
@@ -3386,6 +3402,72 @@ class TalkiesService:
 
         with self._voices_lock:
             return self._name_voice(voice, name, transcript_id)
+
+    def _assistant_refusal(
+        self, request: dict[str, Any], target: ActiveRecording | dict[str, Any]
+    ) -> str | None:
+        """Why a change asked for by an AI assistant (through ``talkies mcp``, ``via: mcp``) is
+        refused, or None. The user turns such changes on in Settings; a private or discarded
+        meeting is never changed by one, whatever the setting."""
+
+        if request.get("via") != "mcp":
+            return None
+        if not self.config.behavior.mcp_allow_changes:
+            return MCP_CHANGES_OFF
+        if isinstance(target, ActiveRecording):
+            private = target.private
+        else:
+            current = self.store.get(int(target["id"]))
+            if current is None:
+                return "That recording no longer exists"
+            if current.get("status") == "cancelled":
+                return "This meeting was discarded: assistants can't change it"
+            private = is_private(current)
+        return PRIVATE_REFUSAL if private else None
+
+    def add_meeting_note(
+        self, transcript_id: int, text: str, request: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Add to a saved meeting's or voice note's typed notes: in History and at the end of
+        "## My notes" in its Markdown note (notefile), whatever else the user wrote there."""
+
+        added = str(text or "").strip()
+        if not added:
+            raise ValueError("There is no note to add")
+        row = self.store.get(transcript_id) if transcript_id > 0 else None
+        if row is None or row.get("mode") not in SHAREABLE_MODES:
+            raise ValueError("That isn't a meeting or voice note")
+        if refused := self._assistant_refusal(request or {}, row):
+            raise ValueError(refused)
+        path = Path(str(row["note_path"])) if row.get("note_path") else None
+        with notefile.lock(path) if path else contextlib.nullcontext():
+            row = self.store.get(transcript_id)
+            if row is None:
+                raise ValueError("That recording no longer exists")
+            metadata = json.loads(str(row.get("metadata_json") or "{}"))
+            notes = str(metadata.get("notes") or "")
+            combined = notes.rstrip() + ("\n\n" if notes.strip() else "") + added
+            if len(combined) > MEETING_NOTES_CHARS:
+                raise ValueError(
+                    f"Notes are limited to {MEETING_NOTES_CHARS:,} characters; this was not added"
+                )
+            self.store.update_metadata(transcript_id, {"notes": combined})
+            note_error = ""
+            if path is not None:
+                try:
+                    notefile.update(path, add_notes=added)
+                except notefile.NoteWriteError as exc:
+                    LOG.warning("Adding to the note of #%s failed: %s", transcript_id, exc.reason)
+                    note_error = (
+                        f"Saved in History, but its Markdown note couldn’t be updated "
+                        f"({exc.reason}): {path.name} doesn’t have it."
+                    )
+        return {
+            "ok": True,
+            "transcript_id": transcript_id,
+            "chars": len(combined),
+            **({"note_error": note_error} if note_error else {}),
+        }
 
     def _name_voice(self, voice: str, name: str, transcript_id: int | None) -> dict[str, Any]:
         row = self._voiced_meeting(transcript_id)
@@ -5939,6 +6021,22 @@ class TalkiesService:
         if command == "voices":
             return self.voices(_meeting_id(request))
         if command == "name_voice":
+            if request.get("via") == "mcp":
+                row = self._voiced_meeting(_meeting_id(request))
+                if refused := self._assistant_refusal(request, row):
+                    raise ValueError(refused)
+                # Naming a voice like another merges the two: the user's call, in History.
+                wanted = " ".join(str(request.get("name") or "").split()).casefold()
+                voices = json.loads(str(row.get("metadata_json") or "{}")).get("voices") or {}
+                if wanted and any(
+                    key != request.get("voice")
+                    and str(value.get("name") or "").casefold() == wanted
+                    for key, value in voices.items()
+                ):
+                    raise ValueError(
+                        "Another speaker already has that name; naming this one the same "
+                        "would merge them. Ask the user to do that in History."
+                    )
             return self.name_voice(
                 str(request.get("voice") or ""),
                 str(request.get("name") or ""),
@@ -5946,6 +6044,10 @@ class TalkiesService:
             )
         if command == "separate_voices":
             return self.separate_voices(_meeting_id(request))
+        if command == "add_meeting_note":
+            return self.add_meeting_note(
+                int(request.get("transcript_id") or 0), str(request.get("text") or ""), request
+            )
         if command == "people":
             return self.people()
         if command == "calendar_status":
@@ -6006,7 +6108,11 @@ class TalkiesService:
         if command == "live_transcript":
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")
-            return self.live_transcript(float(since) if since is not None else None)
+            after = request.get("after_segment")
+            return self.live_transcript(
+                float(since) if since is not None else None,
+                after_segment=int(after) if after is not None else None,
+            )
         if command == "meeting_notes":
             # A meeting just stopped is still taking notes while it is transcribed.
             target = self.active or self._finishing
@@ -6015,7 +6121,15 @@ class TalkiesService:
             if not _same_recording(target, request):
                 # A window still showing the meeting before: its notes are not this one's.
                 return {"ok": False, "error": "That meeting has ended: notes not saved"}
+            if refused := self._assistant_refusal(request, target):
+                return {"ok": False, "error": refused}
             text = str(request.get("text") or "")
+            if request.get("append"):
+                # Added to what is there (an assistant's note), not in place of it.
+                added = text.strip()
+                if not added:
+                    return {"ok": False, "error": "There is no note to add"}
+                text = target.notes.rstrip() + ("\n\n" if target.notes.strip() else "") + added
             if len(text) > MEETING_NOTES_CHARS:
                 # Refused, not cut: a cut would drop the newest lines while reporting success.
                 return {
@@ -6033,6 +6147,8 @@ class TalkiesService:
                 return {"ok": False, "error": "No call's voices are being told apart now"}
             if not _same_recording(target, request):
                 return {"ok": False, "error": "That meeting has ended: name not saved"}
+            if refused := self._assistant_refusal(request, target):
+                return {"ok": False, "error": refused}
             voice = str(request.get("voice") or "")
             if not re.fullmatch(r"them-[0-9]+", voice):
                 return {"ok": False, "error": f"No speaker {voice} in this meeting"}
@@ -6061,6 +6177,7 @@ class TalkiesService:
             "voices",
             "name_voice",
             "separate_voices",
+            "add_meeting_note",
             "people",
             "forget_person",
             "transform_transcript",

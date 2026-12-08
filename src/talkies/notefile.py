@@ -24,6 +24,7 @@ from typing import Any
 
 SUMMARY_HEADING = "## Summary\n"
 TRANSCRIPT_MARKER = "## Transcript\n\n"
+MY_NOTES_HEADING = "## My notes\n"
 # Said at the top of a write-up made from a transcript that has changed since (corrected in
 # History, or transcribed again): in the note, in History and in what Send-to sends.
 STALE_SUMMARY = "Summary written before the transcript was corrected"
@@ -132,6 +133,30 @@ def with_transcript(note: str, text: str) -> str:
     return note[:start] + transcript_body(text) + "\n" + ("\n" + after if after else "")
 
 
+def with_notes_added(note: str, text: str) -> str:
+    """The note with ``text`` added at the end of its "## My notes" section (escaped like the
+    transcript, so a "## " line in it starts no section). A note without one gets one, just
+    above the transcript; what the user wrote in it stays as they left it."""
+
+    body = transcript_body(text.strip())
+    if not body:
+        return note
+    headings = _headings(note, MY_NOTES_HEADING.strip())
+    if headings:
+        following = _SECTION.search(note, headings[0].end())
+        end = following.start() if following else len(note)
+        kept = note[:end].rstrip("\n")
+        return kept + "\n\n" + body + "\n\n" + note[end:].lstrip("\n")
+    section = f"{MY_NOTES_HEADING}\n{body}\n\n"
+    transcript = _headings(note, TRANSCRIPT_MARKER.strip())
+    if transcript:
+        start = transcript[0].start()
+        return note[:start] + section + note[start:]
+    if note and not note.endswith("\n\n"):
+        note = note.rstrip("\n") + "\n\n"
+    return note + section
+
+
 def create(directory: Path, stem: str, content: str) -> Path:
     """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
     saved in the same second): never written over another item's note."""
@@ -175,8 +200,10 @@ def update(
     transcript: str | None = None,
     summary: str | None = None,
     stale: bool = False,
+    add_notes: str | None = None,
 ) -> bool:
-    """Put a new transcript and/or write-up in an existing note, keeping everything else.
+    """Put a new transcript and/or write-up in an existing note, keeping everything else;
+    ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say).
 
     False if there is no note there (the user deleted or moved it): nothing is written.
     Raises NoteWriteError if it can't be read or written; the note is then as it was."""
@@ -193,6 +220,8 @@ def update(
             changed = with_summary(changed, summary, stale=stale)
         if transcript is not None:
             changed = with_transcript(changed, transcript)
+        if add_notes:
+            changed = with_notes_added(changed, add_notes)
         if changed != note:
             write(path, changed)
     return True

@@ -3742,6 +3742,7 @@ const SWITCHES = [
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
+  ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
   ["vad_filter", "Skips silence before Whisper transcribes", "Whisper makes up fewer words in long pauses. Parakeet finds the speech itself", "speech"],
   ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t downloaded may be fetched as it loads. Download works either way", "speech"],
 ];

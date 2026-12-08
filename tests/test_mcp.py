@@ -34,6 +34,14 @@ def call(name: str, arguments: dict[str, Any] | None = None, **kwargs: Any) -> d
     return result
 
 
+def inner(text: str) -> str:
+    """What a result carries between the untrusted-text markers."""
+
+    assert text.startswith(mcp.UNTRUSTED_NOTICE + "\n\n")
+    start = text.index(mcp.BEGIN_MARKER + "\n") + len(mcp.BEGIN_MARKER) + 1
+    return text[start : text.index("\n" + mcp.END_MARKER)]
+
+
 def initialize(version: str) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
@@ -180,7 +188,8 @@ def test_live_meeting_formats_transcript(store: TranscriptStore) -> None:
     assert requests == [{"command": "live_transcript", "since_seconds": None}]
     assert result["isError"] is False
     text = result["content"][0]["text"]
-    assert text.startswith("Meeting in progress, started ")
+    assert text.startswith(mcp.UNTRUSTED_NOTICE)
+    assert "\n\nMeeting in progress, started " in text
     assert "(10 min so far)" in text
     assert "4 s of audio not transcribed yet." in text
     assert "[00:05] You: Shall we start with pricing?" in text
@@ -302,10 +311,10 @@ def test_get_transcript(store: TranscriptStore, tmp_path: Path) -> None:
     result = call("get_transcript", {"id": transcript_id}, store=store)
     assert result["isError"] is False
     text = result["content"][0]["text"]
-    assert text.startswith(f"#{transcript_id} · ")
+    assert text.startswith(f"{mcp.UNTRUSTED_NOTICE}\n\n#{transcript_id} · ")
     assert "Meeting" in text and "1 h 02 min" in text and "5 words" in text
     assert str(note_path) in text
-    assert text.endswith("\n\nFull meeting text about pricing.")
+    assert inner(text) == "Full meeting text about pricing."
     structured = result["structuredContent"]
     assert structured["text"] == "Full meeting text about pricing."
     assert structured["metadata"] == {"model": "small.en"}
@@ -328,7 +337,8 @@ def test_search_transcripts(store: TranscriptStore) -> None:
     assert items[0]["id"] == dictation
     assert "Pricing question" in items[1]["snippet"]
     assert items[1]["snippet"].startswith("…") and items[1]["snippet"].endswith("…")
-    assert result["content"][0]["text"].startswith("2 matches for 'pricing'")
+    assert "\n\n2 matches for 'pricing':\n\n" in result["content"][0]["text"]
+    assert "Pricing question" in inner(result["content"][0]["text"])
 
     only_meetings = call("search_transcripts", {"query": "pricing", "mode": "meeting"}, store=store)
     assert [item["mode"] for item in only_meetings["structuredContent"]["items"]] == ["meeting"]
@@ -381,7 +391,7 @@ def test_transcripts_include_the_users_notes_and_write_up(store: TranscriptStore
     assert text.index("## Written-up notes") < text.index("## The user's own notes")
     assert text.index("## The user's own notes") < text.index("## Transcript")
     live_text = call("live_meeting", {}, request=lambda _p: live(notes="- QA?"), store=store)
-    assert live_text["content"][0]["text"].endswith("The user's own notes so far:\n- QA?")
+    assert inner(live_text["content"][0]["text"]).endswith("The user's own notes so far:\n- QA?")
 
 
 def test_prompts_put_the_meeting_in_the_chat() -> None:
@@ -437,7 +447,7 @@ def test_a_saved_meeting_reads_by_speaker_without_voiceprints(store: TranscriptS
         },
     )
     result = call("get_transcript", {"id": transcript_id}, store=store)
-    assert result["content"][0]["text"].endswith(
+    assert inner(result["content"][0]["text"]).endswith(
         "[00:00] You: Ready?\n[00:02] Priya: Yes.\n[01:04] Speaker 2: Ship it."
     )
     voices = result["structuredContent"]["metadata"]["voices"]
@@ -465,7 +475,7 @@ def test_a_voice_note_is_handed_over_as_its_cleaned_text(store: TranscriptStore)
     )
     result = call("get_transcript", {"id": transcript_id}, store=store)
     assert "1234" not in json.dumps(result)
-    assert result["content"][0]["text"].endswith("Call me.")
+    assert inner(result["content"][0]["text"]).endswith("Call me.")
 
 
 def test_reading_history_never_changes_an_older_database(tmp_path: Path) -> None:

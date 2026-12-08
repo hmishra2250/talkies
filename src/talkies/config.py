@@ -202,6 +202,10 @@ class BehaviorConfig:
     # come), "polished" (standard, then the edit provider smooths it), or "custom" (the
     # switches as the user set them). Empty: whichever level the switches match (see cleanup.py).
     cleanup_level: str = ""
+    # Let AI assistants using Talkies' MCP server (``talkies mcp``) rename a meeting's speakers
+    # and add to its typed notes. Off: the server only reads. Never for a private or discarded
+    # meeting, and always through the daemon (mcp.py).
+    mcp_allow_changes: bool = False
 
 
 # Transforms a new install starts with: no shortcut each, and nothing is sent anywhere until one
@@ -244,6 +248,7 @@ SWITCHES = (
     "hold_hotkey",
     "vad_filter",
     "offline",
+    "mcp_allow_changes",
 )
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
