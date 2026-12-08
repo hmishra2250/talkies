@@ -65,6 +65,11 @@ class TranscriptionConfig:
     # Whisper (see transcriber.candidates). Or a Whisper model ("whisper:small.en",
     # "large-v3-turbo") or a Parakeet one ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
     model: str = "auto"
+    # The model meetings are transcribed with, while they record, when they are saved and when
+    # transcribed again: empty for the one dictation uses, or a model named as ``model`` is.
+    # A Whisper on the GPU for quick dictation and Parakeet on the CPU for meetings, say.
+    # Voice notes use dictation's.
+    meeting_model: str = ""
     device: str = "auto"
     compute_type: str = "auto"
     language: str | None = "en"
@@ -378,6 +383,9 @@ channels = 1
 # "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
 # languages), Whisper small.en for English on an NVIDIA GPU, else Whisper.
 model = "auto"
+# The model meetings are transcribed with: empty for the one above, or a model named as above
+# ("parakeet-tdt-0.6b-v3", "whisper:small.en"). Settings, Meetings.
+meeting_model = ""
 device = "auto"
 compute_type = "auto"
 language = "en"

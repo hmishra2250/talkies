@@ -1289,6 +1289,7 @@ def write_note(
     *,
     notes: str = "",
     calendar: dict[str, Any] | None = None,
+    model: str | None = None,
 ) -> Path:
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
@@ -1305,13 +1306,16 @@ def write_note(
         f"- Invited: {', '.join(name for name in invited if name)}\n" if any(invited) else ""
     )
     audio_line = f"- Audio: `{audio_path}`\n" if audio_path else ""
+    # The speech model that transcribed it ("Parakeet v3"): Transcribe again keeps it current.
+    model_line = f"{notefile.MODEL_FACT}{' '.join(model.split())}\n" if model else ""
     return notefile.create(
         directory,
         f"{stamp}-{mode}",
         f"# {title}\n\n"
         f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
         f"{invited_line}"
-        f"{audio_line}\n"
+        f"{audio_line}"
+        f"{model_line}\n"
         # Typed notes are escaped like the transcript: a "## " line in them is not a section.
         + (f"## My notes\n\n{notefile.transcript_body(notes.strip())}\n\n" if notes.strip() else "")
         + f"{notefile.TRANSCRIPT_MARKER}{notefile.transcript_body(text)}\n",

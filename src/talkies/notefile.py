@@ -157,6 +157,27 @@ def with_notes_added(note: str, text: str) -> str:
     return note + section
 
 
+MODEL_FACT = "- Transcribed with: "
+# The facts Talkies writes under a note's title: "# Title", a blank line, then "- " lines.
+_FACTS = re.compile(r"\A# [^\n]*\n\n((?:- [^\n]*\n)+)")
+
+
+def with_model(note: str, model: str) -> str:
+    """The note with "- Transcribed with: <model>" among the facts under its title (Recorded,
+    Audio), in place of an earlier one. Only that block: a note whose facts the user took out,
+    or a line like it further down, is left as it is."""
+
+    block = _FACTS.match(note)
+    if block is None:
+        return note
+    line = f"{MODEL_FACT}{' '.join(model.split())}\n"
+    facts = block.group(1).splitlines(keepends=True)
+    kept = [fact for fact in facts if not fact.startswith(MODEL_FACT)]
+    at = next((i for i, fact in enumerate(facts) if fact.startswith(MODEL_FACT)), len(kept))
+    kept.insert(at, line)
+    return note[: block.start(1)] + "".join(kept) + note[block.end(1) :]
+
+
 def create(directory: Path, stem: str, content: str) -> Path:
     """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
     saved in the same second): never written over another item's note."""
@@ -201,9 +222,11 @@ def update(
     summary: str | None = None,
     stale: bool = False,
     add_notes: str | None = None,
+    model: str | None = None,
 ) -> bool:
     """Put a new transcript and/or write-up in an existing note, keeping everything else;
     ``add_notes`` goes at the end of its "## My notes" (an assistant's note, say).
+    ``model``: the speech model that transcribed it, named among the facts at the top.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
     Raises NoteWriteError if it can't be read or written; the note is then as it was."""
@@ -222,6 +245,8 @@ def update(
             changed = with_transcript(changed, transcript)
         if add_notes:
             changed = with_notes_added(changed, add_notes)
+        if model:
+            changed = with_model(changed, model)
         if changed != note:
             write(path, changed)
     return True
