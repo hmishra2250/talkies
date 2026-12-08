@@ -315,7 +315,13 @@ def _benchmark_model_result(
 
 
 def _process_context() -> mp.context.BaseContext | None:
+    """How each model's worker process starts. On macOS a fresh interpreter (spawn): a forked
+    child can't use Metal, so MLX failed there ("Unable to reach MTLCompilerService") and
+    Parakeet could not be benchmarked at all."""
+
     methods = mp.get_all_start_methods()
+    if sys.platform == "darwin" and "spawn" in methods:
+        return mp.get_context("spawn")
     if "fork" in methods:
         return mp.get_context("fork")
     return None

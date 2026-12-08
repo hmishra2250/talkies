@@ -329,3 +329,16 @@ def test_english_tokens_are_what_they_were() -> None:
         "Don't 'quote' me—OK? It’s fine_ish.",
     ):
         assert benchmark._tokens(text) == old.findall(text.casefold())
+
+
+def test_a_mac_benchmarks_each_model_in_a_fresh_interpreter(monkeypatch) -> None:
+    import pickle
+
+    # A forked child can't use Metal (MLX); the worker's arguments travel by pickle instead.
+    monkeypatch.setattr(benchmark.sys, "platform", "darwin")
+    monkeypatch.setattr(benchmark.mp, "get_all_start_methods", lambda: ["spawn", "fork"])
+    assert benchmark._process_context().get_start_method() == "spawn"
+    monkeypatch.setattr(benchmark.sys, "platform", "linux")
+    assert benchmark._process_context().get_start_method() == "fork"
+    pair = BenchmarkPair(audio_path=Path("a.wav"), reference_text="hello")
+    assert pickle.loads(pickle.dumps((pair, BenchmarkOptions()))) == (pair, BenchmarkOptions())
