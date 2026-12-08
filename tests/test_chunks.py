@@ -191,3 +191,40 @@ def test_a_word_said_twice_across_a_seam_is_kept_twice() -> None:
     right = [(24.0, 30.0, "go now later", [24.85, 25.52, 26.5])]
     joined = chunks.join(pieces, [left, right])
     assert " ".join(r[2] for r in joined) == "go go now later"
+
+
+def test_whisper_skips_only_silence() -> None:
+    from talkies.transcriber import whisper_audio
+
+    silence = np.zeros(10 * RATE, dtype=np.float32)
+    assert whisper_audio(silence, True) is None
+    assert whisper_audio(silence, False) == {"vad_filter": False}
+    # A whisper Silero hears nothing of is all kept.
+    assert whisper_audio(quiet_speech(20.0), True) == {"vad_filter": False}
+    talk = quiet_speech(3.0, level=0.05)
+    audio = np.concatenate((talk, silence[: 7 * RATE], talk[: 2 * RATE]))
+    clips = whisper_audio(audio, True)["clip_timestamps"]
+    assert clips[0] == 0.0 and clips[1] == pytest.approx(3.4)
+    assert clips[2] == pytest.approx(9.6) and clips[3] == pytest.approx(12.0)
+    # A pause shorter than 2 s is kept with the speech either side.
+    short = np.concatenate((talk, silence[:RATE], talk))
+    assert whisper_audio(short, True) == {"vad_filter": False}
+
+
+def test_whisper_is_given_the_audio_without_its_voice_filter(monkeypatch) -> None:
+    from talkies.transcriber import Transcriber
+
+    calls = []
+
+    class Model:
+        def transcribe(self, samples, **options):
+            calls.append(options)
+            return iter([]), None
+
+    transcriber = Transcriber(TranscriptionConfig(model="small.en", vad_filter=True))
+    transcriber._model = Model()
+    monkeypatch.setattr(transcriber, "load", lambda: None)
+    assert transcriber.transcribe_samples(np.zeros(5 * RATE, dtype=np.float32)) == []
+    assert calls == []  # silence throughout: Whisper isn't asked
+    transcriber.transcribe_samples(quiet_speech(40.0))
+    assert calls[0]["vad_filter"] is False and "clip_timestamps" not in calls[0]
