@@ -540,20 +540,21 @@ class Transcriber:
 
         self.load()
         assert self._model is not None
-        options = whisper_audio(samples, self.config.vad_filter)
-        if options is None:  # silence throughout
+        prepared = whisper_audio(samples, self.config.vad_filter)
+        if prepared is None:  # silence throughout
             return []
+        audio, parts = prepared
         with self._inference_lock:
             segments, _info = self._model.transcribe(
-                samples,
+                audio,
                 language=whisper_language(self.config.language),
                 beam_size=self.config.beam_size,
                 initial_prompt=self.config.initial_prompt or None,
                 condition_on_previous_text=False,
                 word_timestamps=False,
-                **options,
+                vad_filter=False,
             )
-            heard, _dropped = keep_heard(list(segments))
+            heard, _dropped = keep_heard(list(_restore(segments, parts)))
             return [
                 (float(segment.start), float(segment.end), segment.text.strip())
                 for segment in heard
@@ -569,16 +570,17 @@ class Transcriber:
 
         assert self._model is not None
         samples = decode_audio(str(audio_path), sampling_rate=chunks.SAMPLE_RATE)
-        options = whisper_audio(samples, self.config.vad_filter)
-        if options is None:  # silence throughout
+        prepared = whisper_audio(samples, self.config.vad_filter)
+        if prepared is None:  # silence throughout
             return "", {
                 "language": self.config.language,
                 "duration": round(len(samples) / chunks.SAMPLE_RATE, 2),
                 "model": self.config.model,
                 "backend": self.backend,
             }
+        audio, parts = prepared
         segments, info = self._model.transcribe(
-            samples,
+            audio,
             language=whisper_language(self.config.language),
             beam_size=self.config.beam_size,
             initial_prompt=self.config.initial_prompt or None,
@@ -586,14 +588,16 @@ class Transcriber:
             word_timestamps=False,
             # Not without_timestamps=True: it is faster, but on audio over 30 s Whisper then
             # skips ahead a whole window at a time and drops words (116 of 208 in a test minute).
-            **options,
+            vad_filter=False,
         )
-        heard, dropped = keep_heard(list(segments))
+        heard, dropped = keep_heard(list(_restore(segments, parts)))
         text = " ".join(segment.text.strip() for segment in heard)
         metadata = {
             "language": getattr(info, "language", self.config.language),
             "language_probability": getattr(info, "language_probability", None),
-            "duration": getattr(info, "duration", None),
+            "duration": round(len(samples) / chunks.SAMPLE_RATE, 2)
+            if parts
+            else getattr(info, "duration", None),
             "model": self.config.model,
             "backend": self.backend,
         }
@@ -602,25 +606,50 @@ class Transcriber:
         return text.strip(), metadata
 
 
-def whisper_audio(samples: Any, skip_silence: bool) -> dict[str, Any] | None:
-    """The options that tell Whisper which of ``samples`` to hear; None when it is all silence
+def whisper_audio(
+    samples: Any, skip_silence: bool
+) -> tuple[Any, list[dict[str, int]] | None] | None:
+    """The audio to give Whisper, and where its parts come from (start and end in samples, for
+    ``restore_speech_timestamps``) when silence was left out of it; None when it is all silence
     and ``skip_silence`` (``transcription.vad_filter``) is on.
 
-    Only silence is skipped, judged by loudness: stretches of 2 s or more where no quarter
+    Only silence is left out, judged by loudness: stretches of 2 s or more where no quarter
     second rises above it. Whisper's own voice-detector filter left out whatever Silero didn't
     hear as speech, and Silero hears almost nothing in a whisper: on 16 whispered dictations it
-    kept a median 8% of the audio, so Whisper transcribed next to nothing of them.
+    kept a median 8% of the audio, so Whisper transcribed next to nothing of them. The parts
+    are joined, as that filter joined them, rather than marked with ``clip_timestamps``: with
+    those Whisper still works out its features for the whole audio, about 60 MB a minute.
     """
 
+    import numpy as np
+
     if not skip_silence:
-        return {"vad_filter": False}
+        return samples, None
     spans = chunks.loud_spans(samples)
     if not spans:
         return None
     duration = len(samples) / chunks.SAMPLE_RATE
     if len(spans) == 1 and spans[0][0] <= 0.0 and spans[0][1] >= duration:
-        return {"vad_filter": False}
-    return {"vad_filter": False, "clip_timestamps": [time for span in spans for time in span]}
+        return samples, None
+    parts = [
+        {
+            "start": max(0, round(start * chunks.SAMPLE_RATE)),
+            "end": min(len(samples), round(end * chunks.SAMPLE_RATE)),
+        }
+        for start, end in spans
+    ]
+    audio = np.concatenate([samples[part["start"] : part["end"]] for part in parts])
+    return audio, parts
+
+
+def _restore(segments: Any, parts: list[dict[str, int]] | None) -> Any:
+    """Whisper's segments timed in the whole audio again, when silence was left out of it."""
+
+    if not parts:
+        return segments
+    from faster_whisper.transcribe import restore_speech_timestamps
+
+    return restore_speech_timestamps(segments, parts, chunks.SAMPLE_RATE)
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:

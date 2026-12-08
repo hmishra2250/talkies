@@ -353,54 +353,78 @@ def join(pieces: list[Piece], results: list[list[Result]]) -> list[Result]:
 def _seam(
     left: list[_Word], right: list[_Word], cut: float, left_bound: list[int], right_bound: list[int]
 ) -> None:
-    """Move the seam between two overlapping pieces to a word both heard near ``cut``: the
-    pair whose times agree best, then the one nearest the cut. Without one the cut stands,
-    except that words only one piece heard near it are kept from that piece, and a word heard
-    at the end of the first and again at the start of the second is kept once."""
+    """Join two overlapping pieces near ``cut``: the first piece's words up to some point, then
+    the second's from some point. Words both heard (the same word, or a different one, at about
+    the same time) are kept once, from the piece whose side of the cut they are on; a word only
+    one piece heard is kept if it is on that piece's side of the cut, or if the other piece
+    heard nothing near it. Of the ways to join, the one that does this best is used."""
 
-    best = None
-    for a in range(left_bound[0], len(left)):
-        word = left[a]
-        if abs(word.time - cut) > ANCHOR_SECONDS or not _bare(word.text):
-            continue
-        for b in range(0, right_bound[1]):
-            other = right[b]
-            if (
-                abs(other.time - cut) <= ANCHOR_SECONDS
-                and abs(other.time - word.time) <= SAME_WORD_SECONDS
-                and _bare(other.text) == _bare(word.text)
-            ):
-                key = (abs(other.time - word.time), abs((word.time + other.time) / 2 - cut))
-                if best is None or key < best[0]:
-                    best = (key, a, b)
-    if best is not None:
-        _key, a, b = best
-        left_bound[1] = max(left_bound[0], a)
-        right_bound[0] = b
-        return
     near = OVERLAP_SECONDS + ANCHOR_SECONDS
-    left_after = [k for k in range(left_bound[1], len(left)) if left[k].time < cut + near]
-    right_before = [k for k in range(right_bound[0]) if right[k].time > cut - near]
-    if (
-        not left_after
-        and right_before
-        and not any(cut - near < w.time < cut for w in left[left_bound[0] : left_bound[1]])
-    ):
-        right_bound[0] = right_before[0]  # the first piece heard nothing there
-    elif (
-        not right_before
-        and left_after
-        and not any(cut <= w.time < cut + near for w in right[right_bound[0] : right_bound[1]])
-    ):
-        left_bound[1] = left_after[-1] + 1  # the second piece heard nothing there
-    if left_bound[1] > left_bound[0] and right_bound[1] > right_bound[0]:
-        last, first = left[left_bound[1] - 1], right[right_bound[0]]
-        if (
-            _bare(last.text)
-            and _bare(last.text) == _bare(first.text)
-            and abs(first.time - last.time) <= SAME_WORD_SECONDS
-        ):
-            right_bound[0] += 1
+    low = left_bound[0]
+    while low < len(left) and left[low].time <= cut - near:
+        low += 1
+    high = right_bound[1]
+    while high > 0 and right[high - 1].time >= cut + near:
+        high -= 1
+    ours, theirs = range(low, len(left)), range(high)
+    pairs = _pairs(left, right, ours, theirs)
+    paired = set(pairs.values())
+
+    def alone(words: list[_Word], among: range, time: float) -> bool:
+        return not any(abs(words[k].time - time) <= ANCHOR_SECONDS for k in among)
+
+    # Whether each word heard by one piece only should be kept.
+    keep_left = {a: left[a].time < cut or alone(right, theirs, left[a].time) for a in ours}
+    keep_right = {b: right[b].time >= cut or alone(left, ours, right[b].time) for b in theirs}
+    best = None
+    for stop in range(low, len(left) + 1):
+        for start in range(high + 1):
+            wrong = side = 0
+            for a, b in pairs.items():
+                kept = (a < stop) + (b >= start)
+                if kept != 1:
+                    wrong += 1  # lost, or kept twice
+                elif (a < stop) != ((left[a].time + right[b].time) / 2 < cut):
+                    side += 1
+            wrong += sum((a < stop) != keep_left[a] for a in ours if a not in pairs)
+            wrong += sum((b >= start) != keep_right[b] for b in theirs if b not in paired)
+            moved = abs(stop - left_bound[1]) + abs(start - right_bound[0])
+            key = (wrong, side, moved)
+            if best is None or key < best[0]:
+                best = (key, stop, start)
+    assert best is not None
+    left_bound[1], right_bound[0] = best[1], best[2]
+
+
+def _pairs(left: list[_Word], right: list[_Word], ours: range, theirs: range) -> dict[int, int]:
+    """Which of the first piece's words (by index) the second piece heard too: the same words
+    in the same order at about the same time, or another word in the same place."""
+
+    from difflib import SequenceMatcher
+
+    texts = [_bare(left[a].text) for a in ours], [_bare(right[b].text) for b in theirs]
+    pairs: dict[int, int] = {}
+    matcher = SequenceMatcher(None, texts[0], texts[1], autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag not in ("equal", "replace"):
+            continue
+        taken: set[int] = set()
+        for i in range(i1, i2):
+            a = ours[i]
+            if tag == "equal":
+                options = [j1 + i - i1]
+            else:
+                options = sorted(
+                    range(j1, j2), key=lambda j: abs(right[theirs[j]].time - left[a].time)
+                )
+            for j in options:
+                b = theirs[j]
+                if j not in taken and abs(right[b].time - left[a].time) <= SAME_WORD_SECONDS:
+                    if texts[0][i] or tag == "equal":
+                        pairs[a] = b
+                        taken.add(j)
+                    break
+    return pairs
 
 
 def _rebuild(found: list[Result], heard: list[_Word], first: int, last: int) -> list[Result]:

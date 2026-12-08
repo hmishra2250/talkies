@@ -198,28 +198,35 @@ def test_whisper_skips_only_silence() -> None:
 
     silence = np.zeros(10 * RATE, dtype=np.float32)
     assert whisper_audio(silence, True) is None
-    assert whisper_audio(silence, False) == {"vad_filter": False}
+    assert whisper_audio(silence, False)[1] is None
     # A whisper Silero hears nothing of is all kept.
-    assert whisper_audio(quiet_speech(20.0), True) == {"vad_filter": False}
+    whisper = quiet_speech(20.0)
+    audio, parts = whisper_audio(whisper, True)
+    assert audio is whisper and parts is None
     talk = quiet_speech(3.0, level=0.05)
     audio = np.concatenate((talk, silence[: 7 * RATE], talk[: 2 * RATE]))
-    clips = whisper_audio(audio, True)["clip_timestamps"]
-    assert clips[0] == 0.0 and clips[1] == pytest.approx(3.4)
-    assert clips[2] == pytest.approx(9.6) and clips[3] == pytest.approx(12.0)
+    kept, parts = whisper_audio(audio, True)
+    assert parts[0]["start"] == 0 and parts[0]["end"] == pytest.approx(3.4 * RATE, abs=1)
+    assert parts[1]["start"] == pytest.approx(9.6 * RATE, abs=1) and parts[1]["end"] == 12 * RATE
+    assert len(kept) == sum(part["end"] - part["start"] for part in parts)
     # A pause shorter than 2 s is kept with the speech either side.
     short = np.concatenate((talk, silence[:RATE], talk))
-    assert whisper_audio(short, True) == {"vad_filter": False}
+    assert whisper_audio(short, True)[1] is None
 
 
 def test_whisper_is_given_the_audio_without_its_voice_filter(monkeypatch) -> None:
+    from types import SimpleNamespace
+
     from talkies.transcriber import Transcriber
 
     calls = []
 
     class Model:
         def transcribe(self, samples, **options):
-            calls.append(options)
-            return iter([]), None
+            calls.append((len(samples), options))
+            # A line at 1 s of what it was given, which is 9 s into the whole audio.
+            segment = SimpleNamespace(text="hello", start=4.0, end=5.0, words=None)
+            return iter([segment]), None
 
     transcriber = Transcriber(TranscriptionConfig(model="small.en", vad_filter=True))
     transcriber._model = Model()
@@ -227,7 +234,12 @@ def test_whisper_is_given_the_audio_without_its_voice_filter(monkeypatch) -> Non
     assert transcriber.transcribe_samples(np.zeros(5 * RATE, dtype=np.float32)) == []
     assert calls == []  # silence throughout: Whisper isn't asked
     transcriber.transcribe_samples(quiet_speech(40.0))
-    assert calls[0]["vad_filter"] is False and "clip_timestamps" not in calls[0]
+    assert calls[0] == (40 * RATE, {**calls[0][1], "vad_filter": False})
+    assert "clip_timestamps" not in calls[0][1]
+    talk = quiet_speech(3.0, level=0.05)
+    audio = np.concatenate((talk, np.zeros(7 * RATE, dtype=np.float32), talk))
+    assert transcriber.transcribe_samples(audio) == [(9.6 + 0.6, 9.6 + 1.6, "hello")]
+    assert calls[1][0] == round(3.4 * RATE) + round(3.4 * RATE)
 
 
 def test_a_word_said_again_across_a_pause_is_kept() -> None:
@@ -365,4 +377,61 @@ def test_whisper_hears_a_short_loud_ending_and_short_edge_silences() -> None:
     assert whisper_audio(tail, True) is not None
     talk = quiet_speech(40.0, level=0.05)
     edges = np.concatenate((np.zeros(RATE, np.float32), talk, np.zeros(RATE, np.float32)))
-    assert whisper_audio(edges, True) == {"vad_filter": False}
+    assert whisper_audio(edges, True)[1] is None
+
+
+def _seam_text(left: list, right: list) -> str:
+    from talkies import chunks
+
+    pieces = [chunks.Piece(0, 21 * RATE, 0.0, 20.0), chunks.Piece(19 * RATE, 40 * RATE, 20.0, 99)]
+    return " ".join(r[2] for r in chunks.join(pieces, [left, right]))
+
+
+def test_a_shared_word_does_not_cost_a_word_only_one_piece_heard() -> None:
+    left = [(19.0, 21.0, "pay now", [19.6, 19.9])]
+    right = [(19.0, 22.0, "pay cash", [19.62, 21.1])]
+    assert _seam_text(left, right) == "pay now cash"
+
+
+def test_a_word_said_twice_with_times_a_little_apart_is_kept_twice() -> None:
+    left = [(19.0, 21.0, "go go", [19.85, 20.10])]
+    right = [(19.0, 21.0, "go go", [20.00, 20.25])]
+    assert _seam_text(left, right) == "go go"
+
+
+def test_a_word_heard_differently_by_each_piece_is_kept_once() -> None:
+    # The same moment heard as two words: the piece whose side of the cut it is on wins.
+    left = [(18.0, 21.0, "said now", [18.5, 19.9])]
+    right = [(19.0, 22.0, "know then", [19.95, 21.0])]
+    assert _seam_text(left, right) == "said now then"
+    left = [(18.0, 21.0, "said now", [18.5, 20.2])]
+    right = [(19.0, 22.0, "know then", [20.25, 21.0])]
+    assert _seam_text(left, right) == "said know then"
+
+
+def test_silence_in_a_long_recording_is_not_transcribed() -> None:
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = object()
+    fed = []
+    transcriber._recognise = lambda piece, **_o: fed.append(len(piece)) or []
+    assert transcriber.transcribe_samples(np.zeros(50 * RATE, dtype=np.float32)) == []
+    assert fed == []
+
+
+def test_when_word_times_fail_the_pieces_only_meet(monkeypatch) -> None:
+    rng = np.random.default_rng(3)
+    steady = (0.05 * rng.standard_normal(40 * RATE)).astype(np.float32)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+
+    class Model:  # an onnx-asr whose word times raise
+        def with_timestamps(self):
+            raise RuntimeError("no timestamps")
+
+        def recognize(self, samples, sample_rate):
+            return f"heard {len(samples)}"
+
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = Model()
+    texts = [text for _s, _e, text in transcriber.transcribe_samples(steady)]
+    tail = parakeet.TRAILING_SILENCE
+    assert sum(int(text.split()[1]) - tail for text in texts) == len(steady)

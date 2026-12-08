@@ -146,6 +146,7 @@ class ParakeetTranscriber:
         # MLX binds its GPU streams to the thread that made them, and live transcription runs
         # on its own thread: so every load and inference runs on this one worker, in turn.
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="talkies-parakeet")
+        self._untimed = False  # this onnx-asr model failed to give word times when asked
 
     @property
     def loaded(self) -> bool:
@@ -276,13 +277,19 @@ class ParakeetTranscriber:
     ) -> list[tuple[float, float, str, list[float] | None]]:
         # Pieces that overlap are joined by when their words start: without word times (an
         # onnx-asr that can't give them) they only meet.
-        timed = use_mlx() or hasattr(self._model, "with_timestamps")
+        timed = (use_mlx() or hasattr(self._model, "with_timestamps")) and not self._untimed
         pieces = chunks.plan(samples, overlap=timed)
         if len(pieces) == 1:
             return self._recognise_pieces(samples, pieces, words=words, careful=careful)
         results = []
         for index, piece in enumerate(pieces):
+            if chunks.silent(samples[piece.start : piece.end]):
+                results.append([])
+                continue
             found = self._recognise_pieces(samples, [piece], words=True, careful=careful)
+            if piece.overlaps and self._untimed:
+                # Word times failed after all: start again with pieces that only meet.
+                return self._recognise_all(samples, words=words, careful=careful)
             begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
             gaps = chunks.holes(samples, begin, end, found)
             for hole_start, hole_end in gaps:
@@ -381,6 +388,7 @@ class ParakeetTranscriber:
                 return [(0.0, duration, str(result.text), _word_starts(tokens))]
             except Exception:  # noqa: BLE001 - an onnx-asr without timestamps: just the text
                 LOG.debug("No word times from onnx-asr", exc_info=True)
+                self._untimed = True
         text = str(self._model.recognize(samples, sample_rate=SAMPLE_RATE))
         return [(0.0, duration, text, None)]
 
