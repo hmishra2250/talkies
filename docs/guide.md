@@ -484,6 +484,19 @@ every measurement are in [meetings.md](meetings.md).
   and the missing side is silence: a notification says so ("Your microphone stopped at 12:04;
   the call kept recording", or Talkies isn't hearing the call), and History shows which side
   stopped and when.
+- **The model for meetings.** Settings › Meetings › **Transcribe meetings with** chooses the
+  speech model for meetings apart from dictation's (`transcription.meeting_model`; empty, the
+  default, is **Same as dictation**). It transcribes the meeting while it records, when it is
+  saved and on **Transcribe Again**; voice notes stay on dictation's model. A choice made during
+  a meeting applies from the next one. On a Linux computer with an NVIDIA GPU, say, dictation
+  can stay on Whisper `small.en` on the GPU (about 0.3 s for 15 s of speech) while meetings use
+  Parakeet v3 on the CPU (about 0.8 s), which made far fewer mistakes on recorded calls. The
+  model for meetings loads when a meeting first needs it, beside dictation's (Parakeet on the
+  CPU holds about 1 GB), and is let go with it when the model's memory is released; the same
+  model chosen for both is loaded once. One not downloaded is offered with its size; until it
+  is here, meetings use dictation's model, and a notification, Settings and History say so.
+  History's **Model** and the meeting's Markdown note ("Transcribed with: Parakeet v3") name the
+  model that transcribed it.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
   separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
   call each by itself instead of labelling each line by the louder side. Against AMI's human
@@ -903,8 +916,8 @@ Python has GTK 4, libadwaita and WebKitGTK (the `.deb` brings them), otherwise y
 
 Every setting is in Settings and applies without a restart: the switches, the language,
 speech model and microphone, the talk key and voice note key, **Recordings** (what audio is
-kept, and dictation audio for how long), **Meetings** (what happens when a call starts, and how
-voices are told apart), **Meeting notes** (the local model's server and name, or the
+kept, and dictation audio for how long), **Meetings** (the speech model for meetings, what
+happens when a call starts, and how voices are told apart), **Meeting notes** (the local model's server and name, or the
 subscription's model) and **Advanced**: clipboard restore and its delay, when the speech model's
 memory is released, how Talkies records and how the speech model runs. Everything is saved to
 `~/.config/talkies/config.toml`, so there is nothing to edit by hand.

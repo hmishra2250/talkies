@@ -132,6 +132,27 @@ def with_transcript(note: str, text: str) -> str:
     return note[:start] + transcript_body(text) + "\n" + ("\n" + after if after else "")
 
 
+MODEL_FACT = "- Transcribed with: "
+_FACT = re.compile(r"^- [^\n]*\n", re.MULTILINE)
+
+
+def with_model(note: str, model: str) -> str:
+    """The note with "- Transcribed with: <model>" among the facts at its top (Recorded, Audio),
+    in place of an earlier one. A note whose facts the user took out is left as it is."""
+
+    first = _SECTION.search(note)
+    end = first.start() if first else len(note)
+    head = note[:end]
+    line = f"{MODEL_FACT}{' '.join(model.split())}\n"
+    facts = list(_FACT.finditer(head))
+    earlier = next((fact for fact in facts if fact.group().startswith(MODEL_FACT)), None)
+    if earlier is not None:
+        head = head[: earlier.start()] + line + head[earlier.end() :]
+    elif facts:
+        head = head[: facts[-1].end()] + line + head[facts[-1].end() :]
+    return head + note[end:]
+
+
 def create(directory: Path, stem: str, content: str) -> Path:
     """A new note, ``<stem>.md``, or ``<stem>-2.md``... when that name is taken (two recordings
     saved in the same second): never written over another item's note."""
@@ -175,8 +196,10 @@ def update(
     transcript: str | None = None,
     summary: str | None = None,
     stale: bool = False,
+    model: str | None = None,
 ) -> bool:
     """Put a new transcript and/or write-up in an existing note, keeping everything else.
+    ``model``: the speech model that transcribed it, named among the facts at the top.
 
     False if there is no note there (the user deleted or moved it): nothing is written.
     Raises NoteWriteError if it can't be read or written; the note is then as it was."""
@@ -193,6 +216,8 @@ def update(
             changed = with_summary(changed, summary, stale=stale)
         if transcript is not None:
             changed = with_transcript(changed, transcript)
+        if model:
+            changed = with_model(changed, model)
         if changed != note:
             write(path, changed)
     return True

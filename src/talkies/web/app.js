@@ -1073,11 +1073,11 @@ function sizeLabel(bytes) {
   return value >= 1e9 ? `${(value / 1e9).toFixed(1)} GB` : `${fmt(megabytes(value))} MB`;
 }
 
-async function downloadModel() {
+async function downloadModel(body = {}) {
   S.modelAsked = true;
   updatePage();
   try {
-    const response = await sendJson("/api/model/download", "POST", {});
+    const response = await sendJson("/api/model/download", "POST", body);
     S.service = { ...(S.service || {}), ...response };
   } catch (error) {
     showToast(error.message, "error");
@@ -1302,6 +1302,7 @@ function detailCard(item) {
     ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
     ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
     ${folderRow([item.id], item.folder_id)}
+    ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd title="${esc(model)}">${esc(modelName(model))}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
@@ -2980,7 +2981,7 @@ function settingsPage() {
   if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
   if (recordings.length) groups.push(["Recordings", recordings]);
   // Labelling the speakers during the call is part of telling them apart: shown with it.
-  const meetings = [...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
+  const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {
     const at = meetings.findIndex((row) => row.includes('data-key="separate_speakers"'));
     meetings.splice(at + 1, 0, ...optionRows(options, ["speaker_separation"]));
@@ -3101,12 +3102,68 @@ function speechRows(speech, service, loaded) {
     );
   }
   const download = service.model_download || {};
-  if (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready)) {
+  if (!forMeetings(speech, service, download) && (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready))) {
     rows.push(speechDownloadRow(download));
   }
   if (speech.pending && service.state === "recording") rows.push(fr("Applies when this recording ends", "", "<span></span>"));
   rows.push(fr("Microphone", micDetail, pick("speech-microphone", "Microphone", micChoices, microphone), speech.microphone_missing ? " warn" : ""));
   return rows;
+}
+
+/* Settings, Meetings: "Transcribe meetings with", the same model as dictation or another one
+   (a Whisper on the GPU for quick dictation, Parakeet for meetings, say). Applies from the next
+   meeting; one not downloaded waits for a click, as the Speech model picker's does. */
+function meetingModelRows(speech, service) {
+  const choices = speech?.meeting_models;
+  if (!choices) return []; // an older service: meetings use dictation's model
+  const pending = S.speechPending?.key === "meeting_model" ? S.speechPending : null;
+  const current = pending ? pending.value : speech.meeting_model || "";
+  const dictating = modelName(speech.in_use || service.model);
+  const languageName = (speech.languages || []).find((choice) => choice.value === speech.language)?.label || speech.language;
+  const options = choices
+    .map((choice) => {
+      const text = choice.value === ""
+        ? `Same as dictation${dictating ? ` (${dictating})` : ""}`
+        : !choice.speaks
+          ? `${choice.label} (${speech.language === "auto" ? "English only" : `not for ${languageName}`})`
+          : choice.downloaded
+            ? choice.label
+            : `${choice.label} (not downloaded${choice.size ? `, ${sizeLabel(choice.size)}` : ""})`;
+      const off = !choice.speaks && choice.value !== speech.meeting_model ? " disabled" : "";
+      return `<option value="${esc(choice.value)}"${choice.value === current ? " selected" : ""}${off}>${esc(text)}</option>`;
+    })
+    .join("");
+  const chosen = choices.find((choice) => choice.value === (speech.meeting_model || ""));
+  const notice = speech.meeting_notice;
+  const detail = notice
+    ? `${notice}, so meetings use ${dictating || "the dictation model"}.`
+    : chosen && chosen.value
+      ? `${chosen.description}. While a meeting records, when it’s saved and when it’s transcribed again. Applies from the next meeting`
+      : "While a meeting records, when it’s saved and when it’s transcribed again. Voice notes use the dictation model";
+  const rows = [
+    `<div class="fr"><span><b>Transcribe meetings with</b><span class="s${notice ? " warn" : ""}">${esc(detail)}</span></span><select class="pop" data-input="meeting-model" aria-label="Transcribe meetings with">${options}</select></div>`,
+  ];
+  const waiting = pending && speechNeeds(speech, pending);
+  if (waiting) {
+    rows.push(
+      `<div class="fr"><span><b>${esc(waiting)}</b></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="speech-confirm">Download and use</button><button type="button" class="btn" data-action="speech-cancel">Cancel</button></span></div>`,
+    );
+  }
+  const download = service.model_download || {};
+  const fetching = forMeetings(speech, service, download) && ["downloading", "loading", "failed"].includes(download.state);
+  if (fetching) {
+    rows.push(speechDownloadRow(download, "meeting-model-download"));
+  } else if (!waiting && notice && chosen?.value && chosen.speaks && !chosen.downloaded) {
+    rows.push(
+      `<div class="fr"><span><b>Download ${esc(chosen.label)}</b><span class="s">${chosen.size ? `${esc(sizeLabel(chosen.size))}. ` : ""}Meetings use it once it’s here</span></span><button type="button" class="btn pri" data-action="meeting-model-download">Download</button></div>`,
+    );
+  }
+  return rows;
+}
+
+// A download for the model chosen for meetings (not the one dictation needs): shown under Meetings.
+function forMeetings(speech, service, download) {
+  return Boolean(download?.model && speech?.meeting_needed && download.model === speech.meeting_needed && download.model !== service.model_needed);
 }
 
 // Microphones Automatic never picks, said so in the list (audio.rank_microphones).
@@ -3120,8 +3177,8 @@ function speechNeeds(speech, { key, value }) {
     const size = sizeLabel(choice.size);
     return `${choice.label} needs ${choice.needs}, which isn’t downloaded yet${size ? ` (${size})` : ""}.`;
   }
-  if (key === "model") {
-    const choice = (speech.models || []).find((item) => item.value === value);
+  if (key === "model" || key === "meeting_model") {
+    const choice = (speech[key === "model" ? "models" : "meeting_models"] || []).find((item) => item.value === value);
     if (!choice || choice.downloaded) return "";
     const size = sizeLabel(choice.size);
     return `${choice.label} isn’t downloaded yet${size ? ` (${size})` : ""}.`;
@@ -3129,11 +3186,11 @@ function speechNeeds(speech, { key, value }) {
   return "";
 }
 
-function speechDownloadRow(download) {
+function speechDownloadRow(download, retry = "model-download") {
   const name = modelName(download.model);
   if (download.state === "failed") {
     const why = String(download.error || "Something went wrong").replace(/\.$/, "");
-    return `<div class="fr"><span><b>Couldn’t download ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="model-download">Retry</button></div>`;
+    return `<div class="fr"><span><b>Couldn’t download ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="${retry}">Retry</button></div>`;
   }
   const percent = download.state === "loading" ? 100 : Math.max(0, Math.min(100, Number(download.percent) || 0));
   const detail =
@@ -3169,10 +3226,11 @@ async function saveSpeech(key, value, { download = false } = {}) {
   try {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
-    if (download) await downloadModel();
+    if (download) await downloadModel(key === "meeting_model" ? { for: "meetings" } : {});
     await loadSpeech();
     const now = (S.speech?.models || []).find((choice) => choice.value === S.speech?.model);
     if (key === "language" && S.speech?.model !== before && now) showToast(`The speech model is now ${now.label}`);
+    else if (key === "meeting_model") showToast(response.settings?.pending ? "Saved. It applies at the next meeting" : "Saved");
     else if (!download) showToast(S.service?.state === "recording" ? "Used from the next recording" : "Saved");
   } catch (error) {
     showToast(error.message, "error");
@@ -3884,6 +3942,10 @@ async function onClick(event) {
     case "model-download":
       await downloadModel();
       break;
+    case "meeting-model-download":
+      await downloadModel({ for: "meetings" });
+      await loadSpeech();
+      break;
     case "pill-reset":
       try {
         await sendJson("/api/pill/reset", "POST", {});
@@ -4370,7 +4432,7 @@ function onChange(event) {
     setValue(event.target.dataset.key, event.target.value.trim());
     return;
   }
-  const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone" }[event.target.dataset.input];
+  const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone", "meeting-model": "meeting_model" }[event.target.dataset.input];
   if (speechKey) {
     chooseSpeech(speechKey, event.target.value);
     return;

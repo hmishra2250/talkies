@@ -428,6 +428,10 @@ class ActiveRecording:
     # next recording.
     sample_rate: int = 16000
     channels: int = 1
+    # The transcriber it was started with: a meeting's may be the model chosen for meetings.
+    # Settings may choose another meanwhile, for the next one. None: the service's own.
+    transcriber: Any = None
+    model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
 
 
 _MOVED = object()  # Command Mode: the keyboard moved while the selection was read
@@ -505,6 +509,13 @@ def _transcribe_again(
         except Exception as exc:  # noqa: BLE001 - the whole file as one text still works
             LOG.warning("Couldn't transcribe the meeting by speaker again: %s", exc)
     return transcriber.transcribe(path)
+
+
+def _model_label(model: object) -> str | None:
+    """How a meeting's or voice note's Markdown note names the model that transcribed it
+    ("Parakeet v3", "Whisper small.en"); None when it isn't known."""
+
+    return speech_model.version_label(str(model)) if model else None
 
 
 def _careful(transcriber: Any) -> Any:
@@ -670,6 +681,9 @@ class TalkiesService:
         # Settings changed either since: applied between recordings, never during one.
         self._built_for = self._speech_key()
         self._speech_pending = False
+        # The model chosen for meetings (transcription.meeting_model) when it isn't dictation's:
+        # (what it was built for, the transcriber). Made when a meeting first needs it.
+        self._meeting: tuple[tuple[Any, ...], Any] | None = None
         self.injector = TextInjector(
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
@@ -766,8 +780,87 @@ class TalkiesService:
     def _model_name(self) -> str:
         """The model actually in use: "auto" resolved, or Whisper standing in for Parakeet."""
 
-        config = getattr(self.transcriber, "config", None)
+        return self._name_of(self.transcriber)
+
+    def _name_of(self, transcriber: Any) -> str:
+        """The model ``transcriber`` runs (Whisper once it stands in for a Parakeet)."""
+
+        config = getattr(transcriber, "config", None)
         return str(getattr(config, "model", None) or self.config.transcription.model)
+
+    # ---- the model meetings are transcribed with ------------------------------------------------
+
+    def _meeting_problem(self, chosen: str) -> str | None:
+        """Why the model chosen for meetings can't transcribe one now; None when it can."""
+
+        name = speech_model.disk_name(chosen)
+        label = speech_model.version_label(name)
+        language = self.config.transcription.language
+        if not speech_model.runs_here(chosen):
+            return f"{label} can’t run on this computer"
+        if not speech_model.model_speaks(chosen, language):
+            spoken = languages.name(language or "") if language != AUTO_LANGUAGE else ""
+            if spoken:
+                return f"{label} doesn’t know {spoken}"
+            return f"{label} can’t hear which language is spoken"
+        if not speech_model.on_disk(name):
+            return f"{label} isn’t downloaded"
+        return None
+
+    def _meeting_engine(self) -> tuple[Any, str | None]:
+        """The transcriber a meeting uses (one starting now, or one transcribed again), and why
+        it isn't the model chosen for meetings when it can't be (dictation's is used instead).
+
+        Empty (Same as dictation), or a choice that comes to the model dictation has loaded with
+        the same settings, is dictation's own transcriber: one model in memory, not two. Another
+        is made the first time a meeting needs it, and loads as that meeting transcribes; it is
+        let go once the choice changes, or with dictation's when the service is recycled."""
+
+        chosen = self.config.transcription.meeting_model
+        problem = self._meeting_problem(chosen) if chosen else None
+        if not chosen or problem:
+            self._drop_meeting()
+            if problem:
+                using = speech_model.version_label(self._model_name)
+                problem = f"{problem}, so meetings use {using}"
+            return self.transcriber, problem
+        config = replace(self.config.transcription, model=chosen)
+        key = (resolve_model(config), *self._speech_settings())
+        if key == self._built_for:
+            self._drop_meeting()
+            return self.transcriber, None
+        if self._meeting is None or self._meeting[0] != key:
+            self._drop_meeting()
+            self._meeting = (key, make_transcriber(config, fallback=True))
+            LOG.info("Meetings: transcribing with %s", key[0])
+        return self._meeting[1], None
+
+    def _drop_meeting(self) -> None:
+        """Let go of the transcriber made for meetings: closed once nothing uses it (a meeting
+        recording or being transcribed again keeps its own until it ends)."""
+
+        meeting, self._meeting = self._meeting, None
+        if meeting is not None:
+            self._retired.append(meeting[1])
+            self._close_retired()
+
+    def _meeting_loaded(self) -> bool:
+        return self._meeting is not None and bool(getattr(self._meeting[1], "loaded", False))
+
+    def _meeting_notice(self) -> str | None:
+        """Settings' word on the model chosen for meetings when the next meeting can't use it
+        (not downloaded, say); None when it can, or none is chosen."""
+
+        chosen = self.config.transcription.meeting_model
+        return self._meeting_problem(chosen) if chosen else None
+
+    def _engine_for(self, item: dict[str, Any]) -> tuple[Any, str | None]:
+        """What transcribes a saved recording again: a meeting's model for a meeting, else
+        dictation's (voice notes too)."""
+
+        if item.get("mode") == "meeting":
+            return self._meeting_engine()
+        return self.transcriber, None
 
     def model_ready(self, now: float | None = None) -> bool:
         """Whether the speech model is downloaded, so dictation can transcribe.
@@ -885,10 +978,21 @@ class TalkiesService:
         if was_loaded and self.model_ready():
             self.warm_model_in_background()
 
-    def download_model(self) -> dict[str, Any]:
+    def download_model(self, *, meetings: bool = False) -> dict[str, Any]:
         """Download the speech model in the background (the one network use Talkies makes for
-        transcription, and only when asked), then load it."""
+        transcription, and only when asked), then load it. With ``meetings``, the model chosen
+        for meetings, which loads when the next meeting starts."""
 
+        chosen = self.config.transcription.meeting_model
+        if meetings and chosen and speech_model.runs_here(chosen):
+            name = speech_model.disk_name(chosen)
+            if name != speech_model.wanted(self.config.transcription):
+                if speech_model.on_disk(name):
+                    return {**self.status(), "started": False}
+                started = self.download.start(name, self._meeting_model_downloaded)
+                if started:
+                    LOG.info("Downloading %s for meetings, as asked", name)
+                return {**self.status(), "started": started}
         name = speech_model.wanted(self.config.transcription)
         if speech_model.on_disk(name):
             self._model_ready = None  # look again now: it may have just arrived
@@ -909,6 +1013,12 @@ class TalkiesService:
         self._last_model_activity = time.monotonic()
         LOG.info("Loaded %s on %s", self._model_name, self.transcriber.backend)
         publish({"kind": "done", "message": "Speech model ready"})
+
+    def _meeting_model_downloaded(self) -> None:
+        """On the download's thread: the model for meetings is in. Nothing loads it until a
+        meeting starts."""
+
+        publish({"kind": "done", "message": "Speech model ready", "detail": "For meetings"})
 
     def _model_missing(self, exc: Exception) -> Exception:
         """A transcription failure, in words that name the missing model when that is why."""
@@ -984,7 +1094,9 @@ class TalkiesService:
 
     def should_recycle_model(self, now: float | None = None) -> bool:
         timeout = self.config.transcription.model_idle_timeout_seconds
-        if timeout <= 0 or self.active or not self.transcriber.loaded:
+        if timeout <= 0 or self.active:
+            return False
+        if not self.transcriber.loaded and not self._meeting_loaded():
             return False
         if self.meeting_watcher.current is not None:
             return False  # a restart would forget the call and offer to record it again
@@ -1094,7 +1206,11 @@ class TalkiesService:
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
-        transcribe_samples = getattr(self.transcriber, "transcribe_samples", None)
+        engine, notice = self._meeting_engine() if mode == "meeting" else (self.transcriber, None)
+        if notice:
+            LOG.warning("Meeting model: %s", notice)
+            notify("Transcribing this meeting with dictation’s model", notice, urgency="normal")
+        transcribe_samples = getattr(engine, "transcribe_samples", None)
         # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
         # Dictations too: a long one is mostly transcribed by the time the key is released, so
         # only its last few seconds are left to wait for (a minute took 38 s, now about 1 s).
@@ -1104,12 +1220,12 @@ class TalkiesService:
             and self.config.audio.sample_rate == 16000
         ):
             # A meeting's words keep their times, so lines can be split where the speaker changes.
-            words = getattr(self.transcriber, "transcribe_words", None)
+            words = getattr(engine, "transcribe_words", None)
             meeting = mode == "meeting" and words is not None
             live = LiveTranscript(
                 destination,
                 words if meeting else transcribe_samples,
-                fill_holes=_careful(self.transcriber) if meeting else None,
+                fill_holes=_careful(engine) if meeting else None,
                 by_channel=mode == "meeting" and self._channels_apart(),
             )
             live.start()
@@ -1155,6 +1271,9 @@ class TalkiesService:
             transform=held,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
+            # Dictation's own is read again at the stop, as always (a download may replace it).
+            transcriber=engine if engine is not self.transcriber else None,
+            model_notice=notice,
         )
         self._write_sidecar(self.active)
         if mode == "meeting" and self.config.behavior.calendar_names:
@@ -1333,11 +1452,12 @@ class TalkiesService:
         if not live.healthy:
             LOG.warning("Live transcription failed (%s); transcribing the whole file", live.error)
             return None
+        engine = active.transcriber or self.transcriber
         metadata = {
             "language": self.config.transcription.language,
             "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
-            "model": self._model_name,
-            "backend": self.transcriber.backend,
+            "model": self._name_of(engine),
+            "backend": engine.backend,
             "live": True,
             **(
                 {"channels": "separate" if live.by_channel else "mixed"}
@@ -1982,7 +2102,8 @@ class TalkiesService:
         if active.speakers is not None:
             active.speakers.hear_the_rest()  # while the last words are transcribed
         timing["audio"] = time.perf_counter() - clock
-        notify("Transcribing locally…", self._model_name, urgency="low")
+        engine = active.transcriber or self.transcriber
+        notify("Transcribing locally…", self._name_of(engine), urgency="low")
         publish({"kind": "work", "message": "Transcribing"})
         # The words so far never share the model with the final transcription: one under
         # way (a fraction of a second; it ran on while the recorder stopped) ends first.
@@ -1992,7 +2113,9 @@ class TalkiesService:
             if live_result is not None and live_result[0]:
                 raw_text, metadata = live_result
             else:
-                raw_text, metadata = self.transcriber.transcribe(path)
+                raw_text, metadata = engine.transcribe(path)
+            if active.model_notice:
+                metadata = {**metadata, "model_notice": active.model_notice}
             timing["transcribe"] = time.perf_counter() - clock - timing["audio"]
         except Exception as exc:
             exc = self._model_missing(exc)
@@ -2190,6 +2313,7 @@ class TalkiesService:
                 active.started_at,
                 notes=active.notes,
                 calendar=metadata.get("calendar"),
+                model=_model_label(metadata.get("model")),
             )
         # Voices on the call are told apart after the meeting is saved; the audio stays until
         # that is done, even when the user keeps no meeting audio. The row names that audio, so
@@ -3090,16 +3214,23 @@ class TalkiesService:
         if path is None or not path.is_file():
             raise RuntimeError("The audio for this transcript is no longer available")
         compared = self._compared.pop((transcript_id, model), None) if model else None
+        # A meeting goes through the model chosen for meetings, as when it was recorded.
+        engine, notice = self._engine_for(item)
         if compared is not None:
             raw_text, metadata = compared
-        elif model and model != self._model_name:
+        elif model and model != self._name_of(engine):
             raw_text, metadata = self._transcribe_with(model, path, item)
         else:
             publish({"kind": "work", "message": "Transcribing"})
+            if notice:
+                LOG.warning("Meeting model: %s", notice)
+                notify("Transcribing with dictation’s model", notice, urgency="normal")
             try:
                 raw_text, metadata = _transcribe_again(
-                    self.transcriber, path, item, by_channel=self._channels_apart()
+                    engine, path, item, by_channel=self._channels_apart()
                 )
+                if notice:
+                    metadata = {**metadata, "model_notice": notice}
             except Exception as exc:
                 publish(
                     {"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"}
@@ -3179,6 +3310,7 @@ class TalkiesService:
                     started_at,
                     notes=str(kept.get("notes") or ""),
                     calendar=kept.get("calendar"),
+                    model=_model_label(metadata.get("model")),
                 )
         updated = self.store.update_transcription(
             transcript_id,
@@ -3872,7 +4004,7 @@ class TalkiesService:
         path = Path(str(item["audio_path"])) if item.get("audio_path") else None
         if path is None or not path.is_file():
             raise RuntimeError("The audio for this transcript is no longer available")
-        if model == self._model_name:
+        if model == self._name_of(self._engine_for(item)[0]):
             raise ValueError(f"{model} is the model already in use")
         started = time.perf_counter()
         raw_text, metadata = self._transcribe_with(model, path, item)
@@ -4715,6 +4847,7 @@ class TalkiesService:
                     transcript=self._labelled_transcript(row),
                     summary=str(metadata.get("summary") or "") or None,
                     stale=notefile.summary_is_stale(row),
+                    model=_model_label(metadata.get("model")),
                 )
             except notefile.NoteWriteError as exc:
                 LOG.warning("Updating the note of #%s failed: %s", transcript_id, exc.reason)
@@ -5533,6 +5666,8 @@ class TalkiesService:
             return self._set_calendar(key, value)
         if key in {"language", "model"}:
             return self._set_speech(key, value)
+        if key == "meeting_model":
+            return self._set_meeting_model(value)
         if key == "microphone":
             return self._set_microphone(value)
         if key in CHOICES or key in NUMBERS or key in TEXTS:
@@ -5671,6 +5806,8 @@ class TalkiesService:
                 changes["model"] = offered[value]["model"]  # a Whisper for it already here
             elif not speech_model.model_speaks(config.model, value):
                 changes["model"] = "auto"
+            if config.meeting_model and not speech_model.model_speaks(config.meeting_model, value):
+                changes["meeting_model"] = ""  # meetings go back to dictation's, which knows it
         else:
             choices = {choice["value"]: choice for choice in speech_model.model_choices(config)}
             if value not in choices:
@@ -5688,7 +5825,40 @@ class TalkiesService:
             save_setting("transcription", name, setting)
             setattr(config, name, setting)
         self._speech_changed()
-        return {"ok": True, "key": key, "value": value, "model": config.model}
+        return {
+            "ok": True,
+            "key": key,
+            "value": value,
+            "model": config.model,
+            "meeting_model": config.meeting_model,
+        }
+
+    def _set_meeting_model(self, value: object) -> dict[str, Any]:
+        """The model meetings are transcribed with (Settings, Meetings): "" for dictation's, or
+        one Settings offers here. Saved now, used from the next meeting: one recording keeps the
+        model it started with."""
+
+        config = self.config.transcription
+        if not isinstance(value, str):
+            raise ValueError("The meeting model is a name")
+        choices = {choice["value"]: choice for choice in speech_model.meeting_model_choices(config)}
+        if value not in choices:
+            raise ValueError(f"Not a speech model that runs here: {value}")
+        if not choices[value]["speaks"]:
+            spoken = config.language or ""
+            raise ValueError(
+                f"{choices[value]['label']} can’t hear which language is spoken: "
+                "choose a language first"
+                if spoken in {"", AUTO_LANGUAGE}
+                else f"{choices[value]['label']} doesn’t know {languages.name(spoken)}: "
+                "choose another language first"
+            )
+        save_setting("transcription", "meeting_model", value)
+        config.meeting_model = value
+        meeting = self.active is not None and self.active.mode == "meeting"
+        if self.active is None:
+            self._drop_meeting()  # the next meeting makes what it needs
+        return {"ok": True, "key": "meeting_model", "value": value, "pending": meeting}
 
     def _set_microphone(self, value: object) -> dict[str, Any]:
         """The microphone from Settings: Automatic, the system default, or one connected now,
@@ -5723,6 +5893,13 @@ class TalkiesService:
             "model": config.model,
             "models": speech_model.model_choices(config),
             "in_use": self._model_name,
+            # Settings, Meetings: "" is the same model as dictation.
+            "meeting_model": config.meeting_model,
+            "meeting_models": speech_model.meeting_model_choices(config),
+            "meeting_notice": self._meeting_notice(),
+            "meeting_needed": speech_model.disk_name(config.meeting_model)
+            if config.meeting_model
+            else None,
             # Chosen during a recording: applied once it ends.
             "pending": self._speech_pending,
             "microphone": chosen,
@@ -6002,7 +6179,7 @@ class TalkiesService:
             return {"ok": True}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
-            return self.download_model()
+            return self.download_model(meetings=request.get("for") == "meetings")
         if command == "live_transcript":
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")

@@ -1,0 +1,390 @@
+"""Settings, Meetings: "Transcribe meetings with", a speech model for meetings apart from
+dictation's (Whisper on the GPU for quick dictation, Parakeet for meetings, say). Used while a
+meeting records, when it is saved and when it is transcribed again; voice notes keep
+dictation's. Every model here is a fake."""
+
+from __future__ import annotations
+
+import tomllib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_pickers import V2, V3, _have, _resolve
+from test_service import FakeTranscriber, service
+from test_web_app import NODE, SPEECH, run_page
+
+from talkies import daemon, notefile
+from talkies.config import DEFAULT_CONFIG, TranscriptionConfig, load_config, save_setting
+
+SMALL = "whisper:small.en"
+
+
+class Engine(FakeTranscriber):
+    """A transcriber made for a configuration, saying which model transcribed what."""
+
+    made: list[Engine] = []
+
+    def __init__(self, config) -> None:
+        self.config = SimpleNamespace(model=_resolve(config), language=config.language)
+        self.loaded = False
+        self.closed = False
+        self.heard: list[str] = []
+        Engine.made.append(self)
+
+    def load(self) -> None:
+        self.loaded = True
+
+    def close(self) -> None:
+        self.closed = True
+
+    def transcribe(self, path: Path):
+        self.load()
+        self.heard.append(path.name)
+        return f"heard by {self.config.model}", {"model": self.config.model, "backend": "cpu"}
+
+
+def _service(tmp_path: Path, monkeypatch, *have: str, dictation: str = SMALL):
+    """Dictation on Whisper small.en; v3 and v2 downloaded unless ``have`` says otherwise."""
+
+    _have(monkeypatch, *(have or (V3, V2, "small.en")))
+    Engine.made = []
+    monkeypatch.setattr(daemon, "resolve_model", _resolve)
+    monkeypatch.setattr(daemon, "make_transcriber", lambda config, **_: Engine(config))
+    monkeypatch.setattr(daemon, "publish", lambda _event: None)
+    notices: list[tuple] = []
+    monkeypatch.setattr(daemon, "notify", lambda *args, **_: notices.append(args))
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(daemon, "notify", lambda *args, **_: notices.append(args))
+    instance.config.transcription.model = dictation
+    instance.transcriber = Engine(instance.config.transcription)
+    instance.transcriber.loaded = True
+    instance._built_for = instance._speech_key()
+    monkeypatch.setattr(instance, "warm_model_in_background", lambda: None)
+    Engine.made = []  # dictation's, made above, is not counted
+    return instance, notices
+
+
+def _set(instance, key: str, value) -> dict:
+    return instance.handle({"command": "set_option", "key": key, "value": value})
+
+
+def _record(instance, mode: str) -> dict:
+    instance.handle({"command": "start", "mode": mode})
+    return instance.handle({"command": "stop"})
+
+
+def _model(instance, finished: dict) -> str:
+    import json
+
+    row = instance.store.get(finished["transcript_id"])
+    return json.loads(row["metadata_json"])["model"]
+
+
+# --- config ---------------------------------------------------------------------------------------
+
+
+def test_the_meeting_model_round_trips_and_is_empty_by_default(tmp_path: Path) -> None:
+    assert TranscriptionConfig().meeting_model == ""
+    assert tomllib.loads(DEFAULT_CONFIG)["transcription"]["meeting_model"] == ""
+    path = tmp_path / "config.toml"
+    path.write_text(DEFAULT_CONFIG)
+    save_setting("transcription", "meeting_model", V3, path)
+    assert load_config(path).transcription.meeting_model == V3
+    assert load_config(path).transcription.model == "auto"  # dictation's is left alone
+    # A file from before the setting: meetings use dictation's model, as they did.
+    old = tmp_path / "old.toml"
+    old.write_text('[transcription]\nmodel = "whisper:small.en"\n')
+    assert load_config(old).transcription.meeting_model == ""
+
+
+def test_settings_saves_the_choice_to_config_toml(tmp_path: Path, monkeypatch) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    assert _set(instance, "meeting_model", V3) == {
+        "ok": True,
+        "key": "meeting_model",
+        "value": V3,
+        "pending": False,
+    }
+    assert load_config().transcription.meeting_model == V3
+    assert _set(instance, "meeting_model", "")["ok"] is True
+    assert load_config().transcription.meeting_model == ""
+
+
+def test_choices_that_dont_run_here_or_dont_know_the_language_are_refused(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    assert "Not a speech model" in _set(instance, "meeting_model", "whisper:huge")["error"]
+    assert "Not a speech model" in _set(instance, "meeting_model", "auto")["error"]
+    assert "name" in _set(instance, "meeting_model", 3)["error"]
+    instance.config.transcription.language = "de"
+    assert _set(instance, "meeting_model", V2)["error"] == (
+        "Parakeet v2 doesn’t know German: choose another language first"
+    )
+    assert instance.config.transcription.meeting_model == ""
+
+
+# --- which model transcribes what -----------------------------------------------------------------
+
+
+def test_meetings_use_the_meeting_model_and_dictation_and_notes_dont(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, notices = _service(tmp_path, monkeypatch)
+    dictation = instance.transcriber
+    _set(instance, "meeting_model", V3)
+    assert Engine.made == []  # nothing made, nor loaded, until a meeting needs it
+    meeting = _record(instance, "meeting")
+    assert _model(instance, meeting) == V3
+    assert _model(instance, _record(instance, "dictation")) == "small.en"
+    assert _model(instance, _record(instance, "note")) == "small.en"
+    assert instance.transcriber is dictation and len(dictation.heard) == 2
+    parakeet = instance._meeting[1]
+    assert parakeet.heard and parakeet.loaded  # loaded by the meeting, and kept for the next
+    assert _model(instance, _record(instance, "meeting")) == V3
+    assert len(Engine.made) == 1  # the same one again
+    assert notices and not any("dictation’s model" in str(args) for args in notices)
+    # The Markdown note says which model it was.
+    note = Path(meeting["note_path"]).read_text()
+    assert f"{notefile.MODEL_FACT}Parakeet v3\n" in note
+    assert note.index(notefile.MODEL_FACT) < note.index(notefile.TRANSCRIPT_MARKER)
+
+
+def test_live_transcription_of_a_meeting_uses_the_meeting_model(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    _set(instance, "meeting_model", V3)
+    started: list = []
+
+    class Live:
+        def __init__(self, _path, transcribe, *, fill_holes=None, by_channel=False) -> None:
+            started.append(transcribe.__self__)
+
+        def start(self) -> None:
+            pass
+
+        def cancel(self) -> None:
+            pass
+
+    Engine.transcribe_samples = Engine.transcribe_words = lambda self, samples: []
+    try:
+        monkeypatch.setattr(daemon, "LiveTranscript", Live)
+        instance.handle({"command": "start", "mode": "meeting"})
+        instance.handle({"command": "cancel"})
+        instance.handle({"command": "start", "mode": "dictation"})
+        instance.handle({"command": "cancel"})
+    finally:
+        del Engine.transcribe_samples, Engine.transcribe_words
+    assert [engine.config.model for engine in started] == [V3, "small.en"]
+
+
+def test_a_change_during_a_meeting_applies_at_the_next_meeting(tmp_path: Path, monkeypatch) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    _set(instance, "meeting_model", V3)
+    instance.handle({"command": "start", "mode": "meeting"})
+    first = instance.active.transcriber
+    answer = _set(instance, "meeting_model", V2)
+    assert answer["ok"] is True and answer["pending"] is True  # "It applies at the next meeting"
+    assert load_config().transcription.meeting_model == V2
+    finished = instance.handle({"command": "stop"})
+    assert _model(instance, finished) == V3  # the meeting under way kept its model
+    instance.switch_to_downloaded_model(now=0.0)
+    assert not first.closed  # nothing replaced it yet
+    assert _model(instance, _record(instance, "meeting")) == V2
+    instance.switch_to_downloaded_model(now=0.0)
+    assert first.closed  # let go once the next meeting had its own
+
+
+def test_the_same_model_for_both_is_shared_not_loaded_twice(tmp_path: Path, monkeypatch) -> None:
+    # A Mac with Parakeet v3 for dictation (Automatic) and chosen for meetings too.
+    instance, _notices = _service(tmp_path, monkeypatch, dictation="auto")
+    assert instance.transcriber.config.model == V3
+    _set(instance, "meeting_model", V3)
+    instance.handle({"command": "start", "mode": "meeting"})
+    assert instance.active.transcriber is None  # dictation's own
+    finished = instance.handle({"command": "stop"})
+    assert _model(instance, finished) == V3
+    assert instance._meeting is None and Engine.made == []
+
+
+def test_a_missing_meeting_model_falls_back_to_dictations_with_a_notice(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, notices = _service(tmp_path, monkeypatch, V2, "small.en")  # no v3
+    monkeypatch.setattr(daemon.speech_model, "approximate_size", lambda _name: 670_480_039)
+    assert _set(instance, "meeting_model", V3)["ok"] is True  # saved; the download is offered
+    settings = instance.handle({"command": "speech_settings"})
+    assert settings["meeting_notice"] == "Parakeet v3 isn’t downloaded"
+    assert settings["meeting_needed"] == V3
+    finished = _record(instance, "meeting")
+    assert _model(instance, finished) == "small.en"
+    said = "Parakeet v3 isn’t downloaded, so meetings use Whisper small.en"
+    assert ("Transcribing this meeting with dictation’s model", said) in notices
+    import json
+
+    row = instance.store.get(finished["transcript_id"])
+    assert json.loads(row["metadata_json"])["model_notice"] == said
+    assert instance._meeting is None
+
+
+def test_transcribe_again_uses_the_meeting_model_for_a_meeting_only(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    meeting = _record(instance, "meeting")
+    note = _record(instance, "note")
+    assert _model(instance, meeting) == "small.en"
+    _set(instance, "meeting_model", V3)
+    again = instance.handle(
+        {"command": "retry_transcript", "transcript_id": meeting["transcript_id"]}
+    )
+    assert again["ok"] is not False
+    assert _model(instance, {"transcript_id": meeting["transcript_id"]}) == V3
+    text = Path(meeting["note_path"]).read_text()
+    assert f"{notefile.MODEL_FACT}Parakeet v3\n" in text
+    assert "Whisper small.en" not in text  # the line replaced, not added again
+    instance.handle({"command": "retry_transcript", "transcript_id": note["transcript_id"]})
+    assert _model(instance, {"transcript_id": note["transcript_id"]}) == "small.en"
+
+
+def test_a_language_the_meeting_model_doesnt_know_puts_meetings_back_on_dictations(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch, dictation="auto")
+    _set(instance, "meeting_model", V2)
+    answer = _set(instance, "language", "de")
+    assert answer["meeting_model"] == ""
+    assert load_config().transcription.meeting_model == ""
+
+
+def test_the_meeting_model_is_downloaded_when_asked(tmp_path: Path, monkeypatch) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch, V2, "small.en")
+    _set(instance, "meeting_model", V3)
+    started: list = []
+    monkeypatch.setattr(
+        instance.download, "start", lambda name, done: started.append((name, done)) or True
+    )
+    assert instance.handle({"command": "download_model", "for": "meetings"})["started"] is True
+    assert started[0][0] == V3
+    assert started[0][1] == instance._meeting_model_downloaded  # loads at the next meeting
+    # Home's Download button is still dictation's (small.en is here: nothing to fetch).
+    assert instance.handle({"command": "download_model"})["started"] is False
+
+
+def test_a_loaded_meeting_model_is_released_with_the_idle_recycle(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    _set(instance, "meeting_model", V3)
+    _record(instance, "meeting")
+    instance.transcriber.loaded = False  # dictation's let go; the meeting's still held
+    instance._last_model_activity = 0.0
+    timeout = instance.config.transcription.model_idle_timeout_seconds
+    assert instance.should_recycle_model(now=timeout + 1.0)
+
+
+def test_notefile_names_the_model_among_the_facts() -> None:
+    note = "# Meeting transcript\n\n- Recorded: x\n- Audio: `a.wav`\n\n## Transcript\n\nhi\n"
+    once = notefile.with_model(note, "Whisper small.en")
+    assert once == (
+        "# Meeting transcript\n\n- Recorded: x\n- Audio: `a.wav`\n"
+        "- Transcribed with: Whisper small.en\n\n## Transcript\n\nhi\n"
+    )
+    assert notefile.with_model(once, "Parakeet v3") == once.replace(
+        "Whisper small.en", "Parakeet v3"
+    )
+    bare = "# Meeting transcript\n\n## Transcript\n\nhi\n"
+    assert notefile.with_model(bare, "Parakeet v3") == bare  # the user took the facts out
+
+
+# --- the window -----------------------------------------------------------------------------------
+
+needs_node = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+
+MEETINGS = """
+speech = { ...speech, in_use: "small.en", meeting_model: "", meeting_needed: null,
+  meeting_notice: null,
+  meeting_models: [
+    { value: "", label: "Same as dictation", description: "The speech model above",
+      downloaded: true, size: null, speaks: true },
+    { value: "parakeet-tdt-0.6b-v3", label: "Parakeet v3",
+      description: "Most accurate, 25 European languages", downloaded: false,
+      size: 670480039, speaks: true },
+    { value: "parakeet-tdt-0.6b-v2", label: "Parakeet v2",
+      description: "English only, the default before v3", downloaded: true,
+      size: 661191781, speaks: true },
+  ] };
+H.routes["/api/options"] = ({ body }) => {
+  speech = { ...speech, [body.key]: body.value };
+  const pending = body.value === "parakeet-tdt-0.6b-v2";
+  return { ok: true, settings: { replacements: [], snippets: [], pending } };
+};
+const heads = () => [...page().matchAll(/<h2>([^<]*)<\\/h2>/g)].map((m) => m[1]);
+"""
+
+
+@needs_node
+def test_settings_meetings_offers_the_model_for_meetings(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + MEETINGS
+        + """
+go("settings");
+await H.advance(0);
+const at = page().indexOf("<h2>Meetings</h2>");
+const row = page().indexOf("Transcribe meetings with");
+const before = options("meeting-model");
+pick("meeting-model", "parakeet-tdt-0.6b-v2");
+await H.advance(0);
+const toast = nodes.toast.textContent;
+pick("meeting-model", "parakeet-tdt-0.6b-v3");
+await H.advance(0);
+const asked = page().includes("Parakeet v3 isn’t downloaded yet (670 MB).");
+const sentBefore = H.sent("/api/options").length;
+await click({ action: "speech-confirm" });
+await H.advance(0);
+return { under: at > 0 && row > at, before, toast, asked, sentBefore,
+  sent: H.sent("/api/options").map((r) => r.body),
+  downloads: H.sent("/api/model/download").map((r) => r.body),
+  transcription: options("speech-model").length };
+""",
+    )
+    assert result["under"] is True
+    assert result["before"] == [
+        ["", "Same as dictation (Whisper small.en)", True, False],
+        ["parakeet-tdt-0.6b-v3", "Parakeet v3 (not downloaded, 670 MB)", False, False],
+        ["parakeet-tdt-0.6b-v2", "Parakeet v2", False, False],
+    ]
+    assert result["toast"] == "Saved. It applies at the next meeting"
+    assert result["asked"] is True
+    assert result["sentBefore"] == 1  # nothing saved until the click
+    assert result["sent"] == [
+        {"key": "meeting_model", "value": "parakeet-tdt-0.6b-v2"},
+        {"key": "meeting_model", "value": "parakeet-tdt-0.6b-v3"},
+    ]
+    assert result["downloads"] == [{"for": "meetings"}]
+    assert result["transcription"] == 3  # dictation's picker is as it was
+
+
+@needs_node
+def test_settings_says_when_meetings_fall_back_and_offers_the_download(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + MEETINGS
+        + """
+speech = { ...speech, meeting_model: "parakeet-tdt-0.6b-v3",
+  meeting_needed: "parakeet-tdt-0.6b-v3", meeting_notice: "Parakeet v3 isn’t downloaded" };
+go("settings");
+await H.advance(0);
+const said = page().includes("Parakeet v3 isn’t downloaded, so meetings use Whisper small.en.");
+const offered = page().includes('data-action="meeting-model-download">Download<');
+await click({ action: "meeting-model-download" });
+await H.advance(0);
+return { said, offered, downloads: H.sent("/api/model/download").map((r) => r.body) };
+""",
+    )
+    assert result == {"said": True, "offered": True, "downloads": [{"for": "meetings"}]}

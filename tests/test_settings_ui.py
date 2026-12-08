@@ -62,9 +62,10 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # Every field of every table config.toml has: nothing is left to edit by hand.
     offered = {*SWITCHES, *CHOICES, *NUMBERS, *TEXTS}
     # Changed from their own pickers or groups: talk key (Shortcuts), notes provider, the
-    # language, speech model and microphone (Settings, Transcription), and Settings' Calendar
-    # group (calendarGroup in app.js).
+    # language, speech model and microphone (Settings, Transcription), the model for meetings
+    # (Settings, Meetings), and Settings' Calendar group (calendarGroup in app.js).
     elsewhere = {"hold_key", "notes_provider", "model", "language", "microphone"}
+    elsewhere |= {"meeting_model"}
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
     # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js), the window's
     # background (Settings, Window).

@@ -354,6 +354,7 @@ def test_a_language_applies_at_once_between_recordings_and_is_saved(
         "key": "language",
         "value": "de",
         "model": "auto",
+        "meeting_model": "",
     }
     assert instance.transcriber is not old
     assert instance.transcriber.config.language == "de"

@@ -502,6 +502,40 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
     return choices
 
 
+def disk_name(model: str) -> str:
+    """The model a choice by name loads ("whisper:small.en" is small.en), as on_disk takes it."""
+
+    return model if parakeet.is_parakeet(model) else _whisper_name(model)
+
+
+def runs_here(model: str) -> bool:
+    """A model by name can run on this computer: Parakeet needs its runtime."""
+
+    return not parakeet.is_parakeet(model) or parakeet.runtime_installed()
+
+
+def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
+    """Settings' "Transcribe meetings with": the same model as dictation (""), then the models
+    by name that run here, as the Speech model picker lists them (a model written in
+    config.toml by hand among them)."""
+
+    chosen = config.meeting_model or "auto"
+    named = [
+        choice
+        for choice in model_choices(replace(config, model=chosen))
+        if choice["value"] != "auto"
+    ]
+    same = {
+        "value": "",
+        "label": "Same as dictation",
+        "description": "The speech model above",
+        "downloaded": True,
+        "size": None,
+        "speaks": True,
+    }
+    return [same, *named]
+
+
 def _plain_error(exc: Exception) -> str:
     """The failure in words for the window: the network named when that is what failed."""
 

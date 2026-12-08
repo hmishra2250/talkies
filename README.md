@@ -528,6 +528,11 @@ On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 
   two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8)
   about 1 GB. Each runs in the Talkies process (the recording pill is a second, small process),
   and none uses the CPU while idle.
+- Meetings can use another model than dictation (Settings › Meetings › **Transcribe meetings
+  with**): on Linux with a GPU, Whisper `small.en` for quick dictation and Parakeet v3 for
+  meetings. On three of the author's calls (52 minutes), Whisper `small.en` as recorded on Linux
+  got 22.7% of the words wrong, and Parakeet v3 on the Mac 9.9%; these are scored against a
+  consensus of recognizers, not human references, and v3 on Linux (ONNX) was not scored.
 - An install from before v3 keeps dictating with v2 until v3 is downloaded; Home and the menu bar
   offer **Download the better speech model**, and Talkies moves to it between dictations without
   a restart.
