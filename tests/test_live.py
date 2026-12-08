@@ -629,15 +629,15 @@ def test_a_side_heard_only_through_the_other_is_not_transcribed(tmp_path) -> Non
     assert [(s.speaker, s.text) for s in segments] == [("them", "Sorry go ahead")]
 
 
-def test_a_side_without_speech_is_not_transcribed(tmp_path) -> None:
-    def detector(mono, rate):  # a fan on the microphone is loud, but not speech
-        return [(0.0, len(mono) / rate)] if np.abs(mono).max() < 0.25 else []
+def test_a_side_is_transcribed_even_where_the_voice_detector_hears_no_speech(tmp_path) -> None:
+    def detector(mono, rate):  # it hears nothing on the call side: a whisper, say
+        return [(0.0, len(mono) / rate)] if np.abs(mono).max() > 0.25 else []
 
     segments, fake = side_by_side(
         tmp_path, tone(4), np.concatenate((silence(2), tone(2, level=0.2))), speech=detector
     )
-    assert [peak for peak, _seconds in fake.heard] == [0.2]
-    assert [s.speaker for s in segments] == ["them"]
+    assert sorted(peak for peak, _seconds in fake.heard) == [0.2, 0.3]
+    assert sorted(s.speaker for s in segments) == ["them", "you"]
 
 
 def test_the_whole_file_transcribed_again_is_split_by_the_transcriber(tmp_path) -> None:
