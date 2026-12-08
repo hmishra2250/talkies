@@ -630,8 +630,12 @@ every measurement are in [meetings.md](meetings.md).
   Events are read on this computer and never sent. `talkies calendar` says whether the calendar
   can be read and what's next; `--next` prints the next meeting's brief. Details and limits (time
   zones, recurring events): [meetings.md](meetings.md#9-calendar-names-and-briefs-done).
-- **AI assistants (MCP).** `talkies mcp` lets Claude Desktop, Claude Code and other MCP clients
-  read the live meeting and your history, and offers prompts such as "Catch me up". See
+- **AI assistants (MCP).** `talkies mcp` lets Claude Code, Codex, Claude Desktop and other MCP
+  clients read the live meeting (and only what is new since they last looked) and your history,
+  with speaker names, your notes and write-ups, and offers prompts such as "Catch me up". Meeting
+  text reaches the assistant marked as data, not instructions. With Settings › Advanced › "Lets
+  AI assistants rename speakers and add notes" on (off by default), an assistant can also
+  rename a speaker or add to a meeting's notes, never in a private or discarded one. See
   [mcp.md](mcp.md).
 
 FaceTime calls aren't detected yet; record them from the menu bar.
@@ -905,8 +909,9 @@ Every setting is in Settings and applies without a restart: the switches, the la
 speech model and microphone, the talk key and voice note key, **Recordings** (what audio is
 kept, and dictation audio for how long), **Meetings** (what happens when a call starts, and how
 voices are told apart), **Meeting notes** (the local model's server and name, or the
-subscription's model) and **Advanced**: clipboard restore and its delay, when the speech model's
-memory is released, how Talkies records and how the speech model runs. Everything is saved to
+subscription's model) and **Advanced**: clipboard restore and its delay, whether AI assistants
+may rename speakers and add notes (MCP), when the speech model's memory is released, how
+Talkies records and how the speech model runs. Everything is saved to
 `~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
 **Advanced** applies its recording and speech model settings between recordings, never during
@@ -1084,7 +1089,7 @@ talkies command         # Command Mode: run, say what to do, run again
 talkies transform NAME  # rewrite the selected text with a transform; no name lists them
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
-talkies mcp             # MCP server for Claude Desktop / Claude Code (see docs/mcp.md)
+talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
 talkies export-benchmark / benchmark   # see Compare models and benchmark your voice

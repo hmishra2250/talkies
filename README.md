@@ -410,10 +410,13 @@ Notion itself.**
 <details>
 <summary><b>MCP</b>: let Claude or another assistant read your meetings</summary>
 
-`talkies mcp` is a read-only [Model Context Protocol](https://modelcontextprotocol.io) server for
-Claude Desktop, Claude Code and other clients: the live meeting, recent meetings, transcripts,
-search, and prompts such as "Catch me up". Private meetings are left out. What a tool returns
-becomes part of your conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
+`talkies mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server for Claude
+Code, Codex, Claude Desktop and other clients: the live meeting (or only what is new since the
+assistant last looked), recent meetings, transcripts with speaker names, your notes and
+write-ups, search, and prompts such as "Catch me up". Meeting text is marked as data, not
+instructions. It only reads, unless you turn on Settings › Advanced › "Lets AI assistants rename
+speakers and add notes". Private meetings are left out. What a tool returns becomes part of your
+conversation with that assistant. Setup: [docs/mcp.md](docs/mcp.md).
 
 </details>
 
@@ -439,7 +442,7 @@ talkies command         # Command Mode: say what to do with the selected text
 talkies transform NAME  # rewrite the selected text with a transform (no name lists them)
 talkies transcribe F    # audio or video files to text, SRT or VTT
 talkies import-wispr    # bring over Wispr Flow's dictionary (and --history)
-talkies mcp             # MCP server for Claude Desktop / Claude Code
+talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop
 talkies dashboard       # open the window (--no-open prints the address)
 talkies tray            # the top-bar icon on Linux (normally talkies-tray.service runs it)
 talkies download-model  # download a speech model (auto, voices, or a model name)

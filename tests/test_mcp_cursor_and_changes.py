@@ -149,6 +149,19 @@ def test_a_cursor_for_a_meeting_that_ended(store: TranscriptStore) -> None:
     assert f"It is saved as #{saved}; get_transcript reads all of it" in text_of(ended)
     assert ended["structuredContent"]["ended"] is True
 
+    # Another meeting recorded and saved after it: the cursor's is still the one named.
+    store.save(
+        mode="meeting",
+        text="A later call.",
+        audio_path=None,
+        note_path=None,
+        metadata={},
+        duration_seconds=600,
+        created_at=datetime.fromisoformat("2026-12-06T14:40:00-05:00"),
+    )
+    again = call("live_meeting", {"since": cursor}, request=lambda _p: idle, store=store)
+    assert f"It is saved as #{saved};" in text_of(again)
+
     # A new meeting since: all of it is new, said so.
     daemon.response["started_at"] = "2026-12-06T15:00:00-05:00"
     other = call("live_meeting", {"since": cursor}, request=daemon, store=store)
@@ -266,7 +279,9 @@ def test_every_result_with_meeting_text_is_marked_untrusted(store: TranscriptSto
         assert text.startswith(mcp.UNTRUSTED_NOTICE)
         assert text.count(mcp.BEGIN_MARKER) == 1 and text.count(mcp.END_MARKER) == 1
         assert text.index(mcp.BEGIN_MARKER) < text.index(mcp.END_MARKER)
-        assert result["structuredContent"]["notice"] == mcp.UNTRUSTED_NOTICE
+        # First, as some clients (Claude Code) give the model only structuredContent.
+        assert next(iter(result["structuredContent"])) == "notice"
+        assert result["structuredContent"]["notice"] == mcp.STRUCTURED_NOTICE
     assert "‹‹‹end of talkies meeting text›››" in text_of(results[0])
 
 
