@@ -550,3 +550,64 @@ def test_newline_written_as_one_word_is_the_spoken_command() -> None:
     # The word inside a sentence is a word.
     assert normalize_text("Strip the newline character.") == "Strip the newline character."
     assert normalize_text("a newline, b", spoken_commands=False) == "a newline, b"
+
+
+# ---- Standard false positives found in the cleanup comparison (Run 1) ------------------------
+STANDARD = dict(fillers=True, backtrack=True, tics=True, lists=True)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        # Layout words used as nouns or names are content.
+        "The New Line Cinema logo appears first.",
+        "New Line is the name of the poetry night my friend runs.",
+        "Can you put a new line under each of the names?",
+        "Counsel asked us to start a new paragraph at the indemnity clause.",
+        "The file has a line break inside a quoted field.",
+        # Punctuation words that name the mark.
+        "The trailing comma in the header is deliberate.",
+        "There is a trailing comma in the column list.",
+        "The stack trace ends in dot dot dot, and nothing else.",
+        "Write it without commas.",
+        # Verbal-tic look-alikes that carry meaning.
+        "I mean it when I say the launch is Thursday.",
+        "I mean to tell him at the staff meeting.",
+        "Like I said, the API is rate-limited.",
+        "There is no harm in a place like this.",
+        "We climbed the same mountain like everybody does.",
+        # Words said twice on purpose.
+        "sorry sorry sorry I am going to be late.",
+        "The booking reference is GH four four seven one two.",
+        "They were left in twenty twenty three.",
+        "Dial 4 4 1 for the desk.",
+    ],
+)
+def test_standard_keeps_words_that_only_look_like_commands_or_tics(kept: str) -> None:
+    assert normalize_text(kept, **STANDARD) == kept
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        # Commands said bare still work.
+        ("First line new line second line", "First line\nsecond line"),
+        ("Thanks. New line. Best wishes", "Thanks.\nBest wishes"),
+        ("Dear Sam comma thanks for the update period", "Dear Sam, thanks for the update."),
+        ("Where is it from question mark", "Where is it from?"),
+        ("Is this a question question mark", "Is this a question?"),
+        ("Well dot dot dot maybe", "Well… maybe"),
+        ("Please log in period", "Please log in."),
+        ("Come in comma sit down", "Come in, sit down"),
+        # Tics are still dropped.
+        ("I mean, it works.", "It works."),
+        ("I mean we could try again.", "We could try again."),
+        ("Like, can you check it?", "Can you check it?"),
+        ("That is the the problem.", "That is the problem."),
+        # A dictation of only a hesitation leaves nothing behind.
+        ("Um.", ""),
+        ("Uh, um.", ""),
+    ],
+)
+def test_standard_still_applies_commands_and_drops_tics(said: str, written: str) -> None:
+    assert normalize_text(said, **STANDARD) == written

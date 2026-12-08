@@ -571,6 +571,10 @@ class Transcriber:
         self.load()
         assert self._model is not None
         with self._inference_lock:
+            # vad_filter: faster-whisper's Silero filter, which misses much quiet and whispered
+            # speech (a median 8% of 16 whispered dictations reached Whisper). Skipping only
+            # silence instead fixed that, but Whisper then made up words ("Thank you.") on loud
+            # noise in 4 of 16 non-speech clips against 1: that fix waits on a guard for it.
             segments, _info = self._model.transcribe(
                 samples,
                 language=whisper_language(self.config.language),
