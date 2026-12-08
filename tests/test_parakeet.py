@@ -147,8 +147,9 @@ def test_segments_carry_their_offset_and_skip_made_up_text(monkeypatch) -> None:
     from talkies.chunks import Piece
 
     pieces = [Piece(0, 30 * 16000, 0.0, 30.0), Piece(30 * 16000, 60 * 16000, 30.0, float("inf"))]
-    monkeypatch.setattr(parakeet.chunks, "plan", lambda samples: pieces)
-    audio = np.full(60 * 16000, 0.1, dtype=np.float32)
+    monkeypatch.setattr(parakeet.chunks, "plan", lambda samples, *_limit: pieces)
+    audio = np.zeros(60 * 16000, dtype=np.float32)
+    audio[: 3 * 16000] = audio[30 * 16000 : 36 * 16000] = 0.1  # speech only where words are
     batches = [
         [(0.0, 2.0, "Ship it.", [0.0, 0.8])],
         [(1.0, 3.0, "[Music]", None), (3.0, 5.0, "Tomorrow.", None)],

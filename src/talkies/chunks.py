@@ -35,6 +35,15 @@ SILENCE_WINDOW_SECONDS = 0.25
 # Two pieces heard the same word near a cut when it starts this close in both.
 SAME_WORD_SECONDS = 0.3
 ANCHOR_SECONDS = 0.6  # ... and that close to the cut
+# Parakeet now and then writes nothing for a whole piece of clear speech (20 s of read speech
+# came back empty; the same audio cut a second earlier or later was transcribed), or skips a
+# sentence. A stretch of a piece this long without a word, about as loud as where it heard
+# words, is transcribed again by itself (in pieces half as long), and the words found there go
+# in. On 20 files of LibriSpeech joined to 60-120 s, WER went from 4.77% to 2.67% with this
+# (2.53% when audio went in the voice detector's stretches).
+HOLE_SECONDS = 3.0
+HOLE_LEVEL = 0.5  # "about as loud": at least this share of the level where words were heard
+HOLE_MAX_SECONDS = MAX_SECONDS / 2
 # Whisper: stretches quieter than SILENCE_RMS this long are skipped; what is kept has this
 # much padding (faster-whisper's own voice-detector defaults).
 WHISPER_GAP_SECONDS = 2.0
@@ -174,6 +183,47 @@ def loud_spans(samples: Any) -> list[tuple[float, float]]:
         (max(0.0, begin - WHISPER_PAD_SECONDS), min(duration, end + WHISPER_PAD_SECONDS))
         for begin, end in spans
     ]
+
+
+def holes(
+    samples: Any, start: float, end: float, results: list[Result]
+) -> list[tuple[float, float]]:
+    """(start, end) in seconds of the stretches of ``samples`` (the whole audio) from ``start``
+    to ``end`` that a piece's ``results`` leave without a word for HOLE_SECONDS or more, though
+    they are about as loud as where it heard words. None are found without word times."""
+
+    import numpy as np
+
+    times: list[float] = []
+    for _start, _end, text, starts in results:
+        if str(text).split() and not (starts and len(starts) == len(str(text).split())):
+            return []
+        times += [float(t) for t in starts or []]
+    times.sort()
+    window = int(SILENCE_WINDOW_SECONDS * SAMPLE_RATE)
+
+    def level(begin: float, finish: float) -> float:
+        first = max(0, int(begin * SAMPLE_RATE))
+        last = min(len(samples), int(finish * SAMPLE_RATE))
+        count = (last - first) // window
+        if count <= 0:
+            return 0.0
+        part = np.asarray(samples[first : first + count * window], dtype=np.float64)
+        return float(np.median(np.sqrt((part.reshape(count, window) ** 2).mean(axis=1))))
+
+    heard = [level(t, t + 2 * SILENCE_WINDOW_SECONDS) for t in times]
+    speech = float(np.median(heard)) if heard else level(start, end)
+    found = []
+    edges = [start, *times, end]
+    for number, (begin, finish) in enumerate(zip(edges, edges[1:], strict=False)):
+        if number:  # past the word that starts there
+            begin += 2 * SILENCE_WINDOW_SECONDS
+        if finish - begin < HOLE_SECONDS:
+            continue
+        loudness = level(begin, finish)
+        if loudness >= SILENCE_RMS and loudness >= HOLE_LEVEL * speech:
+            found.append((begin, finish))
+    return found
 
 
 # ---- joining ----------------------------------------------------------------------------

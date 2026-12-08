@@ -275,24 +275,62 @@ class ParakeetTranscriber:
         self, samples: Any, *, words: bool = False, careful: bool = False
     ) -> list[tuple[float, float, str, list[float] | None]]:
         pieces = chunks.plan(samples)
-        results: list[list[tuple[float, float, str, list[float] | None]]] = []
+        if len(pieces) == 1:
+            return self._recognise_pieces(samples, pieces, words=words, careful=careful)
+        results = []
         for index, piece in enumerate(pieces):
+            found = self._recognise_pieces(samples, [piece], words=True, careful=careful)
+            begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
+            for hole_start, hole_end in chunks.holes(samples, begin, end, found):
+                LOG.info(
+                    "No words for %.1f s of speech; transcribing it again", hole_end - hole_start
+                )
+                part = samples[int(hole_start * SAMPLE_RATE) : int(hole_end * SAMPLE_RATE)]
+                again = self._recognise_pieces(
+                    part,
+                    chunks.plan(part, chunks.HOLE_MAX_SECONDS),
+                    words=True,
+                    careful=careful,
+                    offset=hole_start,
+                )
+                found += [result for result in again if hole_start <= _first(result) < hole_end]
+            results.append(sorted(found, key=_first))
+            # A long file goes in many pieces; without this MLX kept every piece's buffers
+            # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
+            if index < len(pieces) - 1:
+                _release_memory()
+        return chunks.join(pieces, results)
+
+    def _recognise_pieces(
+        self,
+        samples: Any,
+        pieces: list[chunks.Piece],
+        *,
+        words: bool,
+        careful: bool,
+        offset: float = 0.0,
+    ) -> list[tuple[float, float, str, list[float] | None]]:
+        """``samples`` transcribed in ``pieces`` and joined, timed from ``offset``."""
+
+        results: list[list[tuple[float, float, str, list[float] | None]]] = []
+        for piece in pieces:
             audio = samples[piece.start : piece.end]
             found: list[tuple[float, float, str, list[float] | None]] = []
             results.append(found)
             if len(pieces) > 1 and chunks.silent(audio):
                 continue
-            offset = piece.start / SAMPLE_RATE
+            shift = offset + piece.start / SAMPLE_RATE
             # Pieces that overlap are joined by when their words start, so they need the times.
             timed = words or piece.overlaps
             for start, end, text, starts in self._recognise(audio, words=timed, careful=careful):
                 if text.strip():
-                    starts = [offset + word for word in starts] if starts else None
-                    found.append((offset + start, offset + end, text.strip(), starts))
-            # A long file goes in many pieces; without this MLX kept every piece's buffers
-            # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
-            if index < len(pieces) - 1:
-                _release_memory()
+                    starts = [shift + word for word in starts] if starts else None
+                    found.append((shift + start, shift + end, text.strip(), starts))
+        if offset:
+            pieces = [
+                chunks.Piece(p.start, p.end, p.keep_from + offset, p.keep_to + offset)
+                for p in pieces
+            ]
         return chunks.join(pieces, results)
 
     def _recognise(
@@ -393,6 +431,12 @@ class _Token:
 
     def __init__(self, text: str, start: float) -> None:
         self.text, self.start = text, start
+
+
+def _first(result: tuple[float, float, str, list[float] | None]) -> float:
+    """When a result's first word starts (its start, without word times)."""
+
+    return float(result[3][0]) if result[3] else float(result[0])
 
 
 def _word_starts(tokens: list[Any]) -> list[float] | None:

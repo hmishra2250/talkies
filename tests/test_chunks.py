@@ -243,3 +243,52 @@ def test_a_word_said_again_across_a_pause_is_kept() -> None:
     last = [(40.0, 41.0, "go on", [40.1, 40.5])]
     joined = chunks.join(pieces, [[], middle, last])
     assert " ".join(r[2] for r in joined) == "go go on"
+
+
+def test_a_loud_stretch_without_words_is_a_hole() -> None:
+    from talkies import chunks
+
+    rng = np.random.default_rng(9)
+    speech = (0.05 * rng.standard_normal(30 * RATE)).astype(np.float32)
+    speech[20 * RATE : 27 * RATE] *= 0.02  # a 7 s pause, quiet
+    words = [(0.0, 10.0, "one two three", [1.0, 2.0, 9.0])]
+    # 2 to 9 s and 9 to 30 s (mostly loud; its 7 s pause is quiet) have no word
+    assert chunks.holes(speech, 0.0, 30.0, words) == [(2.5, 9.0), (9.5, 30.0)]
+    times = [1.0, 3.5, 6.0, 8.5, 11.0, 13.5, 16.0, 18.5, 27.5]
+    quiet = [(0.0, 30.0, " ".join(["w"] * len(times)), times)]
+    assert chunks.holes(speech, 0.0, 30.0, quiet) == []
+    # Nothing heard at all: the whole piece, when it isn't silence.
+    assert chunks.holes(speech, 0.0, 30.0, []) == [(0.0, 30.0)]
+    assert chunks.holes(np.zeros(30 * RATE, dtype=np.float32), 0.0, 30.0, []) == []
+    # Without word times nothing can be said.
+    assert chunks.holes(speech, 0.0, 30.0, [(0.0, 30.0, "words", None)]) == []
+
+
+def test_a_piece_left_without_words_is_transcribed_again_in_halves(monkeypatch) -> None:
+    rng = np.random.default_rng(1)
+    samples = (0.05 * rng.standard_normal(50 * RATE)).astype(np.float32)
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = object()
+    lengths = []
+
+    def recognise(piece, **_options):
+        seconds = len(piece) / RATE
+        lengths.append(round(seconds))
+        if seconds > 20:  # a long piece: nothing, as Parakeet now and then does
+            return [(0.0, seconds, "", None)]
+        return [(0.0, seconds, "said here", [0.5, 1.0])]
+
+    monkeypatch.setattr(transcriber, "_recognise", recognise)
+    found = transcriber.transcribe_words(samples)
+    # Both pieces came back empty, and each was transcribed again in pieces half as long.
+    assert sum(length > 20 for length in lengths) == 2
+    assert len(lengths) > 2 and max(length for length in lengths if length <= 20) <= 14
+    starts = [word for _s, _e, _text, words in found for word in words]
+    assert starts == sorted(starts) and starts[0] < 1.0 and starts[-1] > 40.0
+
+
+def test_a_word_at_the_very_end_is_no_trouble() -> None:
+    from talkies import chunks
+
+    speech = np.full(10 * RATE, 0.05, dtype=np.float32)
+    assert chunks.holes(speech, 0.0, 10.0, [(0.0, 10.0, "a b", [0.5, 9.9])]) == [(1.0, 9.9)]
