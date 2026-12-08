@@ -128,8 +128,10 @@ def test_a_hand_off_counts_for_the_next_voice_only_if_it_speaks_soon() -> None:
     assert offers(suggest(handed, voices("them-1", "them-2"), calendar=INVITED)) == {}
 
 
-def test_thanks_then_the_next_voice() -> None:
-    said = lines(("them-1", "Thanks, Priya."), ("them-2", "Happy to help."))
+def test_a_thanks_names_whoever_just_spoke() -> None:
+    said = lines(
+        ("them-2", "The deck is ready."), ("them-1", "Thanks, Priya."), ("them-2", "Sure.")
+    )
     # Thanks alone is weak: enough for someone invited...
     hints = suggest(said, voices("them-1", "them-2"), calendar=INVITED)
     assert hints["them-2"]["offer"] == {"name": "Priya Nair", "why": "was thanked by name"}
@@ -137,13 +139,18 @@ def test_thanks_then_the_next_voice() -> None:
     known = {"priya nair": {"name": "Priya Nair", "embedding": None}}
     assert offers(suggest(said, voices("them-1", "them-2"), known=known)) == {}
     twice = lines(
+        ("them-2", "The deck is ready."),
         ("them-1", "Thanks, Priya."),
-        ("them-2", "Happy to help."),
-        ("them-1", "One more thing. Thank you Priya."),
-        ("them-2", "Sure."),
+        ("them-2", "And the notes are in the doc."),
+        ("them-1", "Thank you Priya."),
     )
     hints = suggest(twice, voices("them-1", "them-2"), known=known)
     assert hints["them-2"]["offer"] == {"name": "Priya Nair", "why": "was thanked by name"}
+
+
+def test_a_thanks_with_nobody_before_it_names_nobody() -> None:
+    said = lines(("them-1", "Thanks, Priya."), ("them-2", "Happy to help."))
+    assert offers(suggest(said, voices("them-1", "them-2"), calendar=INVITED)) == {}
 
 
 def test_a_name_said_about_someone_absent_suggests_nothing() -> None:
@@ -232,10 +239,10 @@ def test_a_name_invited_and_said_ranks_first() -> None:
     known = {"meera": {"name": "Meera Iyer", "embedding": None}, "dev": {"name": "Dev Shah"}}
     # The same cue for two names, one of them invited: that one is offered.
     said = lines(
+        ("them-2", "Done on my side."),
         ("them-1", "Thanks, Meera."),
         ("them-2", "Sure."),
         ("them-1", "And thanks, Dev."),
-        ("them-2", "Any time."),
     )
     hints = suggest(said, voices("them-1", "them-2"), calendar=INVITED, known=known)
     assert hints["them-2"]["offer"]["name"] == "Meera Iyer"

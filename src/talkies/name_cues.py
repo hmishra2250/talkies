@@ -27,7 +27,7 @@ from .diarize import LEARN_SECONDS, similarity
 INTRODUCED = 3.0
 ASKED = 1.5  # asked a question by name, and spoke next
 HANDED = 1.5  # handed over to by name ("over to you, Priya"), and spoke next
-THANKED = 1.0  # thanked or greeted by name, and spoke next
+THANKED = 1.0  # greeted by name and spoke next, or thanked by name having just spoken
 SOUNDS_LIKE = 2.0  # a remembered voice's suggestion (diarize.recognise, 0.55-0.7)
 INVITED = 0.5  # a name both invited and cued ranks above one only cued
 OFFER = 1.5  # a voice is offered a name with at least this much for it, and no tie
@@ -253,9 +253,11 @@ def find_cues(
 ) -> list[Cue]:
     """Introductions and addresses in a meeting's lines, as cues for the voices they name.
 
-    An introduction is a cue for the voice saying it. An address is a cue for the next voice to
-    speak, if it starts within NEXT_SECONDS of the line and doesn't itself speak of the person
-    named (then it is someone else, answering about them), and one against the voice saying it.
+    An introduction is a cue for the voice saying it. A thanks by name is a cue for the voice that
+    spoke just before (within NEXT_SECONDS): people thank whoever just finished. Any other address
+    is a cue for the next voice to speak, if it starts within NEXT_SECONDS of the line and doesn't
+    itself speak of the person named (then it is someone else, answering about them). Every address
+    is also a cue against the voice saying it.
     ``fallback``: with no invitation, a capitalised word nobody is known by may be a name in
     an introduction ("this is Meera"), though never in an address.
     """
@@ -302,6 +304,20 @@ def find_cues(
             if said is None:
                 continue
             words, kind, name = said
+            if kind == "thanked":
+                # "Thanks, Priya" is said to whoever just finished, not to the next speaker.
+                previous = next(
+                    ((other, line) for other, line in reversed(lines[:index]) if other != who), None
+                )
+                if previous is None:
+                    continue
+                other, line = previous
+                gap = at - float(line.get("end") or line.get("start") or 0)
+                if not other or gap > NEXT_SECONDS:
+                    continue
+                cues.append(Cue(other, name, kind, at))
+                cues.append(Cue(who, name, kind, at, against=True))
+                continue
             following = next(
                 ((other, line) for other, line in lines[index + 1 :] if other != who), None
             )
