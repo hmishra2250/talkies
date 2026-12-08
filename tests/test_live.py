@@ -736,3 +736,63 @@ def test_an_echo_takes_one_word_said_again_not_every_one_near_it() -> None:
     them = [(1.0, 2.0, "go", [1.5])]
     kept_you, kept_them = drop_echoes(you, them, echo_audio(0.05, 0.3), RATE)
     assert kept_them == them and [r[2] for r in kept_you] == ["go, we go"]
+
+
+def _said(start: float, end: float, speaker: str, text: str, voice: str | None = None) -> dict:
+    return {"start": start, "end": end, "speaker": speaker, "text": text, "voice": voice}
+
+
+COPIED = [
+    _said(10, 14, "them", "Where are we on the launch?", "them-1"),
+    _said(15, 20, "you", "Docs are done."),
+    _said(400, 405, "them", "Legal still has the pricing page.", "them-2"),
+    _said(406, 409, "them", "I'll chase them today.", "them-2"),
+    _said(560, 566, "you", "Thursday, then."),
+]
+COPIED_VOICES = {"them-1": {"name": "Priya"}, "them-2": {"name": "Sam"}}
+
+
+def test_the_live_panel_copies_the_meeting_so_far_with_names() -> None:
+    from talkies.live import copy_text
+
+    assert copy_text(COPIED, COPIED_VOICES) == (
+        "[00:10] Priya: Where are we on the launch?\n"
+        "[00:15] You: Docs are done.\n"
+        "[06:40] Sam: Legal still has the pricing page. I'll chase them today.\n"
+        "[09:20] You: Thursday, then."
+    )
+
+
+def test_the_last_five_minutes_count_back_from_the_newest_line() -> None:
+    from talkies.live import copy_text, within_last
+
+    # The newest line ends at 566 s: the last 5 minutes are the lines ending at 266 s or later.
+    assert copy_text(COPIED, COPIED_VOICES, minutes=5) == (
+        "[06:40] Sam: Legal still has the pricing page. I'll chase them today.\n"
+        "[09:20] You: Thursday, then."
+    )
+    assert copy_text(COPIED, COPIED_VOICES, minutes=0.1) == "[09:20] You: Thursday, then."
+    assert copy_text(COPIED, COPIED_VOICES, minutes=60) == copy_text(COPIED, COPIED_VOICES)
+    assert copy_text([], COPIED_VOICES, minutes=5) == ""
+    assert within_last([], 5) == []
+    # The same lines an assistant is handed as the last 5 minutes (companion.build_context).
+    from talkies.companion import build_context
+
+    context = build_context(COPIED, started_at=None, minutes=5, voices=COPIED_VOICES)
+    assert context.segments == 3
+
+
+def test_one_line_is_copied_as_the_window_shows_it() -> None:
+    from talkies.live import copy_text
+
+    # Sam's two segments are one line in the window, from 400 s to 409 s.
+    assert copy_text(COPIED, COPIED_VOICES, span=(400, 409)) == (
+        "Sam: Legal still has the pricing page. I'll chase them today."
+    )
+    assert copy_text(COPIED, COPIED_VOICES, span=(15, 20)) == "You: Docs are done."
+    # Words said over it on the other channel are not part of that line.
+    talking_over = [*COPIED, _said(401, 403, "you", "Mm-hm.")]
+    assert copy_text(talking_over, COPIED_VOICES, span=(400, 409)) == (
+        "Sam: Legal still has the pricing page. I'll chase them today."
+    )
+    assert copy_text(COPIED, COPIED_VOICES, span=(700, 710)) == ""

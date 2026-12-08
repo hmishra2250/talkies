@@ -2503,7 +2503,8 @@ function speakerLabel(seg, voices) {
   return seg.speaker === "you" ? "You" : seg.speaker === "them" ? "Them" : "";
 }
 
-function transcriptLines(segments, voices) {
+// ``copy``: the live panel's lines, each with a Copy button that shows on hover or a click.
+function transcriptLines(segments, voices, { copy = false } = {}) {
   const turns = [];
   for (const seg of segments || []) {
     const who = speakerLabel(seg, voices);
@@ -2518,7 +2519,10 @@ function transcriptLines(segments, voices) {
   return turns
     .map((turn) => {
       const tint = turn.voice ? ` ${voiceTint(turn.voice)}` : "";
-      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small></span><p>${esc(turn.text)}</p></div>`;
+      const button = copy
+        ? `<button type="button" class="ln-copy" data-action="lp-copy-line" data-start="${turn.start}" data-end="${turn.end}" title="Copy this line" aria-label="Copy this line">${svg("copy")}</button>`
+        : "";
+      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
     })
     .join("");
 }
@@ -2766,6 +2770,22 @@ function followLive() {
   livePinned = lines.scrollTop;
 }
 
+// Claude Code, Codex and other assistants can follow the meeting themselves, through Talkies'
+// MCP server (mcp.py, live_meeting): said once, quietly.
+const LIVE_MCP = `<p class="note lp-mcp">Ask Claude Code or Codex about this meeting: Talkies’ MCP server gives them the live transcript (<code>talkies mcp</code>).</p>`;
+
+// The live panel's Copy: the meeting so far, its last minutes, or one line, as plain text with
+// the speakers' names. The service puts it on the clipboard (a private meeting's on this Mac
+// alone), and names the meeting it was asked for, so a newer one is never copied instead.
+async function copyLive(body) {
+  try {
+    await sendJson("/api/meeting/transcript/copy", "POST", { ...body, started_at: S.live?.started_at });
+    showToast("Copied");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}
+
 function liveShape() {
   return S.live?.active ? `live ${S.live.started_at}` : `idle ${S.meetings?.[0]?.id ?? ""}`;
 }
@@ -2777,14 +2797,15 @@ function mountLive() {
   const last = S.meetings?.[0];
   if (S.live?.active) {
     nodes.page.innerHTML = `<div class="lp">
-      <div class="lp-head"><span class="live-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span></div>
+      <div class="lp-head"><span class="live-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span>
+        <span class="seg flat lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
       <div class="lines lp-lines" data-region="lp-lines" aria-live="polite"></div>
-      <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div></div>`;
+      <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${LIVE_MCP}</div>`;
   } else {
     const about = last ? `<p class="note lp-last">Last meeting: ${esc([appName(last), shortWhen(last.created_at)].filter(Boolean).join(", "))}</p>` : "";
     nodes.page.innerHTML = `<div class="lp">
       <div class="lp-head"><b>Not recording</b><button type="button" class="btn pri" data-action="mtg-start">Start meeting</button></div>
-      ${last ? `${about}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}</div>`;
+      ${last ? `${about}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}${LIVE_MCP}</div>`;
   }
   liveFollow = true;
   const lines = region("lp-lines");
@@ -2815,7 +2836,7 @@ function updateLive() {
     const lines = region("lp-lines");
     if (lines) {
       const html = live.segments?.length
-        ? transcriptLines(live.segments, live.voices)
+        ? transcriptLines(live.segments, live.voices, { copy: true })
         : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
       // Drawn only when a line came, so text being selected or read stays put.
       if (lines.dataset.html !== html) {
@@ -4031,7 +4052,7 @@ const SWITCHES = [
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most and about 0.7 GB of memory; told apart again after the meeting", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
-  ["open_live_panel", "Opens the live panel when a meeting starts", "Opens the Meeting page, with the live transcript and the meeting’s chat", "meetings"],
+  ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat in a small window, kept above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
   ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
@@ -4214,6 +4235,12 @@ async function onClick(event) {
       break;
     case "mtg-start":
       await meetingCommand("start", {});
+      break;
+    case "lp-copy":
+      await copyLive(target.dataset.minutes ? { minutes: Number(target.dataset.minutes) } : {});
+      break;
+    case "lp-copy-line":
+      await copyLive({ start: Number(target.dataset.start), end: Number(target.dataset.end) });
       break;
     case "note-start":
       await noteCommand("start");

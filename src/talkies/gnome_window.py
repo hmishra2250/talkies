@@ -14,8 +14,18 @@ Talkies' Python and needs no gi. One window per user: a second launch hands its 
 the window already open (GApplication's single instance) and exits.
 
     python3 -I gnome_window.py [--base URL] [--page KEY] [--color-scheme light|dark] [URL]
+    python3 -I gnome_window.py --base URL --live-panel [toggle|show]    # the live panel
     python3 -I gnome_window.py --check    # exit 0 when this Python can show the window
     python3 -I gnome_window.py --check-sandbox    # exit 0 when WebKit's sandbox can start
+
+With ``--live-panel`` it is instead the live panel, the twin of the Mac's (macos_live_panel.py):
+a small window of its own (another GApplication, so it never takes over the Talkies window)
+with the Meeting page's compact view (app.js, page "live" with ?compact=1): the live transcript
+and the meeting's chat. It stays above other windows and on every workspace where the desktop
+lets an app ask: on X11, and in GNOME's Wayland session as an Xwayland window (as the pill,
+gtk_pill.py), through the window manager's _NET_WM_STATE. A Wayland-only session (no Xwayland)
+gives it an ordinary window, which GNOME's window menu can still keep on top (Always on Top).
+``toggle`` closes it when it is open; ``show`` only opens it (a meeting starting).
 
 A packaged install (the .deb) runs it through /opt/talkies/bin/talkies-window instead, a
 launcher the package's AppArmor profile attaches to, so WebKit's sandbox can start on Ubuntu
@@ -59,6 +69,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit, urlunsplit
 
 APP_ID = "dev.talkies.Window"
+LIVE_PANEL_APP_ID = "dev.talkies.LivePanel"
+LIVE_PANEL_SIZE = (360, 520)  # as the Mac's (macos_app.LIVE_PANEL_METRICS)
+LIVE_PANEL_MODES = ("toggle", "show")
 DEFAULT_BASE = "http://127.0.0.1:8765/"
 FONT_FAMILY = "Atkinson Hyperlegible Next"
 FONTS_DIR = Path(__file__).resolve().parent / "web" / "fonts"
@@ -187,6 +200,128 @@ def page_url(base: str, page: str, token: str | None = None) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, fragment))
 
 
+def live_panel_url(base: str, token: str | None = None) -> str:
+    """The live panel's page: the Meeting page's compact view in the GNOME skin, the key in
+    the fragment as for the window."""
+
+    parts = urlsplit(base)
+    query = urlencode({"compact": "1", "skin": "gnome"})
+    fragment = urlencode({"t": token, "page": "live"}) if token else "live"
+    return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", query, fragment))
+
+
+def live_panel_size_path(env: dict[str, str] | None = None) -> Path:
+    return token_path(env).with_name("live-panel-size")
+
+
+def load_live_panel_size(path: Path | None = None) -> tuple[int, int]:
+    """The size the panel was left at (GTK 4 can't place a window, so only its size is kept)."""
+
+    try:
+        width, height = (int(v) for v in (path or live_panel_size_path()).read_text().split())
+    except (OSError, ValueError):
+        return LIVE_PANEL_SIZE
+    return (width, height) if 240 <= width <= 4000 and 240 <= height <= 4000 else LIVE_PANEL_SIZE
+
+
+def save_live_panel_size(width: int, height: int, path: Path | None = None) -> None:
+    path = path or live_panel_size_path()
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{width} {height}\n", encoding="ascii")
+
+
+def live_panel_backend(env: dict[str, str] | None = None) -> str | None:
+    """The GDK backend the live panel asks for: X11 wherever there is an X server (GNOME's
+    Wayland session has Xwayland), where a window may ask to stay on top, which a Wayland
+    window may not. None to leave GTK's choice: no X server, or GDK_BACKEND set by the user."""
+
+    env = os.environ if env is None else env
+    if env.get("GDK_BACKEND") or not env.get("DISPLAY"):
+        return None
+    return "x11"
+
+
+# EWMH (_NET_WM_STATE): what a client sends the root window to change its own state.
+_CLIENT_MESSAGE = 33
+_NET_WM_STATE_ADD = 1
+_SOURCE_APPLICATION = 1
+_SUBSTRUCTURE_MASK = (1 << 19) | (1 << 20)  # SubstructureNotify | SubstructureRedirect
+
+
+class _ClientMessage(ctypes.Structure):
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("serial", ctypes.c_ulong),
+        ("send_event", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("window", ctypes.c_ulong),
+        ("message_type", ctypes.c_ulong),
+        ("format", ctypes.c_int),
+        ("data", ctypes.c_long * 5),
+    ]
+
+
+class _XEvent(ctypes.Union):
+    _fields_ = [("xclient", _ClientMessage), ("pad", ctypes.c_long * 24)]
+
+
+def above_message(xid: int, wm_state: int, above: int, sticky: int) -> _XEvent:
+    """The message asking the window manager to keep window ``xid`` above the others and on
+    every workspace (the atoms _NET_WM_STATE, _NET_WM_STATE_ABOVE and _NET_WM_STATE_STICKY)."""
+
+    event = _XEvent()
+    message = event.xclient
+    message.type = _CLIENT_MESSAGE
+    message.send_event = 1
+    message.window = xid
+    message.message_type = wm_state
+    message.format = 32
+    for index, value in enumerate((_NET_WM_STATE_ADD, above, sticky, _SOURCE_APPLICATION, 0)):
+        message.data[index] = value
+    return event
+
+
+def keep_above(xid: int) -> bool:
+    """Keep the X11 window ``xid`` above the others and on every workspace, as GTK 3's
+    set_keep_above did (the pill's), which GTK 4 dropped. False when there is no X server."""
+
+    name = ctypes.util.find_library("X11")
+    if not name:
+        return False
+    x11 = ctypes.CDLL(name)
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XInternAtom.restype = ctypes.c_ulong
+    x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XSendEvent.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_long,
+        ctypes.POINTER(_XEvent),
+    ]
+    x11.XFlush.argtypes = [ctypes.c_void_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    display = x11.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        atoms = [
+            x11.XInternAtom(display, name.encode(), 0)
+            for name in ("_NET_WM_STATE", "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_STICKY")
+        ]
+        event = above_message(xid, *atoms)
+        root = x11.XDefaultRootWindow(display)
+        sent = x11.XSendEvent(display, root, 0, _SUBSTRUCTURE_MASK, ctypes.byref(event))
+        x11.XFlush(display)
+        return bool(sent)
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def same_origin(url: str, base: str) -> bool:
     try:
         a, b = urlsplit(url), urlsplit(base)
@@ -224,6 +359,7 @@ class Options:
     color_scheme: str | None = None
     check: bool = False
     check_sandbox: bool = False
+    live_panel: str | None = None  # "toggle" or "show": the live panel, not the window
 
 
 def parse_args(argv: Sequence[str]) -> Options:
@@ -246,6 +382,12 @@ def parse_args(argv: Sequence[str]) -> Options:
                 options.page = value
             else:
                 options.color_scheme = value if value in {"light", "dark"} else None
+        elif name == "--live-panel":
+            options.live_panel = "toggle"
+            if has_value:
+                options.live_panel = value if value in LIVE_PANEL_MODES else "toggle"
+            elif args and args[0] in LIVE_PANEL_MODES:
+                options.live_panel = args.pop(0)
         elif arg == "--check":
             options.check = True
         elif arg == "--check-sandbox":
@@ -284,10 +426,14 @@ def runs(python: str) -> list[str]:
     return [python, "-I", str(Path(__file__).resolve())]
 
 
-def command(python: str, base: str, page: str | None = None) -> list[str]:
-    """How the package starts (or, when it is open, routes) the window."""
+def command(
+    python: str, base: str, page: str | None = None, live_panel: str | None = None
+) -> list[str]:
+    """How the package starts (or, when it is open, routes) the window, or the live panel."""
 
     args = [*runs(python), "--base", base]
+    if live_panel:
+        return [*args, "--live-panel", live_panel]
     return args + ["--page", page] if page else args
 
 
@@ -367,9 +513,16 @@ def find_python(env: dict[str, str] | None = None) -> str | None:
     return None
 
 
-def show(base: str, page: str | None = None, *, log: Path | None = None) -> bool:
-    """Open the window on ``page`` (or bring it forward); False when it can't be shown here,
-    and the caller opens the dashboard in a browser instead."""
+def show(
+    base: str,
+    page: str | None = None,
+    *,
+    log: Path | None = None,
+    live_panel: str | None = None,
+) -> bool:
+    """Open the window on ``page`` (or bring it forward), or with ``live_panel`` ("toggle" or
+    "show") the live panel; False when it can't be shown here, and the caller opens the
+    dashboard in a browser instead."""
 
     base = local_dashboard(base) or ""
     if not base or not wanted():
@@ -381,7 +534,7 @@ def show(base: str, page: str | None = None, *, log: Path | None = None) -> bool
     via = runs(python) if Path(python).name == LAUNCHER_NAME else None
     if not sandbox_allowed(via=via):
         return False
-    return _spawn(command(python, base, section(page)), log)
+    return _spawn(command(python, base, section(page), live_panel), log)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -886,6 +1039,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _check()
     if options.check_sandbox:
         return 0 if sandbox_works() else 1
+    if options.live_panel and (backend := live_panel_backend()):
+        os.environ["GDK_BACKEND"] = backend  # before gi loads GTK, which opens the display
     register_fonts()
     if not settle_sandbox():
         print(
@@ -901,10 +1056,153 @@ def main(argv: Sequence[str] | None = None) -> int:
     gi.require_version("WebKit", "6.0")
     from gi.repository import GLib
 
-    GLib.set_prgname(APP_ID)
+    GLib.set_prgname(LIVE_PANEL_APP_ID if options.live_panel else APP_ID)
     GLib.set_application_name("Talkies")
-    app = _application()
+    app = _live_panel_application() if options.live_panel else _application()
     return app.run([sys.argv[0], *argv])
+
+
+def _live_panel_application():  # noqa: C901 - the panel is one piece of UI
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk, WebKit
+
+    try:
+        import gi
+
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import GdkX11
+    except (ImportError, ValueError):
+        GdkX11 = None  # noqa: N806
+
+    class Panel(Adw.ApplicationWindow):
+        def __init__(self, app: Adw.Application, base: str) -> None:
+            super().__init__(application=app, title="Talkies Live")
+            width, height = load_live_panel_size()
+            self.set_default_size(width, height)
+            self.set_size_request(280, 320)
+            self.base = base
+            self.loaded_key: str | None = None
+            self.loads = 0
+            self.web = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
+            clear = Gdk.RGBA()
+            clear.parse("rgba(0,0,0,0)")
+            self.web.set_background_color(clear)
+            self.web.set_vexpand(True)
+            settings = self.web.get_settings()
+            settings.set_user_agent_with_application_details("TalkiesGnome", "")
+            settings.set_enable_back_forward_navigation_gestures(False)
+            self.web.connect("decide-policy", self.on_policy)
+            self.web.connect("load-failed", self.on_load_failed)
+            self.web.connect("web-process-terminated", lambda *_: self.load())
+            header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Live", subtitle=""))
+            header.add_css_class("flat")
+            view = Adw.ToolbarView(content=self.web)
+            view.add_top_bar(header)
+            self.set_content(view)
+            self.connect("map", lambda *_: GLib.idle_add(self.stay_above))
+            self.connect("close-request", self.on_close)
+            close = Gio.SimpleAction.new("close", None)
+            close.connect("activate", lambda *_: self.close())
+            self.add_action(close)
+            app.set_accels_for_action("win.close", ["<Control>w"])
+            # A restarted daemon has a new key: the page is loaded again with it.
+            GLib.timeout_add_seconds(2, self.watch_key)
+            self.load()
+
+        def stay_above(self) -> bool:
+            surface = self.get_surface()
+            if GdkX11 is not None and isinstance(surface, GdkX11.X11Surface):
+                try:
+                    kept = keep_above(surface.get_xid())
+                except OSError:
+                    kept = False
+                print(f"Live panel: kept above other windows: {kept}", file=sys.stderr)
+            else:
+                print(
+                    "Live panel: a Wayland window can't ask to stay on top; the window menu's "
+                    "Always on Top can",
+                    file=sys.stderr,
+                )
+            return False
+
+        def load(self) -> None:
+            """Load the page once the address answers as Talkies' dashboard (is_dashboard)."""
+
+            self.loads += 1
+            attempt = self.loads
+
+            def answered(ok: bool) -> bool:
+                if attempt != self.loads:
+                    return False
+                if ok:
+                    self.loaded_key = read_token()
+                    self.web.load_uri(live_panel_url(self.base, self.loaded_key))
+                else:
+                    GLib.timeout_add_seconds(2, self.retry)
+                return False
+
+            threading.Thread(
+                target=lambda: GLib.idle_add(answered, is_dashboard(self.base)), daemon=True
+            ).start()
+
+        def retry(self) -> bool:
+            self.load()
+            return False
+
+        def watch_key(self) -> bool:
+            if self.loaded_key is not None and read_token() != self.loaded_key:
+                self.loaded_key = None
+                self.load()
+            return True
+
+        def on_policy(self, _web, decision, kind) -> bool:
+            if kind not in (
+                WebKit.PolicyDecisionType.NAVIGATION_ACTION,
+                WebKit.PolicyDecisionType.NEW_WINDOW_ACTION,
+            ):
+                return False
+            action = decision.get_navigation_action()
+            uri = action.get_request().get_uri() or ""
+            new_window = kind == WebKit.PolicyDecisionType.NEW_WINDOW_ACTION
+            if not new_window and same_origin(uri, self.base):
+                return False
+            clicked = action.get_navigation_type() == WebKit.NavigationType.LINK_CLICKED
+            if clicked and opens_outside(uri):
+                Gtk.UriLauncher(uri=uri).launch(self, None, None)
+            decision.ignore()
+            return True
+
+        def on_load_failed(self, _web, _event, uri, error) -> bool:
+            cancelled = "Network" in error.domain and error.code == WebKit.NetworkError.CANCELLED
+            if cancelled or "Policy" in error.domain or not same_origin(uri or "", self.base):
+                return False
+            GLib.timeout_add_seconds(2, self.retry)
+            return True
+
+        def on_close(self, _window) -> bool:
+            width, height = self.get_default_size()
+            save_live_panel_size(width, height)
+            return False
+
+    class Application(Adw.Application):
+        def __init__(self) -> None:
+            super().__init__(
+                application_id=LIVE_PANEL_APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE
+            )
+            self.panel: Panel | None = None
+
+        def do_command_line(self, line) -> int:
+            options = parse_args(line.get_arguments()[1:])
+            if self.panel is not None and options.live_panel != "show":
+                self.panel.close()  # toggled off: the app ends with its last window
+                return 0
+            if self.panel is None:
+                base = local_dashboard(options.base) or DEFAULT_BASE
+                self.panel = Panel(self, base)
+                self.panel.connect("destroy", lambda *_: setattr(self, "panel", None))
+            self.panel.present()
+            return 0
+
+    return Application()
 
 
 def _application():  # noqa: C901 - the window is one piece of UI

@@ -281,7 +281,7 @@ def test_the_menu_at_rest_is_the_macs_without_its_permissions() -> None:
     ]
     items = {label: (props, children) for label, props, children in entries(layout(bus)[1])}
     assert items["Talkies is ready"][0]["enabled"] is False
-    # Linux has no panel to check: Show Live Panel is a plain item, no check box.
+    # The panel is another process's window: Show Live Panel is a plain item, no check box.
     assert items["Show Live Panel"][0]["enabled"] is True
     assert "toggle-type" not in items["Show Live Panel"][0]
     assert items["Start Dictation"][0]["enabled"] is True
@@ -413,15 +413,25 @@ def test_open_talkies_shortcuts_and_quit() -> None:
     assert daemon.requests == []
 
 
-def test_show_live_panel_opens_the_meeting_page() -> None:
-    # Linux has no floating panel: the window's Meeting page has the transcript and the chat.
+def test_show_live_panel_shows_or_hides_the_live_panel() -> None:
     _tray, bus, daemon, windows, _quits = make_tray(recording("meeting"))
     click(bus, "Show Live Panel")
-    assert windows == ["meetings"]
+    assert windows == ["live"]
     assert daemon.requests == []
+    # gnome_window.py's own panel, through talkies dashboard: shown, or closed when open.
+    assert linux_tray.window_command(["/usr/bin/talkies"], "live") == [
+        "/usr/bin/talkies",
+        "dashboard",
+        "--live-panel",
+        "toggle",
+    ]
+    assert linux_tray.window_command(["/usr/bin/talkies"], "live:show")[-2:] == [
+        "--live-panel",
+        "show",
+    ]
 
 
-def test_a_meeting_starting_opens_the_meeting_page_when_settings_say_so() -> None:
+def test_a_meeting_starting_opens_the_live_panel_when_settings_say_so() -> None:
     tray, _bus, daemon, windows, _quits = make_tray({**READY, "open_live_panel": True})
     tray.follow_meetings()
     assert windows == []
@@ -429,14 +439,14 @@ def test_a_meeting_starting_opens_the_meeting_page_when_settings_say_so() -> Non
     tray.core.poll_once()
     tray.follow_meetings()
     tray.follow_meetings()  # once for each meeting: closed again, it stays closed
-    assert windows == ["meetings"]
+    assert windows == ["live:show"]
     daemon.status = {**READY, "open_live_panel": True}
     tray.core.poll_once()
     tray.follow_meetings()
     daemon.status = {**recording("meeting", seconds=5), "open_live_panel": False}
     tray.core.poll_once()
     tray.follow_meetings()  # the setting off (the default)
-    assert windows == ["meetings"]
+    assert windows == ["live:show"]
 
 
 def test_downloading_the_speech_model_opens_the_window_on_home() -> None:

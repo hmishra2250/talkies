@@ -39,6 +39,15 @@ from .macos_app import (
 LOG = logging.getLogger("talkies.app")
 
 GLASS_CORNER_RADIUS = 16
+# Command+key in the panel: the action sent to the page (the responder chain), as the Edit menu.
+EDIT_KEYS = {
+    "c": "copy:",
+    "x": "cut:",
+    "v": "paste:",
+    "a": "selectAll:",
+    "z": "undo:",
+    "w": "performClose:",
+}
 
 
 def live_panel_target(
@@ -74,8 +83,12 @@ def panel_class() -> Any:
 def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_app
     import objc
     from AppKit import (
+        NSApplication,
         NSBackingStoreBuffered,
         NSColor,
+        NSEventModifierFlagCommand,
+        NSEventModifierFlagDeviceIndependentFlagsMask,
+        NSEventModifierFlagShift,
         NSFloatingWindowLevel,
         NSMakeRect,
         NSPanel,
@@ -104,6 +117,26 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
 
     def open_url(url: str) -> None:
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(url))
+
+    class TalkiesFloatingPanel(NSPanel):
+        """The panel itself. Its editing keys go straight to the page (the text selected in the
+        transcript or a chat answer, the question being typed), and ⌘W closes it, whether or not
+        Talkies is the active app: the call stays in front while the panel has the keys."""
+
+        def performKeyEquivalent_(self, event):  # noqa: N802
+            flags = event.modifierFlags() & NSEventModifierFlagDeviceIndependentFlagsMask
+            key = str(event.charactersIgnoringModifiers() or "").lower()
+            action = None
+            if flags == NSEventModifierFlagCommand:
+                action = EDIT_KEYS.get(key)
+            elif flags == NSEventModifierFlagCommand | NSEventModifierFlagShift and key == "z":
+                action = "redo:"
+            if action == "performClose:":
+                self.performClose_(None)
+                return True
+            if action and NSApplication.sharedApplication().sendAction_to_from_(action, None, self):
+                return True
+            return objc.super(TalkiesFloatingPanel, self).performKeyEquivalent_(event)
 
     class TalkiesPanelStrip(NSView):
         """A transparent strip over the page's top 28 points that moves the panel."""
@@ -178,7 +211,7 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
             rect = live_panel_rect(
                 (area.origin.x, area.origin.y, area.size.width, area.size.height)
             )
-            panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+            panel = TalkiesFloatingPanel.alloc().initWithContentRect_styleMask_backing_defer_(
                 NSMakeRect(*rect), style, NSBackingStoreBuffered, False
             )
             panel.setTitle_("Talkies Live")

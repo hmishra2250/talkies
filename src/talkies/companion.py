@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .live import Segment, format_segments
+from .live import Segment, format_segments, within_last
 from .platform import IS_MACOS
 
 # A preset is the question added after the transcript. "context" adds none, for when the user
@@ -189,8 +189,7 @@ def build_context(
             "edited, or transcribed without them): ask about the whole meeting instead"
         )
     if minutes is not None and items:
-        horizon = max(item.end for item in items) - minutes * 60
-        items = [item for item in items if item.end >= horizon]
+        items = within_last(items, minutes)
     body = format_segments(items, voices) if items else plain_text.strip()
     truncated = False
     if len(body) > max_chars:

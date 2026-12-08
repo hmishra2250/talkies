@@ -200,6 +200,52 @@ def speaker_label(segment: dict[str, Any], voices: dict[str, Any] | None = None)
     return SPEAKER_NAMES.get(speaker, "")
 
 
+def _segment_end(segment: Segment | dict[str, Any]) -> float:
+    return float(segment["end"]) if isinstance(segment, dict) else float(segment.end)
+
+
+def within_last(segments: list[Any], minutes: float) -> list[Any]:
+    """The lines of the last ``minutes``, counted back from the newest line's end: what an
+    assistant is handed as "the last 5 minutes" (companion.build_context), and what the live
+    panel copies as them."""
+
+    if not segments:
+        return []
+    horizon = max(_segment_end(segment) for segment in segments) - minutes * 60
+    return [segment for segment in segments if _segment_end(segment) >= horizon]
+
+
+def copy_text(
+    segments: list[dict[str, Any]],
+    voices: dict[str, Any] | None = None,
+    *,
+    minutes: float | None = None,
+    span: tuple[float, float] | None = None,
+) -> str:
+    """A live transcript as plain text to copy, with the speakers' names: all of it so far or
+    its last ``minutes``, as "[mm:ss] Priya: ..." lines (format_segments); or the one line the
+    window shows from ``span``'s start to its end, as "Priya: ...". That line is the turn of one
+    speaker, so another's words said over it (the other channel) are not in it."""
+
+    if span is None:
+        return format_segments(within_last(segments, minutes) if minutes else segments, voices)
+    start, end = span
+    inside = [
+        segment
+        for segment in segments
+        if float(segment["start"]) >= start - 0.01 and float(segment["end"]) <= end + 0.01
+    ]
+    if not inside:
+        return ""
+    label = speaker_label(inside[0], voices)
+    text = " ".join(
+        str(segment["text"]).strip()
+        for segment in inside
+        if speaker_label(segment, voices) == label
+    )
+    return f"{label}: {text}" if label else text
+
+
 def format_segments(
     segments: list[Segment] | list[dict[str, Any]], voices: dict[str, Any] | None = None
 ) -> str:

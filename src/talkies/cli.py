@@ -982,6 +982,13 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard = subparsers.add_parser("dashboard", help="open the local dashboard")
     dashboard.add_argument("--no-open", action="store_true", help="print the local URL only")
     dashboard.add_argument("--page", help="the window's page to open, such as shortcuts")
+    dashboard.add_argument(
+        "--live-panel",
+        nargs="?",
+        const="toggle",
+        choices=("toggle", "show"),
+        help="show the live panel (the live transcript and the meeting's chat), or hide it",
+    )
     subparsers.add_parser("status", help="show daemon and recording state")
     history = subparsers.add_parser("history", help="show recent local transcripts")
     history.add_argument("--limit", type=int, default=10)
@@ -1272,6 +1279,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "download-model":
         return _download_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
+        if IS_MACOS and args.live_panel and not args.no_open:
+            # The menu bar app holds the panel (macos_live_panel.py): ask it, as ⌃⌘L does.
+            return print_response(send_request({"command": "live_panel"}))
         # On macOS the dashboard lives in the Talkies window rather than a browser tab.
         if IS_MACOS and not args.no_open and _show_app_window():
             return 0
@@ -1280,6 +1290,11 @@ def main(argv: list[str] | None = None) -> int:
             return print_response(response)
         url = response.get("dashboard_url") or "http://127.0.0.1:8765/"
         print(url)
+        if args.live_panel and not args.no_open:
+            # Where the panel can't open (no GTK 4 window here), the Meeting page has the same.
+            if gnome_window.show(str(url), log=_window_log(), live_panel=args.live_panel):
+                return 0
+            args.page = "meetings"
         if not args.no_open and not open_dashboard(str(url), args.page):
             print("Could not open a browser: open the address above")
         return 0

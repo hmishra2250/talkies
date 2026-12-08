@@ -55,6 +55,9 @@ MEETING_COMMANDS = {
     # Name a voice on the call while the meeting records ({"voice": "them-2", "name": "Priya"}).
     "/api/meeting/voices": "name_live_voice",
     "/api/meeting/copy": "copy_context",
+    # The live panel's Copy: the meeting being recorded as plain text, all of it, its last
+    # {"minutes"}, or the line shown from {"start"} to {"end"} (seconds into the meeting).
+    "/api/meeting/transcript/copy": "copy_live",
     "/api/meeting/ask": "ask",
     "/api/meeting/write-up": "write_up",
     "/api/meeting/private": "set_private",
@@ -1059,6 +1062,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     "name",
                     "consent",
                     "index",
+                    "start",
+                    "end",
                 ):
                     if payload.get(key) is not None:
                         request[key] = payload[key]

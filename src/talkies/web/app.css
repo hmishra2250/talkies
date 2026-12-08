@@ -793,7 +793,8 @@ html[data-compact] .ground,
 html[data-compact] #sidebar,
 html[data-compact] .content > .toolbar { display: none; }
 html[data-compact] #app { grid-template-columns: minmax(0, 1fr); }
-html[data-compact] .content { padding-top: 28px; }
+html[data-compact][data-skin="mac"] .content { padding-top: 28px; }
+html[data-compact][data-skin="gnome"] #page { padding-top: 8px; }
 html[data-compact] #banner { margin: 0 14px 8px; }
 html[data-compact] #scroller { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
 html[data-compact] #page { height: 100%; max-width: none; margin: 0; padding: 2px 14px 12px; }
@@ -808,7 +809,7 @@ html[data-compact] #page { height: 100%; max-width: none; margin: 0; padding: 2p
 .lp .ln .who { flex-direction: row; gap: 6px; padding-top: 0; }
 .lp .ln p { font-size: 14px; line-height: 20px; }
 .lp-last { margin: 0; flex: none; }
-.lp-chat { flex: 0 1 auto; max-height: 55%; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; box-shadow: inset 0 1px 0 var(--hair); }
+.lp-chat { flex: 0 1 auto; max-height: 45%; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; box-shadow: inset 0 1px 0 var(--hair); }
 .lp-chat.grow { flex: 1 1 0; max-height: none; }
 .lp-chat .sect { flex: none; margin: 0 0 6px; font-size: 12px; line-height: 16px; font-weight: var(--ui-strong); color: var(--ink2); }
 .lp-chat .chat { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -819,6 +820,17 @@ html[data-compact] #page { height: 100%; max-width: none; margin: 0; padding: 2p
 .lp-chat .chat-starters::-webkit-scrollbar { display: none; }
 .lp-chat .chat-starters .chip, .lp-chat .chat-foot .link { flex: none; }
 .lp-chat .chat-foot .note { font-size: 11.5px; line-height: 16px; }
+.lp-head .lp-copy { flex: none; height: 26px; padding: 2px; }
+.lp-head .lp-copy button { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 12px; }
+.lp-head .lp-copy svg { width: 13px; height: 13px; }
+/* A line's Copy: beside the speaker's name, shown while the line is hovered or clicked. */
+.lp .ln { position: relative; border-radius: 6px; }
+.lp .ln .who { align-items: center; }
+.ln-copy { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--ink2); opacity: 0; transition: opacity var(--t-sel) var(--ease); }
+.ln-copy svg { width: 13px; height: 13px; }
+.ln-copy:hover { background: var(--hover); color: var(--ink1); }
+.lp .ln:hover .ln-copy, .lp .ln:focus-within .ln-copy, .ln-copy:focus-visible { opacity: 1; }
+.lp-mcp { flex: none; margin: 0; font-size: 11.5px; line-height: 16px; }
 
 /* ---------- Dictionary ---------- */
 

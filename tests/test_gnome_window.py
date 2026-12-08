@@ -762,3 +762,71 @@ def test_the_check_wants_the_apis_the_window_uses() -> None:
         "Gtk.CssProvider.load_from_string",
         "Adw.AlertDialog",
     ]
+
+
+# -- the live panel (--live-panel)
+
+
+def test_the_live_panel_loads_the_compact_live_page() -> None:
+    assert gnome_window.live_panel_url(URL, "k" * 40) == (
+        f"{URL}?compact=1&skin=gnome#t={'k' * 40}&page=live"
+    )
+    assert gnome_window.live_panel_url(URL) == f"{URL}?compact=1&skin=gnome#live"
+
+
+def test_the_live_panel_is_asked_for_on_the_command_line() -> None:
+    assert gnome_window.parse_args(["--live-panel"]).live_panel == "toggle"
+    assert gnome_window.parse_args(["--live-panel", "show"]).live_panel == "show"
+    assert gnome_window.parse_args(["--live-panel=show"]).live_panel == "show"
+    assert gnome_window.parse_args(["--live-panel=nonsense"]).live_panel == "toggle"
+    options = gnome_window.parse_args(["--base", URL, "--live-panel", "--page", "history"])
+    assert (options.base, options.live_panel, options.page) == (URL, "toggle", "history")
+    assert gnome_window.parse_args(["--base", URL]).live_panel is None
+    args = gnome_window.command("/usr/bin/python3", URL, None, "toggle")
+    assert args[3:] == ["--base", URL, "--live-panel", "toggle"]
+    # Its own application: it never takes over the Talkies window's single instance.
+    assert gnome_window.LIVE_PANEL_APP_ID != gnome_window.APP_ID
+
+
+def test_show_launches_the_live_panel(monkeypatch) -> None:
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(gnome_window, "wanted", lambda env=None: True)
+    monkeypatch.setattr(gnome_window, "sandbox_allowed", lambda run=None, via=None: True)
+    monkeypatch.setattr(gnome_window, "find_python", lambda env=None: "/usr/bin/python3")
+    monkeypatch.setattr(gnome_window, "_spawn", lambda args, log: spawned.append(args) or True)
+    assert gnome_window.show(URL, live_panel="show")
+    assert spawned == [gnome_window.command("/usr/bin/python3", URL, None, "show")]
+
+
+def test_the_live_panel_runs_on_x11_where_there_is_one() -> None:
+    # GNOME's Wayland session has Xwayland (DISPLAY): there the panel may stay on top.
+    assert gnome_window.live_panel_backend({"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}) == (
+        "x11"
+    )
+    assert gnome_window.live_panel_backend({"DISPLAY": ":0"}) == "x11"
+    # Wayland alone, or the user's own choice: left to GTK.
+    assert gnome_window.live_panel_backend({"WAYLAND_DISPLAY": "wayland-0"}) is None
+    assert gnome_window.live_panel_backend({"DISPLAY": ":0", "GDK_BACKEND": "wayland"}) is None
+
+
+def test_the_live_panel_asks_the_window_manager_to_keep_it_on_top() -> None:
+    event = gnome_window.above_message(0x3A00007, wm_state=301, above=302, sticky=303)
+    message = event.xclient
+    assert (message.type, message.window, message.message_type, message.format) == (
+        33,  # ClientMessage
+        0x3A00007,
+        301,
+        32,
+    )
+    # _NET_WM_STATE_ADD, above, on every workspace, asked by an application.
+    assert list(message.data) == [1, 302, 303, 1, 0]
+
+
+def test_the_live_panel_keeps_its_size(tmp_path: Path) -> None:
+    path = tmp_path / "talkies" / "live-panel-size"
+    assert gnome_window.load_live_panel_size(path) == (360, 520)
+    gnome_window.save_live_panel_size(420, 640, path)
+    assert gnome_window.load_live_panel_size(path) == (420, 640)
+    path.write_text("9 99999")
+    assert gnome_window.load_live_panel_size(path) == (360, 520)
+    assert gnome_window.live_panel_size_path({"XDG_STATE_HOME": str(tmp_path)}) == path

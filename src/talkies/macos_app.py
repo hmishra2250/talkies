@@ -806,8 +806,8 @@ def menu_items(
     """The status menu's items for the current state, top to bottom.
 
     ``login_enabled`` is None when Talkies is not running from its app bundle (no Open at Login).
-    ``live_panel`` is whether the live panel is open, which checks its item; None where there is
-    no panel to check (Linux, where the item opens the Meeting page).
+    ``live_panel`` is whether the live panel is open, which checks its item; None where that
+    isn't known (the Linux tray: the panel is a window of another process there).
     """
 
     items: list[MenuItem] = []

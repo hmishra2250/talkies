@@ -156,6 +156,45 @@ def test_talkies_dashboard_opens_the_window_on_a_page(monkeypatch) -> None:
     assert shown == [("http://127.0.0.1:8765/", "shortcuts")]
 
 
+def test_talkies_dashboard_live_panel_opens_the_panel_or_the_meeting_page(monkeypatch) -> None:
+    from talkies import cli
+
+    shown: list[tuple[str | None, str | None]] = []
+    able = [True]
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli, "_first_run", lambda command: None)
+    monkeypatch.setattr(
+        cli, "send_request", lambda *a, **k: {"ok": True, "dashboard_url": "http://127.0.0.1:8765/"}
+    )
+
+    def show(url, page=None, log=None, live_panel=None):
+        shown.append((page, live_panel))
+        return able[0] or live_panel is None
+
+    monkeypatch.setattr(cli.gnome_window, "show", show)
+    assert cli.main(["dashboard", "--live-panel"]) == 0
+    assert cli.main(["dashboard", "--live-panel", "show"]) == 0
+    assert shown == [(None, "toggle"), (None, "show")]
+    # No GTK 4 window here: the Meeting page, which has the same transcript and chat.
+    able[0] = False
+    assert cli.main(["dashboard", "--live-panel"]) == 0
+    assert shown[-2:] == [(None, "toggle"), ("meetings", None)]
+
+
+def test_talkies_dashboard_live_panel_asks_the_menu_bar_app_on_a_mac(monkeypatch) -> None:
+    from talkies import cli
+
+    sent: list[dict] = []
+    monkeypatch.setattr(cli, "IS_MACOS", True)
+    monkeypatch.setattr(cli, "_first_run", lambda command: None)
+    monkeypatch.setattr(
+        cli, "send_request", lambda request, **k: sent.append(request) or {"ok": True}
+    )
+    monkeypatch.setattr(cli, "print_response", lambda response: 0)
+    assert cli.main(["dashboard", "--live-panel"]) == 0
+    assert sent == [{"command": "live_panel"}]
+
+
 def test_download_model_auto_fetches_the_default_and_its_stand_in(monkeypatch, tmp_path) -> None:
     from talkies import cli, diarize, parakeet, speech_model
     from talkies.config import Config, TranscriptionConfig

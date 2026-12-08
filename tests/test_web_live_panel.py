@@ -244,3 +244,90 @@ return nodes.page.querySelector('[data-region="keys"]').innerHTML;
 """,
     )
     assert "Live panel" in result and ">L<" in result
+
+
+def test_copy_all_the_last_five_minutes_or_one_line(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+H.routes["/api/live"] = () => live("A", { segments: [line(1, "one"), line(3, "and more"),
+  line(40, "Sure.", { speaker: "you" })] });
+go("live");
+await H.advance(0);
+const page = nodes.page.innerHTML;
+const lines = linesBox().innerHTML;
+await click({ action: "lp-copy" });
+await click({ action: "lp-copy", minutes: "5" });
+await click({ action: "lp-copy-line", start: "1", end: "6" });
+await H.advance(0);
+return { page, lines, sent: H.sent("/api/meeting/transcript/copy").map((r) => r.body),
+  toast: nodes.toast.textContent };
+""",
+        search=PANEL,
+    )
+    assert 'data-action="lp-copy"' in result["page"] and "Last 5 min" in result["page"]
+    # Each line its own Copy, spanning the line as the window joins it (1 s to 6 s here).
+    assert result["lines"].count('data-action="lp-copy-line"') == 2
+    assert 'data-start="1" data-end="6"' in result["lines"]
+    assert 'data-start="40" data-end="43"' in result["lines"]
+    assert result["sent"] == [
+        {"started_at": "A"},
+        {"minutes": 5, "started_at": "A"},
+        {"start": 1, "end": 6, "started_at": "A"},
+    ]
+    assert result["toast"] == "Copied"
+
+
+def test_the_meeting_page_lines_have_no_copy_buttons(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+H.routes["/api/live"] = () => live("A", { segments: [line(1, "one")] });
+go("meetings");
+await H.advance(0);
+return nodes.page.querySelector('[data-region="mtg-lines"]').innerHTML;
+""",
+    )
+    assert "one" in result and "lp-copy-line" not in result
+
+
+def test_a_copy_the_service_refuses_says_why(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+H.routes["/api/live"] = () => live("A", { segments: [line(1, "one")] });
+H.routes["/api/meeting/transcript/copy"] = () =>
+  ({ ok: false, error: "That meeting has ended: nothing copied" });
+go("live");
+await H.advance(0);
+await click({ action: "lp-copy" });
+return { text: nodes.toast.textContent, tone: nodes.toast.dataset.tone };
+""",
+        search=PANEL,
+    )
+    assert result == {"text": "That meeting has ended: nothing copied", "tone": "error"}
+
+
+def test_the_panel_says_once_how_assistants_can_follow_the_meeting(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+go("live");
+await H.advance(0);
+const idle = nodes.page.innerHTML;
+H.routes["/api/live"] = () => live("A", { segments: [line(1, "one")] });
+await tick();
+return { idle, live: nodes.page.innerHTML };
+""",
+        search=PANEL,
+    )
+    for html in result.values():
+        assert html.count("talkies mcp") == 1 and "Claude Code or Codex" in html

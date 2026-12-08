@@ -124,15 +124,16 @@ REQUESTS = {
     "copyLast:": {"command": "copy_last"},
     "pasteContext:": {"command": "paste_context"},
 }
-# Actions that open the Talkies window, and on which page (None: the page it was on). Linux
-# has no floating live panel: Show Live Panel opens the Meeting page, with the same transcript
-# and chat.
+# Actions that open the Talkies window, and on which page (None: the page it was on). Show
+# Live Panel's "live" is the live panel instead (gnome_window.py --live-panel), which it shows
+# or, when it is open, closes; "live:show" only shows it (a meeting starting).
 WINDOW_PAGES = {
     "openWindow:": None,
     "openShortcuts:": "shortcuts",
     "openSettings:": "settings",
-    "toggleLivePanel:": "meetings",
+    "toggleLivePanel:": "live",
 }
+LIVE_PANEL_PAGES = {"live": "toggle", "live:show": "show"}
 
 
 # --- the menu, from the Mac's -------------------------------------------------------------------
@@ -508,12 +509,12 @@ class TrayIcon:
         return True  # keep the timer
 
     def follow_meetings(self) -> None:
-        """A meeting has started and Settings says to open the live panel: the Meeting page
-        opens in its place, once for each meeting."""
+        """A meeting has started and Settings says to open the live panel: it opens, once for
+        each meeting (and stays open if it already was)."""
 
         status = self.core.last_good_status
         if opens_live_panel(self.meeting, status):
-            self.open_window(WINDOW_PAGES["toggleLivePanel:"])
+            self.open_window("live:show")
         self.meeting = meeting_started(status)
 
     def _poll_once(self) -> None:
@@ -742,8 +743,11 @@ class TrayIcon:
 
 def window_command(talkies: list[str], page: str | None = None) -> list[str]:
     """``talkies dashboard``, as the app grid entry runs it: it opens the Talkies window (or a
-    browser where the window can't open) and starts the daemon when it isn't running."""
+    browser where the window can't open) and starts the daemon when it isn't running. The
+    live panel's pages (LIVE_PANEL_PAGES) open the live panel instead."""
 
+    if page in LIVE_PANEL_PAGES:
+        return [*talkies, "dashboard", "--live-panel", LIVE_PANEL_PAGES[page]]
     return [*talkies, "dashboard", *(["--page", page] if page else [])]
 
 

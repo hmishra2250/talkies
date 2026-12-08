@@ -209,8 +209,10 @@ GNOME 46 session, the hold key and the pill not yet on a real Wayland login. Det
 
 Talkies then lives in the top bar, at the right beside the other status icons, with the same menu
 as on the Mac: start and stop dictation, voice notes and meetings, paste or copy the last
-transcript, and **Open Talkies…** for the window. Ubuntu's GNOME shows it through its AppIndicator
-extension, which is on by default. Plain GNOME without that extension shows no icon; open the
+transcript, **Show Live Panel** (or `talkies dashboard --live-panel`) for the live transcript
+and the meeting's chat in a small window, kept above other windows on X11 and, through Xwayland,
+in GNOME's Wayland session, and **Open Talkies…** for the window. Ubuntu's GNOME shows it through
+its AppIndicator extension, which is on by default. Plain GNOME without that extension shows no icon; open the
 window from **Talkies** in the app grid or with `talkies dashboard` instead.
 
 ### Packages for teammates

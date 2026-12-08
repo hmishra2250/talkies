@@ -103,7 +103,14 @@ from .injector import (
     TextInjector,
     window_app_name,
 )
-from .live import LiveTranscript, LiveWords, format_segments, speaker_label, wav_data_offset
+from .live import (
+    LiveTranscript,
+    LiveWords,
+    copy_text,
+    format_segments,
+    speaker_label,
+    wav_data_offset,
+)
 from .llm import (
     CLI_PROVIDERS,
     PROVIDERS,
@@ -5774,6 +5781,37 @@ class TalkiesService:
             self.chats.delete_folder(earlier)
         return kept
 
+    def copy_live(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The live panel's Copy: the meeting or note being recorded, as the window shows it,
+        on the clipboard as plain text with the speakers' names (live.copy_text). All of it so
+        far, its last ``minutes``, or the one line from ``start`` to ``end``."""
+
+        active = self.active
+        if active is None or active.mode not in SHAREABLE_MODES:
+            raise ValueError("Nothing is being recorded now")
+        if not _same_recording(active, request):
+            raise ValueError("That meeting has ended: nothing copied")
+        shown = self.live_transcript()
+        minutes = request.get("minutes")
+        span = None
+        if request.get("start") is not None and request.get("end") is not None:
+            span = (float(request["start"]), float(request["end"]))
+        text = copy_text(
+            shown.get("segments") or [],
+            shown.get("voices"),
+            minutes=float(minutes) if minutes not in (None, "") else None,
+            span=span,
+        )
+        if not text.strip():
+            raise ValueError("Nothing transcribed yet" if span is None else "That line is gone")
+        if IS_MACOS and active.private:
+            # As a private meeting's saved transcript (copy_transcript): on this Mac alone.
+            if not macos_pasteboard.copy_this_mac_only(text):
+                raise ValueError("Couldn't copy this private meeting on this Mac alone")
+        else:
+            self.injector.inject(text, paste=False)
+        return {"ok": True, "delivery": "clipboard", "chars": len(text)}
+
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
         """Put a transcript, a meeting's written notes (``what="notes"``) or a dictation's shadow
         version (``what="shadow"``) on the clipboard."""
@@ -6503,6 +6541,12 @@ class TalkiesService:
         if command == "live_panel":
             # Control+Command+L (the Mac's event tap): the menu bar app shows or hides its panel.
             return toggle_live_panel(self.dashboard_url)
+        if command == "copy_live":
+            # Read-only, as live_transcript, and wanted while a long meeting is busy too.
+            try:
+                return self.copy_live(request)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
             return self.download_model(meetings=request.get("for") == "meetings")
@@ -6833,11 +6877,20 @@ def show_window(page: str, dashboard_url: str | None) -> None:
 
 
 def toggle_live_panel(dashboard_url: str | None) -> dict[str, Any]:
-    """Show or hide the live panel, which the menu bar app holds (macos_app); Linux has no
-    panel, and shows the Meeting page instead."""
+    """Show or hide the live panel, which the menu bar app holds on the Mac (macos_app); on
+    Linux it is a window of its own (gnome_window.py --live-panel), else the Meeting page."""
 
     if not IS_MACOS:
-        show_window("meetings", dashboard_url)
+        if not dashboard_url:
+            return {"ok": False, "error": "The dashboard isn't running"}
+
+        def toggle() -> None:
+            from . import gnome_window
+
+            if not gnome_window.show(dashboard_url, live_panel="toggle"):
+                show_window("meetings", dashboard_url)
+
+        threading.Thread(target=toggle, name="talkies-live-panel", daemon=True).start()
         return {"ok": True}
     try:
         from .macos_app import post_toggle_live_panel

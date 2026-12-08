@@ -102,8 +102,8 @@ class BehaviorConfig:
     meeting_detection: str = "notify"
     # A meeting recording running when its call ends stops then, however it was started.
     stop_with_call: bool = True
-    # The live panel (the Mac's floating window over the call: the live transcript and the
-    # meeting's chat) opens by itself when a meeting starts. Linux opens the Meeting page.
+    # The live panel (a small window over the call: the live transcript and the meeting's
+    # chat) opens by itself when a meeting starts.
     open_live_panel: bool = False
     # Meeting write-ups on this computer: an OpenAI-compatible server on localhost. Empty finds
     # Ollama, LM Studio or llama-server by itself, and its first model.

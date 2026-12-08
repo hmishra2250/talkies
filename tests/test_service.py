@@ -841,6 +841,51 @@ def test_meeting_context_and_paste_while_recording(tmp_path: Path, monkeypatch) 
     assert states[-1]["message"] == "Meeting pasted"
 
 
+def test_the_live_panel_copies_the_meeting_being_recorded(tmp_path: Path, monkeypatch) -> None:
+    from talkies import daemon
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr(daemon, "IS_MACOS", False)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    started = instance.active.started_at.isoformat()
+    copied = instance.handle({"command": "copy_live", "started_at": started})
+    assert copied["ok"] and copied["delivery"] == "clipboard"
+    assert instance.injector.value.startswith("[00:00] You: hello")
+    assert "Here is the transcript" not in instance.injector.value  # plain text, no prompt
+    instance.injector.value = ""
+    assert instance.handle({"command": "copy_live", "minutes": 5})["ok"]
+    assert "You: hello" in instance.injector.value
+    line = instance.live_transcript()["segments"][0]
+    request = {"command": "copy_live", "start": line["start"], "end": line["end"]}
+    assert instance.handle(request)["ok"]
+    assert instance.injector.value == "You: hello"
+    # A panel still showing another meeting copies nothing.
+    instance.injector.value = ""
+    refused = instance.handle({"command": "copy_live", "started_at": "2020-01-01T00:00:00+00:00"})
+    assert refused["ok"] is False and instance.injector.value == ""
+
+
+def test_a_private_meeting_is_copied_on_this_mac_alone(tmp_path: Path, monkeypatch) -> None:
+    from talkies import daemon
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    instance.active.private = True
+    monkeypatch.setattr(daemon, "IS_MACOS", True)
+    local: list[str] = []
+    monkeypatch.setattr(
+        daemon.macos_pasteboard, "copy_this_mac_only", lambda text: local.append(text) or True
+    )
+    assert instance.handle({"command": "copy_live"})["ok"]
+    assert local and "You: hello" in local[-1] and instance.injector.value == ""
+
+
+def test_nothing_recording_nothing_copied(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    refused = instance.handle({"command": "copy_live"})
+    assert refused == {"ok": False, "error": "Nothing is being recorded now"}
+
+
 def test_context_after_the_meeting_comes_from_history(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)
@@ -3263,11 +3308,32 @@ def test_control_command_l_asks_the_menu_bar_app_for_its_live_panel(tmp_path, mo
     request = {"command": "live_panel", "mode": "dictation", "source": "hotkey"}
     assert instance.handle(request) == {"ok": True}
     assert asked == ["mac"] and instance.active is None
-    # Linux has no panel: the window opens on the Meeting page.
+    # Linux: gnome_window.py's panel, shown or hidden; the Meeting page where it can't open.
+    import threading
+
+    class Now:  # the thread runs at once
+        def __init__(self, target, **_kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(threading, "Thread", Now)
     monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    instance.dashboard_url = "http://127.0.0.1:8765/"
+    shown: list[bool] = [True]
+    monkeypatch.setattr(
+        "talkies.gnome_window.show",
+        lambda url, page=None, *, log=None, live_panel=None: (
+            asked.append(f"panel {live_panel} {url}") or shown[0]
+        ),
+    )
     monkeypatch.setattr("talkies.daemon.show_window", lambda page, url: asked.append(page))
     assert instance.handle(request) == {"ok": True}
-    assert asked == ["mac", "meetings"]
+    assert asked == ["mac", "panel toggle http://127.0.0.1:8765/"]
+    shown[0] = False
+    assert instance.handle(request) == {"ok": True}
+    assert asked[-1] == "meetings"
 
 
 def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatch) -> None:
