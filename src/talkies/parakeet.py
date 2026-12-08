@@ -274,27 +274,36 @@ class ParakeetTranscriber:
     def _recognise_all(
         self, samples: Any, *, words: bool = False, careful: bool = False
     ) -> list[tuple[float, float, str, list[float] | None]]:
-        pieces = chunks.plan(samples)
+        # Pieces that overlap are joined by when their words start: without word times (an
+        # onnx-asr that can't give them) they only meet.
+        timed = use_mlx() or hasattr(self._model, "with_timestamps")
+        pieces = chunks.plan(samples, overlap=timed)
         if len(pieces) == 1:
             return self._recognise_pieces(samples, pieces, words=words, careful=careful)
         results = []
         for index, piece in enumerate(pieces):
             found = self._recognise_pieces(samples, [piece], words=True, careful=careful)
             begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
-            for hole_start, hole_end in chunks.holes(samples, begin, end, found):
+            gaps = chunks.holes(samples, begin, end, found)
+            for hole_start, hole_end in gaps:
                 LOG.info(
                     "No words for %.1f s of speech; transcribing it again", hole_end - hole_start
                 )
-                part = samples[int(hole_start * SAMPLE_RATE) : int(hole_end * SAMPLE_RATE)]
+                first = max(0, int((hole_start - chunks.HOLE_PAD_SECONDS) * SAMPLE_RATE))
+                last = min(len(samples), int((hole_end + chunks.HOLE_PAD_SECONDS) * SAMPLE_RATE))
+                part = samples[first:last]
+                # With beam search: decoded greedily again, the same audio is often skipped again.
                 again = self._recognise_pieces(
                     part,
-                    chunks.plan(part, chunks.HOLE_MAX_SECONDS),
+                    chunks.plan(part, chunks.HOLE_MAX_SECONDS, overlap=timed),
                     words=True,
-                    careful=careful,
-                    offset=hole_start,
+                    careful=True,
+                    offset=first / SAMPLE_RATE,
                 )
-                found += [result for result in again if hole_start <= _first(result) < hole_end]
-            results.append(sorted(found, key=_first))
+                found += chunks.within(again, hole_start, hole_end)
+            if gaps:
+                found = sorted(chunks.split_at(found, [start for start, _end in gaps]), key=_first)
+            results.append(found)
             # A long file goes in many pieces; without this MLX kept every piece's buffers
             # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
             if index < len(pieces) - 1:
@@ -320,7 +329,6 @@ class ParakeetTranscriber:
             if len(pieces) > 1 and chunks.silent(audio):
                 continue
             shift = offset + piece.start / SAMPLE_RATE
-            # Pieces that overlap are joined by when their words start, so they need the times.
             timed = words or piece.overlaps
             for start, end, text, starts in self._recognise(audio, words=timed, careful=careful):
                 if text.strip():

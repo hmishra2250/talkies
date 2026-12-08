@@ -38,12 +38,13 @@ ANCHOR_SECONDS = 0.6  # ... and that close to the cut
 # Parakeet now and then writes nothing for a whole piece of clear speech (20 s of read speech
 # came back empty; the same audio cut a second earlier or later was transcribed), or skips a
 # sentence. A stretch of a piece this long without a word, about as loud as where it heard
-# words, is transcribed again by itself (in pieces half as long), and the words found there go
-# in. On 20 files of LibriSpeech joined to 60-120 s, WER went from 4.77% to 2.67% with this
-# (2.53% when audio went in the voice detector's stretches).
+# words, is transcribed again by itself (in pieces half as long, with beam search), and the
+# words found there go in.
 HOLE_SECONDS = 3.0
 HOLE_LEVEL = 0.5  # "about as loud": at least this share of the level where words were heard
 HOLE_MAX_SECONDS = MAX_SECONDS / 2
+HOLE_PAD_SECONDS = 0.3  # transcribed with this much audio either side, so its words are whole
+HOLE_DIP_SECONDS = 1.0  # quieter moments this short (between words, a breath) are part of it
 # Whisper: stretches quieter than SILENCE_RMS this long are skipped; what is kept has this
 # much padding (faster-whisper's own voice-detector defaults).
 WHISPER_GAP_SECONDS = 2.0
@@ -70,48 +71,57 @@ class Piece:
         )
 
 
-def plan(samples: Any, max_seconds: float = MAX_SECONDS) -> list[Piece]:
+def plan(samples: Any, max_seconds: float = MAX_SECONDS, *, overlap: bool = True) -> list[Piece]:
     """The pieces ``samples`` (mono, 16 kHz) is transcribed in: together they hold all of it.
 
-    Audio up to ``max_seconds`` is one piece, as it always was.
+    Audio up to ``max_seconds`` is one piece, as it always was. Without ``overlap`` (a
+    recognizer that can't say when its words start) pieces only meet, wherever they are cut.
     """
 
     total = len(samples)
     limit = int(max_seconds * SAMPLE_RATE)
     if total <= limit:
         return [Piece(0, total, 0.0, math.inf)]
-    overlap = int(OVERLAP_SECONDS * SAMPLE_RATE)
     pieces = []
     start, keep_from = 0, 0.0
     while total - start > limit:
-        cut, pause = _cut(samples, start, max_seconds)
-        run_on = 0 if pause else overlap
+        cut, pause = _cut(samples, start, max_seconds, overlap)
+        run_on = 0 if pause or not overlap else int(OVERLAP_SECONDS * SAMPLE_RATE)
         pieces.append(Piece(start, min(total, cut + run_on), keep_from, cut / SAMPLE_RATE))
         start, keep_from = max(0, cut - run_on), cut / SAMPLE_RATE
     pieces.append(Piece(start, total, keep_from, math.inf))
     return pieces
 
 
-def _cut(samples: Any, start: int, max_seconds: float) -> tuple[int, bool]:
-    """Where the piece starting at ``start`` ends, and whether that is in a pause."""
+def _cut(samples: Any, start: int, max_seconds: float, overlap: bool) -> tuple[int, bool]:
+    """Where the piece starting at ``start`` ends, and whether that is in a pause.
+
+    A pause is looked for up to the 25 s limit; a cut outside one (when no pause can be found)
+    leaves room for the piece to run on a second past it."""
 
     import numpy as np
 
     half = int(PAUSE_SECONDS * SAMPLE_RATE) // 2
     step = int(STEP_SECONDS * SAMPLE_RATE)
-    latest = start + int((max_seconds - OVERLAP_SECONDS) * SAMPLE_RATE)
-    earliest = latest - int(SEARCH_SECONDS * SAMPLE_RATE)
-    region = np.asarray(samples[earliest - half : latest + half], dtype=np.float64)
+    limit = start + int(max_seconds * SAMPLE_RATE)
+    earliest = limit - int((OVERLAP_SECONDS + SEARCH_SECONDS) * SAMPLE_RATE)
+    region = np.asarray(samples[earliest - half : limit], dtype=np.float64)
     energy = np.concatenate(([0.0], np.cumsum(region**2)))
     centres = np.arange(half, len(region) - half + 1, step)
     rms = np.sqrt((energy[centres + half] - energy[centres - half]) / (2 * half))
     speech = _speech_near(region, centres, half)
     cost = rms * (1.0 + 2.0 * speech)
-    best = len(cost) - 1 - int(np.argmin(cost[::-1]))  # the latest of equals: fewer pieces
-    cut = earliest - half + int(centres[best])
-    level = _median_level(samples[start:latest], 2 * half)
-    pause = bool(rms[best] <= PAUSE_RATIO * level and speech[best] < 0.5)
-    return cut, pause
+    level = _median_level(samples[start:limit], 2 * half)
+    pauses = (rms <= PAUSE_RATIO * level) & (speech < 0.5)
+    if pauses.any():
+        allowed = pauses
+    elif overlap:
+        allowed = earliest - half + centres <= limit - int(OVERLAP_SECONDS * SAMPLE_RATE)
+    else:
+        allowed = np.ones(len(cost), dtype=bool)
+    candidates = np.where(allowed, cost, np.inf)
+    best = len(cost) - 1 - int(np.argmin(candidates[::-1]))  # the latest of equals
+    return earliest - half + int(centres[best]), bool(pauses[best])
 
 
 def _median_level(samples: Any, window: int) -> float:
@@ -156,11 +166,12 @@ def loud_windows(samples: Any) -> Any:
     import numpy as np
 
     window = int(SILENCE_WINDOW_SECONDS * SAMPLE_RATE)
-    count = -(-len(samples) // window)
-    padded = np.zeros(count * window, dtype=np.float64)
-    padded[: len(samples)] = samples
-    rms = np.sqrt((padded.reshape(count, window) ** 2).mean(axis=1)) if count else padded
-    return rms >= SILENCE_RMS
+    audio = np.asarray(samples, dtype=np.float64)
+    whole = len(audio) // window
+    power = (audio[: whole * window].reshape(whole, window) ** 2).mean(axis=1)
+    if len(audio) > whole * window:  # the last, shorter window over its own samples
+        power = np.append(power, (audio[whole * window :] ** 2).mean())
+    return np.sqrt(power) >= SILENCE_RMS
 
 
 def loud_spans(samples: Any) -> list[tuple[float, float]]:
@@ -179,6 +190,10 @@ def loud_spans(samples: Any) -> list[tuple[float, float]]:
             spans[-1][1] = end
         else:
             spans.append([begin, end])
+    if spans and spans[0][0] < WHISPER_GAP_SECONDS:  # nor a shorter silence at either end
+        spans[0][0] = 0.0
+    if spans and duration - spans[-1][1] < WHISPER_GAP_SECONDS:
+        spans[-1][1] = duration
     return [
         (max(0.0, begin - WHISPER_PAD_SECONDS), min(duration, end + WHISPER_PAD_SECONDS))
         for begin, end in spans
@@ -188,9 +203,10 @@ def loud_spans(samples: Any) -> list[tuple[float, float]]:
 def holes(
     samples: Any, start: float, end: float, results: list[Result]
 ) -> list[tuple[float, float]]:
-    """(start, end) in seconds of the stretches of ``samples`` (the whole audio) from ``start``
-    to ``end`` that a piece's ``results`` leave without a word for HOLE_SECONDS or more, though
-    they are about as loud as where it heard words. None are found without word times."""
+    """The stretches of ``samples`` (the whole audio) from ``start`` to ``end`` that a piece's
+    ``results`` leave without a word for HOLE_SECONDS or more, though they are about as loud as
+    where it heard words: (from, to) in seconds, the words to take from them when transcribed
+    again. None are found without word times."""
 
     import numpy as np
 
@@ -201,29 +217,85 @@ def holes(
         times += [float(t) for t in starts or []]
     times.sort()
     window = int(SILENCE_WINDOW_SECONDS * SAMPLE_RATE)
+    first, last = max(0, int(start * SAMPLE_RATE)), min(len(samples), int(end * SAMPLE_RATE))
+    count = (last - first) // window
+    if count <= 0:
+        return []
+    audio = np.asarray(samples[first : first + count * window], dtype=np.float64)
+    rms = np.sqrt((audio.reshape(count, window) ** 2).mean(axis=1))
 
-    def level(begin: float, finish: float) -> float:
-        first = max(0, int(begin * SAMPLE_RATE))
-        last = min(len(samples), int(finish * SAMPLE_RATE))
-        count = (last - first) // window
-        if count <= 0:
-            return 0.0
-        part = np.asarray(samples[first : first + count * window], dtype=np.float64)
-        return float(np.median(np.sqrt((part.reshape(count, window) ** 2).mean(axis=1))))
+    def index(time: float) -> int:
+        return int(np.clip(round((time - start) / SILENCE_WINDOW_SECONDS), 0, count))
 
-    heard = [level(t, t + 2 * SILENCE_WINDOW_SECONDS) for t in times]
-    speech = float(np.median(heard)) if heard else level(start, end)
+    heard = [rms[index(t) : index(t) + 2] for t in times]
+    speech = float(np.median(np.concatenate(heard))) if times else float(np.median(rms))
+    loud = rms >= max(SILENCE_RMS, HOLE_LEVEL * speech)
+    dip = round(HOLE_DIP_SECONDS / SILENCE_WINDOW_SECONDS)
     found = []
-    edges = [start, *times, end]
-    for number, (begin, finish) in enumerate(zip(edges, edges[1:], strict=False)):
-        if number:  # past the word that starts there
-            begin += 2 * SILENCE_WINDOW_SECONDS
-        if finish - begin < HOLE_SECONDS:
+    edges = [None, *times, None]
+    for before, after in zip(edges, edges[1:], strict=False):
+        # From half a second after the word before it (that word's own sound) to the next word.
+        lo = start if before is None else before + 2 * SILENCE_WINDOW_SECONDS
+        hi = end if after is None else after
+        if hi - lo < HOLE_SECONDS:
             continue
-        loudness = level(begin, finish)
-        if loudness >= SILENCE_RMS and loudness >= HOLE_LEVEL * speech:
-            found.append((begin, finish))
+        runs: list[list[int]] = []
+        for number in range(index(lo), index(hi)):
+            if not loud[number]:
+                continue
+            if runs and number - runs[-1][1] <= dip:  # a short pause doesn't end it
+                runs[-1][1] = number + 1
+            else:
+                runs.append([number, number + 1])
+        for run_start, run_end in runs:
+            if (run_end - run_start) * SILENCE_WINDOW_SECONDS < HOLE_SECONDS:
+                continue
+            # The words to take: not one heard where a word was already heard either side.
+            take_from = start if before is None else before + SAME_WORD_SECONDS
+            take_to = end if after is None else after - SAME_WORD_SECONDS
+            found.append(
+                (
+                    max(take_from, start + run_start * SILENCE_WINDOW_SECONDS - HOLE_PAD_SECONDS),
+                    min(take_to, start + run_end * SILENCE_WINDOW_SECONDS + HOLE_PAD_SECONDS),
+                )
+            )
     return found
+
+
+def split_at(results: list[Result], times: list[float]) -> list[Result]:
+    """``results`` with each one cut between two of its words wherever one of ``times`` falls
+    between them (so words found there can go in between)."""
+
+    out: list[Result] = []
+    for start, end, text, starts in results:
+        texts = str(text).split()
+        if not starts or len(starts) != len(texts):
+            out.append((start, end, text, starts))
+            continue
+        bounds = [0]
+        for k in range(1, len(texts)):
+            if any(starts[k - 1] < t < starts[k] for t in times):
+                bounds.append(k)
+        bounds.append(len(texts))
+        for number, (a, b) in enumerate(zip(bounds, bounds[1:], strict=False)):
+            out.append(
+                (
+                    start if number == 0 else starts[a],
+                    end if b == len(texts) else starts[b],
+                    " ".join(texts[a:b]),
+                    list(starts[a:b]),
+                )
+            )
+    return out
+
+
+def within(results: list[Result], start: float, end: float) -> list[Result]:
+    """``results`` cut down to the words that start from ``start`` and before ``end``."""
+
+    heard = _words(results)
+    first = next((k for k, w in enumerate(heard) if w.time >= start), len(heard))
+    last = next((k for k, w in enumerate(heard) if w.time >= end), len(heard))
+    return _rebuild(results, heard, first, max(first, last))
 
 
 # ---- joining ----------------------------------------------------------------------------
@@ -281,9 +353,10 @@ def join(pieces: list[Piece], results: list[list[Result]]) -> list[Result]:
 def _seam(
     left: list[_Word], right: list[_Word], cut: float, left_bound: list[int], right_bound: list[int]
 ) -> None:
-    """Move the seam between two overlapping pieces to a word both heard near ``cut`` (the
-    one nearest it); without one, the cut stands, less a word heard at the end of the first
-    and again at the start of the second."""
+    """Move the seam between two overlapping pieces to a word both heard near ``cut``: the
+    pair whose times agree best, then the one nearest the cut. Without one the cut stands,
+    except that words only one piece heard near it are kept from that piece, and a word heard
+    at the end of the first and again at the start of the second is kept once."""
 
     best = None
     for a in range(left_bound[0], len(left)):
@@ -297,14 +370,29 @@ def _seam(
                 and abs(other.time - word.time) <= SAME_WORD_SECONDS
                 and _bare(other.text) == _bare(word.text)
             ):
-                distance = abs((word.time + other.time) / 2 - cut)
-                if best is None or distance < best[0]:
-                    best = (distance, a, b)
+                key = (abs(other.time - word.time), abs((word.time + other.time) / 2 - cut))
+                if best is None or key < best[0]:
+                    best = (key, a, b)
     if best is not None:
-        _distance, a, b = best
+        _key, a, b = best
         left_bound[1] = max(left_bound[0], a)
         right_bound[0] = b
         return
+    near = OVERLAP_SECONDS + ANCHOR_SECONDS
+    left_after = [k for k in range(left_bound[1], len(left)) if left[k].time < cut + near]
+    right_before = [k for k in range(right_bound[0]) if right[k].time > cut - near]
+    if (
+        not left_after
+        and right_before
+        and not any(cut - near < w.time < cut for w in left[left_bound[0] : left_bound[1]])
+    ):
+        right_bound[0] = right_before[0]  # the first piece heard nothing there
+    elif (
+        not right_before
+        and left_after
+        and not any(cut <= w.time < cut + near for w in right[right_bound[0] : right_bound[1]])
+    ):
+        left_bound[1] = left_after[-1] + 1  # the second piece heard nothing there
     if left_bound[1] > left_bound[0] and right_bound[1] > right_bound[0]:
         last, first = left[left_bound[1] - 1], right[right_bound[0]]
         if (
