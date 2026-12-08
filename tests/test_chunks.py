@@ -228,3 +228,18 @@ def test_whisper_is_given_the_audio_without_its_voice_filter(monkeypatch) -> Non
     assert calls == []  # silence throughout: Whisper isn't asked
     transcriber.transcribe_samples(quiet_speech(40.0))
     assert calls[0]["vad_filter"] is False and "clip_timestamps" not in calls[0]
+
+
+def test_a_word_said_again_across_a_pause_is_kept() -> None:
+    from talkies import chunks
+
+    # The first cut ran on past its cut; the second is in a pause, where the pieces only meet.
+    pieces = [
+        chunks.Piece(0, 21 * RATE, 0.0, 20.0),
+        chunks.Piece(19 * RATE, 40 * RATE, 20.0, 40.0),
+        chunks.Piece(40 * RATE, 60 * RATE, 40.0, math.inf),
+    ]
+    middle = [(30.0, 39.9, "go", [39.8])]
+    last = [(40.0, 41.0, "go on", [40.1, 40.5])]
+    joined = chunks.join(pieces, [[], middle, last])
+    assert " ".join(r[2] for r in joined) == "go go on"

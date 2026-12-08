@@ -219,7 +219,7 @@ def join(pieces: list[Piece], results: list[list[Result]]) -> list[Result]:
         bounds.append([first, max(first, last)])
     for number in range(1, len(pieces)):
         before, after = pieces[number - 1], pieces[number]
-        if not (before.overlaps or after.overlaps):
+        if before.end <= after.start:  # cut in a pause: the pieces only meet
             continue
         _seam(words[number - 1], words[number], before.keep_to, bounds[number - 1], bounds[number])
     joined: list[Result] = []
