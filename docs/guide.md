@@ -484,6 +484,10 @@ Measured on an M5 Mac with public test sets:
 | Text on 16 clips of silence and noise | – | 1 |
 | A clip under 15 s, median | 13 s | 0.7 s |
 
+Run through `talkies transcribe` itself (its pieces, its cleanup), Qwen3-ASR made 18.9% errors
+on the CoSHE clips, 54.5% on MUCS and no text on all 16 silence clips; a clip under 15 s took
+1.0 s at the median and 2.4 s at the 95th percentile, the time the command reports per file.
+
 Cleanup keeps to what fits Hindi: um and uh go, the dictionary and snippets work in Devanagari
 too, and a Formal style ends a Hindi sentence with a danda (।). The verbal-tic rules, learned on
 English, are not run on a dictation with Devanagari in it, since a word said twice is often
