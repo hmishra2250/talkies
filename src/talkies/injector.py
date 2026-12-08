@@ -315,6 +315,9 @@ def _run(command: list[str], *, input_text: str | None = None) -> subprocess.Com
             command,
             input=input_text,
             text=True,
+            # An image (or other bytes) on the clipboard read as text must not raise: the check that
+            # follows only compares, so undecodable bytes are replaced.
+            errors="replace",
             capture_output=True,
             check=False,
             timeout=timeout,

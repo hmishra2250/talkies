@@ -188,6 +188,7 @@ def still_expected(expect: dict[str, Any], run: Callable[..., Any] = subprocess.
                 ["xclip", "-selection", "clipboard", *target, "-o"],
                 capture_output=True,
                 text=True,
+                errors="replace",  # an image (PNG bytes) is no text: compare it, don't fail
                 timeout=CHECK_TIMEOUT,
                 check=False,
             )

@@ -66,6 +66,33 @@ def _open_app(bundle: Path, *, show_window: bool = False) -> int:
     return subprocess.run(command, check=False).returncode
 
 
+def _start_tray() -> None:
+    """Linux: the top-bar icon back with the daemon. Quit Talkies stops both until the next login;
+    opening Talkies again (its window, or any command that starts the daemon) brought back only the
+    daemon, so the icon stayed away. Only an icon the user has enabled is started."""
+
+    from .install import TRAY_SERVICE
+
+    try:
+        enabled = subprocess.run(
+            ["systemctl", "--user", "is-enabled", TRAY_SERVICE],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if enabled.stdout.strip() == "enabled":
+            subprocess.run(
+                ["systemctl", "--user", "start", TRAY_SERVICE],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+            )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _start_daemon() -> None:
     if IS_MACOS:
         bundle = _app_bundle()
@@ -86,6 +113,8 @@ def _start_daemon() -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
+    if not IS_MACOS and result.returncode == 0:
+        _start_tray()
     if result.returncode != 0:
         ensure_user_dirs()
         log_path = runtime_dir() / "daemon.log"

@@ -6,6 +6,7 @@ pasteboard and the Linux clipboard tools are faked: nothing here touches the rea
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import types
@@ -515,3 +516,18 @@ def test_the_x11_selection_read_restores_with_what_must_still_be_there(monkeypat
     monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _w=None: "ctrl+v")
     assert injector.TextInjector().copy_selection() == "picked"
     assert handed["expect"]["text"] == "picked"
+
+
+def test_an_image_on_the_clipboard_is_no_error_when_checked(tmp_path, monkeypatch) -> None:
+    # xclip hands back PNG bytes for an image; reading them as text used to raise
+    # UnicodeDecodeError, which failed Paste Last Transcript on Linux.
+    xclip = tmp_path / "xclip"
+    xclip.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in *TARGETS*) echo image/png ;; '
+        "*) printf '\\211PNG\\r\\n\\032\\n\\377\\376' ;; esac\n"
+    )
+    xclip.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    expect = {"text": "hello", "targets": ["image/png"]}
+    assert linux_clipboard.still_expected(expect) is False

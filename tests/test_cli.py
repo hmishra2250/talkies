@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -605,3 +606,33 @@ def test_two_clients_replace_an_abandoned_socket_once(monkeypatch) -> None:
         path.unlink(missing_ok=True)
         (folder / "autostart.lock").unlink(missing_ok=True)
         folder.rmdir()
+
+
+def test_starting_the_daemon_on_linux_brings_back_an_enabled_top_bar_icon(monkeypatch) -> None:
+    # Quit Talkies stops the daemon and the icon; opening Talkies again must bring back both.
+    calls = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        out = "enabled\n" if command[2:3] == ["is-enabled"] else ""
+        return subprocess.CompletedProcess(command, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    cli._start_daemon()
+    assert ["systemctl", "--user", "start", "talkies.service"] in calls
+    assert ["systemctl", "--user", "start", "talkies-tray.service"] in calls
+
+
+def test_a_disabled_top_bar_icon_stays_off(monkeypatch) -> None:
+    calls = []
+
+    def run(command, **_kwargs):
+        calls.append(command)
+        out = "disabled\n" if command[2:3] == ["is-enabled"] else ""
+        return subprocess.CompletedProcess(command, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    cli._start_daemon()
+    assert ["systemctl", "--user", "start", "talkies-tray.service"] not in calls
