@@ -475,6 +475,18 @@ def test_control_command_m_pastes_the_meeting_so_far() -> None:
     assert listener._on_event(macos._KEY_DOWN, macos._M_KEYCODE, 0x100000, False) is False
 
 
+def test_control_command_l_shows_or_hides_the_live_panel() -> None:
+    actions: list[str] = []
+    listener = macos.MacHotkeyListener(actions.append)
+    assert listener._on_event(macos._KEY_DOWN, macos._L_KEYCODE, CONTROL_COMMAND, False) is True
+    assert listener._on_event(macos._KEY_UP, macos._L_KEYCODE, 0, False) is True
+    drain_all(listener)
+    assert actions == ["live_panel"]
+    # Command+L (an address bar, a Go to Line) is not touched.
+    assert listener._on_event(macos._KEY_DOWN, macos._L_KEYCODE, 0x100000, False) is False
+    assert macos.mac_key_name(macos._L_KEYCODE) == "l"
+
+
 N_KEY = 45
 
 

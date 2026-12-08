@@ -38,6 +38,7 @@ from .platform import python_command
 LOG = logging.getLogger("talkies.app")
 
 SHOW_WINDOW_NOTIFICATION = "dev.talkies.app.showWindow"
+TOGGLE_LIVE_PANEL_NOTIFICATION = "dev.talkies.app.toggleLivePanel"
 POLL_SECONDS = 0.5
 STATUS_TIMEOUT_SECONDS = 1.5
 MAX_BACKOFF_SECONDS = 60.0
@@ -148,6 +149,13 @@ WINDOW_METRICS = {
     "sidebar_width": 212,  # the page's Mac sidebar column (app.css .app), where the glass is
 }
 GLASS_OVERLAP = 32  # points of sidebar glass hidden under the page (more than its corner)
+# The live panel: the Meeting page's compact view (app.js, page "live") floating over the call.
+LIVE_PANEL_METRICS = {
+    "default_size": (360, 520),
+    "min_size": (280, 320),
+    "margin": 20,  # in from the screen's top-right corner, where it first opens
+    "drag_strip_height": 28,  # the transparent title bar strip that moves it
+}
 # The page's --canvas colour, shown before the page paints (no white flash in dark mode).
 WINDOW_BACKGROUND = {"light": "#F7F9F9", "dark": "#0D1719"}
 USER_AGENT_APP_NAME = "TalkiesMac"
@@ -261,7 +269,12 @@ def moved_window_base(guessed: bool, status: dict[str, Any]) -> str | None:
 
 
 def window_url(
-    base: str, *, view: str | None = None, vibrancy: bool | str = False, token: str | None = None
+    base: str,
+    *,
+    view: str | None = None,
+    vibrancy: bool | str = False,
+    token: str | None = None,
+    compact: bool = False,
 ) -> str:
     """The dashboard URL for the Talkies window.
 
@@ -269,7 +282,8 @@ def window_url(
     layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``;
     ``vibrancy`` says the window draws the sidebar material behind the page, which then leaves
     its sidebar see-through. ``token``, the dashboard's key, goes in the fragment with the page
-    (``#t=…&page=…``), which app.js reads and takes out of the address.
+    (``#t=…&page=…``), which app.js reads and takes out of the address. ``compact`` is the live
+    panel's: the page alone, transparent over the panel's glass, without sidebar or toolbar.
     """
 
     parsed = urlparse(base)
@@ -278,6 +292,8 @@ def window_url(
         query.append("shell=mac")
     if vibrancy and not any(part.startswith("vibrancy=") for part in query):
         query.append(f"vibrancy={'1' if vibrancy is True else vibrancy}")
+    if compact and "compact=1" not in query:
+        query.append("compact=1")
     fragment = view.lstrip("#") if view else parsed.fragment
     if token:
         fragment = f"t={token}" + (f"&page={fragment}" if fragment else "")
@@ -341,6 +357,50 @@ def next_backoff(previous: float, uptime: float) -> float:
 
 def window_frame_path() -> Path:
     return state_dir() / "window-frame"
+
+
+def live_panel_frame_path() -> Path:
+    return state_dir() / "live-panel-frame"
+
+
+def live_panel_url(base: str, token: str | None) -> str:
+    """The live panel's page: the Meeting page's compact view (app.js, page "live")."""
+
+    return window_url(base, view="live", token=token, compact=True)
+
+
+def live_panel_rect(
+    visible: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Where the live panel first opens, before it has been moved: its default size in the
+    top-right corner of the screen's visible frame (x, y, width, height; AppKit's y is up),
+    out of the way of a call's video, which is centred."""
+
+    x, y, width, height = visible
+    margin = LIVE_PANEL_METRICS["margin"]
+    panel_width, panel_height = LIVE_PANEL_METRICS["default_size"]
+    panel_width = min(panel_width, max(width - 2 * margin, 0))
+    panel_height = min(panel_height, max(height - 2 * margin, 0))
+    left = x + width - margin - panel_width
+    bottom = y + height - margin - panel_height
+    return (left, bottom, panel_width, panel_height)
+
+
+def meeting_started(status: dict[str, Any]) -> str | None:
+    """The meeting being recorded, by when it started; None when none is."""
+
+    if status.get("state") != "recording" or status.get("mode") != "meeting":
+        return None
+    return str(status.get("started_at") or "meeting")
+
+
+def opens_live_panel(previous: str | None, status: dict[str, Any]) -> bool:
+    """Whether to open the live panel now: a meeting has started since ``previous`` (the last
+    status's meeting_started) and Settings says to (behavior.open_live_panel). Once for each
+    meeting, so a panel closed during the call stays closed."""
+
+    current = meeting_started(status)
+    return bool(status.get("open_live_panel")) and current is not None and current != previous
 
 
 def load_window_frame(path: Path | None = None) -> str | None:
@@ -741,10 +801,13 @@ def menu_items(
     microphone: str = "unknown",
     last_error: str | None = None,
     login_enabled: bool | None = None,
+    live_panel: bool | None = None,
 ) -> list[MenuItem]:
     """The status menu's items for the current state, top to bottom.
 
     ``login_enabled`` is None when Talkies is not running from its app bundle (no Open at Login).
+    ``live_panel`` is whether the live panel is open, which checks its item; None where there is
+    no panel to check (Linux, where the item opens the Meeting page).
     """
 
     items: list[MenuItem] = []
@@ -826,6 +889,9 @@ def menu_items(
         items.append(MenuItem("Transform Selection", enabled=idle, submenu=transforms))
     items.append(SEPARATOR)
     add("Open Talkies…", "openWindow:", key=",")
+    # The live transcript and the meeting's chat, floating over the call. Control+Command+L
+    # works anywhere (macos.MAC_COMMAND_SHORTCUTS), as the menu's other ⌃⌘ keys do.
+    add("Show Live Panel", "toggleLivePanel:", key="l", modifiers="ctrl+cmd", checked=live_panel)
     add("Shortcuts…", "openShortcuts:")
     if "permissions" in status:
         items.append(SEPARATOR)
@@ -993,6 +1059,17 @@ def post_show_window(view: str | None = None) -> None:
         SHOW_WINDOW_NOTIFICATION, str(runtime_dir()), {"view": view} if view else None, True
     )
     _activate_running_app()
+
+
+def post_toggle_live_panel() -> None:
+    """Ask the running app to show its live panel, or hide it if it shows (Control+Command+L,
+    which the daemon's key listener hears). The panel doesn't take focus from the call."""
+
+    from Foundation import NSDistributedNotificationCenter
+
+    NSDistributedNotificationCenter.defaultCenter().postNotificationName_object_userInfo_deliverImmediately_(  # noqa: E501
+        TOGGLE_LIVE_PANEL_NOTIFICATION, str(runtime_dir()), None, True
+    )
 
 
 def _activate_running_app(path: Path | None = None) -> None:
@@ -1303,6 +1380,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.icon_key = None
             self.header_item = None
             self.mic = "unknown"
+            self.live_panel = None  # macos_live_panel, made when first shown
+            self.panel_meeting = None  # the meeting the last status had (meeting_started)
             return self
 
         def applicationDidFinishLaunching_(self, _note):  # noqa: N802
@@ -1326,6 +1405,13 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 notification_object,
                 suspension_immediately,
             )
+            NSDistributedNotificationCenter.defaultCenter().addObserver_selector_name_object_suspensionBehavior_(  # noqa: E501
+                self,
+                "toggleLivePanelNotification:",
+                TOGGLE_LIVE_PANEL_NOTIFICATION,
+                notification_object,
+                suspension_immediately,
+            )
             self.core.start_polling()
             # Common modes: the timer keeps running (and the elapsed time keeps counting) while
             # the menu is open. It also gives Python's SIGTERM handler a chance to run.
@@ -1339,6 +1425,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def applicationWillTerminate_(self, _note):  # noqa: N802
             with contextlib.suppress(Exception):
                 self.saveFrame()
+            if self.live_panel is not None:
+                with contextlib.suppress(Exception):
+                    self.live_panel.save()
             self.core.stop_polling()
             self.core.supervisor.stop()
             LOG.info("Talkies quit")
@@ -1366,8 +1455,20 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     self.native_guessed = False
                     if moved:
                         macos_window.show(moved)
+                self.tickLivePanel(status)
             except Exception:
                 LOG.exception("Menu bar refresh failed")
+
+        @objc.python_method
+        def tickLivePanel(self, status):
+            # A meeting has started: the panel opens for it when Settings says so.
+            if opens_live_panel(self.panel_meeting, status) and not self.livePanelOpen():
+                LOG.info("Meeting started: opening the live panel")
+                self.showLivePanel()
+            self.panel_meeting = meeting_started(status)
+            if self.livePanelOpen():
+                # Once Talkies answers, and again when the daemon restarted with a new key.
+                self.live_panel.refresh(*self.livePanelSource())
 
         @objc.python_method
         def refreshMicrophone(self):
@@ -1406,6 +1507,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 microphone=self.mic,
                 last_error=self.core.last_error,
                 login_enabled=login,
+                live_panel=self.livePanelOpen(),
             )
             self.header_item = render_menu(menu, items, self)
 
@@ -1451,6 +1553,12 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         def openShortcuts_(self, _sender):  # noqa: N802
             self.showWindow("shortcuts")
 
+        def toggleLivePanel_(self, _sender):  # noqa: N802
+            self.toggleLivePanel()
+
+        def toggleLivePanelNotification_(self, _note):  # noqa: N802
+            self.toggleLivePanel()
+
         def openSettings_(self, _sender):  # noqa: N802
             self.showWindow("settings")
 
@@ -1478,6 +1586,36 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 remove_login_agent()
             else:
                 write_login_agent(Path(bundle_path))
+
+        # ---- the live panel (macos_live_panel) --------------------------------------------
+
+        @objc.python_method
+        def livePanelOpen(self):
+            return self.live_panel is not None and self.live_panel.visible()
+
+        @objc.python_method
+        def livePanelSource(self):
+            """The dashboard's address and key, and whether the daemon answers now."""
+
+            from .config import read_dashboard_token
+
+            url = self.core.last_good_status.get("dashboard_url")
+            return url, bool(self.core.status.get("ok")), read_dashboard_token()
+
+        @objc.python_method
+        def showLivePanel(self):
+            if self.live_panel is None:
+                from .macos_live_panel import panel_class
+
+                self.live_panel = panel_class().alloc().init()
+            self.live_panel.show(*self.livePanelSource())
+
+        @objc.python_method
+        def toggleLivePanel(self):
+            if self.livePanelOpen():
+                self.live_panel.hide()
+            else:
+                self.showLivePanel()
 
         # ---- main menu (needed for ⌘C/V/A/Z and ⌘W in the window) -----------------------------
 

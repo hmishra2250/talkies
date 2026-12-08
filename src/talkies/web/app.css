@@ -778,6 +778,48 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 .chip { height: 24px; padding: 0 10px; border: 0; border-radius: 12px; font-size: 12px; font-weight: 500; background: var(--grp); box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink1); white-space: nowrap; }
 .chip[aria-pressed="true"] { background: var(--acc); color: var(--accOn); box-shadow: none; }
 
+/* ---------- the live panel (?compact=1: macos_live_panel.py) ---------- */
+
+/* The panel draws glass under the page: no sidebar, toolbar or field here, only a light wash of
+   the canvas over the glass, so the words read over a moving video. Below the panel's 28 pt
+   title strip (its close button, and where it is dragged from), one column: the meeting, its
+   transcript taking the height, the chat under it. Ids, to win over the narrow-window rules. */
+html[data-compact] { background: transparent; }
+html[data-compact] body { background: color-mix(in srgb, var(--flat) 55%, transparent); }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  html[data-compact] body { background: var(--flat); }
+}
+html[data-compact] .ground,
+html[data-compact] #sidebar,
+html[data-compact] .content > .toolbar { display: none; }
+html[data-compact] #app { grid-template-columns: minmax(0, 1fr); }
+html[data-compact] .content { padding-top: 28px; }
+html[data-compact] #banner { margin: 0 14px 8px; }
+html[data-compact] #scroller { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
+html[data-compact] #page { height: 100%; max-width: none; margin: 0; padding: 2px 14px 12px; }
+.lp { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+.lp-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 28px; }
+.lp-head b { font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-head .live-dot { flex: none; margin-right: 0; }
+.lp-head .aside { margin-left: auto; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lp-head .btn { margin-left: auto; }
+.lp .lines { flex: 1 1 0; min-height: 72px; max-height: none; gap: 8px; }
+.lp .ln { grid-template-columns: minmax(0, 1fr); gap: 1px; }
+.lp .ln .who { flex-direction: row; gap: 6px; padding-top: 0; }
+.lp .ln p { font-size: 14px; line-height: 20px; }
+.lp-last { margin: 0; flex: none; }
+.lp-chat { flex: 0 1 auto; max-height: 55%; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; box-shadow: inset 0 1px 0 var(--hair); }
+.lp-chat.grow { flex: 1 1 0; max-height: none; }
+.lp-chat .sect { flex: none; margin: 0 0 6px; font-size: 12px; line-height: 16px; font-weight: var(--ui-strong); color: var(--ink2); }
+.lp-chat .chat { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.lp-chat .chat > * { flex: none; }
+.lp-chat .chat > .chat-log { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* The questions to start with in one row that scrolls sideways, not three that take the chat. */
+.lp-chat .chat-starters { margin-top: 8px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.lp-chat .chat-starters::-webkit-scrollbar { display: none; }
+.lp-chat .chat-starters .chip, .lp-chat .chat-foot .link { flex: none; }
+.lp-chat .chat-foot .note { font-size: 11.5px; line-height: 16px; }
+
 /* ---------- Dictionary ---------- */
 
 .addform { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; padding: 12px 16px; }

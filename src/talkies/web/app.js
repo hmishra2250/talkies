@@ -105,6 +105,10 @@ root.dataset.skin = params.get("skin") === "gnome" || params.get("skin") === "ma
   ? params.get("skin")
   : nativeMac || looksMac ? "mac" : "gnome";
 if (nativeMac) root.dataset.shell = nativeShell ? "native" : "mac";
+// compact=1: the live panel (macos_live_panel.py), a small window over the call with glass
+// under the page: the page alone, transparent, without the sidebar, toolbar or field.
+const compactView = params.get("compact") === "1";
+if (compactView) root.dataset.compact = "1";
 
 // Phone width: History shows the list alone, and a row opens its own page with Back.
 const phone = typeof window.matchMedia === "function" ? window.matchMedia("(max-width: 639px)") : null;
@@ -124,7 +128,7 @@ const NAV = [
   ["settings", "Settings", "gear"],
 ];
 const pageLabel = (key) =>
-  key === "settings" && !mac() ? "Preferences" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
 
 /* ---------- state ---------- */
 
@@ -221,7 +225,8 @@ function go(page) {
 
 function route() {
   const key = window.location.hash.slice(1);
-  S.page = NAV.some((n) => n[0] === key) ? key : "home";
+  // "live", the live panel's page, has no place in the sidebar.
+  S.page = NAV.some((n) => n[0] === key) || key === "live" ? key : "home";
   S.editing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
@@ -287,6 +292,8 @@ async function load(page, { fresh = false } = {}) {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
       await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
+    } else if (page === "live") {
+      await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "dictionary") {
       if (fresh) await loadSettings();
     } else if (page === "settings") {
@@ -863,6 +870,9 @@ function mountPage() {
   } else if (S.page === "meetings") {
     mountMeetings();
     return;
+  } else if (S.page === "live") {
+    mountLive();
+    return;
   } else {
     nodes.page.innerHTML = "";
   }
@@ -882,6 +892,7 @@ function updatePage() {
   }
   else if (page === "shortcuts") updateShortcuts();
   else if (page === "meetings") updateMeetings();
+  else if (page === "live") updateLive();
 }
 
 function region(name) {
@@ -2733,6 +2744,90 @@ function updateMeetings() {
   renderHeader();
 }
 
+/* The live panel (page "live"; ?compact=1 in the Mac's floating panel, macos_live_panel.py):
+   while a meeting records, its live transcript with the speakers' names, following the newest
+   line until scrolled up to read and again once back at the end, and the meeting's chat under
+   it. Between meetings: Not recording, Start, and the last meeting's chat. The Meeting page's
+   own pieces (transcriptLines, chatPanel): the same chat thread, answered by the same model
+   under the same rules (a private meeting only ever goes to the model on this computer). */
+
+let liveDrawn = ""; // the layout the panel was drawn for, as S.mtgShape is the Meeting page's
+// Whether the transcript follows its newest line: until it is scrolled up, and again once it is
+// scrolled back to the end. Kept apart from the scroll position, which a growing chat changes,
+// with where the page itself last put it (livePinned), so its own scrolling isn't taken for the
+// user's when the lines grow before the browser reports it (the font loading, say).
+let liveFollow = true;
+let livePinned = -1;
+
+function followLive() {
+  const lines = region("lp-lines");
+  if (!lines || !liveFollow) return;
+  lines.scrollTop = lines.scrollHeight;
+  livePinned = lines.scrollTop;
+}
+
+function liveShape() {
+  return S.live?.active ? `live ${S.live.started_at}` : `idle ${S.meetings?.[0]?.id ?? ""}`;
+}
+
+function mountLive() {
+  const chatting = chatFocus();
+  liveDrawn = liveShape();
+  S.chatTarget = null;
+  const last = S.meetings?.[0];
+  if (S.live?.active) {
+    nodes.page.innerHTML = `<div class="lp">
+      <div class="lp-head"><span class="live-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span></div>
+      <div class="lines lp-lines" data-region="lp-lines" aria-live="polite"></div>
+      <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div></div>`;
+  } else {
+    const about = last ? `<p class="note lp-last">Last meeting: ${esc([appName(last), shortWhen(last.created_at)].filter(Boolean).join(", "))}</p>` : "";
+    nodes.page.innerHTML = `<div class="lp">
+      <div class="lp-head"><b>Not recording</b><button type="button" class="btn pri" data-action="mtg-start">Start meeting</button></div>
+      ${last ? `${about}<div class="lp-chat grow">${chatPanel({ transcript_id: last.id })}</div>` : ""}</div>`;
+  }
+  liveFollow = true;
+  const lines = region("lp-lines");
+  if (lines) {
+    lines.addEventListener("scroll", () => {
+      if (lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40) liveFollow = true;
+      else if (lines.scrollTop !== livePinned) liveFollow = false;
+    });
+    // The chat under it grows (an answer, the box loading), and the transcript gets shorter:
+    // its newest line stays in view.
+    if (typeof ResizeObserver === "function") new ResizeObserver(followLive).observe(lines);
+  }
+  updateLive();
+  updateChat(chatting);
+}
+
+function updateLive() {
+  if (liveShape() !== liveDrawn) {
+    mountLive();
+    return;
+  }
+  const live = S.live || {};
+  if (live.active) {
+    const title = region("lp-title");
+    if (title) title.textContent = live.mode === "note" ? "Voice note" : meetingTitle(live);
+    const clock = region("lp-clock");
+    if (clock) clock.textContent = fmtDur(live.elapsed);
+    const lines = region("lp-lines");
+    if (lines) {
+      const html = live.segments?.length
+        ? transcriptLines(live.segments, live.voices)
+        : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
+      // Drawn only when a line came, so text being selected or read stays put.
+      if (lines.dataset.html !== html) {
+        lines.innerHTML = html;
+        lines.dataset.html = html;
+      }
+    }
+  }
+  updateChat();
+  followLive();
+}
+
 /* The calendar's next meeting and its brief: earlier meetings with the same name or people,
    their decisions and open action items, built on this device from saved write-ups. */
 
@@ -2817,7 +2912,7 @@ async function meetingCommand(path, body, done) {
   }
   await loadLive();
   if (path === "stop") await loadMeetings();
-  if (S.page === "meetings") updateMeetings();
+  if (S.page === "meetings" || S.page === "live") updatePage();
 }
 
 /* Dictionary */
@@ -2890,6 +2985,7 @@ function updateShortcuts() {
       ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys()), ""]] : []),
       ["Paste last transcript", "Into whatever app you’re in", caps(["⌃", "⌘", "V"], true), ""],
       ["Copy last transcript", "To the clipboard", caps(["⌃", "⌘", "C"], true), ""],
+      ["Live panel", "Shows or hides the live transcript and the meeting’s chat over the call", caps(["⌃", "⌘", "L"], true), ""],
     );
   } else {
     rows.push(
@@ -3935,6 +4031,7 @@ const SWITCHES = [
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most and about 0.7 GB of memory; told apart again after the meeting", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
+  ["open_live_panel", "Opens the live panel when a meeting starts", "Opens the Meeting page, with the live transcript and the meeting’s chat", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
   ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
@@ -3945,7 +4042,10 @@ const SWITCHES = [
 // Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
 const MAC_SWITCHES = new Set(["screen_ocr"]);
 // On the Mac one listener hears the talk key and the Control+Command shortcuts alike.
-const MAC_DETAILS = { hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill" };
+const MAC_DETAILS = {
+  hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill",
+  open_live_panel: "The live transcript and the meeting’s chat in a small window over the call. Show Live Panel in the menu bar, or ⌃⌘L, opens it any time",
+};
 
 // A group's switches; ``skip`` leaves some out (the cleanup switches, under Cleanup), and
 // ``only`` draws just those, whatever their group (Cleanup's Custom).
@@ -5504,11 +5604,12 @@ function boot() {
     const state = S.service?.model_download?.state;
     if (!document.hidden && (state === "downloading" || state === "loading")) loadHealth();
   }, DOWNLOAD_POLL_MS);
-  // The Meeting page follows the live transcript more closely than the rest of the window.
+  // The Meeting page (and the live panel) follows the live transcript more closely than the
+  // rest of the window.
   window.setInterval(async () => {
-    if (document.hidden || S.page !== "meetings" || S.offline) return;
+    if (document.hidden || (S.page !== "meetings" && S.page !== "live") || S.offline) return;
     await loadLive();
-    if (S.page === "meetings") updateMeetings();
+    if (S.page === "meetings" || S.page === "live") updatePage();
   }, LIVE_POLL_MS);
 }
 

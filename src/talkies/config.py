@@ -102,6 +102,9 @@ class BehaviorConfig:
     meeting_detection: str = "notify"
     # A meeting recording running when its call ends stops then, however it was started.
     stop_with_call: bool = True
+    # The live panel (the Mac's floating window over the call: the live transcript and the
+    # meeting's chat) opens by itself when a meeting starts. Linux opens the Meeting page.
+    open_live_panel: bool = False
     # Meeting write-ups on this computer: an OpenAI-compatible server on localhost. Empty finds
     # Ollama, LM Studio or llama-server by itself, and its first model.
     notes_model_url: str = ""
@@ -266,6 +269,7 @@ SWITCHES = (
     "live_words",
     "separate_channels",
     "stop_with_call",
+    "open_live_panel",
     "hold_hotkey",
     "vad_filter",
     "offline",
@@ -429,6 +433,9 @@ live_transcription = true
 meeting_detection = "notify"
 # Stop a meeting recording when the call it records ends (when calls are detected).
 stop_with_call = true
+# Open the live panel (the live transcript and the meeting's chat, over the call) when a
+# meeting starts.
+open_live_panel = false
 # Write up meetings with a model on this computer (Ollama, LM Studio, llama-server). Empty
 # finds one by itself; set e.g. "http://127.0.0.1:11434/v1" and "llama3.2" to choose.
 notes_model_url = ""

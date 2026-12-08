@@ -3241,6 +3241,35 @@ def test_the_channels_switch_is_in_settings(tmp_path, monkeypatch) -> None:
     assert saved == [("behavior", "separate_channels", True)]
 
 
+def test_the_live_panel_switch_is_in_settings_and_in_the_status(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    saved: list[tuple[str, str, object]] = []
+    monkeypatch.setattr("talkies.daemon.save_setting", lambda *a: saved.append(a))
+    assert instance.status()["open_live_panel"] is False
+    assert instance.set_option("open_live_panel", True)["value"] is True
+    assert saved == [("behavior", "open_live_panel", True)]
+    # The menu bar app (and the Linux tray) reads it from the status as a meeting starts.
+    assert instance.status()["open_live_panel"] is True
+    with pytest.raises(ValueError):
+        instance.set_option("open_live_panel", "yes")
+
+
+def test_control_command_l_asks_the_menu_bar_app_for_its_live_panel(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    asked: list[object] = []
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
+    monkeypatch.setattr("talkies.macos_app.post_toggle_live_panel", lambda: asked.append("mac"))
+    # As the key listener sends it, without starting or stopping anything.
+    request = {"command": "live_panel", "mode": "dictation", "source": "hotkey"}
+    assert instance.handle(request) == {"ok": True}
+    assert asked == ["mac"] and instance.active is None
+    # Linux has no panel: the window opens on the Meeting page.
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", False)
+    monkeypatch.setattr("talkies.daemon.show_window", lambda page, url: asked.append(page))
+    assert instance.handle(request) == {"ok": True}
+    assert asked == ["mac", "meetings"]
+
+
 def test_a_saved_meeting_is_filed_by_the_folder_rules(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = _live_meeting(tmp_path, monkeypatch)

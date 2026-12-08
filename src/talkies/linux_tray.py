@@ -64,8 +64,10 @@ from .macos_app import (
     MenuState,
     hold_hint,
     key_label,
+    meeting_started,
     menu_items,
     mode_request,
+    opens_live_panel,
     primary_request,
 )
 
@@ -122,8 +124,15 @@ REQUESTS = {
     "copyLast:": {"command": "copy_last"},
     "pasteContext:": {"command": "paste_context"},
 }
-# Actions that open the Talkies window, and on which page (None: the page it was on).
-WINDOW_PAGES = {"openWindow:": None, "openShortcuts:": "shortcuts", "openSettings:": "settings"}
+# Actions that open the Talkies window, and on which page (None: the page it was on). Linux
+# has no floating live panel: Show Live Panel opens the Meeting page, with the same transcript
+# and chat.
+WINDOW_PAGES = {
+    "openWindow:": None,
+    "openShortcuts:": "shortcuts",
+    "openSettings:": "settings",
+    "toggleLivePanel:": "meetings",
+}
 
 
 # --- the menu, from the Mac's -------------------------------------------------------------------
@@ -434,6 +443,7 @@ class TrayIcon:
         self.exported = False
         self.visible = False  # a watcher is showing the item: worth polling for
         self._poll: threading.Thread | None = None
+        self.meeting: str | None = None  # the meeting the last status had (meeting_started)
 
     # ---- on the bus -----------------------------------------------------------------------------
 
@@ -492,9 +502,19 @@ class TrayIcon:
                 )
                 self._poll.start()
             self.refresh()
+            self.follow_meetings()
         except Exception:
             LOG.exception("Refreshing the top-bar icon failed")
         return True  # keep the timer
+
+    def follow_meetings(self) -> None:
+        """A meeting has started and Settings says to open the live panel: the Meeting page
+        opens in its place, once for each meeting."""
+
+        status = self.core.last_good_status
+        if opens_live_panel(self.meeting, status):
+            self.open_window(WINDOW_PAGES["toggleLivePanel:"])
+        self.meeting = meeting_started(status)
 
     def _poll_once(self) -> None:
         try:

@@ -277,6 +277,7 @@ def test_menu_at_rest_is_the_shipping_menu_in_the_spec_order() -> None:
         "Copy Last Transcript",
         "—",
         "Open Talkies…",
+        "Show Live Panel",
         "Shortcuts…",
         "—",
         "Permissions: All Allowed",
@@ -338,6 +339,7 @@ def test_menu_while_dictating_matches_the_spec() -> None:
         "Copy Last Transcript",
         "—",
         "Open Talkies…",
+        "Show Live Panel",
         "Shortcuts…",
         "—",
         "Permissions: All Allowed",
@@ -353,6 +355,120 @@ def test_menu_while_dictating_matches_the_spec() -> None:
     for title in ("Record Voice Note", "Record Meeting", "Paste Last Transcript"):
         assert not by_title[title].enabled
     assert by_title["Open at Login"].checked is False
+
+
+def test_the_live_panel_item_is_checked_while_the_panel_is_open() -> None:
+    status = {"ok": True, "state": "idle", "permissions": GRANTED}
+    state = macos_app.menu_state(status, microphone="granted")
+
+    def item(**kwargs):
+        items = macos_app.menu_items(state, status, microphone="granted", **kwargs)
+        return next(entry for entry in items if entry.title == "Show Live Panel")
+
+    shown, hidden = item(live_panel=True), item(live_panel=False)
+    assert (shown.action, shown.key, shown.modifiers) == ("toggleLivePanel:", "l", "ctrl+cmd")
+    assert shown.enabled and shown.checked is True
+    assert hidden.enabled and hidden.checked is False
+    # Without a panel to check (the Linux tray), a plain item.
+    assert item().checked is None
+    # Offered while Talkies records, and while it isn't running (the panel says it's starting).
+    recording = {"ok": True, "state": "recording", "mode": "meeting", "permissions": GRANTED}
+    items = macos_app.menu_items(macos_app.menu_state(recording), recording, live_panel=True)
+    assert next(entry for entry in items if entry.title == "Show Live Panel").enabled
+    items = macos_app.menu_items(macos_app.menu_state(None), {}, live_panel=False)
+    assert next(entry for entry in items if entry.title == "Show Live Panel").enabled
+
+
+def test_the_live_panel_shortcut_is_no_other_items() -> None:
+    status = {"ok": True, "state": "recording", "mode": "meeting", "permissions": GRANTED}
+    items = macos_app.menu_items(macos_app.menu_state(status), status, live_panel=False)
+    keys = [(entry.key, entry.modifiers) for entry in items if entry.key]
+    assert len(keys) == len(set(keys))
+    assert ("l", "ctrl+cmd") in keys
+    # And Control+Command+L works anywhere: the daemon's key listener hears it, as ⌃⌘M.
+    from talkies import macos
+
+    assert "live_panel" in macos.MAC_COMMAND_SHORTCUTS.values()
+    assert "Control+Super+l" in macos.MAC_RESERVED_SHORTCUTS.values()
+
+
+def test_the_live_panel_page_is_the_compact_live_view() -> None:
+    url = macos_app.live_panel_url("http://127.0.0.1:8765/", "k" * 40)
+    assert url == f"http://127.0.0.1:8765/?shell=mac&compact=1#t={'k' * 40}&page=live"
+    assert macos_app.live_panel_url("http://127.0.0.1:9000/", None) == (
+        "http://127.0.0.1:9000/?shell=mac&compact=1#live"
+    )
+    # The window's own address is unchanged.
+    assert "compact" not in macos_app.window_url("http://127.0.0.1:8765/", view="meetings")
+
+
+def test_the_live_panel_first_opens_in_the_top_right_corner() -> None:
+    # A 1440 x 900 screen whose menu bar takes 25 points: AppKit's visible frame, y up.
+    x, y, width, height = macos_app.live_panel_rect((0, 0, 1440, 875))
+    assert (width, height) == macos_app.LIVE_PANEL_METRICS["default_size"] == (360, 520)
+    assert (x + width, y + height) == (1440 - 20, 875 - 20)
+    # A second screen to the left, and one too small for the default size.
+    assert macos_app.live_panel_rect((-1920, 0, 1920, 1080))[0] == -20 - 360
+    assert macos_app.live_panel_rect((0, 0, 300, 400)) == (20, 20, 260, 360)
+
+
+def test_the_live_panel_remembers_where_it_was_put(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    path = macos_app.live_panel_frame_path()
+    assert path == tmp_path / "talkies" / "live-panel-frame"
+    assert path != macos_app.window_frame_path()
+    assert macos_app.load_window_frame(path) is None
+    macos_app.save_window_frame("1060 340 360 520 0 0 1440 875 ", path)
+    assert macos_app.load_window_frame(path) == "1060 340 360 520 0 0 1440 875"
+
+
+def test_the_live_panel_opens_once_when_a_meeting_starts() -> None:
+    meeting = {
+        "ok": True,
+        "state": "recording",
+        "mode": "meeting",
+        "started_at": "2026-12-08T10:00:00-05:00",
+        "open_live_panel": True,
+    }
+    idle = {"ok": True, "state": "idle", "open_live_panel": True}
+    assert macos_app.meeting_started(meeting) == "2026-12-08T10:00:00-05:00"
+    assert macos_app.meeting_started(idle) is None
+    assert macos_app.meeting_started({**meeting, "mode": "dictation"}) is None
+    assert macos_app.opens_live_panel(None, meeting)
+    # The same meeting again (the user closed the panel): it stays closed.
+    assert not macos_app.opens_live_panel("2026-12-08T10:00:00-05:00", meeting)
+    # The next meeting opens it again; the setting off, or a dictation, never does.
+    later = {**meeting, "started_at": "2026-12-08T11:00:00-05:00"}
+    assert macos_app.opens_live_panel("2026-12-08T10:00:00-05:00", later)
+    assert not macos_app.opens_live_panel(None, {**meeting, "open_live_panel": False})
+    assert not macos_app.opens_live_panel(
+        None, {key: v for key, v in meeting.items() if key != "open_live_panel"}
+    )
+    assert not macos_app.opens_live_panel(None, {**meeting, "mode": "note"})
+    assert not macos_app.opens_live_panel(None, idle)
+    assert not macos_app.opens_live_panel(None, {})
+
+
+def test_the_live_panel_loads_its_page_once_talkies_answers() -> None:
+    from talkies.macos_live_panel import live_panel_target
+
+    base, key = "http://127.0.0.1:8765/", "k" * 40
+    page = macos_app.live_panel_url(base, key)
+    # Before Talkies answers: the placeholder, once.
+    assert live_panel_target(None, None, False, None) == "placeholder"
+    assert live_panel_target("placeholder", None, False, None) is None
+    assert live_panel_target("placeholder", base, False, key) is None
+    # Then the page, once.
+    assert live_panel_target("placeholder", base, True, key) == page
+    assert live_panel_target(page, base, True, key) is None
+    # A status that comes late (the daemon saving a long meeting) keeps the page shown.
+    assert live_panel_target(page, base, False, key) is None
+    # A restarted daemon (a new key, another port) loads the page again; so does a failed load.
+    assert live_panel_target(page, base, True, "n" * 40) == macos_app.live_panel_url(base, "n" * 40)
+    assert live_panel_target(page, "http://127.0.0.1:9000/", True, key) == (
+        macos_app.live_panel_url("http://127.0.0.1:9000/", key)
+    )
+    assert live_panel_target(None, base, True, key) == page
 
 
 def test_menu_while_recording_a_meeting_offers_the_meeting_so_far() -> None:

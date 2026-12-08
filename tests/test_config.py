@@ -160,6 +160,23 @@ def test_meeting_channels_are_mixed_unless_set_apart(tmp_path: Path) -> None:
     assert load_config(path).behavior.separate_channels is True
 
 
+def test_the_live_panel_opens_by_itself_only_when_turned_on(tmp_path: Path) -> None:
+    import tomllib
+
+    from talkies.config import DEFAULT_CONFIG, SWITCHES, section_of, switch_values
+
+    assert tomllib.loads(DEFAULT_CONFIG)["behavior"]["open_live_panel"] is False
+    missing = load_config(tmp_path / "missing.toml")
+    assert missing.behavior.open_live_panel is False
+    # A switch the window changes without a restart, kept in [behavior].
+    assert "open_live_panel" in SWITCHES and section_of("open_live_panel") == "behavior"
+    assert switch_values(missing)["open_live_panel"] is False
+    path = tmp_path / "config.toml"
+    path.write_text("[behavior]\nopen_live_panel = true\n", encoding="utf-8")
+    assert load_config(path).behavior.open_live_panel is True
+    assert switch_values(load_config(path))["open_live_panel"] is True
+
+
 def test_the_default_config_names_the_background() -> None:
     import tomllib
 

@@ -159,6 +159,7 @@ _FN_KEYCODE = 63
 _GLOBE_KEYCODE = 179
 _C_KEYCODE = 8
 _M_KEYCODE = 46  # kVK_ANSI_M
+_L_KEYCODE = 37  # kVK_ANSI_L
 _SHIFT_FLAG = 0x00020000  # kCGEventFlagMaskShift
 _CONTROL_FLAG = 0x00040000  # kCGEventFlagMaskControl
 _OPTION_FLAG = 0x00080000  # kCGEventFlagMaskAlternate
@@ -171,6 +172,7 @@ MAC_COMMAND_SHORTCUTS: dict[int, str] = {
     _V_KEYCODE: "paste_last",
     _C_KEYCODE: "copy_last",
     _M_KEYCODE: "paste_context",  # the meeting so far, into an assistant's chat box
+    _L_KEYCODE: "live_panel",  # shows or hides the menu bar app's live panel
 }
 
 
@@ -179,6 +181,7 @@ MAC_RESERVED_SHORTCUTS = {
     "Paste last transcript": "Control+Super+v",
     "Copy last transcript": "Control+Super+c",
     "Paste meeting so far": "Control+Super+m",
+    "Show live panel": "Control+Super+l",
 }
 # A transform shortcut's modifiers (hotkeys.GENERIC_MODIFIERS) as the flags a key event has.
 _GENERIC_FLAGS = {

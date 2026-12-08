@@ -1308,6 +1308,8 @@ class TalkiesService:
             "meeting_detected": (
                 self.meeting_watcher.current.app if self.meeting_watcher.current else None
             ),
+            # The menu bar app (and the Linux tray) opens the live panel when a meeting starts.
+            "open_live_panel": self.config.behavior.open_live_panel,
             "writing_up": sorted(self._writing_up),
             # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
             "learned": len(self._learned),
@@ -6498,6 +6500,9 @@ class TalkiesService:
             # Settings' Reset: the pill forgets where it was dragged to (a pill that is up moves).
             reset_pill_position()
             return {"ok": True}
+        if command == "live_panel":
+            # Control+Command+L (the Mac's event tap): the menu bar app shows or hides its panel.
+            return toggle_live_panel(self.dashboard_url)
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
             return self.download_model(meetings=request.get("for") == "meetings")
@@ -6825,6 +6830,23 @@ def show_window(page: str, dashboard_url: str | None) -> None:
             LOG.warning("Couldn't open the window on %s", page, exc_info=True)
 
     threading.Thread(target=show, name="talkies-show-window", daemon=True).start()
+
+
+def toggle_live_panel(dashboard_url: str | None) -> dict[str, Any]:
+    """Show or hide the live panel, which the menu bar app holds (macos_app); Linux has no
+    panel, and shows the Meeting page instead."""
+
+    if not IS_MACOS:
+        show_window("meetings", dashboard_url)
+        return {"ok": True}
+    try:
+        from .macos_app import post_toggle_live_panel
+
+        post_toggle_live_panel()
+    except Exception as exc:  # noqa: BLE001 - the panel is a courtesy, as the window is
+        LOG.warning("Couldn't reach the menu bar app for the live panel: %s", exc)
+        return {"ok": False, "error": "Couldn't reach Talkies in the menu bar"}
+    return {"ok": True}
 
 
 def open_permissions() -> dict[str, Any]:

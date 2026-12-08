@@ -894,7 +894,9 @@ while transcribing. The menu has **Start Dictation** (or **Stop and Paste**), **
 Note**, **Record Meeting** (named after a call Talkies noticed, such as **Record Zoom Meeting**),
 **Cancel Recording**, **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Transcript** (⌃⌘C),
-**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), the
+**Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small
+window that floats over the call, where macOS allows it over a full-screen Zoom; checked while
+it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
 permission status, **Open at Login**, and **Quit Talkies**, which also stops the background
 service. `talkies dashboard` opens the same window from a terminal.
 
