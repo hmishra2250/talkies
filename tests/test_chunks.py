@@ -243,6 +243,7 @@ def test_a_piece_left_without_words_is_transcribed_again_in_halves(monkeypatch) 
         return [(0.0, seconds, f"said {len(lengths)}", [0.5, 1.0])]
 
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)  # word times: pieces can overlap
+    monkeypatch.setattr(parakeet, "_release_memory", lambda: None)  # fake recognizer has no GPU
     monkeypatch.setattr(transcriber, "_recognise", recognise)
     found = transcriber.transcribe_words(samples)
     # Both pieces came back empty, and each was transcribed again in pieces half as long.
