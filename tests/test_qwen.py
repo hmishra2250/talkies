@@ -603,3 +603,25 @@ def test_a_worker_that_stops_reading_times_out_and_the_next_request_starts_anoth
         assert engine.loaded is False
     finally:
         engine.close()
+
+
+def test_where_it_cant_run_a_qwen_in_the_config_downloads_whisper_instead(monkeypatch) -> None:
+    _have(monkeypatch, "small")
+    monkeypatch.setattr(qwen, "unsupported", lambda: "Qwen3-ASR needs a Mac with Apple silicon")
+    config = TranscriptionConfig(model=QWEN, language="hi")
+    assert speech_model.wanted(config) == "small"
+
+
+def test_download_model_fetches_again_when_the_weights_are_incomplete(monkeypatch, capsys) -> None:
+    from talkies import cli
+
+    monkeypatch.setattr(qwen, "runtime_installed", lambda: True)
+    monkeypatch.setattr(qwen, "weights_here", lambda: False)
+    monkeypatch.setattr(speech_model, "local_path", lambda _name: Path("/weights"))
+    fetched = []
+    monkeypatch.setattr(
+        speech_model, "fetch", lambda name, **kw: fetched.append(name) or Path("/ready")
+    )
+    assert cli._download_model(QWEN) == 0
+    assert fetched == [QWEN]
+    assert "Already available" not in capsys.readouterr().out

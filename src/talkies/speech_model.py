@@ -63,7 +63,8 @@ def runnable(config: TranscriptionConfig) -> list[str]:
     names = [
         name
         for name in candidates(config)
-        if not parakeet.is_parakeet(name) or parakeet.runtime_installed()
+        if (not parakeet.is_parakeet(name) or parakeet.runtime_installed())
+        and not (qwen.is_qwen(name) and qwen.unsupported())  # its PyTorch can't run here
     ]
     return names or [whisper_stand_in(config)]
 

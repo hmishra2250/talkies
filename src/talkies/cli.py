@@ -623,7 +623,9 @@ def _download_model(model: str) -> int:
     if qwen.is_qwen(model) and not qwen.runtime_installed():
         print(f"Installing {qwen.LABEL}'s runtime (PyTorch, a gigabyte or more) with uv…")
     path = speech_model.local_path(model)
-    if path is not None and (not qwen.is_qwen(model) or qwen.runtime_installed()):
+    if path is not None and (
+        not qwen.is_qwen(model) or (qwen.runtime_installed() and qwen.weights_here())
+    ):
         print(f"Already available offline: {model}")
     else:
         print(f"Downloading {model} for offline use…")

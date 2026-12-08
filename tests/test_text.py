@@ -697,3 +697,25 @@ def test_only_devanagari_gets_a_danda_in_formal() -> None:
     from talkies.text import apply_style
 
     assert apply_style("வணக்கம்", "formal") == "வணக்கம்."  # Tamil: a full stop, as before
+
+
+def test_a_danda_without_a_space_still_ends_the_sentence_scratch_that_takes_back() -> None:
+    from talkies.text import normalize_text
+
+    said = "पहली बात।दूसरी बात। Scratch that। तीसरी बात।"
+    assert normalize_text(said, backtrack=True) == "पहली बात। तीसरी बात।"
+
+
+def test_actually_after_a_hindi_sentence_starts_new_words() -> None:
+    from talkies.text import normalize_text
+
+    said = "कुल 5 हैं। Actually 3 लोग आए।"
+    assert normalize_text(said, backtrack=True) == said
+    assert normalize_text("कल 2 बजे, actually 3 बजे", backtrack=True) == "कल 3 बजे"
+
+
+def test_formal_looks_at_the_last_sentence_for_its_full_stop() -> None:
+    from talkies.text import apply_style
+
+    assert apply_style("ठीक है। வணக்கம்", "formal") == "ठीक है। வணக்கம்."
+    assert apply_style("Done. कल मिलते हैं", "formal") == "Done. कल मिलते हैं।"

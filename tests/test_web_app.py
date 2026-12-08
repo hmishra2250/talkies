@@ -1254,6 +1254,25 @@ return { offered, asked, sent: H.sent("/api/options").map((r) => r.body),
     }
 
 
+def test_the_auto_language_note_names_the_model_at_work(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+const notes = [];
+for (const in_use of ["qwen3-asr-0.6b", "small", "parakeet-tdt-0.6b-v3"]) {
+  speech = { ...speech, language: "auto", model: "qwen3-asr-0.6b", in_use };
+  go("settings");
+  await H.advance(0);
+  const names = ["Qwen3-ASR hears", "Whisper hears", "Parakeet v3 hears"];
+  notes.push(names.find((n) => page().includes(n)));
+}
+return notes;
+""",
+    )
+    assert result == ["Qwen3-ASR hears", "Whisper hears", "Parakeet v3 hears"]
+
+
 def test_cancelling_a_model_download_changes_nothing(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

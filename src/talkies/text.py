@@ -388,12 +388,13 @@ def collapse_repeats(texts: list[str], *, limit: int = 2) -> list[int]:
 # Backtracking: the speaker takes back what they just said.
 _SCRATCH = re.compile(
     # "Delete that file" and "scratch that itch" are not retractions; the others need a pause.
-    r"\bscratch that\b(?! itch)[.!,]?"
-    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,]|\s*$)"
-    r"|(?:(?<=^)|(?<=[.!?,] )|(?<=\n))never ?mind\b[.!,]?",
+    r"\bscratch that\b(?! itch)[.!,।]?"
+    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,।]|\s*$)"
+    r"|(?:(?<=^)|(?<=[.!?,।॥] )|(?<=[।॥])|(?<=\n))never ?mind\b[.!,।]?",
     re.IGNORECASE,
 )
-_BOUNDARY = re.compile(r"[.!?।॥]\s+|\n")
+# A danda ends a Hindi sentence, a space after it or not.
+_BOUNDARY = re.compile(r"[.!?]\s+|[।॥]\s*|\n")
 # "Do not forget that", "don't cancel that": an instruction, not a retraction.
 _NEGATED = re.compile(
     r"\b(?:not|never|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot"
@@ -473,7 +474,9 @@ def _correct(value: str) -> str:
         # sentence begins new words, it doesn't correct the finished sentence.
         if before.rstrip()[-1:] in ".!?" and match.group(0).lstrip(" ,")[:1].isupper():
             continue
-        restated = re.match(r"[^.,!?;\n]+", tail)
+        if before.rstrip()[-1:] in "।॥":  # after a Hindi sentence: new words, as above
+            continue
+        restated = re.match(r"[^.,!?;।॥\n]+", tail)
         if not restated:
             continue
         new_words = restated.group(0).split()
@@ -487,6 +490,8 @@ def _correct(value: str) -> str:
             word = old_words[index]
             # Never reach back past a full stop into an earlier sentence ("p.m. on" is fine).
             if back > 1 and word[-1:] in ".!?" and old_words[index + 1][:1].isupper():
+                break
+            if back > 1 and word[-1:] in "।॥":
                 break
             first_of_sentence = index == 0 or old_words[index - 1][-1:] in ".!?"
             if kind and _kind(word) == kind and not (kind == "name" and first_of_sentence):
@@ -1239,7 +1244,8 @@ def apply_style(text: str, style: str) -> str:
         list_item = re.match(r"(?:\d+\.|-) ", last)
         if not list_item and not re.search(rf"[.!?:…{_INDIC_FULL_STOP}]$", text.rstrip()):
             # Hindi ends a sentence with a danda.
-            text = text.rstrip() + ("।" if _DEVANAGARI.search(last) else ".")
+            sentence = re.split(r"[.!?।॥]\s*", last.rstrip())[-1]  # the last, unfinished
+            text = text.rstrip() + ("।" if _DEVANAGARI.search(sentence) else ".")
         return text
     if re.search(r"(?<!\.)\.$", text) or re.search(r"(?<!।)।$", text):
         text = text[:-1]
