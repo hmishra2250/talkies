@@ -435,3 +435,64 @@ def test_when_word_times_fail_the_pieces_only_meet(monkeypatch) -> None:
     texts = [text for _s, _e, text in transcriber.transcribe_samples(steady)]
     tail = parakeet.TRAILING_SILENCE
     assert sum(int(text.split()[1]) - tail for text in texts) == len(steady)
+
+
+def test_a_repeated_word_is_paired_by_time_not_only_by_text() -> None:
+    left = [(19.0, 21.0, "go go", [19.25, 19.95])]
+    right = [(19.0, 21.0, "go", [20.02])]
+    assert _seam_text(left, right) == "go go"
+
+
+def test_a_word_after_a_shared_word_is_kept() -> None:
+    left = [(19.0, 21.0, "pay", [19.6])]
+    right = [(19.0, 22.0, "pay now", [19.6, 19.85])]
+    assert _seam_text(left, right) == "pay now"
+
+
+def test_words_start_after_a_space_token() -> None:
+    from types import SimpleNamespace
+
+    tokens = [SimpleNamespace(text=t, start=s) for t, s in [("we", 0.1), (" ", 0.3), ("5", 0.4)]]
+    assert parakeet._word_starts(tokens) == [0.1, 0.4]
+
+
+def test_whisper_times_are_restored_across_the_silence_left_out() -> None:
+    from types import SimpleNamespace
+
+    from talkies.transcriber import _restore
+
+    parts = [
+        {"start": round(2.6 * RATE), "end": round(34.9 * RATE)},
+        {"start": 54.1 * RATE, "end": 56 * RATE},
+    ]
+    segments = [SimpleNamespace(start=1.0, end=32.3), SimpleNamespace(start=32.3, end=32.8)]
+    restored = [(s.start, s.end) for s in _restore(iter(segments), parts)]
+    assert restored == [(3.6, 34.9), (54.1, 54.6)]
+
+
+def test_when_word_times_fail_on_a_retry_the_pieces_only_meet(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    rng = np.random.default_rng(3)
+    steady = (0.05 * rng.standard_normal(40 * RATE)).astype(np.float32)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+    asked = []
+
+    class Model:  # word times: nothing heard the first time, then they fail
+        def with_timestamps(self):
+            asked.append(1)
+            if len(asked) > 1:
+                raise RuntimeError("no timestamps")
+            return SimpleNamespace(
+                recognize=lambda *_a, **_k: SimpleNamespace(text="", tokens=[], timestamps=[])
+            )
+
+        def recognize(self, samples, sample_rate):
+            return f"heard {len(samples)}"
+
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = Model()
+    texts = [text for _s, _e, text in transcriber.transcribe_samples(steady)]
+    tail = parakeet.TRAILING_SILENCE
+    assert len(asked) == 2 and transcriber._untimed
+    assert sum(int(text.split()[1]) - tail for text in texts) == len(steady)

@@ -643,13 +643,36 @@ def whisper_audio(
 
 
 def _restore(segments: Any, parts: list[dict[str, int]] | None) -> Any:
-    """Whisper's segments timed in the whole audio again, when silence was left out of it."""
+    """Whisper's segments timed in the whole audio again, when silence was left out of it: a
+    segment that starts where two parts were joined starts in the second."""
 
     if not parts:
-        return segments
-    from faster_whisper.transcribe import restore_speech_timestamps
+        yield from segments
+        return
+    rate = chunks.SAMPLE_RATE
+    ends, silence, total, previous = [], [], 0, 0
+    for part in parts:
+        total += part["start"] - previous
+        previous = part["end"]
+        ends.append((part["end"] - total) / rate)
+        silence.append(total / rate)
 
-    return restore_speech_timestamps(segments, parts, chunks.SAMPLE_RATE)
+    def restored(time: float, end: bool) -> float:
+        # Times are in hundredths: within half of one of a join is at the join.
+        index = next(
+            (
+                k
+                for k, last in enumerate(ends)
+                if time < last - 0.005 or (end and time <= last + 0.005)
+            ),
+            len(ends) - 1,
+        )
+        return round(time + silence[index], 2)
+
+    for segment in segments:
+        segment.start = restored(float(segment.start), False)
+        segment.end = max(segment.start, restored(float(segment.end), True))
+        yield segment
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:

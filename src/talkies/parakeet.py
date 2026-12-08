@@ -287,9 +287,6 @@ class ParakeetTranscriber:
                 results.append([])
                 continue
             found = self._recognise_pieces(samples, [piece], words=True, careful=careful)
-            if piece.overlaps and self._untimed:
-                # Word times failed after all: start again with pieces that only meet.
-                return self._recognise_all(samples, words=words, careful=careful)
             begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
             gaps = chunks.holes(samples, begin, end, found)
             for hole_start, hole_end in gaps:
@@ -308,6 +305,9 @@ class ParakeetTranscriber:
                     offset=first / SAMPLE_RATE,
                 )
                 found += chunks.within(again, hole_start, hole_end)
+            if self._untimed and (piece.overlaps or gaps):
+                # Word times failed after all: start again with pieces that only meet.
+                return self._recognise_all(samples, words=words, careful=careful)
             if gaps:
                 found = sorted(chunks.split_at(found, [start for start, _end in gaps]), key=_first)
             results.append(found)
@@ -375,7 +375,7 @@ class ParakeetTranscriber:
                 for item in result.sentences
             ]
             return sentences or [(0.0, duration, result.text, None)]
-        if words:
+        if words and not self._untimed:
             # The same decoding, with when each token starts: one segment, words timed.
             try:
                 result = self._model.with_timestamps().recognize(samples, sample_rate=SAMPLE_RATE)
@@ -462,8 +462,14 @@ def _word_starts(tokens: list[Any]) -> list[float] | None:
     """
 
     starts = []
+    space = True  # a word starts at the first token, and after a space
     for token in tokens:
-        if (not starts or str(token.text).startswith(" ")) and str(token.text).strip():
+        text = str(token.text)
+        if (space or text.startswith(" ")) and text.strip():
             starts.append(round(float(token.start), 2))
+        if text.strip():
+            space = text.endswith(" ")
+        elif text:
+            space = True
     text = "".join(str(token.text) for token in tokens)
     return starts if starts and len(starts) == len(text.split()) else None

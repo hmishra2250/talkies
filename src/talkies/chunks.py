@@ -370,12 +370,19 @@ def _seam(
     pairs = _pairs(left, right, ours, theirs)
     paired = set(pairs.values())
 
-    def alone(words: list[_Word], among: range, time: float) -> bool:
+    # The words each piece heard that the other didn't.
+    only_left = [a for a in ours if a not in pairs]
+    only_right = [b for b in theirs if b not in paired]
+
+    def alone(words: list[_Word], among: list[int], time: float) -> bool:
         return not any(abs(words[k].time - time) <= ANCHOR_SECONDS for k in among)
 
-    # Whether each word heard by one piece only should be kept.
-    keep_left = {a: left[a].time < cut or alone(right, theirs, left[a].time) for a in ours}
-    keep_right = {b: right[b].time >= cut or alone(left, ours, right[b].time) for b in theirs}
+    # Whether each of those should be kept: yes on its piece's side of the cut, or where the
+    # other piece heard nothing else.
+    keep_left = {a: left[a].time < cut or alone(right, only_right, left[a].time) for a in only_left}
+    keep_right = {
+        b: right[b].time >= cut or alone(left, only_left, right[b].time) for b in only_right
+    }
     best = None
     for stop in range(low, len(left) + 1):
         for start in range(high + 1):
@@ -386,8 +393,8 @@ def _seam(
                     wrong += 1  # lost, or kept twice
                 elif (a < stop) != ((left[a].time + right[b].time) / 2 < cut):
                     side += 1
-            wrong += sum((a < stop) != keep_left[a] for a in ours if a not in pairs)
-            wrong += sum((b >= start) != keep_right[b] for b in theirs if b not in paired)
+            wrong += sum((a < stop) != keep_left[a] for a in only_left)
+            wrong += sum((b >= start) != keep_right[b] for b in only_right)
             moved = abs(stop - left_bound[1]) + abs(start - right_bound[0])
             key = (wrong, side, moved)
             if best is None or key < best[0]:
@@ -397,33 +404,40 @@ def _seam(
 
 
 def _pairs(left: list[_Word], right: list[_Word], ours: range, theirs: range) -> dict[int, int]:
-    """Which of the first piece's words (by index) the second piece heard too: the same words
-    in the same order at about the same time, or another word in the same place."""
+    """Which of the first piece's words (by index) the second piece heard too, in order: the
+    same word at about the same time, or else another word in its place."""
 
-    from difflib import SequenceMatcher
+    def cost(a: int, b: int) -> int | None:
+        if abs(right[b].time - left[a].time) > SAME_WORD_SECONDS:
+            return None
+        same = _bare(left[a].text) == _bare(right[b].text)
+        return 0 if same and _bare(left[a].text) else 1
 
-    texts = [_bare(left[a].text) for a in ours], [_bare(right[b].text) for b in theirs]
+    # Edit distance, a word left unpaired costing 1 and a pair of different words 1 (so they
+    # are paired rather than both left unpaired), a pair of the same word nothing.
+    rows, columns = len(ours), len(theirs)
+    best = [[0] * (columns + 1) for _ in range(rows + 1)]
+    for i in range(rows + 1):
+        for j in range(columns + 1):
+            if i == 0 or j == 0:
+                best[i][j] = i + j
+                continue
+            options = [best[i - 1][j] + 1, best[i][j - 1] + 1]
+            pair = cost(ours[i - 1], theirs[j - 1])
+            if pair is not None:
+                options.append(best[i - 1][j - 1] + pair)
+            best[i][j] = min(options)
     pairs: dict[int, int] = {}
-    matcher = SequenceMatcher(None, texts[0], texts[1], autojunk=False)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag not in ("equal", "replace"):
-            continue
-        taken: set[int] = set()
-        for i in range(i1, i2):
-            a = ours[i]
-            if tag == "equal":
-                options = [j1 + i - i1]
-            else:
-                options = sorted(
-                    range(j1, j2), key=lambda j: abs(right[theirs[j]].time - left[a].time)
-                )
-            for j in options:
-                b = theirs[j]
-                if j not in taken and abs(right[b].time - left[a].time) <= SAME_WORD_SECONDS:
-                    if texts[0][i] or tag == "equal":
-                        pairs[a] = b
-                        taken.add(j)
-                    break
+    i, j = rows, columns
+    while i and j:
+        pair = cost(ours[i - 1], theirs[j - 1])
+        if pair is not None and best[i][j] == best[i - 1][j - 1] + pair:
+            pairs[ours[i - 1]] = theirs[j - 1]
+            i, j = i - 1, j - 1
+        elif best[i][j] == best[i - 1][j] + 1:
+            i -= 1
+        else:
+            j -= 1
     return pairs
 
 
