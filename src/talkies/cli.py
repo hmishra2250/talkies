@@ -618,12 +618,24 @@ def _download_model(model: str) -> int:
     if parakeet.is_parakeet(model) and not parakeet.runtime_installed():
         print(f"{model} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again")
         return 1
+    from . import qwen
+
+    if qwen.is_qwen(model) and not qwen.runtime_installed():
+        print(f"Installing {qwen.LABEL}'s runtime (PyTorch, a gigabyte or more) with uv…")
     path = speech_model.local_path(model)
-    if path is not None:
+    if path is not None and (
+        not qwen.is_qwen(model) or (qwen.runtime_installed() and qwen.weights_here())
+    ):
         print(f"Already available offline: {model}")
     else:
         print(f"Downloading {model} for offline use…")
-        path = speech_model.fetch(model, terminal=True)
+        try:
+            path = speech_model.fetch(model, terminal=True)
+        except RuntimeError as exc:
+            if not qwen.is_qwen(model):
+                raise
+            print(f"talkies: {exc}", file=sys.stderr)  # uv missing, or its install failed
+            return 1
     print(f"Ready: {path}")
     return 0
 

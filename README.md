@@ -527,6 +527,10 @@ On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 
   all differ.
 - v3 knows 25 European languages; v2 only English. Other European languages use v3 with or
   without a GPU, and other languages (or `language = ""`, any language) use Whisper `small`.
+- For Hindi and Hinglish, Settings suggests Qwen3-ASR 0.6B. On the MUCS Hindi-English test set
+  Whisper `small` made 98% word errors (80 clips) and Qwen3-ASR 54.5% (200 clips); on
+  conversational Hinglish (CoSHE), 87% (10 clips) against 19.8% (40 clips). It is a download you
+  choose: a Hindi setup from before keeps Whisper until you pick Qwen3-ASR.
 - Whisper on the CPU keeps about eight cores busy while it transcribes; Parakeet on the CPU about
   two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8)
   about 1 GB. Each runs in the Talkies process (the recording pill is a second, small process),
@@ -615,8 +619,11 @@ cores while it works); an NVIDIA GPU with CUDA 12's cuBLAS is used for English w
 <details>
 <summary><b>Which languages?</b></summary>
 
-English and 24 other European languages with Parakeet v3; other languages with Whisper `small`.
-Pick one under Settings › Language.
+English and 24 other European languages with Parakeet v3; Hindi, and Hindi mixed with English
+(Hinglish), with Qwen3-ASR 0.6B; other languages with Whisper `small`. Pick one under
+Settings › Language. Choosing Hindi offers Qwen3-ASR's download (about 3 GB with the PyTorch it
+runs on); it writes Hindi words in Devanagari and English words in Latin letters. See
+[Hindi and Hinglish](docs/guide.md#hindi-and-hinglish).
 
 </details>
 

@@ -10,6 +10,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Transcribe files](#transcribe-files)
 - [Coming from Wispr Flow](#coming-from-wispr-flow)
 - [Cancel, undo and corrections](#cancel-undo-and-corrections)
+- [Hindi and Hinglish](#hindi-and-hinglish)
 - [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 - [Meetings](#meetings)
 - [macOS](#macos)
@@ -446,6 +447,52 @@ the window's title and the text it shows, in the background, for that dictation 
   active window only while it still belongs to the app you dictate into (focus can move as the
   helper starts); on Wayland, where Talkies can't tell which window that is, the active one. There is no OCR on Linux:
   there is no built-in text recognition, and a screenshot on Wayland asks you each time.
+
+## Hindi and Hinglish
+
+For Hindi, and Hindi mixed with English in one sentence (Hinglish), Talkies uses Qwen3-ASR 0.6B,
+Qwen's open speech model (Apache-2.0), pinned to one revision. It writes Hindi words in
+Devanagari and English words in Latin letters, as people type Hinglish: "मुझे कल की meeting के
+लिए slides बनानी हैं।"
+
+Choose **Hindi** under Settings › Language. Talkies asks before it downloads anything: **Download
+and use** fetches the model (1.9 GB) and the PyTorch runtime it runs on (about 1.1 GB on a Mac,
+1.4 GB on Linux, more with an NVIDIA GPU) into an environment of its own, made with
+[uv](https://docs.astral.sh/uv/). The Speech model picker marks Qwen3-ASR as suggested for Hindi.
+Nothing switches by itself: a Hindi setup from before keeps Whisper until you choose Qwen3-ASR,
+and English keeps Parakeet. From a terminal:
+
+```bash
+talkies download-model qwen3-asr-0.6b
+talkies transcribe call.wav --model qwen3-asr-0.6b
+```
+
+It runs in a process of its own: on a Mac with Apple silicon and macOS 14 or later on the GPU
+(MPS, 16-bit), on Linux on an NVIDIA GPU where there is one, otherwise on the CPU. Intel Macs and
+macOS 13 can't run the PyTorch it needs, so Settings doesn't offer it there. It hears which
+language is spoken. Audio over 25 s goes in pieces cut at the quietest moment before 25 s, with
+no gaps between them; as with Parakeet, a piece is left out only when no quarter second of it
+rises above silence.
+
+Measured on an M5 Mac with public test sets:
+
+| | Whisper `small` (before) | Qwen3-ASR 0.6B |
+| --- | --- | --- |
+| Conversational Hinglish (CoSHE) | 87% word errors (10 clips) | 19.8% (40 clips) |
+| Technical tutorials (MUCS Hindi-English test) | 98% (80 clips) | 54.5% (200 clips) |
+| English words kept in Latin letters (MUCS) | 2% | 52% |
+| Text on 16 clips of silence and noise | – | 1 |
+| A clip under 15 s, median | 13 s | 0.7 s |
+
+Run through `talkies transcribe` itself (its pieces, its cleanup), Qwen3-ASR made 18.9% errors
+on the CoSHE clips, 54.5% on MUCS and no text on all 16 silence clips; a clip under 15 s took
+1.0 s at the median and 2.4 s at the 95th percentile, the time the command reports per file.
+
+Cleanup keeps to what fits Hindi: um and uh go, the dictionary and snippets work in Devanagari
+too, and a Formal style ends a Hindi sentence with a danda (।). The verbal-tic rules, learned on
+English, are not run on a dictation with Devanagari in it, since a word said twice is often
+grammar in Hindi ("धीरे धीरे"). The Linux build is unit-tested; the measurements above are from
+a Mac.
 
 ## Compare models and benchmark your voice
 
@@ -1011,7 +1058,7 @@ Useful defaults:
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
-| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), or `"parakeet-tdt-0.6b-v2"` |
+| `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
 | `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |
@@ -1056,6 +1103,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
 | Speech and voice models | `~/.cache/huggingface/` |
+| Qwen3-ASR's runtime (when you download it) | `~/.local/share/talkies/runtimes/qwen3-asr/` |
 | Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
 | Meeting chats; the empty folder each chat's CLI runs in | `~/.local/state/talkies/chats/`; `~/.local/state/talkies/chat-sessions/` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |

@@ -5,6 +5,15 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+# The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
+# and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
+# "म", "न" to it), so a word boundary would fall inside a Hindi word.
+INDIC = "\u0900-\u0963\u0966-\u0dff"
+_INDIC_LETTER = re.compile(f"[{INDIC}]")
+_INDIC_FULL_STOP = "।॥"
+# Hindi (and Marathi, Nepali) letters: the scripts whose sentences end with a danda.
+_DEVANAGARI = re.compile("[\u0900-\u0963\u0966-\u097f]")
+
 SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
     (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
@@ -379,12 +388,13 @@ def collapse_repeats(texts: list[str], *, limit: int = 2) -> list[int]:
 # Backtracking: the speaker takes back what they just said.
 _SCRATCH = re.compile(
     # "Delete that file" and "scratch that itch" are not retractions; the others need a pause.
-    r"\bscratch that\b(?! itch)[.!,]?"
-    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,]|\s*$)"
-    r"|(?:(?<=^)|(?<=[.!?,] )|(?<=\n))never ?mind\b[.!,]?",
+    r"\bscratch that\b(?! itch)[.!,।]?"
+    r"|\b(?:delete|strike|forget|cancel) that(?:[.!,।]|\s*$)"
+    r"|(?:(?<=^)|(?<=[.!?,।॥] )|(?<=[।॥])|(?<=\n))never ?mind\b[.!,।]?",
     re.IGNORECASE,
 )
-_BOUNDARY = re.compile(r"[.!?]\s+|\n")
+# A danda ends a Hindi sentence, a space after it or not.
+_BOUNDARY = re.compile(r"[.!?]\s+|[।॥]\s*|\n")
 # "Do not forget that", "don't cancel that": an instruction, not a retraction.
 _NEGATED = re.compile(
     r"\b(?:not|never|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot"
@@ -438,14 +448,14 @@ def _scratch(value: str) -> str:
             continue
         before = value[: match.start()].rstrip(" ,")
         after = value[match.end() :].lstrip(" ,")
-        if before and before[-1] in ".!?\n":
+        if before and before[-1] in ".!?।॥\n":
             # "Meet at noon. Scratch that." takes back the whole previous sentence.
             before = before[:-1].rstrip()
         ends = [boundary.end() for boundary in _BOUNDARY.finditer(before)]
         kept = before[: ends[-1]] if ends else ""
         if kept and kept[-1] not in " \n":
             kept += " "
-        if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?" or kept.endswith("\n")):
+        if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?।॥" or kept.endswith("\n")):
             after = after[0].upper() + after[1:]
         value = (kept + after).strip() if kept.strip() else after
         position = 0
@@ -464,7 +474,9 @@ def _correct(value: str) -> str:
         # sentence begins new words, it doesn't correct the finished sentence.
         if before.rstrip()[-1:] in ".!?" and match.group(0).lstrip(" ,")[:1].isupper():
             continue
-        restated = re.match(r"[^.,!?;\n]+", tail)
+        if before.rstrip()[-1:] in "।॥":  # after a Hindi sentence: new words, as above
+            continue
+        restated = re.match(r"[^.,!?;।॥\n]+", tail)
         if not restated:
             continue
         new_words = restated.group(0).split()
@@ -478,6 +490,8 @@ def _correct(value: str) -> str:
             word = old_words[index]
             # Never reach back past a full stop into an earlier sentence ("p.m. on" is fine).
             if back > 1 and word[-1:] in ".!?" and old_words[index + 1][:1].isupper():
+                break
+            if back > 1 and word[-1:] in "।॥":
                 break
             first_of_sentence = index == 0 or old_words[index - 1][-1:] in ".!?"
             if kind and _kind(word) == kind and not (kind == "name" and first_of_sentence):
@@ -749,13 +763,17 @@ def format_lists(text: str) -> str:
 
 # A word as the dictionary spells it: letters of any alphabet ("José", "Zoë"), digits, and
 # the joins in terms such as C++, C#, node.js and o'clock.
-_VOCABULARY_TOKEN = re.compile(r"[^\W_](?:[^\W_]|['+#.-])*(?:[^\W_]|[+#])|[^\W_]")
+# A Devanagari (or other Indic) word keeps its vowel signs and virama, which \w doesn't match.
+_LETTER = rf"(?:[^\W_]|[{INDIC}])"
+_VOCABULARY_TOKEN = re.compile(rf"{_LETTER}(?:{_LETTER}|['+#.-])*(?:{_LETTER}|[+#])|{_LETTER}")
 
 
 def _squash(text: str) -> str:
     # Accents go too, so "José" heard as "Jose" is still the dictionary's José.
+    # An Indic vowel sign or virama is part of the word, not an accent: "कमला" isn't "कमल".
     plain = unicodedata.normalize("NFKD", text.casefold())
-    return re.sub(r"[\W_]", "", "".join(c for c in plain if not unicodedata.combining(c)))
+    kept = "".join(c for c in plain if not unicodedata.combining(c) or _INDIC_LETTER.match(c))
+    return re.sub(rf"[^\w{INDIC}]|_", "", kept)
 
 
 def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
@@ -1224,10 +1242,12 @@ def apply_style(text: str, style: str) -> str:
         text = text[:1].upper() + text[1:]
         last = text.rstrip().split("\n")[-1]
         list_item = re.match(r"(?:\d+\.|-) ", last)
-        if not list_item and not re.search(r"[.!?:…]$", text.rstrip()):
-            text = text.rstrip() + "."
+        if not list_item and not re.search(rf"[.!?:…{_INDIC_FULL_STOP}]$", text.rstrip()):
+            # Hindi ends a sentence with a danda.
+            sentence = re.split(r"[.!?।॥]\s*", last.rstrip())[-1]  # the last, unfinished
+            text = text.rstrip() + ("।" if _DEVANAGARI.search(sentence) else ".")
         return text
-    if re.search(r"(?<!\.)\.$", text):
+    if re.search(r"(?<!\.)\.$", text) or re.search(r"(?<!।)।$", text):
         text = text[:-1]
     if style == "lowercase":
 
@@ -1252,7 +1272,7 @@ def apply_snippets(text: str, snippets: dict[str, str]) -> str:
     """
 
     triggers = {
-        tuple(re.findall(r"[\w']+", trigger.lower())): expansion
+        tuple(re.findall(rf"[\w'{INDIC}]+", trigger.lower())): expansion
         for trigger, expansion in snippets.items()
     }
     triggers.pop((), None)
@@ -1260,20 +1280,40 @@ def apply_snippets(text: str, snippets: dict[str, str]) -> str:
         return text
     ordered = sorted(triggers, key=lambda words: (-len(" ".join(words)), words))
     alternatives = "|".join(
-        "(" + r"(?<![\w'])" + _TRIGGER_GAP.join(map(re.escape, words)) + r"(?![\w'])" + ")"
+        "("
+        + rf"(?<![\w'{INDIC}])"
+        + _TRIGGER_GAP.join(map(re.escape, words))
+        + rf"(?![\w'{INDIC}])"
+        + ")"
         for words in ordered
     )
-    whole = re.fullmatch(f"(?:{alternatives})[.!?,;:… ]*", text.strip(), re.IGNORECASE)
+    whole = re.fullmatch(f"(?:{alternatives})[.!?,;:…। ]*", text.strip(), re.IGNORECASE)
     if whole:
         return triggers[ordered[_which(whole, len(ordered))]]
     # One pass, so an expansion is never expanded again. A full stop the transcriber put after
     # a closing snippet would end a URL or a signature, so it goes; ? and ! are the speaker's.
-    combined = re.compile(f"(?:{alternatives})(?P<stop>\\.$)?", re.IGNORECASE)
+    combined = re.compile(f"(?:{alternatives})(?P<stop>[.।]$)?", re.IGNORECASE)
     return combined.sub(lambda match: triggers[ordered[_which(match, len(ordered))]], text)
 
 
 def _which(match: re.Match[str], count: int) -> int:
     return next(index for index in range(count) if match.group(index + 1) is not None)
+
+
+def has_indic(text: str) -> bool:
+    """Written partly in Devanagari (or another Indic script): Hindi, or Hinglish."""
+
+    return bool(_INDIC_LETTER.search(text))
+
+
+def _whole_word(source: str) -> str:
+    """A pattern for ``source`` as a whole word. An end in an Indic script is bounded by its
+    letters and vowel signs, which \\b doesn't know; an end in Latin script is bounded as
+    before."""
+
+    start = rf"(?<![\w{INDIC}])" if _INDIC_LETTER.match(source[:1]) else r"\b"
+    end = rf"(?![\w{INDIC}])" if _INDIC_LETTER.match(source[-1:]) else r"\b"
+    return f"{start}{re.escape(source)}{end}"
 
 
 def normalize_text(
@@ -1291,6 +1331,11 @@ def normalize_text(
     context: list[str] | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
+    if tics and has_indic(value):
+        # Its rules were learned on English: in Hindi a word said twice is often grammar
+        # ("अलग अलग", "धीरे धीरे"), and "like" before a Devanagari word can't be told apart
+        # from an example by its capital.
+        tics = False
     if spoken_commands:
         value = _NEWLINE_WORD.sub("new line", value)
     if fillers:
@@ -1306,7 +1351,7 @@ def normalize_text(
         value = "\n".join(format_lists(line) for line in value.split("\n"))
     for source, target in (replacements or {}).items():
         value = re.sub(
-            rf"\b{re.escape(source)}\b",
+            _whole_word(source),
             lambda _, replacement=target: replacement,
             value,
             flags=re.IGNORECASE,

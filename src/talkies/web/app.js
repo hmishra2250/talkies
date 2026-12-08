@@ -3083,20 +3083,27 @@ function speechRows(speech, service, loaded) {
   }));
   const languageDetail =
     speech.language === "auto"
-      ? "Parakeet v3 hears which of its 25 languages you speak"
+      ? /^qwen3-asr/i.test(speech.in_use || speech.model || "") // the model at work, if one is
+        ? "Qwen3-ASR hears which language you speak"
+        : !speech.in_use || /^(auto|parakeet)/i.test(speech.in_use)
+          ? "Parakeet v3 hears which of its 25 languages you speak"
+          : "Whisper hears which language you speak"
       : speech.language
         ? "The language you dictate in"
         : "Whisper hears which language you speak";
   const models = speech.models || [];
   const model = pending?.key === "model" ? pending.value : speech.model;
+  // A model's note ("Hindi + English, Hinglish"), "suggested" for the language, and whether it
+  // still needs downloading, in one parenthesis.
+  const modelText = (choice) => {
+    if (!choice.speaks) return `${choice.label} (${speech.language === "auto" ? "English only" : `not for ${languageName}`})`;
+    const parts = [choice.note, choice.suggested ? "suggested" : "", choice.downloaded ? "" : `not downloaded${choice.size ? `, ${sizeLabel(choice.size)}` : ""}`].filter(Boolean);
+    return parts.length ? `${choice.label} (${parts.join("; ")})` : choice.label;
+  };
   const modelChoices = models.map((choice) => ({
     value: choice.value,
     disabled: !choice.speaks && choice.value !== speech.model,
-    text: !choice.speaks
-      ? `${choice.label} (${speech.language === "auto" ? "English only" : `not for ${languageName}`})`
-      : choice.downloaded
-        ? choice.label
-        : `${choice.label} (not downloaded${choice.size ? `, ${sizeLabel(choice.size)}` : ""})`,
+    text: modelText(choice),
   }));
   const chosenModel = models.find((choice) => choice.value === speech.model);
   const microphones = speech.microphones || [];
@@ -5283,6 +5290,7 @@ function fmtSeconds(seconds) {
 // A model's short name for the pane: "parakeet-tdt-0.6b-v3" reads as "Parakeet v3".
 function modelName(model) {
   const value = String(model || "");
+  if (/^qwen3-asr/i.test(value)) return "Qwen3-ASR";
   if (/^parakeet/i.test(value)) {
     const version = value.match(/-v(\d+)$/i);
     return version ? `Parakeet v${version[1]}` : "Parakeet";

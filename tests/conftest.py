@@ -12,6 +12,7 @@ from talkies import (
     install,
     macos_notify,
     media,
+    qwen,
     speech_model,
 )
 
@@ -39,6 +40,16 @@ def private_user_folders(monkeypatch, tmp_path_factory):
         folder = root / name.lower()
         folder.mkdir()
         monkeypatch.setenv(name, str(folder))
+
+
+@pytest.fixture(autouse=True)
+def no_hindi_on_this_computer(monkeypatch):
+    """Settings offers Qwen3-ASR with Auto where the computer's languages include Hindi: tests
+    don't depend on the machine they run on. Nor on a Qwen runtime named in the environment."""
+
+    monkeypatch.setattr(qwen, "hindi_detected", lambda: False)
+    monkeypatch.setattr(qwen, "unsupported", lambda: None)  # nor on its processor or macOS
+    monkeypatch.delenv("TALKIES_QWEN_PYTHON", raising=False)
 
 
 @pytest.fixture(autouse=True)

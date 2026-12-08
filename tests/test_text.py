@@ -611,3 +611,111 @@ def test_standard_keeps_words_that_only_look_like_commands_or_tics(kept: str) ->
 )
 def test_standard_still_applies_commands_and_drops_tics(said: str, written: str) -> None:
     assert normalize_text(said, **STANDARD) == written
+
+
+# --- Hindi and Hinglish (invented sentences) ------------------------------------------------------
+
+HINGLISH = [
+    "मुझे कल की meeting के लिए slides बनानी हैं।",
+    "धीरे धीरे करो, कोई जल्दी नहीं है।",
+    "अलग अलग files में data है, like हर team का अपना folder।",
+    "हम हम लोग Friday को deploy करेंगे।",
+    "पहले code review करो, फिर merge करो।",
+    "यह बहुत बहुत अच्छा है, you know, सच में।",
+]
+
+
+def test_hinglish_is_left_as_said_by_every_cleanup_rule() -> None:
+    from talkies.text import normalize_text
+
+    for sentence in HINGLISH:
+        out = normalize_text(
+            sentence,
+            fillers=True,
+            backtrack=True,
+            lists=True,
+            tics=True,
+            vocabulary=["Kubernetes", "Talkies", "प्रिया"],
+            context=["Grafana", "Friday", "Sentry"],
+        )
+        # English tics rules aren't run on Hindi: "अलग अलग" is grammar, not a stutter.
+        assert out == sentence
+
+
+def test_hindi_sentences_end_with_a_danda_in_formal_and_without_in_casual() -> None:
+    from talkies.text import apply_style
+
+    assert apply_style("कल मिलते हैं", "formal") == "कल मिलते हैं।"
+    assert apply_style("कल मिलते हैं।", "formal") == "कल मिलते हैं।"
+    assert apply_style("कल मिलते हैं।", "casual") == "कल मिलते हैं"
+    assert apply_style("Call me at 5", "formal") == "Call me at 5."
+    assert apply_style("ठीक है, see you", "formal") == "ठीक है, see you।"
+
+
+def test_um_is_still_dropped_from_hinglish() -> None:
+    from talkies.text import normalize_text
+
+    assert normalize_text("um, कल call करते हैं", fillers=True) == "कल call करते हैं"
+
+
+def test_a_dictionary_word_in_hindi_replaces_whole_words_only() -> None:
+    from talkies.text import normalize_text
+
+    replacements = {"है": "हैं", "data": "डेटा"}
+    # "हैं" contains "है": a word boundary that \b would put after its vowel sign is not one.
+    assert normalize_text("वो data यहाँ है", replacements=replacements) == "वो डेटा यहाँ हैं"
+    assert normalize_text("वो लोग यहाँ हैं", replacements=replacements) == "वो लोग यहाँ हैं"
+
+
+def test_a_snippet_said_in_hindi_expands() -> None:
+    from talkies.text import normalize_text
+
+    snippets = {"मेरा पता": "221B Example Street"}
+    assert normalize_text("मैंने मेरा पता भेजा", snippets=snippets) == "मैंने 221B Example Street भेजा"
+    assert normalize_text("मेरा पता।", snippets=snippets) == "221B Example Street"
+
+
+def test_a_hindi_dictionary_word_keeps_its_vowel_signs_in_the_spelling_pass() -> None:
+    from talkies.text import normalize_text, vocabulary_terms
+
+    replacements = {"Kamala": "कमला"}
+    vocabulary = vocabulary_terms("", replacements)
+    out = normalize_text("मैं Kamala से मिली", replacements=replacements, vocabulary=vocabulary)
+    assert out == "मैं कमला से मिली"
+    # "कमल" (lotus) is another word, not a near spelling of "कमला".
+    assert normalize_text("मैं कमल से मिली", vocabulary=["कमला"]) == "मैं कमल से मिली"
+
+
+def test_scratch_that_takes_back_only_the_hindi_sentence_before_it() -> None:
+    from talkies.text import normalize_text
+
+    said = "पहली बात। दूसरी बात। Scratch that. तीसरी बात।"
+    assert normalize_text(said, backtrack=True) == "पहली बात। तीसरी बात।"
+
+
+def test_only_devanagari_gets_a_danda_in_formal() -> None:
+    from talkies.text import apply_style
+
+    assert apply_style("வணக்கம்", "formal") == "வணக்கம்."  # Tamil: a full stop, as before
+
+
+def test_a_danda_without_a_space_still_ends_the_sentence_scratch_that_takes_back() -> None:
+    from talkies.text import normalize_text
+
+    said = "पहली बात।दूसरी बात। Scratch that। तीसरी बात।"
+    assert normalize_text(said, backtrack=True) == "पहली बात। तीसरी बात।"
+
+
+def test_actually_after_a_hindi_sentence_starts_new_words() -> None:
+    from talkies.text import normalize_text
+
+    said = "कुल 5 हैं। Actually 3 लोग आए।"
+    assert normalize_text(said, backtrack=True) == said
+    assert normalize_text("कल 2 बजे, actually 3 बजे", backtrack=True) == "कल 3 बजे"
+
+
+def test_formal_looks_at_the_last_sentence_for_its_full_stop() -> None:
+    from talkies.text import apply_style
+
+    assert apply_style("ठीक है। வணக்கம்", "formal") == "ठीक है। வணக்கம்."
+    assert apply_style("Done. कल मिलते हैं", "formal") == "Done. कल मिलते हैं।"
