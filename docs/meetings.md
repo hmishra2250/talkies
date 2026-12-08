@@ -63,8 +63,9 @@ segments become the saved text. Voice notes use the same path in mono, without l
 With the Settings switch "Transcribes your mic and the call separately" on
 (`behavior.separate_channels`, off by default) each chunk's two channels are
 transcribed and hole-filled by themselves and labelled by channel, and "Transcribe again"
-does the same. Scored against AMI's human word transcripts (three excerpts, four chunk
-phases) it kept more words said over the other side (correctly attributed overlap words
+does the same. A side is transcribed wherever it is above silence and not much quieter than
+the other side, not only where the voice detector hears speech: it misses quiet speech.
+Scored against AMI's human word transcripts (three excerpts, four chunk phases) it kept more words said over the other side (correctly attributed overlap words
 36% to 60%) but took 1.58x the wall time live and 1.61x on Transcribe again, past the
 1.5x limit set beforehand, so mixed stays the default.
 
