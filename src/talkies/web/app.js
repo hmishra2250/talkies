@@ -202,6 +202,7 @@ const S = {
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },
   editPending: null, // a CLI chosen to edit text, waiting for the user to confirm what it sends
+  shadowPending: null, // a CLI chosen for the shadow cleanup, waiting for the same
   // Transforms: the form's name, instruction and shortcut, kept across redraws; editing names
   // the transform being changed; txState says how detecting its shortcut went.
   tx: { name: "", text: "", key: "", editing: "" },
@@ -1233,7 +1234,7 @@ function histRow(item, { selectable = false, link = false } = {}) {
   // A word the dictionary corrected is underlined here as in the pane.
   const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
   const html = diff && diff.pairs.length ? diff.html : esc(text);
-  const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}`;
+  const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
@@ -1300,7 +1301,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${learnedCard(item)}
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -1365,6 +1366,34 @@ function spokenEditNote(item, busy) {
     : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
   const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
   return `<p class="why">${what}</p>${undo}`;
+}
+
+/* Shadow cleanup (shadow.py): a second editor's version of a pasted dictation, written in the
+   background to compare with what was pasted. Nothing here changes the dictation. */
+function shadowOf(item) {
+  const s = item.metadata?.shadow;
+  return item.mode === "dictation" && s && typeof s === "object" ? s : null;
+}
+
+// A version that isn't what was pasted (not one that failed, or was cut short).
+function shadowDiffers(item) {
+  const s = shadowOf(item);
+  return Boolean(s && !s.error && typeof s.text === "string" && s.same === false);
+}
+
+function shadowCard(item) {
+  const s = shadowOf(item);
+  if (!s) return "";
+  const who = `<b>Shadow${s.model ? ` (${esc(s.model)})` : ""}</b>`;
+  if (s.error || typeof s.text !== "string") {
+    const error = String(s.error || "no answer");
+    const why = error === "truncated" ? "its answer ran too long, so it wasn’t kept" : esc(error.charAt(0).toLowerCase() + error.slice(1));
+    return `<p class="why">${who}: no version, ${why}.</p>`;
+  }
+  if (s.same) return `<p class="why">${who}: same as pasted.</p>`;
+  // Words only added or only left out count too, as when comparing speech models.
+  const diff = wordDiff(item.text || "", s.text, { removed: true });
+  return `<div class="side-note"><p class="note">${who}</p><div class="txt" style="margin:0">${diff ? diff.html : esc(s.text)}</div><button type="button" class="btn" data-action="copy-shadow">${svg("copy")}Copy</button></div>`;
 }
 
 /* Run the recording through another installed model, beside what was written */
@@ -2965,6 +2994,8 @@ function settingsPage() {
   const options = settings.options || {};
   const cleanupGroup = cleanupSettings(settings);
   if (cleanupGroup) groups.push(cleanupGroup);
+  const shadowing = shadowGroup(settings);
+  if (shadowing) groups.push(shadowing);
   // With a cleanup level, its switches are under Cleanup (shown when it is Custom).
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
   const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["max_dictation_minutes", "typing_wpm"])];
@@ -3607,6 +3638,10 @@ function privacyNote(settings) {
     const company = notes === "claude-cli" ? "Anthropic" : notes === "codex-cli" ? "OpenAI" : notes;
     sent.push(`meetings you write up or ask about go to ${esc(company)}`);
   }
+  const shadow = settings.shadow_provider;
+  if (shadow === "claude" || shadow === "codex") {
+    sent.push(`each dictation goes to ${shadow === "claude" ? "Anthropic" : "OpenAI"} for the shadow cleanup`);
+  }
   if (!sent.length) return `Audio and text stay on ${where()} unless you send them somewhere, and the speech model runs locally.`;
   return `Audio stays on ${where()}, and the speech model runs locally; ${sent.join(", and ")}, as chosen above. Other text stays here unless you send it somewhere.`;
 }
@@ -3639,6 +3674,83 @@ function cleanupSettings(settings) {
       : `A model on ${where()} (Ollama or LM Studio) edits each dictation before it’s pasted. If none is running, it goes in with the Standard cleanup.`;
   }
   return ["Cleanup", rows, note];
+}
+
+/* Shadow cleanup (shadow.py): a second editor cleans up each pasted dictation in the background,
+   and History shows its version under yours, to compare. What's pasted never changes. Claude
+   Code and Codex send every dictation away: choosing one says so and waits for a click, as Edit
+   text with does. */
+const SHADOW_MODEL = {
+  editor: ["Editor file", "The editor’s .gguf file, which llama-server runs on this computer", "/path/to/editor.gguf"],
+  local: ["Model", "Empty uses the server’s first model", "llama3.2"],
+  claude: ["Model", "Empty uses the CLI’s default", "sonnet"],
+  codex: ["Model", "Empty uses the CLI’s default", ""],
+};
+
+function shadowGroup(settings) {
+  const choices = settings.shadow_providers;
+  if (!Array.isArray(choices)) return null; // an older service
+  const saved = settings.shadow_provider || "";
+  const current = S.shadowPending || saved;
+  const options = choices
+    .map((choice) => {
+      const missing = choice.installed === false ? (choice.id === "editor" ? " (needs llama-server)" : " (not installed)") : "";
+      const label = choice.id === "local" ? `A model on ${where()} (Ollama, LM Studio)` : `${choice.label}${missing}`;
+      return `<option value="${esc(choice.id)}"${choice.id === current ? " selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+  const rows = [
+    `<div class="fr"><span><b>Shadow cleanup</b><span class="s">Compare a second cleanup in the background: it never changes what’s pasted</span></span><select class="pop" data-input="shadow-provider" aria-label="Shadow cleanup">${options}</select></div>`,
+  ];
+  const pending = S.shadowPending && choices.find((choice) => choice.id === S.shadowPending);
+  const chosen = choices.find((choice) => choice.id === saved);
+  if (pending) {
+    rows.push(
+      `<div class="fr"><span><b>${esc(pending.consent)}</b></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="shadow-provider-confirm">Use ${esc(pending.name)}</button><button type="button" class="btn" data-action="shadow-provider-cancel">Cancel</button></span></div>`,
+    );
+  } else if (saved && SHADOW_MODEL[saved]) {
+    if (chosen?.consent) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`);
+    const [label, detail, placeholder] = SHADOW_MODEL[saved];
+    const value = settings.options?.shadow_model || "";
+    const typed = "shadow_model" in S.optDraft ? S.optDraft.shadow_model : value;
+    rows.push(
+      `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><input class="field" data-input="option-text" data-key="shadow_model" value="${esc(typed)}" placeholder="${esc(placeholder)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off"></div>`,
+    );
+  }
+  const counts = settings.shadow;
+  if (counts && (saved || counts.compared)) {
+    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different</span></span></div>`);
+  }
+  const never = "Private dictations and meetings never have one.";
+  const note = !saved
+    ? ""
+    : saved === "editor"
+      ? `Experimental. Stays on ${where()}: llama-server starts with the first dictation and stops after 10 idle minutes. ${never}`
+      : saved === "local"
+        ? `Stays on ${where()}. ${never}`
+        : `Each dictation you paste also goes to ${esc(chosen?.company || chosen?.name || saved)}. ${never}`;
+  return ["Shadow cleanup", rows, note];
+}
+
+async function chooseShadowProvider(value) {
+  // Claude Code or Codex sends every dictation away: nothing changes until the user confirms.
+  if (value === "claude" || value === "codex") {
+    S.shadowPending = value;
+    updatePage();
+    return;
+  }
+  await saveShadowProvider(value);
+}
+
+async function saveShadowProvider(value) {
+  S.shadowPending = null;
+  try {
+    const response = await sendJson("/api/options", "POST", { key: "shadow_provider", value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
 }
 
 async function setCleanupLevel(value) {
@@ -3868,6 +3980,8 @@ const OPTIONS = {
   transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
   cloud_edit_timeout_seconds: ["Waits for the rewrite", "Claude Code or Codex; then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],
   edit_provider_model: ["Model", "Empty uses the CLI’s default", "sonnet"],
+  // Drawn by shadowGroup, with SHADOW_MODEL's words for the provider chosen.
+  shadow_model: ["Model", "The shadow cleanup’s model, or the editor’s .gguf file", ""],
   notes_model_url: ["Model server", "Empty finds Ollama, LM Studio or llama-server by itself", "http://127.0.0.1:11434/v1"],
   notes_model: ["Model", "Empty uses the server’s first model", "llama3.2"],
   notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
@@ -4085,6 +4199,9 @@ async function onClick(event) {
     case "copy-notes":
       if (item) await copyItem(item, "notes");
       break;
+    case "copy-shadow":
+      if (item) await copyItem(item, "shadow");
+      break;
     case "edit":
       S.editing = true;
       S.draft = null;
@@ -4219,6 +4336,13 @@ async function onClick(event) {
       break;
     case "edit-provider-cancel":
       S.editPending = null;
+      updatePage();
+      break;
+    case "shadow-provider-confirm":
+      if (S.shadowPending) await saveShadowProvider(S.shadowPending);
+      break;
+    case "shadow-provider-cancel":
+      S.shadowPending = null;
       updatePage();
       break;
     case "tx-edit": {
@@ -4439,6 +4563,10 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "edit-provider") {
     chooseEditProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "shadow-provider") {
+    chooseShadowProvider(event.target.value);
     return;
   }
   if (event.target.dataset.input === "cleanup-level") {
@@ -4731,8 +4859,9 @@ async function withBusy(item, work) {
 async function copyItem(item, what = "text") {
   await withBusy(item, async () => {
     // The service puts the text on the system clipboard, which works in every shell.
-    await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "notes" ? { what } : {});
-    showToast(`${what === "notes" ? "Notes copied" : "Copied"}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
+    await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "text" ? {} : { what });
+    const copied = { notes: "Notes copied", shadow: "Shadow version copied" }[what] || "Copied";
+    showToast(`${copied}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   });
 }
 

@@ -70,6 +70,9 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js), the window's
     # background (Settings, Window).
     elsewhere |= {"cleanup_level", "edit_provider", "background"}
+    # Settings' Shadow cleanup picker; and where llama-server is, which only config.toml sets:
+    # the window never chooses a program for the daemon to run.
+    elsewhere |= {"shadow_provider", "shadow_llama_server"}
     sections = {
         "audio": config_module.AudioConfig,
         "transcription": config_module.TranscriptionConfig,

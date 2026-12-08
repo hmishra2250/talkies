@@ -17,7 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, gnome_window, notefile
+from . import cleanup, gnome_window, notefile, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -413,6 +413,7 @@ class _DashboardContext:
         replacements = getattr(config, "replacements", {}) or {}
         notes_provider = str(getattr(behavior, "notes_provider", "local") or "local")
         edit_provider = str(getattr(behavior, "edit_provider", "local") or "local")
+        shadow_provider = str(getattr(behavior, "shadow_provider", "") or "")
         offered = getattr(self.target, "option_choices", None)
         used = (
             self.store.term_counts(sorted(set(replacements.values())))
@@ -437,6 +438,13 @@ class _DashboardContext:
             "cleanup_level": _cleanup_level(behavior),
             "cleanup_switches": list(cleanup.CLEANUP_SWITCHES),
             "cloud_edit_timeout": getattr(behavior, "cloud_edit_timeout_seconds", None),
+            # Shadow cleanup: who writes it ("" for off), the choices, and this week's counts.
+            "shadow_provider": shadow_provider,
+            "shadow_providers": shadow.provider_choices(
+                shadow_provider,
+                llama_server=str(getattr(behavior, "shadow_llama_server", "") or ""),
+            ),
+            "shadow": self._shadow_stats(),
             # Transforms by name, each with its shortcut ("" for none).
             "named_transforms": [
                 {"name": name, "instruction": instruction, "key": keys.get(name, "")}
@@ -755,6 +763,14 @@ class _DashboardContext:
         if not response.get("ok"):
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error")))
         return self.settings()
+
+    def _shadow_stats(self) -> dict[str, object] | None:
+        """This week's shadow counts, for the line under Settings' switch; None without a store
+        that keeps them."""
+
+        if not hasattr(self.store, "shadow_counts"):
+            return None
+        return {"days": shadow.STATS_DAYS, **shadow.stats(self.store)}
 
     def set_option(self, key: str, value: object) -> dict[str, object]:
         if not hasattr(self.target, "handle"):
@@ -1116,7 +1132,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 transcript_id = self._transcript_id(parsed.path.removesuffix("/paste"))
                 what = self._read_json().get("what") if self._has_body() else None
                 result = self.server.context.repaste(
-                    transcript_id, "notes" if what == "notes" else "text"
+                    transcript_id, str(what) if what in {"notes", "shadow"} else "text"
                 )
                 self._send_json({"ok": True, "result": result})
                 return

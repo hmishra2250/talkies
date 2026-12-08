@@ -1171,6 +1171,52 @@ class TranscriptStore:
                     pruned += 1
         return pruned
 
+    # A dictation's shadow version (shadow.py): one with text, and no error.
+    _SHADOWED = (
+        "mode = 'dictation' AND json_valid(metadata_json) "
+        "AND json_type(metadata_json, '$.shadow.text') = 'text' "
+        "AND json_extract(metadata_json, '$.shadow.error') IS NULL"
+    )
+
+    def shadow_counts(self, since: str) -> dict[str, int]:
+        """Dictations since ``since`` (ISO time) the shadow cleanup compared, how many of those
+        it wrote differently, and how many it couldn't (an error, or cut short). Counts only."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT
+                      coalesce(sum(CASE WHEN {self._SHADOWED} THEN 1 END), 0),
+                      coalesce(sum(CASE WHEN {self._SHADOWED}
+                                   AND json_extract(metadata_json, '$.shadow.same') = 0
+                                   THEN 1 END), 0),
+                      coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.error')
+                                   IS NOT NULL THEN 1 END), 0)
+                   FROM transcripts
+                   WHERE mode = 'dictation' AND julianday(created_at) >= julianday(?)
+                     AND json_valid(metadata_json)
+                     AND json_extract(metadata_json, '$.shadow') IS NOT NULL""",
+                (since,),
+            ).fetchone()
+        return {"compared": int(row[0]), "different": int(row[1]), "failed": int(row[2])}
+
+    def shadowed(self, since: str | None = None) -> list[dict[str, object]]:
+        """The dictations with a shadow version, oldest first, since ``since`` (ISO time) if
+        given; never a private one."""
+
+        clauses = [self._SHADOWED, self._NOT_PRIVATE]
+        parameters: list[object] = []
+        if since:
+            clauses.append("julianday(created_at) >= julianday(?)")
+            parameters.append(since)
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                "SELECT id, created_at, app_name, raw_text, text, metadata_json FROM transcripts "
+                f"WHERE {' AND '.join(clauses)} ORDER BY id",
+                parameters,
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def corrected_pairs(self) -> list[dict[str, str]]:
         with self._connect() as connection:
             rows = connection.execute(

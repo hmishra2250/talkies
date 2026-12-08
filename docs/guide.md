@@ -327,6 +327,29 @@ Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
 If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
 selection is left as it was. Talkies never switches to another provider by itself.
 
+## Shadow cleanup
+
+Settings › Shadow cleanup compares a second editor with the cleanup you use, on what you really
+dictate, without changing anything you paste. Once a dictation is pasted, the shadow editor
+cleans it up again in the background (from what was heard and what was pasted), and History
+shows its version under yours as "Shadow (model)", with the differing words marked and a Copy
+button, or "same as pasted". The History list marks dictations whose shadow differs, and
+Settings counts this week's: compared, and different. Private dictations, meetings and voice
+notes never have one.
+
+- **Talkies cleanup editor** (`"editor"`, experimental): a `.gguf` file (`behavior.shadow_model`)
+  that llama.cpp's `llama-server` runs on this computer. Talkies starts it with the first
+  dictation, on a free loopback port, and stops it after 10 idle minutes.
+- **A model on this computer** (`"local"`): the server that writes meeting notes.
+- **Claude Code** (`"claude"`) or **Codex** (`"codex"`): each dictation you paste is sent to
+  Anthropic or OpenAI; Settings says so and waits for you to confirm.
+
+One dictation is asked at a time; if more arrive than it keeps up with, at most two wait and the
+oldest beyond that is skipped. An answer cut off at its length limit, or more than three times
+the draft's length, is kept as "truncated", never as a version. `talkies shadow export [--since
+7d] [--out FILE]` writes each shadowed dictation (never a private one) as a JSON line, readable
+by you alone: `id`, `created_at`, `app`, `raw_text`, `pasted`, `shadow`, `provider`, `model`.
+
 Measured on an Apple-silicon Mac (December 2026), from start to answer, for a one-sentence edit
 of invented text, through Talkies' own paths (transform of a selection, Command Mode, Polished):
 
@@ -1057,6 +1080,9 @@ Useful defaults:
 | `behavior.edit_provider` | `"local"` | Who edits text (Command Mode, transforms, Rewrite by app, Polished): `"local"`, `"claude-cli"` or `"codex-cli"`; the CLIs send that text to Anthropic or OpenAI. See [Who edits text](#who-edits-text) |
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
+| `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
+| `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
+| `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |

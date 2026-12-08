@@ -268,9 +268,12 @@ def chat(
     timeout: float = 600,
     temperature: float = 0.2,
     history: list[tuple[str, str]] | None = None,
+    finish_reasons: list[str] | None = None,
 ) -> str:
     """One reply from the local model, its thinking left out. ``history`` is a conversation's
-    earlier turns, (role, text) with role "user" or "assistant", sent before ``prompt``."""
+    earlier turns, (role, text) with role "user" or "assistant", sent before ``prompt``.
+    ``finish_reasons`` is given why the model stopped ("stop", or "length" when it was cut
+    short), where the server says."""
 
     if not is_loopback(local.url):
         raise ValueError("The notes model must run on this computer")
@@ -297,6 +300,8 @@ def chat(
         text = reply["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise ValueError("The local model returned no reply") from exc
+    if finish_reasons is not None and isinstance(reply["choices"][0].get("finish_reason"), str):
+        finish_reasons.append(reply["choices"][0]["finish_reason"])
     # A null (JSON null) is no reply, not the word "None".
     if not isinstance(text, str):
         raise ValueError("The local model returned no reply")

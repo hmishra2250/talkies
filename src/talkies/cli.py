@@ -1013,6 +1013,19 @@ def build_parser() -> argparse.ArgumentParser:
     where = moved.add_mutually_exclusive_group(required=True)
     where.add_argument("--to", metavar="FOLDER", help="name or id")
     where.add_argument("--out", action="store_true", help="take them out of their folder")
+    shadows = subparsers.add_parser(
+        "shadow", help="the shadow cleanup's versions of your dictations, for judging offline"
+    )
+    shadows_do = shadows.add_subparsers(dest="action")
+    exported = shadows_do.add_parser(
+        "export", help="write dictations with a shadow version as JSON lines (never private ones)"
+    )
+    exported.add_argument(
+        "--since", default="all", metavar="WHEN", help="7d, 12h, 2w or a date (default: all)"
+    )
+    exported.add_argument(
+        "--out", type=Path, metavar="FILE", help="default: a new file in Talkies' state folder"
+    )
     templates = subparsers.add_parser(
         "templates", help="list, add, change, duplicate or delete write-up templates"
     )
@@ -1322,6 +1335,8 @@ def main(argv: list[str] | None = None) -> int:
         return _history(args)
     if args.command == "folders":
         return _folders(args)
+    if args.command == "shadow":
+        return _shadow(args)
     if args.command == "templates":
         return _templates(args)
     request: dict[str, Any]
@@ -1595,6 +1610,29 @@ def _history(args: argparse.Namespace) -> int:
         preview = str(item["text"]).replace("\n", " ")[:100]
         where = f"  [{item['folder_name']}]" if item.get("folder_name") else ""
         print(f"{item['id']:>4}  {item['created_at']}  {item['mode']:<9}  {preview}{where}")
+    return 0
+
+
+def _shadow(args: argparse.Namespace) -> int:
+    """``talkies shadow export``: the shadow cleanup's versions beside what was heard and pasted,
+    one JSON line each, in a file only the owner can read."""
+
+    from . import shadow
+
+    if args.action != "export":
+        print("talkies: say what to do: talkies shadow export", file=sys.stderr)
+        return 2
+    try:
+        since = shadow.parse_since(args.since)
+    except ValueError as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 2
+    try:
+        path, count = shadow.export(TranscriptStore(), args.out, since)
+    except OSError as exc:
+        print(f"talkies: couldn't write the export: {exc}", file=sys.stderr)
+        return 1
+    print(f"Wrote {count} {'dictation' if count == 1 else 'dictations'} to {path}")
     return 0
 
 

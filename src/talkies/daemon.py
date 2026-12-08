@@ -39,6 +39,7 @@ from . import (
     macos_pasteboard,
     macos_window,
     notefile,
+    shadow,
     speech_model,
     systap,
     wayland,
@@ -69,6 +70,7 @@ from .companion import (
 from .config import (
     CHOICES,
     NUMBERS,
+    SHADOW_PROVIDERS,
     SWITCHES,
     TEXTS,
     Config,
@@ -878,6 +880,9 @@ class TalkiesService:
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
         self._watch_token = 0  # changed when learning is turned off: watches running are void
         self._learned_revision = 0  # changes with every change to the suggestions
+        # Shadow cleanup (shadow.py): a second editor's version of each pasted dictation, written
+        # in the background and kept beside it. Off unless behavior.shadow_provider is set.
+        self.shadow = shadow.ShadowCleanup(self.store, lambda: self.config.behavior)
 
     @property
     def _model_name(self) -> str:
@@ -1309,6 +1314,8 @@ class TalkiesService:
             "learned_revision": self._learned_revision,
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
+            # Shadow cleanup's worker: dictations waiting, and how many were dropped unasked.
+            "shadow": self.shadow.snapshot(),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
             # screen, asked only once it is turned on.
@@ -2568,6 +2575,21 @@ class TalkiesService:
                 ", ".join(
                     f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"
                 ),
+            )
+        if (
+            active.mode == "dictation"
+            and text
+            and not cancelled
+            and not injection_error
+            and transcript_id is not None
+        ):
+            # Pasted (or copied): the shadow cleanup, if on, writes its own version in the
+            # background. Queued and left; it never touches what was pasted.
+            self.shadow.submit(
+                transcript_id,
+                raw_text,
+                text,
+                private=bool(active.private or metadata.get("private")),
             )
         if separating:
             self._separate_voices_later(transcript_id, path, delete_audio=not keep_audio)
@@ -5751,7 +5773,8 @@ class TalkiesService:
         return kept
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
-        """Put a transcript, or a meeting's written notes (``what="notes"``), on the clipboard."""
+        """Put a transcript, a meeting's written notes (``what="notes"``) or a dictation's shadow
+        version (``what="shadow"``) on the clipboard."""
 
         item = self.store.get(transcript_id)
         if what == "notes":
@@ -5759,6 +5782,12 @@ class TalkiesService:
             text = str(metadata.get("summary") or "").strip()
             if not text:
                 raise ValueError("This meeting has no notes written up")
+        elif what == "shadow":
+            metadata = json.loads(item["metadata_json"] or "{}") if item else {}
+            record = metadata.get("shadow") if isinstance(metadata.get("shadow"), dict) else {}
+            text = record.get("text") if isinstance(record.get("text"), str) else ""
+            if not text.strip():
+                raise ValueError("This dictation has no shadow version")
         else:
             if not item or not str(item["text"]):
                 raise ValueError("Transcript is unavailable or empty")
@@ -5900,6 +5929,8 @@ class TalkiesService:
             return self._set_notes_provider(value)
         if key == "edit_provider":
             return self._set_edit_provider(value)
+        if key == "shadow_provider":
+            return self._set_shadow_provider(value)
         if key == "cleanup_level":
             return self._set_cleanup_level(value)
         if key in {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}:
@@ -6183,6 +6214,36 @@ class TalkiesService:
         self.config.behavior.edit_provider = str(value)
         return {"ok": True, "key": "edit_provider", "value": value}
 
+    def _set_shadow_provider(self, value: object) -> dict[str, Any]:
+        """Who writes the shadow cleanup (Settings), or "" for none. The window asks the user to
+        confirm Claude Code or Codex first: every dictation would go to Anthropic or OpenAI."""
+
+        if value not in SHADOW_PROVIDERS:
+            raise ValueError("Shadow cleanup: off, " + ", ".join(SHADOW_PROVIDERS[1:]))
+        if value in shadow.CLI_IDS and cli_provider(shadow.CLI_IDS[str(value)]) is None:
+            raise ValueError(
+                f"{CLI_PROVIDERS[shadow.CLI_IDS[str(value)]][1]} isn't installed on this computer"
+            )
+        if value == "editor" and (
+            shadow.find_llama_server(self.config.behavior.shadow_llama_server) is None
+        ):
+            raise ValueError("llama-server isn't installed: install llama.cpp first")
+        save_setting("behavior", "shadow_provider", str(value))
+        self.config.behavior.shadow_provider = str(value)
+        if value != "editor":
+            self.shadow.stop_if_idle(now=float("inf"))  # llama-server's memory back now
+        return {"ok": True, "key": "shadow_provider", "value": value}
+
+    def shadow_stats(self) -> dict[str, Any]:
+        """Shadow cleanup this week, as Settings says it: counts, and the worker's state."""
+
+        return {
+            "ok": True,
+            **self.shadow.snapshot(),
+            "days": shadow.STATS_DAYS,
+            **shadow.stats(self.store),
+        }
+
     def _set_cleanup_level(self, value: object) -> dict[str, Any]:
         """A cleanup level from Settings: its switches, saved one by one, so a dictation is
         cleaned exactly as those switches clean it (cleanup.py); Custom keeps them as they are."""
@@ -6320,6 +6381,8 @@ class TalkiesService:
             )
         if command == "notes_model":
             return self.notes_model()
+        if command == "shadow_stats":
+            return self.shadow_stats()
         if command == "write_up":
             return self.write_up_meeting(
                 transcript_id=int(request["transcript_id"])
@@ -6505,6 +6568,7 @@ class TalkiesService:
             return {"ok": True, "voice": voice}
         if command in {
             "notes_model",
+            "shadow_stats",
             "write_up",
             "ask_meetings",
             "chat_thread",
@@ -6685,9 +6749,10 @@ class TalkiesService:
                     str(request["model"]) if request.get("model") else None,
                 )
             if command == "paste_transcript":
+                what = request.get("what")
                 return self.copy_transcript(
                     int(request["transcript_id"]),
-                    "notes" if request.get("what") == "notes" else "text",
+                    str(what) if what in {"notes", "shadow"} else "text",
                 )
             if command == "learned":
                 return self.learned()
@@ -6863,6 +6928,7 @@ class Daemon:
         if self.dashboard:
             self.dashboard.shutdown()
             self.dashboard = None
+        self.service.shadow.close()  # llama-server, if the shadow cleanup started it
         stop_overlay()
 
     def _pill_action(self, action: str) -> None:
@@ -7083,6 +7149,7 @@ class Daemon:
                 self.service.prune_audio_if_due()
                 self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
+                self.service.shadow.stop_if_idle()
                 try:
                     self.service.switch_to_downloaded_model()
                 except Exception:

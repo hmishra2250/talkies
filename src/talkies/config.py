@@ -203,6 +203,18 @@ class BehaviorConfig:
     # How long a subscription CLI may take over a dictation's rewrite or polish before it is
     # pasted as spoken (they take 2 to 10 seconds; the local model has the timeout above).
     cloud_edit_timeout_seconds: float = 30.0
+    # Shadow cleanup (shadow.py): after a dictation is pasted, a second editor rewrites it in the
+    # background and its version is kept beside the real one in History, to compare models on
+    # real use. It never changes or delays what is pasted, and never sees a private dictation
+    # or a meeting. "" is off; "editor" is the Talkies cleanup editor, a .gguf file (shadow_model)
+    # that llama.cpp's llama-server runs on this computer; "local" is the notes model server
+    # above (shadow_model names its model); "claude" / "codex" send each dictation to Anthropic
+    # or OpenAI through the CLI, so they are only ever chosen by the user.
+    shadow_provider: str = ""
+    shadow_model: str = ""
+    # Where llama-server is, when it isn't on PATH or where Homebrew puts it. Set in config.toml
+    # only: the window never chooses a program for Talkies to run.
+    shadow_llama_server: str = ""
     # How much a dictation is cleaned up: "none", "light", "standard" (the switches as they
     # come), "polished" (standard, then the edit provider smooths it), or "custom" (the
     # switches as the user set them). Empty: whichever level the switches match (see cleanup.py).
@@ -211,6 +223,10 @@ class BehaviorConfig:
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+
+
+# behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
+SHADOW_PROVIDERS = ("", "editor", "local", "claude", "codex")
 
 
 # Transforms a new install starts with: no shortcut each, and nothing is sent anywhere until one
@@ -285,6 +301,7 @@ TEXTS: dict[str, int] = {
     "notes_model": 200,
     "notes_provider_model": 200,
     "edit_provider_model": 200,
+    "shadow_model": 500,
     "note_key": 1,
     "initial_prompt": 1000,
 }
@@ -483,6 +500,12 @@ transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the
 # model above), or "claude-cli" / "codex-cli", which send that text to Anthropic or OpenAI.
 edit_provider = "local"
+# Shadow cleanup: a second cleanup of each pasted dictation, kept beside it in History to compare
+# (never pasted). "" is off; "editor" (a .gguf file in shadow_model, run by llama-server on this
+# computer), "local" (the model above), or "claude" / "codex", which send each dictation to
+# Anthropic or OpenAI. Private dictations and meetings never have one.
+shadow_provider = ""
+shadow_model = ""
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.
@@ -585,6 +608,12 @@ def load_config(path: Path | None = None) -> Config:
     # file says for each.
     for switch, on in LEVEL_SWITCHES.get(str(behavior_config.cleanup_level), {}).items():
         setattr(behavior_config, switch, on)
+    # A shadow provider this Talkies doesn't know (a typo, a newer one) is off, never a guess.
+    if behavior_config.shadow_provider not in SHADOW_PROVIDERS:
+        behavior_config.shadow_provider = ""
+    for key in ("shadow_model", "shadow_llama_server"):
+        if not isinstance(getattr(behavior_config, key), str):
+            setattr(behavior_config, key, "")
     return Config(
         audio=AudioConfig(**{k: v for k, v in audio.items() if k in AudioConfig.__annotations__}),
         transcription=TranscriptionConfig(
