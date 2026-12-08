@@ -673,3 +673,27 @@ def test_a_snippet_said_in_hindi_expands() -> None:
     snippets = {"मेरा पता": "221B Example Street"}
     assert normalize_text("मैंने मेरा पता भेजा", snippets=snippets) == "मैंने 221B Example Street भेजा"
     assert normalize_text("मेरा पता।", snippets=snippets) == "221B Example Street"
+
+
+def test_a_hindi_dictionary_word_keeps_its_vowel_signs_in_the_spelling_pass() -> None:
+    from talkies.text import normalize_text, vocabulary_terms
+
+    replacements = {"Kamala": "कमला"}
+    vocabulary = vocabulary_terms("", replacements)
+    out = normalize_text("मैं Kamala से मिली", replacements=replacements, vocabulary=vocabulary)
+    assert out == "मैं कमला से मिली"
+    # "कमल" (lotus) is another word, not a near spelling of "कमला".
+    assert normalize_text("मैं कमल से मिली", vocabulary=["कमला"]) == "मैं कमल से मिली"
+
+
+def test_scratch_that_takes_back_only_the_hindi_sentence_before_it() -> None:
+    from talkies.text import normalize_text
+
+    said = "पहली बात। दूसरी बात। Scratch that. तीसरी बात।"
+    assert normalize_text(said, backtrack=True) == "पहली बात। तीसरी बात।"
+
+
+def test_only_devanagari_gets_a_danda_in_formal() -> None:
+    from talkies.text import apply_style
+
+    assert apply_style("வணக்கம்", "formal") == "வணக்கம்."  # Tamil: a full stop, as before

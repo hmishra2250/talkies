@@ -3060,7 +3060,7 @@ function speechRows(speech, service, loaded) {
   }));
   const languageDetail =
     speech.language === "auto"
-      ? /^qwen3-asr/i.test(speech.model || "")
+      ? /^qwen3-asr/i.test(speech.in_use || speech.model || "") // the model at work, if one is
         ? "Qwen3-ASR hears which language you speak"
         : "Parakeet v3 hears which of its 25 languages you speak"
       : speech.language

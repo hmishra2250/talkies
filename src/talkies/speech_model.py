@@ -471,7 +471,12 @@ def language_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             else languages.name(code) or "Any language, with Whisper",
             "ready": any(here(name) for name in names),
         }
-        if code == HINDI and model == "auto" and (here(qwen.MODEL) or not multilingual):
+        if (
+            code == HINDI
+            and model == "auto"
+            and qwen.unsupported() is None
+            and (here(qwen.MODEL) or not multilingual)
+        ):
             # Qwen3-ASR, the suggested model for Hindi, comes with the language.
             choice["model"] = qwen.MODEL
             choice["ready"] = here(qwen.MODEL)
@@ -503,7 +508,11 @@ def qwen_offered(config: TranscriptionConfig) -> bool:
     languages; and always once it is chosen."""
 
     language = config.language or ""
-    if qwen.is_qwen(config.model) or language.lower().split("-")[0].split("_")[0] == HINDI:
+    if qwen.is_qwen(config.model):
+        return True
+    if qwen.unsupported() is not None:  # an Intel Mac, macOS 13: PyTorch's build won't run
+        return False
+    if language.lower().split("-")[0].split("_")[0] == HINDI:
         return True
     return language == AUTO_LANGUAGE and qwen.hindi_detected()
 
@@ -512,7 +521,7 @@ def suggested(config: TranscriptionConfig) -> str | None:
     """The model Settings suggests for the language: Qwen3-ASR for Hindi."""
 
     language = (config.language or "").lower().replace("_", "-").split("-")[0]
-    return qwen.MODEL if language == HINDI else None
+    return qwen.MODEL if language == HINDI and qwen.unsupported() is None else None
 
 
 def is_parakeet_language(code: str) -> bool:

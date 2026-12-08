@@ -75,6 +75,9 @@ RUNTIME_REQUIREMENTS = (
     "nagisa==0.2.11",
 )
 RUNTIME_PACKAGE = "qwen-asr==0.0.6"
+# The runtime's own Python (librosa 1.0 needs 3.12 or later), whatever Talkies runs on; uv
+# fetches it when the computer has none.
+RUNTIME_PYTHON = "3.12"
 RUNTIME_MARKER = "talkies-runtime.json"
 # The runtime's size once installed: measured on macOS (arm64); estimated for Linux, where
 # PyTorch is the CPU build, or the CUDA build (with NVIDIA's libraries) where a GPU is found.
@@ -93,6 +96,31 @@ _HESITATION = re.compile(r"[嗯呃啊哦唔额噢]")
 
 def is_qwen(model: str) -> bool:
     return model == MODEL
+
+
+def unsupported() -> str | None:
+    """Why the pinned PyTorch can't run on this computer; None when it can. Its Mac builds are
+    for Apple silicon on macOS 14 or later; on Linux, for x86-64 and ARM64."""
+
+    import platform
+
+    machine = platform.machine().lower()
+    if sys.platform == "darwin":
+        if machine != "arm64":
+            return f"{LABEL} needs a Mac with Apple silicon"
+        release = platform.mac_ver()[0] or "0"
+        try:
+            major = int(release.split(".")[0])
+        except ValueError:
+            major = 0
+        if major < 14:
+            return f"{LABEL} needs macOS 14 or later"
+        return None
+    if sys.platform.startswith("linux"):
+        if machine in {"x86_64", "amd64", "aarch64", "arm64"}:
+            return None
+        return f"{LABEL} doesn’t run on this processor ({machine})"
+    return f"{LABEL} runs on macOS and Linux"
 
 
 def speaks(language: str | None) -> bool:
@@ -195,18 +223,44 @@ def install_runtime(*, terminal: bool = False) -> Path:
     ``terminal`` shows uv's progress (talkies download-model).
     """
 
+    reason = unsupported()
+    if reason:
+        raise RuntimeError(reason)
     uv = find_uv()
     if uv is None:
         raise RuntimeError(NEEDS_UV)
     folder = runtime_dir()
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    # One install at a time (the window's Download and talkies download-model may overlap):
+    # the second waits, then finds the runtime the first installed.
+    with _install_lock(folder.with_name(folder.name + ".lock")):
+        if runtime_installed():
+            return folder
+        _install(uv, folder, terminal=terminal)
+    LOG.info("Installed the Qwen3-ASR runtime in %s", folder)
+    return folder
+
+
+@contextlib.contextmanager
+def _install_lock(path: Path):
+    import fcntl
+
+    with open(path, "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _install(uv: str, folder: Path, *, terminal: bool) -> None:
     staging = folder.with_name(folder.name + ".partial")
+    previous = folder.with_name(folder.name + ".previous")
     shutil.rmtree(staging, ignore_errors=True)
-    staging.parent.mkdir(parents=True, exist_ok=True)
     python = staging / "bin" / "python"
-    version = f"{sys.version_info.major}.{sys.version_info.minor}"
     backend = ["--torch-backend", "auto"] if sys.platform.startswith("linux") else []
     steps = [
-        [uv, "venv", "--quiet", "--relocatable", "--python", version, str(staging)],
+        [uv, "venv", "--quiet", "--relocatable", "--python", RUNTIME_PYTHON, str(staging)],
         [uv, "pip", "install", "--python", str(python), *backend, *RUNTIME_REQUIREMENTS],
         [uv, "pip", "install", "--python", str(python), "--no-deps", RUNTIME_PACKAGE],
         [str(python), "-I", "-c", "import qwen_asr, torch"],
@@ -218,13 +272,21 @@ def install_runtime(*, terminal: bool = False) -> Path:
             json.dumps({"requirements": _requirements(), "installed": time.time()}) + "\n",
             "utf-8",
         )
-        shutil.rmtree(folder, ignore_errors=True)
-        staging.rename(folder)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    LOG.info("Installed the Qwen3-ASR runtime in %s", folder)
-    return folder
+    # The old runtime is set aside, not deleted, until the new one is in its place.
+    shutil.rmtree(previous, ignore_errors=True)
+    if folder.exists():
+        folder.rename(previous)
+    try:
+        staging.rename(folder)
+    except BaseException:
+        if previous.exists() and not folder.exists():
+            previous.rename(folder)
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    shutil.rmtree(previous, ignore_errors=True)
 
 
 def _run(command: list[str], *, terminal: bool) -> None:
@@ -268,17 +330,19 @@ def model_path(*, offline: bool = True) -> Path:
 
 
 def weights_here() -> bool:
+    """Every file the model loads is in the cache (a download cut short leaves some out)."""
+
     try:
-        model_path(offline=True)
+        folder = model_path(offline=True)
     except Exception:  # noqa: BLE001 - not in the cache
         return False
-    return True
+    return all((folder / name).is_file() for name in FILES)
 
 
 def available(model: str = MODEL) -> bool:
     """The runtime is installed and the model downloaded, so it loads without the network."""
 
-    return is_qwen(model) and runtime_installed() and weights_here()
+    return is_qwen(model) and unsupported() is None and runtime_installed() and weights_here()
 
 
 # --- long audio ---------------------------------------------------------------------------------
@@ -409,20 +473,38 @@ class QwenTranscriber:
                 self._errors.append(line)
                 LOG.debug("qwen worker: %s", line)
 
-    def _reply(self, process: subprocess.Popen[bytes], timeout: float) -> dict[str, Any]:
-        """The worker's next reply line; an error naming its last words if it died."""
+    def _reply(
+        self, process: subprocess.Popen[bytes], timeout: float, request: bytes = b""
+    ) -> dict[str, Any]:
+        """Send ``request``, then the worker's next reply line, all within ``timeout`` (a
+        worker that stops reading would block the write too); an error naming its last words
+        if it died. A worker out of time is stopped, and the next request starts another."""
 
         from .transcriber import TranscriptionError
 
         assert process.stdout is not None
         box: list[bytes] = []
-        reader = threading.Thread(target=lambda: box.append(process.stdout.readline()))
-        reader.daemon = True
-        reader.start()
-        reader.join(timeout)
-        if reader.is_alive():
-            _stop(process)
+        failed: list[OSError] = []
+
+        def exchange() -> None:
+            if request:
+                assert process.stdin is not None
+                try:
+                    process.stdin.write(request)
+                    process.stdin.flush()
+                except OSError as exc:
+                    failed.append(exc)
+                    return
+            box.append(process.stdout.readline())
+
+        worker = threading.Thread(target=exchange, name="talkies-qwen-exchange", daemon=True)
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            _stop(process)  # closes the pipes under the stuck write or read
             raise TranscriptionError(f"{LABEL} didn’t answer in {timeout:.0f} s")
+        if failed:
+            raise TranscriptionError(f"{LABEL} stopped: {self._last_error()}") from failed[0]
         line = box[0] if box else b""
         if not line:
             process.wait(timeout=5)
@@ -453,15 +535,14 @@ class QwenTranscriber:
             if process is None or process.poll() is not None:
                 self._start()
                 process = self._process
-            assert process is not None and process.stdin is not None
+            assert process is not None
             header = json.dumps({"op": "transcribe", "samples": len(data) // 4}) + "\n"
-            try:
-                process.stdin.write(header.encode() + data)
-                process.stdin.flush()
-            except OSError as exc:
-                raise TranscriptionError(f"{LABEL} stopped: {self._last_error()}") from exc
             # A piece takes well under a second on a GPU; on a slow CPU, longer.
-            message = self._reply(process, timeout=max(120.0, 10 * len(data) / 4 / SAMPLE_RATE))
+            message = self._reply(
+                process,
+                timeout=max(120.0, 10 * len(data) / 4 / SAMPLE_RATE),
+                request=header.encode() + data,
+            )
         if "error" in message:
             raise TranscriptionError(f"Transcription failed: {message['error']}")
         return clean(str(message.get("text") or "")), message.get("language")
@@ -537,9 +618,15 @@ def _stop(process: subprocess.Popen[bytes], *, polite: bool = False) -> None:
     if process.poll() is not None:
         return
     if polite and process.stdin is not None:
-        with contextlib.suppress(OSError):
-            process.stdin.write(b'{"op": "quit"}\n')
-            process.stdin.flush()
+        stdin = process.stdin
+
+        def ask() -> None:
+            with contextlib.suppress(OSError, ValueError):
+                stdin.write(b'{"op": "quit"}\n')
+                stdin.flush()
+
+        # On a thread: a worker that stopped reading would block the write.
+        threading.Thread(target=ask, name="talkies-qwen-quit", daemon=True).start()
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(timeout=5)
             return

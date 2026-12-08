@@ -467,10 +467,12 @@ talkies download-model qwen3-asr-0.6b
 talkies transcribe call.wav --model qwen3-asr-0.6b
 ```
 
-It runs in a process of its own: on a Mac on the GPU (MPS, 16-bit), on Linux on an NVIDIA GPU
-where there is one, otherwise on the CPU. It hears which language is spoken. Audio over 25 s goes
-in pieces cut at the quietest moment before 25 s, and every piece is transcribed, so nothing
-said is skipped.
+It runs in a process of its own: on a Mac with Apple silicon and macOS 14 or later on the GPU
+(MPS, 16-bit), on Linux on an NVIDIA GPU where there is one, otherwise on the CPU. Intel Macs and
+macOS 13 can't run the PyTorch it needs, so Settings doesn't offer it there. It hears which
+language is spoken. Audio over 25 s goes in pieces cut at the quietest moment before 25 s, with
+no gaps between them; as with Parakeet, a piece is left out only when no quarter second of it
+rises above silence.
 
 Measured on an M5 Mac with public test sets:
 

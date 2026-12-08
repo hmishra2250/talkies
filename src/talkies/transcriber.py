@@ -143,6 +143,8 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
     ):
         return names[0]  # Whisper by choice, even where Parakeet runs
     if strict and qwen.is_qwen(config.model):
+        if reason := qwen.unsupported():
+            raise ModelUnavailableError(f"{config.model} cannot run here: {reason}")
         if not qwen.runtime_installed():
             raise ModelUnavailableError(
                 f"{config.model} cannot run here: its runtime is not installed; run "

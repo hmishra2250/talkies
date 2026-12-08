@@ -11,6 +11,8 @@ from typing import Any
 INDIC = "\u0900-\u0963\u0966-\u0dff"
 _INDIC_LETTER = re.compile(f"[{INDIC}]")
 _INDIC_FULL_STOP = "।॥"
+# Hindi (and Marathi, Nepali) letters: the scripts whose sentences end with a danda.
+_DEVANAGARI = re.compile("[\u0900-\u0963\u0966-\u097f]")
 
 SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
@@ -391,7 +393,7 @@ _SCRATCH = re.compile(
     r"|(?:(?<=^)|(?<=[.!?,] )|(?<=\n))never ?mind\b[.!,]?",
     re.IGNORECASE,
 )
-_BOUNDARY = re.compile(r"[.!?]\s+|\n")
+_BOUNDARY = re.compile(r"[.!?।॥]\s+|\n")
 # "Do not forget that", "don't cancel that": an instruction, not a retraction.
 _NEGATED = re.compile(
     r"\b(?:not|never|don['’]?t|doesn['’]?t|didn['’]?t|won['’]?t|can['’]?t|cannot"
@@ -445,14 +447,14 @@ def _scratch(value: str) -> str:
             continue
         before = value[: match.start()].rstrip(" ,")
         after = value[match.end() :].lstrip(" ,")
-        if before and before[-1] in ".!?\n":
+        if before and before[-1] in ".!?।॥\n":
             # "Meet at noon. Scratch that." takes back the whole previous sentence.
             before = before[:-1].rstrip()
         ends = [boundary.end() for boundary in _BOUNDARY.finditer(before)]
         kept = before[: ends[-1]] if ends else ""
         if kept and kept[-1] not in " \n":
             kept += " "
-        if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?" or kept.endswith("\n")):
+        if after and (not kept.strip() or kept.rstrip()[-1:] in ".!?।॥" or kept.endswith("\n")):
             after = after[0].upper() + after[1:]
         value = (kept + after).strip() if kept.strip() else after
         position = 0
@@ -756,13 +758,17 @@ def format_lists(text: str) -> str:
 
 # A word as the dictionary spells it: letters of any alphabet ("José", "Zoë"), digits, and
 # the joins in terms such as C++, C#, node.js and o'clock.
-_VOCABULARY_TOKEN = re.compile(r"[^\W_](?:[^\W_]|['+#.-])*(?:[^\W_]|[+#])|[^\W_]")
+# A Devanagari (or other Indic) word keeps its vowel signs and virama, which \w doesn't match.
+_LETTER = rf"(?:[^\W_]|[{INDIC}])"
+_VOCABULARY_TOKEN = re.compile(rf"{_LETTER}(?:{_LETTER}|['+#.-])*(?:{_LETTER}|[+#])|{_LETTER}")
 
 
 def _squash(text: str) -> str:
     # Accents go too, so "José" heard as "Jose" is still the dictionary's José.
+    # An Indic vowel sign or virama is part of the word, not an accent: "कमला" isn't "कमल".
     plain = unicodedata.normalize("NFKD", text.casefold())
-    return re.sub(r"[\W_]", "", "".join(c for c in plain if not unicodedata.combining(c)))
+    kept = "".join(c for c in plain if not unicodedata.combining(c) or _INDIC_LETTER.match(c))
+    return re.sub(rf"[^\w{INDIC}]|_", "", kept)
 
 
 def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
@@ -1233,7 +1239,7 @@ def apply_style(text: str, style: str) -> str:
         list_item = re.match(r"(?:\d+\.|-) ", last)
         if not list_item and not re.search(rf"[.!?:…{_INDIC_FULL_STOP}]$", text.rstrip()):
             # Hindi ends a sentence with a danda.
-            text = text.rstrip() + ("।" if has_indic(last) else ".")
+            text = text.rstrip() + ("।" if _DEVANAGARI.search(last) else ".")
         return text
     if re.search(r"(?<!\.)\.$", text) or re.search(r"(?<!।)।$", text):
         text = text[:-1]

@@ -28,6 +28,7 @@ from talkies.transcriber import (
 )
 
 REAL_HINDI_DETECTED = qwen.hindi_detected
+REAL_UNSUPPORTED = qwen.unsupported
 V3 = parakeet.DEFAULT
 QWEN = qwen.MODEL
 SR = qwen.SAMPLE_RATE
@@ -495,3 +496,110 @@ def test_download_model_installs_the_runtime_or_says_why_not(monkeypatch, capsys
     monkeypatch.setattr(speech_model, "fetch", no_uv)
     assert cli._download_model(QWEN) == 1
     assert "needs uv" in capsys.readouterr().err
+
+
+# --- where it can't run, and what goes wrong -------------------------------------------------
+
+
+def test_pytorchs_build_runs_on_apple_silicon_with_macos_14_and_on_linux(monkeypatch) -> None:
+    import platform
+
+    def computer(system, machine, release=""):
+        monkeypatch.setattr(sys, "platform", system)
+        monkeypatch.setattr(platform, "machine", lambda: machine)
+        monkeypatch.setattr(platform, "mac_ver", lambda: (release, ("", "", ""), ""))
+        return REAL_UNSUPPORTED()
+
+    assert computer("darwin", "arm64", "15.4") is None
+    assert computer("darwin", "arm64", "13.6") == "Qwen3-ASR needs macOS 14 or later"
+    assert computer("darwin", "x86_64", "15.0") == "Qwen3-ASR needs a Mac with Apple silicon"
+    assert computer("linux", "x86_64") is None
+    assert computer("linux", "aarch64") is None
+    assert "processor" in computer("linux", "riscv64")
+
+
+def test_where_it_cant_run_hindi_offers_whisper_and_no_qwen(monkeypatch) -> None:
+    _have(monkeypatch, V3)
+    monkeypatch.setattr(qwen, "unsupported", lambda: "Qwen3-ASR needs macOS 14 or later")
+    config = TranscriptionConfig(language="hi")
+    assert QWEN not in [c["value"] for c in speech_model.model_choices(config)]
+    assert speech_model.suggested(config) is None
+    hindi = next(
+        c for c in speech_model.language_choices(TranscriptionConfig()) if c["value"] == "hi"
+    )
+    assert hindi.get("model") != QWEN and hindi["needs"] == "Whisper small"
+    with pytest.raises(RuntimeError, match="macOS 14"):
+        qwen.install_runtime()
+    with pytest.raises(ModelUnavailableError, match="macOS 14"):
+        resolve_model(TranscriptionConfig(model=QWEN, language="hi"), strict=True)
+
+
+def test_the_runtime_gets_its_own_python_3_12(tmp_path, monkeypatch) -> None:
+    ran = _fake_uv(monkeypatch, tmp_path)
+    qwen.install_runtime()
+    assert ran[0][ran[0].index("--python") + 1] == "3.12"
+
+
+def test_a_second_install_waits_and_finds_the_first_ones_runtime(tmp_path, monkeypatch) -> None:
+    ran = _fake_uv(monkeypatch, tmp_path)
+    qwen.install_runtime()
+    count = len(ran)
+    qwen.install_runtime()  # installed meanwhile: nothing run again
+    assert len(ran) == count
+
+
+def test_a_new_runtime_replaces_the_old_one_only_once_it_is_built(tmp_path, monkeypatch) -> None:
+    ran = _fake_uv(monkeypatch, tmp_path)
+    old = tmp_path / "runtimes" / "qwen3-asr"
+    old.mkdir(parents=True)
+    (old / "keep").write_text("an older Talkies' runtime")
+    qwen.install_runtime()
+    assert not (old / "keep").exists() and (old / qwen.RUNTIME_MARKER).exists()
+    assert not old.with_name("qwen3-asr.previous").exists()
+    assert len(ran) == 4
+
+
+def test_a_download_cut_short_is_not_weights_here(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(qwen, "model_path", lambda offline=True: tmp_path)
+    for name in qwen.FILES[:-1]:
+        (tmp_path / name).write_text("{}")
+    assert qwen.weights_here() is False  # model.safetensors missing
+    (tmp_path / "model.safetensors").write_bytes(b"0")
+    assert qwen.weights_here() is True
+
+
+STUCK_WORKER = """
+import json, os, sys, time
+replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
+os.dup2(2, 1)
+replies.write(json.dumps({"ready": True, "device": "cpu", "precision": "float32"}) + "\\n")
+replies.flush()
+time.sleep(600)  # never reads its input again
+"""
+
+
+def test_a_worker_that_stops_reading_times_out_and_the_next_request_starts_another(
+    tmp_path, monkeypatch
+) -> None:
+    script = tmp_path / "stuck.py"
+    script.write_text(STUCK_WORKER)
+    monkeypatch.setenv("TALKIES_QWEN_PYTHON", sys.executable)
+    monkeypatch.setattr(qwen, "worker_script", lambda: script)
+    monkeypatch.setattr(qwen, "model_path", lambda offline=True: tmp_path)
+    engine = qwen.QwenTranscriber(TranscriptionConfig(model=QWEN, language="hi"))
+    original = engine._reply
+
+    def quick(process, timeout, request=b""):
+        return original(process, min(timeout, 2.0), request)
+
+    monkeypatch.setattr(engine, "_reply", quick)
+    try:
+        engine.load()
+        first = engine._process
+        # 20 s of audio: far more than a pipe holds, so the write itself would block.
+        with pytest.raises(TranscriptionError, match="didn’t answer"):
+            engine._recognise(np.zeros(20 * SR, dtype=np.float32) + 0.1)
+        assert first.poll() is not None  # stopped, not left holding the GPU
+        assert engine.loaded is False
+    finally:
+        engine.close()
