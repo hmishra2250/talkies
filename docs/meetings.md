@@ -96,10 +96,37 @@ voices` unless the setting is `"classic"`), to find who speaks when, then splits
 when the CAM++ voiceprints of its halves differ (each half 30 s or more, similarity under 0.55;
 never merging). `"nemotron"` asks for it; `"classic"` is the pyannote and sherpa-onnx path
 described below. A missing or failing Nemotron falls back to the classic way, on Linux too.
-Scored with the same harness on six AMI meetings (ES2004a-c, IS1009a-c; Mix-Headset, 0.25 s
-collar), diarization error went from 8.82% (classic) to 5.36%; its settings were chosen on these
-meetings. On four AMI meetings used for no choice (TS3003a-d), it went from 10.93% to 9.01%.
-Nemotron was trained on AMI's training and development sets, so AMI recordings may flatter it.
+
+Most of what Nemotron misses it scores far below its threshold, so no threshold of its own
+recovers it. The Silero voice detector that ships with faster-whisper hears some of it, so it
+listens in the gaps between Nemotron's turns (threshold 0.3, a second of audio either side for
+context, at most 60 s at a time), and speech it hears within 0.3 s of a turn, counted in the
+10 ms steps turns are measured in, gets that turn's voice (`diarize.FILL_SILENCES`). Speech
+further from every turn, or shorter than 0.3 s, is left out.
+
+Scored with the same harness (AMI Mix-Headset, 0.25 s collar, every error part as a share of
+the reference speech; DER is their sum):
+
+| Meetings | Method | Missed | False alarm | Confusion | DER |
+| --- | --- | --- | --- | --- | --- |
+| ES2004a-c, IS1009a-c (settings chosen on these) | classic | 4.87% | 2.14% | 1.81% | 8.82% |
+| | Nemotron | 2.92% | 1.95% | 0.49% | 5.36% |
+| | Nemotron + Silero in the gaps | 2.31% | 2.32% | 0.60% | 5.24% |
+| TS3003a-d (no choice made on these) | classic | 6.35% | 2.85% | 1.73% | 10.93% |
+| | Nemotron | 7.34% | 1.61% | 0.07% | 9.01% |
+| | Nemotron + Silero in the gaps | 6.35% | 2.16% | 0.16% | 8.67% |
+| EN2002a-d (kept back for this check; run once) | classic | 10.26% | 2.67% | 10.43% | 23.35% |
+| | Nemotron | 9.96% | 1.49% | 0.87% | 12.32% |
+| | Nemotron + Silero in the gaps | 8.87% | 1.66% | 1.06% | 11.59% |
+
+Filling the gaps trades missed speech for some false alarm and confusion. On EN2002 every
+meeting improved (by 0.32 to 0.97 points), and with a 0.125 s collar the means were 26.02%,
+13.09% and 12.45%; with none, 29.81%, 17.28% and 16.72%. The TS3003 figures with the gaps filled
+come from the version before review fixes, which change no output on the six meetings above or
+on EN2002. On TS3003 its missed speech, 6.3535%, was a hair over classic's 6.3505% (equal when
+rounded), which failed the check set for it then, so the change waited for EN2002.
+Nemotron was trained on AMI's training and development sets (none of these meetings), so AMI
+recordings may still flatter it; Silero's training data is not fully published.
 
 It runs in a process of its own because sherpa-onnx 2.0.3 ends its whole process when the
 segmentation hears a voice only in the zero padding of the last window (k2-fsa/sherpa-onnx#4288;

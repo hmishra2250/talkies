@@ -16,6 +16,7 @@ when the process ends. The input is padded to whole analysis windows, which avoi
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import logging
 import os
@@ -174,6 +175,19 @@ SPEECH_SHORTEST = MIN_SPEECH_ON
 SPLIT_SECONDS = 30.0
 SPLIT_SIMILARITY = 0.55
 SPLIT_MIN_TURNS = 4  # turns with a print, at least, to cut a speaker in two
+# Most of what Nemotron misses it scores under 0.1, far below its threshold. The Silero voice
+# detector that ships with faster-whisper hears some of it. It listens only in the gaps between
+# turns, with a second of the audio on each side for context. A stretch it hears within 0.3 s
+# of a turn (counted on the 10 ms grid of turns) gets that turn's voice, and becomes part of
+# the turn when they touch. Stretches further from every turn, or shorter than a turn may be,
+# are left out: on the meetings this was tuned on, giving them to the voice they sound like
+# made no difference. On four AMI meetings used for no choice (EN2002a-d) it cut missed speech
+# from 9.96% to 8.87% and diarization error from 12.32% to 11.59%.
+FILL_SILENCES = True
+FILL_THRESHOLD = 0.3
+FILL_CONTEXT = 1.0  # seconds of audio either side of a gap that Silero hears with it
+FILL_LONGEST = 60.0  # seconds Silero hears at once, at most: its memory grows with the length
+FILL_NEXT_TO = 0.3  # a stretch this close to a turn is that turn's voice
 
 
 @dataclass(frozen=True, slots=True)
@@ -566,6 +580,129 @@ def split_voices(
     )
 
 
+def heard_between(
+    samples: Any, turns: list[Turn], *, context: float | None = None
+) -> list[tuple[float, float]]:
+    """Stretches the Silero voice detector hears as speech where no turn is, in seconds.
+
+    Silero listens to each gap of at least ``SPEECH_SHORTEST`` with ``context`` seconds
+    (``FILL_CONTEXT``) of audio on either side, ``FILL_LONGEST`` seconds at a time at most.
+    Only what falls outside every turn, and lasts ``SPEECH_SHORTEST`` or more as Silero heard
+    it, is kept. With no turns at all there is nothing to join, so it doesn't listen.
+    """
+
+    import numpy as np
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    hop = round(NEMOTRON_FRAME * SAMPLE_RATE)  # samples in a frame
+    frames = len(samples) // hop
+    if not turns or frames == 0:
+        return []
+    context = FILL_CONTEXT if context is None else context
+    covered = np.zeros(frames, dtype=bool)
+    for turn in turns:
+        covered[round(turn.start / NEMOTRON_FRAME) : round(turn.end / NEMOTRON_FRAME)] = True
+    shortest, around = round(SPEECH_SHORTEST / NEMOTRON_FRAME), round(context / NEMOTRON_FRAME)
+    edges = np.diff(np.concatenate([[1], covered.astype(np.int8), [1]]))
+    gaps = [
+        (int(start) * hop, int(end) * hop)
+        for start, end in zip(np.where(edges == -1)[0], np.where(edges == 1)[0], strict=True)
+        if end - start >= shortest
+    ]
+    windows: list[list[int]] = []
+    for start, end in gaps:
+        start, end = max(0, start - around * hop), min(frames * hop, end + around * hop)
+        if windows and start <= windows[-1][1]:
+            windows[-1][1] = end
+        else:
+            windows.append([start, end])
+    # Silero scores 512 samples at a time. A window longer than FILL_LONGEST is heard in pieces
+    # of at most that, on the same grid: each piece owns a stretch, hears the context either
+    # side of it too, and keeps only what it heard in its own stretch (Silero can't tell how
+    # speech ends at the end of what it hears, so a piece's last moments belong to the next).
+    longest = max(1, round(FILL_LONGEST * SAMPLE_RATE) // 512) * 512
+    overlap = -(-round(context * SAMPLE_RATE) // 512) * 512
+    stride = max(512, longest - 2 * overlap)
+    options = VadOptions(threshold=FILL_THRESHOLD, min_silence_duration_ms=300, speech_pad_ms=100)
+    spans: list[tuple[int, int]] = []
+    for start, end in windows:
+        if end - start <= longest:
+            owned = [(start, end, start, end)]
+        else:
+            owned = [
+                (
+                    first,
+                    min(end, first + stride),
+                    max(start, first - overlap),
+                    min(end, first + stride + overlap),
+                )
+                for first in range(start, end, stride)
+            ]
+        for own_start, own_end, offset, stop in owned:
+            for span in get_speech_timestamps(samples[offset:stop], options):
+                a, b = max(offset + span["start"], own_start), min(offset + span["end"], own_end)
+                if a < b:
+                    spans.append((a, b))
+    heard: list[list[int]] = []
+    for start, end in sorted(spans):
+        if heard and start <= heard[-1][1]:
+            heard[-1][1] = max(heard[-1][1], end)
+        else:
+            heard.append([start, end])
+    gap_ends = [gap_end for _, gap_end in gaps]
+    stretches = []
+    for start, end in heard:
+        index = bisect.bisect_right(gap_ends, start)
+        while index < len(gaps) and gaps[index][0] < end:
+            a, b = max(start, gaps[index][0]), min(end, gaps[index][1])
+            index += 1
+            # Measured in samples, as heard: whole frames would round a shorter one up.
+            if b - a >= shortest * hop:
+                stretches.append(
+                    (round(a // hop * NEMOTRON_FRAME, 2), round(-(-b // hop) * NEMOTRON_FRAME, 2))
+                )
+    return stretches
+
+
+def fill_silences(turns: list[Turn], stretches: list[tuple[float, float]]) -> list[Turn]:
+    """``turns`` with each stretch of speech they left out (``heard_between``) given to the
+    voice of the nearest turn within ``FILL_NEXT_TO`` of it, and joining a turn of that voice
+    it touches. A stretch further from every turn is left out.
+
+    Distances are counted in whole frames, so a stretch exactly ``FILL_NEXT_TO`` away counts.
+    Turns that start together keep their order, which says whose a line is on a tie.
+    """
+
+    def frame(seconds: float) -> int:
+        return round(seconds / NEMOTRON_FRAME)
+
+    if not turns or not stretches:
+        return turns
+    bounds = [(frame(turn.start), frame(turn.end)) for turn in turns]
+    # [start, end, voice, rank]: the rank keeps the turns' own order among equal starts.
+    spans = [[turn.start, turn.end, turn.voice, rank] for rank, turn in enumerate(turns)]
+    for start, end in stretches:
+        a, b = frame(start), frame(end)
+        gaps = [max(turn_start - b, a - turn_end, 0) for turn_start, turn_end in bounds]
+        # The nearest turn; between two as near, the one before (speech trailing off).
+        nearest = min(range(len(turns)), key=gaps.__getitem__)
+        if gaps[nearest] <= frame(FILL_NEXT_TO):
+            spans.append([start, end, turns[nearest].voice, len(spans)])
+    if len(spans) == len(turns):
+        return turns
+    # A stretch that touches a turn of its voice becomes part of it.
+    spans.sort(key=lambda span: (span[2], span[0], span[3]))
+    joined: list[list[Any]] = []
+    for span in spans:
+        if joined and joined[-1][2] == span[2] and frame(span[0]) <= frame(joined[-1][1]):
+            joined[-1][1] = max(joined[-1][1], span[1])
+            joined[-1][3] = min(joined[-1][3], span[3])
+        else:
+            joined.append(list(span))
+    joined.sort(key=lambda span: (span[0], span[3]))
+    return _numbered([(start, end, int(voice)) for start, end, voice, _ in joined])
+
+
 def uses_nemotron(
     method: str, num_speakers: int = 0, *, threshold: float | None = None, offline: bool = True
 ) -> bool:
@@ -714,6 +851,11 @@ def _separate_nemotron(
     turns = split_voices(
         turns, prints, alone, voiceprint=lambda own: _voiceprint(extractor, samples, own)
     )
+    if FILL_SILENCES and turns:
+        try:
+            turns = fill_silences(turns, heard_between(samples, turns))
+        except Exception as exc:  # noqa: BLE001 - Nemotron's turns stand on their own
+            LOG.warning("Couldn't listen between turns (%s)", exc)
     result = {
         "turns": [[t.start, t.end, t.voice] for t in turns],
         "voices": _voices(extractor, samples, turns),

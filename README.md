@@ -553,8 +553,9 @@ Other measured results, each with its scope:
 | Dictionary spelling for Parakeet | word errors 6.8% → 5.8% (Parakeet v2) | 48 synthesized clips; over 2,453 real dictations it changed 11 transcripts, all for the better |
 | Names as shown on screen | restored 40 of 42 names, one wrong change | a synthetic test with one letter of a shown name changed; over 2,423 Wispr Flow dictations it changed one, of unclear benefit |
 | Verbal-tic removal | 94% of the words removed were ones Wispr Flow removed too | Wispr Flow's cleanup of 2,453 dictations |
-| Speaker separation, Nemotron (`speaker_separation = "auto"`) against the classic way | diarization error 8.82% → 5.36% | six AMI meetings it was developed on (ES2004a–c, IS1009a–c); its settings were chosen on them |
+| Speaker separation, Nemotron (`speaker_separation = "auto"`) against the classic way, before Silero filled its gaps | diarization error 8.82% → 5.36% | six AMI meetings it was developed on (ES2004a–c, IS1009a–c); its settings were chosen on them |
 | The same, on meetings not used for any choice | 10.93% → 9.01% | four other AMI meetings (TS3003a–d) |
+| Silero listening in the gaps between Nemotron's turns (on) | missed speech 9.96% → 8.87%, diarization error 12.32% → 11.59%; 5.36% → 5.24% on the six above | four AMI meetings kept back for this check (EN2002a–d), run once; on them the classic way scores 23.35% |
 | Transcribing your mic and the call separately (`behavior.separate_channels`, off) | words said over each other kept: 36% → 60%, at 1.58× the time | AMI excerpts against human transcripts; over its 1.5× limit, so it stays off |
 | File transcription | 30 minutes of speech in 32 s, at most 2.9 GB | Parakeet on a 10-core Apple Silicon Mac |
 
