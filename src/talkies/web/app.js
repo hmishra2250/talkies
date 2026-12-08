@@ -2647,6 +2647,19 @@ function updateMeetings() {
         : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
       if (atEnd) lines.scrollTop = lines.scrollHeight;
     }
+    // Notes added elsewhere (another window, an AI assistant) show up here, so the next edit
+    // builds on them instead of saving over them. Not while this page has typed notes to save,
+    // not under the cursor, and not until a moment after a save (an older poll can still land).
+    const notesBox = nodes.page.querySelector('[data-input="mtg-notes"]');
+    if (
+      notesBox &&
+      !notesDraft &&
+      document.activeElement !== notesBox &&
+      Date.now() - notesSavedAt > 3000 &&
+      notesBox.value !== (live.notes || "")
+    ) {
+      notesBox.value = live.notes || "";
+    }
     const speakers = region("mtg-speakers");
     // Redrawn only when the voices change, and never under the cursor of a name being typed.
     const editing = document.activeElement?.dataset?.input === "live-voice-name";
@@ -2728,6 +2741,7 @@ function briefBody(brief) {
 // window still showing an earlier meeting can't write its notes into the next one.
 let notesDraft = null; // { meeting, text }
 let notesTimer = null;
+let notesSavedAt = 0; // when this page last saved its notes (Date.now())
 
 function typeMeetingNotes(text) {
   if (S.live) S.live.notes = text;
@@ -2749,6 +2763,7 @@ async function saveMeetingNotes() {
   } catch (error) {
     showToast(error.message, "error");
   }
+  notesSavedAt = Date.now();
   if (notesDraft === draft) notesDraft = null;
 }
 

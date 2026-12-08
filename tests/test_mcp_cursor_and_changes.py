@@ -129,6 +129,57 @@ def test_a_speaker_named_since_is_said(store: TranscriptStore) -> None:
     assert "Speaker 2 is now named Priya." in text_of(later)
     assert later["structuredContent"]["speakers"] == {"them-1": "Speaker 1", "them-2": "Priya"}
     assert "embedding" not in json.dumps(first)
+    # Asked without names, a cursor that had them gives none away.
+    anonymous = call(
+        "live_meeting",
+        {"since": later["structuredContent"]["cursor"], "speaker_names": False},
+        request=daemon,
+        store=store,
+    )
+    assert "Priya" not in json.dumps(anonymous) and "is now named" not in text_of(anonymous)
+
+
+def test_notes_cleared_or_left_out_since_a_cursor(store: TranscriptStore) -> None:
+    daemon = FakeDaemon(notes="- QA")
+    first = call("live_meeting", request=daemon, store=store)
+    daemon.response["notes"] = ""
+    cleared = call(
+        "live_meeting", {"since": first["structuredContent"]["cursor"]}, request=daemon, store=store
+    )
+    assert inner(text_of(cleared)) == "The user cleared their notes."
+    assert cleared["structuredContent"]["notes"] == ""
+    quiet = call(
+        "live_meeting",
+        {"since": cleared["structuredContent"]["cursor"]},
+        request=daemon,
+        store=store,
+    )
+    assert "cleared" not in text_of(quiet)  # said once
+
+    # Notes typed while the client left them out come when it asks for them again.
+    daemon.response["notes"] = "- new"
+    without = call(
+        "live_meeting",
+        {"since": quiet["structuredContent"]["cursor"], "notes": False},
+        request=daemon,
+        store=store,
+    )
+    assert "- new" not in text_of(without)
+    withnotes = call(
+        "live_meeting",
+        {"since": without["structuredContent"]["cursor"]},
+        request=daemon,
+        store=store,
+    )
+    assert inner(text_of(withnotes)).endswith("changed since you last looked:\n- new")
+
+    # Never any notes, left out at first: nothing is said to be cleared.
+    daemon.response["notes"] = ""
+    start = call("live_meeting", {"notes": False}, request=daemon, store=store)
+    after = call(
+        "live_meeting", {"since": start["structuredContent"]["cursor"]}, request=daemon, store=store
+    )
+    assert "cleared" not in text_of(after)
 
 
 def test_a_cursor_for_a_meeting_that_ended(store: TranscriptStore) -> None:
@@ -148,6 +199,7 @@ def test_a_cursor_for_a_meeting_that_ended(store: TranscriptStore) -> None:
     assert "The meeting you were following (started " in text_of(ended)
     assert f"It is saved as #{saved}; get_transcript reads all of it" in text_of(ended)
     assert ended["structuredContent"]["ended"] is True
+    assert ended["structuredContent"]["ended_meeting_id"] == saved  # for JSON-only clients
 
     # Another meeting recorded and saved after it: the cursor's is still the one named.
     store.save(
@@ -232,6 +284,22 @@ def test_a_saved_meeting_has_names_notes_and_write_up(store: TranscriptStore) ->
     assert "Priya" not in json.dumps(bare)
 
 
+def test_attendee_addresses_never_reach_an_assistant(store: TranscriptStore) -> None:
+    calendar = {
+        "title": "Launch sync",
+        "attendees": [
+            {"name": "Priya Raman", "email": "priya@example.com"},
+            {"name": "sam@example.com", "email": "sam@example.com"},
+        ],
+    }
+    meeting = store.save(
+        mode="meeting", text="Hi.", audio_path=None, note_path=None, metadata={"calendar": calendar}
+    )
+    result = call("get_transcript", {"id": meeting}, store=store)
+    assert result["structuredContent"]["metadata"]["calendar"]["attendees"] == ["Priya Raman"]
+    assert "@" not in json.dumps(result)
+
+
 def test_a_write_up_older_than_a_correction_is_marked(store: TranscriptStore) -> None:
     meeting = _written_up(store, corrected=True)
     result = call("get_transcript", {"id": meeting}, store=store)
@@ -308,6 +376,8 @@ def test_the_setting_is_read_from_config(tmp_path: Path, monkeypatch) -> None:
     path = tmp_path / "config" / "talkies" / "config.toml"
     path.write_text("[behavior]\nmcp_allow_changes = true\n")
     assert mcp._changes_allowed() is True
+    path.write_text('[behavior]\nmcp_allow_changes = "false"\n')  # typed by hand, quoted
+    assert mcp._changes_allowed() is False
     path.write_text("[behavior\nbroken")
     assert mcp._changes_allowed() is False
 
@@ -403,6 +473,36 @@ def test_the_daemon_refuses_an_assistant_while_the_setting_is_off(
     assert json.loads(instance.store.get(meeting)["metadata_json"])["notes"] == "- my own line"
 
 
+def test_add_note_says_when_the_markdown_note_is_gone(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved_meeting(instance)
+    Path(instance.store.get(meeting)["note_path"]).unlink()
+    result = call("add_note", {"id": meeting, "text": "- x"}, **_changing(instance))
+    assert result["isError"] is False
+    assert "wasn’t there" in text_of(result)
+    assert json.loads(instance.store.get(meeting)["metadata_json"])["notes"].endswith("- x")
+
+
+def test_the_daemon_takes_only_a_real_true(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved_meeting(instance)
+    instance.config.behavior.mcp_allow_changes = "false"  # a quoted value in config.toml
+    direct = instance.handle(
+        {"command": "add_meeting_note", "transcript_id": meeting, "text": "x", "via": "mcp"}
+    )
+    assert direct["ok"] is False and "Settings › Advanced" in direct["error"]
+
+
+def test_an_assistant_may_not_merge_two_speakers() -> None:
+    from talkies.daemon import _refuse_a_merge
+
+    voices = {"them-1": {"name": "Priya"}, "them-2": {"name": None}}
+    with pytest.raises(ValueError, match="merge"):
+        _refuse_a_merge({"voice": "them-2", "name": " priya "}, voices)
+    _refuse_a_merge({"voice": "them-1", "name": "Priya"}, voices)  # its own name again
+    _refuse_a_merge({"voice": "them-2", "name": "Tom"}, voices)
+
+
 def test_rename_speaker_in_a_saved_meeting(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     meeting = _saved_meeting(
@@ -446,16 +546,19 @@ def test_live_meeting_cursor_and_notes_through_the_daemon(tmp_path: Path, monkey
     assert inner(text_of(later)) == "[00:04] Them: hello"
 
     instance.handle({"command": "meeting_notes", "text": "- typed by the user"})
+    sent: list[dict[str, Any]] = []
+    kwargs["request"] = lambda payload: sent.append(payload) or instance.handle(payload)
     added = call("add_note", {"text": "- Assistant: pricing agreed"}, **kwargs)
+    # A command of its own: a daemon from before it refuses it rather than taking it for
+    # meeting_notes (which would replace the notes).
+    assert sent[-1]["command"] == "add_meeting_note" and "transcript_id" not in sent[-1]
     assert added["isError"] is False, text_of(added)
     assert instance.active.notes == "- typed by the user\n\n- Assistant: pricing agreed"
 
     instance.handle({"command": "set_private", "private": True})
     refused = call("add_note", {"text": "x"}, **kwargs)
     assert refused["isError"] is True and "private" in text_of(refused)
-    direct = instance.handle(
-        {"command": "meeting_notes", "append": True, "text": "x", "via": "mcp"}
-    )
+    direct = instance.handle({"command": "add_meeting_note", "text": "x", "via": "mcp"})
     assert direct["ok"] is False
     assert instance.active.notes.endswith("pricing agreed")
     hidden = call("live_meeting", **kwargs)

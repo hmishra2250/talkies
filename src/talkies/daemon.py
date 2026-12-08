@@ -268,6 +268,27 @@ SPEECH_SETTINGS = (
 )
 
 
+def _refuse_a_merge(request: dict[str, Any], voices: Any) -> None:
+    """An assistant may not give a voice the name another voice has: Talkies would merge the
+    two, which is the user's call (in History)."""
+
+    wanted = " ".join(str(request.get("name") or "").split()).casefold()
+    if (
+        wanted
+        and isinstance(voices, dict)
+        and any(
+            key != request.get("voice")
+            and isinstance(value, dict)
+            and str(value.get("name") or "").casefold() == wanted
+            for key, value in voices.items()
+        )
+    ):
+        raise ValueError(
+            "Another speaker already has that name; naming this one the same would merge "
+            "them. Ask the user to do that in History."
+        )
+
+
 def _meeting_id(request: dict[str, Any]) -> int | None:
     return int(request["transcript_id"]) if request.get("transcript_id") else None
 
@@ -3412,7 +3433,7 @@ class TalkiesService:
 
         if request.get("via") != "mcp":
             return None
-        if not self.config.behavior.mcp_allow_changes:
+        if self.config.behavior.mcp_allow_changes is not True:  # a quoted "false" is not true
             return MCP_CHANGES_OFF
         if isinstance(target, ActiveRecording):
             private = target.private
@@ -3444,6 +3465,9 @@ class TalkiesService:
             row = self.store.get(transcript_id)
             if row is None:
                 raise ValueError("That recording no longer exists")
+            # Again now it is this writer's turn: made private or discarded while it waited.
+            if refused := self._assistant_refusal(request or {}, row):
+                raise ValueError(refused)
             metadata = json.loads(str(row.get("metadata_json") or "{}"))
             notes = str(metadata.get("notes") or "")
             combined = notes.rstrip() + ("\n\n" if notes.strip() else "") + added
@@ -3455,7 +3479,11 @@ class TalkiesService:
             note_error = ""
             if path is not None:
                 try:
-                    notefile.update(path, add_notes=added)
+                    if not notefile.update(path, add_notes=added):
+                        note_error = (
+                            f"Saved in History; its Markdown note {path.name} wasn’t there "
+                            "(moved or deleted), so it doesn’t have it."
+                        )
                 except notefile.NoteWriteError as exc:
                     LOG.warning("Adding to the note of #%s failed: %s", transcript_id, exc.reason)
                     note_error = (
@@ -6022,20 +6050,18 @@ class TalkiesService:
             return self.voices(_meeting_id(request))
         if command == "name_voice":
             if request.get("via") == "mcp":
-                row = self._voiced_meeting(_meeting_id(request))
-                if refused := self._assistant_refusal(request, row):
-                    raise ValueError(refused)
-                # Naming a voice like another merges the two: the user's call, in History.
-                wanted = " ".join(str(request.get("name") or "").split()).casefold()
-                voices = json.loads(str(row.get("metadata_json") or "{}")).get("voices") or {}
-                if wanted and any(
-                    key != request.get("voice")
-                    and str(value.get("name") or "").casefold() == wanted
-                    for key, value in voices.items()
-                ):
-                    raise ValueError(
-                        "Another speaker already has that name; naming this one the same "
-                        "would merge them. Ask the user to do that in History."
+                # Checked and named under the voices lock, so a rename in History can't come
+                # between them.
+                with self._voices_lock:
+                    row = self._voiced_meeting(_meeting_id(request))
+                    if refused := self._assistant_refusal(request, row):
+                        raise ValueError(refused)
+                    voices = json.loads(str(row.get("metadata_json") or "{}")).get("voices")
+                    _refuse_a_merge(request, voices)
+                    return self.name_voice(
+                        str(request.get("voice") or ""),
+                        str(request.get("name") or ""),
+                        _meeting_id(request),
                     )
             return self.name_voice(
                 str(request.get("voice") or ""),
@@ -6113,7 +6139,11 @@ class TalkiesService:
                 float(since) if since is not None else None,
                 after_segment=int(after) if after is not None else None,
             )
-        if command == "meeting_notes":
+        # Without an id, an assistant's note for the meeting being recorded: added to its notes.
+        # A command of its own, so a daemon from before it refuses it instead of taking it for
+        # meeting_notes and replacing the notes with it.
+        appending = command == "add_meeting_note" and not request.get("transcript_id")
+        if command == "meeting_notes" or appending:
             # A meeting just stopped is still taking notes while it is transcribed.
             target = self.active or self._finishing
             if target is None or target.mode == "dictation":
@@ -6124,7 +6154,7 @@ class TalkiesService:
             if refused := self._assistant_refusal(request, target):
                 return {"ok": False, "error": refused}
             text = str(request.get("text") or "")
-            if request.get("append"):
+            if appending:
                 # Added to what is there (an assistant's note), not in place of it.
                 added = text.strip()
                 if not added:
@@ -6152,6 +6182,12 @@ class TalkiesService:
             voice = str(request.get("voice") or "")
             if not re.fullmatch(r"them-[0-9]+", voice):
                 return {"ok": False, "error": f"No speaker {voice} in this meeting"}
+            if request.get("via") == "mcp":
+                try:
+                    named = {key: {"name": name} for key, name in target.speakers.names.items()}
+                    _refuse_a_merge(request, named)
+                except ValueError as exc:
+                    return {"ok": False, "error": str(exc)}
             if not target.speakers.name(voice, str(request.get("name") or "")):
                 if target.speakers.sealed:
                     return {

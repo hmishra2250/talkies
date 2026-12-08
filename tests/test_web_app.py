@@ -1879,3 +1879,30 @@ return {
     )
     assert f"Your microphone stopped at {clock}." in result["dictation"]
     assert "stopped at" not in result["none"]
+
+
+def test_notes_an_assistant_adds_show_up_and_are_kept(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const server = live("A", { notes: "- agenda" });
+H.routes["/api/live"] = () => ({ ...server });
+H.routes["/api/meeting/notes"] = ({ body }) => {
+  server.notes = body.text;
+  return { ok: true };
+};
+go("meetings");
+await H.advance(0);
+// An assistant adds a note (talkies mcp) while the page shows the meeting.
+server.notes = "- agenda\\n\\n- Assistant: pricing agreed";
+await loadLive();
+updateMeetings();
+const shown = notesBox().value;
+type(shown + "\\n- mine");
+await H.advance(700);
+return { shown, saved: server.notes };
+""",
+    )
+    assert result["shown"] == "- agenda\n\n- Assistant: pricing agreed"
+    assert result["saved"] == "- agenda\n\n- Assistant: pricing agreed\n- mine"

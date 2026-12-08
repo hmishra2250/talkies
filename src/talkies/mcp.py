@@ -403,7 +403,8 @@ def _changes_allowed() -> bool:
     time: the switch can change while a session is open. The daemon checks it again."""
 
     try:
-        return bool(load_config().behavior.mcp_allow_changes)
+        # Only a real true: a hand-typed "false" (a string) is not.
+        return load_config().behavior.mcp_allow_changes is True
     except Exception as exc:  # an unreadable config allows nothing
         LOG.warning("Reading Talkies settings failed: %s", exc)
         return False
@@ -591,7 +592,7 @@ class Server:
             response = self._request({"command": "live_transcript", "since_seconds": None})
             if not response.get("ok"):
                 raise ToolError(_daemon_problem(response))
-        ended = self._ended_note(cursor) if changed else ""
+        ended, ended_id = self._ended_note(cursor) if changed else ("", None)
         if not response.get("active"):
             text = "Talkies is not recording anything right now."
             latest = self._latest_meeting()
@@ -602,11 +603,20 @@ class Server:
                     f" The most recent meeting is #{latest['id']} from "
                     f"{_local_time(latest['created_at'])}; get_transcript reads it."
                 )
-            return text, {"active": False, "ended": bool(cursor), "latest_meeting": latest}
+            return text, {
+                "active": False,
+                "ended": bool(cursor),
+                "ended_meeting_id": ended_id,
+                "latest_meeting": latest,
+            }
 
         if response.get("private"):
             text = "Talkies is recording a private meeting; the user keeps it away from assistants."
-            return (f"{ended} {text}" if ended else text), {"active": True, "private": True}
+            return (f"{ended} {text}" if ended else text), {
+                "active": True,
+                "private": True,
+                "ended_meeting_id": ended_id,
+            }
         since = cursor if cursor and not changed else None
         elapsed = _float(response.get("elapsed"))
         pending = _float(response.get("pending_seconds"))
@@ -649,10 +659,10 @@ class Server:
                 if count
                 else "Nothing new said since you last looked."
             )
-            for key, label in labels.items():
+            for key, label in labels.items() if with_names else ():
                 before = (since.get("s") or {}).get(key)
                 if before and before != label:
-                    header.append(f"{before} is now named {label}.")
+                    header.append(_defused(f"{before} is now named {label}."))
         elif minutes is not None and segments:
             header.append(f"Showing the last {minutes:g} min.")
 
@@ -660,7 +670,11 @@ class Server:
         if not body and since is None:
             window = f" in the last {minutes:g} min" if minutes is not None else " yet"
             body = f"Nothing transcribed{window}."
-        show_notes = with_notes and notes and (since is None or since.get("k") != notes_print)
+        notes_changed = since is not None and since.get("k") != notes_print
+        show_notes = with_notes and bool(notes) and (since is None or notes_changed)
+        no_notes = notefile.fingerprint("")
+        if with_notes and notes_changed and not notes and since.get("k") not in ("", no_notes):
+            body = (body + "\n\n" if body else "") + "The user cleared their notes."
         if show_notes:
             title = (
                 "The user's notes, changed since you last looked:"
@@ -675,7 +689,8 @@ class Server:
                 "n": response.get("segment_count"),
                 "t": last_end,
                 "s": labels,
-                "k": notes_print,
+                # Without notes, the notes this client was last given: it hasn't seen these.
+                "k": notes_print if with_notes else (since or {}).get("k") or no_notes,
             }
         )
         structured = {
@@ -690,17 +705,21 @@ class Server:
             "meeting_changed": changed,
             "segments": segments,
             "speakers": labels,
-            **({"notes": notes} if with_notes and (show_notes or since is None) else {}),
+            **(
+                {"notes": notes}
+                if with_notes and (show_notes or since is None or notes_changed)
+                else {}
+            ),
             "cursor": new_cursor,
         }
         after = f'For what is said next: live_meeting with since="{new_cursor}".'
         return _wrapped(" ".join(header), body, after), structured
 
-    def _ended_note(self, cursor: dict[str, Any] | None) -> str:
-        """The meeting a cursor was for has ended: where to read it now."""
+    def _ended_note(self, cursor: dict[str, Any] | None) -> tuple[str, int | None]:
+        """The meeting a cursor was for has ended: where to read it now, and its id."""
 
         if not cursor:
-            return ""
+            return "", None
         started = _local_time(cursor["m"], with_date=False) if cursor.get("m") else "earlier"
         text = f"The meeting you were following (started {started}) has ended."
         try:
@@ -729,8 +748,8 @@ class Server:
                 return text + (
                     f" It is saved as #{row['id']}; get_transcript reads all of it, including "
                     "anything said after you last looked."
-                )
-        return text + " It isn't in History yet (it may still be being saved)."
+                ), int(row["id"])
+        return text + " It isn't in History yet (it may still be being saved).", None
 
     def list_meetings(self, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         limit = _limit(arguments, default=10)
@@ -793,7 +812,11 @@ class Server:
                 "attendees": [
                     str(person.get("name") or "")
                     for person in calendar.get("attendees") or []
-                    if with_names and isinstance(person, dict) and person.get("name")
+                    if with_names
+                    and isinstance(person, dict)
+                    and person.get("name")
+                    # A calendar can give an address as the name: never an address.
+                    and "@" not in str(person.get("name"))
                 ],
             }
         labelled = format_segments(segments, voices) if segments else ""
@@ -900,6 +923,8 @@ class Server:
                 for entry in listing.get("voices") or []
                 if isinstance(entry, dict) and entry.get("voice")
             }
+            # Again: made private or discarded meanwhile, its speakers aren't listed below.
+            self._changeable(transcript_id, meetings_only=True)
             voice, label = _find_speaker(speaker, voices)
             response = self._daemon(
                 {
@@ -966,8 +991,7 @@ class Server:
             live = self._live_for_change()
             self._daemon(
                 {
-                    "command": "meeting_notes",
-                    "append": True,
+                    "command": "add_meeting_note",
                     "text": text,
                     "started_at": live.get("started_at"),
                     "via": "mcp",
@@ -1020,7 +1044,8 @@ class Server:
             raise ToolError(
                 "Talkies isn't running, so nothing was changed. Open the Talkies app first."
                 if response.get("unreachable")
-                else "Talkies is busy and did not answer; nothing was changed. Try again shortly."
+                else "Talkies is busy and did not answer, so the change may or may not have "
+                "been made. Read the meeting again before trying again."
             )
         raise ToolError(f"Talkies didn't make the change: {response.get('error') or 'unknown'}")
 

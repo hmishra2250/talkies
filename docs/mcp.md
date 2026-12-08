@@ -39,16 +39,17 @@ invitee names are returned.
 
 ### What's new since
 
-Every `live_meeting` result ends with a cursor, a token such as `tk1.eyJr…`, and says how to use
-it. Call `live_meeting` with `since` set to that cursor and you get:
+While a meeting or voice note records, every `live_meeting` result ends with a cursor, a
+token such as `tk1.eyJr…`, and says how to use it. Call `live_meeting` with `since` set to that
+cursor and you get:
 
-- only the lines said after the cursor. Talkies counts them as it records, so a long meeting is
-  not read again to find them;
-- your notes, but only if they changed;
+- only the lines said after the cursor. Talkies counts lines as it records, so only the new
+  ones come back;
+- your notes, but only if they changed (or a line saying you cleared them);
 - "Speaker 2 is now named Priya" when a speaker was named since;
-- if that meeting ended, a note that says so and gives its id in History, so `get_transcript`
-  can read all of it. If another meeting started since, you get that meeting from the start,
-  with a note saying it is a new one.
+- if that meeting ended, a note that says so and gives its id in History (also as
+  `ended_meeting_id`), so `get_transcript` can read all of it. If another meeting started
+  since, you get that meeting from the start, with a note saying it is a new one.
 
 Anything that isn't such a cursor is refused, with a hint to call `live_meeting` without
 `since`. Each result has a new cursor. Keep the latest one.
@@ -94,8 +95,10 @@ off, `rename_speaker` and `add_note` are not listed, and a call to them is refus
   would merge the two. Do that yourself in History.
 - Clients read the tool list when a session starts. After you turn the setting on or off, start
   a new session, or reconnect with `/mcp` in Claude Code.
-- During a meeting, if you are typing in the notes box at the moment an assistant adds a note,
-  your next save can replace the added note.
+- During a meeting, a note an assistant adds shows up in the window's notes box. If you are
+  typing in that box (the cursor is in it), your next save there can replace the added note.
+- If Talkies is too busy to answer in time, the assistant is told the change may or may not
+  have been made, so it reads the meeting before trying again.
 
 ## Prompts
 
