@@ -609,7 +609,7 @@ def whisper_audio(samples: Any, skip_silence: bool) -> dict[str, Any] | None:
     Only silence is skipped, judged by loudness: stretches of 2 s or more where no quarter
     second rises above it. Whisper's own voice-detector filter left out whatever Silero didn't
     hear as speech, and Silero hears almost nothing in a whisper: on 16 whispered dictations it
-    kept a median 7% of the audio, so Whisper transcribed next to nothing of them.
+    kept a median 8% of the audio, so Whisper transcribed next to nothing of them.
     """
 
     if not skip_silence:

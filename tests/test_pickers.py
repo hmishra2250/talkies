@@ -55,7 +55,8 @@ def test_whisper_is_not_handed_auto_as_a_language(monkeypatch) -> None:
     engine = transcriber.Transcriber(TranscriptionConfig(model="small", language=AUTO_LANGUAGE))
     engine._model = Model()
     engine._loaded_backend = "cpu/int8"
-    engine.transcribe_samples(__import__("numpy").zeros(16000, dtype="float32"))
+    # Not silence: Whisper isn't asked about a recording silent throughout.
+    engine.transcribe_samples(__import__("numpy").full(16000, 0.1, dtype="float32"))
     assert seen["language"] is None
 
 
