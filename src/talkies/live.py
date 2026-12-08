@@ -62,9 +62,9 @@ _SOUNDS = re.compile(r"(?:ha|he|hah|heh|hm+|mm+|m+-?hm+|mhm|uh+|um+|ah+|oh+|er+m
 # and no run of 5+ words was left out (1.5 s before), for 31% more model time (39% with the
 # voice detector) and 7% more words written twice.
 #
-# A side is transcribed only where it is heard by itself: speech by the voice detector, and in
-# some quarter second at least OWN_RATIO as loud as the other side. What each side hears of the
-# other (a headset's crosstalk, the call through laptop speakers) is quieter than that.
+# A side is transcribed only where it is heard by itself: in some quarter second above silence
+# and at least OWN_RATIO as loud as the other side. What each side hears of the other (a
+# headset's crosstalk, the call through laptop speakers) is quieter than that.
 OWN_RATIO = 0.5
 ECHO_SECONDS = 1.0  # the same word on both sides this close together was said once
 ECHO_SHARE = 0.75  # a line mostly heard louder on the other side is that side's, heard again
@@ -628,13 +628,9 @@ class LiveTranscript:
         sides: list[list[tuple[Any, ...]]] = []
         for side in (0, 1):
             samples = np.ascontiguousarray(chunk[:, side])
-            heard = self._own(chunk, side) and (
-                # A long piece (the whole file, transcribed again) the transcriber splits at
-                # the voice detector's pauses itself.
-                len(samples) > self.max_chunk_seconds * self.rate
-                or bool(self._speech(samples, self.rate))
-            )
-            sides.append(self._heard(samples) if heard else [])
+            # Not only where the voice detector hears speech: it misses quiet and whispered
+            # speech, and the transcriber writes nothing for a fan or a hum anyway.
+            sides.append(self._heard(samples) if self._own(chunk, side) else [])
         you, them = drop_echoes(sides[0], sides[1], chunk, self.rate)
         found = []
         for speaker, results in (("you", you), ("them", them)):
