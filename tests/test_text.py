@@ -123,6 +123,8 @@ KEPT = (
     "Delete that file.",
     "Cancel that meeting.",
     "Let's scratch that itch.",
+    "Can you scratch that item off the launch checklist?",
+    "When I say five, I mean five sharp.",
 )
 
 
@@ -611,6 +613,80 @@ def test_standard_keeps_words_that_only_look_like_commands_or_tics(kept: str) ->
 )
 def test_standard_still_applies_commands_and_drops_tics(said: str, written: str) -> None:
     assert normalize_text(said, **STANDARD) == written
+
+
+def _standard_level(said: str) -> str:
+    """The Standard cleanup level as the service runs it: its switches, no personal words."""
+
+    from talkies import cleanup
+    from talkies.text import take_submit_command
+
+    switches = cleanup.LEVEL_SWITCHES["standard"]
+    value = normalize_text(
+        said,
+        replacements={},
+        spoken_commands=True,
+        fillers=switches["remove_fillers"],
+        backtrack=switches["backtrack"],
+        lists=switches["spoken_lists"],
+        tics=switches["remove_verbal_tics"],
+        vocabulary=None,
+        context=[],
+        style=None,
+    )
+    return take_submit_command(value)[0]
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        # "scratch that" with "that ..." as the object of the verb, not a retraction.
+        "Can you scratch that item off the launch checklist?",
+        "Please scratch that line from the doc.",
+        "Scratch that off the list.",
+        # "I mean" defining a word, not a tic or a correction.
+        "When I say urgent, I mean before the Pune team logs off.",
+        "When I say five, I mean five sharp.",
+        "By urgent I mean before lunch.",
+        "What I mean is we ship on Friday.",
+        # "you know" the verb, followed by its object where it starts a clause.
+        "You know the drill, tests first and then the PR.",
+        "Tests first, you know the drill.",
+        "You know my number.",
+        "Do you know him?",
+    ],
+)
+def test_standard_level_keeps_traps_that_look_like_commands_or_tics(kept: str) -> None:
+    assert _standard_level(kept) == kept
+
+
+@pytest.mark.parametrize(
+    ("said", "written"),
+    [
+        # Retractions still work.
+        ("Send it Monday, scratch that, Tuesday", "Tuesday"),
+        ("Meet at noon scratch that meet at one", "Meet at one"),
+        ("Meet at noon. Scratch that.", ""),
+        ("Scratch that, let's meet at five.", "Let's meet at five."),
+        # Corrections and tics still go.
+        ("Send it to John, I mean Jane.", "Send it to Jane."),
+        ("I mean, it was fine.", "It was fine."),
+        ("I mean we could try again.", "We could try again."),
+        ("it was, you know, fine", "it was fine"),
+        ("You know, the build is green.", "The build is green."),
+        ("It was you know the best demo.", "It was the best demo."),
+        ("It's hard you know, but we will try.", "It's hard, but we will try."),
+        # The comma around a hesitation goes with it (left as it is: "We could, uh, try again"
+        # reads better without the comma, and the two can't be told apart by rule).
+        (
+            "The tests aren't flaky, uh, the environment is.",
+            "The tests aren't flaky the environment is.",
+        ),
+        ("We could, uh, try again.", "We could try again."),
+    ],
+)
+def test_standard_level_still_retracts_corrects_and_drops_tics(said: str, written: str) -> None:
+    assert _standard_level(said) == written
 
 
 # --- Hindi and Hinglish (invented sentences) ------------------------------------------------------

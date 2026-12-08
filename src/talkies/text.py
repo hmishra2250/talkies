@@ -222,6 +222,16 @@ _YOU_KNOW_KEEP_AFTER = frozenset(
 _YOU_KNOW_KEEP_BEFORE = frozenset(
     {"how", "where", "who", "why", "him", "her", "them", "it", "what", "whether", "that"}
 )
+# "You know the drill", "you know my number": the verb with its object, but only where it starts
+# a clause; mid-clause ("it was you know the best") these words follow the filler too.
+_YOU_KNOW_KEEP_CLAUSE = frozenset(
+    {"the", "this", "these", "those", "my", "your", "our", "his", "their"}
+)
+# "When I say urgent, I mean before noon": "I mean" defines the word, it is no tic or correction.
+_I_MEAN_DEFINES = re.compile(
+    r"\b(?:when|whenever|if)\s+(?:I|we)\s+(?:say|said|write|wrote|talk about)\b[^.!?\n]*$",
+    re.IGNORECASE,
+)
 # Said twice on purpose: "had had", "that that", "very very", "no no", "bye bye".
 _REPEAT_OK = frozenset(
     {
@@ -293,11 +303,16 @@ def remove_verbal_tics(text: str) -> str:
             )
         elif tic == "you know":
             keep = previous in _YOU_KNOW_KEEP_AFTER or (
-                not match.group("after") and following in _YOU_KNOW_KEEP_BEFORE
+                not match.group("after")
+                and (
+                    following in _YOU_KNOW_KEEP_BEFORE
+                    or (following in _YOU_KNOW_KEEP_CLAUSE and (start or match.group("before")))
+                )
             )
         elif tic == "i mean":
             keep = not (start or commas) or (
-                not match.group("after") and following in _I_MEAN_OBJECT
+                not match.group("after")
+                and (following in _I_MEAN_OBJECT or _I_MEAN_DEFINES.search(before_text))
             )
         elif tic == "yeah":
             keep = start and not previous
@@ -401,6 +416,15 @@ _NEGATED = re.compile(
     r"|shouldn['’]?t|mustn['’]?t)\s+$",
     re.IGNORECASE,
 )
+# "Can you scratch that item off the list", "scratch that line from the doc": "scratch" the verb
+# with "that ..." as its object. Only checked when words run straight on after "scratch that"
+# ("Meet at noon scratch that meet at one" is still a retraction).
+_SCRATCH_VERB_BEFORE = re.compile(
+    r"\b(?:can|could|would|will|should|must|might|may|please|let['’]?s|to|you|I|we|they"
+    r"|he|she|\w+['’]ll)\s+$",
+    re.IGNORECASE,
+)
+_SCRATCH_OBJECT_AFTER = re.compile(r"(?:\s+[\w'’-]+){0,2}\s+(?:off|from)\b", re.IGNORECASE)
 _MARKER = re.compile(
     r",?\s+(?:actually|sorry|i mean|or rather|make (?:that|it)|wait)[,:]?\s+"
     r"|,\s+no,?\s+",
@@ -446,6 +470,16 @@ def _scratch(value: str) -> str:
         if _NEGATED.search(value[: match.start()]):
             position = match.end()
             continue
+        if (
+            match.group(0)[-1:].isalpha()
+            and re.match(r"\s+[\w'’]", value[match.end() :])
+            and (
+                _SCRATCH_VERB_BEFORE.search(value[: match.start()])
+                or _SCRATCH_OBJECT_AFTER.match(value, match.end())
+            )
+        ):
+            position = match.end()
+            continue
         before = value[: match.start()].rstrip(" ,")
         after = value[match.end() :].lstrip(" ,")
         if before and before[-1] in ".!?।॥\n":
@@ -475,6 +509,9 @@ def _correct(value: str) -> str:
         if before.rstrip()[-1:] in ".!?" and match.group(0).lstrip(" ,")[:1].isupper():
             continue
         if before.rstrip()[-1:] in "।॥":  # after a Hindi sentence: new words, as above
+            continue
+        # "When I say five, I mean five sharp": a definition, not a correction.
+        if "mean" in match.group(0).casefold() and _I_MEAN_DEFINES.search(before):
             continue
         restated = re.match(r"[^.,!?;।॥\n]+", tail)
         if not restated:
