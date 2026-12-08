@@ -1215,6 +1215,45 @@ return { asked, button, before, sent: H.sent("/api/options").map((r) => r.body),
     }
 
 
+def test_hindi_suggests_qwen_and_choosing_it_offers_the_download(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + """
+speech = { ...speech, language: "hi", model: "auto",
+  languages: [...speech.languages, { value: "hi", label: "Hindi", ready: false,
+    model: "qwen3-asr-0.6b", needs: "Qwen3-ASR", size: 3030560703 }],
+  models: [...speech.models, { value: "qwen3-asr-0.6b", label: "Qwen3-ASR",
+    description: "Hindi and English, also mixed in one sentence. Installs PyTorch with it",
+    note: "Hindi + English, Hinglish", suggested: true, downloaded: false, size: 3030560703,
+    speaks: true }] };
+go("settings");
+await H.advance(0);
+const offered = options("speech-model").find((o) => o[0] === "qwen3-asr-0.6b");
+pick("speech-model", "qwen3-asr-0.6b");
+await H.advance(0);
+const asked = page().includes("Qwen3-ASR isn’t downloaded yet (3.0 GB).");
+await click({ action: "speech-confirm" });
+await H.advance(0);
+return { offered, asked, sent: H.sent("/api/options").map((r) => r.body),
+  downloads: H.sent("/api/model/download").length,
+  english: options("speech-model").find((o) => o[0] === "whisper:small.en")[1] };
+""",
+    )
+    assert result == {
+        "offered": [
+            "qwen3-asr-0.6b",
+            "Qwen3-ASR (Hindi + English, Hinglish; suggested; not downloaded, 3.0 GB)",
+            False,
+            False,
+        ],
+        "asked": True,
+        "sent": [{"key": "model", "value": "qwen3-asr-0.6b"}],
+        "downloads": 1,
+        "english": "Whisper small.en",  # the others read as before
+    }
+
+
 def test_cancelling_a_model_download_changes_nothing(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

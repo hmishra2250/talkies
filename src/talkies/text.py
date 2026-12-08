@@ -1275,12 +1275,12 @@ def apply_snippets(text: str, snippets: dict[str, str]) -> str:
         + ")"
         for words in ordered
     )
-    whole = re.fullmatch(f"(?:{alternatives})[.!?,;:… ]*", text.strip(), re.IGNORECASE)
+    whole = re.fullmatch(f"(?:{alternatives})[.!?,;:…। ]*", text.strip(), re.IGNORECASE)
     if whole:
         return triggers[ordered[_which(whole, len(ordered))]]
     # One pass, so an expansion is never expanded again. A full stop the transcriber put after
     # a closing snippet would end a URL or a signature, so it goes; ? and ! are the speaker's.
-    combined = re.compile(f"(?:{alternatives})(?P<stop>\\.$)?", re.IGNORECASE)
+    combined = re.compile(f"(?:{alternatives})(?P<stop>[.।]$)?", re.IGNORECASE)
     return combined.sub(lambda match: triggers[ordered[_which(match, len(ordered))]], text)
 
 

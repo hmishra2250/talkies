@@ -611,3 +611,65 @@ def test_standard_keeps_words_that_only_look_like_commands_or_tics(kept: str) ->
 )
 def test_standard_still_applies_commands_and_drops_tics(said: str, written: str) -> None:
     assert normalize_text(said, **STANDARD) == written
+
+
+# --- Hindi and Hinglish (invented sentences) ------------------------------------------------------
+
+HINGLISH = [
+    "मुझे कल की meeting के लिए slides बनानी हैं।",
+    "धीरे धीरे करो, कोई जल्दी नहीं है।",
+    "अलग अलग files में data है, like हर team का अपना folder।",
+    "हम हम लोग Friday को deploy करेंगे।",
+    "पहले code review करो, फिर merge करो।",
+    "यह बहुत बहुत अच्छा है, you know, सच में।",
+]
+
+
+def test_hinglish_is_left_as_said_by_every_cleanup_rule() -> None:
+    from talkies.text import normalize_text
+
+    for sentence in HINGLISH:
+        out = normalize_text(
+            sentence,
+            fillers=True,
+            backtrack=True,
+            lists=True,
+            tics=True,
+            vocabulary=["Kubernetes", "Talkies", "प्रिया"],
+            context=["Grafana", "Friday", "Sentry"],
+        )
+        # English tics rules aren't run on Hindi: "अलग अलग" is grammar, not a stutter.
+        assert out == sentence
+
+
+def test_hindi_sentences_end_with_a_danda_in_formal_and_without_in_casual() -> None:
+    from talkies.text import apply_style
+
+    assert apply_style("कल मिलते हैं", "formal") == "कल मिलते हैं।"
+    assert apply_style("कल मिलते हैं।", "formal") == "कल मिलते हैं।"
+    assert apply_style("कल मिलते हैं।", "casual") == "कल मिलते हैं"
+    assert apply_style("Call me at 5", "formal") == "Call me at 5."
+    assert apply_style("ठीक है, see you", "formal") == "ठीक है, see you।"
+
+
+def test_um_is_still_dropped_from_hinglish() -> None:
+    from talkies.text import normalize_text
+
+    assert normalize_text("um, कल call करते हैं", fillers=True) == "कल call करते हैं"
+
+
+def test_a_dictionary_word_in_hindi_replaces_whole_words_only() -> None:
+    from talkies.text import normalize_text
+
+    replacements = {"है": "हैं", "data": "डेटा"}
+    # "हैं" contains "है": a word boundary that \b would put after its vowel sign is not one.
+    assert normalize_text("वो data यहाँ है", replacements=replacements) == "वो डेटा यहाँ हैं"
+    assert normalize_text("वो लोग यहाँ हैं", replacements=replacements) == "वो लोग यहाँ हैं"
+
+
+def test_a_snippet_said_in_hindi_expands() -> None:
+    from talkies.text import normalize_text
+
+    snippets = {"मेरा पता": "221B Example Street"}
+    assert normalize_text("मैंने मेरा पता भेजा", snippets=snippets) == "मैंने 221B Example Street भेजा"
+    assert normalize_text("मेरा पता।", snippets=snippets) == "221B Example Street"

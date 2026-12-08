@@ -16,8 +16,9 @@ installed with uv, only when the user downloads this model. The model then runs 
 of its own (qwen_worker.py), fed samples over a pipe.
 
 The model hears which language is spoken (``language=None``, as Run 2 ran it). Audio up to
-25 s goes in whole; longer audio is cut into pieces of at most 25 s, each cut where the speech
-pauses. The voice detector only chooses the cut: every sample is transcribed.
+25 s goes in whole; longer audio is cut as Parakeet's is (chunks.py): pieces of at most 25 s
+that hold every sample, each cut at the quietest moment. The voice detector only helps choose
+the cut.
 """
 
 from __future__ import annotations
@@ -83,11 +84,6 @@ NEEDS_UV = (
     "(https://docs.astral.sh/uv/), then try again"
 )
 
-# Pieces of long audio: at most this long, each cut in the last SEARCH_SECONDS before that.
-MAX_PIECE_SECONDS = 25.0
-SEARCH_SECONDS = 5.0
-FRAME_SECONDS = 0.05  # the quietest moment is looked for in frames this long ...
-STEP_SECONDS = 0.01  # ... this far apart
 READY_SECONDS = 600.0  # the worker loads the model (6 s warm; longer from a cold disk)
 # On a rumbling, wordless clip Qwen once wrote a Chinese hesitation sound ("嗯。"). A reply
 # that is only such a sound (and punctuation) is no speech.
@@ -285,80 +281,17 @@ def available(model: str = MODEL) -> bool:
     return is_qwen(model) and runtime_installed() and weights_here()
 
 
-# --- long audio -----------------------------------------------------------------------------------
+# --- long audio ---------------------------------------------------------------------------------
 
 
 def pieces(samples: Any) -> list[tuple[int, int]]:
-    """(first sample, one past the last) of each piece ``samples`` is transcribed in.
+    """(first sample, one past the last) of each piece ``samples`` is transcribed in: Parakeet's
+    cuts (chunks.plan), without overlap, since Qwen doesn't say when its words start. Together
+    they hold every sample; each is at most 25 s, cut at the quietest moment before that."""
 
-    Together they hold every sample. Up to 25 s is one piece. Longer audio is cut in the last
-    5 s before a piece would pass 25 s: in the longest stretch there that the voice detector
-    hears no speech in, at its quietest moment; with no such stretch, at the quietest moment.
-    """
+    from . import chunks
 
-    total = len(samples)
-    limit = int(MAX_PIECE_SECONDS * SAMPLE_RATE)
-    if total <= limit:
-        return [(0, total)]
-    quiet = _non_speech(samples)
-    search = int(SEARCH_SECONDS * SAMPLE_RATE)
-    out = []
-    start = 0
-    while total - start > limit:
-        cut = _cut(samples, start + limit - search, start + limit, quiet)
-        out.append((start, cut))
-        start = cut
-    out.append((start, total))
-    return out
-
-
-def _non_speech(samples: Any) -> list[tuple[int, int]]:
-    """The stretches Silero (shipped with faster-whisper) hears no speech in."""
-
-    try:
-        from faster_whisper.vad import VadOptions, get_speech_timestamps
-    except ImportError:
-        return []
-    spans = get_speech_timestamps(
-        samples, VadOptions(min_silence_duration_ms=150, speech_pad_ms=30)
-    )
-    gaps = []
-    position = 0
-    for span in spans:
-        if span["start"] > position:
-            gaps.append((position, int(span["start"])))
-        position = max(position, int(span["end"]))
-    if position < len(samples):
-        gaps.append((position, len(samples)))
-    return gaps
-
-
-def _cut(samples: Any, low: int, high: int, quiet: list[tuple[int, int]]) -> int:
-    frame = int(FRAME_SECONDS * SAMPLE_RATE)
-    best = (0, 0)
-    for start, end in quiet:
-        overlap = (max(start, low), min(end, high))
-        if overlap[1] - overlap[0] > best[1] - best[0]:
-            best = overlap
-    if best[1] - best[0] >= frame:
-        low, high = best
-    return _quietest(samples, low, high)
-
-
-def _quietest(samples: Any, low: int, high: int) -> int:
-    """The middle of the quietest frame between ``low`` and ``high``."""
-
-    import numpy as np
-
-    frame = int(FRAME_SECONDS * SAMPLE_RATE)
-    step = int(STEP_SECONDS * SAMPLE_RATE)
-    region = np.asarray(samples[low:high], dtype=np.float64)
-    if len(region) <= frame:
-        return (low + high) // 2
-    energy = np.concatenate(([0.0], np.cumsum(region**2)))
-    starts = np.arange(0, len(region) - frame + 1, step)
-    level = energy[starts + frame] - energy[starts]
-    return int(low + starts[int(np.argmin(level))] + frame // 2)
+    return [(piece.start, piece.end) for piece in chunks.plan(samples, overlap=False)]
 
 
 def clean(text: str) -> str:
@@ -541,9 +474,14 @@ class QwenTranscriber:
 
     def _transcribe_pieces(self, samples: Any) -> tuple[list[tuple[float, float, str]], list[str]]:
         self.load()
+        from . import chunks
+
         segments = []
         heard = []
-        for start, end in pieces(samples):
+        cuts = pieces(samples)
+        for start, end in cuts:
+            if len(cuts) > 1 and chunks.silent(samples[start:end]):
+                continue  # a piece of a long recording with nothing above silence, as Parakeet
             text, language = self._recognise(samples[start:end])
             if text:
                 segments.append((start / SAMPLE_RATE, end / SAMPLE_RATE, text))
