@@ -140,7 +140,7 @@ def test_meetings_use_the_meeting_model_and_dictation_and_notes_dont(
     assert _model(instance, _record(instance, "dictation")) == "small.en"
     assert _model(instance, _record(instance, "note")) == "small.en"
     assert instance.transcriber is dictation and len(dictation.heard) == 2
-    parakeet = instance._meeting[1]
+    parakeet = instance._meeting[1]._engine
     assert parakeet.heard and parakeet.loaded  # loaded by the meeting, and kept for the next
     assert _model(instance, _record(instance, "meeting")) == V3
     assert len(Engine.made) == 1  # the same one again
@@ -184,7 +184,7 @@ def test_a_change_during_a_meeting_applies_at_the_next_meeting(tmp_path: Path, m
     instance, _notices = _service(tmp_path, monkeypatch)
     _set(instance, "meeting_model", V3)
     instance.handle({"command": "start", "mode": "meeting"})
-    first = instance.active.transcriber
+    first = instance.active.transcriber._engine
     answer = _set(instance, "meeting_model", V2)
     assert answer["ok"] is True and answer["pending"] is True  # "It applies at the next meeting"
     assert load_config().transcription.meeting_model == V2
@@ -203,7 +203,7 @@ def test_the_same_model_for_both_is_shared_not_loaded_twice(tmp_path: Path, monk
     assert instance.transcriber.config.model == V3
     _set(instance, "meeting_model", V3)
     instance.handle({"command": "start", "mode": "meeting"})
-    assert instance.active.transcriber is None  # dictation's own
+    assert instance.active.transcriber is instance.transcriber  # dictation's own
     finished = instance.handle({"command": "stop"})
     assert _model(instance, finished) == V3
     assert instance._meeting is None and Engine.made == []
@@ -285,6 +285,108 @@ def test_a_loaded_meeting_model_is_released_with_the_idle_recycle(
     assert instance.should_recycle_model(now=timeout + 1.0)
 
 
+def test_a_meeting_model_that_cant_load_hands_the_meeting_to_dictations(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, notices = _service(tmp_path, monkeypatch)
+
+    class Broken(Engine):
+        def load(self) -> None:
+            raise RuntimeError("Metal is unavailable")
+
+    made: list = []
+    monkeypatch.setattr(
+        daemon,
+        "make_transcriber",
+        lambda config, **kwargs: made.append(kwargs) or Broken(config),
+    )
+    _set(instance, "meeting_model", V3)
+    finished = _record(instance, "meeting")
+    assert made == [{}]  # without a Whisper stand-in of its own: no third model
+    assert _model(instance, finished) == "small.en"
+    said = "Parakeet v3 couldn’t load, so meetings use Whisper small.en"
+    import json
+
+    row = instance.store.get(finished["transcript_id"])
+    assert json.loads(row["metadata_json"])["model_notice"] == said
+    assert ("Transcribed this meeting with dictation’s model", said) in notices
+    assert instance.handle({"command": "speech_settings"})["meeting_notice"] == (
+        "Parakeet v3 couldn’t load"
+    )
+    assert _model(instance, _record(instance, "meeting")) == "small.en"  # not tried again
+    assert len(made) == 1
+
+
+def test_sharing_says_so_when_dictations_model_fell_back(tmp_path: Path, monkeypatch) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch, dictation="auto")
+    _set(instance, "meeting_model", V3)
+    instance.transcriber.config.model = "small.en"  # v3 couldn't load; Whisper stands in
+    engine, notice = instance._meeting_engine()
+    assert engine is instance.transcriber
+    assert notice == "Parakeet v3 couldn’t load, so meetings use Whisper small.en"
+
+
+def test_a_meeting_keeps_dictations_model_it_started_with(tmp_path: Path, monkeypatch) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    started_with = instance.transcriber
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.transcriber = Engine(TranscriptionConfig(model=V3))  # a download finished
+    finished = instance.handle({"command": "stop"})
+    assert _model(instance, finished) == "small.en" and started_with.heard
+
+
+def test_choosing_dictations_model_to_match_meetings_lets_the_meeting_copy_go(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    _set(instance, "meeting_model", V3)
+    _record(instance, "meeting")
+    meeting = instance._meeting[1]._engine
+    _set(instance, "model", V3)
+    assert instance._meeting is None
+    instance.switch_to_downloaded_model(now=0.0)
+    assert meeting.closed  # one v3 in memory, dictation's
+    instance.handle({"command": "start", "mode": "meeting"})
+    assert instance.active.transcriber is instance.transcriber
+
+
+def test_compare_is_against_the_model_that_transcribed_the_recording(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch)
+    _set(instance, "meeting_model", V3)
+    meeting = _record(instance, "meeting")
+    refused = instance.handle(
+        {"command": "compare_transcript", "transcript_id": meeting["transcript_id"], "model": V3}
+    )
+    assert refused["ok"] is False and "already" in refused["error"]
+    assert instance._meeting is not None  # compare never makes or lets go of it
+
+
+def test_a_download_for_meetings_says_what_it_is_for_and_refuses_what_cant_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance, _notices = _service(tmp_path, monkeypatch, V2, "small.en")
+    assert instance.download_model(meetings=True) == {
+        "ok": False,
+        "error": "Meetings use the dictation model",
+    }
+    _set(instance, "meeting_model", V3)
+    monkeypatch.setattr(instance.download, "start", lambda _name, _done: True)
+    assert instance.download_model(meetings=True)["model_download_for"] == "meetings"
+    monkeypatch.setattr(daemon.speech_model, "runs_here", lambda _model: False)
+    assert instance.download_model(meetings=True) == {
+        "ok": False,
+        "error": "Parakeet v3 can’t run on this computer",
+    }
+
+
+def test_the_note_names_a_compared_whisper_without_its_prefix() -> None:
+    assert daemon._model_label("whisper:small.en") == "Whisper small.en"
+    assert daemon._model_label("small.en") == "Whisper small.en"
+    assert daemon._model_label(V3) == "Parakeet v3"
+
+
 def test_notefile_names_the_model_among_the_facts() -> None:
     note = "# Meeting transcript\n\n- Recorded: x\n- Audio: `a.wav`\n\n## Transcript\n\nhi\n"
     once = notefile.with_model(note, "Whisper small.en")
@@ -297,6 +399,9 @@ def test_notefile_names_the_model_among_the_facts() -> None:
     )
     bare = "# Meeting transcript\n\n## Transcript\n\nhi\n"
     assert notefile.with_model(bare, "Parakeet v3") == bare  # the user took the facts out
+    # A line like it further up, outside the facts (an example in the user's code block).
+    mine = "# Meeting\n\nMy intro\n\n```\n- Transcribed with: X\n```\n\n## Transcript\n\nhi\n"
+    assert notefile.with_model(mine, "Parakeet v3") == mine
 
 
 # --- the window -----------------------------------------------------------------------------------
@@ -388,3 +493,53 @@ return { said, offered, downloads: H.sent("/api/model/download").map((r) => r.bo
 """,
     )
     assert result == {"said": True, "offered": True, "downloads": [{"for": "meetings"}]}
+
+
+@needs_node
+def test_a_download_for_meetings_shows_under_meetings_only(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + MEETINGS
+        + """
+speech = { ...speech, meeting_model: "parakeet-tdt-0.6b-v3",
+  meeting_needed: "parakeet-tdt-0.6b-v3", meeting_notice: "Parakeet v3 isn’t downloaded" };
+const download = { state: "downloading", model: "parakeet-tdt-0.6b-v3", done: 100000000,
+  total: 670480039, percent: 15 };
+H.routes["/api/health"] = () => ({ ok: true, service: { ok: true, state: "idle",
+  model: "small.en", model_ready: false, model_needed: "small.en", model_download: download,
+  model_download_for: "meetings" } });
+await loadHealth();
+go("settings");
+await H.advance(0);
+const settingsPage = page();
+const meetingsAt = settingsPage.indexOf("<h2>Meetings</h2>");
+const bar = settingsPage.indexOf("Downloading Parakeet v3");
+pick("meeting-model", "parakeet-tdt-0.6b-v2");
+await H.advance(0);
+const bars = (settingsPage.match(/Downloading Parakeet v3/g) || []).length;
+// Home's Download step is dictation's: it offers its own download, not the meetings' progress.
+const home = modelStep(S.service, false);
+const dictation = modelStep({ ...S.service, model_download_for: "dictation" }, false);
+return { under: bar > meetingsAt && meetingsAt > 0, bars, home: home.includes("15%"),
+  dictation: dictation.includes("15%") };
+""",
+    )
+    assert result == {"under": True, "bars": 1, "home": False, "dictation": True}
+
+
+@needs_node
+def test_a_meeting_choice_waiting_for_its_download_asks_once(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SPEECH
+        + MEETINGS
+        + """
+go("settings");
+await H.advance(0);
+pick("meeting-model", "parakeet-tdt-0.6b-v3");
+await H.advance(0);
+return { asks: (page().match(/data-action="speech-confirm"/g) || []).length };
+""",
+    )
+    assert result == {"asks": 1}

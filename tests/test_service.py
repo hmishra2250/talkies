@@ -2499,10 +2499,11 @@ def test_failed_transcription_keeps_a_meeting_private(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = service(tmp_path, monkeypatch)
+    # A meeting keeps the transcriber it started with: this one fails at the stop.
+    instance.transcriber = FailingTranscriber()
     instance.handle({"command": "start", "mode": "meeting"})
     instance.handle({"command": "set_private", "private": True})
     instance.handle({"command": "meeting_notes", "text": "the offer"})
-    instance.transcriber = FailingTranscriber()
     assert instance.handle({"command": "stop"})["ok"] is False
     row = instance.store.search(limit=1)[0]
     assert is_private(row) and json.loads(row["metadata_json"])["notes"] == "the offer"

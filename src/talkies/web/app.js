@@ -1033,7 +1033,8 @@ function setupPanel() {
 // The speech model's step: its size and a Download button; then a progress bar in megabytes
 // and percent; an error with Retry when the download failed.
 function modelStep(service, ok) {
-  const download = service.model_download || {};
+  // A download of the model for meetings is shown under Settings, Meetings, not here.
+  const download = service.model_download_for === "meetings" ? {} : service.model_download || {};
   const name = modelName(download.model || service.model_needed);
   const size = sizeLabel(download.total || service.model_size);
   const better = Boolean(service.model_ready && service.model_upgrade);
@@ -1079,6 +1080,10 @@ async function downloadModel(body = {}) {
   try {
     const response = await sendJson("/api/model/download", "POST", body);
     S.service = { ...(S.service || {}), ...response };
+    // Another download holds the line: one at a time.
+    if (response.started === false && ["downloading", "loading"].includes(response.model_download?.state)) {
+      showToast(`${modelName(response.model_download.model)} is downloading. Try again once it’s done`);
+    }
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -1366,8 +1371,10 @@ function spokenEditNote(item, busy) {
 function compareCard(item) {
   const c = S.compare;
   if (!c || c.id !== item.id) return "";
-  const current = item.metadata?.model || S.models?.current || "";
-  const options = (S.models?.installed || []).filter((m) => m !== current && m !== S.models?.current);
+  // Any installed model but the one that transcribed it ("whisper:small.en" is "small.en").
+  const bare = (m) => String(m || "").replace(/^whisper:/, "");
+  const current = bare(item.metadata?.model || S.models?.current);
+  const options = (S.models?.installed || []).filter((m) => bare(m) !== current);
   if (!S.models) return `<div class="side-note"><p class="note">Finding your models…</p></div>`;
   if (!options.length) {
     return `<div class="side-note"><p class="note">No other speech model is installed. Add one with <code>talkies download-model small.en</code>.</p><button type="button" class="btn" data-action="compare-close">Close</button></div>`;
@@ -3095,14 +3102,15 @@ function speechRows(speech, service, loaded) {
     fr("Language", languageDetail, pick("speech-language", "Language", languageChoices, language)),
     fr("Speech model", chosenModel ? `${chosenModel.description}. ${loaded}` : loaded, pick("speech-model", "Speech model", modelChoices, model)),
   ];
-  const waiting = pending && speechNeeds(speech, pending);
+  // A choice for meetings waits under Meetings (meetingModelRows), not here.
+  const waiting = pending && pending.key !== "meeting_model" && speechNeeds(speech, pending);
   if (waiting) {
     rows.push(
       `<div class="fr"><span><b>${esc(waiting)}</b></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="speech-confirm">Download and use</button><button type="button" class="btn" data-action="speech-cancel">Cancel</button></span></div>`,
     );
   }
   const download = service.model_download || {};
-  if (!forMeetings(speech, service, download) && (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready))) {
+  if (service.model_download_for !== "meetings" && (download.state === "downloading" || download.state === "loading" || (download.state === "failed" && !service.model_ready))) {
     rows.push(speechDownloadRow(download));
   }
   if (speech.pending && service.state === "recording") rows.push(fr("Applies when this recording ends", "", "<span></span>"));
@@ -3150,20 +3158,15 @@ function meetingModelRows(speech, service) {
     );
   }
   const download = service.model_download || {};
-  const fetching = forMeetings(speech, service, download) && ["downloading", "loading", "failed"].includes(download.state);
+  const fetching = service.model_download_for === "meetings" && download.model === speech.meeting_needed && ["downloading", "loading", "failed"].includes(download.state);
   if (fetching) {
     rows.push(speechDownloadRow(download, "meeting-model-download"));
-  } else if (!waiting && notice && chosen?.value && chosen.speaks && !chosen.downloaded) {
+  } else if (!waiting && notice && chosen?.value && chosen.speaks && chosen.runs !== false && !chosen.downloaded) {
     rows.push(
       `<div class="fr"><span><b>Download ${esc(chosen.label)}</b><span class="s">${chosen.size ? `${esc(sizeLabel(chosen.size))}. ` : ""}Meetings use it once it’s here</span></span><button type="button" class="btn pri" data-action="meeting-model-download">Download</button></div>`,
     );
   }
   return rows;
-}
-
-// A download for the model chosen for meetings (not the one dictation needs): shown under Meetings.
-function forMeetings(speech, service, download) {
-  return Boolean(download?.model && speech?.meeting_needed && download.model === speech.meeting_needed && download.model !== service.model_needed);
 }
 
 // Microphones Automatic never picks, said so in the list (audio.rank_microphones).

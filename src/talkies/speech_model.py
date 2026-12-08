@@ -521,7 +521,7 @@ def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
 
     chosen = config.meeting_model or "auto"
     named = [
-        choice
+        {**choice, "runs": runs_here(choice["value"])}
         for choice in model_choices(replace(config, model=chosen))
         if choice["value"] != "auto"
     ]
@@ -532,6 +532,7 @@ def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         "downloaded": True,
         "size": None,
         "speaks": True,
+        "runs": True,
     }
     return [same, *named]
 

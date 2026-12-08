@@ -498,7 +498,8 @@ every measurement are in [meetings.md](meetings.md).
   model for meetings loads when a meeting first needs it, beside dictation's (Parakeet on the
   CPU holds about 1 GB), and is let go with it when the model's memory is released; the same
   model chosen for both is loaded once. One not downloaded is offered with its size; until it
-  is here, meetings use dictation's model, and a notification, Settings and History say so.
+  is here, or if it can't load, meetings use dictation's model, and a notification, Settings
+  and History say so.
   History's **Model** and the meeting's Markdown note ("Transcribed with: Parakeet v3") name the
   model that transcribed it.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call

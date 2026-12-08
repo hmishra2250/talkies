@@ -133,24 +133,24 @@ def with_transcript(note: str, text: str) -> str:
 
 
 MODEL_FACT = "- Transcribed with: "
-_FACT = re.compile(r"^- [^\n]*\n", re.MULTILINE)
+# The facts Talkies writes under a note's title: "# Title", a blank line, then "- " lines.
+_FACTS = re.compile(r"\A# [^\n]*\n\n((?:- [^\n]*\n)+)")
 
 
 def with_model(note: str, model: str) -> str:
-    """The note with "- Transcribed with: <model>" among the facts at its top (Recorded, Audio),
-    in place of an earlier one. A note whose facts the user took out is left as it is."""
+    """The note with "- Transcribed with: <model>" among the facts under its title (Recorded,
+    Audio), in place of an earlier one. Only that block: a note whose facts the user took out,
+    or a line like it further down, is left as it is."""
 
-    first = _SECTION.search(note)
-    end = first.start() if first else len(note)
-    head = note[:end]
+    block = _FACTS.match(note)
+    if block is None:
+        return note
     line = f"{MODEL_FACT}{' '.join(model.split())}\n"
-    facts = list(_FACT.finditer(head))
-    earlier = next((fact for fact in facts if fact.group().startswith(MODEL_FACT)), None)
-    if earlier is not None:
-        head = head[: earlier.start()] + line + head[earlier.end() :]
-    elif facts:
-        head = head[: facts[-1].end()] + line + head[facts[-1].end() :]
-    return head + note[end:]
+    facts = block.group(1).splitlines(keepends=True)
+    kept = [fact for fact in facts if not fact.startswith(MODEL_FACT)]
+    at = next((i for i, fact in enumerate(facts) if fact.startswith(MODEL_FACT)), len(kept))
+    kept.insert(at, line)
+    return note[: block.start(1)] + "".join(kept) + note[block.end(1) :]
 
 
 def create(directory: Path, stem: str, content: str) -> Path:
