@@ -45,10 +45,6 @@ HOLE_LEVEL = 0.5  # "about as loud": at least this share of the level where word
 HOLE_MAX_SECONDS = MAX_SECONDS / 2
 HOLE_PAD_SECONDS = 0.3  # transcribed with this much audio either side, so its words are whole
 HOLE_DIP_SECONDS = 1.0  # quieter moments this short (between words, a breath) are part of it
-# Whisper: stretches quieter than SILENCE_RMS this long are skipped; what is kept has this
-# much padding (faster-whisper's own voice-detector defaults).
-WHISPER_GAP_SECONDS = 2.0
-WHISPER_PAD_SECONDS = 0.4
 
 # A recognizer result: (start, end, text, when each word starts or None), in seconds.
 Result = tuple[float, float, str, "list[float] | None"]
@@ -172,32 +168,6 @@ def loud_windows(samples: Any) -> Any:
     if len(audio) > whole * window:  # the last, shorter window over its own samples
         power = np.append(power, (audio[whole * window :] ** 2).mean())
     return np.sqrt(power) >= SILENCE_RMS
-
-
-def loud_spans(samples: Any) -> list[tuple[float, float]]:
-    """(start, end) in seconds of the parts of ``samples`` that aren't silence: what Whisper
-    is given with ``vad_filter`` on. Only stretches silent for 2 s or more are left out."""
-
-    loud = loud_windows(samples)
-    window = SILENCE_WINDOW_SECONDS
-    duration = len(samples) / SAMPLE_RATE
-    spans: list[list[float]] = []
-    for index, on in enumerate(loud):
-        if not on:
-            continue
-        begin, end = index * window, (index + 1) * window
-        if spans and begin - spans[-1][1] < WHISPER_GAP_SECONDS:
-            spans[-1][1] = end
-        else:
-            spans.append([begin, end])
-    if spans and spans[0][0] < WHISPER_GAP_SECONDS:  # nor a shorter silence at either end
-        spans[0][0] = 0.0
-    if spans and duration - spans[-1][1] < WHISPER_GAP_SECONDS:
-        spans[-1][1] = duration
-    return [
-        (max(0.0, begin - WHISPER_PAD_SECONDS), min(duration, end + WHISPER_PAD_SECONDS))
-        for begin, end in spans
-    ]
 
 
 def holes(

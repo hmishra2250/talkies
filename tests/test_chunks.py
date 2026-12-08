@@ -193,55 +193,6 @@ def test_a_word_said_twice_across_a_seam_is_kept_twice() -> None:
     assert " ".join(r[2] for r in joined) == "go go now later"
 
 
-def test_whisper_skips_only_silence() -> None:
-    from talkies.transcriber import whisper_audio
-
-    silence = np.zeros(10 * RATE, dtype=np.float32)
-    assert whisper_audio(silence, True) is None
-    assert whisper_audio(silence, False)[1] is None
-    # A whisper Silero hears nothing of is all kept.
-    whisper = quiet_speech(20.0)
-    audio, parts = whisper_audio(whisper, True)
-    assert audio is whisper and parts is None
-    talk = quiet_speech(3.0, level=0.05)
-    audio = np.concatenate((talk, silence[: 7 * RATE], talk[: 2 * RATE]))
-    kept, parts = whisper_audio(audio, True)
-    assert parts[0]["start"] == 0 and parts[0]["end"] == pytest.approx(3.4 * RATE, abs=1)
-    assert parts[1]["start"] == pytest.approx(9.6 * RATE, abs=1) and parts[1]["end"] == 12 * RATE
-    assert len(kept) == sum(part["end"] - part["start"] for part in parts)
-    # A pause shorter than 2 s is kept with the speech either side.
-    short = np.concatenate((talk, silence[:RATE], talk))
-    assert whisper_audio(short, True)[1] is None
-
-
-def test_whisper_is_given_the_audio_without_its_voice_filter(monkeypatch) -> None:
-    from types import SimpleNamespace
-
-    from talkies.transcriber import Transcriber
-
-    calls = []
-
-    class Model:
-        def transcribe(self, samples, **options):
-            calls.append((len(samples), options))
-            # A line at 1 s of what it was given, which is 9 s into the whole audio.
-            segment = SimpleNamespace(text="hello", start=4.0, end=5.0, words=None)
-            return iter([segment]), None
-
-    transcriber = Transcriber(TranscriptionConfig(model="small.en", vad_filter=True))
-    transcriber._model = Model()
-    monkeypatch.setattr(transcriber, "load", lambda: None)
-    assert transcriber.transcribe_samples(np.zeros(5 * RATE, dtype=np.float32)) == []
-    assert calls == []  # silence throughout: Whisper isn't asked
-    transcriber.transcribe_samples(quiet_speech(40.0))
-    assert calls[0] == (40 * RATE, {**calls[0][1], "vad_filter": False})
-    assert "clip_timestamps" not in calls[0][1]
-    talk = quiet_speech(3.0, level=0.05)
-    audio = np.concatenate((talk, np.zeros(7 * RATE, dtype=np.float32), talk))
-    assert transcriber.transcribe_samples(audio) == [(9.6 + 0.6, 9.6 + 1.6, "hello")]
-    assert calls[1][0] == round(3.4 * RATE) + round(3.4 * RATE)
-
-
 def test_a_word_said_again_across_a_pause_is_kept() -> None:
     from talkies import chunks
 
@@ -370,16 +321,6 @@ def test_a_pause_in_the_last_second_is_used() -> None:
     assert not first.overlaps and 24.3 <= first.keep_to <= 24.95
 
 
-def test_whisper_hears_a_short_loud_ending_and_short_edge_silences() -> None:
-    from talkies.transcriber import whisper_audio
-
-    tail = np.concatenate((np.zeros(30 * RATE, dtype=np.float32), np.full(800, 0.006, np.float32)))
-    assert whisper_audio(tail, True) is not None
-    talk = quiet_speech(40.0, level=0.05)
-    edges = np.concatenate((np.zeros(RATE, np.float32), talk, np.zeros(RATE, np.float32)))
-    assert whisper_audio(edges, True)[1] is None
-
-
 def _seam_text(left: list, right: list) -> str:
     from talkies import chunks
 
@@ -454,20 +395,6 @@ def test_words_start_after_a_space_token() -> None:
 
     tokens = [SimpleNamespace(text=t, start=s) for t, s in [("we", 0.1), (" ", 0.3), ("5", 0.4)]]
     assert parakeet._word_starts(tokens) == [0.1, 0.4]
-
-
-def test_whisper_times_are_restored_across_the_silence_left_out() -> None:
-    from types import SimpleNamespace
-
-    from talkies.transcriber import _restore
-
-    parts = [
-        {"start": round(2.6 * RATE), "end": round(34.9 * RATE)},
-        {"start": 54.1 * RATE, "end": 56 * RATE},
-    ]
-    segments = [SimpleNamespace(start=1.0, end=32.3), SimpleNamespace(start=32.3, end=32.8)]
-    restored = [(s.start, s.end) for s in _restore(iter(segments), parts)]
-    assert restored == [(3.6, 34.9), (54.1, 54.6)]
 
 
 def test_when_word_times_fail_on_a_retry_the_pieces_only_meet(monkeypatch) -> None:

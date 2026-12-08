@@ -25,10 +25,12 @@ The full reference behind the [README](../README.md). Each section stands on its
 Hold the talk key, speak, and let go: the text is pasted where the cursor is. Dictation is
 transcribed in pause-aligned chunks while you speak, so a long dictation is ready about a second
 after you stop (measured with recorded audio played in, not end to end from a real key release to
-the paste). A recording transcribed whole (a file, or **Transcribe again**) is transcribed in full,
-quiet and whispered speech too; Parakeet takes audio over 25 s in pieces cut where you pause. With `behavior.live_words` (Settings, "Shows words as you speak"; off by default) the
-pill shows the last few words heard, about once a second; what is pasted is still the final
-transcription.
+the paste). With Parakeet, a recording transcribed whole (a file, or **Transcribe again**) is
+transcribed in full, quiet and whispered speech too: audio over 25 s goes in pieces cut where you
+pause. Whisper still skips what its voice detector doesn't hear as speech, which can be quiet or
+whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (Settings, "Shows
+words as you speak"; off by default) the pill shows the last few words heard, about once a
+second; what is pasted is still the final transcription.
 
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
@@ -993,7 +995,7 @@ Useful defaults:
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
 | `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |
 | `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
-| `transcription.vad_filter` | `true` | Whisper skips stretches of 2 s or more where nothing rises above silence (judged by loudness, so quiet and whispered speech is still transcribed) |
+| `transcription.vad_filter` | `true` | Whisper skips stretches without speech. Its voice detector misses some quiet and whispered speech; a fix waits on a guard against Whisper making up words in loud noise |
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |

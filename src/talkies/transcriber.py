@@ -9,7 +9,6 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from . import chunks
 from .config import TranscriptionConfig
 from .text import collapse_repeats, is_hallucination
 
@@ -540,21 +539,21 @@ class Transcriber:
 
         self.load()
         assert self._model is not None
-        prepared = whisper_audio(samples, self.config.vad_filter)
-        if prepared is None:  # silence throughout
-            return []
-        audio, parts = prepared
         with self._inference_lock:
+            # vad_filter: faster-whisper's Silero filter, which misses much quiet and whispered
+            # speech (a median 8% of 16 whispered dictations reached Whisper). Skipping only
+            # silence instead fixed that, but Whisper then made up words ("Thank you.") on loud
+            # noise in 4 of 16 non-speech clips against 1: that fix waits on a guard for it.
             segments, _info = self._model.transcribe(
-                audio,
+                samples,
                 language=whisper_language(self.config.language),
                 beam_size=self.config.beam_size,
+                vad_filter=self.config.vad_filter,
                 initial_prompt=self.config.initial_prompt or None,
                 condition_on_previous_text=False,
                 word_timestamps=False,
-                vad_filter=False,
             )
-            heard, _dropped = keep_heard(list(_restore(segments, parts)))
+            heard, _dropped = keep_heard(list(segments))
             return [
                 (float(segment.start), float(segment.end), segment.text.strip())
                 for segment in heard
@@ -566,113 +565,30 @@ class Transcriber:
             return self._transcribe_locked(audio_path)
 
     def _transcribe_locked(self, audio_path: Path) -> tuple[str, dict[str, object]]:
-        from faster_whisper.audio import decode_audio
-
         assert self._model is not None
-        samples = decode_audio(str(audio_path), sampling_rate=chunks.SAMPLE_RATE)
-        prepared = whisper_audio(samples, self.config.vad_filter)
-        if prepared is None:  # silence throughout
-            return "", {
-                "language": self.config.language,
-                "duration": round(len(samples) / chunks.SAMPLE_RATE, 2),
-                "model": self.config.model,
-                "backend": self.backend,
-            }
-        audio, parts = prepared
         segments, info = self._model.transcribe(
-            audio,
+            str(audio_path),
             language=whisper_language(self.config.language),
             beam_size=self.config.beam_size,
+            vad_filter=self.config.vad_filter,
             initial_prompt=self.config.initial_prompt or None,
             condition_on_previous_text=False,
             word_timestamps=False,
             # Not without_timestamps=True: it is faster, but on audio over 30 s Whisper then
             # skips ahead a whole window at a time and drops words (116 of 208 in a test minute).
-            vad_filter=False,
         )
-        heard, dropped = keep_heard(list(_restore(segments, parts)))
+        heard, dropped = keep_heard(list(segments))
         text = " ".join(segment.text.strip() for segment in heard)
         metadata = {
             "language": getattr(info, "language", self.config.language),
             "language_probability": getattr(info, "language_probability", None),
-            "duration": round(len(samples) / chunks.SAMPLE_RATE, 2)
-            if parts
-            else getattr(info, "duration", None),
+            "duration": getattr(info, "duration", None),
             "model": self.config.model,
             "backend": self.backend,
         }
         if dropped:
             metadata["dropped"] = dropped
         return text.strip(), metadata
-
-
-def whisper_audio(
-    samples: Any, skip_silence: bool
-) -> tuple[Any, list[dict[str, int]] | None] | None:
-    """The audio to give Whisper, and where its parts come from (start and end in samples, for
-    ``restore_speech_timestamps``) when silence was left out of it; None when it is all silence
-    and ``skip_silence`` (``transcription.vad_filter``) is on.
-
-    Only silence is left out, judged by loudness: stretches of 2 s or more where no quarter
-    second rises above it. Whisper's own voice-detector filter left out whatever Silero didn't
-    hear as speech, and Silero hears almost nothing in a whisper: on 16 whispered dictations it
-    kept a median 8% of the audio, so Whisper transcribed next to nothing of them. The parts
-    are joined, as that filter joined them, rather than marked with ``clip_timestamps``: with
-    those Whisper still works out its features for the whole audio, about 60 MB a minute.
-    """
-
-    import numpy as np
-
-    if not skip_silence:
-        return samples, None
-    spans = chunks.loud_spans(samples)
-    if not spans:
-        return None
-    duration = len(samples) / chunks.SAMPLE_RATE
-    if len(spans) == 1 and spans[0][0] <= 0.0 and spans[0][1] >= duration:
-        return samples, None
-    parts = [
-        {
-            "start": max(0, round(start * chunks.SAMPLE_RATE)),
-            "end": min(len(samples), round(end * chunks.SAMPLE_RATE)),
-        }
-        for start, end in spans
-    ]
-    audio = np.concatenate([samples[part["start"] : part["end"]] for part in parts])
-    return audio, parts
-
-
-def _restore(segments: Any, parts: list[dict[str, int]] | None) -> Any:
-    """Whisper's segments timed in the whole audio again, when silence was left out of it: a
-    segment that starts where two parts were joined starts in the second."""
-
-    if not parts:
-        yield from segments
-        return
-    rate = chunks.SAMPLE_RATE
-    ends, silence, total, previous = [], [], 0, 0
-    for part in parts:
-        total += part["start"] - previous
-        previous = part["end"]
-        ends.append((part["end"] - total) / rate)
-        silence.append(total / rate)
-
-    def restored(time: float, end: bool) -> float:
-        # Times are in hundredths: within half of one of a join is at the join.
-        index = next(
-            (
-                k
-                for k, last in enumerate(ends)
-                if time < last - 0.005 or (end and time <= last + 0.005)
-            ),
-            len(ends) - 1,
-        )
-        return round(time + silence[index], 2)
-
-    for segment in segments:
-        segment.start = restored(float(segment.start), False)
-        segment.end = max(segment.start, restored(float(segment.end), True))
-        yield segment
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:
