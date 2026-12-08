@@ -9,6 +9,36 @@ SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
     (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
 )
+# A layout word used as a noun is content, not a command: "put a new line in the sign-in
+# sheet", "start a new paragraph at clause four", "the line break inside the field". A command
+# is said bare, so a determiner just before it means the thing, not the key press.
+_LAYOUT_AS_WORD = re.compile(
+    r"\b(?:a|an|the|another|each|every|no|any|this|that|its|their|our|your|my|his|her"
+    r"|extra|blank|empty|single|double|per)\s+$",
+    re.IGNORECASE,
+)
+# "New Line Cinema", "New Line is the poetry night": a name, capitalised as one and running on
+# into the sentence. The command is followed by a pause or by the next line's words.
+_LAYOUT_NAME = re.compile(r"(?:New Line|Next Line|Line Break|New Paragraph)(?= [A-Za-z])")
+
+
+def spoken_layout(text: str) -> str:
+    """ "Dear Sam new line thanks" -> "Dear Sam\nthanks", unless the words are a noun or a
+    name in the sentence ("a new line", "New Line Cinema")."""
+
+    for pattern, replacement in SPOKEN_COMMANDS:
+
+        def apply(match: re.Match[str], replacement: str = replacement, text: str = text) -> str:
+            if _LAYOUT_AS_WORD.search(text[: match.start()]):
+                return match.group(0)
+            if _LAYOUT_NAME.match(text, match.start()):
+                return match.group(0)
+            return replacement
+
+        text = pattern.sub(apply, text)
+    return text
+
+
 # Parakeet v3 sometimes writes the spoken "new line" as one word ("stand-up, Newline, um,
 # thanks"). Read as the command only on its own between pauses, before fillers take the
 # commas away: "the newline character" is left alone.
@@ -43,7 +73,15 @@ _MARKS = {
 _AS_WORD = re.compile(
     r"(?:\b(?:the|a|an|this|that|each|every|per|same|whole|entire|my|your|his|her|our|their"
     r"|its|grace|trial|time|waiting|cooling|billing|notice|rest|free|probation|probationary"
-    r"|first|second|third|last|next|sigmoid|transverse)\s+)$",
+    r"|first|second|third|last|next|sigmoid|transverse|trailing|leading|extra|missing|stray"
+    r"|oxford|serial|final)\s+)$",
+    re.IGNORECASE,
+)
+# "ends in dot dot dot", "a list without commas": after these the word is a thing. Not "log in
+# period" (a verb's own "in"), and not question and exclamation marks, which may follow one:
+# "Where is it from question mark".
+_AFTER_PREPOSITION = re.compile(
+    r"\b(?:with|without|of|than|(?:ends?|ended|ending|starts?|started|starting)\s+in)\s+$",
     re.IGNORECASE,
 )
 _SPOKEN_MARK = re.compile(
@@ -64,7 +102,10 @@ def spoken_punctuation(text: str) -> str:
     for match in _SPOKEN_MARK.finditer(text):
         word = match.group(1).lower()
         before = text[position : match.start()]
-        if _AS_WORD.search(text[: match.start(1)]):
+        if _AS_WORD.search(text[: match.start(1)]) or (
+            not word.startswith(("question", "exclamation"))
+            and _AFTER_PREPOSITION.search(text[: match.start(1)])
+        ):
             continue
         if capitalise:
             before = _capitalise_first(before)
@@ -124,6 +165,9 @@ def remove_fillers(text: str) -> str:
     value = re.sub(r"[ \t]+([,.!?;:])", r"\1", value)
     value = re.sub(r",([.!?])", r"\1", value)
     value = re.sub(r"(^|\n)[ \t]+", r"\1", value)
+    # "Um." alone was only a hesitation: no stray full stop is left behind.
+    if value != text and not re.search(r"\w", value):
+        return ""
     return value.strip()
 
 
@@ -138,7 +182,25 @@ _LIKE_KEEP_AFTER = frozenset(
         *("doesn't", "really", "also", "not", "'d", "to", "what's", "whats", "just", "me"),
     }
 )
-_LIKE_KEEP_BEFORE = frozenset({"that", "shit", "crazy", "hell", "crap", "new"})
+_LIKE_KEEP_BEFORE = frozenset(
+    {
+        *("that", "shit", "crazy", "hell", "crap", "new"),
+        # A comparison: "in a place like this", "like everybody does".
+        *("this", "these", "those", "everybody", "everyone", "anybody", "anyone", "somebody"),
+        *("someone", "nobody", "him", "them", "us"),
+    }
+)
+# "Like I said", "like you told me": "like" as "as", before someone saying something.
+_LIKE_AS = re.compile(
+    r"[^\w'’]*(?:I|you|we|they|he|she)\s+(?:said|say|says|told|mentioned|wrote|asked|explained"
+    r"|was saying|were saying|suggested)\b",
+    re.IGNORECASE,
+)
+# "I mean it", "I mean to ask him", "I mean that literally": the verb, not the tic, when it runs
+# straight on into its object.
+_I_MEAN_OBJECT = frozenset(
+    {"it", "to", "that", "this", "what", "every", "exactly", "business", "well", "no", "him", "her"}
+)
 _LIKE_NUMBERS = frozenset(
     {
         *("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"),
@@ -152,7 +214,17 @@ _YOU_KNOW_KEEP_BEFORE = frozenset(
     {"how", "where", "who", "why", "him", "her", "them", "it", "what", "whether", "that"}
 )
 # Said twice on purpose: "had had", "that that", "very very", "no no", "bye bye".
-_REPEAT_OK = frozenset({"had", "that", "very", "no", "yes", "bye", "really", "so", "well", "is"})
+_REPEAT_OK = frozenset(
+    {
+        *("had", "that", "very", "no", "yes", "bye", "really", "so", "well", "is"),
+        # "sorry sorry sorry", "please please", "dot dot dot" (an ellipsis said aloud).
+        *("sorry", "please", "dot", "ha"),
+        # Digits read out: "GH four four seven", "twenty twenty three", "double one one".
+        *("zero", "oh", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"),
+        *("ten", "eleven", "twelve", "twenty", "thirty", "forty", "fifty", "sixty", "seventy"),
+        *("eighty", "ninety", "hundred", "thousand"),
+    }
+)
 _TIC = re.compile(
     r"(?P<before>,[ \t]*)?(?<![\w'’-])"
     r"(?P<tic>[Yy]ou know|I mean|[Ll]ike|[Yy]eah)"
@@ -160,7 +232,10 @@ _TIC = re.compile(
 )
 _WORD_BEFORE = re.compile(r"([\w'’]+)[^\w'’]*$")
 _WORD_AFTER = re.compile(r"^[^\w'’]*([\w'’]+)")
-_REPEAT = re.compile(r"(?<![\w'’-])([\w'’]+)(?:,?[ \t]+\1)+(?![\w'’-])", re.IGNORECASE)
+# Not "question question mark": the second word is part of the spoken mark.
+_REPEAT = re.compile(
+    r"(?<![\w'’-])([\w'’]+)(?:,?[ \t]+\1)+(?![\w'’-])(?! mark\b| point\b)", re.IGNORECASE
+)
 
 
 def remove_verbal_tics(text: str) -> str:
@@ -205,13 +280,16 @@ def remove_verbal_tics(text: str) -> str:
                 # About: "like 500 tokens", "like ten minutes".
                 or following[:1].isdigit()
                 or following in _LIKE_NUMBERS
+                or (not match.group("after") and _LIKE_AS.match(text, match.end("tic")))
             )
         elif tic == "you know":
             keep = previous in _YOU_KNOW_KEEP_AFTER or (
                 not match.group("after") and following in _YOU_KNOW_KEEP_BEFORE
             )
         elif tic == "i mean":
-            keep = not (start or commas)
+            keep = not (start or commas) or (
+                not match.group("after") and following in _I_MEAN_OBJECT
+            )
         elif tic == "yeah":
             keep = start and not previous
         if keep:
@@ -223,7 +301,12 @@ def remove_verbal_tics(text: str) -> str:
 
     value = _TIC.sub(drop, text)
     value = _REPEAT.sub(
-        lambda m: m.group(0) if m.group(1).casefold() in _REPEAT_OK else m.group(1), value
+        lambda m: (
+            m.group(0)
+            if m.group(1).casefold() in _REPEAT_OK or m.group(1).isdigit()
+            else m.group(1)
+        ),
+        value,
     )
     value = re.sub(_CAPITAL + r"[\s,]*(\w)?", lambda m: (m.group(1) or "").upper(), value)
     value = value.replace(_CAPITAL, "")
@@ -631,6 +714,10 @@ def format_lists(text: str) -> str:
             re.IGNORECASE,
         )
     )
+    # One "next bullet" inside a sentence is talk about bullets ("say next bullet between each
+    # one"); a single bullet is a list only where a sentence or line starts.
+    if len(bullets) == 1 and not _SENTENCE_START.search(text[: bullets[0].start()]):
+        bullets = []
     numbered = _markers(text)
     if bullets and (numbered is None or bullets[0].start() < numbered[0][0]):
         spans = [(match.start(), match.end()) for match in bullets]
@@ -1214,9 +1301,7 @@ def normalize_text(
     if tics:
         value = remove_verbal_tics(value)
     if spoken_commands:
-        value = spoken_punctuation(value)
-        for pattern, replacement in SPOKEN_COMMANDS:
-            value = pattern.sub(replacement, value)
+        value = spoken_layout(spoken_punctuation(value))
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))
     for source, target in (replacements or {}).items():

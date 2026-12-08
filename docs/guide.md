@@ -25,9 +25,12 @@ The full reference behind the [README](../README.md). Each section stands on its
 Hold the talk key, speak, and let go: the text is pasted where the cursor is. Dictation is
 transcribed in pause-aligned chunks while you speak, so a long dictation is ready about a second
 after you stop (measured with recorded audio played in, not end to end from a real key release to
-the paste). With `behavior.live_words` (Settings, "Shows words as you speak"; off by default) the
-pill shows the last few words heard, about once a second; what is pasted is still the final
-transcription.
+the paste). With Parakeet, a recording transcribed whole (a file, or **Transcribe again**) is
+transcribed in full, quiet and whispered speech too: audio over 25 s goes in pieces cut where you
+pause. Whisper still skips what its voice detector doesn't hear as speech, which can be quiet or
+whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (Settings, "Shows
+words as you speak"; off by default) the pill shows the last few words heard, about once a
+second; what is pasted is still the final transcription.
 
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
@@ -74,8 +77,9 @@ choose Automatic.
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
   "comma", "period" (or "full stop"), "question mark", "exclamation point", "colon", "semicolon",
-  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot". "The trial period"
-  and "a comma splice" stay words.
+  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot". "The trial period",
+  "a comma splice", "the trailing comma", "ends in dot dot dot", "put a new line under each
+  name" and "New Line Cinema" stay words.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
   to send a chat message.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
@@ -960,7 +964,7 @@ Useful defaults:
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
 | `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
-| `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500". Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
+| `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500", "like I said", "a place like this"; so does "I mean it" or "I mean to", and numbers, "sorry sorry" and "dot dot dot" said twice. Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
 | `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS and AT-SPI on Linux when you start; see [Screen context](#screen-context)) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
 | `behavior.learn_from_edits` | `true` | A dictation fixed where it was pasted suggests dictionary entries (see [Cancel, undo and corrections](#cancel-undo-and-corrections)) |
@@ -997,7 +1001,7 @@ Useful defaults:
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
 | `transcription.compute_type` | `"auto"` | Whisper's precision: `"auto"` (int8 on the CPU, int8_float16 on CUDA), `"int8"`, `"float32"`, and on CUDA `"int8_float16"` or `"float16"` |
 | `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
-| `transcription.vad_filter` | `true` | Whisper skips stretches without speech |
+| `transcription.vad_filter` | `true` | Whisper skips stretches without speech. Its voice detector misses some quiet and whispered speech; a fix waits on a guard against Whisper making up words in loud noise |
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
 | `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
