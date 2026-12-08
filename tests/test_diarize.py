@@ -500,6 +500,198 @@ def test_speech_turns_stop_at_the_edges_of_the_recording() -> None:
     assert diarize.speech_turns(np.zeros((0, 8), np.float32), 0.0) == []
 
 
+def _turn(start: float, end: float, voice: int) -> diarize.Turn:
+    return diarize.Turn(start, end, voice)
+
+
+def _spans(turns: list[diarize.Turn]) -> list[tuple[float, float, int]]:
+    return [(t.start, t.end, t.voice) for t in turns]
+
+
+def test_fill_silences_gives_a_stretch_next_to_a_turn_to_that_turn() -> None:
+    turns = [_turn(1.0, 3.0, 1), _turn(5.0, 8.0, 2)]
+    # One touching turn 1's end (joins it), one 0.2 s before turn 2 (its voice, a turn of its own).
+    filled = diarize.fill_silences(turns, [(3.0, 3.5), (4.4, 4.8)])
+    assert _spans(filled) == [(1.0, 3.5, 1), (4.4, 4.8, 2), (5.0, 8.0, 2)]
+    assert diarize.fill_silences(turns, []) == turns
+    # Between two turns it touches, the stretch goes with the one before: speech trailing off.
+    between = diarize.fill_silences([_turn(1.0, 3.0, 2), _turn(3.5, 5.0, 1)], [(3.0, 3.5)])
+    assert _spans(between) == [(1.0, 3.5, 1), (3.5, 5.0, 2)]
+    assert diarize.fill_silences([], [(1.0, 2.0)]) == []
+
+
+def test_fill_silences_counts_exactly_the_join_distance() -> None:
+    # 1.30 - 1.00 is 0.30000000000000004 in floats; in frames it is 30, which counts.
+    turns = [_turn(0.0, 1.0, 1), _turn(5.0, 6.0, 2)]
+    assert _spans(diarize.fill_silences(turns, [(1.3, 1.8)])) == [
+        (0.0, 1.0, 1),
+        (1.3, 1.8, 1),
+        (5.0, 6.0, 2),
+    ]
+    assert diarize.fill_silences(turns, [(1.31, 1.8)]) == turns
+    # Two turns as near: the one before, by frames, not by float error.
+    near = [_turn(0.0, 1.0, 1), _turn(1.9, 3.0, 2)]
+    assert _spans(diarize.fill_silences(near, [(1.3, 1.6)]))[1] == (1.3, 1.6, 1)
+
+
+def test_fill_silences_keeps_the_order_of_turns_that_start_together() -> None:
+    # Voices 2 and 1 start together at 3.9, voice 2's turn first: on an overlap tie that order
+    # says whose a line is, so neither a stretch left out nor one kept elsewhere may change it.
+    turns = [_turn(0.0, 2.0, 1), _turn(3.9, 5.0, 2), _turn(3.9, 6.0, 1)]
+    assert diarize.fill_silences(turns, [(9.0, 10.0)]) == turns
+    filled = diarize.fill_silences(turns, [(2.0, 2.5), (9.0, 10.0)])
+    assert _spans(filled) == [(0.0, 2.5, 1), (3.9, 5.0, 2), (3.9, 6.0, 1)]
+    line = [{"speaker": "them", "start": 4.2, "end": 4.8, "text": "hello"}]
+
+    def voice_of(turns: list[diarize.Turn]) -> str:
+        return diarize.assign(line, [[t.start, t.end, t.voice] for t in turns])[0]["voice"]
+
+    assert voice_of(turns) == voice_of(filled) == "them-2"
+
+
+def test_fill_silences_leaves_out_a_stretch_apart_from_every_turn() -> None:
+    turns = [_turn(0.0, 2.0, 1), _turn(20.0, 22.0, 2)]
+    assert diarize.fill_silences(turns, [(10.0, 11.0), (2.31, 3.0)]) == turns
+
+
+def _ramp(seconds: float) -> np.ndarray:
+    """Audio whose every sample says where it is, in samples (as float32 holds them exactly)."""
+
+    return np.arange(int(seconds * diarize.SAMPLE_RATE), dtype=np.float32)
+
+
+def _silero(monkeypatch, heard: list, spans) -> None:
+    """Silero stand-in: records where each piece it is given starts and how long it is, and
+    hears ``spans(piece)`` (samples into the piece)."""
+
+    from faster_whisper import vad
+
+    def speech(audio, options=None, sampling_rate=16000):
+        heard.append((int(audio[0]), len(audio)))
+        assert options.threshold == diarize.FILL_THRESHOLD
+        return [{"start": a, "end": b} for a, b in spans(audio)]
+
+    monkeypatch.setattr(vad, "get_speech_timestamps", speech)
+
+
+def test_heard_between_listens_only_between_turns(monkeypatch) -> None:
+    rate = diarize.SAMPLE_RATE
+    heard: list = []
+    # Silero hears speech from 0.5 s to 2.5 s of each piece it is given.
+    _silero(monkeypatch, heard, lambda audio: [(rate // 2, rate * 5 // 2)])
+    turns = [_turn(0.0, 5.0, 1), _turn(5.2, 9.0, 2), _turn(12.0, 20.0, 1)]
+    stretches = diarize.heard_between(_ramp(20), turns)
+    # The 0.2 s gap is too short to hear; the 3 s one (9-12) is heard from 8 s to 13 s.
+    assert heard == [(8 * rate, 5 * rate)]
+    assert stretches == [(9.0, 10.5)]  # 8.0 + 0.5 to 8.0 + 2.5, less what turn 2 covers
+    heard.clear()
+    assert diarize.heard_between(_ramp(20), turns, context=0.0) == [(9.5, 11.5)]
+    assert heard == [(9 * rate, 3 * rate)]
+    assert diarize.heard_between(_ramp(20)[:100], turns) == []
+
+
+def test_heard_between_joins_windows_that_meet_and_keeps_apart_those_that_dont(
+    monkeypatch,
+) -> None:
+    rate = diarize.SAMPLE_RATE
+    heard: list = []
+    _silero(monkeypatch, heard, lambda audio: [])
+    # Gaps 2-3 and 4-5 are a second apart: with a second each side their windows meet (1-6).
+    # The gap 10-11 is heard on its own (9-12), and so is the end of the recording (19-20).
+    turns = [_turn(0.0, 2.0, 1), _turn(3.0, 4.0, 2), _turn(5.0, 10.0, 1), _turn(11.0, 20.0, 2)]
+    assert diarize.heard_between(_ramp(30), turns) == []
+    assert heard == [(1 * rate, 5 * rate), (9 * rate, 3 * rate), (19 * rate, 11 * rate)]
+
+
+def test_heard_between_drops_speech_shorter_than_a_turn_as_heard(monkeypatch) -> None:
+    rate = diarize.SAMPLE_RATE
+    turns = [_turn(0.0, 1.0, 1), _turn(5.0, 6.0, 2)]
+    # Silero's piece starts at 0 s (a second before the gap at 1-5 s). [16448, 21184) is
+    # 0.296 s: whole frames would make it 1.02-1.33, 0.31 s, but it is shorter than a turn.
+    _silero(monkeypatch, [], lambda audio: [(rate + 448, rate + 5184)])
+    assert diarize.heard_between(_ramp(6), turns) == []
+    _silero(monkeypatch, [], lambda audio: [(rate + 448, rate + 5248)])
+    assert diarize.heard_between(_ramp(6), turns) == [(1.02, 1.33)]
+
+
+def test_heard_between_hears_a_long_gap_in_pieces(monkeypatch) -> None:
+    rate = diarize.SAMPLE_RATE
+    heard: list = []
+    turns = [_turn(0.0, 1.0, 1), _turn(150.0, 151.0, 2)]
+    samples = _ramp(151)
+    # Silero hears speech wherever the ramp is between 59 s and 61 s, across the first seam.
+    speech = (59 * rate, 61 * rate)
+
+    def spans(audio):
+        first = int(audio[0])
+        a, b = max(speech[0], first) - first, min(speech[1], first + len(audio)) - first
+        return [(a, b)] if a < b else []
+
+    _silero(monkeypatch, heard, spans)
+    assert diarize.heard_between(samples, turns) == [(59.0, 61.0)]
+    longest = round(diarize.FILL_LONGEST * rate)
+    overlap = 32 * 512  # the second of context, in Silero's steps of 512 samples
+    # The window is 0-151 s; each piece starts on Silero's 512-sample grid from the window's
+    # start, is FILL_LONGEST long and overlaps its neighbours by the context.
+    assert [start for start, _ in heard] == [0, longest - overlap, 2 * longest - overlap]
+    assert max(length for _, length in heard) <= longest + 2 * overlap
+    assert all(start % 512 == 0 for start, _ in heard)
+    assert heard[-1][0] + heard[-1][1] == 151 * rate
+
+
+def test_heard_between_doesnt_listen_without_turns(monkeypatch) -> None:
+    heard: list = []
+    _silero(monkeypatch, heard, lambda audio: [(0, len(audio))])
+    assert diarize.heard_between(_ramp(30), []) == []
+    assert heard == []
+
+
+def _one_turn_meeting(monkeypatch) -> np.ndarray:
+    sherpa_onnx = pytest.importorskip("sherpa_onnx")
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractor", _Extractor)
+    monkeypatch.setattr(sherpa_onnx, "SpeakerEmbeddingExtractorConfig", lambda **_: None)
+    monkeypatch.setattr(diarize, "embedding_file", lambda **_: Path("emb"))
+    probs = _activity(10)
+    _speak(probs, 0, 1.0, 4.0)
+    _nemotron(monkeypatch, activity=probs)
+    samples = np.zeros(diarize.SAMPLE_RATE * 10, np.float32)
+    samples[diarize.SAMPLE_RATE : 4 * diarize.SAMPLE_RATE] = 0.1
+    return samples
+
+
+def test_nemotron_turns_stand_when_silero_fails(monkeypatch, caplog) -> None:
+    samples = _one_turn_meeting(monkeypatch)
+    monkeypatch.setattr(diarize, "FILL_SILENCES", True)
+    monkeypatch.setattr(diarize, "heard_between", lambda *a, **k: [(4.1, 4.6), (7.0, 7.5)])
+    # The stretch touching the turn joins it; the one apart is left out.
+    assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.6, 1]]
+
+    def broken(*a, **k):
+        raise RuntimeError("no Silero")
+
+    monkeypatch.setattr(diarize, "heard_between", broken)
+    assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.1, 1]]
+    assert "Couldn't listen between turns" in caplog.text
+
+
+def test_nemotron_doesnt_listen_between_turns_when_switched_off(monkeypatch, caplog) -> None:
+    samples = _one_turn_meeting(monkeypatch)
+    calls: list = []
+
+    def heard(*a, **k):
+        calls.append(a)
+        return [(4.1, 4.6)]
+
+    monkeypatch.setattr(diarize, "heard_between", heard)
+    monkeypatch.setattr(diarize, "FILL_SILENCES", False)
+    assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.1, 1]]
+    assert calls == []
+    assert "Couldn't listen between turns" not in caplog.text
+    monkeypatch.setattr(diarize, "FILL_SILENCES", True)
+    assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.6, 1]]
+    assert len(calls) == 1
+
+
 def _two_people_as_one(seconds_each: float, turns_each: int = 4):
     """Nemotron's speaker 1 is two people taking turns (prints a and b); speaker 2 is c."""
 
