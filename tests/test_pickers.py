@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from test_service import FakeRecorder, FakeTranscriber, service
 
-from talkies import audio, daemon, parakeet, speech_model, transcriber
+from talkies import audio, daemon, parakeet, qwen, speech_model, transcriber
 from talkies.audio import AudioError
 from talkies.config import TranscriptionConfig, load_config
 from talkies.transcriber import AUTO_LANGUAGE, candidates, whisper_language
@@ -28,6 +28,8 @@ def _have(monkeypatch, *names: str, runtime: bool = True, gpu: bool = False) -> 
     monkeypatch.setattr(parakeet, "runtime_installed", lambda: runtime)
     monkeypatch.setattr(parakeet, "use_mlx", lambda: True)
     monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: gpu)
+    monkeypatch.setattr(qwen, "hindi_detected", lambda: False)
+    monkeypatch.setattr(qwen, "runtime_installed", lambda: False)
 
 
 # --- what "Auto" means ----------------------------------------------------------------------------
@@ -62,16 +64,25 @@ def test_whisper_is_not_handed_auto_as_a_language(monkeypatch) -> None:
 # --- the choices ----------------------------------------------------------------------------------
 
 
-def test_languages_are_auto_english_then_parakeet_v3s(monkeypatch) -> None:
+def test_languages_are_auto_english_hindi_then_parakeet_v3s(monkeypatch) -> None:
     _have(monkeypatch, V3)
     choices = speech_model.language_choices(TranscriptionConfig())
     values = [choice["value"] for choice in choices]
-    assert values[:2] == [AUTO_LANGUAGE, "en"]
-    assert set(values) == {AUTO_LANGUAGE, *parakeet.LANGUAGES[V3]}
-    assert len(values) == 26  # Auto and the 25 languages
-    names = [choice["label"] for choice in choices[2:]]
+    assert values[:3] == [AUTO_LANGUAGE, "en", "hi"]
+    assert set(values) == {AUTO_LANGUAGE, "hi", *parakeet.LANGUAGES[V3]}
+    assert len(values) == 27  # Auto, Hindi and the 25 languages
+    names = [choice["label"] for choice in choices[3:]]
     assert names == sorted(names) and "German" in names
-    assert all(choice["ready"] for choice in choices)  # v3 is here: every one works now
+    # v3 is here: every one of its languages works now. Hindi needs Qwen3-ASR.
+    assert all(choice["ready"] for choice in choices if choice["value"] != "hi")
+    assert choices[2] == {
+        "value": "hi",
+        "label": "Hindi",
+        "ready": False,
+        "model": qwen.MODEL,
+        "needs": "Qwen3-ASR",
+        "size": qwen.WEIGHTS_BYTES + qwen.runtime_bytes(),
+    }
 
 
 def test_a_language_whose_model_is_missing_names_it_and_its_size(monkeypatch) -> None:

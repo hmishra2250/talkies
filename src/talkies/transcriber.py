@@ -103,17 +103,18 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     small.en first: measured on an RTX 4070 laptop against v3 int8 on the CPU (ONNX Runtime
     has no GPU there), it made as few mistakes on 36 dictations (9.8% against 9.9%, fillers
     left out) in half the time or less (0.17 s against 0.34 s for 5 s of speech, 1.1 s
-    against 3.5 s for a minute). A Parakeet model by name has Whisper behind it.
+    against 3.5 s for a minute). A Parakeet or Qwen3-ASR model by name has Whisper behind it.
+    "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
     """
 
-    from . import parakeet
+    from . import parakeet, qwen
 
     model = config.model
     whisper = whisper_stand_in(config)
     if model.startswith("whisper:"):
         return [model.removeprefix("whisper:")]
     if model != "auto":
-        return [model, whisper] if parakeet.is_parakeet(model) else [model]
+        return [model, whisper] if parakeet.is_parakeet(model) or qwen.is_qwen(model) else [model]
     hears = config.language == AUTO_LANGUAGE  # v3 hears which of its languages is spoken
     if not hears and not parakeet.speaks(parakeet.DEFAULT, config.language):
         return [whisper]  # a language Parakeet doesn't know, or any language
@@ -134,11 +135,24 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
     ran. Offline it must already be downloaded; online, loading fetches it.
     """
 
-    from . import parakeet
+    from . import parakeet, qwen
 
     names = candidates(config)
-    if config.model != "auto" and not parakeet.is_parakeet(config.model):
+    if config.model != "auto" and not (
+        parakeet.is_parakeet(config.model) or qwen.is_qwen(config.model)
+    ):
         return names[0]  # Whisper by choice, even where Parakeet runs
+    if strict and qwen.is_qwen(config.model):
+        if not qwen.runtime_installed():
+            raise ModelUnavailableError(
+                f"{config.model} cannot run here: its runtime is not installed; run "
+                f"talkies download-model {config.model}"
+            )
+        if config.offline and not qwen.weights_here():
+            raise ModelUnavailableError(
+                f"{config.model} is not downloaded; run talkies download-model {config.model}"
+            )
+        return config.model
     if strict and config.model != "auto":
         if not parakeet.runtime_installed():
             raise ModelUnavailableError(
@@ -151,12 +165,23 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
             )
         return config.model
     for name in names:
-        here = parakeet.available(name) if parakeet.is_parakeet(name) else whisper_installed(name)
-        if here:
+        if model_available(name):
             return name
     if config.model != "auto":
         LOG.warning("%s is not installed or downloaded; using Whisper", config.model)
     return whisper_stand_in(config)
+
+
+def model_available(name: str) -> bool:
+    """Installed and downloaded, so it loads without the network."""
+
+    from . import parakeet, qwen
+
+    if parakeet.is_parakeet(name):
+        return parakeet.available(name)
+    if qwen.is_qwen(name):
+        return qwen.available(name)
+    return whisper_installed(name)
 
 
 def make_transcriber(
@@ -171,11 +196,15 @@ def make_transcriber(
     model's under its name.
     """
 
-    from . import parakeet
+    from . import parakeet, qwen
 
     resolved = replace(config, model=resolve_model(config, strict=strict))
-    if parakeet.is_parakeet(resolved.model):
-        engine = parakeet.ParakeetTranscriber(resolved)
+    if parakeet.is_parakeet(resolved.model) or qwen.is_qwen(resolved.model):
+        engine = (
+            qwen.QwenTranscriber(resolved)
+            if qwen.is_qwen(resolved.model)
+            else parakeet.ParakeetTranscriber(resolved)
+        )
         if not fallback or strict:
             return engine
         return ParakeetOrWhisper(engine, replace(resolved, model=whisper_stand_in(config)))
@@ -213,7 +242,7 @@ def snapshot_revision(path: str | Path | None) -> str | None:
 
 
 class ParakeetOrWhisper:
-    """Parakeet, with Whisper standing in once Parakeet fails to load.
+    """Parakeet (or Qwen3-ASR), with Whisper standing in once it fails to load.
 
     resolve_model picks Parakeet before it has loaded, so a failure that only shows on loading
     is caught here; without it every dictation would retry the same failing load.
@@ -365,11 +394,13 @@ COMPARE_WHISPER = ("small.en", "small", "distil-large-v3", "large-v3-turbo", "me
 
 
 def installed_models() -> list[str]:
-    """Speech models that load without the network: Parakeet's, then Whisper's."""
+    """Speech models that load without the network: Parakeet's, Qwen3-ASR, then Whisper's."""
 
-    from . import parakeet
+    from . import parakeet, qwen
 
     names = [name for name in parakeet.MODELS if parakeet.available(name)]
+    if qwen.available():
+        names.append(qwen.MODEL)
     return names + [f"whisper:{name}" for name in COMPARE_WHISPER if whisper_installed(name)]
 
 

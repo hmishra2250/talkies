@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import languages, parakeet
+from . import languages, parakeet, qwen
 from .config import TranscriptionConfig
 from .transcriber import (
     AUTO_LANGUAGE,
@@ -41,6 +41,7 @@ SIZES: dict[str, int] = {
     "Systran/faster-whisper-small.en": 486_098_798,
     "Systran/faster-distil-whisper-large-v3": 1_516_479_628,
     "mobiuslabsgmbh/faster-whisper-large-v3-turbo": 1_621_665_983,
+    qwen.REPO: qwen.WEIGHTS_BYTES,
 }
 # The files faster-whisper's download_model fetches for a Whisper model.
 WHISPER_FILES = [
@@ -51,11 +52,13 @@ WHISPER_FILES = [
     "vocabulary.*",
 ]
 POLL_SECONDS = 0.5
+HINDI = "hi"  # Settings suggests Qwen3-ASR for it
 
 
 def runnable(config: TranscriptionConfig) -> list[str]:
     """The candidates for the settings that can run here, best first (Parakeet needs its
-    runtime: parakeet-mlx on Apple Silicon, onnx-asr elsewhere)."""
+    runtime: parakeet-mlx on Apple Silicon, onnx-asr elsewhere; Qwen3-ASR's is installed with
+    its download)."""
 
     names = [
         name
@@ -77,6 +80,8 @@ def on_disk(name: str) -> bool:
 
     if parakeet.is_parakeet(name):
         return parakeet.available(name)
+    if qwen.is_qwen(name):
+        return qwen.available(name)
     return whisper_installed(name)
 
 
@@ -109,6 +114,8 @@ def source(name: str) -> tuple[str, list[str] | None]:
 
     if parakeet.is_parakeet(name):
         return parakeet.repo(name), None if parakeet.use_mlx() else parakeet.ONNX_FILES
+    if qwen.is_qwen(name):
+        return qwen.REPO, qwen.FILES
     from faster_whisper.utils import _MODELS
 
     return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
@@ -117,22 +124,30 @@ def source(name: str) -> tuple[str, list[str] | None]:
 def revision(repo: str) -> str | None:
     """The commit a download of ``repo`` is pinned to, if it is."""
 
+    if repo == qwen.REPO:
+        return qwen.REVISION
     return parakeet.REVISIONS.get(repo) or WHISPER_REVISIONS.get(repo)
 
 
 def approximate_size(name: str) -> int | None:
-    """The download's size in bytes, before asking the hub; None when it isn't known."""
+    """The download's size in bytes, before asking the hub; None when it isn't known. For
+    Qwen3-ASR, with its runtime when that isn't installed yet (about what it adds on disk)."""
 
     try:
         repo, _files = source(name)
     except ImportError:
         return None
-    return SIZES.get(repo)
+    size = SIZES.get(repo)
+    if size is not None and qwen.is_qwen(name) and not qwen.runtime_installed():
+        size += qwen.runtime_bytes()
+    return size
 
 
 def label(name: str) -> str:
-    """How people know a model: "Parakeet" or "Whisper small.en"."""
+    """How people know a model: "Parakeet", "Qwen3-ASR" or "Whisper small.en"."""
 
+    if qwen.is_qwen(name):
+        return qwen.LABEL
     return "Parakeet" if parakeet.is_parakeet(name) else f"Whisper {name}"
 
 
@@ -160,6 +175,7 @@ def plan(name: str) -> tuple[int | None, str | None]:
     the download the user asked for). The approximate size and no file when the hub can't say."""
 
     repo, files = source(name)
+    runtime = qwen.runtime_bytes() if qwen.is_qwen(name) and not qwen.runtime_installed() else 0
     try:
         from huggingface_hub import snapshot_download
 
@@ -167,11 +183,11 @@ def plan(name: str) -> tuple[int | None, str | None]:
         pending = [item for item in found if item.will_download]
     except Exception as exc:  # noqa: BLE001 - an older hub without dry_run, or no answer yet
         LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
-        return SIZES.get(repo), None
+        return approximate_size(name), None
     if not pending:
-        return 0, None
+        return runtime, "PyTorch" if runtime else None
     biggest = max(pending, key=lambda item: item.file_size)
-    return sum(int(item.file_size) for item in pending), biggest.filename
+    return sum(int(item.file_size) for item in pending) + runtime, biggest.filename
 
 
 def cache_bytes(repo: str) -> int:
@@ -199,6 +215,8 @@ def local_path(name: str) -> Path | None:
     try:
         if parakeet.is_parakeet(name):
             return parakeet.model_path(name, offline=True)
+        if qwen.is_qwen(name):
+            return qwen.model_path(offline=True)
         return Path(whisper_path(name, offline=True))
     except Exception:  # noqa: BLE001 - not in the cache
         return None
@@ -213,7 +231,8 @@ def fetch(
     """Download ``name`` into the Hugging Face cache; the network use the user asked for.
 
     ``progress`` hears the bytes written so far, every half second; ``terminal`` shows the
-    hub's progress bars, for ``talkies download-model`` and ``talkies setup``.
+    hub's progress bars, for ``talkies download-model`` and ``talkies setup``. Qwen3-ASR's
+    runtime is installed first when it isn't yet; its progress is what it has put on disk.
     """
 
     if parakeet.is_parakeet(name) and not parakeet.runtime_installed():
@@ -223,18 +242,28 @@ def fetch(
     repo, _files = source(name)
     stop = threading.Event()
     watcher = None
+    runtime = qwen.is_qwen(name) and not qwen.runtime_installed()
     if progress is not None:
         start = cache_bytes(repo)
+        staging = qwen.runtime_dir().with_name(qwen.runtime_dir().name + ".partial")
+        installed = [0]  # the runtime's bytes once it is in place
 
         def watch() -> None:
             while not stop.wait(POLL_SECONDS):
-                progress(max(0, cache_bytes(repo) - start))
+                if runtime and not installed[0]:
+                    installed[0] = qwen.folder_bytes(qwen.runtime_dir()) * qwen.runtime_installed()
+                building = 0 if installed[0] or not runtime else qwen.folder_bytes(staging)
+                progress(max(0, cache_bytes(repo) - start) + installed[0] + building)
 
         watcher = threading.Thread(target=watch, name="talkies-download-progress", daemon=True)
         watcher.start()
     try:
         if parakeet.is_parakeet(name):
             return parakeet.model_path(name, offline=False)
+        if qwen.is_qwen(name):
+            if runtime:
+                qwen.install_runtime(terminal=terminal)
+            return qwen.model_path(offline=False)
         from faster_whisper import utils as whisper_utils
 
         with contextlib.ExitStack() as stack:
@@ -353,6 +382,11 @@ class Download:
 CHOICES: tuple[tuple[str, str, str], ...] = (
     (parakeet.DEFAULT, "Parakeet v3", "Most accurate, 25 European languages"),
     (parakeet.PREVIOUS, "Parakeet v2", "English only, the default before v3"),
+    (
+        qwen.MODEL,
+        qwen.LABEL,
+        "Hindi and English, also mixed in one sentence. Installs PyTorch with it",
+    ),
     ("whisper:small.en", "Whisper small.en", "English only, a smaller download, slower"),
     ("whisper:small", "Whisper small", "About 100 languages, a smaller download, slower"),
     ("whisper:distil-large-v3", "Whisper distil-large-v3", "English only, accurate, slower"),
@@ -378,6 +412,8 @@ def model_speaks(model: str, language: str | None) -> bool:
     code = (language or "").lower().replace("_", "-").split("-")[0]
     if model == "auto":
         return True
+    if qwen.is_qwen(model):
+        return qwen.speaks(language)
     if parakeet.is_parakeet(model):
         if language == AUTO_LANGUAGE:
             return len(parakeet.LANGUAGES.get(model, ())) > 1
@@ -399,12 +435,16 @@ def downloaded_multilingual_whisper() -> str | None:
 
 
 def language_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
-    """Settings' Language picker: Auto, English, then the other languages Parakeet v3 knows,
-    then Whisper's others only where a Whisper model for them is downloaded. Each says whether
-    dictation works with it now, else the model it needs and that model's size."""
+    """Settings' Language picker: Auto, English, Hindi, then the other languages Parakeet v3
+    knows, then Whisper's others only where a Whisper model for them is downloaded. Each says
+    whether dictation works with it now, else the model it needs and that model's size.
+
+    Hindi suggests Qwen3-ASR: choosing it with a model that doesn't know Hindi chooses Qwen3-ASR
+    too (downloaded first when it isn't here), unless a Whisper for many languages is already
+    downloaded and Qwen3-ASR isn't, when that Whisper is used as before."""
 
     european = sorted(parakeet.LANGUAGES[parakeet.DEFAULT] - {"en"}, key=languages.name)
-    codes = [AUTO_LANGUAGE, "en", *european]
+    codes = [AUTO_LANGUAGE, "en", HINDI, *european]
     multilingual = downloaded_multilingual_whisper()
     if multilingual:
         others = set(languages.NAMES) - set(codes)
@@ -431,7 +471,16 @@ def language_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             else languages.name(code) or "Any language, with Whisper",
             "ready": any(here(name) for name in names),
         }
-        if (
+        if code == HINDI and model == "auto" and (here(qwen.MODEL) or not multilingual):
+            # Qwen3-ASR, the suggested model for Hindi, comes with the language.
+            choice["model"] = qwen.MODEL
+            choice["ready"] = here(qwen.MODEL)
+            if choice["ready"]:
+                choice["uses"] = qwen.LABEL
+            else:
+                choice["needs"] = qwen.LABEL
+                choice["size"] = approximate_size(qwen.MODEL)
+        elif (
             not choice["ready"]
             and model == "auto"
             and multilingual
@@ -447,6 +496,23 @@ def language_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             choice["size"] = approximate_size(names[0])
         choices.append(choice)
     return choices
+
+
+def qwen_offered(config: TranscriptionConfig) -> bool:
+    """Settings offers Qwen3-ASR for Hindi, or for Auto where Hindi is among this computer's
+    languages; and always once it is chosen."""
+
+    language = config.language or ""
+    if qwen.is_qwen(config.model) or language.lower().split("-")[0].split("_")[0] == HINDI:
+        return True
+    return language == AUTO_LANGUAGE and qwen.hindi_detected()
+
+
+def suggested(config: TranscriptionConfig) -> str | None:
+    """The model Settings suggests for the language: Qwen3-ASR for Hindi."""
+
+    language = (config.language or "").lower().replace("_", "-").split("-")[0]
+    return qwen.MODEL if language == HINDI else None
 
 
 def is_parakeet_language(code: str) -> bool:
@@ -472,23 +538,32 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         }
     ]
     runs = parakeet.runtime_installed()
+    suggestion = suggested(config)
     for value, name, description in CHOICES:
         if parakeet.is_parakeet(value) and not runs:
             continue
-        model = value if parakeet.is_parakeet(value) else _whisper_name(value)
-        choices.append(
-            {
-                "value": value,
-                "label": name,
-                "description": description,
-                "downloaded": on_disk(model),
-                "size": approximate_size(model),
-                "speaks": model_speaks(value, config.language),
-            }
+        if qwen.is_qwen(value) and not qwen_offered(config):
+            continue
+        model = (
+            value if parakeet.is_parakeet(value) or qwen.is_qwen(value) else _whisper_name(value)
         )
+        choice = {
+            "value": value,
+            "label": name,
+            "description": description,
+            "downloaded": on_disk(model),
+            "size": approximate_size(model),
+            "speaks": model_speaks(value, config.language),
+        }
+        if qwen.is_qwen(value):
+            choice["note"] = "Hindi + English, Hinglish"
+        if value == suggestion:
+            choice["suggested"] = True
+        choices.append(choice)
     if config.model not in {choice["value"] for choice in choices}:
         # A model written in config.toml by hand: shown, so the picker doesn't misreport it.
-        model = config.model if parakeet.is_parakeet(config.model) else _whisper_name(config.model)
+        named = parakeet.is_parakeet(config.model) or qwen.is_qwen(config.model)
+        model = config.model if named else _whisper_name(config.model)
         choices.append(
             {
                 "value": config.model,

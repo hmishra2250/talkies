@@ -5,6 +5,13 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+# The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
+# and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
+# "म", "न" to it), so a word boundary would fall inside a Hindi word.
+INDIC = "\u0900-\u0963\u0966-\u0dff"
+_INDIC_LETTER = re.compile(f"[{INDIC}]")
+_INDIC_FULL_STOP = "।॥"
+
 SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
     (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
@@ -1137,10 +1144,11 @@ def apply_style(text: str, style: str) -> str:
         text = text[:1].upper() + text[1:]
         last = text.rstrip().split("\n")[-1]
         list_item = re.match(r"(?:\d+\.|-) ", last)
-        if not list_item and not re.search(r"[.!?:…]$", text.rstrip()):
-            text = text.rstrip() + "."
+        if not list_item and not re.search(rf"[.!?:…{_INDIC_FULL_STOP}]$", text.rstrip()):
+            # Hindi ends a sentence with a danda.
+            text = text.rstrip() + ("।" if has_indic(last) else ".")
         return text
-    if re.search(r"(?<!\.)\.$", text):
+    if re.search(r"(?<!\.)\.$", text) or re.search(r"(?<!।)।$", text):
         text = text[:-1]
     if style == "lowercase":
 
@@ -1165,7 +1173,7 @@ def apply_snippets(text: str, snippets: dict[str, str]) -> str:
     """
 
     triggers = {
-        tuple(re.findall(r"[\w']+", trigger.lower())): expansion
+        tuple(re.findall(rf"[\w'{INDIC}]+", trigger.lower())): expansion
         for trigger, expansion in snippets.items()
     }
     triggers.pop((), None)
@@ -1173,7 +1181,11 @@ def apply_snippets(text: str, snippets: dict[str, str]) -> str:
         return text
     ordered = sorted(triggers, key=lambda words: (-len(" ".join(words)), words))
     alternatives = "|".join(
-        "(" + r"(?<![\w'])" + _TRIGGER_GAP.join(map(re.escape, words)) + r"(?![\w'])" + ")"
+        "("
+        + rf"(?<![\w'{INDIC}])"
+        + _TRIGGER_GAP.join(map(re.escape, words))
+        + rf"(?![\w'{INDIC}])"
+        + ")"
         for words in ordered
     )
     whole = re.fullmatch(f"(?:{alternatives})[.!?,;:… ]*", text.strip(), re.IGNORECASE)
@@ -1187,6 +1199,22 @@ def apply_snippets(text: str, snippets: dict[str, str]) -> str:
 
 def _which(match: re.Match[str], count: int) -> int:
     return next(index for index in range(count) if match.group(index + 1) is not None)
+
+
+def has_indic(text: str) -> bool:
+    """Written partly in Devanagari (or another Indic script): Hindi, or Hinglish."""
+
+    return bool(_INDIC_LETTER.search(text))
+
+
+def _whole_word(source: str) -> str:
+    """A pattern for ``source`` as a whole word. An end in an Indic script is bounded by its
+    letters and vowel signs, which \\b doesn't know; an end in Latin script is bounded as
+    before."""
+
+    start = rf"(?<![\w{INDIC}])" if _INDIC_LETTER.match(source[:1]) else r"\b"
+    end = rf"(?![\w{INDIC}])" if _INDIC_LETTER.match(source[-1:]) else r"\b"
+    return f"{start}{re.escape(source)}{end}"
 
 
 def normalize_text(
@@ -1204,6 +1232,11 @@ def normalize_text(
     context: list[str] | None = None,
 ) -> str:
     value = re.sub(r"[ \t]+", " ", text).strip()
+    if tics and has_indic(value):
+        # Its rules were learned on English: in Hindi a word said twice is often grammar
+        # ("अलग अलग", "धीरे धीरे"), and "like" before a Devanagari word can't be told apart
+        # from an example by its capital.
+        tics = False
     if spoken_commands:
         value = _NEWLINE_WORD.sub("new line", value)
     if fillers:
@@ -1221,7 +1254,7 @@ def normalize_text(
         value = "\n".join(format_lists(line) for line in value.split("\n"))
     for source, target in (replacements or {}).items():
         value = re.sub(
-            rf"\b{re.escape(source)}\b",
+            _whole_word(source),
             lambda _, replacement=target: replacement,
             value,
             flags=re.IGNORECASE,
