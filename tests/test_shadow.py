@@ -293,7 +293,8 @@ def test_a_pasted_dictation_gets_a_shadow_version_beside_it(tmp_path: Path, monk
     assert prompt == f"Heard:\n{row['raw_text']}\n\nDraft:\n{row['text']}"
     assert kwargs["temperature"] == 0
     record = json.loads(row["metadata_json"])["shadow"]
-    assert set(record) == {"provider", "model", "text", "seconds", "at", "same"}
+    assert set(record) == {"provider", "model", "pasted", "text", "seconds", "at", "same"}
+    assert record["pasted"] == row["text"]
     assert (record["provider"], record["model"], record["text"]) == (
         "local",
         "qwen3",

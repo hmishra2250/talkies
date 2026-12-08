@@ -518,6 +518,8 @@ class ShadowCleanup:
         record: dict[str, Any] = {
             "provider": job.provider,
             "model": model_label(job.provider, job.model),
+            # What was pasted, as the shadow saw it: a later "Fix a word" changes the row's text.
+            "pasted": job.pasted,
         }
         started = time.monotonic()
         try:
@@ -684,9 +686,12 @@ def export_lines(store: TranscriptStore, since: datetime | None = None) -> list[
         record = metadata.get("shadow")
         if not isinstance(record, dict) or not isinstance(record.get("text"), str):
             continue
-        # The text as first pasted, where a spoken edit changed it since.
+        # The text as the shadow saw it (kept with its version); older records: the text as first
+        # pasted, where a spoken edit changed it since.
         edit = metadata.get("spoken_edit")
-        pasted = edit.get("original") if isinstance(edit, dict) else None
+        pasted = record.get("pasted")
+        if not isinstance(pasted, str):
+            pasted = edit.get("original") if isinstance(edit, dict) else None
         lines.append(
             {
                 "id": int(row["id"]),

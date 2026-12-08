@@ -1201,9 +1201,9 @@ class TranscriptStore:
 
     def shadowed(self, since: str | None = None) -> list[dict[str, object]]:
         """The dictations with a shadow version, oldest first, since ``since`` (ISO time) if
-        given; never a private one."""
+        given; never a private or discarded one."""
 
-        clauses = [self._SHADOWED, self._NOT_PRIVATE]
+        clauses = [self._SHADOWED, self._NOT_PRIVATE, self._NOT_DISCARDED]
         parameters: list[object] = []
         if since:
             clauses.append("julianday(created_at) >= julianday(?)")
