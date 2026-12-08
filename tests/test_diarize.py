@@ -631,12 +631,54 @@ def test_heard_between_hears_a_long_gap_in_pieces(monkeypatch) -> None:
     assert diarize.heard_between(samples, turns) == [(59.0, 61.0)]
     longest = round(diarize.FILL_LONGEST * rate)
     overlap = 32 * 512  # the second of context, in Silero's steps of 512 samples
+    stride = longest - 2 * overlap  # what each piece owns
     # The window is 0-151 s; each piece starts on Silero's 512-sample grid from the window's
-    # start, is FILL_LONGEST long and overlaps its neighbours by the context.
-    assert [start for start, _ in heard] == [0, longest - overlap, 2 * longest - overlap]
-    assert max(length for _, length in heard) <= longest + 2 * overlap
+    # start, hears the context either side of what it owns, and is FILL_LONGEST long at most.
+    assert [start for start, _ in heard] == [0, stride - overlap, 2 * stride - overlap]
+    assert max(length for _, length in heard) <= longest
     assert all(start % 512 == 0 for start, _ in heard)
     assert heard[-1][0] + heard[-1][1] == 151 * rate
+
+
+def test_heard_between_keeps_only_what_a_piece_heard_in_its_own_stretch(monkeypatch) -> None:
+    rate = diarize.SAMPLE_RATE
+    # Turns 0-1 s and 59.3-61 s: the window (0-60.3 s) is heard in two pieces. A 0.296 s burst
+    # at 58.6 s ends 0.08 s before the first piece does, so Silero, not hearing it end there,
+    # runs it on to the piece's end (0.376 s). The second piece hears it whole: too short.
+    burst = (58 * rate + rate * 6 // 10, 58 * rate + rate * 6 // 10 + 4736)
+
+    def spans(audio):
+        first, last = int(audio[0]), int(audio[0]) + len(audio)
+        if not first <= burst[0] < last:
+            return []
+        if last - burst[1] < 4800:  # no 0.3 s of silence after it in this piece
+            return [(burst[0] - first, len(audio))]
+        return [(burst[0] - first, burst[1] - first)]
+
+    _silero(monkeypatch, [], spans)
+    turns = [_turn(0.0, 1.0, 1), _turn(59.3, 61.0, 2)]
+    assert diarize.heard_between(_ramp(61), turns) == []
+
+
+def test_heard_between_in_pieces_hears_what_one_long_listen_would(monkeypatch) -> None:
+    # Silero stand-in: speech at fixed places; speech it can't hear end (less than 0.3 s of
+    # the piece left after it) runs on to the end of the piece, as Silero's does.
+    speech = [(960426, 975057), (1374440, 1382296)]  # one across the first seam (about 60 s)
+
+    def spans(audio):
+        first, last = int(audio[0]), int(audio[0]) + len(audio)
+        return [
+            (max(a, first) - first, len(audio) if last - b < 4800 else b - first)
+            for a, b in speech
+            if a < last and b > first
+        ]
+
+    _silero(monkeypatch, [], spans)
+    turns = [_turn(0.0, 1.0, 1), _turn(167.5, 168.5, 2)]
+    samples = _ramp(168.5)
+    pieces = diarize.heard_between(samples, turns)
+    monkeypatch.setattr(diarize, "FILL_LONGEST", 1000.0)
+    assert pieces == diarize.heard_between(samples, turns) == [(60.02, 60.95), (85.9, 86.4)]
 
 
 def test_heard_between_doesnt_listen_without_turns(monkeypatch) -> None:
@@ -690,6 +732,13 @@ def test_nemotron_doesnt_listen_between_turns_when_switched_off(monkeypatch, cap
     monkeypatch.setattr(diarize, "FILL_SILENCES", True)
     assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.6, 1]]
     assert len(calls) == 1
+
+
+def test_nemotron_listens_between_turns_by_default(monkeypatch) -> None:
+    assert diarize.FILL_SILENCES is True
+    samples = _one_turn_meeting(monkeypatch)
+    monkeypatch.setattr(diarize, "heard_between", lambda *a, **k: [(4.1, 4.6)])
+    assert diarize.separate(samples, method="nemotron")["turns"] == [[0.9, 4.6, 1]]
 
 
 def _two_people_as_one(seconds_each: float, turns_each: int = 4):

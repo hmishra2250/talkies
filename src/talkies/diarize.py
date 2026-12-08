@@ -175,14 +175,15 @@ SPEECH_SHORTEST = MIN_SPEECH_ON
 SPLIT_SECONDS = 30.0
 SPLIT_SIMILARITY = 0.55
 SPLIT_MIN_TURNS = 4  # turns with a print, at least, to cut a speaker in two
-# Most of what Nemotron misses it scores under 0.1, far below its threshold: often a quiet word
-# as a turn starts or trails off. The Silero voice detector that ships with faster-whisper hears
-# some of it. It listens only in the gaps between turns, with a second of the audio on each
-# side for context. A stretch it hears within 0.3 s of a turn gets that turn's voice, and
-# becomes part of the turn when they touch. Stretches further from every turn, or shorter than
-# a turn may be, are left out: on the meetings this was tuned on, giving them to the voice they
-# sound like made no difference. Off until it passes on meetings it wasn't tuned on.
-FILL_SILENCES = False
+# Most of what Nemotron misses it scores under 0.1, far below its threshold. The Silero voice
+# detector that ships with faster-whisper hears some of it. It listens only in the gaps between
+# turns, with a second of the audio on each side for context. A stretch it hears within 0.3 s
+# of a turn (counted on the 10 ms grid of turns) gets that turn's voice, and becomes part of
+# the turn when they touch. Stretches further from every turn, or shorter than a turn may be,
+# are left out: on the meetings this was tuned on, giving them to the voice they sound like
+# made no difference. On four AMI meetings used for no choice (EN2002a-d) it cut missed speech
+# from 9.96% to 8.87% and diarization error from 12.32% to 11.59%.
+FILL_SILENCES = True
 FILL_THRESHOLD = 0.3
 FILL_CONTEXT = 1.0  # seconds of audio either side of a gap that Silero hears with it
 FILL_LONGEST = 60.0  # seconds Silero hears at once, at most: its memory grows with the length
@@ -615,20 +616,33 @@ def heard_between(
             windows[-1][1] = end
         else:
             windows.append([start, end])
-    # Silero scores 512 samples at a time; pieces of a long window keep that grid, and overlap
-    # by the context so speech across a seam is heard whole.
+    # Silero scores 512 samples at a time. A window longer than FILL_LONGEST is heard in pieces
+    # of at most that, on the same grid: each piece owns a stretch, hears the context either
+    # side of it too, and keeps only what it heard in its own stretch (Silero can't tell how
+    # speech ends at the end of what it hears, so a piece's last moments belong to the next).
     longest = max(1, round(FILL_LONGEST * SAMPLE_RATE) // 512) * 512
     overlap = -(-round(context * SAMPLE_RATE) // 512) * 512
+    stride = max(512, longest - 2 * overlap)
     options = VadOptions(threshold=FILL_THRESHOLD, min_silence_duration_ms=300, speech_pad_ms=100)
     spans: list[tuple[int, int]] = []
     for start, end in windows:
-        for first in range(start, end, longest):
-            offset = max(start, first - overlap)
-            piece = samples[offset : min(end, first + longest + overlap)]
-            spans += [
-                (offset + span["start"], offset + span["end"])
-                for span in get_speech_timestamps(piece, options)
+        if end - start <= longest:
+            owned = [(start, end, start, end)]
+        else:
+            owned = [
+                (
+                    first,
+                    min(end, first + stride),
+                    max(start, first - overlap),
+                    min(end, first + stride + overlap),
+                )
+                for first in range(start, end, stride)
             ]
+        for own_start, own_end, offset, stop in owned:
+            for span in get_speech_timestamps(samples[offset:stop], options):
+                a, b = max(offset + span["start"], own_start), min(offset + span["end"], own_end)
+                if a < b:
+                    spans.append((a, b))
     heard: list[list[int]] = []
     for start, end in sorted(spans):
         if heard and start <= heard[-1][1]:
