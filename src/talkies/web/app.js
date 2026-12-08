@@ -2542,11 +2542,13 @@ function speakersCard(item) {
   if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
   if (!rows.length) return "";
   const invitation = invitedNames(meta.calendar, voices);
+  const hints = meta.voice_hints; // name_cues.suggest, kept with the meeting
   const known = new Set((S.people || []).map((person) => person.name));
   for (const other of S.hist.items) {
     for (const value of Object.values(other.metadata?.voices || {})) if (value.name) known.add(value.name);
   }
   for (const name of invitation.invited) known.delete(name); // listed first, below
+  const names = [...invitation.invited, ...[...known].sort()];
   const busy = meta.voices_status === "working";
   const again = item.audio_path && !busy
     ? `<button type="button" class="btn" data-action="voices-again">Tell apart again</button>`
@@ -2557,17 +2559,15 @@ function speakersCard(item) {
         const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
         const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
         const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(", ");
+        const offer = voiceOffer(row.key, row, hints, invitation);
         const hint = row.named_by === "voice"
           ? `<span class="hint">Recognised by voice</span>`
-          : row.suggestion && !row.name
-            ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(row.suggestion.name)}" title="Sounds like ${esc(row.suggestion.name)} from earlier meetings">It’s ${esc(row.suggestion.name)}</button>`
-            : invitation.byVoice[row.key] && !row.name
-              ? `<button type="button" class="btn hint" data-action="voice-accept" data-voice="${esc(row.key)}" data-name="${esc(invitation.byVoice[row.key])}" title="The one person invited who isn’t named yet">It’s ${esc(invitation.byVoice[row.key])}</button>`
-              : "";
-        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
+          : offer ? offerButton("voice-accept", row.key, offer) : "";
+        const list = voiceNames("voice-names", row.key, hints, names);
+        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</form>`;
       })
       .join("")}
-    <datalist id="voice-names">${[...invitation.invited, ...[...known].sort()].map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <datalist id="voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
     <p class="note" style="margin:0">Type a name; the same name twice makes them one person.${invitation.invited.length ? ` Invited: ${esc(invitation.invited.join(", "))}.` : ""}</p>
     ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
 }
@@ -2587,6 +2587,33 @@ function invitedNames(calendar, voices) {
   if (!Object.keys(voices || {}).length) open = ["them"];
   const byVoice = open.length === 1 && invited.length === 1 ? { [open[0]]: invited[0] } : {};
   return { invited, byVoice };
+}
+
+// The name to offer a voice with one click, and why (name_cues.suggest: said in the meeting,
+// a remembered voice, or the one person invited left). Meetings saved without those: a
+// remembered voice's suggestion, or the one person invited left.
+function voiceOffer(key, value, hints, invitation) {
+  if (value.name || value.named_by === "voice") return null;
+  if (hints) return hints[key]?.offer || null;
+  if (value.suggestion) return { name: value.suggestion.name, why: "sounds like them from earlier meetings" };
+  if (invitation.byVoice[key]) return { name: invitation.byVoice[key], why: "the one person invited who isn’t named yet" };
+  return null;
+}
+
+// "It’s Meera", and why next to it ("introduced themselves").
+function offerButton(action, key, offer) {
+  const why = offer.why.charAt(0).toUpperCase() + offer.why.slice(1);
+  return `<span class="offer"><button type="button" class="btn hint" data-action="${action}" data-voice="${esc(key)}" data-name="${esc(offer.name)}" title="${esc(why)}">It’s ${esc(offer.name)}</button><small>${esc(offer.why)}</small></span>`;
+}
+
+// The names a voice's field offers: the likeliest for that voice first (name_cues.suggest),
+// then everyone else; the shared list when there is nothing to put first.
+function voiceNames(shared, key, hints, names) {
+  const first = hints?.[key]?.names || [];
+  if (!first.length) return { id: shared, html: "" };
+  const id = `${shared}-${key}`;
+  const all = [...first, ...names.filter((name) => !first.includes(name))];
+  return { id, html: `<datalist id="${esc(id)}">${all.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>` };
 }
 
 async function nameVoice(item, voice, name) {
@@ -2628,20 +2655,20 @@ function liveSpeakersCard(live) {
   const voices = Object.entries(live.voices || {}).filter(([key]) => key.startsWith("them-"));
   if (voices.length < 2) return "";
   const invitation = invitedNames(live.calendar, live.voices);
+  const hints = live.voice_hints; // name_cues.suggest, from what has been said so far
+  const names = [...invitation.invited, ...(S.people || []).map((person) => person.name).filter((name) => !invitation.invited.includes(name))];
   const rows = voices
     .map(([key, value]) => {
       const label = speakerLabel({ speaker: "them", voice: key }, live.voices);
       const talk = value.seconds ? fmtDur(value.seconds) : "";
-      const offer = value.suggestion?.name || invitation.byVoice[key] || "";
+      const offer = voiceOffer(key, value, hints, invitation);
       const hint = value.named_by === "voice"
         ? `<span class="hint">Recognised by voice</span>`
-        : offer && !value.name
-          ? `<button type="button" class="btn hint" data-action="live-voice-accept" data-voice="${esc(key)}" data-name="${esc(offer)}" title="${value.suggestion ? `Sounds like ${esc(offer)} from earlier meetings` : "The one person invited who isn’t named yet"}">It’s ${esc(offer)}</button>`
-          : "";
-      return `<form class="vrow ln ${voiceTint(key)}" data-form="live-voice" data-voice="${esc(key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="live-voice-name" data-voice="${esc(key)}" value="${esc(value.name || "")}" placeholder="Name" list="live-voice-names" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}</form>`;
+        : offer ? offerButton("live-voice-accept", key, offer) : "";
+      const list = voiceNames("live-voice-names", key, hints, names);
+      return `<form class="vrow ln ${voiceTint(key)}" data-form="live-voice" data-voice="${esc(key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="live-voice-name" data-voice="${esc(key)}" value="${esc(value.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</form>`;
     })
     .join("");
-  const names = [...invitation.invited, ...(S.people || []).map((person) => person.name).filter((name) => !invitation.invited.includes(name))];
   return `<div class="sh"><h2>Speakers</h2></div><div class="grp pad speakers">${rows}
     <datalist id="live-voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
     <p class="note" style="margin:0">Told apart on this device as the call goes, and again, more carefully, once it ends. Names you type here stay.</p></div>`;

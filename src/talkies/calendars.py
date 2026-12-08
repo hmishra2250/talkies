@@ -151,6 +151,13 @@ def as_meta(event: Event, *, source: str, matched_by: str = "") -> dict[str, Any
         # Whether the calendar said which invitee is the user (EventKit does; an .ics doesn't),
         # so that the user isn't taken for someone two meetings share.
         "self_known": any(attendee.current_user for attendee in event.attendees),
+        # The user's own name there, never offered for a voice on the call (name_cues.py).
+        **(
+            {"you": display_name(you)}
+            if (you := next((a for a in event.attendees if a.current_user), None))
+            and display_name(you)
+            else {}
+        ),
         "attendees": [
             {
                 "name": display_name(attendee),

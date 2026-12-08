@@ -1694,6 +1694,78 @@ return {
     }
 
 
+def test_names_said_in_the_meeting_are_offered_with_why(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + BRIEF
+        + """
+const item = meeting(7, { metadata: {
+  segments: [{ start: 0, end: 2, text: "Hi, this is Meera.", speaker: "them", voice: "them-1" },
+             { start: 2, end: 4, text: "Yo", speaker: "them", voice: "them-2" },
+             { start: 4, end: 6, text: "Hey", speaker: "them", voice: "them-3" }],
+  voices: { "them-1": { name: null, seconds: 40, suggestion: { name: "Dev Shah", match: 0.6 } },
+            "them-2": { name: null, seconds: 30 }, "them-3": { name: null, seconds: 30 } },
+  calendar: { title: "Sync", attendees: [{ name: "Meera Iyer" }, { name: "Rahul Mehta" }] },
+  voice_hints: {
+    "them-1": { offer: { name: "Meera Iyer", why: "introduced themselves" },
+                names: ["Meera Iyer"] },
+    "them-2": { names: ["Rahul Mehta"] },
+  },
+} });
+H.routes["/api/history"] = () => ({ ok: true, items: [item] });
+H.routes["/api/transcripts/7"] = () => ({ ok: true, item });
+go("history");
+await H.advance(0);
+await openItem(7);
+await H.advance(0);
+const html = allHtml(nodes.page);
+const offer = 'data-action="voice-accept" data-voice="them-1" data-name="Meera Iyer" '
+  + 'title="Introduced themselves">It’s Meera Iyer</button><small>introduced themselves</small>';
+const ranked = '<datalist id="voice-names-them-2"><option value="Rahul Mehta">'
+  + '<option value="Meera Iyer">';
+return {
+  // The suggestions kept with the meeting win over a remembered voice's.
+  offer: html.includes(offer),
+  dev: html.includes('data-name="Dev Shah"'),
+  // No offer for a voice the meeting's suggestions have none for.
+  others: ["them-2", "them-3"].some((key) => html.includes(`data-voice="${key}" data-name=`)),
+  // Each voice's likeliest names first in its field; the shared list otherwise.
+  ranked: html.includes('list="voice-names-them-2"') && html.includes(ranked),
+  shared: html.includes('data-voice="them-3" value="" placeholder="Name" list="voice-names"'),
+};
+""",
+    )
+    assert result == {"offer": True, "dev": False, "others": False, "ranked": True, "shared": True}
+
+
+def test_the_live_speakers_card_offers_names_said_so_far(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const segments = [
+  { start: 0, end: 2, text: "Rahul, can you start?", speaker: "them", voice: "them-1" },
+  { start: 3, end: 5, text: "Sure.", speaker: "them", voice: "them-2" },
+];
+const voices = { "them-1": { name: null, seconds: 40, live: true },
+                 "them-2": { name: null, seconds: 30, live: true } };
+const offer = { name: "Rahul Mehta", why: "was asked a question by name" };
+const voice_hints = { "them-2": { offer } };
+H.routes["/api/live"] = () => live("A", { segments, voices, voice_hints });
+go("meetings");
+await H.advance(0);
+const html = region("mtg-speakers").innerHTML;
+return {
+  offer: html.includes('data-action="live-voice-accept" data-voice="them-2" '
+    + 'data-name="Rahul Mehta"'),
+  why: html.includes("<small>was asked a question by name</small>"),
+};
+""",
+    )
+    assert result == {"offer": True, "why": True}
+
+
 def test_the_calendar_settings(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

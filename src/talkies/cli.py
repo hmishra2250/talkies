@@ -1591,6 +1591,8 @@ def _speakers(args: argparse.Namespace) -> int:
         hint = ""
         if voice.get("named_by") == "voice":
             hint = "  (recognised by voice)"
+        elif voice.get("hint"):  # a name to accept, and why (name_cues.py)
+            hint = f"  ({voice['hint']['name']}? {voice['hint']['why']})"
         elif voice.get("suggestion"):
             hint = f"  (sounds like {voice['suggestion']['name']}?)"
         elif voice.get("invited"):

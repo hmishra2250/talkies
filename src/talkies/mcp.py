@@ -793,6 +793,7 @@ class Server:
         summary = str(metadata.pop("summary", None) or "").strip()
         notes = str(metadata.pop("notes", None) or "").strip()
         metadata.pop("summary_basis", None)
+        metadata.pop("voice_hints", None)  # names for the window to offer, not for an assistant
         segments = metadata.pop("segments", None) or []
         if row.get("edited_at") or row["mode"] != "meeting":
             # As first heard: the user has edited the text since. A voice note's text is the

@@ -226,6 +226,8 @@ def test_helper_events_are_read_and_asked_for_the_window(tmp_path: Path) -> None
     assert calendars.as_meta(sync, source="eventkit")["attendees"] == [
         {"name": "Ana Lopez", "email": "ana@example.com"}
     ]
+    # The user's own name is kept apart: never offered for a voice on the call.
+    assert calendars.as_meta(sync, source="eventkit")["you"] == "Sam Reed"
 
 
 @pytest.mark.parametrize(

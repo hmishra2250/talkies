@@ -3485,6 +3485,38 @@ def test_live_voices_are_numbered_by_the_whole_meeting_whatever_part_is_read(
     instance.handle({"command": "cancel"})
 
 
+def test_names_said_during_the_call_are_offered_live(tmp_path, monkeypatch) -> None:
+    import numpy as np
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.daemon.live_speakers.LiveSpeakers", _HeardSpeakers)
+    monkeypatch.setattr("talkies.daemon.live_speakers.available", lambda _method: True)
+    instance = _live_meeting(tmp_path, monkeypatch, live_speakers=True)
+    instance.active.live.step(final=True)
+    speakers = instance.active.speakers
+    probs = np.zeros((5000, 8), np.float32)
+    probs[350:800, 2] = 0.9  # the first voice, 3.5-8 s
+    probs[2000:2900, 5] = 0.9  # a second, 20-29 s
+    probs[4000:4500, 2] = 0.9  # the first again, 40-45 s
+    speakers._probs, speakers._frames = [probs], 5000
+    with instance.active.live._lock:
+        first = instance.active.live._segments[-1]
+        instance.active.live._segments += [
+            type(first)(start=20.5, end=28.0, text="Hi all, this is Zed.", speaker="them"),
+            type(first)(start=40.5, end=44.0, text="Welcome.", speaker="them"),
+        ]
+    shown = instance.live_transcript()
+    assert shown["voice_hints"]["them-2"]["offer"] == {
+        "name": "Zed",
+        "why": "introduced themselves",
+    }
+    # Asked for the last line only, the names said are still those of the whole call.
+    tail = instance.live_transcript(since_seconds=5)
+    assert [s["text"] for s in tail["segments"]] == ["Welcome."]
+    assert tail["voice_hints"] == shown["voice_hints"]
+    instance.handle({"command": "cancel"})
+
+
 def test_a_failure_after_the_voices_are_found_says_so(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     instance = service(tmp_path, monkeypatch)

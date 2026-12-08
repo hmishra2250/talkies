@@ -755,6 +755,8 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 .speakers .vrow { grid-template-columns: 84px minmax(70px, auto) minmax(120px, 200px); align-items: center; margin: 0; }
 .speakers .vrow .who { padding-top: 0; }
 .speakers .vrow .hint { grid-column: 3; justify-self: start; font-size: 12px; color: var(--ink2); }
+.speakers .vrow .offer { grid-column: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.speakers .vrow .offer small { font-size: 12px; color: var(--ink2); }
 .notes { min-height: 170px; }
 .ask { display: flex; flex-wrap: wrap; gap: 6px; }
 /* A meeting's chat: the user's questions on the right, answers full width, notes between. */

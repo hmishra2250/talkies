@@ -38,6 +38,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    name_cues,
     notefile,
     shadow,
     speech_model,
@@ -1712,13 +1713,20 @@ class TalkiesService:
             chosen = live.segments(since_seconds) if since_seconds is not None else everything
         cleaned = self._clean_segments(chosen)
         voices = None
+        hints: dict[str, Any] | None = None
         if active.speakers is not None:
             known = active.known_voices if self.config.behavior.remember_voices else None
+            whole: list[dict[str, Any]] | None = None
             if len(chosen) < len(everything):
                 # Voices are numbered by their first line in the whole meeting, whatever part
                 # of it is asked for first.
-                active.speakers.label(self._clean_segments(everything), known)
+                whole, _ = active.speakers.label(self._clean_segments(everything), known)
             cleaned, voices = active.speakers.label(cleaned, known)
+            if voices:  # from the names said so far in the whole call, not the part asked for
+                hints = self._voice_hints(
+                    {"segments": whole or cleaned, "voices": voices, "calendar": active.calendar},
+                    known=known or {},
+                )
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
         shown_voices = {
             key: {k: v for k, v in value.items() if k != "embedding"}
@@ -1736,6 +1744,9 @@ class TalkiesService:
             "text": format_segments(segments, voices),
             "pending_seconds": round(live.pending_seconds(), 1),
             **({"voices": shown_voices} if active.speakers is not None else {}),
+            # Names to offer the voices, and why (none is an answer too: the window's own
+            # guess is only for a service too old to send these).
+            **({"voice_hints": hints} if hints is not None else {}),
             **(
                 {"speakers_error": active.speakers.error}
                 if active.speakers is not None and active.speakers.error
@@ -2397,6 +2408,9 @@ class TalkiesService:
             metadata = {**metadata, "chat_thread": active.chat_thread}
         if calendar := active.calendar:  # read once: the row and the note name it alike
             metadata = {**metadata, "calendar": calendar}
+        if metadata.get("voices"):  # told apart live: what to suggest, until told apart after
+            hints = self._voice_hints(metadata, known=active.known_voices or {})
+            metadata = {**metadata, "voice_hints": hints}
         metadata = {**metadata, **ended}
         if not text and not active.notes.strip() and (active.mode == "dictation" or not keep_audio):
             # Nothing heard (often a stray tap of the hold key): nothing to keep in history.
@@ -3693,9 +3707,17 @@ class TalkiesService:
                 }
             )
         invited = calendars.attendee_suggestions(metadata.get("calendar"), voices)
+        hints = self._voice_hints(metadata, exclude=int(row["id"]))
         for entry in listing:
-            if entry["voice"] in invited["by_voice"]:
-                entry["invited"] = invited["by_voice"][entry["voice"]]
+            hint = hints.get(entry["voice"]) or {}
+            if hint.get("offer") and not entry["name"]:
+                # A name to accept, and why: said in the meeting, a remembered voice, or the
+                # one person invited left ("invited", as before).
+                entry["hint"] = hint["offer"]
+                if hint["offer"]["why"] == name_cues.ELIMINATED:
+                    entry["invited"] = hint["offer"]["name"]
+            if hint.get("names") and not entry["name"]:
+                entry["names"] = hint["names"]
         return {
             "ok": True,
             "transcript_id": int(row["id"]),
@@ -3827,7 +3849,13 @@ class TalkiesService:
         for key in (same or voice,):
             for field in ("named_by", "match", "suggestion"):
                 voices[key].pop(field, None)
-        self.store.update_metadata(transcript_id, {"voices": voices, "segments": segments})
+        # A name given changes what is left to suggest for the others.
+        hints = self._voice_hints(
+            {**metadata, "voices": voices, "segments": segments}, exclude=transcript_id
+        )
+        self.store.update_metadata(
+            transcript_id, {"voices": voices, "segments": segments, "voice_hints": hints}
+        )
         if self.config.behavior.remember_voices:
             self._learn_voices(transcript_id, voices, named={same or voice})
         note_error = self._sync_note(transcript_id)
@@ -3867,6 +3895,28 @@ class TalkiesService:
         )
         LOG.info("Learned your voice from %.0f s of dictation", learned["seconds"])
         return list(learned["embedding"])
+
+    def _voice_hints(
+        self,
+        metadata: dict[str, Any],
+        *,
+        exclude: int | None = None,
+        known: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Names to suggest for a meeting's unnamed voices, and why (name_cues.suggest): from
+        what was said, who was invited, and (when voices are remembered) who they sound like.
+        ``known``: the people remembered by voice, if already read; else read here."""
+
+        if not self.config.behavior.remember_voices:
+            known = None
+        elif known is None:
+            known = self._known_voices(exclude=exclude)
+        return name_cues.suggest(
+            metadata.get("segments") or [],
+            metadata.get("voices") or {},
+            calendar=metadata.get("calendar"),
+            known=known,
+        )
 
     def _known_voices(self, *, exclude: int | None = None) -> dict[str, dict[str, Any]]:
         samples = [
@@ -4075,14 +4125,17 @@ class TalkiesService:
         }
         voices = diarize.carry_names(voices, others)  # named before: keep it
         voices.update(kept_room)
+        known: dict[str, dict[str, Any]] = {}
         if self.config.behavior.remember_voices:
-            voices = diarize.recognise(voices, self._known_voices(exclude=transcript_id))
+            known = self._known_voices(exclude=transcript_id)
+            voices = diarize.recognise(voices, known)
             recognised = {key for key, value in voices.items() if value.get("named_by") == "voice"}
             self._learn_voices(transcript_id, voices, named=recognised | carried)
+        hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
             transcript_id,
-            {"segments": segments, "voices": voices, "voices_status": "done"},
+            {"segments": segments, "voices": voices, "voices_status": "done", "voice_hints": hints},
             drop=("voices_progress",),
         )
         timing = {**(metadata.get("timing") or {}), "voices": seconds}

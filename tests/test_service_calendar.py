@@ -9,6 +9,7 @@ from pathlib import Path
 
 from test_service import service
 
+from talkies import name_cues
 from talkies.calendars import CalendarReader, FeedCache
 from talkies.config import config_dir, load_config
 from talkies.ics import Attendee, Event
@@ -167,6 +168,57 @@ def test_invitees_are_offered_as_speaker_names(tmp_path: Path, monkeypatch) -> N
     listed = instance.handle({"command": "voices", "transcript_id": meeting})
     assert listed["invited"] == ["Ben Okafor"]
     assert [voice.get("invited") for voice in listed["voices"]] == [None, "Ben Okafor"]
+
+
+def test_names_said_in_the_meeting_are_offered_with_why(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+
+    def line(start: float, voice: str, text: str) -> dict:
+        return {"start": start, "end": start + 2, "text": text, "speaker": "them", "voice": voice}
+
+    meeting = instance.store.save(
+        mode="meeting",
+        text="...",
+        audio_path=None,
+        note_path=None,
+        metadata={
+            "segments": [
+                line(0, "them-1", "Rahul, can you take us through the numbers?"),
+                line(3, "them-2", "Sure. We're up four percent."),
+                line(6, "them-3", "Hi, this is Meera, joining late."),
+            ],
+            "voices": {
+                key: {"name": None, "seconds": 60.0, "embedding": None}
+                for key in ("them-1", "them-2", "them-3")
+            },
+            "calendar": {
+                "title": "Numbers review",
+                "attendees": [
+                    {"name": "Meera Iyer"},
+                    {"name": "Rahul Mehta"},
+                    {"name": "Priya Nair"},
+                ],
+            },
+        },
+    )
+    listed = instance.handle({"command": "voices", "transcript_id": meeting})
+    hints = {voice["voice"]: voice.get("hint") for voice in listed["voices"]}
+    assert hints == {
+        "them-1": {"name": "Priya Nair", "why": name_cues.ELIMINATED},
+        "them-2": {"name": "Rahul Mehta", "why": "was asked a question by name"},
+        "them-3": {"name": "Meera Iyer", "why": "introduced themselves"},
+    }
+    # The one invited person left is "invited", as before.
+    assert [voice.get("invited") for voice in listed["voices"]] == ["Priya Nair", None, None]
+    # Naming a voice keeps the meeting's suggestions in step, for the window.
+    instance.handle(
+        {"command": "name_voice", "transcript_id": meeting, "voice": "them-3", "name": "Priya"}
+    )
+    kept = json.loads(instance.store.get(meeting)["metadata_json"])["voice_hints"]
+    assert "them-3" not in kept
+    assert kept["them-2"]["offer"]["name"] == "Rahul Mehta"
+    # Priya was taken: with Meera and one voice left, that pair.
+    assert kept["them-1"]["offer"] == {"name": "Meera Iyer", "why": name_cues.ELIMINATED}
 
 
 def test_calendar_settings_are_checked_and_saved(tmp_path: Path, monkeypatch) -> None:
