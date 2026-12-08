@@ -10,7 +10,8 @@ to 30 seconds, so a short dictation costs little, and it writes nothing for sile
 
 Parakeet takes no prompt, so ``initial_prompt`` does not apply; the dictionary's replacements
 still do. Nor does it take a language: v3 hears which of its languages is spoken. Recordings
-longer than a stretch of speech are split where the speaker pauses.
+longer than 25 s are cut into pieces where the speaker pauses, all of the audio kept (see
+chunks.py).
 """
 
 from __future__ import annotations
@@ -25,12 +26,13 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from . import chunks
+
 LOG = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 # Parakeet attends over the whole input at once; past about 30 s memory and time grow fast,
-# so longer audio goes in stretches of speech at most this long.
-MAX_STRETCH_SECONDS = 25.0
+# so longer audio goes in pieces at most chunks.MAX_SECONDS (25 s) long, cut where it is quiet.
 TRAILING_SILENCE = SAMPLE_RATE // 2
 # Beam search for audio transcribed "carefully" (a stretch of a meeting the first pass left
 # without words). Greedy decoding now and then skips several seconds of speech, and transcribed
@@ -272,18 +274,26 @@ class ParakeetTranscriber:
     def _recognise_all(
         self, samples: Any, *, words: bool = False, careful: bool = False
     ) -> list[tuple[float, float, str, list[float] | None]]:
-        segments = []
-        stretches = _stretches(samples)
-        for index, (offset, stretch) in enumerate(stretches):
-            for start, end, text, starts in self._recognise(stretch, words=words, careful=careful):
+        pieces = chunks.plan(samples)
+        results: list[list[tuple[float, float, str, list[float] | None]]] = []
+        for index, piece in enumerate(pieces):
+            audio = samples[piece.start : piece.end]
+            found: list[tuple[float, float, str, list[float] | None]] = []
+            results.append(found)
+            if len(pieces) > 1 and chunks.silent(audio):
+                continue
+            offset = piece.start / SAMPLE_RATE
+            # Pieces that overlap are joined by when their words start, so they need the times.
+            timed = words or piece.overlaps
+            for start, end, text, starts in self._recognise(audio, words=timed, careful=careful):
                 if text.strip():
                     starts = [offset + word for word in starts] if starts else None
-                    segments.append((offset + start, offset + end, text.strip(), starts))
-            # A long file goes in many stretches; without this MLX kept every stretch's buffers
+                    found.append((offset + start, offset + end, text.strip(), starts))
+            # A long file goes in many pieces; without this MLX kept every piece's buffers
             # (3.6 GB at the peak for three minutes, against 2.2 GB for a dictation).
-            if index < len(stretches) - 1:
+            if index < len(pieces) - 1:
                 _release_memory()
-        return segments
+        return chunks.join(pieces, results)
 
     def _recognise(
         self, samples: Any, *, words: bool = False, careful: bool = False
@@ -397,21 +407,3 @@ def _word_starts(tokens: list[Any]) -> list[float] | None:
             starts.append(round(float(token.start), 2))
     text = "".join(str(token.text) for token in tokens)
     return starts if starts and len(starts) == len(text.split()) else None
-
-
-def _stretches(samples: Any) -> list[tuple[float, Any]]:
-    """(offset in seconds, samples) for each stretch of speech of at most 25 s.
-
-    Short audio goes in whole. Longer audio is split with the Silero voice detector that ships
-    with faster-whisper, which also leaves out the silences between stretches.
-    """
-
-    if len(samples) <= MAX_STRETCH_SECONDS * SAMPLE_RATE:
-        return [(0.0, samples)]
-    from faster_whisper.vad import VadOptions, get_speech_timestamps
-
-    spans = get_speech_timestamps(
-        samples,
-        VadOptions(max_speech_duration_s=MAX_STRETCH_SECONDS, speech_pad_ms=200),
-    )
-    return [(span["start"] / SAMPLE_RATE, samples[span["start"] : span["end"]]) for span in spans]

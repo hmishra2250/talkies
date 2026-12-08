@@ -1,0 +1,193 @@
+"""Long audio reaches the recognizer whole: the voice detector chooses where to cut, never
+what to keep (Run 2 found whispered dictations losing over half their audio)."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from talkies import parakeet
+from talkies.config import TranscriptionConfig
+
+RATE = 16000
+
+
+def quiet_speech(seconds: float, *, level: float = 0.012, seed: int = 7) -> np.ndarray:
+    """Whisper-like audio: noise shaped into syllables (about 4 a second) and words, with short
+    pauses, at a whisper's level. Silero hears little or none of it as speech."""
+
+    rng = np.random.default_rng(seed)
+    count = int(seconds * RATE)
+    noise = rng.standard_normal(count).astype(np.float32)
+    # a rough voiceless-speech band: the difference of two smoothings
+    smooth = np.convolve(noise, np.ones(3) / 3, mode="same")
+    band = smooth - np.convolve(noise, np.ones(40) / 40, mode="same")
+    t = np.arange(count) / RATE
+    syllables = 0.5 * (1 - np.cos(2 * np.pi * 4.1 * t))
+    words = (np.sin(2 * np.pi * 0.37 * t) + np.sin(2 * np.pi * 0.23 * t + 1.0)) > -1.2
+    floor = 0.0005 * rng.standard_normal(count).astype(np.float32)  # room tone
+    signal = band * syllables * words
+    signal *= level / max(1e-9, float(np.sqrt((signal**2).mean())))
+    return (signal + floor).astype(np.float32)
+
+
+def fed_coverage(samples: np.ndarray, fed: list[tuple[int, int]]) -> float:
+    """The share of the non-silent quarter seconds of ``samples`` that some piece given to
+    the recognizer holds in full."""
+
+    window = RATE // 4
+    count = len(samples) // window
+    blocks = samples[: count * window].reshape(count, window).astype(np.float64)
+    loud = np.sqrt((blocks**2).mean(axis=1)) >= 0.004  # live.SILENCE_RMS
+    held = np.zeros(len(samples), dtype=bool)
+    for start, end in fed:
+        held[start:end] = True
+    whole = held[: count * window].reshape(count, window).all(axis=1)
+    return float((whole & loud).sum() / max(1, loud.sum()))
+
+
+def recording_transcriber(monkeypatch, samples: np.ndarray, fed: list[tuple[int, int]]):
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = object()
+    base = samples.__array_interface__["data"][0]
+
+    def recognise(piece, **_options):
+        start = (piece.__array_interface__["data"][0] - base) // piece.itemsize
+        fed.append((start, start + len(piece)))
+        return [(0.0, len(piece) / RATE, "words", None)]
+
+    monkeypatch.setattr(transcriber, "_recognise", recognise)
+    return transcriber
+
+
+@pytest.mark.parametrize("seconds", [60.0, 141.5])
+def test_quiet_speech_in_long_audio_all_reaches_the_model(monkeypatch, seconds) -> None:
+    samples = quiet_speech(seconds)
+    fed: list[tuple[int, int]] = []
+    transcriber = recording_transcriber(monkeypatch, samples, fed)
+    transcriber.transcribe_samples(samples)
+    assert fed_coverage(samples, fed) == 1.0
+    assert all(end - start <= 25 * RATE for start, end in fed)
+
+
+def test_short_audio_is_one_piece_as_before() -> None:
+    from talkies import chunks
+
+    samples = quiet_speech(25.0)
+    assert chunks.plan(samples) == [chunks.Piece(0, len(samples), 0.0, math.inf)]
+    found = [(0.0, 2.0, "Ship it.", [0.0, 0.8])]
+    assert chunks.join(chunks.plan(samples), [found]) == found
+
+
+def test_pieces_cover_all_the_audio_and_stay_under_25_seconds() -> None:
+    from talkies import chunks
+
+    for seconds in (25.1, 49.0, 60.0, 141.5, 600.0):
+        samples = quiet_speech(seconds, seed=int(seconds))
+        pieces = chunks.plan(samples)
+        assert pieces[0].start == 0 and pieces[-1].end == len(samples)
+        for before, after in zip(pieces, pieces[1:], strict=False):
+            assert after.start <= before.end  # no gap between them
+            assert before.keep_to == after.keep_from
+            assert after.start / RATE <= after.keep_from <= before.end / RATE
+        assert all(piece.end - piece.start <= 25 * RATE for piece in pieces)
+
+
+def test_a_cut_falls_in_a_pause_and_needs_no_overlap() -> None:
+    from talkies import chunks
+
+    rng = np.random.default_rng(4)
+    speech = (0.05 * rng.standard_normal(40 * RATE)).astype(np.float32)
+    speech[int(21.0 * RATE) : int(21.6 * RATE)] *= 0.01  # the one pause, between 19 and 24 s
+    pieces = chunks.plan(speech)
+    assert len(pieces) == 2 and not pieces[0].overlaps
+    assert 21.0 <= pieces[0].keep_to <= 21.6
+    assert pieces[0].end == pieces[1].start
+
+
+def test_without_a_pause_pieces_overlap_by_a_second() -> None:
+    from talkies import chunks
+
+    rng = np.random.default_rng(3)
+    steady = (0.05 * rng.standard_normal(40 * RATE)).astype(np.float32)  # no pause anywhere
+    first, second = chunks.plan(steady)
+    assert first.overlaps and second.overlaps
+    assert first.end - second.start == 2 * RATE
+    assert first.end / RATE - first.keep_to == pytest.approx(1.0)
+
+
+def fake_recognizer(words: list[tuple[float, float, str]], jitter: float = 0.04):
+    """Hears the words wholly inside a piece (each start a little off), a word cut by the
+    piece's start or end as a fragment, and sometimes invents one after a word cut at the end
+    (as Parakeet did before the trailing silence)."""
+
+    rng = np.random.default_rng(11)
+
+    def recognise(begin: float, end: float) -> list[tuple]:
+        heard, times = [], []
+        for start, stop, text in words:
+            if start >= begin and stop <= end:
+                heard.append(text)
+            elif start < end and stop > begin:
+                heard.append(text[: max(1, len(text) // 2)] + "-")  # a fragment
+            else:
+                continue
+            times.append(round(max(0.0, start - begin + rng.uniform(-jitter, jitter)), 2))
+        if heard and heard[-1].endswith("-"):
+            heard.append("because")
+            times.append(times[-1] + 0.2)
+        if not heard:
+            return []
+        return [(times[0], end - begin, " ".join(heard), times)]
+
+    return recognise
+
+
+def spoken(seconds: float, *, gap: float = 0.08, seed: int = 5) -> list[tuple[float, float, str]]:
+    """Words back to back (no pauses), 0.2 to 0.6 s each."""
+
+    rng = np.random.default_rng(seed)
+    vocabulary = ["the", "a", "ship", "it", "on", "friday", "then", "we", "test", "merge"]
+    words, time, number = [], 0.3, 0
+    while time < seconds - 1:
+        length = float(rng.uniform(0.2, 0.6))
+        words.append((time, time + length, f"{vocabulary[number % len(vocabulary)]}{number}"))
+        time += length + gap
+        number += 1
+    return words
+
+
+@pytest.mark.parametrize("seconds", [40.0, 75.0, 180.0])
+def test_words_at_seams_are_neither_doubled_nor_lost(monkeypatch, seconds) -> None:
+    from talkies import chunks
+
+    words = spoken(seconds)
+    rng = np.random.default_rng(2)
+    samples = (0.05 * rng.standard_normal(int(seconds * RATE))).astype(np.float32)  # no pauses
+    hear = fake_recognizer(words)
+    pieces = chunks.plan(samples)
+    assert len(pieces) > 1 and all(piece.overlaps for piece in pieces)
+    results = []
+    for piece in pieces:
+        offset = piece.start / RATE
+        found = hear(offset, piece.end / RATE)
+        results.append(
+            [(offset + s, offset + e, t, [offset + w for w in times]) for s, e, t, times in found]
+        )
+    joined = chunks.join(pieces, results)
+    text = " ".join(result[2] for result in joined).split()
+    assert text == [word for _start, _stop, word in words]
+    starts = [time for result in joined for time in result[3]]
+    assert starts == sorted(starts)
+
+
+def test_a_word_said_twice_across_a_seam_is_kept_twice() -> None:
+    from talkies import chunks
+
+    pieces = [chunks.Piece(0, 26 * RATE, 0.0, 25.0), chunks.Piece(24 * RATE, 40 * RATE, 25.0, 99)]
+    left = [(20.0, 26.0, "go go now", [24.4, 24.8, 25.5])]
+    right = [(24.0, 30.0, "go now later", [24.85, 25.52, 26.5])]
+    joined = chunks.join(pieces, [left, right])
+    assert " ".join(r[2] for r in joined) == "go go now later"

@@ -141,34 +141,24 @@ def test_the_installer_written_small_en_reads_as_auto(tmp_path) -> None:
     assert load_config(path).transcription.model == "whisper:small.en"
 
 
-def test_long_audio_goes_in_stretches_of_speech(monkeypatch) -> None:
-    short = np.zeros(16000 * 10, dtype=np.float32)
-    assert [offset for offset, _ in parakeet._stretches(short)] == [0.0]
-
-    from faster_whisper import vad
-
-    spans = [{"start": 0, "end": 16000 * 20}, {"start": 16000 * 30, "end": 16000 * 50}]
-    monkeypatch.setattr(vad, "get_speech_timestamps", lambda *_a, **_k: spans)
-    long = np.zeros(16000 * 60, dtype=np.float32)
-    stretches = parakeet._stretches(long)
-    assert [offset for offset, _ in stretches] == [0.0, 30.0]
-    assert [len(samples) for _, samples in stretches] == [16000 * 20, 16000 * 20]
-
-
 def test_segments_carry_their_offset_and_skip_made_up_text(monkeypatch) -> None:
     transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v2"))
     transcriber._model = object()
-    monkeypatch.setattr(parakeet, "_stretches", lambda samples: [(0.0, samples), (30.0, samples)])
+    from talkies.chunks import Piece
+
+    pieces = [Piece(0, 30 * 16000, 0.0, 30.0), Piece(30 * 16000, 60 * 16000, 30.0, float("inf"))]
+    monkeypatch.setattr(parakeet.chunks, "plan", lambda samples: pieces)
+    audio = np.full(60 * 16000, 0.1, dtype=np.float32)
     batches = [
         [(0.0, 2.0, "Ship it.", [0.0, 0.8])],
         [(1.0, 3.0, "[Music]", None), (3.0, 5.0, "Tomorrow.", None)],
     ]
     replies = iter(batches * 2)
     monkeypatch.setattr(transcriber, "_recognise", lambda _samples, **_options: next(replies))
-    segments = transcriber.transcribe_samples(np.zeros(160, dtype=np.float32))
+    segments = transcriber.transcribe_samples(audio)
     assert segments == [(0.0, 2.0, "Ship it."), (33.0, 35.0, "Tomorrow.")]
     # A meeting keeps when each word starts, moved by the stretch's offset too.
-    assert transcriber.transcribe_words(np.zeros(160, dtype=np.float32)) == [
+    assert transcriber.transcribe_words(audio) == [
         (0.0, 2.0, "Ship it.", [0.0, 0.8]),
         (33.0, 35.0, "Tomorrow.", None),
     ]
