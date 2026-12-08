@@ -406,8 +406,10 @@ def _release_memory() -> None:
     """
 
     if use_mlx():
-        import mlx.core as mx
-
+        try:
+            import mlx.core as mx
+        except ImportError:  # MLX absent (tests forcing the MLX path on Linux): nothing to release
+            return
         mx.clear_cache()
     elif sys.platform.startswith("linux"):
         import ctypes
