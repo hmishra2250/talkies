@@ -288,7 +288,8 @@ class ParakeetTranscriber:
                 continue
             found = self._recognise_pieces(samples, [piece], words=True, careful=careful)
             begin, end = piece.start / SAMPLE_RATE, piece.end / SAMPLE_RATE
-            gaps = chunks.holes(samples, begin, end, found)
+            # Without word times a stretch heard again couldn't be placed among the words.
+            gaps = chunks.holes(samples, begin, end, found) if timed else []
             for hole_start, hole_end in gaps:
                 LOG.info(
                     "No words for %.1f s of speech; transcribing it again", hole_end - hole_start
@@ -305,7 +306,7 @@ class ParakeetTranscriber:
                     offset=first / SAMPLE_RATE,
                 )
                 found += chunks.within(again, hole_start, hole_end)
-            if self._untimed and (piece.overlaps or gaps):
+            if self._untimed and timed:
                 # Word times failed after all: start again with pieces that only meet.
                 return self._recognise_all(samples, words=words, careful=careful)
             if gaps:

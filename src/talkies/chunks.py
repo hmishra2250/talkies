@@ -368,11 +368,9 @@ def _seam(
         high -= 1
     ours, theirs = range(low, len(left)), range(high)
     pairs = _pairs(left, right, ours, theirs)
-    paired = set(pairs.values())
-
     # The words each piece heard that the other didn't.
-    only_left = [a for a in ours if a not in pairs]
-    only_right = [b for b in theirs if b not in paired]
+    only_left = [a for a in ours if not any(a in mine for mine, _theirs in pairs)]
+    only_right = [b for b in theirs if not any(b in other for _mine, other in pairs)]
 
     def alone(words: list[_Word], among: list[int], time: float) -> bool:
         return not any(abs(words[k].time - time) <= ANCHOR_SECONDS for k in among)
@@ -387,12 +385,14 @@ def _seam(
     for stop in range(low, len(left) + 1):
         for start in range(high + 1):
             wrong = side = 0
-            for a, b in pairs.items():
-                kept = (a < stop) + (b >= start)
-                if kept != 1:
-                    wrong += 1  # lost, or kept twice
-                elif (a < stop) != ((left[a].time + right[b].time) / 2 < cut):
-                    side += 1
+            for mine, other in pairs:
+                from_left = [a < stop for a in mine]
+                from_right = [b >= start for b in other]
+                if all(from_left) == any(from_left) != any(from_right) == all(from_right):
+                    middle = (left[mine[0]].time + right[other[0]].time) / 2
+                    side += from_left[0] != (middle < cut)
+                else:
+                    wrong += 1  # lost, kept twice, or kept in part
             wrong += sum((a < stop) != keep_left[a] for a in only_left)
             wrong += sum((b >= start) != keep_right[b] for b in only_right)
             moved = abs(stop - left_bound[1]) + abs(start - right_bound[0])
@@ -403,42 +403,60 @@ def _seam(
     left_bound[1], right_bound[0] = best[1], best[2]
 
 
-def _pairs(left: list[_Word], right: list[_Word], ours: range, theirs: range) -> dict[int, int]:
-    """Which of the first piece's words (by index) the second piece heard too, in order: the
-    same word at about the same time, or else another word in its place."""
+def _pairs(
+    left: list[_Word], right: list[_Word], ours: range, theirs: range
+) -> list[tuple[list[int], list[int]]]:
+    """The words (by index) both pieces heard, in order: the same word at about the same time
+    (or one piece's word as two of the other's, "ice-cream" and "ice cream"), or else another
+    word in its place. Found as an edit distance: a word left unpaired costs 2, a different
+    word in its place 3, the same word nothing; between equals, the times that agree best."""
 
-    def cost(a: int, b: int) -> int | None:
-        if abs(right[b].time - left[a].time) > SAME_WORD_SECONDS:
-            return None
-        same = _bare(left[a].text) == _bare(right[b].text)
-        return 0 if same and _bare(left[a].text) else 1
+    def same(first: list[_Word], second: list[_Word]) -> bool:
+        text = "".join(_bare(word.text) for word in first)
+        return bool(text) and text == "".join(_bare(word.text) for word in second)
 
-    # Edit distance, a word left unpaired costing 1 and a pair of different words 1 (so they
-    # are paired rather than both left unpaired), a pair of the same word nothing.
     rows, columns = len(ours), len(theirs)
-    best = [[0] * (columns + 1) for _ in range(rows + 1)]
+    unreachable = (math.inf, math.inf)
+    best = [[unreachable] * (columns + 1) for _ in range(rows + 1)]
+    step: list[list[tuple[int, int] | None]] = [[None] * (columns + 1) for _ in range(rows + 1)]
+    best[0][0] = (0, 0.0)
     for i in range(rows + 1):
         for j in range(columns + 1):
-            if i == 0 or j == 0:
-                best[i][j] = i + j
-                continue
-            options = [best[i - 1][j] + 1, best[i][j - 1] + 1]
-            pair = cost(ours[i - 1], theirs[j - 1])
-            if pair is not None:
-                options.append(best[i - 1][j - 1] + pair)
-            best[i][j] = min(options)
-    pairs: dict[int, int] = {}
+            options = []
+            if i:
+                options.append(((best[i - 1][j][0] + 2, best[i - 1][j][1]), (1, 0)))
+            if j:
+                options.append(((best[i][j - 1][0] + 2, best[i][j - 1][1]), (0, 1)))
+            for di, dj in ((1, 1), (1, 2), (2, 1)):
+                if i < di or j < dj:
+                    continue
+                mine = [left[ours[k]] for k in range(i - di, i)]
+                other = [right[theirs[k]] for k in range(j - dj, j)]
+                drift = abs(mine[0].time - other[0].time)
+                if drift > SAME_WORD_SECONDS:
+                    continue
+                if same(mine, other):
+                    cost = 0
+                elif (di, dj) == (1, 1):
+                    cost = 3
+                else:
+                    continue
+                before = best[i - di][j - dj]
+                options.append(((before[0] + cost, before[1] + drift), (di, dj)))
+            if options:
+                best[i][j], step[i][j] = min(options, key=lambda option: option[0])
+    pairs = []
     i, j = rows, columns
-    while i and j:
-        pair = cost(ours[i - 1], theirs[j - 1])
-        if pair is not None and best[i][j] == best[i - 1][j - 1] + pair:
-            pairs[ours[i - 1]] = theirs[j - 1]
-            i, j = i - 1, j - 1
-        elif best[i][j] == best[i - 1][j] + 1:
-            i -= 1
-        else:
-            j -= 1
-    return pairs
+    while i or j:
+        move = step[i][j]
+        assert move is not None
+        di, dj = move
+        if di and dj:
+            pairs.append(
+                ([ours[k] for k in range(i - di, i)], [theirs[k] for k in range(j - dj, j)])
+            )
+        i, j = i - di, j - dj
+    return pairs[::-1]
 
 
 def _rebuild(found: list[Result], heard: list[_Word], first: int, last: int) -> list[Result]:

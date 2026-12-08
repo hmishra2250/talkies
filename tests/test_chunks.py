@@ -496,3 +496,41 @@ def test_when_word_times_fail_on_a_retry_the_pieces_only_meet(monkeypatch) -> No
     tail = parakeet.TRAILING_SILENCE
     assert len(asked) == 2 and transcriber._untimed
     assert sum(int(text.split()[1]) - tail for text in texts) == len(steady)
+
+
+def test_a_word_both_heard_is_kept_even_beside_words_only_one_heard() -> None:
+    left = [(19.0, 21.0, "we go", [19.84, 20.0])]
+    right = [(19.0, 21.0, "go now", [20.0, 20.16])]
+    assert _seam_text(left, right) == "we go now"
+
+
+def test_a_repeated_word_is_paired_with_the_copy_at_its_time() -> None:
+    from talkies import chunks
+
+    pieces = [chunks.Piece(0, 21 * RATE, 0.0, 20.0), chunks.Piece(19 * RATE, 40 * RATE, 20.0, 99)]
+    left = [(19.0, 21.0, "go go", [19.95, 20.15])]
+    right = [(19.0, 21.0, "go", [19.95])]
+    words = [w for r in chunks.join(pieces, [left, right]) for w in r[3]]
+    assert words == [19.95, 20.15]
+
+
+def test_one_word_heard_as_two_is_kept_once() -> None:
+    left = [(19.0, 21.0, "ice-cream", [19.6])]
+    right = [(19.0, 21.0, "ice cream", [19.6, 19.95])]
+    assert _seam_text(left, right) in ("ice-cream", "ice cream")
+
+
+def test_without_word_times_nothing_is_transcribed_again_forever(monkeypatch) -> None:
+    steady = np.full(40 * RATE, 0.05, dtype=np.float32)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+
+    class Model:
+        def with_timestamps(self):
+            raise RuntimeError("no timestamps")
+
+        def recognize(self, samples, sample_rate):
+            return ""
+
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = Model()
+    assert transcriber.transcribe_samples(steady) == []
