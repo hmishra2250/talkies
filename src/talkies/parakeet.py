@@ -386,6 +386,8 @@ class ParakeetTranscriber:
                         result.tokens or [], result.timestamps or [], strict=True
                     )
                 ]
+                if str(result.text).strip() and not tokens:
+                    self._untimed = True  # text without token times: no word times from it
                 return [(0.0, duration, str(result.text), _word_starts(tokens))]
             except Exception:  # noqa: BLE001 - an onnx-asr without timestamps: just the text
                 LOG.debug("No word times from onnx-asr", exc_info=True)

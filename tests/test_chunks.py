@@ -534,3 +534,34 @@ def test_without_word_times_nothing_is_transcribed_again_forever(monkeypatch) ->
     transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
     transcriber._model = Model()
     assert transcriber.transcribe_samples(steady) == []
+
+
+def test_two_words_for_one_must_be_words_said_close_together() -> None:
+    assert _seam_text([(19.0, 21.0, "maybe", [19.5])], [(19.0, 22.0, "may be", [19.5, 20.8])]) in (
+        "maybe be",
+        "may be",
+    )
+    assert _seam_text([(19.0, 21.0, "five", [19.9])], [(19.0, 21.0, "five +", [19.9, 20.1])]) == (
+        "five +"
+    )
+
+
+def test_text_without_token_times_counts_as_no_word_times(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    steady = np.full(40 * RATE, 0.05, dtype=np.float32)
+    monkeypatch.setattr(parakeet, "use_mlx", lambda: False)
+
+    class Model:
+        def with_timestamps(self):
+            return SimpleNamespace(
+                recognize=lambda *_a, **_k: SimpleNamespace(text="hello", tokens=[], timestamps=[])
+            )
+
+        def recognize(self, samples, sample_rate):
+            return "hello"
+
+    transcriber = parakeet.ParakeetTranscriber(TranscriptionConfig(model="parakeet-tdt-0.6b-v3"))
+    transcriber._model = Model()
+    found = transcriber.transcribe_samples(steady)
+    assert transcriber._untimed and len(found) == 2  # one "hello" per piece, pieces only meeting

@@ -435,6 +435,12 @@ def _pairs(
                 drift = abs(mine[0].time - other[0].time)
                 if drift > SAME_WORD_SECONDS:
                     continue
+                if (di, dj) != (1, 1) and (
+                    # Two words for one: both of them words, and said within one word's time.
+                    not all(_bare(word.text) for word in mine + other)
+                    or max(word.time for word in mine + other) - mine[0].time > ANCHOR_SECONDS
+                ):
+                    continue
                 if same(mine, other):
                     cost = 0
                 elif (di, dj) == (1, 1):
