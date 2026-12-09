@@ -99,6 +99,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     [
         ("meeting_detection", "auto"),
         ("meeting_detection", "off"),
+        ("meeting_detection", "calendar"),
         ("speaker_separation", "classic"),
         ("speaker_separation", "nemotron"),
         ("dictation_audio_retention_days", 30),
@@ -157,7 +158,7 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
 @pytest.mark.parametrize(
     ("key", "value", "error"),
     [
-        ("meeting_detection", "always", "one of notify, auto, off"),
+        ("meeting_detection", "always", "one of notify, calendar, auto, off"),
         ("speaker_separation", "magic", "one of auto, nemotron, classic"),
         ("dictation_audio_retention_days", -1, "from 0 to 3650"),
         ("dictation_audio_retention_days", 2.5, "whole number"),
@@ -325,6 +326,36 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
         {"key": "dictation_audio_retention_days", "value": 90},
     ]
     assert result["detection"] == "auto" and result["retention"] == "90"
+
+
+@needs_node
+def test_recording_calendar_meetings_says_it_needs_the_calendar(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+settings.calendar = { names: false, source: "system", address: "", brief: false };
+await loadSettings();
+go("settings");
+await H.advance(0);
+const offered = select("meeting_detection").includes(
+  '<option value="calendar">Record calendar meetings, offer to record other calls</option>');
+const note = () => page().includes("Turn on Names meetings from your calendar");
+const quiet = note();  // "Offer to record it" needs no calendar
+change("meeting_detection", "calendar", false);
+await H.advance(0);
+const asked = note();
+settings = { ...settings, calendar: { ...settings.calendar, names: true } };
+S.calendar = { state: "ok", events: 2 };
+await loadSettings();
+updatePage();
+const on = note();
+S.calendar = { state: "denied", message: "Calendar access is off" };
+updatePage();
+return { offered, quiet, asked, on, unread: page().includes("can’t read your calendar now") };
+""",
+    )
+    assert result == {"offered": True, "quiet": False, "asked": True, "on": False, "unread": True}
 
 
 @needs_node

@@ -10,9 +10,10 @@ from pathlib import Path
 from test_service import service
 
 from talkies import name_cues
-from talkies.calendars import CalendarReader, FeedCache
+from talkies.calendars import CalendarError, CalendarReader, FeedCache
 from talkies.config import config_dir, load_config
 from talkies.ics import Attendee, Event
+from talkies.meetings import MeetingSignal, MeetingWatcher
 
 ANA = Attendee("Ana Lopez", "ana@example.com")
 BEN = Attendee("Ben Okafor", "ben@example.com")
@@ -294,3 +295,193 @@ def test_a_meeting_made_private_leaves_the_brief_at_once(tmp_path: Path, monkeyp
     after = instance.handle({"command": "live_transcript"})["upcoming"]["brief"]
     assert after["meetings"] == [] and after["actions"] == [] and after["decisions"] == []
     assert after["headline"].startswith("No earlier meetings")
+
+
+# ---- calls the calendar confirms -----------------------------------------------------------------
+
+
+class Call:
+    """The call on the microphone, as the meeting watcher senses it."""
+
+    def __init__(self, signal: MeetingSignal | None) -> None:
+        self.signal = signal
+
+    def __call__(self) -> MeetingSignal | None:
+        return self.signal
+
+
+MEET = MeetingSignal("Google Meet", "com.google.Chrome", 11, "Meet - abc-defg-hij")
+WHATSAPP = MeetingSignal("WhatsApp", "net.whatsapp.WhatsApp", 12)
+
+
+def detecting(tmp_path: Path, monkeypatch, mode: str, events: list[Event], *, calendar=True):
+    """A service watching for calls in ``mode``, its calendar holding ``events``, read once (as
+    check_calendar does every minute). The watcher keeps the service's own calendar check."""
+
+    states: list[dict[str, object]] = []
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_: notes.append((title, body))
+    )
+    monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
+    instance.config.behavior.meeting_detection = mode
+    instance.config.behavior.live_transcription = False
+    instance.config.behavior.calendar_names = calendar
+    with_calendar(instance, events)
+    instance.check_calendar()
+    call, clock = Call(None), [0.0]
+    instance.meeting_watcher = MeetingWatcher(
+        sense=call,
+        holds=lambda _call: False,
+        clock=lambda: clock[0],
+        end_after=0,
+        confirm=instance.meeting_watcher.confirm,
+    )
+    return instance, call, clock, states, notes
+
+
+def test_a_call_in_the_calendar_is_offered_by_its_name_and_sooner(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, states, notes = detecting(
+        tmp_path, monkeypatch, "notify", [sync_event(now - timedelta(minutes=1))]
+    )
+    call.signal = MEET
+    assert instance.check_meetings() is None  # just appeared
+    clock[0] = 3.0  # the next poll: the calendar confirms it, so 6 s aren't needed
+    event = instance.check_meetings()
+    assert event is not None and event.kind == "started"
+    assert instance.active is None  # offered only
+    assert states[-1]["message"] == "Record “Launch sync”?"
+    assert states[-1]["action"] == "record_meeting" and states[-1]["detail"] == "Google Meet call"
+    assert notes[-1][0] == "Record “Launch sync”?"
+    instance.handle({"command": "record_meeting"})  # the pill's Record
+    active = instance.active
+    wait_for(lambda: active.calendar is not None)
+    assert active.calendar["title"] == "Launch sync" and active.calendar["matched_by"] == "link"
+
+
+def test_a_call_the_calendar_doesnt_know_is_offered_as_before(tmp_path: Path, monkeypatch) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, states, _notes = detecting(
+        tmp_path, monkeypatch, "notify", [sync_event(now - timedelta(minutes=1))]
+    )
+    call.signal = MeetingSignal("Zoom", "us.zoom.xos", 10)  # the event's link is a Meet one
+    instance.check_meetings()
+    clock[0] = 3.0
+    assert instance.check_meetings() is None  # no calendar meeting on Zoom: 6 s, as before
+    clock[0] = 6.0
+    assert instance.check_meetings() is not None
+    assert states[-1]["message"] == "Zoom call" and states[-1]["detail"] == "Record this meeting?"
+
+
+def test_calendar_mode_records_calendar_meetings_and_offers_other_calls(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, states, _notes = detecting(
+        tmp_path, monkeypatch, "calendar", [sync_event(now - timedelta(minutes=1))]
+    )
+    call.signal = MEET
+    instance.check_meetings()
+    clock[0] = 3.0
+    instance.check_meetings()
+    active = instance.active
+    assert active is not None and active.mode == "meeting"  # recorded, as "auto" would
+    wait_for(lambda: active.calendar is not None)
+    assert active.calendar["title"] == "Launch sync"
+    call.signal = None  # the call ends: the recording stops with it, and is saved
+    clock[0] = 30.0
+    instance.check_meetings()
+    instance.check_meetings()
+    assert instance.active is None
+    saved = instance.store.search(mode="meeting")
+    assert saved and json.loads(saved[0]["metadata_json"])["calendar"]["title"] == "Launch sync"
+    # A personal call: not in the calendar, so only offered.
+    call.signal = WHATSAPP
+    instance.check_meetings()
+    clock[0] = 40.0
+    assert instance.check_meetings() is not None
+    assert instance.active is None
+    assert states[-1]["message"] == "WhatsApp call" and states[-1]["action"] == "record_meeting"
+
+
+def test_a_personal_call_during_an_in_person_meeting_is_only_offered(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    review = Event(
+        uid="review@example.com",
+        title="Design review",
+        start=now - timedelta(minutes=5),
+        end=now + timedelta(minutes=25),
+        location="Room 4",
+        attendees=(ANA, BEN),
+    )
+    instance, call, clock, states, _notes = detecting(tmp_path, monkeypatch, "calendar", [review])
+    call.signal = WHATSAPP
+    instance.check_meetings()
+    clock[0] = 6.0
+    instance.check_meetings()
+    assert instance.active is None  # the calendar matches it by time alone: not confirmed
+    assert states[-1]["message"] == "WhatsApp call"
+
+
+def test_calendar_mode_offers_every_call_without_the_calendar(tmp_path: Path, monkeypatch) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, states, _notes = detecting(
+        tmp_path, monkeypatch, "calendar", [sync_event(now - timedelta(minutes=1))], calendar=False
+    )
+    call.signal = MEET
+    instance.check_meetings()
+    clock[0] = 6.0
+    instance.check_meetings()
+    assert instance.active is None  # exactly as "notify"
+    assert states[-1]["message"] == "Google Meet call"
+
+
+def test_calendar_mode_offers_every_call_when_the_calendar_cant_be_read(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, states, _notes = detecting(
+        tmp_path, monkeypatch, "calendar", [sync_event(now - timedelta(minutes=1))]
+    )
+
+    def refused(start: datetime, end: datetime) -> list[Event]:
+        raise CalendarError("Talkies needs access to your calendars", "permission")
+
+    instance.calendar.system = refused
+    instance.calendar.forget()
+    instance.check_calendar()
+    call.signal = MEET
+    instance.check_meetings()
+    clock[0] = 6.0
+    instance.check_meetings()
+    assert instance.active is None
+    assert states[-1]["message"] == "Google Meet call"
+
+
+def test_choosing_calendar_mode_keeps_a_calendar_meeting_waiting_to_be_recorded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, _states, _notes = detecting(
+        tmp_path, monkeypatch, "auto", [sync_event(now - timedelta(minutes=1))]
+    )
+    instance.handle({"command": "start", "mode": "dictation"})
+    call.signal = MEET
+    instance.check_meetings()
+    clock[0] = 3.0
+    instance.check_meetings()  # the call starts mid-dictation: waiting to be recorded
+    assert instance._auto_start_pending
+    answer = instance.handle(
+        {"command": "set_option", "key": "meeting_detection", "value": "calendar"}
+    )
+    assert answer["ok"] and instance._auto_start_pending  # a calendar meeting: still recorded
+    instance.handle({"command": "stop"})
+    instance.check_meetings()
+    assert instance.active is not None and instance.active.mode == "meeting"

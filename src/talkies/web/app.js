@@ -3178,7 +3178,7 @@ function settingsPage() {
   if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
   if (recordings.length) groups.push(["Recordings", recordings]);
   // Labelling the speakers during the call is part of telling them apart: shown with it.
-  const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
+  const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...calendarDetectionNote(settings, options), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {
     const at = meetings.findIndex((row) => row.includes('data-key="separate_speakers"'));
     meetings.splice(at + 1, 0, ...optionRows(options, ["speaker_separation"]));
@@ -3313,6 +3313,19 @@ function speechRows(speech, service, loaded) {
   if (speech.pending && service.state === "recording") rows.push(fr("Applies when this recording ends", "", "<span></span>"));
   rows.push(fr("Microphone", micDetail, pick("speech-microphone", "Microphone", micChoices, microphone), speech.microphone_missing ? " warn" : ""));
   return rows;
+}
+
+/* "Record calendar meetings" needs the calendar: without it every call is only offered, and
+   the row under the choice says so, as Screen Recording's does under its switch. */
+function calendarDetectionNote(settings, options) {
+  if (options.meeting_detection !== "calendar" || !settings.calendar) return [];
+  const state = S.calendar?.state;
+  const text = !settings.calendar.names
+    ? "Turn on Names meetings from your calendar, under Calendar below. Until then, every call is offered."
+    : state && state !== "ok" && state !== "off"
+      ? "Talkies can’t read your calendar now, so every call is offered."
+      : "";
+  return text ? [`<div class="fr"><span><b>Calendar</b><span class="s warn">${esc(text)}</span></span></div>`] : [];
 }
 
 /* Settings, Meetings: "Transcribe meetings with", the same model as dictation or another one
@@ -4123,7 +4136,7 @@ const OPTIONS = {
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
-  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["auto", "Record it"], ["off", "Do nothing"]]],
+  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record calendar meetings, offer to record other calls"], ["auto", "Record it"], ["off", "Do nothing"]]],
   speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
   transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
   cloud_edit_timeout_seconds: ["Waits for the rewrite", "Claude Code or Codex; then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],

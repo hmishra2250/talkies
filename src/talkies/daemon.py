@@ -96,6 +96,7 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .hotkeys import HotkeyListener, XInputHotkeyListener
+from .ics import Event
 from .injector import (
     AccessibilityRequired,
     EditRefused,
@@ -123,7 +124,7 @@ from .llm import (
 )
 from .llm.cli import find_cli
 from .media import Speakers
-from .meetings import MeetingEvent, MeetingWatcher
+from .meetings import MeetingEvent, MeetingSignal, MeetingWatcher
 from .overlay import (
     LEVEL_KIND,
     PARTIAL_KIND,
@@ -345,6 +346,13 @@ def _context_options(
 TOGGLE_DEBOUNCE_SECONDS = 0.75
 MEETING_POLL_SECONDS = 3.0
 CALENDAR_POLL_SECONDS = 60.0
+# behavior.meeting_detection's values that watch for calls (config.CHOICES; the rest is "off").
+DETECTING = frozenset({"notify", "calendar", "auto"})
+# The pill's offers to record (or join) a meeting stay up this long.
+OFFER_HIDE_MS = 20000
+# A meeting recorded within this long of an offer that named a calendar event is named after
+# that event (the offer's Record, or the menu's), and Join opens that event's link.
+OFFER_SECONDS = 180.0
 # The brief is offered this long before a meeting starts (and up to 5 minutes after).
 BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
@@ -493,6 +501,17 @@ class LastPaste:
     at: float
     target: str | None
     transcript_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarOffer:
+    """An offer that named a calendar event: the meeting recorded from it is named after the
+    event, and Join opens the event's call link. Kept in memory only, never saved."""
+
+    event: Event
+    action: str  # the pill's: record_meeting or join_meeting
+    reason: str  # how the event was found (calendars.Match.reason), or "offer"
+    at: float  # time.monotonic() when it was offered
 
 
 @dataclass(slots=True)
@@ -817,9 +836,14 @@ class TalkiesService:
         self.hotkeys: HotkeyListener | None = None
         self._last_paste: LastPaste | None = None
         self._typed: Typed | None = None  # what a spoken edit would change
-        self.meeting_watcher = MeetingWatcher()
+        # A call the calendar confirms counts sooner (meetings.MeetingWatcher.confirm).
+        self.meeting_watcher = MeetingWatcher(
+            confirm=lambda signal: self._calendar_match(signal) is not None
+        )
         # The user's calendar (off until Settings turns it on): meeting names and briefs.
         self.calendar = calendars.CalendarReader(lambda: self.config.behavior)
+        # The calendar event the last offer named, for the meeting recorded from it.
+        self._offer: CalendarOffer | None = None
         self._upcoming: dict[str, Any] | None = None  # the next meeting and its brief
         self._briefed: set[tuple[str, str]] = set()  # (uid, start) already announced
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
@@ -1446,10 +1470,11 @@ class TalkiesService:
         self._write_sidecar(self.active)
         if mode == "meeting" and self.config.behavior.calendar_names:
             # Reading the calendar can take a moment (an address fetched): the recording
-            # doesn't wait for it, and takes the event's name once it is found.
+            # doesn't wait for it, and takes the event's name once it is found. An offer that
+            # named an event a moment ago names it at once.
             threading.Thread(
                 target=self._name_from_calendar,
-                args=(self.active, call),
+                args=(self.active, call, self._take_offer()),
                 name="talkies-calendar-match",
                 daemon=True,
             ).start()
@@ -1787,7 +1812,7 @@ class TalkiesService:
         # the setting says since: it was started without the user, so it ends without them.
         recording = bool(self.active and self.active.mode == "meeting")
         detected = recording and (self._detected_recording or self._ends_with_call())
-        if mode not in {"notify", "auto"} and not detected:
+        if mode not in DETECTING and not detected:
             return None
         if self._auto_stop_pending:
             self._auto_stop()
@@ -1800,24 +1825,24 @@ class TalkiesService:
         app = event.signal.app
         LOG.info("Meeting %s: %s", event.kind, app)
         active = self.active  # read once: requests change it from other threads
-        if mode not in {"notify", "auto"} and event.kind == "started":
+        if mode not in DETECTING and event.kind == "started":
             return None  # off: only the end of the call detection recorded matters
-        if event.kind == "started" and mode == "auto":
-            # Busy, or a dictation is running: try again on each poll while the call lasts.
-            self._auto_start_pending = True
-            self._auto_start()
-            return event
-        if event.kind == "started" and active is None:
-            notify(f"{app} call", "Record it from the pill or the menu bar.")
-            publish(
-                {
-                    "kind": "info",
-                    "message": f"{app} call",
-                    "detail": "Record this meeting?",
-                    "action": "record_meeting",
-                    "auto_hide_ms": 20000,
-                }
+        if event.kind == "started":
+            # The calendar event this call is, when the calendar confirms it: the recording
+            # (offered, or started below) is named after it.
+            match = self._calendar_match(event.signal)
+            self._offer = (
+                CalendarOffer(match.event, "record_meeting", match.reason, time.monotonic())
+                if match
+                else None
             )
+            if mode == "auto" or (mode == "calendar" and match is not None):
+                # Busy, or a dictation is running: try again on each poll while the call lasts.
+                self._auto_start_pending = True
+                self._auto_start()
+                return event
+            if active is None:
+                self._offer_call(app, match)
         elif event.kind == "ended" and active is not None and active.mode == "meeting":
             if self._detected_recording or tied:
                 LOG.info("Stopping the meeting recording: the %s call ended", app)
@@ -1825,7 +1850,60 @@ class TalkiesService:
                 self._auto_stop()
             else:
                 notify(f"{app} call ended", "Stop the meeting recording to save it.")
+        if event.kind == "ended" and self._offer and self._offer.action == "record_meeting":
+            self._offer = None  # that call's event: the next recording isn't that meeting
         return event
+
+    def _offer_call(self, app: str, match: calendars.Match | None) -> None:
+        """Offer to record the call that started: named after its calendar event, if any."""
+
+        title = match.event.title.strip() if match else ""
+        if title:
+            notify(
+                f"Record “{title}”?",
+                f"The {app} call in your calendar. Record it from the pill or the menu bar.",
+            )
+            message, detail = f"Record “{title}”?", f"{app} call"
+        else:
+            notify(f"{app} call", "Record it from the pill or the menu bar.")
+            message, detail = f"{app} call", "Record this meeting?"
+        publish(
+            {
+                "kind": "info",
+                "message": message,
+                "detail": detail,
+                "action": "record_meeting",
+                "auto_hide_ms": OFFER_HIDE_MS,
+            }
+        )
+
+    def _calendar_match(self, signal: MeetingSignal) -> calendars.Match | None:
+        """The calendar event a call is, when the calendar confirms it: an event under way whose
+        call link is for the call's app (or has the Meet code its tab shows), or whose name the
+        call's window shows. A match by time alone doesn't count: a personal call during an
+        in-person meeting is not that meeting.
+
+        Only from the events read already (check_calendar reads them once a minute): detection
+        never waits for the calendar. None when it is off or couldn't be read lately.
+        """
+
+        if not self.config.behavior.calendar_names:
+            return None
+        events = self.calendar.cached_events()
+        if not events:
+            return None
+        match = calendars.match_event(
+            events, datetime.now().astimezone(), app=signal.app, window_title=signal.title
+        )
+        return match if match is not None and match.reason in calendars.CONFIRMED_BY else None
+
+    def _take_offer(self) -> calendars.Match | None:
+        """The event of an offer made a moment ago, for the meeting starting now; taken once."""
+
+        offer, self._offer = self._offer, None
+        if offer is None or time.monotonic() - offer.at > OFFER_SECONDS:
+            return None
+        return calendars.Match(offer.event, offer.reason)
 
     def _ends_with_call(self) -> bool:
         """Whether the meeting being recorded stops when the call detection is watching ends:
@@ -1870,12 +1948,15 @@ class TalkiesService:
 
     # ---- the calendar: meeting names and briefs (off by default; see calendars.py) ----------
 
-    def _name_from_calendar(self, active: ActiveRecording, call: Any = None) -> None:
-        """Name the meeting ``active`` records after the calendar event it is, if one is."""
+    def _name_from_calendar(
+        self, active: ActiveRecording, call: Any = None, offered: calendars.Match | None = None
+    ) -> None:
+        """Name the meeting ``active`` records after the calendar event it is, if one is: the
+        one an offer named (``offered``), else the one the calendar finds."""
 
         now = active.started_at
         try:
-            match = self.calendar.find(
+            match = offered or self.calendar.find(
                 now,
                 app=getattr(call, "app", None),
                 window_title=getattr(call, "title", None),
@@ -6142,7 +6223,11 @@ class TalkiesService:
         if key == "dictation_audio_retention_days":
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         if key == "meeting_detection" and value != "auto":
-            self._auto_start_pending = False  # a call waiting to be recorded: now it isn't
+            # A call waiting to be recorded: now it isn't, unless calendar meetings are
+            # recorded and the calendar says this call is one.
+            call = self.meeting_watcher.current
+            if not (value == "calendar" and call is not None and self._calendar_match(call)):
+                self._auto_start_pending = False
         return {"ok": True, "key": key, "value": value}
 
     def option_choices(self, key: str | None = None) -> Any:
