@@ -66,8 +66,9 @@ what you actually said, with a button to use that instead.
 
 Record a Zoom, Teams or Meet call without a bot. The transcript appears live; afterwards the
 people on the call are told apart by voice, on this computer, and you name them once. If you
-turn it on, your calendar names the meeting, offers the invitees as names, and briefs you
-beforehand on earlier meetings' decisions and open action items.
+turn it on, your calendar names the meeting, offers to join and record it a minute before,
+offers the invitees as names, and briefs you beforehand on earlier meetings' decisions and open
+action items.
 
 </td>
 </tr>

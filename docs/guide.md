@@ -553,6 +553,9 @@ every measurement are in [meetings.md](meetings.md).
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
+  With the calendar on, **Record calendar meetings, offer to record other calls**
+  (`"calendar"`) records the calls your calendar has a meeting for, the same way, and only
+  offers the rest (a personal WhatsApp call, say); without the calendar it offers every call.
   The microphone and output chosen when the meeting starts are the ones recorded. If one side
   stops mid-call (a headset unplugged, the speaker capture ending), the other keeps recording
   and the missing side is silence: a notification says so ("Your microphone stopped at 12:04;
@@ -704,7 +707,14 @@ every measurement are in [meetings.md](meetings.md).
   names, and "It's <name>" when one voice and one invitee are left. **Briefs you before
   meetings** shows, in the hour before a meeting and while it records, earlier meetings with the
   same name or people and their decisions and open action items from write-ups, with a
-  notification five minutes before. The brief uses no model. Sources:
+  notification five minutes before. The brief uses no model. A call your calendar has a
+  meeting for (its call link is for that app, or the call's window shows its name) is offered
+  by the meeting's name ("Record “Weekly sync”?"), and noticed after about 2 seconds of
+  microphone use instead of 6. **Reminds you as meetings start** (on unless you turn it off)
+  shows "In 1 min: Weekly sync" on the pill a minute before a meeting with a call link:
+  **Join** opens the link and records the meeting. As a meeting in person starts (invitees,
+  no call link), the pill offers to record it. Each comes once per meeting, never over a
+  recording or a dictation, and nothing records without a click. Sources:
   - **Calendar** (macOS) through a small helper Talkies builds; macOS asks once to let Talkies
     read your calendars (**Allow access** in Settings, or `talkies calendar --allow`);
   - **GNOME Calendar** (Linux), the accounts it shows, through the session's calendar service;
@@ -1063,7 +1073,7 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
-| `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"off"` |
+| `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |
@@ -1075,6 +1085,7 @@ Useful defaults:
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |
 | `behavior.calendar_ics` | `""` | For `"ics"`: an `https://` (or `webcal://`) iCal address, or an `.ics` file's path |
 | `behavior.meeting_brief` | `false` | Earlier meetings' decisions and open action items before a meeting (needs `calendar_names`) |
+| `behavior.meeting_reminder` | `true` | A minute before a meeting with a call link, Join opens it and records; as a meeting in person starts, an offer to record it (needs `calendar_names`) |
 | `behavior.notes_provider` | `"local"` | Who writes up meetings and answers Ask about your meetings and a meeting's chat: `"local"`, `"claude-cli"` (Claude Code) or `"codex-cli"` (Codex); the CLIs send transcripts to Anthropic or OpenAI |
 | `behavior.notes_model_url` | `""` | A local OpenAI-compatible server for write-ups; empty finds Ollama, LM Studio or llama-server |
 | `behavior.notes_model` | `""` | The model on that server; empty uses its first |

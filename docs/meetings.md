@@ -352,6 +352,15 @@ call goes on, so switching a browser from the Meet tab to the inbox doesn't end 
 call app taking over ends the first call and starts a new one. Detected meetings are saved
 with the call app's name.
 
+With the calendar on (section 9), a call the calendar confirms counts after 2 s instead of 6:
+an event under way whose call link is for the call's app (or has the Meet code its tab shows),
+or whose name the call's window shows. A match by time alone confirms nothing, since a personal
+call during an in-person meeting is not that meeting. The offer then names the event ("Record
+“Weekly sync”?", with the call app as its detail), and `"calendar"` records confirmed calls as
+`"auto"` does (stopping when the call ends) and offers the rest; without the calendar, or
+while it can't be read, `"calendar"` is `"notify"`. Detection never reads the calendar: it
+uses the events the calendar thread read in the last 5 minutes (it reads them every minute).
+
 Spike result (macOS 26.5): works with no permission at all. Every audio client is checked on
 each poll (about 1 ms), not only when the default input is busy, so a call on another
 microphone is noticed. Auto mode only stops recordings it started, and a call that starts
@@ -648,6 +657,20 @@ minutes before, a notification says "Up next: <title>" and the brief's one line 
 meetings, 3 open action items"), and the pill shows it when nothing is recording: once per
 event, and only when there is an earlier meeting. A meeting made private after a brief was
 built is left out of it the next time the window asks.
+
+**Offers** (`behavior.meeting_reminder`, on by default, Settings › Calendar › **Reminds you
+as meetings start**). From a minute before an event with a call link until a minute after it
+starts, the pill shows "In 1 min: <title>" (then "Starting: <title>") with **Join**, for 20 s,
+and a notification "<title> starts in a minute". Join opens the event's link (only an http(s)
+link found by `calendars.call_links`, query kept for Zoom's passcode) with `open` or
+`xdg-open`, and records the meeting, named after that event. In the first two minutes of an
+event with invitees and no call link, the pill shows "Starting: <title>" with **Record** and a
+notification "Your meeting with Ana Lopez is starting"; it is never recorded by itself, in any
+mode, since nothing on the computer shows that the meeting is happening. Each offer comes once
+per event (by uid and start), never for all-day, declined or cancelled events, never while a
+meeting records or a call is on the microphone, and never over a dictation (it comes when the
+dictation ends, while the event is still in its window). Offers run with call detection every
+3 s, on the events already read.
 
 **Privacy.** Events are read on this computer and are never sent anywhere; the only network
 request is Talkies fetching the address the user typed. Only the matched event's details are
