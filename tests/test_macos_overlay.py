@@ -327,3 +327,35 @@ def test_a_result_held_in_a_drag_does_not_vanish_until_let_go(controller, monkey
     assert controller.hide_timer is not None  # hides again once let go
     controller.hide_timer.invalidate()
     controller.hide_timer = None
+
+
+def test_a_voice_note_straight_after_the_hold_key_is_not_cut_off(monkeypatch) -> None:
+    """The hold key shows a narrow listening pill that slides in for 90 ms; N a moment later
+    makes it a voice note, twice as wide. The slide must not put the narrow window back."""
+
+    from AppKit import NSDate, NSRunLoop
+
+    # Placed far off any real screen: the panel is ordered in, but nobody sees it.
+    area = (-20000.0, -20000.0, 1440.0, 875.0)
+    screen = _FakeScreen(area)
+    monkeypatch.setattr(mo, "_target_screen", lambda _caret=None: screen)
+    monkeypatch.setattr(mo, "_caret_rect", lambda: None)
+    monkeypatch.setattr(mo, "_screen_name", lambda _screen: None)
+    controller = mo.OverlayController(queue.Queue(), appearance="dark", reduce_motion=False)
+
+    def pump(seconds: float) -> None:
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(seconds))
+
+    try:
+        started = time.time()
+        controller.show({"kind": "live", "message": "Listening", "started_at": started})
+        narrow = controller.width
+        controller.show({"kind": "handsfree", "message": "Voice note", "started_at": started})
+        pump(0.3)
+        assert controller.width > narrow + 40
+        assert controller.panel.frame().size.width == pytest.approx(
+            controller.width + 2 * mo.MARGIN, abs=1
+        )
+    finally:
+        controller.hide()
+        pump(0.3)

@@ -426,6 +426,7 @@ class OverlayController:
         self.hide_timer: Any = None
         self.frame_timer: Any = None
         self.generation = 0
+        self.final_rect: Any = None  # where the last place() put the window
         self.width = HEIGHT
         # While shown: the screen's visible frame (x, y, w, h), the capsule's centre x and its y.
         self.anchor: tuple[tuple[float, float, float, float], float, float] | None = None
@@ -984,6 +985,8 @@ class OverlayController:
             self.screen_name = name
         final = self._panel_rect(x, y, width)
         self.generation += 1
+        generation = self.generation
+        self.final_rect = final
         if not self.visible:
             self.visible = True
             start_y = y if self.reduce_motion else y - SLIDE
@@ -996,10 +999,24 @@ class OverlayController:
                 self.panel.animator().setAlphaValue_(1.0)
                 self.panel.animator().setFrame_display_(final, True)
 
-            NSAnimationContext.runAnimationGroup_completionHandler_(appear, None)
+            def appeared():
+                # A state that came while it slid in was placed at its own width, and the slide
+                # may still have ended on this one's: the window then cut the capsule off.
+                if self.visible and self.generation != generation:
+                    self.panel.setFrame_display_(self.final_rect, True)
+
+            NSAnimationContext.runAnimationGroup_completionHandler_(appear, appeared)
             return
-        # Between states the capsule's width changes at once; it stays centred.
-        self.panel.setFrame_display_(final, True)
+
+        # Between states the capsule's width changes at once; it stays centred. Through the
+        # animator, with no duration: that also ends a slide still running from the first state
+        # (the hold key, then N a moment later, makes a voice note), which would otherwise put
+        # that state's narrower window back and cut the new label off.
+        def snap(context):
+            context.setDuration_(0.0)
+            self.panel.animator().setFrame_display_(final, True)
+
+        NSAnimationContext.runAnimationGroup_completionHandler_(snap, None)
         if self.panel.alphaValue() < 1.0:
 
             def restore(context):
