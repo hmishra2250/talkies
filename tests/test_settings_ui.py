@@ -340,7 +340,7 @@ await loadSettings();
 go("settings");
 await H.advance(0);
 const offered = select("meeting_detection").includes(
-  '<option value="calendar">Record calendar meetings, offer to record other calls</option>');
+  '<option value="calendar">Record it if it’s in my calendar</option>');
 const note = () => page().includes("Turn on Names meetings from your calendar");
 const quiet = note();  // "Offer to record it" needs no calendar
 change("meeting_detection", "calendar", false);

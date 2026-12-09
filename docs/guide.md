@@ -553,7 +553,7 @@ every measurement are in [meetings.md](meetings.md).
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
-  With the calendar on, **Record calendar meetings, offer to record other calls**
+  With the calendar on, **Record it if it’s in my calendar**
   (`"calendar"`) records the calls your calendar has a meeting for, the same way, and only
   offers the rest (a personal WhatsApp call, say); without the calendar it offers every call.
   The microphone and output chosen when the meeting starts are the ones recorded. If one side
