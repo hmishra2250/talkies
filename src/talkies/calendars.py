@@ -65,6 +65,9 @@ RETRY_SECONDS = 5 * 60  # after a failed fetch, the address isn't tried again so
 # ends: people join early, and meetings run over.
 EARLY = timedelta(minutes=15)
 LATE = timedelta(minutes=10)
+# A call confirms an event (and may be recorded by itself) only from a few minutes before it
+# starts until it ends: a personal call a quarter of an hour early isn't that meeting.
+CONFIRM_EARLY = timedelta(minutes=5)
 # System Settings > Privacy & Security > Calendars
 PERMISSION_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
 
@@ -72,9 +75,11 @@ PERMISSION_URL = "x-apple.systempreferences:com.apple.preference.security?Privac
 # detector names (meetings.CALL_APPS and CALL_TITLES).
 CALL_LINKS: tuple[tuple[str, str], ...] = (
     (r"meet\.google\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}", "Google Meet"),
-    (r"(?:[\w-]+\.)?zoom(?:gov)?\.us/(?:j|my|w|s)/[\w.?=&-]+", "Zoom"),
-    (r"teams\.(?:microsoft|live)\.com/[\w/%.?=&:-]+", "Microsoft Teams"),
-    (r"[\w-]+\.webex\.com/[\w/.?=&-]+", "Webex"),
+    # A passcode in the query (Zoom's pwd=) may be percent-encoded: kept whole.
+    (r"(?:[\w-]+\.)?zoom(?:gov)?\.us/(?:j|my|w|s)/[\w.?=&%-]+", "Zoom"),
+    # Not a link to a Teams chat: that isn't a meeting to join.
+    (r"teams\.(?:microsoft|live)\.com/(?!l/chat/)[\w/%.?=&:-]+", "Microsoft Teams"),
+    (r"[\w-]+\.webex\.com/[\w/.?=&%-]+", "Webex"),
     (r"whereby\.com/[\w-]+", "Whereby"),
     (r"meet\.jit\.si/[\w-]+", "Jitsi Meet"),
     (r"app\.slack\.com/huddle/[\w/-]+", "Slack"),
@@ -82,10 +87,6 @@ CALL_LINKS: tuple[tuple[str, str], ...] = (
     (r"discord(?:app)?\.(?:gg|com)/[\w/-]+", "Discord"),
 )
 MEET_CODE = re.compile(r"\b([a-z]{3}-[a-z]{4}-[a-z]{3})\b")
-# How a match confirms that a detected call is that event: the event's call link is for the
-# call's app (or has the Meet code its tab shows), or the call's window shows the event's name.
-# A match by time alone doesn't: a personal call during an in-person meeting isn't that meeting.
-CONFIRMED_BY = ("link", "title")
 
 
 class CalendarError(RuntimeError):
@@ -266,6 +267,54 @@ def match_event(
         if event.start <= now < event.end:
             score += 30  # under way, ahead of one about to start or just ended
         score -= abs((now - event.start).total_seconds()) / 120  # half a point a minute
+        if best is None or score > best[0]:
+            best = (score, event, reason)
+    return Match(best[1], best[2]) if best else None
+
+
+def confirmed_event(
+    events: Iterable[Event],
+    now: datetime,
+    *,
+    app: str | None = None,
+    window_title: str | None = None,
+) -> Match | None:
+    """The event a call detected ``now`` is, only when the call itself confirms it: the event's
+    call link is for the call's app (or has the Meet code its tab shows), or the call's window
+    shows the event's name. Stricter than match_event, as what it finds may be recorded without
+    the user: only from a few minutes before the event (CONFIRM_EARLY) until it ends, never a
+    Meet tab showing another room's code (whatever its title), and events matching by time
+    alone don't take part at all, so one can't hide the event the call is.
+    """
+
+    title_text = (window_title or "").casefold()
+    tab_codes = set(MEET_CODE.findall(title_text))
+    best: tuple[float, Event, str] | None = None
+    for event in events:
+        if event.all_day or event.declined or event.status == "cancelled":
+            continue
+        if not (event.start - CONFIRM_EARLY <= now < event.end):
+            continue
+        links = call_links(event)
+        services = {service for service, _link in links}
+        codes = {code for _service, link in links for code in MEET_CODE.findall(link.lower())}
+        if codes and tab_codes and not codes & tab_codes:
+            continue  # the tab is another Meet room than this event's, whatever it's called
+        named = len(event.title) >= 4 and event.title.casefold() in title_text
+        if app and services and app not in services and not named:
+            continue  # a Zoom meeting in the calendar, a Meet call on the computer
+        score, reason = 0.0, ""
+        if codes and codes & tab_codes:
+            score, reason = 300, "link"
+        elif app and app in services:
+            score, reason = 100, "link"
+        if named:
+            score, reason = score + 150, reason or "title"
+        if not reason:
+            continue  # by time alone: not confirmed
+        if event.start <= now:
+            score += 30  # under way, ahead of one about to start
+        score -= abs((now - event.start).total_seconds()) / 120
         if best is None or score > best[0]:
             best = (score, event, reason)
     return Match(best[1], best[2]) if best else None
@@ -878,13 +927,15 @@ class CalendarReader:
     def cached_events(self) -> list[Event] | None:
         """The events read last, without reading the calendar: for the meeting detector and the
         calendar's offers, which must never wait for a read. None when the calendar is off, its
-        last read failed, or nothing was read in the last few minutes (CACHED_SECONDS)."""
+        last read failed, nothing was read in the last few minutes (CACHED_SECONDS), or its
+        address couldn't be fetched and an older copy is in use: a meeting cancelled since may
+        be in that copy, and a call must not be recorded for it."""
 
         if not self.enabled:
             return None
         with self._lock:
             snapshot = self._snapshot
-            if snapshot is None or self.last_error is not None:
+            if snapshot is None or self.last_error is not None or self.refresh_error is not None:
                 return None
             if self.clock() - snapshot.read_at > CACHED_SECONDS:
                 return None

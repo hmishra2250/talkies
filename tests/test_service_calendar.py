@@ -659,3 +659,92 @@ def test_no_offers_without_the_calendar_or_the_reminder(tmp_path: Path, monkeypa
     instance.config.behavior.calendar_names = False
     assert instance.check_calendar_offers(now) is None
     assert states == []
+
+
+def test_turning_the_calendar_off_drops_a_meeting_waiting_to_be_recorded(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, call, clock, _states, _notes = detecting(
+        tmp_path, monkeypatch, "calendar", [sync_event(now - timedelta(minutes=1))]
+    )
+    instance.handle({"command": "start", "mode": "dictation"})
+    call.signal = MEET
+    instance.check_meetings()
+    clock[0] = 3.0
+    instance.check_meetings()  # a calendar meeting starts mid-dictation: waiting to be recorded
+    assert instance._auto_start_pending
+    answer = instance.handle({"command": "set_option", "key": "calendar_names", "value": False})
+    assert answer["ok"]
+    instance.handle({"command": "stop"})
+    instance.check_meetings()
+    assert instance.active is None  # the calendar is off: no longer recorded by itself
+    assert not instance._auto_start_pending
+
+
+def test_a_second_meeting_waits_until_the_first_ones_offer_has_gone(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    start = now + timedelta(seconds=50)
+    vendor = Event(
+        uid="vendor@example.com",
+        title="Vendor call",
+        start=start,
+        end=start + timedelta(minutes=30),
+        location="https://us02web.zoom.us/j/123?pwd=A%2BB",
+        attendees=(ANA,),
+    )
+    instance, _call, states, _notes, opened = offering(
+        tmp_path, monkeypatch, [sync_event(start), vendor]
+    )
+    assert instance.check_calendar_offers(now) == "join"
+    assert states[-1]["message"] == "In 1 min: Launch sync"
+    # Its pill is still up: the next poll doesn't put the other meeting's Join in its place,
+    # so the Join on screen still joins the meeting it names.
+    assert instance.check_calendar_offers(now + timedelta(seconds=3)) is None
+    assert instance._offer is not None and instance._offer.event.title == "Launch sync"
+    # Once that pill has gone, the other meeting is offered, and its Join joins it.
+    instance._offer = replace(instance._offer, at=instance._offer.at - 21)
+    assert instance.check_calendar_offers(now + timedelta(seconds=24)) == "join"
+    assert states[-1]["message"] == "In 1 min: Vendor call"
+    assert instance.handle({"command": "join_meeting"})["ok"]
+    assert opened == ["https://us02web.zoom.us/j/123?pwd=A%2BB"]
+
+
+def test_an_offer_never_covers_a_recording_started_at_that_moment(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, _call, states, notes, _opened = offering(
+        tmp_path, monkeypatch, [sync_event(now + timedelta(seconds=50))]
+    )
+
+    pressed: list[bool] = []
+
+    def publishing(state: dict[str, object]) -> None:
+        states.append(state)
+        if state.get("action") == "join_meeting" and not pressed:
+            pressed.append(True)
+            instance.handle({"command": "start", "mode": "dictation"})  # the talk key, just then
+
+    monkeypatch.setattr("talkies.daemon.publish", publishing)
+    assert instance.check_calendar_offers(now) is None
+    assert states[-1]["kind"] == "live"  # the dictation's pill is back
+    assert not [title for title, _body in notes if "starts in a minute" in title]
+    instance.handle({"command": "stop"})
+    # Not used up: offered once the dictation is done.
+    assert instance.check_calendar_offers(now + timedelta(seconds=5)) == "join"
+
+
+def test_no_offer_comes_during_a_call_even_with_call_detection_off(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, call, _states, _notes, _opened = offering(
+        tmp_path, monkeypatch, [sync_event(now + timedelta(seconds=50))], "off"
+    )
+    call.signal = WHATSAPP  # on another call already
+    assert instance.check_calendar_offers(now) is None
+    call.signal = None
+    assert instance.check_calendar_offers(now + timedelta(seconds=5)) == "join"

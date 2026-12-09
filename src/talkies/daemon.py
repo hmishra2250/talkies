@@ -1907,10 +1907,9 @@ class TalkiesService:
         events = self.calendar.cached_events()
         if not events:
             return None
-        match = calendars.match_event(
+        return calendars.confirmed_event(
             events, datetime.now().astimezone(), app=signal.app, window_title=signal.title
         )
-        return match if match is not None and match.reason in calendars.CONFIRMED_BY else None
 
     def _take_offer(self) -> calendars.Match | None:
         """The event of an offer to record made a moment ago, for the meeting starting now;
@@ -1941,8 +1940,15 @@ class TalkiesService:
     def _auto_start(self) -> None:
         """Record the call detection found, unless something is already recording."""
 
-        if self.meeting_watcher.current is None:
+        call = self.meeting_watcher.current
+        if call is None:
             self._auto_start_pending = False  # the call ended before Talkies was free
+            return
+        mode = self.config.behavior.meeting_detection
+        if mode != "auto" and not (mode == "calendar" and self._calendar_match(call)):
+            # Waiting for a dictation to end, the setting changed, or the calendar was turned
+            # off or no longer has the meeting: it isn't to be recorded by itself any more.
+            self._auto_start_pending = False
             return
         if self.active is not None:
             if self.active.mode != "dictation":
@@ -2077,7 +2083,8 @@ class TalkiesService:
     def check_calendar_offers(self, now: datetime | None = None) -> str | None:
         """Offer to join a calendar meeting a minute before it starts, or to record a meeting in
         person as it starts: once per event each, never while something records or a call is
-        on the microphone (the call's own offer names it). Runs with call detection, every few
+        on the microphone (the call's own offer names it), and never over another offer still
+        on the pill (its button would then do this one's). Runs with call detection, every few
         seconds, on the events check_calendar read: it never reads the calendar itself.
 
         Returns what was offered ("join" or "record"), or None.
@@ -2090,69 +2097,109 @@ class TalkiesService:
             # A meeting records already, or a dictation or note is under way: nothing is
             # offered over it. A dictation ends in moments, and the offer comes then.
             return None
-        if behavior.meeting_detection in DETECTING and self.meeting_watcher.sensing:
-            return None  # a call on the microphone: its own offer, or recording, says what
+        offer = self._offer
+        if offer is not None and time.monotonic() - offer.at < OFFER_HIDE_MS / 1000:
+            return None  # its pill is still up: the next one waits until it has gone
         events = self.calendar.cached_events()
         if not events:
             return None
         now = now or datetime.now().astimezone()
+        found = self._next_offer(events, now)
+        if found is None:
+            return None
+        kind, event = found
+        if self._on_a_call():
+            return None  # a call on the microphone: its own offer, or recording, says what
+        offered = self._offer_join(event, now) if kind == "join" else self._offer_in_person(event)
+        if not offered:
+            return None  # something started recording meanwhile: offered once it's done
+        self._offered.add(self._offer_key(kind, event))
+        return kind
+
+    def _next_offer(self, events: list[Event], now: datetime) -> tuple[str, Event] | None:
+        """The calendar offer due now that wasn't made yet, if any: ("join" or "record", event)."""
+
         for event in sorted(events, key=lambda found: found.start):
             if event.all_day or event.declined or event.status == "cancelled":
                 continue
             if calendars.call_links(event):
                 joining = event.start - JOIN_LEAD <= now < event.start + JOIN_LATE
-                if joining and calendars.join_link(event) and self._first_offer("join", event):
-                    self._offer_join(event, now)
-                    return "join"
+                due = joining and calendars.join_link(event)
+                if due and self._offer_key("join", event) not in self._offered:
+                    return "join", event
             elif calendars.people(event) and event.start <= now < event.start + IN_PERSON_WINDOW:
-                if self._first_offer("record", event):
-                    self._offer_in_person(event)
-                    return "record"
+                if self._offer_key("record", event) not in self._offered:
+                    return "record", event
         return None
 
-    def _first_offer(self, kind: str, event: Event) -> bool:
-        """Whether this event (this occurrence) is offered ``kind`` for the first time."""
+    @staticmethod
+    def _offer_key(kind: str, event: Event) -> tuple[str, str, str]:
+        """Which offer of which event (this occurrence of it)."""
 
-        key = (kind, event.uid or event.title, event.start.isoformat(timespec="seconds"))
-        if key in self._offered:
+        return (kind, event.uid or event.title, event.start.isoformat(timespec="seconds"))
+
+    def _on_a_call(self) -> bool:
+        """Whether a call app holds the microphone: from the watcher while it watches, else
+        asked once (call detection may be off)."""
+
+        if self.config.behavior.meeting_detection in DETECTING:
+            return self.meeting_watcher.sensing
+        try:
+            return self.meeting_watcher.sense() is not None
+        except Exception:  # noqa: BLE001 - not knowing doesn't hold an offer back
+            LOG.debug("Could not tell whether a call is on", exc_info=True)
             return False
-        self._offered.add(key)
+
+    def _show_offer(self, offer: CalendarOffer, state: dict[str, Any]) -> bool:
+        """Put an offer on the pill, unless a recording started a moment ago: the pill is then
+        the recording's (put back if the offer got there first). Whether it was shown."""
+
+        if self.active is not None:
+            return False
+        self._offer = offer
+        publish(state)
+        if self.active is not None:
+            # Started between the look above and the offer: the recording's pill comes back,
+            # and the offer is made again once it's done.
+            if self._offer is offer:
+                self._offer = None
+            with contextlib.suppress(AssertionError):  # and already over
+                publish(self._recording_state())
+            return False
         return True
 
-    def _offer_join(self, event: Event, now: datetime) -> None:
+    def _offer_join(self, event: Event, now: datetime) -> bool:
         """A minute before a meeting with a call link: Join opens the call and records it."""
 
         title = event.title.strip() or "Your meeting"
         soon = now < event.start
-        self._offer = CalendarOffer(event, "join_meeting", "offer", time.monotonic())
-        notify(
-            f"{title} starts in a minute" if soon else f"{title} is starting",
-            "Join and record it from the pill.",
-        )
-        publish(
+        offer = CalendarOffer(event, "join_meeting", "offer", time.monotonic())
+        shown = self._show_offer(
+            offer,
             {
                 "kind": "info",
                 "message": f"In 1 min: {title}" if soon else f"Starting: {title}",
                 "detail": "Join and record",
                 "action": "join_meeting",
                 "auto_hide_ms": OFFER_HIDE_MS,
-            }
+            },
         )
+        if shown:
+            notify(
+                f"{title} starts in a minute" if soon else f"{title} is starting",
+                "Join and record it from the pill.",
+            )
+        return shown
 
-    def _offer_in_person(self, event: Event) -> None:
+    def _offer_in_person(self, event: Event) -> bool:
         """As a meeting in person starts (invitees, no call link): offer to record it. Never
         recorded by itself, in any mode: nothing on the computer shows the meeting is really
         happening, and the people in the room see no call app."""
 
         title = event.title.strip()
-        self._offer = CalendarOffer(event, "record_meeting", "offer", time.monotonic())
-        notify(
-            f"Your meeting with {calendars.invitees_phrase(event)} is starting",
-            f"{title}. Record it from the pill or the menu bar."
-            if title
-            else "Record it from the pill or the menu bar.",
-        )
-        publish(
+        offer = CalendarOffer(event, "record_meeting", "offer", time.monotonic())
+        shown = self._show_offer(
+            offer,
             {
                 "kind": "info",
                 # The name beside Record: the pill (200 points) cut "Starting: <name>" short.
@@ -2160,8 +2207,16 @@ class TalkiesService:
                 "detail": "Starting now",
                 "action": "record_meeting",
                 "auto_hide_ms": OFFER_HIDE_MS,
-            }
+            },
         )
+        if shown:
+            notify(
+                f"Your meeting with {calendars.invitees_phrase(event)} is starting",
+                f"{title}. Record it from the pill or the menu bar."
+                if title
+                else "Record it from the pill or the menu bar.",
+            )
+        return shown
 
     def join_meeting(self) -> dict[str, Any]:
         """The pill's Join: open the call link of the meeting offered a minute before (only an

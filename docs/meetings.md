@@ -353,13 +353,18 @@ call app taking over ends the first call and starts a new one. Detected meetings
 with the call app's name.
 
 With the calendar on (section 9), a call the calendar confirms counts after 2 s instead of 6:
-an event under way whose call link is for the call's app (or has the Meet code its tab shows),
-or whose name the call's window shows. A match by time alone confirms nothing, since a personal
-call during an in-person meeting is not that meeting. The offer then names the event ("Record
-“Weekly sync”?", with the call app as its detail), and `"calendar"` records confirmed calls as
-`"auto"` does (stopping when the call ends) and offers the rest; without the calendar, or
-while it can't be read, `"calendar"` is `"notify"`. Detection never reads the calendar: it
-uses the events the calendar thread read in the last 5 minutes (it reads them every minute).
+an event from 5 minutes before its start until its end whose call link is for the call's app
+(or has the Meet code its tab shows), or whose name the call's window shows
+(`calendars.confirmed_event`). A Meet tab showing another room's code confirms nothing, whatever
+its title, and events matching by time alone take no part, since a personal call during an
+in-person meeting is not that meeting (nor can such an event hide the one the call is). The
+offer then names the event ("Weekly sync" beside **Record**, the call app as its detail), and
+`"calendar"` records confirmed calls as `"auto"` does (stopping when the call ends) and offers
+the rest; without the calendar, while it can't be read, or while a calendar address can't be
+fetched and an older copy is in use, `"calendar"` is `"notify"`. A confirmed call waiting for
+a dictation to end is confirmed again before it is recorded, so turning the calendar off
+meanwhile stops it. Detection never reads the calendar: it uses the events the calendar thread
+read in the last 5 minutes (it reads them every minute).
 
 Spike result (macOS 26.5): works with no permission at all. Every audio client is checked on
 each poll (about 1 ms), not only when the default input is busy, so a call on another
@@ -668,9 +673,11 @@ event with invitees and no call link, the pill shows "<title>" with **Record** a
 notification "Your meeting with Ana Lopez is starting"; it is never recorded by itself, in any
 mode, since nothing on the computer shows that the meeting is happening. Each offer comes once
 per event (by uid and start), never for all-day, declined or cancelled events, never while a
-meeting records or a call is on the microphone, and never over a dictation (it comes when the
-dictation ends, while the event is still in its window). Offers run with call detection every
-3 s, on the events already read.
+meeting records or a call is on the microphone (asked directly when call detection is off),
+never over a dictation (it comes when the dictation ends, while the event is still in its
+window), and never over another offer still on the pill: two meetings starting together are
+offered one after the other, so the Join on screen always joins the meeting it names. Offers
+run with call detection every 3 s, on the events already read.
 
 **Privacy.** Events are read on this computer and are never sent anywhere; the only network
 request is Talkies fetching the address the user typed. Only the matched event's details are

@@ -649,6 +649,13 @@ def test_settings_say_when_an_older_copy_is_in_use(tmp_path: Path) -> None:
     reader._snapshot = None
     info = calendars.describe(reader, NOW)
     assert info["state"] == "ok" and info["refresh_error"].endswith("404 Not Found")
+    # Nothing is recorded or offered from that older copy: a meeting may be cancelled since.
+    assert reader.cached_events() is None
+    failing["on"] = False
+    clock.now += calendars.RETRY_SECONDS + 1
+    reader._snapshot = None
+    calendars.describe(reader, NOW)
+    assert reader.cached_events() is not None
 
 
 # ---- what the meeting detector and the calendar's offers use -------------------------------------
@@ -681,11 +688,59 @@ def test_who_else_is_invited_in_a_few_words() -> None:
 def test_only_a_link_or_the_window_title_confirms_a_call() -> None:
     zoom = event("Customer call", 0, location="https://acme.zoom.us/j/999")
     in_person = event("Design review", 0)  # invitees, no link
-    by_link = calendars.match_event([zoom, in_person], NOW, app="Zoom")
-    assert by_link is not None and by_link.reason in calendars.CONFIRMED_BY
-    # A WhatsApp call during the in-person meeting matches it by time alone: not confirmed.
-    by_time = calendars.match_event([in_person], NOW, app="WhatsApp")
-    assert by_time is not None and by_time.reason not in calendars.CONFIRMED_BY
+    by_link = calendars.confirmed_event([zoom, in_person], NOW, app="Zoom")
+    assert by_link is not None and by_link.event is zoom and by_link.reason == "link"
+    # A WhatsApp call during the in-person meeting matches it by time alone: not confirmed,
+    # though a recording the user starts is still named after it.
+    assert calendars.confirmed_event([in_person], NOW, app="WhatsApp") is None
+    assert calendars.match_event([in_person], NOW, app="WhatsApp").reason == "time"
+    by_title = calendars.confirmed_event(
+        [in_person], NOW, app="Chrome", window_title="Design review"
+    )
+    assert by_title is not None and by_title.reason == "title"
+
+
+def test_a_call_long_before_its_meeting_or_after_it_doesnt_confirm_it() -> None:
+    later = event("Customer call", 14, location="https://acme.zoom.us/j/999")
+    assert calendars.confirmed_event([later], NOW, app="Zoom") is None  # a call of one's own
+    assert calendars.confirmed_event(
+        [later], NOW + timedelta(minutes=10), app="Zoom"
+    )  # joined early
+    assert calendars.confirmed_event([later], later.end, app="Zoom") is None  # over
+
+
+def test_a_meet_tab_in_another_room_doesnt_confirm_a_meeting_by_its_name() -> None:
+    standup = event("Standup", 0, location="https://meet.google.com/abc-defg-hij")
+    other = calendars.confirmed_event(
+        [standup], NOW, app="Google Meet", window_title="Meet - Standup - xyz-wxyz-xyz"
+    )
+    assert other is None
+    own = calendars.confirmed_event(
+        [standup], NOW, app="Google Meet", window_title="Meet - Standup - abc-defg-hij"
+    )
+    assert own is not None and own.event is standup
+
+
+def test_an_event_matching_by_time_alone_doesnt_hide_the_one_the_call_is() -> None:
+    # Four hours into a five-hour Zoom workshop, an in-person lunch starts: the Zoom call is
+    # still the workshop.
+    workshop = event("Zoom workshop", -240, 300, location="https://acme.zoom.us/j/555")
+    lunch = event("Team lunch", 0)
+    found = calendars.confirmed_event([workshop, lunch], NOW, app="Zoom")
+    assert found is not None and found.event is workshop
+
+
+def test_join_opens_the_meeting_not_a_chat_and_keeps_its_passcode() -> None:
+    meetup = "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0"
+    teams = event(
+        "Planning",
+        0,
+        url="https://teams.microsoft.com/l/chat/0/0?users=ana@example.com",
+        description=f"Join the meeting: {meetup}",
+    )
+    assert calendars.join_link(teams) == meetup
+    zoom = event("Sync", 0, location="https://us02web.zoom.us/j/123?pwd=A%2BB")
+    assert calendars.join_link(zoom) == "https://us02web.zoom.us/j/123?pwd=A%2BB"
 
 
 def test_cached_events_never_read_the_calendar(tmp_path: Path) -> None:
