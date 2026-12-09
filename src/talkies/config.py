@@ -128,6 +128,10 @@ class BehaviorConfig:
     # With the calendar on: a brief before each meeting (earlier meetings with the same name or
     # people, their decisions and open action items), from history on this computer.
     meeting_brief: bool = False
+    # With the calendar on: a minute before a meeting with a call link, an offer to join it and
+    # record it; as a meeting in person (invitees, no link) starts, an offer to record it. Once
+    # per meeting each, and never recorded without a click.
+    meeting_reminder: bool = True
     spoken_commands: bool = True
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
@@ -457,6 +461,9 @@ calendar_source = "system"
 calendar_ics = ""
 # Before a meeting: earlier meetings with the same name or people, decisions, open actions.
 meeting_brief = false
+# A minute before a meeting with a call link, Join opens it and records. As a meeting in
+# person starts, an offer to record it. Never records without a click.
+meeting_reminder = true
 spoken_commands = true
 # Drop um, uh, er and hmm from transcripts.
 remove_fillers = true

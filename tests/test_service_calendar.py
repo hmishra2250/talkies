@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 from test_service import service
 
 from talkies import name_cues
@@ -138,7 +140,8 @@ def test_the_brief_is_announced_once_shortly_before(tmp_path: Path, monkeypatch)
     instance.check_calendar(now)
     instance.check_calendar(now + timedelta(minutes=1))
     assert notes == [("Up next: Launch sync", "1 earlier meeting, 1 open action item")]
-    assert states[-1]["message"] == "Launch sync" and states[-1]["kind"] == "info"
+    # The pill drops its detail first when out of room: its label says what it is by itself.
+    assert states[-1]["message"] == "Up next: Launch sync" and states[-1]["kind"] == "info"
     # Without the brief switch: the next meeting, no brief, nothing announced.
     instance.config.behavior.meeting_brief = False
     assert "brief" not in instance.check_calendar(now)
@@ -252,7 +255,13 @@ def test_calendar_settings_are_checked_and_saved(tmp_path: Path, monkeypatch) ->
         True,
     )
     assert behavior.calendar_names is False
+    assert behavior.meeting_reminder is True  # on by default, doing nothing while it is off
+    reminder = {"command": "set_option", "key": "meeting_reminder"}
+    assert instance.handle({**reminder, "value": "no"})["ok"] is False
+    assert instance.handle({**reminder, "value": False})["ok"]
+    assert load_config(config_dir() / "config.toml").behavior.meeting_reminder is False
     status = instance.handle({"command": "calendar_status"})
+    assert status["reminder"] is False
     assert (
         status["ok"]
         and status["state"] == "off"
@@ -485,3 +494,151 @@ def test_choosing_calendar_mode_keeps_a_calendar_meeting_waiting_to_be_recorded(
     instance.handle({"command": "stop"})
     instance.check_meetings()
     assert instance.active is not None and instance.active.mode == "meeting"
+
+
+# ---- the calendar's offers: Join and record, and meetings in person --------------------------
+
+
+def in_person(start: datetime, **extra: object) -> Event:
+    fields: dict[str, object] = {
+        "uid": "review@example.com",
+        "location": "Room 4",
+        "attendees": (ANA, BEN),
+    }
+    fields.update(extra)
+    return Event(
+        title="Design review",
+        start=start,
+        end=start + timedelta(minutes=30),
+        **fields,  # type: ignore[arg-type]
+    )
+
+
+def offering(tmp_path: Path, monkeypatch, events: list[Event], mode: str = "notify"):
+    """A service whose calendar holds ``events``; links it opens are kept, never opened."""
+
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    instance, call, _clock, states, notes = detecting(tmp_path, monkeypatch, mode, events)
+    return instance, call, states, notes, opened
+
+
+def test_join_and_record_is_offered_once_a_minute_before(tmp_path: Path, monkeypatch) -> None:
+    now = datetime.now().astimezone()
+    instance, _call, states, notes, opened = offering(
+        tmp_path, monkeypatch, [sync_event(now + timedelta(seconds=50))]
+    )
+    assert instance.check_calendar_offers(now - timedelta(minutes=2)) is None  # too early
+    assert instance.check_calendar_offers(now) == "join"
+    assert states[-1] == {
+        "kind": "info",
+        "message": "In 1 min: Launch sync",
+        "detail": "Join and record",
+        "action": "join_meeting",
+        "auto_hide_ms": 20000,
+    }
+    assert notes[-1] == ("Launch sync starts in a minute", "Join and record it from the pill.")
+    assert instance.check_calendar_offers(now + timedelta(seconds=5)) is None  # once
+    assert opened == [] and instance.active is None  # nothing until the click
+    answer = instance.handle({"command": "join_meeting"})  # the pill's Join
+    assert answer["ok"] and answer["joined"]
+    assert opened == ["https://meet.google.com/abc-defg-hij"]
+    active = instance.active
+    assert active is not None and active.mode == "meeting"
+    assert instance._detected_recording is False  # the user's click: stops as theirs do
+    wait_for(lambda: active.calendar is not None)
+    assert active.calendar["title"] == "Launch sync" and active.calendar["matched_by"] == "offer"
+
+
+def test_join_needs_an_offer(tmp_path: Path, monkeypatch) -> None:
+    instance, _call, _states, _notes, opened = offering(tmp_path, monkeypatch, [])
+    assert instance.handle({"command": "join_meeting"}) == {
+        "ok": False,
+        "error": "No meeting to join now",
+    }
+    assert opened == [] and instance.active is None
+
+
+def test_declined_all_day_and_cancelled_meetings_are_not_offered(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    soon = now + timedelta(seconds=30)
+    events = [
+        replace(sync_event(soon), uid="a", declined=True),
+        replace(sync_event(soon), uid="b", all_day=True),
+        replace(sync_event(soon), uid="c", status="cancelled"),
+        in_person(now, uid="d", declined=True),
+        in_person(now, uid="e", attendees=()),  # nobody else: a focus block
+    ]
+    instance, _call, _states, _notes, _opened = offering(tmp_path, monkeypatch, events)
+    assert instance.check_calendar_offers(now) is None
+
+
+def test_nothing_is_offered_over_a_recording_or_a_call(tmp_path: Path, monkeypatch) -> None:
+    now = datetime.now().astimezone()
+    instance, call, _states, _notes, _opened = offering(
+        tmp_path, monkeypatch, [sync_event(now + timedelta(seconds=50))]
+    )
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.check_calendar_offers(now) is None  # never over a dictation...
+    instance.handle({"command": "stop"})
+    call.signal = MEET
+    instance.check_meetings()  # a call on the microphone: its own offer says what to record
+    assert instance.check_calendar_offers(now) is None
+    call.signal = None
+    instance.check_meetings()
+    assert instance.check_calendar_offers(now) == "join"  # ...but once it is over
+    instance.handle({"command": "join_meeting"})
+    later = replace(sync_event(now + timedelta(seconds=50)), uid="next@example.com")
+    with_calendar(instance, [later])
+    instance.check_calendar()
+    assert instance.check_calendar_offers(now) is None  # a meeting records already
+
+
+@pytest.mark.parametrize("mode", ["notify", "calendar", "auto"])
+def test_a_meeting_in_person_is_offered_as_it_starts_never_recorded_by_itself(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    now = datetime.now().astimezone()
+    instance, _call, states, notes, _opened = offering(
+        tmp_path, monkeypatch, [in_person(now + timedelta(seconds=30))], mode
+    )
+    assert instance.check_calendar_offers(now) is None  # not before it starts
+    assert instance.check_calendar_offers(now + timedelta(seconds=40)) == "record"
+    assert states[-1]["message"] == "Starting: Design review"
+    assert states[-1]["action"] == "record_meeting"
+    assert notes[-1] == (
+        "Your meeting with Ana Lopez and Ben Okafor is starting",
+        "Design review. Record it from the pill or the menu bar.",
+    )
+    assert instance.check_calendar_offers(now + timedelta(seconds=50)) is None  # once
+    instance.check_meetings()
+    assert instance.active is None  # whatever the mode: only with a click
+    instance.handle({"command": "record_meeting"})  # the pill's Record
+    active = instance.active
+    wait_for(lambda: active.calendar is not None)
+    assert active.calendar["title"] == "Design review"
+
+
+def test_a_meeting_in_person_is_offered_only_in_its_first_minutes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    instance, _call, _states, _notes, _opened = offering(
+        tmp_path, monkeypatch, [in_person(now - timedelta(minutes=3))]
+    )
+    assert instance.check_calendar_offers(now) is None
+
+
+def test_no_offers_without_the_calendar_or_the_reminder(tmp_path: Path, monkeypatch) -> None:
+    now = datetime.now().astimezone()
+    instance, _call, states, _notes, _opened = offering(
+        tmp_path, monkeypatch, [sync_event(now + timedelta(seconds=50)), in_person(now)]
+    )
+    instance.config.behavior.meeting_reminder = False
+    assert instance.check_calendar_offers(now) is None
+    instance.config.behavior.meeting_reminder = True
+    instance.config.behavior.calendar_names = False
+    assert instance.check_calendar_offers(now) is None
+    assert states == []

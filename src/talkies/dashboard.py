@@ -460,6 +460,7 @@ class _DashboardContext:
                 "source": str(getattr(behavior, "calendar_source", "system") or "system"),
                 "address": masked(str(getattr(behavior, "calendar_ics", "") or "")),
                 "brief": bool(getattr(behavior, "meeting_brief", False)),
+                "reminder": bool(getattr(behavior, "meeting_reminder", True)),
             },
             "switches": switch_values(config),
             "replacements": [

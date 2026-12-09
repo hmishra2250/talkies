@@ -1772,13 +1772,13 @@ def test_the_calendar_settings(tmp_path: Path) -> None:
         MEETING
         + BRIEF
         + """
-let calendar = { names: false, source: "system", address: "", brief: false };
+let calendar = { names: false, source: "system", address: "", brief: false, reminder: true };
 const settings = () =>
   ({ replacements: [], snippets: [], background: "rich", calendar: { ...calendar } });
 H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
 H.routes["/api/options"] = ({ body }) => {
   const key = { calendar_names: "names", calendar_source: "source", calendar_ics: "address",
-    meeting_brief: "brief" }[body.key];
+    meeting_brief: "brief", meeting_reminder: "reminder" }[body.key];
   calendar[key] = body.key === "calendar_ics" ? "https://calendar.example.com/…" : body.value;
   return { ok: true, settings: settings() };
 };
@@ -1798,6 +1798,9 @@ const toggle = { dataset: { action: "calendar-option", key: "calendar_names" },
 await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? toggle : null) } });
 await H.advance(0);
 const on = allHtml(nodes.page);
+const reminder = { dataset: { action: "calendar-option", key: "meeting_reminder" },
+  getAttribute: () => "true" };
+await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? reminder : null) } });
 await click({ action: "calendar-allow" });
 onChange({ target: { dataset: { input: "calendar-source" }, value: "ics" } });
 await H.advance(0);
@@ -1812,12 +1815,13 @@ await H.advance(0);
 return {
   offOnlySwitch: off.includes("Names meetings from your calendar")
     && off.includes('data-input="calendar-source"') // chosen before turning it on
-    && !off.includes("Briefs you before meetings"),
+    && !off.includes("Briefs you before meetings")
+    && !off.includes("Reminds you as meetings start"),
   saved: saved.includes("Using https://calendar.example.com/….")
     && saved.includes('data-action="calendar-remove"')
     && saved.includes("404 Not Found: using the copy from"),
-  onRows: ["Briefs you before meetings", "Allow access", 'data-input="calendar-source"']
-    .every((text) => on.includes(text)),
+  onRows: ["Briefs you before meetings", "Reminds you as meetings start", "Allow access",
+    'data-input="calendar-source"'].every((text) => on.includes(text)),
   icsRows: ics.includes('data-form="calendar-ics"')
     && ics.includes("Reading your calendar address: 3 events today."),
   sent: H.requests.filter((r) => r.method === "POST").map((r) => [r.path, r.body]),
@@ -1831,6 +1835,7 @@ return {
         "saved": True,
         "sent": [
             ["/api/options", {"key": "calendar_names", "value": True}],
+            ["/api/options", {"key": "meeting_reminder", "value": False}],
             ["/api/calendar/allow", {}],
             ["/api/options", {"key": "calendar_source", "value": "ics"}],
             ["/api/options", {"key": "calendar_ics", "value": ""}],

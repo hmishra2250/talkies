@@ -3596,7 +3596,8 @@ async function changeTemplate(body, done) {
 }
 
 /* Calendar: off by default. Names meetings after the event under way and offers who was invited
-   as speaker names; the brief needs it. Read on this device; an address is fetched by Talkies. */
+   as speaker names; the brief and the reminders need it. Read on this device; an address is
+   fetched by Talkies. */
 function calendarGroup(settings) {
   const calendar = settings.calendar;
   if (!calendar) return null; // an older service
@@ -3628,6 +3629,9 @@ function calendarGroup(settings) {
   if (calendar.names) {
     rows.push(calendarState(status, system));
     rows.push(sw("meeting_brief", calendar.brief, "Briefs you before meetings", "Earlier meetings with the same name or people, with their decisions and open action items, from write-ups on this device. Five minutes before, and on the Meetings page."));
+    if ("reminder" in calendar) {
+      rows.push(sw("meeting_reminder", calendar.reminder, "Reminds you as meetings start", "A minute before a meeting with a call link, Join opens the call and records it. As a meeting in person starts, Talkies offers to record it. Nothing records without a click."));
+    }
   }
   return ["Calendar", rows];
 }

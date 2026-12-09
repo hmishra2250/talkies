@@ -67,6 +67,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     elsewhere = {"hold_key", "notes_provider", "model", "language", "microphone"}
     elsewhere |= {"meeting_model"}
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
+    elsewhere |= {"meeting_reminder"}
     # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js), the window's
     # background (Settings, Window).
     elsewhere |= {"cleanup_level", "edit_provider", "background"}

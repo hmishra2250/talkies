@@ -353,6 +353,12 @@ OFFER_HIDE_MS = 20000
 # A meeting recorded within this long of an offer that named a calendar event is named after
 # that event (the offer's Record, or the menu's), and Join opens that event's link.
 OFFER_SECONDS = 180.0
+# With the calendar on (behavior.meeting_reminder): Join and record is offered from a minute
+# before an event with a call link until a minute after it starts, and recording a meeting in
+# person (invitees, no call link) in its first two minutes. Once per event each.
+JOIN_LEAD = timedelta(minutes=1)
+JOIN_LATE = timedelta(minutes=1)
+IN_PERSON_WINDOW = timedelta(minutes=2)
 # The brief is offered this long before a meeting starts (and up to 5 minutes after).
 BRIEF_LEAD = timedelta(minutes=5)
 # The overlay offers Undo for this long after a paste (it hides after 1.5 s).
@@ -844,6 +850,7 @@ class TalkiesService:
         self.calendar = calendars.CalendarReader(lambda: self.config.behavior)
         # The calendar event the last offer named, for the meeting recorded from it.
         self._offer: CalendarOffer | None = None
+        self._offered: set[tuple[str, str, str]] = set()  # (kind, uid, start) offered already
         self._upcoming: dict[str, Any] | None = None  # the next meeting and its brief
         self._briefed: set[tuple[str, str]] = set()  # (uid, start) already announced
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
@@ -2045,12 +2052,128 @@ class TalkiesService:
                 publish(
                     {
                         "kind": "info",
-                        "message": meta["title"],
+                        # The pill drops its detail first when out of room: the label says it all.
+                        "message": f"Up next: {meta['title']}",
                         "detail": brief["headline"],
                         "auto_hide_ms": 8000,
                     }
                 )
         return self._upcoming
+
+    def check_calendar_offers(self, now: datetime | None = None) -> str | None:
+        """Offer to join a calendar meeting a minute before it starts, or to record a meeting in
+        person as it starts: once per event each, never while something records or a call is
+        on the microphone (the call's own offer names it). Runs with call detection, every few
+        seconds, on the events check_calendar read: it never reads the calendar itself.
+
+        Returns what was offered ("join" or "record"), or None.
+        """
+
+        behavior = self.config.behavior
+        if not (behavior.calendar_names and behavior.meeting_reminder):
+            return None
+        if self.active is not None:
+            # A meeting records already, or a dictation or note is under way: nothing is
+            # offered over it. A dictation ends in moments, and the offer comes then.
+            return None
+        if behavior.meeting_detection in DETECTING and self.meeting_watcher.sensing:
+            return None  # a call on the microphone: its own offer, or recording, says what
+        events = self.calendar.cached_events()
+        if not events:
+            return None
+        now = now or datetime.now().astimezone()
+        for event in sorted(events, key=lambda found: found.start):
+            if event.all_day or event.declined or event.status == "cancelled":
+                continue
+            if calendars.call_links(event):
+                joining = event.start - JOIN_LEAD <= now < event.start + JOIN_LATE
+                if joining and calendars.join_link(event) and self._first_offer("join", event):
+                    self._offer_join(event, now)
+                    return "join"
+            elif calendars.people(event) and event.start <= now < event.start + IN_PERSON_WINDOW:
+                if self._first_offer("record", event):
+                    self._offer_in_person(event)
+                    return "record"
+        return None
+
+    def _first_offer(self, kind: str, event: Event) -> bool:
+        """Whether this event (this occurrence) is offered ``kind`` for the first time."""
+
+        key = (kind, event.uid or event.title, event.start.isoformat(timespec="seconds"))
+        if key in self._offered:
+            return False
+        self._offered.add(key)
+        return True
+
+    def _offer_join(self, event: Event, now: datetime) -> None:
+        """A minute before a meeting with a call link: Join opens the call and records it."""
+
+        title = event.title.strip() or "Your meeting"
+        soon = now < event.start
+        self._offer = CalendarOffer(event, "join_meeting", "offer", time.monotonic())
+        notify(
+            f"{title} starts in a minute" if soon else f"{title} is starting",
+            "Join and record it from the pill.",
+        )
+        publish(
+            {
+                "kind": "info",
+                "message": f"In 1 min: {title}" if soon else f"Starting: {title}",
+                "detail": "Join and record",
+                "action": "join_meeting",
+                "auto_hide_ms": OFFER_HIDE_MS,
+            }
+        )
+
+    def _offer_in_person(self, event: Event) -> None:
+        """As a meeting in person starts (invitees, no call link): offer to record it. Never
+        recorded by itself, in any mode: nothing on the computer shows the meeting is really
+        happening, and the people in the room see no call app."""
+
+        title = event.title.strip()
+        self._offer = CalendarOffer(event, "record_meeting", "offer", time.monotonic())
+        notify(
+            f"Your meeting with {calendars.invitees_phrase(event)} is starting",
+            f"{title}. Record it from the pill or the menu bar."
+            if title
+            else "Record it from the pill or the menu bar.",
+        )
+        publish(
+            {
+                "kind": "info",
+                "message": f"Starting: {title or 'your meeting'}",
+                "detail": "Record it?",
+                "action": "record_meeting",
+                "auto_hide_ms": OFFER_HIDE_MS,
+            }
+        )
+
+    def join_meeting(self) -> dict[str, Any]:
+        """The pill's Join: open the call link of the meeting offered a minute before (only an
+        http(s) link from its event, in the default browser or call app), and record the
+        meeting, named after that event."""
+
+        offer = self._offer
+        if (
+            offer is None
+            or offer.action != "join_meeting"
+            or time.monotonic() - offer.at > OFFER_SECONDS
+        ):
+            return {"ok": False, "error": "No meeting to join now"}
+        link = calendars.join_link(offer.event)
+        if link is None:
+            return {"ok": False, "error": "That meeting has no call link"}
+        try:
+            open_target(link)
+        except (OSError, RuntimeError) as exc:
+            LOG.warning("Couldn't open the call link: %s", exc)
+            publish({"kind": "error", "message": "Couldn’t open the call", "detail": str(exc)})
+            return {"ok": False, "error": f"Couldn’t open the call: {exc}"}
+        LOG.info("Joining a meeting from the calendar")
+        if self.active is not None and self.active.mode == "meeting":
+            self._offer = None
+            return {"ok": True, "joined": True}  # already recorded
+        return {**self.start("meeting"), "joined": True}
 
     def calendar_status(self) -> dict[str, Any]:
         """Settings' Calendar group: the source, and whether it can be read now."""
@@ -2063,6 +2186,7 @@ class TalkiesService:
             "ok": True,
             **info,
             "brief": bool(behavior.meeting_brief),
+            "reminder": bool(behavior.meeting_reminder),
             "permission_url": calendars.PERMISSION_URL if IS_MACOS else None,
         }
 
@@ -2083,7 +2207,7 @@ class TalkiesService:
 
     def _set_calendar(self, key: str, value: object) -> dict[str, Any]:
         behavior = self.config.behavior
-        if key in {"calendar_names", "meeting_brief"}:
+        if key in {"calendar_names", "meeting_brief", "meeting_reminder"}:
             if not isinstance(value, bool):
                 raise ValueError("A switch is true or false")
             saved: str | bool = value
@@ -2095,8 +2219,10 @@ class TalkiesService:
             saved = calendars.normalise_address(str(value or ""))
         save_setting("behavior", key, saved)
         setattr(behavior, key, saved)
-        self.calendar.forget()
-        self._upcoming = None
+        self._offer = None  # an offer made with the settings as they were
+        if key != "meeting_reminder":  # the offers' switch changes nothing read
+            self.calendar.forget()
+            self._upcoming = None
         if key == "calendar_ics" and not saved:
             self.calendar.cache.clear()  # the address is gone: so is its copy
         if key == "calendar_names" and saved and IS_MACOS and self.calendar.source() == "system":
@@ -6112,7 +6238,13 @@ class TalkiesService:
             return self._set_shadow_provider(value)
         if key == "cleanup_level":
             return self._set_cleanup_level(value)
-        if key in {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}:
+        if key in {
+            "calendar_names",
+            "calendar_source",
+            "calendar_ics",
+            "meeting_brief",
+            "meeting_reminder",
+        }:
             return self._set_calendar(key, value)
         if key in {"language", "model"}:
             return self._set_speech(key, value)
@@ -6834,7 +6966,8 @@ class TalkiesService:
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
             starts = (
-                command in {"start", "toggle", "record_meeting", "record_note", "transform"}
+                command
+                in {"start", "toggle", "record_meeting", "join_meeting", "record_note", "transform"}
                 and not self.active
             )
             if starts and command == "transform":
@@ -6903,6 +7036,8 @@ class TalkiesService:
                 response = self.start("meeting")
                 self._detected_recording = request.get("source") == "detector"
                 return response
+            if command == "join_meeting":
+                return self.join_meeting()
             if command == "stop":
                 return self.stop()
             if command == "cancel":
@@ -7121,6 +7256,12 @@ class Daemon:
                 # Keep watching: auto mode relies on this thread to stop what it started.
                 LOG.exception("Meeting detection failed; trying again shortly")
                 time.sleep(MEETING_POLL_SECONDS * 5)
+            try:
+                # Join and record a minute before, or record a meeting in person: from the
+                # events the calendar thread read, so it never waits for a read either.
+                self.service.check_calendar_offers()
+            except Exception:
+                LOG.exception("Offering a meeting from the calendar failed")
             time.sleep(MEETING_POLL_SECONDS)
 
     def _watch_calendar(self) -> None:

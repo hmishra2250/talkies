@@ -491,7 +491,15 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
 KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info")
-ACTIONS = ("", "cancel", "stop", "undo_paste", "open_permissions", "record_meeting")
+ACTIONS = (
+    "",
+    "cancel",
+    "stop",
+    "undo_paste",
+    "open_permissions",
+    "record_meeting",
+    "join_meeting",
+)
 LIVE_KINDS = frozenset({"live", "handsfree"})
 
 _KIND_ALIASES = {"err": "error", "hands_free": "handsfree", "hands-free": "handsfree"}
@@ -609,6 +617,7 @@ _PILL_CONTROL_TEXT = {
     "undo_paste": "⌘Z",
     "open_permissions": "Open",
     "record_meeting": "Record",
+    "join_meeting": "Join",
     "cancel": "Cancel",
 }
 _PILL_CONTROL_NAMES = {
@@ -617,6 +626,7 @@ _PILL_CONTROL_NAMES = {
     "undo_paste": "Undo paste",
     "open_permissions": "Open System Settings",
     "record_meeting": "Record this meeting",
+    "join_meeting": "Join and record this meeting",
 }
 
 
@@ -1072,7 +1082,12 @@ _PILL_FACES = {
 }
 # Without those files: a system face, bold only where its bold is a real, static cut.
 _PILL_FALLBACK_FAMILIES = ("Adwaita Sans", "Cantarell", "Inter", "Noto Sans", "DejaVu Sans")
-_OSD_BUTTON_TEXT = {"undo_paste": "Undo", "open_permissions": "Open", "record_meeting": "Record"}
+_OSD_BUTTON_TEXT = {
+    "undo_paste": "Undo",
+    "open_permissions": "Open",
+    "record_meeting": "Record",
+    "join_meeting": "Join",
+}
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))
 

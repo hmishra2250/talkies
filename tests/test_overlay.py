@@ -439,6 +439,17 @@ def test_quiet_and_info_states_are_plain_words() -> None:
     )
     assert (offer.shape, offer.control, offer.control_text) == ("plain", "chip", "Record")
     assert offer.control_name == "Record this meeting"
+    # A minute before a calendar meeting: Join opens its call and records it.
+    join = _content(
+        {
+            "kind": "info",
+            "message": "In 1 min: Weekly sync",
+            "detail": "Join and record",
+            "action": "join_meeting",
+        }
+    )
+    assert (join.action, join.control, join.control_text) == ("join_meeting", "chip", "Join")
+    assert join.control_name == "Join and record this meeting"
 
 
 def test_hidden_state_has_no_pill_content() -> None:
