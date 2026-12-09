@@ -39,6 +39,44 @@ def test_search_cursor_reaches_older_transcripts(tmp_path: Path) -> None:
     assert [row["id"] for row in first + second] == list(reversed(ids))
 
 
+def test_history_is_in_the_order_things_were_said_not_added(tmp_path: Path) -> None:
+    import sqlite3
+
+    database = tmp_path / "history.sqlite3"
+    store = TranscriptStore(database)
+    india, new_york = timezone(timedelta(hours=5, minutes=30)), timezone(timedelta(hours=-5))
+    now = datetime(2026, 12, 9, 8, 0, tzinfo=india)
+
+    def save(text: str, created_at: datetime) -> int:
+        return store.save(
+            mode="dictation",
+            text=text,
+            audio_path=None,
+            note_path=None,
+            metadata={},
+            created_at=created_at,
+        )
+
+    today = save("today", now)
+    yesterday = save("yesterday", now - timedelta(days=1))
+    # Imported afterwards from another app: older, with newer ids. And one said in New York,
+    # earlier on its clock (01:00) but later in fact (11:30 in India).
+    imported_old = save("last month", now - timedelta(days=30))
+    in_new_york = save("in New York", datetime(2026, 12, 9, 1, 0, tzinfo=new_york))
+    said = [in_new_york, today, yesterday, imported_old]
+    assert [row["id"] for row in store.search()] == said
+    first = store.search(limit=2)
+    second = store.search(limit=2, before_id=int(first[-1]["id"]))
+    assert [row["id"] for row in first + second] == said
+    # The row a page ended with is deleted before the next page: it goes on by id.
+    with sqlite3.connect(database) as connection:
+        connection.execute("DELETE FROM transcripts WHERE id = ?", (today,))
+    assert [row["id"] for row in store.search(before_id=today, before_at=now.isoformat())] == [
+        yesterday,
+        imported_old,
+    ]
+
+
 def test_store_migrates_and_keeps_searchable_corrections(tmp_path: Path) -> None:
     import sqlite3
 

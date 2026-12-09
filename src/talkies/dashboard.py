@@ -10,6 +10,7 @@ import sys
 import threading
 import webbrowser
 from dataclasses import dataclass
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -261,6 +262,7 @@ class _DashboardContext:
         query: str = "",
         status: str = "",
         before_id: int | None = None,
+        before_at: str = "",
         mode: str = "",
         folder: str = "",
     ) -> dict[str, object]:
@@ -273,6 +275,12 @@ class _DashboardContext:
             if folder != "none" and not folder.isdigit():
                 raise DashboardError(HTTPStatus.BAD_REQUEST, f"Not a folder: {folder}")
             filters["folder"] = folder
+        if before_id and before_at:
+            try:
+                datetime.fromisoformat(before_at)
+            except ValueError:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "Not a date: before_at") from None
+            filters["before_at"] = before_at
         rows = self.store.search(
             limit=limit + 1, query=query, status=status, before_id=before_id, **filters
         )
@@ -284,6 +292,8 @@ class _DashboardContext:
             "count": len(items),
             "has_more": has_more,
             "next_before_id": items[-1]["id"] if has_more and items else None,
+            # Its date, sent back with the id: the next page starts there even if it is deleted.
+            "next_before_at": str(rows[-1].get("created_at") or "") if has_more and rows else None,
         }
 
     def get(self, transcript_id: int) -> dict[str, object]:
@@ -1306,6 +1316,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 query=_first(query, "query") or "",
                 status=_first(query, "status") or "",
                 before_id=before_id or None,
+                before_at=(_first(query, "before_at") or "")[:64],
                 mode=_first(query, "mode") or "",
                 folder=_first(query, "folder") or "",
             )

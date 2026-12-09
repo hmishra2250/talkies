@@ -266,8 +266,9 @@ def test_imported_history_does_not_change_what_paste_last_pastes(
     today = store.save(mode="dictation", text="said in Talkies today", status="pasted", **saved)
     # Old Wispr dictations arrive afterwards, with newer ids.
     assert wispr.import_history(store, database) == (5, 0)
-    assert store.recent(limit=1)[0]["id"] > today
+    assert max(row["id"] for row in store.search()) > today
     assert store.last_dictation()["id"] == today
+    assert store.recent(limit=1)[0]["id"] == today  # History is by date, too
 
 
 def test_app_names_from_bundle_identifiers() -> None:

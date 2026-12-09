@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 
 import pytest
@@ -137,6 +137,11 @@ def test_dashboard_history_pages_by_cursor(tmp_path: Path) -> None:
         older = _read_json(f"{handle.url}api/history?limit=2&before_id={first['next_before_id']}")
         assert [item["id"] for item in older["items"]] == [ids[0]]
         assert older["has_more"] is False
+        # With the date sent back, as the window does.
+        at = quote(first["next_before_at"])
+        cursor = f"before_id={first['next_before_id']}&before_at={at}"
+        dated = _read_json(f"{handle.url}api/history?limit=2&{cursor}")
+        assert [item["id"] for item in dated["items"]] == [ids[0]]
     finally:
         handle.shutdown()
 

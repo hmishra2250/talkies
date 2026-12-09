@@ -333,12 +333,15 @@ class TranscriptStore:
         query: str | None = "",
         status: str | None = "",
         before_id: int | None = None,
+        before_at: str | None = None,
         mode: str | None = "",
         include_private: bool = True,
         folder: int | str | None = None,
         include_discarded: bool | None = None,
     ) -> list[dict[str, object]]:
-        """Newest first. ``folder``: a folder's id, or "none" for what is in no folder.
+        """Newest first, by when each was said. ``before_id`` (and ``before_at``, its
+        ``created_at``) is the row the last page ended with. ``folder``: a folder's id, or "none"
+        for what is in no folder.
 
         ``include_private=False`` is a search for an assistant (Ask, MCP): what the user
         discarded is left out of it too, unless ``include_discarded`` says otherwise. History
@@ -372,8 +375,19 @@ class TranscriptStore:
             clauses.append("status = ?")
             parameters.append(status)
         if before_id is not None:
-            clauses.append("id < ?")
-            parameters.append(before_id)
+            # After the row the last page ended with, in the same order (below): at the date the
+            # window sends back, as that row may be deleted by now; else at the date it has here
+            # (and, deleted, by its id alone).
+            if before_at:
+                clauses.append("(julianday(created_at), id) < (julianday(?), ?)")
+                parameters.extend([before_at, before_id])
+            else:
+                clauses.append(
+                    "(julianday(created_at), id) < (coalesce("
+                    "(SELECT julianday(page_end.created_at) FROM transcripts AS page_end"
+                    " WHERE page_end.id = ?), julianday(created_at)), ?)"
+                )
+                parameters.extend([before_id, before_id])
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         parameters.append(max(1, min(limit, 500)))
         with self._connect() as connection:
@@ -396,7 +410,11 @@ class TranscriptStore:
                 where = " WHERE " + " AND ".join(clauses)
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                f"{self._select(connection)}{where} ORDER BY id DESC LIMIT ?", parameters
+                # By when it was said, not when it was added: an import from Wispr Flow and a
+                # recording recovered later add old items with new ids. As UTC: julianday.
+                f"{self._select(connection)}{where} "
+                "ORDER BY julianday(created_at) DESC, id DESC LIMIT ?",
+                parameters,
             ).fetchall()
         return [dict(row) for row in rows]
 
