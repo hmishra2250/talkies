@@ -182,3 +182,43 @@ def test_a_title_that_merely_mentions_a_word_is_not_a_call() -> None:
     assert classify(MicUser(1, chrome, ("Huddle notes - Google Docs",))) is None
     huddle = classify(MicUser(1, chrome, ("Huddle in #design - Acme - Slack",)))
     assert huddle is not None and huddle.app == "Slack"
+
+
+def test_a_call_the_calendar_confirms_counts_sooner() -> None:
+    clock = Clock()
+    seen: list[MeetingSignal | None] = [ZOOM]
+    asked: list[MeetingSignal] = []
+
+    def confirm(signal: MeetingSignal) -> bool:
+        asked.append(signal)
+        return True
+
+    watcher = MeetingWatcher(
+        sense=lambda: seen[0], holds=lambda _call: False, clock=clock, confirm=confirm
+    )
+    assert watcher.poll() is None and watcher.sensing  # just appeared: not asked yet
+    assert asked == []
+    clock.now = 1
+    assert watcher.poll() is None
+    clock.now = 2
+    started = watcher.poll()
+    assert started and started.kind == "started" and asked == [ZOOM]
+
+
+def test_a_call_the_calendar_doesnt_confirm_waits_as_before() -> None:
+    clock = Clock()
+
+    def broken(_signal: MeetingSignal) -> bool:
+        raise RuntimeError("the calendar went away")
+
+    for confirm in (lambda _signal: False, broken):
+        clock.now = 0
+        watcher = MeetingWatcher(
+            sense=lambda: ZOOM, holds=lambda _call: False, clock=clock, confirm=confirm
+        )
+        watcher.poll()
+        clock.now = 3
+        assert watcher.poll() is None
+        clock.now = 6
+        assert watcher.poll() is not None
+    assert not MeetingWatcher(sense=lambda: None).sensing

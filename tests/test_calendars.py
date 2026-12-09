@@ -649,3 +649,73 @@ def test_settings_say_when_an_older_copy_is_in_use(tmp_path: Path) -> None:
     reader._snapshot = None
     info = calendars.describe(reader, NOW)
     assert info["state"] == "ok" and info["refresh_error"].endswith("404 Not Found")
+
+
+# ---- what the meeting detector and the calendar's offers use -------------------------------------
+
+
+def test_the_link_to_join_is_an_https_address_from_the_event() -> None:
+    zoom = event("Customer call", 0, location="Room 4, us02web.zoom.us/j/123456789?pwd=abc")
+    # Written without its scheme: opened as https, with Zoom's passcode kept to get straight in.
+    assert calendars.join_link(zoom) == "https://us02web.zoom.us/j/123456789?pwd=abc"
+    meet = event("Weekly sync", 0, url="https://meet.google.com/abc-defg-hij")
+    assert calendars.join_link(meet) == "https://meet.google.com/abc-defg-hij"
+    # The call service's address is all that is taken from a longer one, never what wraps it.
+    wrapped = event("Review", 0, description="https://evil.example/?u=meet.google.com/abc-defg-hij")
+    assert calendars.join_link(wrapped) == "https://meet.google.com/abc-defg-hij"
+    assert calendars.join_link(event("Planning", 0, description="file:///etc/passwd")) is None
+    assert calendars.join_link(event("Lunch", 0, location="Cafe on the corner")) is None
+
+
+def test_who_else_is_invited_in_a_few_words() -> None:
+    chen = Attendee("Chen Wu", "chen@example.com")
+    assert calendars.invitees_phrase(event("1:1", 0, attendees=(ANA, ME))) == "Ana Lopez"
+    pair = event("Review", 0, attendees=(ANA, BEN, ME, ROOM))
+    assert calendars.invitees_phrase(pair) == "Ana Lopez and Ben Okafor"
+    assert calendars.invitees_phrase(event("Planning", 0, attendees=(ANA, BEN, chen))) == (
+        "Ana Lopez and 2 others"
+    )
+    assert calendars.invitees_phrase(event("Focus", 0, attendees=(ME,))) == ""
+
+
+def test_only_a_link_or_the_window_title_confirms_a_call() -> None:
+    zoom = event("Customer call", 0, location="https://acme.zoom.us/j/999")
+    in_person = event("Design review", 0)  # invitees, no link
+    by_link = calendars.match_event([zoom, in_person], NOW, app="Zoom")
+    assert by_link is not None and by_link.reason in calendars.CONFIRMED_BY
+    # A WhatsApp call during the in-person meeting matches it by time alone: not confirmed.
+    by_time = calendars.match_event([in_person], NOW, app="WhatsApp")
+    assert by_time is not None and by_time.reason not in calendars.CONFIRMED_BY
+
+
+def test_cached_events_never_read_the_calendar(tmp_path: Path) -> None:
+    settings = SimpleNamespace(calendar_names=True, calendar_source="system", calendar_ics="")
+    clock = SimpleNamespace(now=1000.0)
+    reads: list[datetime] = []
+    failing = [False]
+
+    def system(start: datetime, end: datetime) -> list[Event]:
+        reads.append(start)
+        if failing[0]:
+            raise CalendarError("The calendar took too long to answer")
+        return [event("Weekly sync", 3)]
+
+    reader = CalendarReader(
+        lambda: settings, cache=FeedCache(tmp_path), clock=lambda: clock.now, system=system
+    )
+    assert reader.cached_events() is None  # nothing read yet: nothing is read for it
+    assert reads == []
+    reader.next_meetings(NOW, timedelta(minutes=60))
+    assert [found.title for found in reader.cached_events()] == ["Weekly sync"]
+    assert len(reads) == 1
+    clock.now += calendars.CACHED_SECONDS + 1
+    assert reader.cached_events() is None  # too old to go by
+    failing[0] = True
+    with pytest.raises(CalendarError):
+        reader.next_meetings(NOW + timedelta(minutes=1), timedelta(minutes=60))
+    assert reader.cached_events() is None  # the last read failed
+    failing[0] = False
+    reader.next_meetings(NOW + timedelta(minutes=2), timedelta(minutes=60))
+    assert reader.cached_events()
+    settings.calendar_names = False
+    assert reader.cached_events() is None  # turned off: nothing from it

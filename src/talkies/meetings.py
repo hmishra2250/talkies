@@ -11,8 +11,9 @@ com.apple.WebKit.GPU. A browser only counts when one of its window titles looks 
 Linux: PulseAudio/PipeWire list each recording stream ("source output") with its binary.
 
 The watcher debounces: a call app must hold the microphone for a few seconds before it counts
-as a meeting, and must have let go for a while before the meeting counts as over, so a mute
-toggle or a device switch doesn't end it. While the app of the current call still records from
+as a meeting (fewer when the calendar says a meeting on that app is under way), and must have
+let go for a while before the meeting counts as over, so a mute toggle or a device switch
+doesn't end it. While the app of the current call still records from
 the microphone, the call goes on: a browser's Meet tab only shows in its window's title while it
 is the front tab, and switching to the inbox for a minute doesn't end the call. A different call
 app taking over does not keep the current call going: it ends, and the new one starts.
@@ -188,10 +189,29 @@ class MeetingWatcher:
     clock: Callable[[], float] = time.monotonic
     start_after: float = 6.0  # a call must hold the microphone this long to count
     end_after: float = 15.0  # and must have let go this long to be over
+    # Whether the calendar confirms a call (an event under way whose call link is for this
+    # app): such a call counts sooner, as there is less to rule out than for a sound check.
+    confirm: Callable[[MeetingSignal], bool] | None = None
+    confirmed_after: float = 2.0
     current: MeetingSignal | None = None  # the meeting reported as started, until it ends
     _candidate: MeetingSignal | None = field(default=None, repr=False)
     _candidate_since: float = field(default=0.0, repr=False)
     _missing_since: float | None = field(default=None, repr=False)
+
+    @property
+    def sensing(self) -> bool:
+        """Whether a call holds the microphone, counted as a meeting yet or not."""
+
+        return self.current is not None or self._candidate is not None
+
+    def _confirmed(self, signal: MeetingSignal) -> bool:
+        if self.confirm is None:
+            return False
+        try:
+            return bool(self.confirm(signal))
+        except Exception:  # noqa: BLE001 - the calendar only ever shortens the wait
+            LOG.debug("Could not ask the calendar about a call", exc_info=True)
+            return False
 
     def poll(self) -> MeetingEvent | None:
         now = self.clock()
@@ -216,7 +236,10 @@ class MeetingWatcher:
             return None
         if self._candidate is None or self._candidate.app != signal.app:
             self._candidate, self._candidate_since = signal, now
-        if now - self._candidate_since < self.start_after:
+        waited = now - self._candidate_since
+        if waited < self.start_after and (
+            waited < self.confirmed_after or not self._confirmed(signal)
+        ):
             return None
         self.current, self._candidate = signal, None
         return MeetingEvent("started", signal)

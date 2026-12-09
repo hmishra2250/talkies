@@ -56,6 +56,10 @@ MAX_FEED_BYTES = 20 * 1024 * 1024
 REFRESH_SECONDS = 15 * 60  # a calendar address is fetched at most this often
 STALE_SECONDS = 7 * 24 * 3600  # a cached copy older than this is not used when a fetch fails
 EVENTS_SECONDS = 120  # events read from the calendar are reused this long
+# The meeting detector and the calendar's offers use the events read last, never reading the
+# calendar themselves (a read can take seconds), when they were read this recently: the daemon
+# reads them about once a minute while the calendar is on.
+CACHED_SECONDS = 5 * 60
 RETRY_SECONDS = 5 * 60  # after a failed fetch, the address isn't tried again sooner than this
 # An event is the meeting being recorded from shortly before it starts until a little after it
 # ends: people join early, and meetings run over.
@@ -78,6 +82,10 @@ CALL_LINKS: tuple[tuple[str, str], ...] = (
     (r"discord(?:app)?\.(?:gg|com)/[\w/-]+", "Discord"),
 )
 MEET_CODE = re.compile(r"\b([a-z]{3}-[a-z]{4}-[a-z]{3})\b")
+# How a match confirms that a detected call is that event: the event's call link is for the
+# call's app (or has the Meet code its tab shows), or the call's window shows the event's name.
+# A match by time alone doesn't: a personal call during an in-person meeting isn't that meeting.
+CONFIRMED_BY = ("link", "title")
 
 
 class CalendarError(RuntimeError):
@@ -102,6 +110,27 @@ def call_links(event: Event) -> list[tuple[str, str]]:
                 if pair not in found:
                     found.append(pair)
     return found
+
+
+def join_link(event: Event) -> str | None:
+    """The call link to open to join the event, or None.
+
+    Only ever an http(s) address found by ``call_links`` (one written without its scheme gets
+    https), with nothing in it a program opening it could read as anything else. Its query is
+    kept: Zoom's passcode there lets the user straight in.
+    """
+
+    for _service, link in call_links(event):
+        url = link if re.match(r"https?://", link, flags=re.IGNORECASE) else "https://" + link
+        if any(char.isspace() or ord(char) < 32 or char in "\"'<>\\`" for char in url):
+            continue
+        try:
+            parts = urlsplit(url)
+        except ValueError:
+            continue
+        if parts.scheme.lower() in {"http", "https"} and parts.hostname:
+            return url
+    return None
 
 
 def people(event: Event) -> list[Attendee]:
@@ -129,6 +158,16 @@ def display_name(attendee: Attendee) -> str:
     local = attendee.email.split("@", 1)[0]
     words = [word for word in re.split(r"[._+-]+", local) if word and not word.isdigit()]
     return " ".join(word.capitalize() for word in words)
+
+
+def invitees_phrase(event: Event) -> str:
+    """Who else is invited, in a few words: "Ana Lopez", "Ana Lopez and Ben Okafor", "Ana Lopez
+    and 3 others"; "" for nobody."""
+
+    names = [display_name(attendee) for attendee in people(event)]
+    if len(names) <= 2:
+        return " and ".join(names)
+    return f"{names[0]} and {len(names) - 1} others"
 
 
 def meeting_like(event: Event) -> bool:
@@ -835,6 +874,21 @@ class CalendarReader:
             self.cache.save(address, text, now)
             self._feed = (address, text, now)
         return text
+
+    def cached_events(self) -> list[Event] | None:
+        """The events read last, without reading the calendar: for the meeting detector and the
+        calendar's offers, which must never wait for a read. None when the calendar is off, its
+        last read failed, or nothing was read in the last few minutes (CACHED_SECONDS)."""
+
+        if not self.enabled:
+            return None
+        with self._lock:
+            snapshot = self._snapshot
+            if snapshot is None or self.last_error is not None:
+                return None
+            if self.clock() - snapshot.read_at > CACHED_SECONDS:
+                return None
+            return list(snapshot.events)
 
     def fetched_at(self) -> float | None:
         if self.source() != "ics":
