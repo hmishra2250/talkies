@@ -1198,7 +1198,8 @@ class TalkiesService:
         publish(
             {
                 "kind": "info",
-                "message": "Downloading the speech model" if downloading else DOWNLOAD_FIRST,
+                # "the model", not "the speech model": with the percentage it fits the pill.
+                "message": "Downloading the model" if downloading else DOWNLOAD_FIRST,
                 "detail": f"{snapshot.get('percent') or 0}%" if downloading else "",
             }
         )
@@ -4656,11 +4657,12 @@ class TalkiesService:
             {
                 "kind": "info",
                 "message": f"Opened in {name}" if prefilled else f"Copied for {name}",
-                "detail": "Press Return to send"
+                # Short enough to fit beside the label: the pill drops a longer detail.
+                "detail": "Press Return"
                 if prefilled
-                else "Press ⌘V, then Return"
+                else "Press ⌘V"
                 if IS_MACOS
-                else "Press Ctrl+V, then Enter",
+                else "Press Ctrl+V",
                 "auto_hide_ms": 5000,
             }
         )
@@ -4888,13 +4890,16 @@ class TalkiesService:
         except Exception:
             self._writing_up.discard(meeting_id)
             raise
-        doing = f"Writing up notes with {provider.name}" if provider.cloud else "Writing up notes"
+        # A pill is at most 200 points wide and drops its detail first, so what matters goes in
+        # the label: for a cloud model, where the transcript went. The pills after it only say
+        # what is going on, short enough that "part 2 of 3" still shows.
+        doing = "Writing up notes"
         publish(
             {
                 "kind": "info",
-                "message": doing,
+                "message": f"Transcript sent to {provider.company}" if provider.cloud else doing,
                 "detail": (
-                    f"Transcript sent to {provider.company}"
+                    f"Notes by {provider.name}"
                     if provider.cloud
                     else f"{provider.name} on this computer"
                 ),

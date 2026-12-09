@@ -3026,8 +3026,8 @@ def test_write_up_with_claude_code_says_so_and_saves_it(tmp_path: Path, monkeypa
     assert metadata["summary"] == "- note 1"
     assert metadata["summary_model"] == "Claude sonnet via Claude Code"
     writing = next(state for state in states if state.get("kind") == "info")
-    assert writing["message"] == "Writing up notes with Claude"
-    assert "Anthropic" in str(writing["detail"])
+    assert writing["message"] == "Transcript sent to Anthropic"
+    assert writing["detail"] == "Notes by Claude"
     assert states[-1]["message"] == "Notes written"
 
 
@@ -3070,9 +3070,7 @@ def test_a_meeting_made_private_midway_stops_before_the_next_part(
     assert instance.handle({"command": "write_up"})["ok"]
     _wait_written(instance)
     assert len(provider.prompts) == 1  # the parts after it were never sent
-    assert any(
-        "Writing up notes with Claude, part 1 of" in str(state.get("message")) for state in states
-    )
+    assert any("Writing up notes, part 1 of" in str(state.get("message")) for state in states)
     assert states[-1]["kind"] == "error"
     assert "summary" not in json.loads(instance.store.get(meeting_id)["metadata_json"])
 
