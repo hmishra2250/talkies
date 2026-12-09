@@ -667,6 +667,9 @@ Start with [docs/architecture.md](docs/architecture.md) for how the pieces fit,
 [docs/roadmap.md](docs/roadmap.md) for what's next. Claims about accuracy, speed or memory are
 measured before they become defaults or appear here.
 
+The [dictation editor research handbook](docs/research/dictation-editor/README.md) traces the
+training decisions from a 40-paper review through the local experiments and their results.
+
 ## Licence
 
 [MIT](LICENSE).

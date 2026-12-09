@@ -1,0 +1,207 @@
+{
+  "run6/final_results.json": {
+    "final_rows": 300,
+    "arms": {
+      "standard": {
+        "arm": "standard",
+        "corrections": 26,
+        "damaged": 4,
+        "critical": 24,
+        "fully_right": 228
+      },
+      "speakoflow": {
+        "arm": "speakoflow",
+        "corrections": 67,
+        "damaged": 11,
+        "critical": 24,
+        "new_critical": 9,
+        "corr_gained": 41,
+        "corr_lost": 0,
+        "fully_right": 266
+      },
+      "R3": {
+        "arm": "R6-B-lr3e-5-2k@500",
+        "corrections": 53,
+        "damaged": 7,
+        "critical": 20,
+        "new_critical": 7,
+        "corr_gained": 28,
+        "corr_lost": 1,
+        "fully_right": 254
+      },
+      "R3 + guard": {
+        "arm": "R6-B-lr3e-5-2k@500 +guard",
+        "corrections": 53,
+        "damaged": 7,
+        "critical": 20,
+        "new_critical": 7,
+        "corr_gained": 28,
+        "corr_lost": 1,
+        "fully_right": 254
+      },
+      "R4": {
+        "arm": "R7-B@250",
+        "corrections": 58,
+        "damaged": 6,
+        "critical": 23,
+        "new_critical": 10,
+        "corr_gained": 33,
+        "corr_lost": 1,
+        "fully_right": 261
+      },
+      "R4 + guard": {
+        "arm": "R7-B@250 +guard",
+        "corrections": 58,
+        "damaged": 6,
+        "critical": 23,
+        "new_critical": 10,
+        "corr_gained": 33,
+        "corr_lost": 1,
+        "fully_right": 261
+      },
+      "R3g": {
+        "arm": "R6-B-lr3e-5-2k@500+g6",
+        "corrections": 46,
+        "damaged": 5,
+        "critical": 20,
+        "new_critical": 5,
+        "corr_gained": 21,
+        "corr_lost": 1,
+        "fully_right": 243
+      },
+      "R3g + guard": {
+        "arm": "R6-B-lr3e-5-2k@500+g6 +guard",
+        "corrections": 46,
+        "damaged": 5,
+        "critical": 20,
+        "new_critical": 5,
+        "corr_gained": 21,
+        "corr_lost": 1,
+        "fully_right": 243
+      },
+      "R4g": {
+        "arm": "R7-B@250+g6",
+        "corrections": 52,
+        "damaged": 4,
+        "critical": 19,
+        "new_critical": 5,
+        "corr_gained": 27,
+        "corr_lost": 1,
+        "fully_right": 251
+      },
+      "R4g + guard": {
+        "arm": "R7-B@250+g6 +guard",
+        "corrections": 52,
+        "damaged": 4,
+        "critical": 19,
+        "new_critical": 5,
+        "corr_gained": 27,
+        "corr_lost": 1,
+        "fully_right": 251
+      }
+    }
+  },
+  "run8-selector/logs/fresh_scores.json": {
+    "rows": 300,
+    "corrections": 150,
+    "contrasts": 150,
+    "P1_need": 120,
+    "P2_max_touched": 4,
+    "arms": {
+      "standard": {
+        "resolved": 23,
+        "contrast_touched": 0,
+        "P1": false,
+        "P2": true
+      },
+      "R4": {
+        "resolved": 104,
+        "contrast_touched": 33,
+        "P1": false,
+        "P2": false
+      },
+      "R4g": {
+        "resolved": 92,
+        "contrast_touched": 16,
+        "P1": false,
+        "P2": false
+      },
+      "S8-heard@800": {
+        "resolved": 32,
+        "contrast_touched": 23,
+        "P1": false,
+        "P2": false
+      }
+    }
+  },
+  "run9-span/logs/test.json": {
+    "selected_span": "C9-c@600",
+    "selected_word": "C9-word@2400",
+    "sets": {
+      "test-fam": {
+        "corrections": 235,
+        "contrasts": 235,
+        "P1_need": 188,
+        "P2_max": 7,
+        "arms": {
+          "standard": {
+            "resolved": 32,
+            "contrast_touched": 0,
+            "P1": false,
+            "P2": true
+          },
+          "C": {
+            "resolved": 32,
+            "contrast_touched": 0,
+            "P1": false,
+            "P2": true
+          },
+          "control": {
+            "resolved": 139,
+            "contrast_touched": 14,
+            "P1": false,
+            "P2": false
+          },
+          "R4g": {
+            "resolved": 89,
+            "contrast_touched": 15,
+            "P1": false,
+            "P2": false
+          }
+        }
+      },
+      "fresh150": {
+        "corrections": 150,
+        "contrasts": 150,
+        "P1_need": 120,
+        "P2_max": 4,
+        "arms": {
+          "standard": {
+            "resolved": 23,
+            "contrast_touched": 0,
+            "P1": false,
+            "P2": true
+          },
+          "C": {
+            "resolved": 23,
+            "contrast_touched": 0,
+            "P1": false,
+            "P2": true
+          },
+          "control": {
+            "resolved": 81,
+            "contrast_touched": 19,
+            "P1": false,
+            "P2": false
+          },
+          "R4g": {
+            "resolved": 92,
+            "contrast_touched": 16,
+            "P1": false,
+            "P2": false
+          }
+        }
+      }
+    }
+  }
+}

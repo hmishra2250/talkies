@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="850" height="378" viewBox="0 0 850 378" role="img" aria-labelledby="title desc">
+<title id="title">How Talkies tests a proposed deletion</title>
+<desc id="desc">Heard words go through Standard to produce a draft. Both the heard words and draft feed the experimental selector. It can keep the draft or delete a phrase. A threshold set on separate calibration examples determines acceptance. Standard is the production editor.</desc>
+<defs><marker id="arrow" markerWidth="9" markerHeight="7" refX="8" refY="3.5" orient="auto"><path d="M0 0L9 3.5L0 7Z" fill="#455665"/></marker></defs>
+<rect width="850" height="378" rx="8" fill="#fafbfc"/>
+<g fill="none" stroke="#455665" stroke-width="2" marker-end="url(#arrow)">
+<path d="M224 78H307"/><path d="M524 78H595"/><path d="M120 117V193H305"/><path d="M421 117V155"/><path d="M524 194H595"/><path d="M712 227V269"/>
+</g>
+<g fill="#fff" stroke="#8c9ba3" stroke-width="1.5">
+<rect x="18" y="43" width="206" height="74" rx="6"/><rect x="308" y="43" width="216" height="74" rx="6"/><rect x="596" y="43" width="231" height="74" rx="6" fill="#e3f2ea" stroke="#26724a"/>
+<rect x="308" y="156" width="216" height="75" rx="6" fill="#e8effb" stroke="#396397"/><rect x="596" y="156" width="231" height="75" rx="6"/><rect x="596" y="271" width="231" height="73" rx="6"/>
+</g>
+<g font-family="sans-serif" text-anchor="middle" fill="#192933">
+<g font-weight="bold" font-size="17"><text x="121" y="74">What was heard</text><text x="416" y="74">Standard’s draft</text><text x="711" y="74">Text pasted today</text><text x="416" y="188">Experimental selector</text><text x="711" y="188">KEEP or one deletion</text><text x="711" y="303">Evaluate the output</text></g>
+<g font-size="14"><text x="121" y="97">Recognized words</text><text x="416" y="97">Rule-based cleanup</text><text x="711" y="97">Production path</text><text x="416" y="212">Scores the draft’s spans</text><text x="711" y="212">Apply a calibrated margin</text><text x="711" y="327">Corrections and damage</text></g>
+</g>
+<g font-family="sans-serif" fill="#334d60" font-size="15"><text x="22" y="283">The experiment can remove words that remain in the draft.</text><text x="22" y="309">It cannot restore words Standard already removed.</text></g>
+</svg>
