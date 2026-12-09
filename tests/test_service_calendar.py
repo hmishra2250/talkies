@@ -550,6 +550,23 @@ def test_join_and_record_is_offered_once_a_minute_before(tmp_path: Path, monkeyp
     assert active.calendar["title"] == "Launch sync" and active.calendar["matched_by"] == "offer"
 
 
+def test_a_meeting_recorded_from_the_menu_isnt_named_after_the_one_to_join(
+    tmp_path: Path, monkeypatch
+) -> None:
+    now = datetime.now().astimezone()
+    # Under way for another five minutes, overlapping the next one.
+    under_way = in_person(now - timedelta(minutes=25), uid="earlier@example.com")
+    instance, _call, _states, _notes, opened = offering(
+        tmp_path, monkeypatch, [under_way, sync_event(now + timedelta(seconds=50))]
+    )
+    assert instance.check_calendar_offers(now) == "join"
+    instance.handle({"command": "record_meeting"})  # the menu: the meeting under way
+    active = instance.active
+    wait_for(lambda: active.calendar is not None)
+    assert active.calendar["title"] == "Design review" and opened == []
+    assert instance.handle({"command": "join_meeting"})["ok"] is False  # it was set aside
+
+
 def test_join_needs_an_offer(tmp_path: Path, monkeypatch) -> None:
     instance, _call, _states, _notes, opened = offering(tmp_path, monkeypatch, [])
     assert instance.handle({"command": "join_meeting"}) == {

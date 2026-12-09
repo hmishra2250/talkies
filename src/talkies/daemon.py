@@ -1369,8 +1369,15 @@ class TalkiesService:
         }
 
     def start(
-        self, mode: str, *, hands_free: bool = False, transform: str | None = None
+        self,
+        mode: str,
+        *,
+        hands_free: bool = False,
+        transform: str | None = None,
+        event: calendars.Match | None = None,
     ) -> dict[str, Any]:
+        """Start recording. ``event``: the calendar event a meeting is (Join's), named at once."""
+
         if mode not in VALID_MODES:
             raise ValueError(f"Unknown mode: {mode}")
         held = None
@@ -1477,11 +1484,11 @@ class TalkiesService:
         self._write_sidecar(self.active)
         if mode == "meeting" and self.config.behavior.calendar_names:
             # Reading the calendar can take a moment (an address fetched): the recording
-            # doesn't wait for it, and takes the event's name once it is found. An offer that
-            # named an event a moment ago names it at once.
+            # doesn't wait for it, and takes the event's name once it is found. Join's event, or
+            # an offer to record that named an event a moment ago, names it at once.
             threading.Thread(
                 target=self._name_from_calendar,
-                args=(self.active, call, self._take_offer()),
+                args=(self.active, call, event or self._take_offer()),
                 name="talkies-calendar-match",
                 daemon=True,
             ).start()
@@ -1905,10 +1912,16 @@ class TalkiesService:
         return match if match is not None and match.reason in calendars.CONFIRMED_BY else None
 
     def _take_offer(self) -> calendars.Match | None:
-        """The event of an offer made a moment ago, for the meeting starting now; taken once."""
+        """The event of an offer to record made a moment ago, for the meeting starting now;
+        taken once. A Join offer names only what Join records: a meeting recorded from the menu
+        meanwhile may be the one still under way, not the one about to start."""
 
         offer, self._offer = self._offer, None
-        if offer is None or time.monotonic() - offer.at > OFFER_SECONDS:
+        if (
+            offer is None
+            or offer.action != "record_meeting"
+            or time.monotonic() - offer.at > OFFER_SECONDS
+        ):
             return None
         return calendars.Match(offer.event, offer.reason)
 
@@ -2173,7 +2186,10 @@ class TalkiesService:
         if self.active is not None and self.active.mode == "meeting":
             self._offer = None
             return {"ok": True, "joined": True}  # already recorded
-        return {**self.start("meeting"), "joined": True}
+        response = self.start("meeting", event=calendars.Match(offer.event, offer.reason))
+        if self._offer is offer:
+            self._offer = None  # joined: a second click has nothing more to do
+        return {**response, "joined": True}
 
     def calendar_status(self) -> dict[str, Any]:
         """Settings' Calendar group: the source, and whether it can be read now."""
