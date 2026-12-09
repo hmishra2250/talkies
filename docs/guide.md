@@ -709,7 +709,7 @@ every measurement are in [meetings.md](meetings.md).
   same name or people and their decisions and open action items from write-ups, with a
   notification five minutes before. The brief uses no model. A call your calendar has a
   meeting for (its call link is for that app, or the call's window shows its name) is offered
-  by the meeting's name ("Record “Weekly sync”?"), and noticed after about 2 seconds of
+  by the meeting's name ("Weekly sync" beside **Record**), and noticed after about 2 seconds of
   microphone use instead of 6. **Reminds you as meetings start** (on unless you turn it off)
   shows "In 1 min: Weekly sync" on the pill a minute before a meeting with a call link:
   **Join** opens the link and records the meeting. As a meeting in person starts (invitees,

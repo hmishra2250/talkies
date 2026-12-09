@@ -149,7 +149,7 @@ APPEAR_S = 0.09  # press 90 ms: visible within 100 ms of the key
 HIDE_S = 0.22  # pane 220 ms
 
 # action -> accessible name, for the one control a state can have
-ACTIONS = ("cancel", "stop", "undo_paste", "open_permissions", "record_meeting")
+ACTIONS = ("cancel", "stop", "undo_paste", "open_permissions", "record_meeting", "join_meeting")
 
 
 def format_elapsed(seconds: float) -> str:

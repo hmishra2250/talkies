@@ -1877,7 +1877,8 @@ class TalkiesService:
                 f"Record “{title}”?",
                 f"The {app} call in your calendar. Record it from the pill or the menu bar.",
             )
-            message, detail = f"Record “{title}”?", f"{app} call"
+            # The name beside Record says it all: "Record “Weekly sync”?" left the pill no room.
+            message, detail = title, f"{app} call"
         else:
             notify(f"{app} call", "Record it from the pill or the menu bar.")
             message, detail = f"{app} call", "Record this meeting?"
@@ -2154,8 +2155,9 @@ class TalkiesService:
         publish(
             {
                 "kind": "info",
-                "message": f"Starting: {title or 'your meeting'}",
-                "detail": "Record it?",
+                # The name beside Record: the pill (200 points) cut "Starting: <name>" short.
+                "message": title or "Your meeting",
+                "detail": "Starting now",
                 "action": "record_meeting",
                 "auto_hide_ms": OFFER_HIDE_MS,
             }

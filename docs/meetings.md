@@ -664,7 +664,7 @@ starts, the pill shows "In 1 min: <title>" (then "Starting: <title>") with **Joi
 and a notification "<title> starts in a minute". Join opens the event's link (only an http(s)
 link found by `calendars.call_links`, query kept for Zoom's passcode) with `open` or
 `xdg-open`, and records the meeting, named after that event. In the first two minutes of an
-event with invitees and no call link, the pill shows "Starting: <title>" with **Record** and a
+event with invitees and no call link, the pill shows "<title>" with **Record** and a
 notification "Your meeting with Ana Lopez is starting"; it is never recorded by itself, in any
 mode, since nothing on the computer shows that the meeting is happening. Each offer comes once
 per event (by uid and start), never for all-day, declined or cancelled events, never while a

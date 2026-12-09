@@ -364,7 +364,7 @@ def test_a_call_in_the_calendar_is_offered_by_its_name_and_sooner(
     event = instance.check_meetings()
     assert event is not None and event.kind == "started"
     assert instance.active is None  # offered only
-    assert states[-1]["message"] == "Record “Launch sync”?"
+    assert states[-1]["message"] == "Launch sync"
     assert states[-1]["action"] == "record_meeting" and states[-1]["detail"] == "Google Meet call"
     assert notes[-1][0] == "Record “Launch sync”?"
     instance.handle({"command": "record_meeting"})  # the pill's Record
@@ -623,7 +623,7 @@ def test_a_meeting_in_person_is_offered_as_it_starts_never_recorded_by_itself(
     )
     assert instance.check_calendar_offers(now) is None  # not before it starts
     assert instance.check_calendar_offers(now + timedelta(seconds=40)) == "record"
-    assert states[-1]["message"] == "Starting: Design review"
+    assert states[-1]["message"] == "Design review"
     assert states[-1]["action"] == "record_meeting"
     assert notes[-1] == (
         "Your meeting with Ana Lopez and Ben Okafor is starting",
