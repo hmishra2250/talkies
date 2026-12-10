@@ -688,6 +688,13 @@ html[data-skin="gnome"] .player .time { font-size: 13px; }
 .facts dd { margin: 0; font-size: 14px; line-height: 20px; font-weight: var(--ui-strong); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html[data-skin="gnome"] .facts dt { font-size: 13px; line-height: 18px; }
 html[data-skin="gnome"] .facts dd { font-size: 14.5px; }
+/* Four to a row only where the model has room for "Whisper small.en": the reading pane is a third
+   of the page, so at the window's usual size its facts go two by two (four cut it to "Whispe…"). */
+.det { container: det / inline-size; }
+@container det (max-width: 560px) { .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The longest, "Whisper large-v3-turbo", takes a second line rather than an ellipsis. */
+.facts dd.model { white-space: normal; }
+.facts dd.model span { white-space: nowrap; } /* a word kept whole: "large-v3-turbo", not "large-v3-" */
 .det .acts { margin-top: 0; }
 .det .sect { margin: 16px 0 8px; font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); }
 .det .sect:first-child { margin-top: 0; }
@@ -711,6 +718,11 @@ select.field.sel { width: auto; height: 28px; padding: 0 8px; font-size: 12.5px;
 .summary .box.on { background: var(--accInk); border-color: var(--accInk); }
 
 /* ---------- Meetings ---------- */
+
+/* Its heading is first only in the panel that hides it, and follows the page's lead: it keeps its
+   gap, as the Insights columns' headings do. */
+[data-region="ask-panel"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child { margin-top: 24px; }
 
 /* Ask about your meetings: the question on one line with its button; the answer reads as notes
    do, each citation a small button that opens its meeting. */
