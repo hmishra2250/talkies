@@ -1,0 +1,168 @@
+{
+ "parakeet-ultra-mlx": {
+  "G1": [
+   "pass",
+   "18.1% rel, \u0394 -1.62 pp [-2.31, -1.01], n=373"
+  ],
+  "G2": [
+   "pass",
+   "\u0394 +0.02 pp [-0.29, +0.30], n=500"
+  ],
+  "G3": [
+   "fail",
+   "1 new critical changes on 60/60 sentinels"
+  ],
+  "G4": [
+   "pass",
+   "0 vs shipped 2 false-text clips of 16"
+  ],
+  "G5": [
+   "pass",
+   "[parakeet-ultra-mlx] warm p95 143 ms vs shipped 159 ms (-16 ms)"
+  ],
+  "G6": [
+   "unresolved",
+   "no human correction-time measurement"
+  ]
+ },
+ "cohere2": {
+  "G1": [
+   "pass",
+   "29.9% rel, \u0394 -2.67 pp [-3.41, -2.01], n=373"
+  ],
+  "G2": [
+   "pass",
+   "\u0394 -1.10 pp [-1.56, -0.70], n=500"
+  ],
+  "G3": [
+   "fail",
+   "11 new critical changes on 60/60 sentinels"
+  ],
+  "G4": [
+   "pass",
+   "0 vs shipped 2 false-text clips of 16"
+  ],
+  "G5": [
+   "fail",
+   "[cohere2-mlx] warm p95 262 ms vs shipped 159 ms (+103 ms)"
+  ],
+  "G6": [
+   "unresolved",
+   "no human correction-time measurement"
+  ]
+ },
+ "cohere2-nano": {
+  "G1": [
+   "pass",
+   "23.4% rel, \u0394 -2.08 pp [-2.85, -1.41], n=373"
+  ],
+  "G2": [
+   "pass",
+   "\u0394 -0.52 pp [-0.97, -0.09], n=500"
+  ],
+  "G3": [
+   "fail",
+   "15 new critical changes on 60/60 sentinels"
+  ],
+  "G4": [
+   "pass",
+   "0 vs shipped 2 false-text clips of 16"
+  ],
+  "G5": [
+   "pass",
+   "[cohere2-nano-mlx] warm p95 70 ms vs shipped 159 ms (-89 ms)"
+  ],
+  "G6": [
+   "unresolved",
+   "no human correction-time measurement"
+  ]
+ },
+ "fritter-v1.4-onnx": {
+  "G1": [
+   "pass",
+   "25.8% rel, \u0394 -2.30 pp [-3.44, -1.10], n=373"
+  ],
+  "G2": [
+   "fail",
+   "\u0394 +1.22 pp [+0.64, +1.93], n=500"
+  ],
+  "G3": [
+   "fail",
+   "6 new critical changes on 60/60 sentinels"
+  ],
+  "G4": [
+   "pass",
+   "0 vs shipped 2 false-text clips of 16"
+  ],
+  "G5": [
+   "unresolved",
+   "no timing"
+  ],
+  "G6": [
+   "unresolved",
+   "no human correction-time measurement"
+  ]
+ },
+ "maya-transcribe": {
+  "H1": [
+   "fail",
+   "vs qwen3-asr-0.6b: 3.8% rel, \u0394 -1.15 [-4.25, +2.27] n=360; vs whisper-small-hi: 60.8% rel, \u0394 -51.92 [-60.78, -42.12] n=360"
+  ],
+  "H2": [
+   "fail",
+   "tutorial: \u0394 -3.28 [-6.43, -0.13]; conversational: \u0394 +2.30 [-3.13, +7.91]"
+  ],
+  "H3": [
+   "fail",
+   "15 vs stock Qwen 1"
+  ]
+ },
+ "srota-mixed": {
+  "H1": [
+   "fail",
+   "vs qwen3-asr-0.6b: -9.3% rel, \u0394 +2.84 [-1.65, +7.52] n=360; vs whisper-small-hi: 55.8% rel, \u0394 -47.66 [-56.05, -39.54] n=360"
+  ],
+  "H2": [
+   "fail",
+   "tutorial: \u0394 -14.29 [-20.78, -7.33]; conversational: \u0394 +15.49 [+10.15, +21.29]"
+  ],
+  "H3": [
+   "fail",
+   "15 vs stock Qwen 1"
+  ]
+ },
+ "srota-tutorial": {
+  "H1": [
+   "fail",
+   "vs qwen3-asr-0.6b: -43.0% rel, \u0394 +13.14 [+6.24, +20.71] n=360; vs whisper-small-hi: 49.8% rel, \u0394 -42.52 [-51.91, -32.72] n=360"
+  ],
+  "H2": [
+   "fail",
+   "tutorial: \u0394 -17.99 [-23.79, -12.03]; conversational: \u0394 +38.31 [+31.93, +44.85]"
+  ],
+  "H3": [
+   "fail",
+   "15 vs stock Qwen 1"
+  ]
+ },
+ "shruti": {
+  "H1": [
+   "fail",
+   "vs qwen3-asr-0.6b: -0.0% rel, \u0394 +0.01 [-3.16, +3.48] n=360; vs whisper-small-hi: 58.4% rel, \u0394 -49.90 [-58.52, -41.14] n=360"
+  ],
+  "H2": [
+   "fail",
+   "tutorial: \u0394 -14.21 [-19.08, -9.68]; conversational: \u0394 +8.46 [+4.92, +12.10]"
+  ],
+  "H3": [
+   "pass",
+   "0 vs stock Qwen 1"
+  ]
+ },
+ "qwen3-asr-0.6b": {
+  "H1": [
+   "pass",
+   "vs whisper-small-hi: 55.7% rel, \u0394 -47.53 [-54.80, -40.08] n=360"
+  ]
+ }
+}

@@ -1,0 +1,76 @@
+{
+ "meetings": {
+  "parakeet-v3-mlx": {
+   "meetings": {
+    "ami-ES2004a": 35.11,
+    "ami-IS1009a": 32.41,
+    "ami-ES2004d": 37.87,
+    "ami-IS1009d": 27.62
+   },
+   "failures": 0,
+   "complete": true,
+   "pooled_wer": 33.79,
+   "ref_words": 16749,
+   "hyp_words": 13573,
+   "wall_s": 105.3
+  },
+  "parakeet-ultra-mlx": {
+   "meetings": {
+    "ami-ES2004a": 35.42,
+    "ami-IS1009a": 31.78,
+    "ami-ES2004d": 38.07,
+    "ami-IS1009d": 26.26
+   },
+   "failures": 0,
+   "complete": true,
+   "pooled_wer": 33.46,
+   "ref_words": 16749,
+   "hyp_words": 13397,
+   "wall_s": 111.3
+  },
+  "cohere2-nano": {
+   "meetings": {
+    "ami-ES2004a": 34.71,
+    "ami-IS1009a": 40.55,
+    "ami-ES2004d": 35.28,
+    "ami-IS1009d": 27.02
+   },
+   "failures": 0,
+   "complete": true,
+   "pooled_wer": 33.47,
+   "ref_words": 16749,
+   "hyp_words": 13939,
+   "wall_s": 108.8
+  },
+  "cohere2": {
+   "meetings": {
+    "ami-ES2004a": 34.23,
+    "ami-IS1009a": 31.49,
+    "ami-ES2004d": 35.32,
+    "ami-IS1009d": 26.93
+   },
+   "failures": 0,
+   "complete": true,
+   "pooled_wer": 32.26,
+   "ref_words": 16749,
+   "hyp_words": 13687,
+   "wall_s": 266.0
+  }
+ },
+ "mlx_vs_reference": {
+  "cohere2-nano-mlx": {
+   "clips": 60,
+   "identical_texts": 57,
+   "word_disagreement_pct": 0.44,
+   "wer_reference_impl": 5.72,
+   "wer_mlx": 5.72
+  },
+  "cohere2-mlx": {
+   "clips": 60,
+   "identical_texts": 59,
+   "word_disagreement_pct": 0.0,
+   "wer_reference_impl": 4.75,
+   "wer_mlx": 4.75
+  }
+ }
+}
