@@ -1,13 +1,13 @@
 # Choosing Talkies’ on-device speech recognizer
 
-**10 December 2026. Keep Parakeet v3 for English dictation.** Cohere Nano earned a follow-up on the existing Mac. Parakeet Ultra missed the same zero-tolerance protected-token rule. Keep the 30 GB download cap while testing the candidates already on disk.
+**12 December 2026. Keep Parakeet v3 as the default.** The [Run 11 review and Mac memory replay](run11/README.md) cover Nano’s accuracy gains, remaining spelling errors, and the next test of project vocabulary.
 
 This record covers the recognizer that turns audio into words. The [dictation editor handbook](../dictation-editor/README.md) covers the downstream decision about which words to keep when someone changes their mind.
 
 ## Read the result
 
 1. The [original Run 10 report](run10/report.md) compares English, Hinglish and meetings. The [rules](run10/GATES.md), [gate decisions and confidence intervals](run10/gates.json), and [per-meeting and runtime comparisons](run10/extra.json) are snapshots of the original experiment.
-2. The [Nano follow-up protocol](nano-follow-up.md) specifies the candidate, controls, what counts as a harmful edit, and when a result can support promotion. It has yet to be scored.
+2. The [Nano follow-up protocol](nano-follow-up.md) specifies the candidate, controls, what counts as a harmful edit, and when a result can support promotion. Run 11 completed the machine checks. The listening panel and blind correction-time test remain open.
 3. The [fine-tuning proposal](run10/FINETUNE_PLAN.md) is a separate track. It needs verbatim transcripts of the user's own speech. A corrected transcript by itself supplies no blind timing comparison.
 
 ## Personalizing Nano on a user's speech
@@ -18,7 +18,7 @@ Before exporting training examples, assign train, development and test by record
 
 The first comparison should give frozen Nano and personalized Nano the same dictionary, formatter and repetition fallback, and retain v3 as the shipping baseline. The personal target in the original proposal is a 15 percentage-point gain in exact terms. Report results for familiar and held-out terms, false insertions when no term was spoken, and all existing release gates on the complete Mac build.
 
-## What the evidence supports
+## What Run 10 established
 
 | English recognizer | Technical and dictation WER | New protected-token misses on 60 clips | Warm p95 under 15 s |
 |---|---:|---:|---:|
