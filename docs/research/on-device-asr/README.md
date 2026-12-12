@@ -1,6 +1,8 @@
 # Choosing Talkies’ on-device speech recognizer
 
-**12 December 2026. Keep Parakeet v3 as the default.** The [Run 11 review and Mac memory replay](run11/README.md) cover Nano’s accuracy gains, remaining spelling errors, and the next test of project vocabulary.
+**13 December 2026. Keep Parakeet v3 as the default.** The [quiet-dictation search](search/RESULTS.md) covers audio processing, vocabulary, decoder settings and six public Nano fine-tuning runs.
+
+The [Run 11 review and Mac memory replay](run11/README.md) cover Nano’s accuracy gains, remaining spelling errors, and the next test of project vocabulary.
 
 This record covers the recognizer that turns audio into words. The [dictation editor handbook](../dictation-editor/README.md) covers the downstream decision about which words to keep when someone changes their mind.
 

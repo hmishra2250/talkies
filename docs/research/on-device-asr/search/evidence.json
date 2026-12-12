@@ -1,0 +1,1393 @@
+{
+  "adapter": {
+    "baseline_dev_loss": 0.19645348349586128,
+    "baseline_timing": {
+      "generation_cap_hits": 0,
+      "seconds": 4.133644996909425
+    },
+    "candidate_timing": {
+      "generation_cap_hits": 0,
+      "seconds": 3.5021980000310577
+    },
+    "history": [
+      {
+        "dev_loss": 0.19631515620276332,
+        "lr": 1e-05,
+        "seconds": 7.303971000015736,
+        "train_loss": 0.2413494341009937,
+        "updates": 40
+      },
+      {
+        "dev_loss": 0.19569193455390632,
+        "lr": 5e-05,
+        "seconds": 3.2170492919976823,
+        "train_loss": 0.2411997032519139,
+        "updates": 40
+      }
+    ],
+    "implementation_sha256": "6455d964986138f9d8eabccaf6d916dc883007ea84837cf02de3db22b37f4d7f",
+    "learning_rates": [
+      1e-05,
+      5e-05
+    ],
+    "limitations": [
+      "One public speaker; existing development data already exposed.",
+      "Split disjoint by recording day, prompt, reference and waveform.",
+      "Twenty clips give a limited, exploratory error estimate.",
+      "No personal adaptation or product quality conclusion."
+    ],
+    "promotion": false,
+    "provenance": {
+      "card_sha256": "3ea57325b8b633cb886c52339fcf9d6afcf75eba65626945bebd80f0415e7a11",
+      "dataset": "danielrosehill/Tech-Sentences",
+      "labels": "public read-aloud references",
+      "license": "CC BY 4.0",
+      "revision": "2031b9db",
+      "source_manifest_sha256": "45b26648ab6d1639a9eeb93a276f0d8b2cd78438d99ff44e1c2fc74241ca4748"
+    },
+    "scope": "public development rehearsal only",
+    "selected_dev_loss": 0.19569193455390632,
+    "selected_lr": 5e-05,
+    "split_counts": {
+      "dev": 10,
+      "test": 20,
+      "train": 40
+    },
+    "split_manifest_sha256": "e5876442cbae18413594af256fe2157b2c0893be508ee28fa12b371a3ca0b891",
+    "status": "complete",
+    "test": {
+      "baseline_errors": 11,
+      "baseline_wer": 3.3434650455927053,
+      "better_clips": 0,
+      "candidate_errors": 11,
+      "candidate_wer": 3.3434650455927053,
+      "clips": 20,
+      "delta_pp": 0.0,
+      "exact_terms_correct": 16,
+      "paired_ci95": [
+        0.0,
+        0.0
+      ],
+      "terms_gained": 0,
+      "terms_lost": 0,
+      "words": 329,
+      "worse_clips": 0
+    },
+    "wall_seconds": 21.651662125019357
+  },
+  "additional_review": {
+    "audit_sha256": "03c8eabcb9b2feb5bcd3fc780a6aed4944981f5c9dd284faf6409198deede12f",
+    "development": {
+      "nano-c2": {
+        "added": {
+          "QUANTITY_CONTEXT_REVIEW": 1
+        },
+        "cleared": {
+          "CODE_CHANGED": 1,
+          "QUANTITY_CHANGED": 1,
+          "QUANTITY_CONTEXT_REVIEW": 1
+        },
+        "lines_with_added_categories": 1,
+        "lines_with_cleared_categories": 2
+      },
+      "signal": {
+        "clips": 110,
+        "full_scale": 0,
+        "median_peak_dbfs": -31.29,
+        "quiet": 110
+      },
+      "v3": {
+        "added": {
+          "NEGATION_CHANGED": 1,
+          "NEGATION_CONTEXT_REVIEW": 1
+        },
+        "cleared": {
+          "NEGATION_CHANGED": 1,
+          "NEGATION_CONTEXT_REVIEW": 1,
+          "QUANTITY_CONTEXT_REVIEW": 1
+        },
+        "lines_with_added_categories": 2,
+        "lines_with_cleared_categories": 3
+      }
+    },
+    "public": {
+      "nano-c2": {
+        "added": {},
+        "cleared": {},
+        "lines_with_added_categories": 0,
+        "lines_with_cleared_categories": 0
+      },
+      "signal": {
+        "clips": 276,
+        "full_scale": 0,
+        "median_peak_dbfs": -6.38,
+        "quiet": 3
+      },
+      "v3": {
+        "added": {},
+        "cleared": {},
+        "lines_with_added_categories": 0,
+        "lines_with_cleared_categories": 0
+      }
+    },
+    "scope": "post-selection warnings only, no reranking"
+  },
+  "code": {
+    "batch.py": "2fe8a8711178a1e954a2bcef900b1a052ce0d4537635e50d4e6d0899e33be5c3",
+    "decoder.py": "33c689d2a0dc0ef68ab2ea0a30b21879a7bfec78ce1af06c9997cc3731e0a4bc",
+    "lexicon.py": "0d2f91f376b9b8c71994ebed9a1147c040200fe17704e3c04ff2cff132d7bee8",
+    "search.py": "968ffc28d754e165134239d3f5ba78a9547d3de6e74c81ae39824045d326cedf",
+    "sound.py": "00783b244deef82f77c264bda622c74ac55faa1dacf079d9e0dd3e602b51f348"
+  },
+  "level": {
+    "clips": 140,
+    "lock": {
+      "choices": "46f5566b8605d6d8c8e9ad0f24749ae72d942f78dc041fdfe365f2fc70aa8d03",
+      "code": "7e27269bb24dec2a004a797be0eb2d989184435409ef6ae22b960e7d706e19b1",
+      "inputs": "49101fc2ff899120ed6767b46daed29428b8cf14bb0a414d170082cfa1422586",
+      "protocol": "2f30a09ef63a78ad7413d103a78f29e69c5c8ccf49214d02edfb3dacdb5a7cc5",
+      "public": "bb61b24179deadf294c69d34c70d000b9ce7241deaea08e46cfb78cf13733e21"
+    },
+    "nano-c2": {
+      "filter": {
+        "better": 2,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -0.2,
+          0.32
+        ],
+        "errors": 98,
+        "false_speech": 0,
+        "gained": 1,
+        "lost": 1,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 58,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 6.203,
+        "words": 1580,
+        "worse": 3
+      },
+      "full": {
+        "better": 2,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -0.2,
+          0.32
+        ],
+        "errors": 98,
+        "false_speech": 0,
+        "gained": 1,
+        "lost": 1,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 58,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 6.203,
+        "words": 1580,
+        "worse": 3
+      },
+      "gain": {
+        "better": 2,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -0.2,
+          0.32
+        ],
+        "errors": 98,
+        "false_speech": 0,
+        "gained": 1,
+        "lost": 1,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 58,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 6.203,
+        "words": 1580,
+        "worse": 3
+      },
+      "normal": {
+        "better": 1,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -0.13,
+          0.26
+        ],
+        "errors": 98,
+        "false_speech": 0,
+        "gained": 1,
+        "lost": 1,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 58,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 6.203,
+        "words": 1580,
+        "worse": 2
+      },
+      "quiet": {
+        "better": 0,
+        "d2_edits": 0,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 97,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 58,
+        "unsupported": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 6.139,
+        "words": 1580,
+        "worse": 0
+      }
+    },
+    "peak_dbfs": -31.3,
+    "v3": {
+      "filter": {
+        "better": 26,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -3.09,
+          -0.31
+        ],
+        "errors": 130,
+        "false_speech": 0,
+        "gained": 7,
+        "lost": 3,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 45,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 3,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 4
+        },
+        "wer": 8.228,
+        "words": 1580,
+        "worse": 11
+      },
+      "full": {
+        "better": 27,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -3.32,
+          -0.55
+        ],
+        "errors": 126,
+        "false_speech": 0,
+        "gained": 8,
+        "lost": 2,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 47,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 3,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 4
+        },
+        "wer": 7.975,
+        "words": 1580,
+        "worse": 10
+      },
+      "gain": {
+        "better": 24,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -2.81,
+          -0.06
+        ],
+        "errors": 134,
+        "false_speech": 0,
+        "gained": 7,
+        "lost": 3,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 45,
+        "unsupported": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 3
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 3
+        },
+        "wer": 8.481,
+        "words": 1580,
+        "worse": 11
+      },
+      "normal": {
+        "better": 24,
+        "d2_edits": 0,
+        "delta_ci95": [
+          -2.73,
+          -0.24
+        ],
+        "errors": 133,
+        "false_speech": 0,
+        "gained": 9,
+        "lost": 4,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 46,
+        "unsupported": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {
+            "QUANTITY_CHANGED": 3
+          },
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 3
+        },
+        "wer": 8.418,
+        "words": 1580,
+        "worse": 9
+      },
+      "quiet": {
+        "better": 0,
+        "d2_edits": 0,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 157,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "terms": 41,
+        "unsupported": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 9.937,
+        "words": 1580,
+        "worse": 0
+      }
+    }
+  },
+  "public": {
+    "lock": {
+      "choices": "46f5566b8605d6d8c8e9ad0f24749ae72d942f78dc041fdfe365f2fc70aa8d03",
+      "cohort": "958674de4623a4d9f3a870127535d74f1b14e702a3460524b2549e52d1f663fb",
+      "validator": "658be9be61553800a83eea5af45ff2ec204be64443d89a09f8eddfca6867bdda"
+    },
+    "matched": {
+      "expanded_guard": {
+        "nano-c2": {
+          "better": 38,
+          "d2_edits": 0,
+          "delta_ci95": [
+            -1.64,
+            -0.16
+          ],
+          "errors": 137,
+          "false_speech": 0,
+          "gained": 14,
+          "lost": 4,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 91.7,
+          "p95_ms": 172.5,
+          "terms": 58,
+          "unsupported": 0,
+          "wer": 4.447,
+          "words": 3081,
+          "worse": 20
+        },
+        "v3": {
+          "better": 0,
+          "d2_edits": 0,
+          "delta_ci95": [
+            0.0,
+            0.0
+          ],
+          "errors": 165,
+          "false_speech": 2,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 129.2,
+          "p95_ms": 158.2,
+          "terms": 48,
+          "unsupported": 0,
+          "wer": 5.355,
+          "words": 3081,
+          "worse": 0
+        }
+      },
+      "guard": {
+        "nano-c2": {
+          "better": 38,
+          "d2_edits": 0,
+          "delta_ci95": [
+            -1.64,
+            -0.16
+          ],
+          "errors": 137,
+          "false_speech": 0,
+          "gained": 14,
+          "lost": 4,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 91.6,
+          "p95_ms": 172.5,
+          "terms": 58,
+          "unsupported": 0,
+          "wer": 4.447,
+          "words": 3081,
+          "worse": 20
+        },
+        "v3": {
+          "better": 0,
+          "d2_edits": 0,
+          "delta_ci95": [
+            0.0,
+            0.0
+          ],
+          "errors": 165,
+          "false_speech": 2,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 129.1,
+          "p95_ms": 158.2,
+          "terms": 48,
+          "unsupported": 0,
+          "wer": 5.355,
+          "words": 3081,
+          "worse": 0
+        }
+      },
+      "off": {
+        "nano-c2": {
+          "better": 40,
+          "d2_edits": 0,
+          "delta_ci95": [
+            -1.75,
+            -0.32
+          ],
+          "errors": 137,
+          "false_speech": 0,
+          "gained": 16,
+          "lost": 4,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 91.5,
+          "p95_ms": 172.4,
+          "terms": 58,
+          "unsupported": 0,
+          "wer": 4.447,
+          "words": 3081,
+          "worse": 19
+        },
+        "v3": {
+          "better": 0,
+          "d2_edits": 0,
+          "delta_ci95": [
+            0.0,
+            0.0
+          ],
+          "errors": 169,
+          "false_speech": 2,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 129.0,
+          "p95_ms": 158.1,
+          "terms": 46,
+          "unsupported": 0,
+          "wer": 5.485,
+          "words": 3081,
+          "worse": 0
+        }
+      }
+    },
+    "results": {
+      "nano-c2": {
+        "blocked": [
+          "word errors"
+        ],
+        "control": {
+          "better": 0,
+          "d2_edits": 0,
+          "delta_ci95": [
+            0.0,
+            0.0
+          ],
+          "errors": 137,
+          "false_speech": 0,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 91.5,
+          "p95_ms": 172.4,
+          "terms": 58,
+          "unsupported": 0,
+          "wer": 4.447,
+          "words": 3081,
+          "worse": 0
+        },
+        "control_load_s": 0.4490093330387026,
+        "control_peak_mb": 1098.9077377319336,
+        "control_slices": {
+          "accented": {
+            "better": 0,
+            "clips": 40,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 37,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 87.6,
+            "p95_ms": 171.2,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 9.946,
+            "words": 372,
+            "worse": 0
+          },
+          "silence": {
+            "better": 0,
+            "clips": 16,
+            "d2_edits": 0,
+            "errors": 0,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 30.7,
+            "p95_ms": 61.3,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": null,
+            "words": 0,
+            "worse": 0
+          },
+          "technical": {
+            "better": 0,
+            "clips": 100,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 61,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 98.6,
+            "p95_ms": 152.2,
+            "terms": 58,
+            "unsupported": 0,
+            "wer": 5.05,
+            "words": 1208,
+            "worse": 0
+          },
+          "unseen-clean": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 10,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 81.3,
+            "p95_ms": 157.9,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 1.412,
+            "words": 708,
+            "worse": 0
+          },
+          "unseen-other": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 29,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 96.4,
+            "p95_ms": 187.4,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 3.657,
+            "words": 793,
+            "worse": 0
+          }
+        },
+        "quiet_only": {
+          "better": 0,
+          "delta_ci95": [
+            0.0,
+            0.1
+          ],
+          "errors": 138,
+          "false_speech": 0,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "routed": 3,
+          "terms": 58,
+          "wer": 4.479,
+          "words": 3081,
+          "worse": 1
+        },
+        "trial": {
+          "better": 1,
+          "d2_edits": 0,
+          "delta_ci95": [
+            -0.06,
+            0.2
+          ],
+          "errors": 139,
+          "false_speech": 0,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 91.4,
+          "p95_ms": 175.0,
+          "terms": 58,
+          "unsupported": 0,
+          "wer": 4.512,
+          "words": 3081,
+          "worse": 3
+        },
+        "trial_load_s": 0.4490093330387026,
+        "trial_peak_mb": 1098.9077377319336,
+        "trial_slices": {
+          "accented": {
+            "better": 0,
+            "clips": 40,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              1.42
+            ],
+            "errors": 39,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 79.8,
+            "p95_ms": 151.3,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 10.484,
+            "words": 372,
+            "worse": 2
+          },
+          "silence": {
+            "better": 0,
+            "clips": 16,
+            "d2_edits": 0,
+            "errors": 0,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 34.5,
+            "p95_ms": 62.7,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": null,
+            "words": 0,
+            "worse": 0
+          },
+          "technical": {
+            "better": 1,
+            "clips": 100,
+            "d2_edits": 0,
+            "delta_ci95": [
+              -0.25,
+              0.0
+            ],
+            "errors": 60,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 96.2,
+            "p95_ms": 160.0,
+            "terms": 58,
+            "unsupported": 0,
+            "wer": 4.967,
+            "words": 1208,
+            "worse": 0
+          },
+          "unseen-clean": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 10,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 85.6,
+            "p95_ms": 169.0,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 1.412,
+            "words": 708,
+            "worse": 0
+          },
+          "unseen-other": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.41
+            ],
+            "errors": 30,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 100.0,
+            "p95_ms": 183.1,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 3.783,
+            "words": 793,
+            "worse": 1
+          }
+        }
+      },
+      "v3": {
+        "blocked": [],
+        "control": {
+          "better": 0,
+          "d2_edits": 0,
+          "delta_ci95": [
+            0.0,
+            0.0
+          ],
+          "errors": 169,
+          "false_speech": 2,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 129.0,
+          "p95_ms": 158.1,
+          "terms": 46,
+          "unsupported": 0,
+          "wer": 5.485,
+          "words": 3081,
+          "worse": 0
+        },
+        "control_load_s": 1.4208962499978952,
+        "control_peak_mb": 2238.5016479492188,
+        "control_slices": {
+          "accented": {
+            "better": 0,
+            "clips": 40,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 46,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 127.8,
+            "p95_ms": 157.6,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 12.366,
+            "words": 372,
+            "worse": 0
+          },
+          "silence": {
+            "better": 0,
+            "clips": 16,
+            "d2_edits": 0,
+            "errors": 0,
+            "false_speech": 2,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 125.0,
+            "p95_ms": 229.8,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": null,
+            "words": 0,
+            "worse": 0
+          },
+          "technical": {
+            "better": 0,
+            "clips": 100,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 87,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 132.7,
+            "p95_ms": 157.7,
+            "terms": 46,
+            "unsupported": 0,
+            "wer": 7.202,
+            "words": 1208,
+            "worse": 0
+          },
+          "unseen-clean": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 13,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 125.6,
+            "p95_ms": 153.2,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 1.836,
+            "words": 708,
+            "worse": 0
+          },
+          "unseen-other": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 23,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 124.4,
+            "p95_ms": 166.6,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 2.9,
+            "words": 793,
+            "worse": 0
+          }
+        },
+        "quiet_only": {
+          "better": 1,
+          "delta_ci95": [
+            -0.2,
+            0.0
+          ],
+          "errors": 167,
+          "false_speech": 1,
+          "gained": 0,
+          "lost": 0,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "routed": 3,
+          "terms": 46,
+          "wer": 5.42,
+          "words": 3081,
+          "worse": 0
+        },
+        "trial": {
+          "better": 4,
+          "d2_edits": 0,
+          "delta_ci95": [
+            -0.33,
+            0.3
+          ],
+          "errors": 169,
+          "false_speech": 0,
+          "gained": 4,
+          "lost": 2,
+          "new_blank": 0,
+          "new_critical": 0,
+          "new_false_speech": 0,
+          "p50_ms": 133.8,
+          "p95_ms": 165.4,
+          "terms": 48,
+          "unsupported": 0,
+          "wer": 5.485,
+          "words": 3081,
+          "worse": 5
+        },
+        "trial_load_s": 1.4208962499978952,
+        "trial_peak_mb": 2238.5016479492188,
+        "trial_slices": {
+          "accented": {
+            "better": 1,
+            "clips": 40,
+            "d2_edits": 0,
+            "delta_ci95": [
+              -1.73,
+              0.0
+            ],
+            "errors": 44,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 131.6,
+            "p95_ms": 160.3,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 11.828,
+            "words": 372,
+            "worse": 0
+          },
+          "silence": {
+            "better": 0,
+            "clips": 16,
+            "d2_edits": 0,
+            "errors": 0,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 130.2,
+            "p95_ms": 167.2,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": null,
+            "words": 0,
+            "worse": 0
+          },
+          "technical": {
+            "better": 3,
+            "clips": 100,
+            "d2_edits": 0,
+            "delta_ci95": [
+              -0.67,
+              0.73
+            ],
+            "errors": 87,
+            "false_speech": 0,
+            "gained": 4,
+            "lost": 2,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 139.5,
+            "p95_ms": 161.5,
+            "terms": 48,
+            "unsupported": 0,
+            "wer": 7.202,
+            "words": 1208,
+            "worse": 3
+          },
+          "unseen-clean": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.0
+            ],
+            "errors": 13,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 129.4,
+            "p95_ms": 158.8,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 1.836,
+            "words": 708,
+            "worse": 0
+          },
+          "unseen-other": {
+            "better": 0,
+            "clips": 60,
+            "d2_edits": 0,
+            "delta_ci95": [
+              0.0,
+              0.65
+            ],
+            "errors": 25,
+            "false_speech": 0,
+            "gained": 0,
+            "lost": 0,
+            "new_blank": 0,
+            "new_critical": 0,
+            "new_false_speech": 0,
+            "p50_ms": 131.0,
+            "p95_ms": 168.7,
+            "terms": 0,
+            "unsupported": 0,
+            "wer": 3.153,
+            "words": 793,
+            "worse": 2
+          }
+        }
+      }
+    }
+  },
+  "robust": {
+    "baseline_dev": {
+      "mean": 0.194615933993191,
+      "quiet": 0.19177275668577445,
+      "raw": 0.19745911130060753
+    },
+    "history": [
+      {
+        "dev": {
+          "mean": 0.18652698234654963,
+          "quiet": 0.18390863485789546,
+          "raw": 0.1891453298352038
+        },
+        "epoch": 1,
+        "lr": 0.0001,
+        "quiet_augmentation": false,
+        "train_loss": 0.24468747287821316
+      },
+      {
+        "dev": {
+          "mean": 0.1685619037792397,
+          "quiet": 0.16775723094663894,
+          "raw": 0.16936657661184049
+        },
+        "epoch": 2,
+        "lr": 0.0001,
+        "quiet_augmentation": false,
+        "train_loss": 0.19101100378014962
+      },
+      {
+        "dev": {
+          "mean": 0.18721663554606494,
+          "quiet": 0.18454448760409528,
+          "raw": 0.1898887834880346
+        },
+        "epoch": 1,
+        "lr": 0.0001,
+        "quiet_augmentation": true,
+        "train_loss": 0.23921353995363462
+      },
+      {
+        "dev": {
+          "mean": 0.16844648030625348,
+          "quiet": 0.16737929896529144,
+          "raw": 0.16951366164721549
+        },
+        "epoch": 2,
+        "lr": 0.0001,
+        "quiet_augmentation": true,
+        "train_loss": 0.18996314339441597
+      },
+      {
+        "dev": {
+          "mean": 0.1692039597061618,
+          "quiet": 0.16839704831363633,
+          "raw": 0.17001087109868726
+        },
+        "epoch": 1,
+        "lr": 0.0003,
+        "quiet_augmentation": false,
+        "train_loss": 0.22848371682252036
+      },
+      {
+        "dev": {
+          "mean": 0.16178942866584595,
+          "quiet": 0.16115346484972784,
+          "raw": 0.16242539248196408
+        },
+        "epoch": 2,
+        "lr": 0.0003,
+        "quiet_augmentation": false,
+        "train_loss": 0.1382143261760939
+      },
+      {
+        "dev": {
+          "mean": 0.16952533745400916,
+          "quiet": 0.16807766658409187,
+          "raw": 0.17097300832392648
+        },
+        "epoch": 1,
+        "lr": 0.0003,
+        "quiet_augmentation": true,
+        "train_loss": 0.22724366113077848
+      },
+      {
+        "dev": {
+          "mean": 0.15472164102538954,
+          "quiet": 0.15395527800622708,
+          "raw": 0.15548800404455201
+        },
+        "epoch": 2,
+        "lr": 0.0003,
+        "quiet_augmentation": true,
+        "train_loss": 0.1362613527549547
+      }
+    ],
+    "implementation_sha256": "24cb1febf212ad6789093090a583d7b4c469c17ad77898fc3e78e42650fe99f7",
+    "license": "CC BY 4.0",
+    "promotion": false,
+    "quiet_factor": 0.04,
+    "scope": "public previously exposed technical read-aloud data; one speaker; exploratory",
+    "selected": {
+      "epoch": 2,
+      "lr": 0.0003,
+      "quiet_augmentation": true
+    },
+    "selected_mean_dev_loss": 0.15472164102538954,
+    "selection": "minimum mean raw+quiet development loss, including unchanged baseline",
+    "source_manifest_sha256": "45b26648ab6d1639a9eeb93a276f0d8b2cd78438d99ff44e1c2fc74241ca4748",
+    "split_counts": {
+      "dev": 24,
+      "test": 30,
+      "train": 100
+    },
+    "splits_sha256": "01a52de666d046358b683157c4908dbfd2a54a8f152e11960b1d15cafb21f202",
+    "status": "complete",
+    "test": {
+      "quiet": {
+        "baseline_errors": 24,
+        "baseline_timing": {
+          "generation_cap_hits": 0,
+          "seconds": 6.52790991787333
+        },
+        "baseline_wer": 5.3097345132743365,
+        "better_clips": 1,
+        "candidate_errors": 26,
+        "candidate_timing": {
+          "generation_cap_hits": 0,
+          "seconds": 6.368570082704537
+        },
+        "candidate_wer": 5.752212389380531,
+        "clips": 30,
+        "critical_recovered": 0,
+        "delta_pp": 0.4424778761061947,
+        "exact_terms_correct": 24,
+        "new_critical_misses": 0,
+        "paired_ci95": [
+          -0.970873786407767,
+          1.834862385321101
+        ],
+        "terms_gained": 2,
+        "terms_lost": 2,
+        "words": 452,
+        "worse_clips": 2
+      },
+      "raw": {
+        "baseline_errors": 30,
+        "baseline_timing": {
+          "generation_cap_hits": 0,
+          "seconds": 7.257773665885907
+        },
+        "baseline_wer": 6.6371681415929205,
+        "better_clips": 2,
+        "candidate_errors": 31,
+        "candidate_timing": {
+          "generation_cap_hits": 0,
+          "seconds": 6.5463442909531295
+        },
+        "candidate_wer": 6.8584070796460175,
+        "clips": 30,
+        "critical_recovered": 0,
+        "delta_pp": 0.22123893805309736,
+        "exact_terms_correct": 24,
+        "new_critical_misses": 0,
+        "paired_ci95": [
+          -1.3054830287206267,
+          1.7167381974248928
+        ],
+        "terms_gained": 2,
+        "terms_lost": 2,
+        "words": 452,
+        "worse_clips": 2
+      }
+    },
+    "wall_seconds": 133.8925014170236
+  },
+  "vocabulary": {
+    "base_revision": "41a902a9e9599279a754ce7a6750b948021e98ea",
+    "documents": [
+      "README.md",
+      "docs/guide.md",
+      "docs/architecture.md",
+      "docs/mcp.md"
+    ],
+    "existing_vocabulary_sha256": "228813ff62cb985bec0e21ded2772f137e1c5784d8c5eb37c46e9dede85e70ac",
+    "expanded_terms": [
+      "Debian",
+      "GNOME",
+      "GitHub",
+      "Kubernetes",
+      "NVIDIA",
+      "Ollama",
+      "OpenAI",
+      "Parakeet",
+      "PostgreSQL",
+      "PyAV",
+      "Python",
+      "SQLite",
+      "Talkies",
+      "TypeScript",
+      "Ubuntu",
+      "Wayland",
+      "Whisper",
+      "Xorg"
+    ],
+    "guard_sha256": "62d06d16972b7235ecacacc485700ac1abfeb62f60575896edcc4029fb7bdb8a",
+    "scope": "development glossary enriched for previous errors; no independent outcome",
+    "system_word_list_sha256": "be41ad97963bf8dabedd5871d5d691596175269d540956b0f9965a885c2bbab9"
+  }
+}

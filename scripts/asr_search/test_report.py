@@ -57,3 +57,24 @@ def test_fallback_exception_even_if_status_ok():
     verify_fallbacks([{}, {"engine_meta": {"fallback_failures": 0}}])
     with pytest.raises(ValueError, match="fallback failed"):
         verify_fallbacks([{"status": "ok", "engine_meta": {"fallback_failures": 1}}])
+
+
+def test_level_preserves_source_and_refuses_mutation(tmp_path):
+    import wave
+
+    import numpy as np
+    from level import DB, attenuate
+
+    src, dst = tmp_path / "src.wav", tmp_path / "dst.wav"
+    with wave.open(str(src), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(np.array([-12345, 0, 5432], dtype="<i2").tobytes())
+    original = src.read_bytes()
+    assert attenuate(src, dst) == attenuate(src, dst)
+    assert src.read_bytes() == original
+    with wave.open(str(dst)) as wav:
+        data = np.frombuffer(wav.readframes(wav.getnframes()), "<i2")
+    assert len(data) == 3 and min(data) == -round(32768 * 10 ** (DB / 20))
+    dst.write_bytes(original)
+    with pytest.raises(ValueError, match="Changed stress signal"):
+        attenuate(src, dst)

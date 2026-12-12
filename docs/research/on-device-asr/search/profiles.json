@@ -1,0 +1,22 @@
+{
+  "release": false,
+  "default_changed": false,
+  "profiles": {
+    "nano-c2": {
+      "id": "7b854af331e1a9ac",
+      "engine": "nano-c2",
+      "audio": "denoise3_peak6",
+      "rule": "expanded_guard",
+      "public_blockers": [
+        "word errors"
+      ]
+    },
+    "v3": {
+      "id": "2c6eff81110094bf",
+      "engine": "v3",
+      "audio": "lowcut60_peak6",
+      "rule": "expanded_guard",
+      "public_blockers": []
+    }
+  }
+}
