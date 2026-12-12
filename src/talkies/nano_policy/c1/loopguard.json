@@ -1,0 +1,18 @@
+{
+ "status": "frozen for candidate nano-full-c1 (set on development audio: 300 Tech-Sentences development takes, 40 synthetic real-repetition clips, AMI TS3003c/d; roughly twice the highest value seen on real speech)",
+ "thresholds": {
+  "word_run": 12,
+  "phrase_reps": 6,
+  "phrase_words": 24,
+  "chars_per_s": 45,
+  "min_chars": 150,
+  "long_token": 30
+ },
+ "development_maxima": {
+  "word_run": 6,
+  "phrase_reps": 4,
+  "phrase_words": 8,
+  "chars_per_s": 23.2,
+  "long_token": 2
+ }
+}

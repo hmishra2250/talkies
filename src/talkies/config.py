@@ -64,11 +64,13 @@ class TranscriptionConfig:
     # (faster, more accurate), Whisper small.en for English on a working NVIDIA GPU, else
     # Whisper (see transcriber.candidates). Or a Whisper model ("whisper:small.en",
     # "large-v3-turbo") or a Parakeet one ("parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v2").
+    # "cohere-transcribe-2.0-nano" is experimental and only ever chosen by name (nano.py).
     model: str = "auto"
     # The model meetings are transcribed with, while they record, when they are saved and when
     # transcribed again: empty for the one dictation uses, or a model named as ``model`` is.
     # A Whisper on the GPU for quick dictation and Parakeet on the CPU for meetings, say.
-    # Voice notes use dictation's.
+    # Voice notes use dictation's. With Nano for dictation, empty means Parakeet v3, for
+    # meetings and voice notes alike (nano.meetings_model).
     meeting_model: str = ""
     device: str = "auto"
     compute_type: str = "auto"
@@ -408,7 +410,9 @@ channels = 1
 [transcription]
 # Benchmark other models on corrected recordings before changing the default.
 # "auto" uses Parakeet v3 when installed (faster and more accurate; English and 24 other European
-# languages), Whisper small.en for English on an NVIDIA GPU, else Whisper.
+# languages), Whisper small.en for English on an NVIDIA GPU, else Whisper. Experimental, and
+# never picked by "auto": "cohere-transcribe-2.0-nano" (English dictation on Apple silicon;
+# meetings and voice notes stay on Parakeet v3; `talkies download-model` it first).
 model = "auto"
 # The model meetings are transcribed with: empty for the one above, or a model named as above
 # ("parakeet-tdt-0.6b-v3", "whisper:small.en"). Settings, Meetings.

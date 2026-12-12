@@ -105,14 +105,22 @@ def candidates(config: TranscriptionConfig) -> list[str]:
     left out) in half the time or less (0.17 s against 0.34 s for 5 s of speech, 1.1 s
     against 3.5 s for a minute). A Parakeet or Qwen3-ASR model by name has Whisper behind it.
     "auto" never picks Qwen3-ASR: it is chosen by name (Settings suggests it for Hindi).
+
+    Nor does it ever pick Cohere Transcribe 2 Nano (experimental, nano.py): chosen by name, it
+    has Parakeet v3 then Whisper behind it, and for a language other than English it isn't
+    used at all (what "auto" would pick is).
     """
 
-    from . import parakeet, qwen
+    from . import nano, parakeet, qwen
 
     model = config.model
     whisper = whisper_stand_in(config)
     if model.startswith("whisper:"):
         return [model.removeprefix("whisper:")]
+    if nano.is_nano(model):
+        if not nano.speaks(config.language):
+            return candidates(replace(config, model="auto"))  # English only
+        return [model, parakeet.DEFAULT, whisper]
     if model != "auto":
         return [model, whisper] if parakeet.is_parakeet(model) or qwen.is_qwen(model) else [model]
     hears = config.language == AUTO_LANGUAGE  # v3 hears which of its languages is spoken
@@ -135,13 +143,30 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
     ran. Offline it must already be downloaded; online, loading fetches it.
     """
 
-    from . import parakeet, qwen
+    from . import nano, parakeet, qwen
 
     names = candidates(config)
     if config.model != "auto" and not (
-        parakeet.is_parakeet(config.model) or qwen.is_qwen(config.model)
+        parakeet.is_parakeet(config.model)
+        or qwen.is_qwen(config.model)
+        or nano.is_nano(config.model)
     ):
         return names[0]  # Whisper by choice, even where Parakeet runs
+    if strict and nano.is_nano(config.model):
+        if not nano.speaks(config.language):
+            raise ModelUnavailableError(f"{config.model} is used for English only")
+        if reason := nano.unsupported():
+            raise ModelUnavailableError(f"{config.model} cannot run here: {reason}")
+        if not nano.runtime_installed():
+            raise ModelUnavailableError(
+                f"{config.model} cannot run here: its runtime is not installed; run "
+                f"talkies download-model {config.model}"
+            )
+        if not nano.weights_here():
+            raise ModelUnavailableError(
+                f"{config.model} is not downloaded; run talkies download-model {config.model}"
+            )
+        return config.model
     if strict and qwen.is_qwen(config.model):
         if reason := qwen.unsupported():
             raise ModelUnavailableError(f"{config.model} cannot run here: {reason}")
@@ -168,21 +193,44 @@ def resolve_model(config: TranscriptionConfig, *, strict: bool = False) -> str:
         return config.model
     for name in names:
         if model_available(name):
+            if nano.is_nano(config.model) and name != config.model:
+                _nano_not_used(config, name)
             return name
+    if nano.is_nano(config.model):
+        _nano_not_used(config, whisper_stand_in(config))
     if config.model != "auto":
         LOG.warning("%s is not installed or downloaded; using Whisper", config.model)
     return whisper_stand_in(config)
 
 
+_NANO_LOGGED: set[tuple[str, str]] = set()
+
+
+def _nano_not_used(config: TranscriptionConfig, instead: str) -> None:
+    """Say once (per reason) why Nano, chosen by name, isn't what dictation uses."""
+
+    from . import nano
+
+    if not nano.speaks(config.language):
+        reason = f"it is used for English only, and the language is {config.language or 'any'}"
+    else:
+        reason = nano.why_unavailable() or "it isn't available"
+    if (reason, instead) not in _NANO_LOGGED:
+        _NANO_LOGGED.add((reason, instead))
+        LOG.warning("%s isn't used: %s; using %s", config.model, reason, instead)
+
+
 def model_available(name: str) -> bool:
     """Installed and downloaded, so it loads without the network."""
 
-    from . import parakeet, qwen
+    from . import nano, parakeet, qwen
 
     if parakeet.is_parakeet(name):
         return parakeet.available(name)
     if qwen.is_qwen(name):
         return qwen.available(name)
+    if nano.is_nano(name):
+        return nano.available(name)
     return whisper_installed(name)
 
 
@@ -198,9 +246,19 @@ def make_transcriber(
     model's under its name.
     """
 
-    from . import parakeet, qwen
+    from . import nano, parakeet, qwen
 
     resolved = replace(config, model=resolve_model(config, strict=strict))
+    if nano.is_nano(resolved.model):
+        engine = nano.NanoTranscriber(resolved)
+        if not fallback or strict:
+            return engine
+        # Nano failing to load hands over to Parakeet v3, then Whisper.
+        return ParakeetOrWhisper(
+            engine,
+            replace(resolved, model=whisper_stand_in(config)),
+            stand_in=replace(resolved, model=parakeet.DEFAULT),
+        )
     if parakeet.is_parakeet(resolved.model) or qwen.is_qwen(resolved.model):
         engine = (
             qwen.QwenTranscriber(resolved)
@@ -248,11 +306,21 @@ class ParakeetOrWhisper:
 
     resolve_model picks Parakeet before it has loaded, so a failure that only shows on loading
     is caught here; without it every dictation would retry the same failing load.
+
+    ``stand_in`` (Parakeet v3, behind the experimental Nano) comes first when it is downloaded:
+    the engine failing to load hands over to it, and it failing too to Whisper.
     """
 
-    def __init__(self, parakeet: Any, whisper: TranscriptionConfig) -> None:
+    def __init__(
+        self,
+        parakeet: Any,
+        whisper: TranscriptionConfig,
+        *,
+        stand_in: TranscriptionConfig | None = None,
+    ) -> None:
         self._engine = parakeet
         self._whisper = whisper
+        self._stand_in = stand_in
         self._lock = Lock()
 
     @property
@@ -273,24 +341,36 @@ class ParakeetOrWhisper:
 
     def load(self) -> None:
         engine = self._engine
+        stand_in = None
         try:
             engine.load()
             return
         except Exception:
-            if isinstance(engine, Transcriber) or not whisper_installed(self._whisper.model):
+            if self._stand_in is not None and model_available(self._stand_in.model):
+                stand_in = self._stand_in
+            elif isinstance(engine, Transcriber) or not whisper_installed(self._whisper.model):
                 raise
             LOG.exception(
-                "%s could not load; using Whisper %s instead",
+                "%s could not load; using %s instead",
                 engine.config.model,
-                self._whisper.model,
+                stand_in.model if stand_in else f"Whisper {self._whisper.model}",
             )
         with self._lock:
             if self._engine is engine:
-                self._engine = Transcriber(self._whisper)
+                if stand_in is not None:
+                    from . import parakeet
+
+                    self._engine = parakeet.ParakeetTranscriber(stand_in)
+                    self._stand_in = None  # should it fail too: Whisper
+                else:
+                    self._engine = Transcriber(self._whisper)
                 try:
                     engine.close()
                 except Exception:  # noqa: BLE001 - only letting go of what never loaded
                     LOG.debug("Closing the failed Parakeet", exc_info=True)
+        if stand_in is not None:
+            self.load()  # v3, then Whisper should it fail too
+            return
         self._engine.load()
 
     def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
@@ -315,6 +395,19 @@ class ParakeetOrWhisper:
 
     def close(self) -> None:
         self._engine.close()
+
+    def reset_stats(self) -> None:
+        """The engine's counts start afresh for a dictation (Nano keeps some; others none)."""
+
+        reset = getattr(self._engine, "reset_stats", None)
+        if reset is not None:
+            reset()
+
+    def take_stats(self) -> dict[str, Any] | None:
+        """What the engine counted since reset_stats; None from an engine that counts none."""
+
+        take = getattr(self._engine, "take_stats", None)
+        return take() if take is not None else None
 
 
 class WhisperOnGpu:
@@ -396,13 +489,16 @@ COMPARE_WHISPER = ("small.en", "small", "distil-large-v3", "large-v3-turbo", "me
 
 
 def installed_models() -> list[str]:
-    """Speech models that load without the network: Parakeet's, Qwen3-ASR, then Whisper's."""
+    """Speech models that load without the network: Parakeet's, Qwen3-ASR, Nano (experimental),
+    then Whisper's."""
 
-    from . import parakeet, qwen
+    from . import nano, parakeet, qwen
 
     names = [name for name in parakeet.MODELS if parakeet.available(name)]
     if qwen.available():
         names.append(qwen.MODEL)
+    if nano.available():
+        names.append(nano.MODEL)
     return names + [f"whisper:{name}" for name in COMPARE_WHISPER if whisper_installed(name)]
 
 

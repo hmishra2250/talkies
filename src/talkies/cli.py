@@ -647,13 +647,18 @@ def _download_model(model: str) -> int:
     if parakeet.is_parakeet(model) and not parakeet.runtime_installed():
         print(f"{model} needs parakeet-mlx (Apple Silicon) or onnx-asr: run the installer again")
         return 1
-    from . import qwen
+    from . import nano, qwen
 
+    runtime = speech_model.runtime_of(model)  # Qwen3-ASR's or Nano's environment of its own
+    if nano.is_nano(model):
+        print(f"{nano.LABEL} is experimental: English dictation only, off unless chosen by name")
     if qwen.is_qwen(model) and not qwen.runtime_installed():
         print(f"Installing {qwen.LABEL}'s runtime (PyTorch, a gigabyte or more) with uv…")
+    if nano.is_nano(model) and not nano.runtime_installed() and not nano.unsupported():
+        print(f"Installing {nano.LABEL}'s runtime (MLX, about half a gigabyte) with uv…")
     path = speech_model.local_path(model)
     if path is not None and (
-        not qwen.is_qwen(model) or (qwen.runtime_installed() and qwen.weights_here())
+        runtime is None or (runtime.runtime_installed() and runtime.weights_here())
     ):
         print(f"Already available offline: {model}")
     else:
@@ -661,11 +666,19 @@ def _download_model(model: str) -> int:
         try:
             path = speech_model.fetch(model, terminal=True)
         except RuntimeError as exc:
-            if not qwen.is_qwen(model):
+            if runtime is None:
                 raise
-            print(f"talkies: {exc}", file=sys.stderr)  # uv missing, or its install failed
+            # uv missing, its install failed, or (Nano) a computer it doesn't run on
+            print(f"talkies: {exc}", file=sys.stderr)
             return 1
     print(f"Ready: {path}")
+    if nano.is_nano(model):
+        print(f'To dictate with it: model = "{nano.MODEL}" under [transcription] in config.toml')
+        if not parakeet.available(parakeet.DEFAULT):
+            print(
+                f"Its fallback, {parakeet.DEFAULT}, isn't downloaded: run talkies download-model "
+                f"{parakeet.DEFAULT}"
+            )
     return 0
 
 
@@ -1103,7 +1116,13 @@ def build_parser() -> argparse.ArgumentParser:
     download = subparsers.add_parser(
         "download-model", help="explicitly download a speech model for offline use"
     )
-    download.add_argument("model", nargs="?", default=None)
+    download.add_argument(
+        "model",
+        nargs="?",
+        default=None,
+        help="auto (the default for your language), voices, parakeet-tdt-0.6b-v3, "
+        "qwen3-asr-0.6b, whisper:small.en, ...; cohere-transcribe-2.0-nano is experimental",
+    )
     benchmark = subparsers.add_parser("benchmark", help="compare local models on corrected audio")
     benchmark.add_argument("manifest", type=Path)
     benchmark.add_argument("--model", action="append", dest="models")
