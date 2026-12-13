@@ -1,6 +1,6 @@
 # Which settings help quiet dictation?
 
-**13 December 2026 · Keep Parakeet v3 as default.** The search ran 03:11–03:27 IST. Neither tuned profile qualifies. Test the [Mac log offset](OFFSET.md) first.
+**13 December 2026 · Keep Parakeet v3 as default.** The search ran 03:11–03:27 IST. Neither tuned profile qualifies. See the [Mac log-offset results](OFFSET-RESULTS.md).
 
 ## Previously seen script · owner-proxy
 

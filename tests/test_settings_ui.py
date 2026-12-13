@@ -74,6 +74,12 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # Settings' Shadow cleanup picker; and where llama-server is, which only config.toml sets:
     # the window never chooses a program for the daemon to run.
     elsewhere |= {"shadow_provider", "shadow_llama_server"}
+    # The Mac offset study failed its promotion checks. Only opt in from a study config.
+    research_flag = "experimental_v3_log_offset"
+    assert getattr(Config().transcription, research_flag) is False
+    assert research_flag not in offered
+    assert research_flag not in (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    elsewhere.add(research_flag)
     sections = {
         "audio": config_module.AudioConfig,
         "transcription": config_module.TranscriptionConfig,

@@ -1,0 +1,24 @@
+{"id": "s1-01", "text": "Before we share the report, open Grafana and compare the last week of traffic with the week before. Please leave out the maintenance window on Tuesday so the graph is easier to explain.", "terms": ["Grafana"]}
+{"id": "s1-02", "text": "Could you check whether DuckDB reads those dates as local time or universal time? I would like to show the same daily totals in both reports before the end of the week.", "terms": ["DuckDB"]}
+{"id": "s1-03", "text": "The page looks fine on my laptop, but the bottom button disappears when I open it on my phone. Try the same layout in WebKit without the custom font.", "terms": ["WebKit"]}
+{"id": "s1-04", "text": "The team agreed to keep the current export tool for now. We can try Rust for the file reader first, then decide whether the speed difference justifies a bigger change.", "terms": ["Rust"]}
+{"id": "s1-room-0", "text": "", "terms": [], "slice": "silence"}
+{"id": "s1-05", "text": "We still have two preview sites on Netlify. Keep the version with the larger text available for the design review and leave the other one alone until the meeting ends.", "terms": ["Netlify"]}
+{"id": "s1-06", "text": "I checked the overnight jobs in Airflow. The first report finished on time, but the last one was waiting for a file that arrived after the morning shift had started.", "terms": ["Airflow"]}
+{"id": "s1-07", "text": "Could we use FastAPI for the example in the workshop? I want people to see the response in their browser before we ask them to install any extra software.", "terms": ["FastAPI"]}
+{"id": "s1-08", "text": "I made a small SQLite database for the reading group. It has the title, the author and a short note for each book. Please do not include the personal ratings.", "terms": ["SQLite"]}
+{"id": "s1-09", "text": "When you get a minute, look at the second page in Figma. The heading is much clearer now, but the date still needs a little more space on the right.", "terms": ["Figma"]}
+{"id": "s1-room-1", "text": "", "terms": [], "slice": "silence"}
+{"id": "s1-10", "text": "Please save a copy of the example request in Postman. Use the sample data from the guide and check that the response still includes the delivery estimate on the last line.", "terms": ["Postman"]}
+{"id": "s1-11", "text": "The new Android build has the larger captions we talked about. Before we share it with the testers, make sure the first line stays visible when the keyboard comes up.", "terms": ["Android"]}
+{"id": "s1-12", "text": "The settings screen uses SwiftUI. I changed the order of the switches so the one that controls the microphone sits next to the input meter instead of below the language menu.", "terms": ["SwiftUI"]}
+{"id": "s1-13", "text": "I used Homebrew on the spare laptop yesterday. The setup took longer than expected because the machine had been asleep for a month and needed several updates before we could start.", "terms": ["Homebrew"]}
+{"id": "s1-14", "text": "The workbook has three tabs with slightly different column names. I used Pandas to combine them and kept the original order so we can trace each entry back to its source.", "terms": ["Pandas"]}
+{"id": "s1-room-2", "text": "", "terms": [], "slice": "silence"}
+{"id": "s1-15", "text": "For the map on the event page, use OpenStreetMap and put the entrance on the east side of the building. The car park is across the street beside the library.", "terms": ["OpenStreetMap"]}
+{"id": "s1-16", "text": "I moved the notes from last week into Notion. The first section is still a draft, so please share only the checklist with the people joining the team on Monday.", "terms": ["Notion"]}
+{"id": "s1-17", "text": "There is a chart in the Jupyter notebook that makes the seasonal effect clear. Please add a sentence underneath explaining why the sample gets smaller near the end of the year.", "terms": ["Jupyter"]}
+{"id": "s1-18", "text": "The video call sounded fine until I switched to the headset. Can we record the time of the switch in the WebRTC test and compare it with the point where the sound changed?", "terms": ["WebRTC"]}
+{"id": "s1-19", "text": "Please put the updated agenda in Slack before lunch. I want to give everyone time to read the examples and add any questions before the first session starts tomorrow morning.", "terms": ["Slack"]}
+{"id": "s1-room-3", "text": "", "terms": [], "slice": "silence"}
+{"id": "s1-20", "text": "I used NumPy to check the average level of each recording. A few files were much quieter than the rest even though the speaker stayed in the same room.", "terms": ["NumPy"]}

@@ -1,0 +1,1559 @@
+{
+  "cohorts": {
+    "accented": {
+      "gain": {
+        "better": 5,
+        "boosted": 2,
+        "clips": 40,
+        "delta_ci95": [
+          -3.18,
+          0.0
+        ],
+        "errors": 41,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 111.8,
+        "p95_ms": 150.2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 11.022,
+        "words": 372,
+        "worse": 1
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 2,
+        "clips": 40,
+        "delta_ci95": [
+          0.0,
+          1.75
+        ],
+        "errors": 41,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 111.8,
+        "p95_ms": 150.2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 11.022,
+        "words": 372,
+        "worse": 1
+      },
+      "offset": {
+        "better": 6,
+        "boosted": 0,
+        "clips": 40,
+        "delta_ci95": [
+          -4.05,
+          -0.26
+        ],
+        "errors": 39,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 112.8,
+        "p95_ms": 153.2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 10.484,
+        "words": 372,
+        "worse": 1
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 40,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 46,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 113.6,
+        "p95_ms": 151.7,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 12.366,
+        "words": 372,
+        "worse": 0
+      }
+    },
+    "browser": {
+      "gain": {
+        "better": 36,
+        "boosted": 110,
+        "clips": 110,
+        "delta_ci95": [
+          -6.67,
+          -1.86
+        ],
+        "errors": 115,
+        "false_speech": 0,
+        "gained": 5,
+        "lost": 5,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 105.6,
+        "p95_ms": 121.0,
+        "terms": 16,
+        "warnings": {
+          "added": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {
+            "NEGATION_CONTEXT_REVIEW": 2,
+            "QUANTITY_CHANGED": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 4
+        },
+        "wer": 12.419,
+        "words": 926,
+        "worse": 14
+      },
+      "gain_vs_offset": {
+        "better": 19,
+        "boosted": 110,
+        "clips": 110,
+        "delta_ci95": [
+          -4.03,
+          -0.11
+        ],
+        "errors": 115,
+        "false_speech": 0,
+        "gained": 6,
+        "lost": 2,
+        "new_blank": 0,
+        "new_critical": 1,
+        "new_false_speech": 0,
+        "p50_ms": 105.6,
+        "p95_ms": 121.0,
+        "terms": 16,
+        "warnings": {
+          "added": {
+            "NEGATION_CHANGED": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "cleared": {
+            "NEGATION_CHANGED": 1,
+            "NEGATION_CONTEXT_REVIEW": 2,
+            "QUANTITY_CHANGED": 1
+          },
+          "lines_with_added_categories": 2,
+          "lines_with_cleared_categories": 4
+        },
+        "wer": 12.419,
+        "words": 926,
+        "worse": 10
+      },
+      "offset": {
+        "better": 32,
+        "boosted": 0,
+        "clips": 110,
+        "delta_ci95": [
+          -3.99,
+          -0.34
+        ],
+        "errors": 133,
+        "false_speech": 0,
+        "gained": 3,
+        "lost": 7,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 105.5,
+        "p95_ms": 121.6,
+        "terms": 12,
+        "warnings": {
+          "added": {
+            "NEGATION_CHANGED": 1,
+            "NEGATION_CONTEXT_REVIEW": 1
+          },
+          "cleared": {
+            "NEGATION_CHANGED": 1,
+            "NEGATION_CONTEXT_REVIEW": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 2,
+          "lines_with_cleared_categories": 3
+        },
+        "wer": 14.363,
+        "words": 926,
+        "worse": 14
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 110,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 153,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 107.6,
+        "p95_ms": 127.5,
+        "terms": 16,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 16.523,
+        "words": 926,
+        "worse": 0
+      }
+    },
+    "long-clean": {
+      "gain": {
+        "better": 5,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          -0.36,
+          0.3
+        ],
+        "errors": 51,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 229.8,
+        "p95_ms": 320.4,
+        "speaker_sensitivity_ci95": [
+          -0.34,
+          0.38
+        ],
+        "speakers": 27,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.073,
+        "words": 2460,
+        "worse": 3
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 51,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 229.8,
+        "p95_ms": 320.4,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 27,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.073,
+        "words": 2460,
+        "worse": 0
+      },
+      "offset": {
+        "better": 5,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          -0.36,
+          0.3
+        ],
+        "errors": 51,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 228.9,
+        "p95_ms": 318.1,
+        "speaker_sensitivity_ci95": [
+          -0.34,
+          0.38
+        ],
+        "speakers": 27,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.073,
+        "words": 2460,
+        "worse": 3
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 52,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 227.9,
+        "p95_ms": 315.9,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 27,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.114,
+        "words": 2460,
+        "worse": 0
+      }
+    },
+    "long-other": {
+      "gain": {
+        "better": 4,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          -0.29,
+          0.28
+        ],
+        "errors": 77,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 228.5,
+        "p95_ms": 298.1,
+        "speaker_sensitivity_ci95": [
+          -0.31,
+          0.34
+        ],
+        "speakers": 23,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 3.076,
+        "words": 2503,
+        "worse": 4
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 77,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 228.5,
+        "p95_ms": 298.1,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 23,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 3.076,
+        "words": 2503,
+        "worse": 0
+      },
+      "offset": {
+        "better": 4,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          -0.29,
+          0.28
+        ],
+        "errors": 77,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 228.4,
+        "p95_ms": 296.7,
+        "speaker_sensitivity_ci95": [
+          -0.31,
+          0.34
+        ],
+        "speakers": 23,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 3.076,
+        "words": 2503,
+        "worse": 4
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 60,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 77,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 230.7,
+        "p95_ms": 317.7,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 23,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 3.076,
+        "words": 2503,
+        "worse": 0
+      }
+    },
+    "low": {
+      "gain": {
+        "better": 29,
+        "boosted": 120,
+        "clips": 120,
+        "delta_ci95": [
+          -1.11,
+          -0.32
+        ],
+        "errors": 127,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 230.1,
+        "p95_ms": 325.5,
+        "speaker_sensitivity_ci95": [
+          -1.23,
+          -0.26
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 3
+          },
+          "cleared": {
+            "NEGATION_CONTEXT_REVIEW": 1,
+            "QUANTITY_CHANGED": 1
+          },
+          "lines_with_added_categories": 3,
+          "lines_with_cleared_categories": 2
+        },
+        "wer": 2.559,
+        "words": 4963,
+        "worse": 7
+      },
+      "gain_vs_offset": {
+        "better": 9,
+        "boosted": 120,
+        "clips": 120,
+        "delta_ci95": [
+          -0.26,
+          0.18
+        ],
+        "errors": 127,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 230.1,
+        "p95_ms": 325.5,
+        "speaker_sensitivity_ci95": [
+          -0.24,
+          0.2
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.559,
+        "words": 4963,
+        "worse": 6
+      },
+      "offset": {
+        "better": 24,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          -1.07,
+          -0.3
+        ],
+        "errors": 129,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 230.4,
+        "p95_ms": 315.3,
+        "speaker_sensitivity_ci95": [
+          -1.23,
+          -0.23
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 2
+          },
+          "cleared": {
+            "NEGATION_CONTEXT_REVIEW": 1,
+            "QUANTITY_CHANGED": 1
+          },
+          "lines_with_added_categories": 2,
+          "lines_with_cleared_categories": 2
+        },
+        "wer": 2.599,
+        "words": 4963,
+        "worse": 6
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 162,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 231.6,
+        "p95_ms": 318.0,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 3.264,
+        "words": 4963,
+        "worse": 0
+      }
+    },
+    "median": {
+      "gain": {
+        "better": 21,
+        "boosted": 120,
+        "clips": 120,
+        "delta_ci95": [
+          -0.66,
+          -0.02
+        ],
+        "errors": 128,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 235.1,
+        "p95_ms": 321.0,
+        "speaker_sensitivity_ci95": [
+          -0.68,
+          -0.02
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 3
+          },
+          "cleared": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 3,
+          "lines_with_cleared_categories": 1
+        },
+        "wer": 2.579,
+        "words": 4963,
+        "worse": 8
+      },
+      "gain_vs_offset": {
+        "better": 5,
+        "boosted": 120,
+        "clips": 120,
+        "delta_ci95": [
+          -0.2,
+          0.16
+        ],
+        "errors": 128,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 235.1,
+        "p95_ms": 321.0,
+        "speaker_sensitivity_ci95": [
+          -0.18,
+          0.17
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.579,
+        "words": 4963,
+        "worse": 4
+      },
+      "offset": {
+        "better": 17,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          -0.65,
+          -0.02
+        ],
+        "errors": 129,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 227.3,
+        "p95_ms": 317.2,
+        "speaker_sensitivity_ci95": [
+          -0.69,
+          0.0
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 2
+          },
+          "cleared": {
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 2,
+          "lines_with_cleared_categories": 1
+        },
+        "wer": 2.599,
+        "words": 4963,
+        "worse": 7
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 145,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 230.1,
+        "p95_ms": 318.0,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.922,
+        "words": 4963,
+        "worse": 0
+      }
+    },
+    "natural": {
+      "gain": {
+        "better": 9,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          -0.24,
+          0.2
+        ],
+        "errors": 128,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 229.1,
+        "p95_ms": 316.9,
+        "speaker_sensitivity_ci95": [
+          -0.23,
+          0.24
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.579,
+        "words": 4963,
+        "worse": 7
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 128,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 229.1,
+        "p95_ms": 316.9,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.579,
+        "words": 4963,
+        "worse": 0
+      },
+      "offset": {
+        "better": 9,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          -0.24,
+          0.2
+        ],
+        "errors": 128,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 228.4,
+        "p95_ms": 317.5,
+        "speaker_sensitivity_ci95": [
+          -0.23,
+          0.24
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {},
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.579,
+        "words": 4963,
+        "worse": 7
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 120,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 129,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 229.7,
+        "p95_ms": 317.0,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 50,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.599,
+        "words": 4963,
+        "worse": 0
+      }
+    },
+    "regression": {
+      "gain": {
+        "better": 15,
+        "boosted": 3,
+        "clips": 156,
+        "delta_ci95": [
+          -1.45,
+          0.38
+        ],
+        "errors": 124,
+        "false_speech": 0,
+        "gained": 5,
+        "lost": 5,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 114.4,
+        "p95_ms": 143.6,
+        "terms": 46,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 2
+        },
+        "wer": 7.848,
+        "words": 1580,
+        "worse": 8
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 3,
+        "clips": 156,
+        "delta_ci95": [
+          0.0,
+          0.39
+        ],
+        "errors": 124,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 114.4,
+        "p95_ms": 143.6,
+        "terms": 46,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 7.848,
+        "words": 1580,
+        "worse": 1
+      },
+      "offset": {
+        "better": 16,
+        "boosted": 0,
+        "clips": 156,
+        "delta_ci95": [
+          -1.61,
+          0.25
+        ],
+        "errors": 122,
+        "false_speech": 0,
+        "gained": 5,
+        "lost": 5,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 114.7,
+        "p95_ms": 140.9,
+        "terms": 46,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 2
+        },
+        "wer": 7.722,
+        "words": 1580,
+        "worse": 8
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 156,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 133,
+        "false_speech": 2,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 115.5,
+        "p95_ms": 145.7,
+        "terms": 46,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 8.418,
+        "words": 1580,
+        "worse": 0
+      }
+    },
+    "silence": {
+      "gain": {
+        "better": 0,
+        "boosted": 1,
+        "clips": 16,
+        "errors": 0,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 135.9,
+        "p95_ms": 153.2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": null,
+        "words": 0,
+        "worse": 0
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 1,
+        "clips": 16,
+        "errors": 0,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 135.9,
+        "p95_ms": 153.2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": null,
+        "words": 0,
+        "worse": 0
+      },
+      "offset": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 16,
+        "errors": 0,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 135.8,
+        "p95_ms": 204.0,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": null,
+        "words": 0,
+        "worse": 0
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 16,
+        "errors": 0,
+        "false_speech": 2,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 142.8,
+        "p95_ms": 282.4,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": null,
+        "words": 0,
+        "worse": 0
+      }
+    },
+    "technical": {
+      "gain": {
+        "better": 10,
+        "boosted": 0,
+        "clips": 100,
+        "delta_ci95": [
+          -1.41,
+          0.68
+        ],
+        "errors": 83,
+        "false_speech": 0,
+        "gained": 5,
+        "lost": 5,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 114.1,
+        "p95_ms": 126.2,
+        "terms": 46,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 2
+        },
+        "wer": 6.871,
+        "words": 1208,
+        "worse": 7
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 100,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 83,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 114.1,
+        "p95_ms": 126.2,
+        "terms": 46,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 6.871,
+        "words": 1208,
+        "worse": 0
+      },
+      "offset": {
+        "better": 10,
+        "boosted": 0,
+        "clips": 100,
+        "delta_ci95": [
+          -1.41,
+          0.68
+        ],
+        "errors": 83,
+        "false_speech": 0,
+        "gained": 5,
+        "lost": 5,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 114.0,
+        "p95_ms": 127.3,
+        "terms": 46,
+        "warnings": {
+          "added": {
+            "QUANTITY_CHANGED": 1
+          },
+          "cleared": {
+            "QUANTITY_CHANGED": 1,
+            "QUANTITY_CONTEXT_REVIEW": 1
+          },
+          "lines_with_added_categories": 1,
+          "lines_with_cleared_categories": 2
+        },
+        "wer": 6.871,
+        "words": 1208,
+        "worse": 7
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 100,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 87,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 115.0,
+        "p95_ms": 129.2,
+        "terms": 46,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 7.202,
+        "words": 1208,
+        "worse": 0
+      }
+    },
+    "unused-chapter": {
+      "gain": {
+        "better": 2,
+        "boosted": 0,
+        "clips": 17,
+        "delta_ci95": [
+          -0.72,
+          0.94
+        ],
+        "errors": 15,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 233.9,
+        "p95_ms": 311.8,
+        "speaker_sensitivity_ci95": [
+          -0.42,
+          1.38
+        ],
+        "speakers": 2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.423,
+        "words": 619,
+        "worse": 1
+      },
+      "gain_vs_offset": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 17,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 15,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 233.9,
+        "p95_ms": 311.8,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.423,
+        "words": 619,
+        "worse": 0
+      },
+      "offset": {
+        "better": 2,
+        "boosted": 0,
+        "clips": 17,
+        "delta_ci95": [
+          -0.72,
+          0.94
+        ],
+        "errors": 15,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 235.1,
+        "p95_ms": 308.0,
+        "speaker_sensitivity_ci95": [
+          -0.42,
+          1.38
+        ],
+        "speakers": 2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.423,
+        "words": 619,
+        "worse": 1
+      },
+      "stock": {
+        "better": 0,
+        "boosted": 0,
+        "clips": 17,
+        "delta_ci95": [
+          0.0,
+          0.0
+        ],
+        "errors": 15,
+        "false_speech": 0,
+        "gained": 0,
+        "lost": 0,
+        "new_blank": 0,
+        "new_critical": 0,
+        "new_false_speech": 0,
+        "p50_ms": 225.7,
+        "p95_ms": 311.7,
+        "speaker_sensitivity_ci95": [
+          0.0,
+          0.0
+        ],
+        "speakers": 2,
+        "terms": 0,
+        "warnings": {
+          "added": {},
+          "cleared": {},
+          "lines_with_added_categories": 0,
+          "lines_with_cleared_categories": 0
+        },
+        "wer": 2.423,
+        "words": 619,
+        "worse": 0
+      }
+    }
+  },
+  "failed_checks": {
+    "gain_vs_offset": [
+      "natural WER improvement unconfirmed",
+      "browser new_critical"
+    ],
+    "gain_vs_stock": [
+      "natural WER improvement unconfirmed"
+    ],
+    "offset_vs_stock": [
+      "natural WER improvement unconfirmed",
+      "browser term count"
+    ]
+  },
+  "loads": {
+    "public": {
+      "gain": {
+        "load_s": 0.4658185840235092,
+        "runtime": {
+          "device": "gpu",
+          "experimental_log_offset": 5.960464477539063e-08,
+          "precision": "bfloat16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "runtime": "mlx"
+        }
+      },
+      "offset": {
+        "load_s": 0.47075679199770093,
+        "runtime": {
+          "device": "gpu",
+          "experimental_log_offset": 5.960464477539063e-08,
+          "precision": "bfloat16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "runtime": "mlx"
+        }
+      },
+      "stock": {
+        "load_s": 1.2366610420285724,
+        "runtime": {
+          "device": "gpu",
+          "precision": "bfloat16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "runtime": "mlx"
+        }
+      }
+    },
+    "replay": {
+      "gain": {
+        "load_s": 0.5569845410063863,
+        "runtime": {
+          "device": "gpu",
+          "experimental_log_offset": 5.960464477539063e-08,
+          "precision": "bfloat16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "runtime": "mlx"
+        }
+      },
+      "offset": {
+        "load_s": 0.9379162499681115,
+        "runtime": {
+          "device": "gpu",
+          "experimental_log_offset": 5.960464477539063e-08,
+          "precision": "bfloat16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "runtime": "mlx"
+        }
+      },
+      "stock": {
+        "load_s": 1.3010986659792252,
+        "runtime": {
+          "device": "gpu",
+          "precision": "bfloat16",
+          "repository": "mlx-community/parakeet-tdt-0.6b-v3",
+          "revision": "ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15",
+          "runtime": "mlx"
+        }
+      }
+    }
+  },
+  "locks": {
+    "public": {
+      "code": {
+        "OFFSET.md": "18939645b37c9992a8c1c306cb665a0312817d34eb7949d56118322fa78aa1d2",
+        "config.py": "78d7a96588b246850fa9721eb98c21a175af4bbd568f058d15f626911abc02b2",
+        "offset_infer.py": "97d6be39b3d3cd6f1557881705d60e2d9126908b0afcd7833983ee5e9ae64b9e",
+        "offset_run.py": "0299dc523c13e083692013fed8e0681c99674c274cae0754361c4cfc8b5d6d5e",
+        "parakeet.py": "af62a99a20013b2803518a7af3cc28d5dba31c2a90946b0d0ab768cc9742890c"
+      },
+      "inputs": "48730075a5f0958ec8624f7350aefa143fae67f872af9fd72a0340b63d621392"
+    },
+    "replay": {
+      "code": {
+        "OFFSET.md": "18939645b37c9992a8c1c306cb665a0312817d34eb7949d56118322fa78aa1d2",
+        "config.py": "78d7a96588b246850fa9721eb98c21a175af4bbd568f058d15f626911abc02b2",
+        "offset_infer.py": "97d6be39b3d3cd6f1557881705d60e2d9126908b0afcd7833983ee5e9ae64b9e",
+        "offset_run.py": "0299dc523c13e083692013fed8e0681c99674c274cae0754361c4cfc8b5d6d5e",
+        "parakeet.py": "af62a99a20013b2803518a7af3cc28d5dba31c2a90946b0d0ab768cc9742890c"
+      },
+      "inputs": "ba8a24f5a7e8e9f2bc113e50c2d4210fa90e97a89ebf11e17ee6e73080e55d61"
+    }
+  },
+  "panel": {
+    "clean": {
+      "chapters": 36,
+      "clips": 60,
+      "max_seconds": 24.54,
+      "min_seconds": 12.255,
+      "previously_seen_chapter": 43,
+      "total_seconds": 1010.155
+    },
+    "other": {
+      "chapters": 38,
+      "clips": 60,
+      "max_seconds": 24.56,
+      "min_seconds": 12.085,
+      "previously_seen_chapter": 60,
+      "total_seconds": 943.88
+    }
+  },
+  "personal": "awaiting new Talkies recordings",
+  "release": false,
+  "scorer": "325b95abd55fc95807a20a17039b7d2b1e45e33bb7cdae5ea1d5808f99c7ceb2",
+  "stock_reproduced": 110
+}

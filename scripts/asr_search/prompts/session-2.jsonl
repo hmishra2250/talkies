@@ -1,0 +1,24 @@
+{"id": "s2-01", "text": "I opened the TypeScript example from the guide and changed the label on the first button. The preview updated straight away, but the saved copy still showed the original label.", "terms": ["TypeScript"]}
+{"id": "s2-02", "text": "The folder in Dropbox contains the final photos and a separate collection of thumbnails. Please use the full size pictures for the printed booklet and the small ones for the website.", "terms": ["Dropbox"]}
+{"id": "s2-03", "text": "Our React example has a small accessibility issue. When the menu closes, the keyboard focus should return to the button that opened it instead of jumping back to the top.", "terms": ["React"]}
+{"id": "s2-04", "text": "The daily summary in ClickHouse looks right for weekdays. Could you compare the weekend totals with the original receipts before we use the chart in the meeting this afternoon?", "terms": ["ClickHouse"]}
+{"id": "s2-room-0", "text": "", "terms": [], "slice": "silence"}
+{"id": "s2-05", "text": "Please put the setup instructions on GitHub and link them from the first page of the guide. Leave the screenshots in the draft until the new colors are approved.", "terms": ["GitHub"]}
+{"id": "s2-06", "text": "The sample project uses Terraform to describe the test environment. I would like a short diagram showing which parts belong to the shared workspace and which ones each student gets to keep.", "terms": ["Terraform"]}
+{"id": "s2-07", "text": "The counter in Redis is still showing yesterday's total. Please check the time zone on the report before we change anything about the way the page calculates the daily numbers.", "terms": ["Redis"]}
+{"id": "s2-08", "text": "I tried the search box with a few common spelling mistakes. Algolia found the right page most of the time, but the short titles looked almost identical in the list.", "terms": ["Algolia"]}
+{"id": "s2-09", "text": "The example in GitLab has a useful explanation of the build process. Can you bring that paragraph into the handbook and keep the diagram next to the section about testing?", "terms": ["GitLab"]}
+{"id": "s2-room-1", "text": "", "terms": [], "slice": "silence"}
+{"id": "s2-10", "text": "We used PyTorch for the classroom exercise because the students already had it on their laptops. Next time I would like to leave more time for interpreting the results together.", "terms": ["PyTorch"]}
+{"id": "s2-11", "text": "The new image size made a difference on the first visit. The second visit was already quick because Cloudflare served the same picture from a location closer to the reader.", "terms": ["Cloudflare"]}
+{"id": "s2-12", "text": "The workshop introduces Kubernetes after the lunch break. Please keep the first exercise short enough that everyone can finish it before we move on to the shared example.", "terms": ["Kubernetes"]}
+{"id": "s2-13", "text": "When I opened the form in Firefox the date was right, but the month appeared in a different language. I think we should check the browser settings before changing the field.", "terms": ["Firefox"]}
+{"id": "s2-14", "text": "I have the same file open in VS Code and in the preview window. One shows an extra empty line at the end, and the other stops just after the last sentence.", "terms": ["VS Code"]}
+{"id": "s2-room-2", "text": "", "terms": [], "slice": "silence"}
+{"id": "s2-15", "text": "The report comes from PostgreSQL and includes a row for each order. Please make sure that orders with two delivery addresses still appear only once in the monthly summary.", "terms": ["PostgreSQL"]}
+{"id": "s2-16", "text": "I keep my reading notes in Obsidian. The links between chapters are useful when I come back to a book after a few weeks and need to find a particular example.", "terms": ["Obsidian"]}
+{"id": "s2-17", "text": "The Docker example runs on the office machine, but the instructions assume there is a folder for the output. Please mention that step before the first command in the tutorial.", "terms": ["Docker"]}
+{"id": "s2-18", "text": "The error report in Sentry appeared just after the meeting ended. We should check whether the same thing happens when a recording finishes without anyone opening the live panel.", "terms": ["Sentry"]}
+{"id": "s2-19", "text": "The page uses Tailwind for the spacing between cards. I would like the headings to line up on a narrow screen even when one of the descriptions wraps onto another line.", "terms": ["Tailwind"]}
+{"id": "s2-room-3", "text": "", "terms": [], "slice": "silence"}
+{"id": "s2-20", "text": "For the next listening session, keep the original recording and the Whisper transcript in separate columns. Please mark uncertain words before looking at the version produced by the other system.", "terms": ["Whisper"]}

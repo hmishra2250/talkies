@@ -53,3 +53,27 @@ Training is independent of inference selection and was interleaved between locke
 * Each short-call timing includes preparation, recorded engine time and external vocabulary execution. It skips the first eligible 1–8 second call per setting. Peak footprint and load are shared per decoder batch. The warm p95 is descriptive, with no repeated timing rounds. Public intervals resample paired clips 2,000 times. They do not account for speaker or chapter correlation.
 * Supplemental warnings use the independent asr-next critical checker after selection. It compares categories added or removed per line against the reference, including changed contexts. It can miss a different error in an already flagged category or flag harmless context. Never treat a zero as proof of meaning preservation.
 * Adapter training freezes the base and fits decoder query/value LoRA with AdamW, gradient clipping and one example per update on Apple Metal. Public speech comes from [Daniel Rosehill’s Tech-Sentences](https://huggingface.co/datasets/danielrosehill/Tech-Sentences), revision 2031b9db, CC BY 4.0. The new test dates are separate from training and from the first pilot. Attenuation simulates level only. It adds no microphone or room noise.
+
+## Mac v3 offset follow-up
+
+See the [frozen comparison](../../docs/research/on-device-asr/search/OFFSET.md). The application setting is `experimental_v3_log_offset = true` in the TOML transcription section. It defaults to false and affects every Mac v3 invocation in this branch, including meetings. Leave it off for normal use. Conditional gain exists only in the harness. No change to installed preferences is needed for evaluation.
+
+From the repository root, verify the completed private receipts and regenerate aggregate statistics in memory with the following command.
+
+```sh
+.venv/bin/python -B scripts/asr_search/offset_score.py --check
+```
+
+The one-time study used long_panel.py with the Run 10 interpreter and the absolute sibling experiments directory. offset_run.py replay and offset_run.py public used the repo interpreter, one fresh process per arm under bench.lock. Every accepted result includes an ordered prediction file, timing and the pinned revision in owner-audio/private/asr-offset-01. The public panel under owner-audio/private/asr-offset-panel comes from [LibriSpeech](https://www.openslr.org/12/) at revision 71cacbfb of the cached Hugging Face release, CC BY 4.0. Preserve both directories. Retesting on them cannot supply new evidence.
+
+### New personal comparison
+
+Two separate voluntary recording sessions use the same recorder selection code as Talkies. The terminal environment may choose a different backend from the packaged app. It logs the backend, selected microphone, device list and levels privately. An unresolved physical device is marked unknown. No dictionary is supplied to recognition. Sessions contain invented English prompts, distinct exact terms and room tone. The script is a proxy for personal dictation.
+
+```sh
+.venv/bin/python -B scripts/asr_search/personal_offset.py session-1
+.venv/bin/python -B scripts/asr_search/personal_offset.py session-2
+.venv/bin/python -B scripts/asr_search/personal_offset.py score
+```
+
+Run each session separately under normal working conditions. Use Enter to start and stop. Type yes only if the line was spoken as written or the silence prompt contained room tone. Type q at the start prompt to pause. The same command resumes an incomplete session. The scorer verifies the scripts, WAVs and accepted takes, then saves the comparison privately. No automatic promotion follows. For a different study, capture.py accepts a custom JSONL script and a fresh private output folder. A new study needs its own scoring protocol.

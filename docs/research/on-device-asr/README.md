@@ -1,6 +1,6 @@
 # Choosing Talkies’ on-device speech recognizer
 
-**13 December 2026. Keep Parakeet v3 as the default.** The [quiet-dictation search](search/RESULTS.md) covers audio processing, vocabulary, decoder settings and six public Nano fine-tuning runs.
+**13 December 2026. Keep Parakeet v3 as the default.** The [Mac input-level follow-up](search/OFFSET-RESULTS.md) tests the log offset on 120 unused utterances. The [quiet-dictation search](search/RESULTS.md) covers audio processing, vocabulary, decoder settings and six public Nano fine-tuning runs.
 
 The [Run 11 review and Mac memory replay](run11/README.md) cover Nano’s accuracy gains, remaining spelling errors, and the next test of project vocabulary.
 
