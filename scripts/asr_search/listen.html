@@ -17,7 +17,7 @@
 <div class="bar"><strong id="position"></strong><span id="saved" class="muted"></span></div>
 <audio id="audio" controls preload="none"></audio>
 <div class="bar"><span class="note">Replay as often as you need.</span><label class="note">Playback volume <input id="volume" type="range" min="0" max="1" step="0.05" value="1" aria-label="Playback volume"></label></div>
-<fieldset><legend>Select every version that is equally best</legend><div id="options"></div><label class="check"><input type="checkbox" id="neither"><span>Neither matches well enough</span></label></fieldset>
+<fieldset><legend>Select every version that is equally best</legend><div id="options"></div><label class="check"><input type="checkbox" id="neither"><span>None of these matches well enough</span></label></fieldset>
 <details id="verify"><summary>Optional · Save a checked transcript</summary><p class="note">After listening, type the words you actually said. This creates a verified reference for future evaluation. Choosing a preferred version alone doesn't verify its transcript.</p><button type="button" class="subtle" id="copy">Start from a selected version</button><textarea id="transcript" aria-label="Checked transcript" placeholder="Type the correct transcript here"></textarea><label class="check"><input id="verified" type="checkbox"><span>I listened and checked this transcript against the audio, including names, numbers and negations.</span></label></details>
 <p class="status" id="status" role="status" aria-live="polite"></p>
 <div class="actions"><button id="previous">Previous</button><button id="skip">Skip for now</button><button id="save" class="primary">Save and next</button></div>
@@ -34,7 +34,7 @@ function setStatus(message){$('status').textContent=message;}
 function render(){
   const reviewed=items.filter(i=>i.review&&!i.review.skipped).length;
   $('progress').max=Math.max(items.length,1);$('progress').value=reviewed;
-  $('count').textContent=`${reviewed} of ${items.length} clips reviewed · ${panel.verified} checked transcripts`;
+  $('count').textContent=`${reviewed} of ${items.length} clips reviewed · ${panel.verified} checked transcript${panel.verified===1?'':'s'}`;
   const item=items[index];
   $('review').hidden=!item;$('done').hidden=!!item;$('endActions').hidden=!!item;
   if(!item){$('audio').pause();return;}

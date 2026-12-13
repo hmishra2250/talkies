@@ -670,7 +670,7 @@ measured before they become defaults or appear here.
 
 The [dictation editor research handbook](docs/research/dictation-editor/README.md) traces the
 training decisions from a 40-paper review through the local experiments and their results.
-The [speech recognizer research record](docs/research/on-device-asr/README.md) covers Run 10 and the follow-up test for Cohere Nano on Mac.
+The [speech recognizer research record](docs/research/on-device-asr/README.md) compares Parakeet v3 with Cohere Nano and explains the experimental Mac and Linux options. The [blind listening guide](docs/research/on-device-asr/search/LISTEN.md) covers local review and how to interpret its results. Parakeet v3 remains the default on Apple silicon.
 
 ## Licence
 
