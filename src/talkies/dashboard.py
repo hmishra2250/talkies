@@ -22,6 +22,7 @@ from . import cleanup, gnome_window, notefile, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
+from .store import has_recording
 from .transforms import edit_provider_choices
 
 WEB_ROOT = resources.files("talkies") / "web"
@@ -261,6 +262,7 @@ class _DashboardContext:
         limit: int,
         query: str = "",
         status: str = "",
+        recovery: str = "",
         before_id: int | None = None,
         before_at: str = "",
         mode: str = "",
@@ -271,6 +273,10 @@ class _DashboardContext:
         if mode and mode not in VALID_MODES:
             raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unsupported mode: {mode}")
         filters: dict[str, object] = {"mode": mode} if mode else {}
+        if recovery:
+            if recovery not in {"all", "signal", "quiet", "error", "empty"}:
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "Unsupported recording filter")
+            filters["recovery"] = recovery
         if folder:
             if folder != "none" and not folder.isdigit():
                 raise DashboardError(HTTPStatus.BAD_REQUEST, f"Not a folder: {folder}")
@@ -290,6 +296,11 @@ class _DashboardContext:
         return {
             "items": items,
             "count": len(items),
+            **(
+                {"recovery_counts": self.store.recovery_counts()}
+                if hasattr(self.store, "recovery_counts")
+                else {}
+            ),
             "has_more": has_more,
             "next_before_id": items[-1]["id"] if has_more and items else None,
             # Its date, sent back with the id: the next page starts there even if it is deleted.
@@ -1315,6 +1326,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 limit=limit,
                 query=_first(query, "query") or "",
                 status=_first(query, "status") or "",
+                recovery=_first(query, "recovery") or "",
                 before_id=before_id or None,
                 before_at=(_first(query, "before_at") or "")[:64],
                 mode=_first(query, "mode") or "",
@@ -1482,6 +1494,8 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
     text = str(row.get("text") or "")
     status = str(row.get("status") or metadata.get("status") or _default_status(row))
     audio_path = row.get("audio_path")
+    if status == "failed" and not has_recording(audio_path):
+        audio_path = None
     note_path = row.get("note_path")
     return {
         "id": int(row.get("id") or 0),

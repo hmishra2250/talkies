@@ -480,9 +480,19 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   accounts can't read your transcripts through it.
 - **Your folders are private.** Talkies runs with umask 077 and, when the service starts, makes its
   folders 0700 and their files 0600, repairing what older versions left readable.
-- **Audio retention.** Dictation audio is pruned after 14 days (Settings › Recordings: from a
-  day to always), except a failed or untranscribed dictation's, which can still be transcribed again. Note and meeting audio is kept until you delete it, or not at all (the
-  **Keeps voice note audio** and **Keeps meeting audio** switches).
+- **Audio retention.** Saved dictation audio expires after 14 days by default. Settings ›
+  Recordings controls that interval and whether to keep dictation, voice note and meeting audio.
+  If transcription fails or returns no text, Talkies keeps the recording locally for retry even
+  when normal audio retention is off. Delete the item to remove the recording.
+- **Recover a recording.** Open History › Needs retry, listen, then choose Retry transcription.
+  A successful retry updates the same item without pasting. A failed retry keeps the earlier text.
+  Filter by sound recorded, quiet or silent audio, or recording and processing errors. The quiet
+  label means the peak was below −40 dBFS. Sound can include background noise. A capture with
+  no audio frames has nothing to replay and is logged as `empty_capture`. History › No audio
+  captured lists these attempts after 2.5 seconds, or sooner if they have typed notes or chat.
+  Capture IDs in the daemon log link start and stop events to the saved duration, byte count,
+  recognized and cleaned word counts and History ID when available. These diagnostics omit speech
+  content. Failed recordings also report their signal levels when measurable.
 - **Reading the screen.** Names are read from the window you dictate into through Accessibility
   (macOS) or AT-SPI (Linux). On a Mac, **Reads the screen when an app shows no text** (off by
   default) reads an app's window from its pixels with Apple's Vision when Accessibility gives

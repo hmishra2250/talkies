@@ -482,3 +482,27 @@ def test_n_without_fn_or_without_a_note_key_is_just_typing() -> None:
     assert commands(plain.feed(KeyEvent("press", "n", 2.05, 45))) == []
     assert commands(plain.tick(2.5)) == []  # fn + another key is not a dictation
     assert XInputHotkeyListener(lambda _command: None).machine.note_key is None
+
+
+def test_double_tap_can_lock_after_first_tap_passes_start_delay() -> None:
+    machine = wispr_machine()
+    machine.feed(event("press", "Fn", 1.0))
+    assert commands(machine.tick(1.12)) == ["start"]
+    assert commands(machine.feed(event("release", "Fn", 1.21))) == ["stop"]
+    assert commands(machine.feed(event("press", "Fn", 1.28))) == ["start"]
+    assert machine.locked
+    assert not machine.feed(event("release", "Fn", 1.36))
+    assert commands(machine.feed(event("press", "Fn", 211.0))) == ["stop"]
+    assert not machine.locked
+
+
+def test_normal_hold_or_shortcut_never_arms_hands_free() -> None:
+    for duration, modified in ((0.6, False), (0.2, True)):
+        machine = wispr_machine()
+        machine.feed(event("press", "Fn", 1.0))
+        machine.tick(1.13)
+        if modified:
+            machine.feed(event("press", "Up", 1.16))
+        machine.feed(event("release", "Fn", 1.0 + duration))
+        assert not machine.feed(event("press", "Fn", 1.06 + duration))
+        assert not machine.locked
