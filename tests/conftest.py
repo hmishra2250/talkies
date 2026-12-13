@@ -50,6 +50,9 @@ def no_hindi_on_this_computer(monkeypatch):
     monkeypatch.setattr(qwen, "hindi_detected", lambda: False)
     monkeypatch.setattr(qwen, "unsupported", lambda: None)  # nor on its processor or macOS
     monkeypatch.delenv("TALKIES_QWEN_PYTHON", raising=False)
+    # Nor on a Nano runtime or weights named in the environment (test_nano reads them first).
+    monkeypatch.delenv("TALKIES_NANO_PYTHON", raising=False)
+    monkeypatch.delenv("TALKIES_NANO_MODEL", raising=False)
 
 
 @pytest.fixture(autouse=True)

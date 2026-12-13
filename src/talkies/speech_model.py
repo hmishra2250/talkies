@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from . import languages, parakeet, qwen
+from . import languages, nano, parakeet, qwen
 from .config import TranscriptionConfig
 from .transcriber import (
     AUTO_LANGUAGE,
@@ -42,6 +42,7 @@ SIZES: dict[str, int] = {
     "Systran/faster-distil-whisper-large-v3": 1_516_479_628,
     "mobiuslabsgmbh/faster-whisper-large-v3-turbo": 1_621_665_983,
     qwen.REPO: qwen.WEIGHTS_BYTES,
+    nano.REPO: nano.WEIGHTS_BYTES,
 }
 # The files faster-whisper's download_model fetches for a Whisper model.
 WHISPER_FILES = [
@@ -65,6 +66,7 @@ def runnable(config: TranscriptionConfig) -> list[str]:
         for name in candidates(config)
         if (not parakeet.is_parakeet(name) or parakeet.runtime_installed())
         and not (qwen.is_qwen(name) and qwen.unsupported())  # its PyTorch can't run here
+        and not (nano.is_nano(name) and nano.unsupported())  # nor MLX
     ]
     return names or [whisper_stand_in(config)]
 
@@ -83,6 +85,8 @@ def on_disk(name: str) -> bool:
         return parakeet.available(name)
     if qwen.is_qwen(name):
         return qwen.available(name)
+    if nano.is_nano(name):
+        return nano.available(name)
     return whisper_installed(name)
 
 
@@ -117,6 +121,8 @@ def source(name: str) -> tuple[str, list[str] | None]:
         return parakeet.repo(name), None if parakeet.use_mlx() else parakeet.ONNX_FILES
     if qwen.is_qwen(name):
         return qwen.REPO, qwen.FILES
+    if nano.is_nano(name):
+        return nano.REPO, nano.FILES
     from faster_whisper.utils import _MODELS
 
     return (name if "/" in name else _MODELS.get(name, name)), WHISPER_FILES
@@ -127,20 +133,35 @@ def revision(repo: str) -> str | None:
 
     if repo == qwen.REPO:
         return qwen.REVISION
+    if repo == nano.REPO:
+        return nano.REVISION
     return parakeet.REVISIONS.get(repo) or WHISPER_REVISIONS.get(repo)
+
+
+def runtime_of(name: str) -> Any:
+    """The module of a model whose runtime is an environment of its own, installed with its
+    download (qwen for Qwen3-ASR, nano for Cohere Transcribe 2 Nano); None for the others."""
+
+    if qwen.is_qwen(name):
+        return qwen
+    if nano.is_nano(name):
+        return nano
+    return None
 
 
 def approximate_size(name: str) -> int | None:
     """The download's size in bytes, before asking the hub; None when it isn't known. For
-    Qwen3-ASR, with its runtime when that isn't installed yet (about what it adds on disk)."""
+    Qwen3-ASR or Nano, with its runtime when that isn't installed yet (about what it adds on
+    disk)."""
 
     try:
         repo, _files = source(name)
     except ImportError:
         return None
     size = SIZES.get(repo)
-    if size is not None and qwen.is_qwen(name) and not qwen.runtime_installed():
-        size += qwen.runtime_bytes()
+    runtime = runtime_of(name)
+    if size is not None and runtime is not None and not runtime.runtime_installed():
+        size += runtime.runtime_bytes()
     return size
 
 
@@ -149,6 +170,8 @@ def label(name: str) -> str:
 
     if qwen.is_qwen(name):
         return qwen.LABEL
+    if nano.is_nano(name):
+        return nano.LABEL
     return "Parakeet" if parakeet.is_parakeet(name) else f"Whisper {name}"
 
 
@@ -176,7 +199,8 @@ def plan(name: str) -> tuple[int | None, str | None]:
     the download the user asked for). The approximate size and no file when the hub can't say."""
 
     repo, files = source(name)
-    runtime = qwen.runtime_bytes() if qwen.is_qwen(name) and not qwen.runtime_installed() else 0
+    module = runtime_of(name)
+    runtime = module.runtime_bytes() if module and not module.runtime_installed() else 0
     try:
         from huggingface_hub import snapshot_download
 
@@ -186,7 +210,7 @@ def plan(name: str) -> tuple[int | None, str | None]:
         LOG.info("Couldn't ask the hub for %s's size: %s", repo, exc)
         return approximate_size(name), None
     if not pending:
-        return runtime, "PyTorch" if runtime else None
+        return runtime, ("MLX" if module is nano else "PyTorch") if runtime else None
     biggest = max(pending, key=lambda item: item.file_size)
     return sum(int(item.file_size) for item in pending) + runtime, biggest.filename
 
@@ -218,6 +242,8 @@ def local_path(name: str) -> Path | None:
             return parakeet.model_path(name, offline=True)
         if qwen.is_qwen(name):
             return qwen.model_path(offline=True)
+        if nano.is_nano(name):
+            return nano.model_path(offline=True)
         return Path(whisper_path(name, offline=True))
     except Exception:  # noqa: BLE001 - not in the cache
         return None
@@ -243,16 +269,19 @@ def fetch(
     repo, _files = source(name)
     stop = threading.Event()
     watcher = None
-    runtime = qwen.is_qwen(name) and not qwen.runtime_installed()
+    module = runtime_of(name) or qwen
+    runtime = runtime_of(name) is not None and not module.runtime_installed()
     if progress is not None:
         start = cache_bytes(repo)
-        staging = qwen.runtime_dir().with_name(qwen.runtime_dir().name + ".partial")
+        staging = module.runtime_dir().with_name(module.runtime_dir().name + ".partial")
         installed = [0]  # the runtime's bytes once it is in place
 
         def watch() -> None:
             while not stop.wait(POLL_SECONDS):
                 if runtime and not installed[0]:
-                    installed[0] = qwen.folder_bytes(qwen.runtime_dir()) * qwen.runtime_installed()
+                    installed[0] = (
+                        qwen.folder_bytes(module.runtime_dir()) * module.runtime_installed()
+                    )
                 building = 0 if installed[0] or not runtime else qwen.folder_bytes(staging)
                 progress(max(0, cache_bytes(repo) - start) + installed[0] + building)
 
@@ -261,10 +290,10 @@ def fetch(
     try:
         if parakeet.is_parakeet(name):
             return parakeet.model_path(name, offline=False)
-        if qwen.is_qwen(name):
+        if qwen.is_qwen(name) or nano.is_nano(name):
             if runtime:
-                qwen.install_runtime(terminal=terminal)
-            return qwen.model_path(offline=False)
+                module.install_runtime(terminal=terminal)
+            return module.model_path(offline=False)
         from faster_whisper import utils as whisper_utils
 
         with contextlib.ExitStack() as stack:
@@ -388,6 +417,11 @@ CHOICES: tuple[tuple[str, str, str], ...] = (
         qwen.LABEL,
         "Hindi and English, also mixed in one sentence. Installs PyTorch with it",
     ),
+    (
+        nano.MODEL,
+        f"{nano.LABEL} (experimental)",
+        "Experimental. English dictation only: meetings and voice notes use Parakeet v3",
+    ),
     ("whisper:small.en", "Whisper small.en", "English only, a smaller download, slower"),
     ("whisper:small", "Whisper small", "About 100 languages, a smaller download, slower"),
     ("whisper:distil-large-v3", "Whisper distil-large-v3", "English only, accurate, slower"),
@@ -415,6 +449,8 @@ def model_speaks(model: str, language: str | None) -> bool:
         return True
     if qwen.is_qwen(model):
         return qwen.speaks(language)
+    if nano.is_nano(model):
+        return nano.speaks(language)
     if parakeet.is_parakeet(model):
         if language == AUTO_LANGUAGE:
             return len(parakeet.LANGUAGES.get(model, ())) > 1
@@ -518,6 +554,16 @@ def qwen_offered(config: TranscriptionConfig) -> bool:
     return language == AUTO_LANGUAGE and qwen.hindi_detected()
 
 
+def nano_offered(config: TranscriptionConfig) -> bool:
+    """Settings lists Cohere Transcribe 2 Nano (experimental) only once it is chosen by name
+    (config.toml) or downloaded (talkies download-model), and only where it can run: it is
+    never offered to someone who didn't ask for it."""
+
+    if nano.is_nano(config.model):
+        return True
+    return nano.unsupported() is None and on_disk(nano.MODEL)
+
+
 def suggested(config: TranscriptionConfig) -> str | None:
     """The model Settings suggests for the language: Qwen3-ASR for Hindi."""
 
@@ -554,8 +600,12 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
             continue
         if qwen.is_qwen(value) and not qwen_offered(config):
             continue
+        if nano.is_nano(value) and not nano_offered(config):
+            continue
         model = (
-            value if parakeet.is_parakeet(value) or qwen.is_qwen(value) else _whisper_name(value)
+            value
+            if parakeet.is_parakeet(value) or qwen.is_qwen(value) or nano.is_nano(value)
+            else _whisper_name(value)
         )
         choice = {
             "value": value,
@@ -567,12 +617,19 @@ def model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
         }
         if qwen.is_qwen(value):
             choice["note"] = "Hindi + English, Hinglish"
+        if nano.is_nano(value):
+            choice["note"] = "experimental"
+            choice["experimental"] = True
         if value == suggestion:
             choice["suggested"] = True
         choices.append(choice)
     if config.model not in {choice["value"] for choice in choices}:
         # A model written in config.toml by hand: shown, so the picker doesn't misreport it.
-        named = parakeet.is_parakeet(config.model) or qwen.is_qwen(config.model)
+        named = (
+            parakeet.is_parakeet(config.model)
+            or qwen.is_qwen(config.model)
+            or nano.is_nano(config.model)
+        )
         model = config.model if named else _whisper_name(config.model)
         choices.append(
             {
@@ -594,26 +651,32 @@ def disk_name(model: str) -> str:
 
 
 def runs_here(model: str) -> bool:
-    """A model by name can run on this computer: Parakeet needs its runtime."""
+    """A model by name can run on this computer: Parakeet needs its runtime, Nano MLX."""
 
+    if nano.is_nano(model):
+        return nano.unsupported() is None
     return not parakeet.is_parakeet(model) or parakeet.runtime_installed()
 
 
 def meeting_model_choices(config: TranscriptionConfig) -> list[dict[str, Any]]:
     """Settings' "Transcribe meetings with": the same model as dictation (""), then the models
     by name that run here, as the Speech model picker lists them (a model written in
-    config.toml by hand among them)."""
+    config.toml by hand among them). Never Nano (experimental, for dictation only): with Nano
+    for dictation, "Same as dictation" is Parakeet v3."""
 
     chosen = config.meeting_model or "auto"
     named = [
         {**choice, "runs": runs_here(choice["value"])}
         for choice in model_choices(replace(config, model=chosen))
-        if choice["value"] != "auto"
+        if choice["value"] != "auto" and not nano.is_nano(choice["value"])
     ]
+    nano_dictation = nano.is_nano(config.model)
     same = {
         "value": "",
         "label": "Same as dictation",
-        "description": "The speech model above",
+        "description": f"{version_label(parakeet.DEFAULT)}: {nano.LABEL} is for dictation only"
+        if nano_dictation
+        else "The speech model above",
         "downloaded": True,
         "size": None,
         "speaks": True,

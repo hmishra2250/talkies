@@ -39,6 +39,7 @@ from . import (
     macos_pasteboard,
     macos_window,
     name_cues,
+    nano,
     notefile,
     shadow,
     speech_model,
@@ -962,9 +963,12 @@ class TalkiesService:
         Empty (Same as dictation), or a choice that comes to the model dictation has loaded with
         the same settings, is dictation's own transcriber: one model in memory, not two. Another
         is made the first time a meeting needs it, and loads as that meeting transcribes; it is
-        let go once the choice changes, or with dictation's when the service is recycled."""
+        let go once the choice changes, or with dictation's when the service is recycled.
 
-        chosen = self.config.transcription.meeting_model
+        With the experimental Nano for dictation, "Same as dictation" is Parakeet v3
+        (nano.meetings_model): meetings, and voice notes too, never go to Nano."""
+
+        chosen = nano.meetings_model(self.config.transcription)
         problem = self._meeting_problem(chosen) if chosen else None
         dictating = speech_model.version_label(self._model_name)
         with self._meeting_lock:
@@ -1024,7 +1028,7 @@ class TalkiesService:
         """Settings' word on the model chosen for meetings when the next meeting can't use it
         (not downloaded, or it couldn't load); None when it can, or none is chosen."""
 
-        chosen = self.config.transcription.meeting_model
+        chosen = nano.meetings_model(self.config.transcription)
         problem = self._meeting_problem(chosen) if chosen else None
         with self._meeting_lock:
             meeting = self._meeting
@@ -1034,11 +1038,17 @@ class TalkiesService:
 
     def _engine_for(self, item: dict[str, Any]) -> tuple[Any, str | None]:
         """What transcribes a saved recording again: a meeting's model for a meeting, else
-        dictation's (voice notes too)."""
+        dictation's (voice notes too, unless dictation's is the experimental Nano)."""
 
-        if item.get("mode") == "meeting":
+        if item.get("mode") == "meeting" or (item.get("mode") == "note" and self._nano_dictation()):
             return self._meeting_engine()
         return self.transcriber, None
+
+    def _nano_dictation(self) -> bool:
+        """Dictation is set to the experimental Nano, which is for dictation only: voice notes
+        then go with meetings (Parakeet v3 unless meetings have a model of their own)."""
+
+        return nano.is_nano(self.config.transcription.model)
 
     def model_ready(self, now: float | None = None) -> bool:
         """Whether the speech model is downloaded, so dictation can transcribe.
@@ -1168,7 +1178,7 @@ class TalkiesService:
         transcription, and only when asked), then load it. With ``meetings``, the model chosen
         for meetings, which loads when the next meeting starts."""
 
-        chosen = self.config.transcription.meeting_model
+        chosen = nano.meetings_model(self.config.transcription)
         if meetings:
             if not chosen:
                 return {"ok": False, "error": "Meetings use the dictation model"}
@@ -1411,7 +1421,15 @@ class TalkiesService:
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
-        engine, notice = self._meeting_engine() if mode == "meeting" else (self.transcriber, None)
+        # A voice note goes with meetings while dictation is on the experimental Nano.
+        pinned = mode == "meeting" or (mode == "note" and self._nano_dictation())
+        engine, notice = self._meeting_engine() if pinned else (self.transcriber, None)
+        if mode == "dictation":
+            # What the dictation's model does from here (Nano counts; others don't) is kept
+            # with it at the stop, beside its timing.
+            reset = getattr(engine, "reset_stats", None)
+            if reset is not None:
+                reset()
         if notice:
             LOG.warning("Meeting model: %s", notice)
             notify("Transcribing this meeting with dictation’s model", notice, urgency="normal")
@@ -1478,7 +1496,7 @@ class TalkiesService:
             channels=self.config.audio.channels,
             # A meeting keeps the model it started with, dictation's too (a download may replace
             # that one meanwhile); a dictation or note reads dictation's again at the stop.
-            transcriber=engine if mode == "meeting" else None,
+            transcriber=engine if pinned else None,
             model_notice=notice,
         )
         self._write_sidecar(self.active)
@@ -2577,6 +2595,7 @@ class TalkiesService:
         # The words so far never share the model with the final transcription: one under
         # way (a fraction of a second; it ran on while the recorder stopped) ends first.
         self._stop_words(active, wait=True)
+        engine_stats = None  # what the experimental Nano did for this dictation (counts, times)
         try:
             live_result = self._finish_live(active)
             if live_result is not None and live_result[0]:
@@ -2590,6 +2609,10 @@ class TalkiesService:
                     LOG.warning("Meeting model: %s", notice)
                     notify("Transcribed this meeting with dictation’s model", notice)
             timing["transcribe"] = time.perf_counter() - clock - timing["audio"]
+            take_stats = getattr(engine, "take_stats", None)
+            if active.mode == "dictation" and take_stats is not None:
+                taken = take_stats()
+                engine_stats = taken if isinstance(taken, dict) else None
         except Exception as exc:
             exc = self._model_missing(exc)
             self._finishing = None
@@ -2870,7 +2893,10 @@ class TalkiesService:
             # Where the wait went, from key release: kept with the item and in the log.
             timing = {key: round(value, 3) for key, value in timing.items()}
             timing["total"] = round(time.perf_counter() - clock, 3)
-            self.store.update_metadata(transcript_id, {"timing": timing})
+            # The experimental Nano's numbers for this dictation go beside its timing (counts
+            # and times only, never words): see nano.Stats.
+            nano_stats = {"nano": engine_stats} if engine_stats else {}
+            self.store.update_metadata(transcript_id, {"timing": timing, **nano_stats})
             LOG.info(
                 "%s of %.1f s ready in %.2f s (%s)",
                 active.mode.capitalize(),
@@ -2880,6 +2906,8 @@ class TalkiesService:
                     f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"
                 ),
             )
+            if engine_stats:
+                LOG.info("Nano (experimental): %s", nano.stats_line(engine_stats))
         if (
             active.mode == "dictation"
             and text
