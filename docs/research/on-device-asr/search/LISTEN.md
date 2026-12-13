@@ -21,3 +21,24 @@ Report each pair's wins and losses, ties, identical outputs, unavailable judgmen
 ## Privacy and retention
 
 The study copy outlives the app's automatic deletion. It contains sensitive audio, transcripts and votes. Keep the private study on this Mac, outside source control and cloud sync. Stop the local listener when done. Remove the study directory when retention is no longer desired. Deleting the copy does not affect the app's history.
+
+## Running the local study
+
+The prepared panel needs only a local Python 3.11+ interpreter. From the Talkies repository, use the same study directory for all sessions.
+
+```sh
+study=../talkies-experiments/owner-audio/private/listen-01
+.venv/bin/python -B scripts/asr_search/listen.py "$study" --port 8793
+```
+
+Open http://127.0.0.1:8793/ on the same Mac. The server binds only to loopback. As with other local tools, use a trusted machine. Other local processes can access this port. Stop a foreground session with Control-C. To see aggregate results privately, run the following from another terminal.
+
+```sh
+.venv/bin/python -B scripts/asr_search/listen.py ../talkies-experiments/owner-audio/private/listen-01 --summary
+```
+
+The listening state is bound to the panel fingerprint. A reviewed clip may be skipped or left without a verified transcript. The pair counts separate a third version winning from all versions being rejected. Identical output counts overlap the vote categories. Check disagreement completion before comparing engines.
+
+### Reproduction on the original study machine
+
+Only for a new, empty study, run `scripts/asr_search/listen_prepare.py freeze` and then `scripts/asr_search/listen_prepare.py replay` with the repository interpreter. These steps require the local study harnesses, offline model snapshots and run environments described in the [search guide](../../../../scripts/asr_search/README.md). The prepared study needs neither inference nor downloads to resume. The study uses Run 13 Nano c2. The separate experimental app setting uses the Run 11 c1 formatter with memory changes. Do not attribute c2 results to that setting.

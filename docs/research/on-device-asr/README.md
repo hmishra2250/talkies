@@ -2,6 +2,8 @@
 
 **13 December 2026. Keep Parakeet v3 as the default.** The [Mac input-level follow-up](search/OFFSET-RESULTS.md) tests the log offset on 120 unused utterances. The [quiet-dictation search](search/RESULTS.md) covers audio processing, vocabulary, decoder settings and six public Nano fine-tuning runs.
 
+The next step is a [single blind listening study](search/LISTEN.md) of the three systems on the same everyday recordings. Keep gain and the experimental offset off. The 120 public clips were new, though 103 came from chapters represented in previous work.
+
 The [Run 11 review and Mac memory replay](run11/README.md) cover Nano’s accuracy gains, remaining spelling errors, and the next test of project vocabulary.
 See the [independent review brief](next/REVIEW.md) and [evidence and implementation index](next/README.md) for the Linux encoder rebuild, vocabulary and critical-content experiments, and personal adaptation checks.
 
@@ -21,7 +23,9 @@ Before exporting training examples, assign train, development and test by record
 
 The first comparison should give frozen Nano and personalized Nano the same dictionary, formatter and repetition fallback, and retain v3 as the shipping baseline. The personal target in the original proposal is a 15 percentage-point gain in exact terms. Report results for familiar and held-out terms, false insertions when no term was spoken, and all existing release gates on the complete Mac build.
 
-## What Run 10 established
+## What Run 10 established on 10 December 2026
+
+The original decision was to keep Parakeet v3 for English dictation, follow up on the existing Nano weights and hold the download budget at 30 GB. Parakeet Ultra also missed the original protected-token requirement.
 
 | English recognizer | Technical and dictation WER | New protected-token misses on 60 clips | Warm p95 under 15 s |
 |---|---:|---:|---:|

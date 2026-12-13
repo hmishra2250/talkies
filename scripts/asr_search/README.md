@@ -24,6 +24,18 @@ These commands require the original local workspace. The Git archive contains co
 
 Validation replays scoring from receipts. It checks the baseline against the original 110 outputs per system, source hashes, identifiers, fallback exceptions, selection, public scores, adapter manifests and byte-for-byte aggregate exports. It does not repeat inference, remeasure latency or independently retrain adapters. The completion file under .omx/specs/autoresearch-asr records evidence integrity only.
 
+### Verification after app integration
+
+The offset receipts fingerprint the application source, including `config.py` and `parakeet.py`. Later merges change those files, so running the original offset checker from an integrated checkout correctly rejects its source identity. Keep the original receipts and their hashes intact.
+
+Use the archived checker after integration. It exports the original source at commit `f10e84261385932f87a0934e471d36e52fbccc1b` into a temporary sibling directory and runs the original scoring checks there. This preserves the frozen checks and the sibling experiments paths. It leaves the application checkout intact, removes the temporary export on exit, and prints aggregate pass or fail messages. The search check writes its completion marker only inside that temporary export.
+
+```sh
+.venv/bin/python -B scripts/asr_search/verify_archive.py all
+```
+
+Choose `offset` or `search` to check one study. Both checks require the original audio, receipts, public panels and frozen sibling harnesses. Cleaning model weights does not erase the recorded result, but deleting required audio or receipts prevents a complete replay. Archive validation proves the integrity and reproducibility of the original scoring. It supplies no release decision for the integrated application.
+
 ## Original run sequence
 
 The commands below document the one-time sequence. Existing splits and test access records are consumed. For a **new study**, first change the experiment directory in batch.py and the reserve path in confirm.py, exclude used chapters and adapter test days, arrange a new untouched panel, and lock a new protocol and report location. Do not remove the old locks. The developer Mac already has the environments below.

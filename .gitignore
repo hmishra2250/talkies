@@ -9,3 +9,5 @@ build/
 *.egg-info/
 .omx/
 .playwright-cli/
+.omx-state-locks/
+.omx-state-locks.identity.json
