@@ -26,7 +26,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from . import chunks
+from . import chunks, pcmm
 
 LOG = logging.getLogger(__name__)
 
@@ -169,6 +169,7 @@ class ParakeetTranscriber:
         )
         self._model: Any = None
         self._path: Path | None = None
+        self._pcmm = pcmm.selected(config.model)
         self._lock = Lock()
         # MLX binds its GPU streams to the thread that made them, and live transcription runs
         # on its own thread: so every load and inference runs on this one worker, in turn.
@@ -181,6 +182,8 @@ class ParakeetTranscriber:
 
     @property
     def backend(self) -> str:
+        if self._pcmm:
+            return "onnx/cpu-pcmm"
         return "mlx/gpu" if use_mlx() else "onnx/cpu-int8"
 
     def runtime_identity(self) -> dict[str, Any]:
@@ -189,6 +192,14 @@ class ParakeetTranscriber:
 
         from .transcriber import snapshot_revision
 
+        if self._pcmm:
+            return {
+                "runtime": "onnx",
+                "device": "cpu",
+                "precision": "int8-per-channel-matmul-fp32-conv-int8-decoder",
+                "repository": "local/parakeet-v3-pcmm",
+                "revision": pcmm.FILES["encoder-model.onnx"],
+            }
         mlx = use_mlx()
         return {
             "runtime": "mlx" if mlx else "onnx",
@@ -209,7 +220,13 @@ class ParakeetTranscriber:
     def _load(self) -> None:
         if self._model is not None:
             return
-        path = model_path(self.config.model, offline=self.config.offline)
+        if self._pcmm:
+            try:
+                pcmm.verify(self._pcmm)
+            except (OSError, ValueError) as exc:
+                LOG.warning("PCMM verification failed (%s). Using shipped v3.", type(exc).__name__)
+                self._pcmm = None
+        path = self._pcmm or model_path(self.config.model, offline=self.config.offline)
         self._path = path
         started = time.perf_counter()
         if use_mlx():
@@ -229,7 +246,7 @@ class ParakeetTranscriber:
             self._model = onnx_asr.load_model(
                 f"nemo-{self.config.model}",
                 str(path),
-                quantization="int8",
+                quantization=None if self._pcmm else "int8",
                 sess_options=options,
             )
         # The first run compiles the GPU kernels (about a second); do it now, while the user

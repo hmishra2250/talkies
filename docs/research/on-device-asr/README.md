@@ -3,6 +3,7 @@
 **13 December 2026. Keep Parakeet v3 as the default.** The [Mac input-level follow-up](search/OFFSET-RESULTS.md) tests the log offset on 120 unused utterances. The [quiet-dictation search](search/RESULTS.md) covers audio processing, vocabulary, decoder settings and six public Nano fine-tuning runs.
 
 The [Run 11 review and Mac memory replay](run11/README.md) cover Nano’s accuracy gains, remaining spelling errors, and the next test of project vocabulary.
+See the [independent review brief](next/REVIEW.md) and [evidence and implementation index](next/README.md) for the Linux encoder rebuild, vocabulary and critical-content experiments, and personal adaptation checks.
 
 This record covers the recognizer that turns audio into words. The [dictation editor handbook](../dictation-editor/README.md) covers the downstream decision about which words to keep when someone changes their mind.
 
