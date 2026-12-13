@@ -12,6 +12,7 @@ from typing import Any
 from . import notefile
 from .config import data_dir, state_dir
 from .fold import fold
+from .recording_health import inspect_audio
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
@@ -31,6 +32,17 @@ SCHEMA_VERSION = 2
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
+
+
+def has_recording(value: object) -> bool:
+    """Exclude missing files and empty WAV containers. Keep uncertain formats accessible."""
+    if not value:
+        return False
+    path = Path(str(value))
+    try:
+        return path.is_file() and path.stat().st_size > EMPTY_WAV_BYTES and _wav_seconds(path) != 0
+    except (OSError, ValueError):
+        return False
 
 
 class TranscriptStore:
@@ -326,12 +338,37 @@ class TranscriptStore:
     def recent(self, limit: int = 10) -> list[dict[str, object]]:
         return self.search(limit=limit)
 
+    # Only failures with retained audio need a transcription retry. Paste failures
+    # already have a transcript. Check the actual file before offering playback.
+    _RETRYABLE = """status = 'failed' AND audio_path IS NOT NULL
+        AND (trim(coalesce(text, '')) = '' OR json_type(metadata_json, '$.recovery') = 'object')
+        AND talkies_audio_exists(audio_path)"""
+    _RECOVERY_GROUP = """CASE
+        WHEN json_extract(metadata_json, '$.recovery.reason') = 'no_output'
+          AND json_extract(metadata_json, '$.recovery.signal') = 'present' THEN 'signal'
+        WHEN json_extract(metadata_json, '$.recovery.reason') = 'no_output'
+          AND json_extract(metadata_json, '$.recovery.signal') IN ('silent','quiet') THEN 'quiet'
+        ELSE 'error' END"""
+
+    def recovery_counts(self) -> dict[str, int]:
+        counts = dict.fromkeys(("signal", "quiet", "error"), 0)
+        with self._connect() as connection:
+            connection.create_function("talkies_audio_exists", 1, has_recording)
+            counts.update(
+                connection.execute(
+                    f"SELECT {self._RECOVERY_GROUP}, count(*) FROM transcripts "
+                    f"WHERE {self._RETRYABLE} GROUP BY 1"
+                )
+            )
+        return {"all": sum(counts.values()), **counts}
+
     def search(
         self,
         *,
         limit: int = 100,
         query: str | None = "",
         status: str | None = "",
+        recovery: str = "",
         before_id: int | None = None,
         before_at: str | None = None,
         mode: str | None = "",
@@ -349,6 +386,16 @@ class TranscriptStore:
 
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
+        if recovery == "empty":
+            clauses.append(
+                "status = 'failed' AND "
+                "json_extract(metadata_json, '$.recovery.reason') = 'empty_capture'"
+            )
+        elif recovery:
+            clauses.append(self._RETRYABLE)
+            if recovery != "all":
+                clauses.append(f"({self._RECOVERY_GROUP}) = ?")
+                parameters.append(recovery)
         if folder not in (None, ""):
             if folder == "none":
                 clauses.append("folder_id IS NULL")
@@ -391,6 +438,8 @@ class TranscriptStore:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         parameters.append(max(1, min(limit, 500)))
         with self._connect() as connection:
+            if recovery:
+                connection.create_function("talkies_audio_exists", 1, has_recording)
             if query:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
@@ -913,8 +962,12 @@ class TranscriptStore:
             if str(path) in known or path.stat().st_size <= EMPTY_WAV_BYTES:
                 continue
             created_at, mode = _recording_identity(path)
+            health = inspect_audio(path)
+            if health["signal"] == "empty":
+                continue
             metadata: dict[str, object] = {
-                "error": "Transcription was interrupted; audio recovered"
+                "error": "Transcription was interrupted. Audio recovered.",
+                "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
             }
             if mode in {"note", "meeting"}:
                 kept = read_sidecar(path)
@@ -934,7 +987,7 @@ class TranscriptStore:
                     note_path=None,
                     metadata=metadata,
                     status="failed",
-                    duration_seconds=_wav_seconds(path),
+                    duration_seconds=health["audio_seconds"] or _wav_seconds(path),
                     created_at=created_at,
                 )
             )
@@ -1305,7 +1358,11 @@ def _wav_seconds(path: Path) -> float | None:
     as 37 hours. Only the frames actually in the file count."""
 
     try:
-        with wave.open(str(path)) as audio:
+        with path.open("rb") as source, wave.open(source) as audio:
+            # Some interrupted writers leave a zero data length followed by real bytes.
+            # Unknown is safer than discarding a potentially recoverable recording.
+            if not audio.getnframes() and path.stat().st_size > source.tell():
+                return None
             frame_bytes = audio.getnchannels() * audio.getsampwidth()
             held = max(0, path.stat().st_size - WAV_HEADER_BYTES) // frame_bytes
             return min(audio.getnframes(), held) / audio.getframerate()

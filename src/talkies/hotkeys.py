@@ -591,14 +591,13 @@ class HoldKeyStateMachine:
         self._pending_start = False
         if self._locked:
             return []
+        # A first tap may outlast the start delay but still be a tap. Stop its
+        # short capture and let the second press lock hands-free as usual.
+        tap = not self._modified and when - self._press_time <= self.tap_max_seconds
+        self._last_tap_time = when if tap and (was_pending or self._started_by_hold) else None
         if self._started_by_hold:
             self._started_by_hold = False
-            self._last_tap_time = None
             return [HotkeyAction("stop", when)]
-        if was_pending and not self._modified and when - self._press_time <= self.tap_max_seconds:
-            self._last_tap_time = when
-        elif self._modified:
-            self._last_tap_time = None
         return []
 
     def _matching_binding_parts(self, event: KeyEvent) -> set[str]:

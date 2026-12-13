@@ -747,21 +747,20 @@ def test_no_model_says_what_to_do(tmp_path: Path, monkeypatch) -> None:
     assert refused["ok"] is False and "Ollama" in refused["error"]
 
 
-def test_a_meeting_with_nothing_said_takes_its_chat_with_it(tmp_path: Path, monkeypatch) -> None:
+def test_a_meeting_without_a_transcript_keeps_its_chat_for_retry(
+    tmp_path: Path, monkeypatch
+) -> None:
     instance = chatting(tmp_path, monkeypatch, FakeChatCLI())
     thread = chat.Thread.new()
     instance.chats.save(thread)
     folder = instance.chats.folder(thread.id)
-    gone = threading.Event()
-    monkeypatch.setattr(
-        instance, "_forget_chat", lambda thread_id: (instance.chats.delete(thread_id), gone.set())
-    )
     instance.transcriber = SilentTranscriber()
     instance.config.behavior.keep_meeting_audio = False
     instance.handle({"command": "start", "mode": "meeting"})
     instance.active.chat_thread = thread.id
-    instance.handle({"command": "stop"})
-    assert gone.wait(5) and not folder.exists()
+    stopped = instance.handle({"command": "stop"})
+    assert stopped["status"] == "failed"
+    assert folder.exists() and stopped["metadata"]["chat_thread"] == thread.id
 
 
 def test_threads_are_files_in_the_state_folder(tmp_path: Path) -> None:

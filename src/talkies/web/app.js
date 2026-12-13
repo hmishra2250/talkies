@@ -146,7 +146,7 @@ const S = {
   homeDays: 7,
   insightDays: 30,
   recent: [],
-  hist: { items: [], filter: "all", query: "", hasMore: false, next: null, loaded: false, stale: false, error: "" },
+  hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
   anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
@@ -428,7 +428,9 @@ function historyQuery(extra = {}) {
   if (S.hist.query) query.set("query", S.hist.query);
   if (S.hist.filter.startsWith("folder:")) query.set("folder", S.hist.filter.slice(7));
   if (["dictation", "note", "meeting"].includes(S.hist.filter)) query.set("mode", S.hist.filter);
-  if (S.hist.filter === "failed") query.set("status", "failed");
+  if (S.hist.filter === "failed") query.set("recovery", "all");
+  if (S.hist.filter.startsWith("recovery:")) query.set("recovery", S.hist.filter.slice(9));
+  if (S.hist.filter === "status:failed") query.set("status", "failed");
   return query;
 }
 
@@ -442,6 +444,7 @@ async function loadHistory({ reset = false, append = false } = {}) {
     S.hist.hasMore = Boolean(response.has_more);
     S.hist.next = response.next_before_id;
     S.hist.nextAt = response.next_before_at || "";
+    S.hist.recoveryCounts = response.recovery_counts || null;
     S.hist.error = "";
   } catch (error) {
     S.hist.error = error.message;
@@ -625,13 +628,19 @@ const HOME_RANGES = [[7, "Week"], [30, "Month"]];
 const INSIGHT_RANGES = [[7, "Week"], [30, "Month"], [0, "All time"]];
 
 function histFilters() {
-  const failed = S.stats?.by_status?.failed;
+  const counts = S.hist.recoveryCounts;
+  const countLabel = (label, key) => Number.isInteger(counts?.[key]) ? `${label} (${fmt(counts[key])})` : label;
   return [
     ["all", "All"],
     ["dictation", "Dictations"],
     ["note", "Voice notes"],
     ["meeting", "Meetings"],
-    ["failed", failed ? `Didn’t catch (${fmt(failed)})` : "Didn’t catch"],
+    ["failed", countLabel("Needs retry", "all")],
+    ["recovery:signal", countLabel("Sound recorded, no text", "signal")],
+    ["recovery:quiet", countLabel("Quiet or silent, no text", "quiet")],
+    ["recovery:error", countLabel("Recording or processing error", "error")],
+    ["recovery:empty", "No audio captured"],
+    ["status:failed", "All failures"],
     // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
     ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
     ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
@@ -1243,16 +1252,69 @@ function updateHistory() {
 
 function histRow(item, { selectable = false, link = false } = {}) {
   const failed = item.status === "failed";
-  const text = failed ? "Didn’t catch that" : compact(item.text) || "No speech";
+  const text = failed ? recoveryTitle(item) : compact(item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
   const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
   const html = diff && diff.pairs.length ? diff.html : esc(text);
-  const app = `${appName(item)}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}`;
+  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
     : `data-action="open-item" data-id="${item.id}"`;
   return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
+}
+
+function recoveryTitle(item) {
+  return ({
+    empty_capture: "No audio captured",
+    no_output: "No text returned",
+    capture_error: "Recording interrupted",
+    transcription_error: "Transcription failed",
+    processing_error: "Processing failed",
+    interrupted: "Transcription interrupted",
+  })[item.metadata?.recovery?.reason] || "Transcription failed";
+}
+
+function recoverySignal(item) {
+  return ({ empty: "no audio frames", silent: "silent recording", quiet: "very quiet recording", present: "sound detected" })[item.metadata?.recovery?.signal] || "audio level unknown";
+}
+
+function recoveryGuidance(item) {
+  const recovery = item.metadata?.recovery;
+  if (!recovery) return "";
+  let message = "";
+  if (recovery.reason === "no_output" && recovery.raw_words > 0) {
+    message = "Recognition returned words, but cleanup left no text. The original recording is available for review.";
+  } else if (recovery.reason === "no_output") {
+    message = ({
+      present: "Sound was detected, but the model returned no text. Listen to check what was recorded before retrying.",
+      quiet: "The recording is very quiet. Listen before retrying, and check the selected microphone for future recordings.",
+      silent: "The recording is silent. Listen to confirm, and check the selected microphone for future recordings.",
+      unknown: "The model returned no text. Listen to check what was recorded before retrying.",
+    })[recovery.signal] || "The model returned no text. Listen to check what was recorded before retrying.";
+  } else if (recovery.reason === "capture_error") {
+    message = "The recording stopped unexpectedly. Any saved audio may end before you finished speaking.";
+  }
+  return message ? `<p class="why">${esc(message)}</p>` : "";
+}
+
+function recoveryDetails(item) {
+  const recovery = item.metadata?.recovery;
+  const rows = [];
+  if (item.metadata?.error) rows.push(`<p>${esc(item.metadata.error)}</p>`);
+  if (recovery) {
+    const seconds = [
+      ["Saved audio", recovery.audio_seconds], ["Recording session", recovery.wall_seconds],
+    ];
+    for (const [label, value] of seconds) {
+      if (Number.isFinite(value) && value >= 0) rows.push(`<p>${label} · ${esc(fmtSeconds(value))}</p>`);
+    }
+    for (const [label, value] of [["Peak", recovery.peak_dbfs], ["Average", recovery.rms_dbfs]]) {
+      if (Number.isFinite(value)) rows.push(`<p>${label} · ${value.toFixed(1)} dBFS</p>`);
+    }
+    rows.push(`<p>Audio level · ${esc(recoverySignal(item))}. Sound level does not establish whether speech is present.</p>`);
+  }
+  return rows.length ? `<details class="why"><summary>${item.metadata?.error ? "Error details" : "Recording details"}</summary>${rows.join("")}</details>` : "";
 }
 
 function detailCard(item) {
@@ -1270,10 +1332,13 @@ function detailCard(item) {
       <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div></div>`;
   }
   if (failed) {
-    return `<div class="det">${head}<div class="txt dim">Didn’t catch that.</div>
-      <p class="why">${item.audio_path ? "The recording is kept, so you can transcribe it again or listen to what happened." : "The recording wasn’t kept."}</p>
+    return `<div class="det">${head}<div class="txt">${esc(recoveryTitle(item))}.</div>
+      ${recoveryGuidance(item)}
+      <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
+      ${recoveryDetails(item)}
+      ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
       ${inputsEnded(item)}${discarded}${player(item)}
-      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Transcribe again"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
+      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
@@ -2093,6 +2158,7 @@ const NOTES_MAX_CHARS = 100000;
 function meetingKind() {
   if (S.live?.active) return "live";
   const last = S.meetings?.[0];
+  if (last?.status === "failed") return "failed";
   return last && Date.now() - new Date(last.created_at).getTime() < RECENT_MEETING_MS ? "after" : "idle";
 }
 
@@ -2101,6 +2167,7 @@ function meetingKind() {
 function meetingShape() {
   const kind = meetingKind();
   if (kind === "live") return `live ${S.live.started_at} ${Boolean(S.live.private)}`;
+  if (kind === "failed") return `failed ${S.meetings[0].id}`;
   if (kind !== "after") return kind;
   const last = S.meetings[0];
   return `after ${last.id} ${Boolean(last.metadata?.private)}`;
@@ -2158,7 +2225,7 @@ function mountMeetings() {
     }
   } else {
     const last = S.meetings?.[0];
-    nodes.page.innerHTML = `${top}<div data-region="mtg-idle"></div>${shape === "after" ? askPanel("Ask about the last meeting") + chatPanel({ transcript_id: last.id }, "Chat about the last meeting") : ""}${past}`;
+    nodes.page.innerHTML = `${top}<div data-region="mtg-idle"></div>${shape === "failed" ? `<div class="grp pad"><h2>Last meeting needs transcription</h2><p>${last.audio_path ? "The recording is saved. Open it to listen or retry transcription." : "No recording is available to retry."}</p><button type="button" class="btn pri" data-action="open-item" data-id="${last.id}">${last.audio_path ? "Listen or retry" : "View error"}</button></div>` : ""}${shape === "after" ? askPanel("Ask about the last meeting") + chatPanel({ transcript_id: last.id }, "Chat about the last meeting") : ""}${past}`;
   }
   // The question being typed survives the page being drawn again (a meeting starting, say).
   const question = nodes.page.querySelector('[data-input="ask-meetings"]');
@@ -2766,8 +2833,8 @@ function updateMeetings() {
     pastRegion.innerHTML = items.length
       ? `<div class="grp">${items
           .map((item) => {
-            const what = [meetingTitle(item), item.folder ? `in ${item.folder}` : "", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : ""].filter(Boolean).join(", ");
-            return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
+            const what = [meetingTitle(item), item.folder ? `in ${item.folder}` : "", item.duration_seconds ? fmtSeconds(item.duration_seconds) : "", item.metadata?.private ? "private" : "", item.metadata?.summary ? "notes written" : "", item.status === "failed" && item.audio_path ? "recording saved" : ""].filter(Boolean).join(", ");
+            return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span><span class="say">${esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text) || "No speech")}</span><span class="app-n">${esc(what)}</span></span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
       : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`;
@@ -3178,7 +3245,7 @@ function settingsPage() {
   keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key"] : []));
   const recordings = [...switchRows(switches, "recordings")];
   if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
-  if (recordings.length) groups.push(["Recordings", recordings]);
+  if (recordings.length) groups.push(["Recordings", recordings, "Failed recordings are kept in History for retry even when normal audio retention is off. Discard or delete them when you no longer need them."]);
   // Labelling the speakers during the call is part of telling them apart: shown with it.
   const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...calendarDetectionNote(settings, options), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {
@@ -4228,7 +4295,7 @@ async function setOption(button) {
   }
 }
 
-const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Didn’t catch" };
+const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Transcription failed" };
 
 /* ---------- events ---------- */
 
@@ -5085,12 +5152,37 @@ async function deleteItem(item) {
 
 async function retry(item) {
   await withBusy(item, async () => {
-    const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
+    let response;
+    try {
+      response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", {});
+    } catch (error) {
+      try {
+        const latest = await getJson(`/api/transcripts/${item.id}`);
+        replaceItem(latest.item);
+      } catch {
+        // Keep the saved recording visible if the service is unavailable.
+      }
+      throw error;
+    }
     replaceItem(response.item);
+    S.hist.stale = true;
+    if (S.hist.filter === "failed" || S.hist.filter.startsWith("recovery:") || S.hist.filter === "status:failed") {
+      await loadHistory();
+    } else if (item.status === "failed" && S.hist.recoveryCounts) {
+      // Keep the recovered transcript in view, including on older pages.
+      try {
+        const latest = await getJson("/api/history?limit=1&recovery=all");
+        S.hist.recoveryCounts = latest.recovery_counts || null;
+      } catch { S.hist.recoveryCounts = null; }
+    }
+    for (const list of [S.meetings || [], S.notes || []]) {
+      const at = list.findIndex((entry) => entry.id === item.id);
+      if (at >= 0) list[at] = response.item;
+    }
     S.insights.clear();
     const words = response.item.words || 0;
     if (response.item.note_error) showToast(response.item.note_error, "error");
-    else showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "Still no speech in that recording", words ? "ok" : "error");
+    else showToast(words ? `Transcribed ${words} ${plural(words, "word")}` : "No text returned. The recording is saved for retry.", words ? "ok" : "error");
     await loadStats();
   });
 }

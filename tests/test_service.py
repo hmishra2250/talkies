@@ -350,14 +350,12 @@ def test_no_speech_recording_closes_listening_overlay(tmp_path: Path, monkeypatc
     instance.handle({"command": "start", "mode": "dictation"})
     path = instance.active.path
     finished = instance.handle({"command": "stop"})
-    assert finished["ok"] is True
+    assert not finished["ok"] and finished["status"] == "failed"
     assert finished["text"] == ""
-    assert finished["transcript_id"] is None
     assert instance.status()["state"] == "idle"
-    assert states[-1] == {"kind": "quiet", "message": "Didn’t catch that"}
-    # A stray tap of the hold key leaves nothing behind: no history item, no audio.
-    assert instance.store.search() == []
-    assert not path.exists()
+    assert states[-1]["detail"] == "Audio saved"
+    assert instance.store.get(finished["transcript_id"])["audio_path"] == str(path)
+    assert path.exists()
 
 
 def test_silent_note_with_kept_audio_is_saved_to_retry(tmp_path: Path, monkeypatch) -> None:
@@ -3644,3 +3642,179 @@ def test_transcribe_again_keeps_which_input_stopped(tmp_path: Path, monkeypatch)
     assert retried["ok"] is True
     metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
     assert metadata["inputs_ended"] == ended
+
+
+@pytest.mark.parametrize("mode", ["dictation", "meeting", "note"])
+def test_blank_result_preserves_long_recording_even_with_retention_off(
+    tmp_path, monkeypatch, mode, caplog
+):
+    instance = service(tmp_path, monkeypatch)
+    setattr(instance.config.behavior, f"keep_{mode}_audio", False)
+    instance.transcriber = SilentTranscriber()
+    instance.handle({"command": "start", "mode": mode})
+    path = instance.active.path
+    _write_wav(path, 180)
+    response = instance.handle({"command": "stop"})
+    assert response["status"] == "failed" and not response["ok"]
+    row = instance.store.get(response["transcript_id"])
+    assert row["status"] == "failed" and row["duration_seconds"] == 180
+    assert Path(row["audio_path"]) == path and path.exists()
+    assert "No speech" in json.loads(row["metadata_json"])["error"]
+    assert "Audio saved" in caplog.text
+    assert not instance.store.recover_orphaned_audio(path.parent)
+    assert not instance.injector.value
+    instance.transcriber = FakeTranscriber()
+    retry = instance.handle({"command": "retry_transcript", "transcript_id": row["id"]})
+    assert retry["ok"] and retry["item"]["status"] == "saved"
+    assert retry["item"]["text"] and "error" not in json.loads(retry["item"]["metadata_json"])
+    assert len(instance.store.search()) == 1 and not instance.injector.value
+
+
+@pytest.mark.parametrize("stage", ["stop", "normalize", "note", "database"])
+def test_failure_after_capture_registers_one_retryable_meeting(tmp_path, monkeypatch, stage):
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.handle({"command": "set_private", "private": True})
+    instance.handle({"command": "meeting_notes", "text": "my reminder"})
+    path = instance.active.path
+    _write_wav(path, 3)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("test failure")
+
+    if stage == "stop":
+        monkeypatch.setattr(instance.recorder, "stop", fail)
+    elif stage == "database":
+        save = instance.store.save
+
+        def once(**kwargs):
+            monkeypatch.setattr(instance.store, "save", save)
+            fail()
+
+        monkeypatch.setattr(instance.store, "save", once)
+    else:
+        monkeypatch.setattr(
+            "talkies.daemon." + ("write_note" if stage == "note" else "normalize_text"), fail
+        )
+    response = instance.handle({"command": "stop"})
+    assert not response["ok"]
+    assert instance.active is None and instance._finishing is None
+    (row,) = instance.store.search()
+    assert row["status"] == "failed" and Path(row["audio_path"]) == path
+    assert path.exists() and row["duration_seconds"] == 3
+    meta = json.loads(row["metadata_json"])
+    assert meta["private"] and meta["notes"] == "my reminder" and meta["error"]
+    assert not instance.store.recover_orphaned_audio(path.parent)
+
+
+def test_empty_retry_does_not_erase_prior_transcript(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    key = instance.handle({"command": "stop"})["transcript_id"]
+    before = instance.store.get(key)
+    instance.transcriber = SilentTranscriber()
+    response = instance.handle({"command": "retry_transcript", "transcript_id": key})
+    assert not response["ok"]
+    assert instance.store.get(key) == before
+
+
+def test_capture_diagnostics_link_stages_without_dictation_content(tmp_path, monkeypatch, caplog):
+    instance = service(tmp_path, monkeypatch)
+    caplog.set_level("INFO", logger="talkies.daemon")
+    instance.handle({"command": "start", "mode": "dictation", "hands_free": True})
+    active = instance.active
+    _write_mono(active.path, 65, 1000)
+    instance.check_recording(now=active.started_at.timestamp() + 65)
+    instance.check_recording(now=active.started_at.timestamp() + 66)
+    result = instance.handle({"command": "stop", "source": "hotkey"})
+    assert result["ok"]
+    log = caplog.text
+    capture = active.started_at.strftime("%H%M%S%f")
+    assert log.count(f"Capture progress id={capture}") == 1
+    assert f"Capture started id={capture}" in log and "hands_free=True" in log
+    assert f"Capture stopped id={capture}" in log and "audio_s=65.0" in log
+    assert f"Capture saved id={capture} history={result['transcript_id']}" in log
+    assert "raw_words=4" in log and "cleaned_words=2" in log and "source=hotkey" in log
+    assert "hello" not in log and "world" not in log and str(active.path) not in log
+
+
+def test_failed_capture_diagnostics_preserve_location_not_exception_content(
+    tmp_path, monkeypatch, caplog
+):
+    instance = service(tmp_path, monkeypatch)
+
+    def fail(path):
+        raise RuntimeError("sensitive error detail")
+
+    monkeypatch.setattr(instance.transcriber, "transcribe", fail)
+    instance.handle({"command": "start", "mode": "dictation"})
+    _write_mono(instance.active.path, 3, 900)
+    result = instance.handle({"command": "stop"})
+    assert not result["ok"]
+    assert "test_service.py:fail:" in caplog.text
+    assert "sensitive error detail" not in caplog.text
+    assert "reason=transcription_error" in caplog.text and "signal=present" in caplog.text
+    assert instance.store.recovery_counts()["error"] == 1
+
+
+def test_empty_capture_does_not_offer_retry(tmp_path, monkeypatch, caplog):
+    instance = service(tmp_path, monkeypatch)
+    instance.handle({"command": "start", "mode": "dictation"})
+    _write_wav(instance.active.path, 0)
+    result = instance.handle({"command": "stop"})
+    assert not result["ok"] and "reason=empty_capture" in caplog.text
+    assert instance.store.recovery_counts()["all"] == 0
+
+
+def test_sound_but_no_text_can_retry_and_keep_original_failure(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = SilentTranscriber()
+    instance.handle({"command": "start", "mode": "dictation"})
+    _write_mono(instance.active.path, 2, 900)
+    result = instance.handle({"command": "stop"})
+    key = result["transcript_id"]
+    (row,) = instance.store.search(recovery="signal")
+    assert row["id"] == key
+    health = json.loads(row["metadata_json"])["recovery"]
+    assert health["reason"] == "no_output" and health["raw_words"] == 0
+    assert health["audio_seconds"] == 2 and health["signal"] == "present"
+    assert not instance.handle({"command": "retry_transcript", "transcript_id": key})["ok"]
+    assert Path(row["audio_path"]).exists() and instance.store.recovery_counts()["signal"] == 1
+    instance.transcriber = FakeTranscriber()
+    assert instance.handle({"command": "retry_transcript", "transcript_id": key})["ok"]
+    assert not instance.store.recovery_counts()["all"]
+
+
+def test_long_session_without_frames_shows_up_without_phantom_retry(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = EmptyRecorder()
+    instance.handle({"command": "start", "mode": "meeting"})
+    instance.active.started_at -= timedelta(seconds=185)
+    instance.active.notes = "typed during the meeting"
+    instance.active.private = True
+    result = instance.handle({"command": "stop"})
+    assert not result["ok"]
+    (row,) = instance.store.search(recovery="empty")
+    assert row["id"] == result["transcript_id"] and row["audio_path"] is None
+    meta = json.loads(row["metadata_json"])
+    assert meta["recovery"]["wall_seconds"] >= 185
+    assert meta["recovery"]["audio_seconds"] == 0
+    assert meta["private"] and meta["notes"] == "typed during the meeting"
+    assert instance.store.recovery_counts()["all"] == 0
+
+
+def test_stale_zero_length_header_does_not_destroy_pcm(tmp_path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = SilentTranscriber()
+    instance.handle({"command": "start", "mode": "dictation"})
+    path = instance.active.path
+    _write_mono(path, 3, 1000)
+    with path.open("r+b") as stream:
+        stream.seek(40)
+        stream.write(bytes(4))
+    before = path.read_bytes()
+    result = instance.handle({"command": "stop"})
+    assert not result["ok"] and path.read_bytes() == before
+    assert instance.store.recovery_counts()["error"] == 1

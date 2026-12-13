@@ -1105,3 +1105,150 @@ def test_a_window_gone_mid_request_prints_no_traceback(capsys) -> None:
     except ValueError:
         server.handle_error(None, ("127.0.0.1", 1))
     assert "a real fault" in capsys.readouterr().err
+
+
+def _recovery_row(
+    store: TranscriptStore,
+    folder: Path,
+    name: str,
+    *,
+    signal: str = "present",
+    reason: str = "no_output",
+    mode: str = "dictation",
+    text: str = "",
+    legacy: bool = False,
+    audio: str = "present",
+) -> int:
+    import wave
+
+    path = folder / f"{name}.wav"
+    if audio != "missing":
+        with wave.open(str(path), "wb") as recording:
+            recording.setnchannels(1)
+            recording.setsampwidth(2)
+            recording.setframerate(16000)
+            recording.writeframes(b"\x01\x00" * (0 if audio == "empty" else 160))
+    metadata = {"error": "Recognition returned no words"}
+    if not legacy:
+        metadata["recovery"] = {
+            "reason": reason,
+            "signal": signal,
+            "audio_seconds": 0.01,
+            "wall_seconds": 0.02,
+            "bytes": path.stat().st_size if path.exists() else 0,
+        }
+    return store.save(
+        mode=mode,
+        text=text,
+        raw_text=name,
+        audio_path=path,
+        note_path=None,
+        metadata=metadata,
+        status="failed",
+    )
+
+
+def test_recovery_filters_separate_signal_quiet_and_recognition_errors(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    signal_id = _recovery_row(store, tmp_path, "signal")
+    quiet_id = _recovery_row(store, tmp_path, "quiet", signal="quiet")
+    silent_id = _recovery_row(store, tmp_path, "silent", signal="silent")
+    error_id = _recovery_row(store, tmp_path, "error", reason="transcription_error")
+    unknown_id = _recovery_row(store, tmp_path, "unknown", signal="unknown")
+    legacy_id = _recovery_row(store, tmp_path, "legacy", legacy=True)
+    _recovery_row(store, tmp_path, "missing", audio="missing")
+    _recovery_row(store, tmp_path, "empty", audio="empty")
+    # A paste failure already has usable words and is outside transcription recovery.
+    _recovery_row(store, tmp_path, "paste", text="Retained transcript", legacy=True)
+    expected = {
+        "all": [legacy_id, unknown_id, error_id, silent_id, quiet_id, signal_id],
+        "signal": [signal_id],
+        "quiet": [silent_id, quiet_id],
+        "error": [legacy_id, unknown_id, error_id],
+    }
+    counts = {"all": 6, "signal": 1, "quiet": 2, "error": 3}
+    handle = start_dashboard(store, port=0, token=TOKEN)
+    try:
+        for category, ids in expected.items():
+            body = _read_json(f"{handle.url}api/history?recovery={category}")
+            assert [row["id"] for row in body["items"]] == ids
+            assert body["recovery_counts"] == counts
+        with pytest.raises(HTTPError) as error:
+            _read_json(f"{handle.url}api/history?recovery=speech")
+        assert error.value.code == 400
+    finally:
+        handle.shutdown()
+
+
+def test_recovery_filter_precedes_pagination_and_counts_stay_global(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    first_id = _recovery_row(store, tmp_path, "target-old")
+    _recovery_row(store, tmp_path, "quiet", signal="quiet")
+    second_id = _recovery_row(store, tmp_path, "target-middle")
+    _recovery_row(store, tmp_path, "error", reason="processing_error")
+    third_id = _recovery_row(store, tmp_path, "target-new")
+    _recovery_row(store, tmp_path, "note", mode="note")
+    store.save(mode="dictation", text="New success", audio_path=None, note_path=None, metadata={})
+    handle = start_dashboard(store, port=0, token=TOKEN)
+    try:
+        query = "recovery=signal&query=target&mode=dictation&limit=2"
+        first = _read_json(f"{handle.url}api/history?{query}")
+        assert [row["id"] for row in first["items"]] == [third_id, second_id]
+        assert first["count"] == 2 and first["has_more"] is True
+        assert first["recovery_counts"] == {"all": 6, "signal": 4, "quiet": 1, "error": 1}
+        cursor = f"before_id={first['next_before_id']}&before_at={quote(first['next_before_at'])}"
+        older = _read_json(f"{handle.url}api/history?{query}&{cursor}")
+        assert [row["id"] for row in older["items"]] == [first_id]
+        assert older["has_more"] is False and older["next_before_id"] is None
+        assert older["recovery_counts"] == first["recovery_counts"]
+    finally:
+        handle.shutdown()
+
+
+def test_successful_retry_removes_failure_without_creating_another_row(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    transcript_id = _recovery_row(store, tmp_path, "recover")
+
+    class RetryingService(FakeService):
+        def handle(self, request: dict[str, object]) -> dict[str, object]:
+            if request["command"] == "retry_transcript":
+                self.store.update_transcription(
+                    int(request["transcript_id"]),
+                    text="Recovered words",
+                    raw_text="Recovered words",
+                    metadata={"retried": True},
+                    status="saved",
+                    note_path=None,
+                )
+            return super().handle(request)
+
+    handle = start_dashboard(RetryingService(store), port=0, token=TOKEN)
+    try:
+        before = _read_json(f"{handle.url}api/history?recovery=all")
+        assert before["recovery_counts"]["all"] == 1
+        response = _send_json(f"{handle.url}api/transcripts/{transcript_id}/retry", "POST", {})
+        assert response["ok"] and response["item"]["text"] == "Recovered words"
+        assert response["item"]["status"] == "saved"
+        after = _read_json(f"{handle.url}api/history?recovery=all")
+        assert after["items"] == []
+        assert after["recovery_counts"] == {"all": 0, "signal": 0, "quiet": 0, "error": 0}
+        all_items = _read_json(f"{handle.url}api/history")["items"]
+        assert [row["id"] for row in all_items] == [transcript_id]
+        assert "recovery" not in all_items[0]["metadata"]
+    finally:
+        handle.shutdown()
+
+
+def test_missing_audio_remains_visible_as_failed_without_retry_audio(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    transcript_id = _recovery_row(store, tmp_path, "missing", audio="missing")
+    handle = start_dashboard(store, port=0, token=TOKEN)
+    try:
+        failures = _read_json(f"{handle.url}api/history?status=failed")
+        assert [row["id"] for row in failures["items"]] == [transcript_id]
+        assert failures["items"][0]["audio_path"] is None
+        assert failures["recovery_counts"]["all"] == 0
+        retryable = _read_json(f"{handle.url}api/history?recovery=all")
+        assert retryable["items"] == []
+    finally:
+        handle.shutdown()
