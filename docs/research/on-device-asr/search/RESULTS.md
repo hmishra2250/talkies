@@ -1,19 +1,19 @@
 # Which settings help quiet dictation?
 
-**13 December 2026 · Keep Parakeet v3 as default.** Nano c2 led on the script. Test conditional gain on a different quiet recording session before changing Talkies.
+**13 December 2026 · Keep Parakeet v3 as default.** The search ran 03:11–03:27 IST. Neither tuned profile qualifies. Test the [Mac log offset](OFFSET.md) first.
 
 ## Previously seen script · owner-proxy
 
-All 110 recordings triggered the quiet detector. Median peak was −31.3 dBFS. Selection used 926 scripted words and 60 exact terms. Speech may differ from the script.
+The 110 browser takes peaked at −31.3 dBFS (median). The mic was unlogged. An independent level audit of 139 app dictations found −20.2 dBFS and 69 quiet triggers. Selection used 926 scripted words and 60 exact terms. Speech may differ from the script.
 
 | System | Errors | WER | Terms | Gained/lost | Short p95 |
 |---|---:|---:|---:|---:|---:|
 | v3 control | 153 | 16.52% | 16 | — | 137 ms |
-| v3 selected | 113 | 12.20% | 18 | +7/−5 | 138 ms |
+| v3 audio only | 118 | 12.74% | 13 | +3/−6 | 138 ms |
 | Nano c2 control | 107 | 11.56% | 29 | — | 135 ms |
-| Nano c2 selected | 96 | 10.37% | 33 | +6/−2 | 148 ms |
+| Nano c2 audio only | 98 | 10.58% | 27 | +0/−2 | 148 ms |
 
-v3 cut bass below 60 Hz. Nano reduced noise by up to 3 dB. Both boosted toward −6 dBFS with a 32 dB cap, then applied guarded vocabulary. Without vocabulary, errors fell to 118 and 98 but terms dropped to 13 and 27. The 55-entry glossary tied the 40-entry guard. Both contain scripted answers. Each finalist made one unsupported substitution.
+v3 cut bass below 60 Hz. Nano reduced noise by up to 3 dB. Both boosted toward −6 dBFS. Gain alone also gave 118 v3 errors in review. Guarded lists contain scripted answers. Exclude their term gains from decisions. Historical trials remain archived. Neither guard passed Run 14’s benefit test.
 
 ## Public speech
 
@@ -24,7 +24,7 @@ v3 cut bass below 60 Hz. Nano reduced noise by up to 3 dB. Both boosted toward �
 | Nano c2 control | 39 | 98 | 4.45% | 58 | 0 | 172 ms |
 | Nano c2 selected | 40 | 99 | 4.51% | 58 | 0 | 175 ms |
 
-v3 passed pooled checks despite two extra errors on new chapters. Nano failed. Both paired 95% intervals include zero (v3 −0.33 to +0.30 points, Nano −0.06 to +0.20). Nano retains internal formatting. Timing excludes loading and live paste.
+Selected rows include guarded vocabulary. v3 passed pooled checks despite two extra errors on new chapters. Nano failed. Both paired 95% intervals include zero (v3 −0.33 to +0.30 points, Nano −0.06 to +0.20). Nano retains internal formatting. Timing excludes loading and live paste.
 
 Additional checks flagged no new public categories. Two v3 script lines and one Nano line raised warnings. An apparent added negation was a flag written as ordinary words. Both v3 versions missed its spelling. Other warnings need context review.
 
@@ -37,7 +37,7 @@ Only three public clips triggered the detector. We set the same 140 regression c
 | v3 | 133 | 157 | 134 | 130 | 126 |
 | Nano c2 | 98 | 97 | 98 | 98 | 98 |
 
-Gain recovered 23 of 24 excess v3 errors. Full v3 gained eight terms and lost two versus quiet input. WER fell 1.96 points (95% interval 0.55–3.32). Each profile raised one quantity-context warning. These copies cannot independently confirm quality.
+Gain recovered 23 of 24 excess v3 errors. The reviewer recovered all 24 with floating-point gain. Our gain step requantized to PCM16. Each profile raised one quantity-context warning. These copies cannot independently confirm quality.
 
 ## Fine-tuning
 

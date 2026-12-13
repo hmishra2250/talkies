@@ -135,11 +135,38 @@ def available(model: str) -> bool:
     return True
 
 
+def _v3_logmel(x: Any, cfg: Any, *, offset: float = 2**-24) -> Any:
+    """Pinned v3 frontend. Isolate the log offset and keep MLX magnitude and normalization."""
+    import mlx.core as mx
+    from parakeet_mlx.audio import hanning, stft
+
+    # The pinned MLX v3 config has zero pad_to, a Hann window and per-feature CMVN.
+    # Retain the library's L1 magnitude here. A different spectrum is a separate experiment.
+    if cfg.pad_to or cfg.window not in ("hann", "hanning") or cfg.normalize != "per_feature":
+        raise ValueError("Unsupported experimental Parakeet v3 preprocessor")
+    if cfg.preemph is not None:
+        x = mx.concatenate([x[:1], x[1:] - cfg.preemph * x[:-1]])
+    frames = stft(
+        x, cfg.n_fft, cfg.hop_length, cfg.win_length, hanning(cfg.win_length).astype(x.dtype)
+    )
+    parts = mx.abs(mx.view(frames, mx.float32))
+    spectrum = mx.power(parts[..., 0::2] + parts[..., 1::2], cfg.mag_power)
+    features = mx.log(cfg._filterbanks @ spectrum.T + offset)
+    centered = features - mx.mean(features, axis=1, keepdims=True)
+    scaled = centered / (mx.std(features, axis=1, keepdims=True) + 1e-5)
+    return scaled.T[None, ...]
+
+
 class ParakeetTranscriber:
     """The Transcriber interface (load, transcribe, transcribe_samples) for Parakeet."""
 
     def __init__(self, config: Any) -> None:
         self.config = config
+        self._small_offset = (
+            getattr(config, "experimental_v3_log_offset", False) is True
+            and config.model == DEFAULT
+            and use_mlx()
+        )
         self._model: Any = None
         self._path: Path | None = None
         self._lock = Lock()
@@ -169,6 +196,7 @@ class ParakeetTranscriber:
             "precision": "bfloat16" if mlx else "int8",
             "repository": repo(self.config.model),
             "revision": snapshot_revision(self._path),
+            **({"experimental_log_offset": 2**-24} if self._small_offset else {}),
         }
 
     def load(self) -> None:
@@ -363,7 +391,8 @@ class ParakeetTranscriber:
             import mlx.core as mx
             from parakeet_mlx.audio import get_logmel
 
-            mel = get_logmel(mx.array(samples), self._model.preprocessor_config)
+            frontend = _v3_logmel if self._small_offset else get_logmel
+            mel = frontend(mx.array(samples), self._model.preprocessor_config)
             if careful:
                 from parakeet_mlx import Beam, DecodingConfig
 

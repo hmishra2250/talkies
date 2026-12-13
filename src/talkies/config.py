@@ -84,6 +84,8 @@ class TranscriptionConfig:
     model_idle_timeout_seconds: int = 1800
     # CPU threads for transcription; 0 picks the fastest for this machine.
     cpu_threads: int = 0
+    # Research-only v3 log-mel offset on Apple Silicon. No waveform gain.
+    experimental_v3_log_offset: bool = False
 
 
 @dataclass(slots=True)
@@ -425,6 +427,8 @@ offline = true
 # Release the model's memory (about 1 GB) after this many idle seconds; the next dictation then
 # waits for it to load again. Set to 0 to keep the model warm indefinitely.
 model_idle_timeout_seconds = 1800
+# Optional Mac Parakeet v3 experiment. Applies to every v3 use, including meetings.
+experimental_v3_log_offset = false
 
 [behavior]
 paste = true
