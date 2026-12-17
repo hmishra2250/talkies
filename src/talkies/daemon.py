@@ -108,6 +108,8 @@ from .injector import (
     window_app_name,
 )
 from .live import (
+    POLL_SECONDS,
+    PREVIEW_POLL_SECONDS,
     LiveTranscript,
     LiveWords,
     copy_text,
@@ -639,7 +641,15 @@ def _carry_voices(
             if overlap > 0:
                 heard[str(old["voice"])] = heard.get(str(old["voice"]), 0.0) + overlap
         if heard:
-            item["voice"] = max(heard, key=lambda key: heard[key])
+            # Retry can change the line boundaries. A sliver of the previous
+            # speaker or an ambiguous overlap cannot identify the new line.
+            ranked = sorted(heard.items(), key=lambda pair: pair[1], reverse=True)
+            voice, overlap = ranked[0]
+            duration = float(item["end"]) - float(item["start"])
+            if overlap >= live_speakers.NAME_COVERAGE * duration and (
+                len(ranked) == 1 or overlap >= live_speakers.NAME_MARGIN * ranked[1][1]
+            ):
+                item["voice"] = voice
         out.append(item)
     return out
 
@@ -1478,6 +1488,8 @@ class TalkiesService:
                 words if meeting else transcribe_samples,
                 fill_holes=_careful(engine) if meeting else None,
                 by_channel=mode == "meeting" and self._channels_apart(),
+                preview=transcribe_samples if mode == "meeting" else None,
+                poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
             )
             live.start()
         speakers, known = None, None
@@ -1709,6 +1721,8 @@ class TalkiesService:
         if live is None:
             return None
         segments = live.finish()
+        if active.mode == "meeting" and hasattr(live, "preview_status"):
+            LOG.info("Meeting draft caption timing: %s", live.preview_status())
         if not live.healthy:
             LOG.warning("Live transcription failed (%s); transcribing the whole file", live.error)
             return None
@@ -1770,7 +1784,11 @@ class TalkiesService:
         return {**metadata, "segments": labelled, "voices": voices}
 
     def live_transcript(
-        self, since_seconds: float | None = None, after_segment: int | None = None
+        self,
+        since_seconds: float | None = None,
+        after_segment: int | None = None,
+        *,
+        include_partial: bool = False,
     ) -> dict[str, Any]:
         """What has been said so far in the meeting or note being recorded: all of it, its
         last ``since_seconds``, or the lines heard after the first ``after_segment`` (an
@@ -1799,7 +1817,15 @@ class TalkiesService:
             }
         # As the saved transcript will read: dictionary applied, fillers dropped. Word times
         # are of no use to the window or an assistant, and are left out as when saved.
-        everything = live.segments()
+        # Only an open meeting display leases speculative work. Incremental readers,
+        # copying, chat and storage use the same stable timeline as before.
+        display = (
+            include_partial
+            and active.mode == "meeting"
+            and since_seconds is None
+            and after_segment is None
+        )
+        everything, drafts = live.display_segments() if display else (live.segments(), [])
         if after_segment is not None:
             chosen = everything[max(0, after_segment) :]
         else:
@@ -1832,6 +1858,16 @@ class TalkiesService:
             "started_at": active.started_at.isoformat(),
             "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
             "segments": segments,
+            **(
+                {
+                    "partial_segments": [
+                        {"start": d.start, "end": d.end, "speaker": d.speaker, "text": d.text}
+                        for d in drafts
+                    ]
+                }
+                if display
+                else {}
+            ),
             # Lines heard so far, before any are cleaned away: a later after_segment.
             "segment_count": len(everything),
             "text": format_segments(segments, voices),
@@ -7171,6 +7207,7 @@ class TalkiesService:
             return self.live_transcript(
                 float(since) if since is not None else None,
                 after_segment=int(after) if after is not None else None,
+                include_partial=request.get("include_partial") is True,
             )
         # Without an id, an assistant's note for the meeting being recorded: added to its notes.
         # A command of its own, so a daemon from before it refuses it instead of taking it for

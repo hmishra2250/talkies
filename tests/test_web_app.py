@@ -1947,7 +1947,7 @@ return {
     assert result["sent"] == [{"voice": "them-2", "name": "Sam", "started_at": "A"}]
 
 
-def test_one_voice_on_the_call_needs_no_speakers_card(tmp_path: Path) -> None:
+def test_one_voice_on_the_call_can_be_named_in_the_speakers_card(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         MEETING
@@ -1963,7 +1963,7 @@ return {
 };
 """,
     )
-    assert result == {"card": False, "them": True}
+    assert result == {"card": True, "them": True}
 
 
 def test_telling_voices_apart_after_the_call_shows_how_many_and_how_far(tmp_path: Path) -> None:

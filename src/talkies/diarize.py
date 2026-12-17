@@ -19,6 +19,7 @@ import argparse
 import bisect
 import json
 import logging
+import math
 import os
 import subprocess
 import sys
@@ -1188,25 +1189,37 @@ def assign(
 
     A segment no turn overlaps takes the nearest turn within a second (the transcriber and the
     segmentation model place the edges of speech a little differently); otherwise it keeps no
-    voice and is shown by its side alone.
+    voice and is shown by its side alone. Equal competing voices or nearest turns also
+    keep the side alone.
     """
 
     from .live import split_segment
 
-    def heard_most(start: float, end: float, *, nearest: bool) -> int:
+    def heard_most(start: float, end: float, *, nearest: bool) -> int | None:
         heard: dict[int, float] = {}
         for turn_start, turn_end, voice in turns:
             overlap = min(end, turn_end) - max(start, turn_start)
             if overlap > 0:
                 heard[int(voice)] = heard.get(int(voice), 0.0) + overlap
         if heard:
-            return max(heard, key=lambda key: heard[key])
+            ranked = sorted(heard, key=heard.get, reverse=True)
+            if len(ranked) > 1 and math.isclose(
+                heard[ranked[0]], heard[ranked[1]], rel_tol=1e-6, abs_tol=1e-6
+            ):
+                return 0
+            return ranked[0]
         if not nearest:
-            return 0
-        gap, voice = min(
+            return None  # no evidence, distinct from competing voices (0)
+        distances = [
             (max(turn_start - end, start - turn_end), int(v)) for turn_start, turn_end, v in turns
-        )
-        return voice if gap <= 1.0 else 0
+        ]
+        gap, voice = min(distances)
+        if gap > 1.0 or any(
+            other != voice and math.isclose(distance, gap, rel_tol=1e-6, abs_tol=1e-6)
+            for distance, other in distances
+        ):
+            return 0
+        return voice
 
     out = []
     for segment in segments:
@@ -1226,10 +1239,14 @@ def assign(
             # Word by word, so a line where the speaker changes is split there.
             ends = [*words[1:], end]
             labels = [
-                heard_most(float(a), float(b), nearest=False) or None
+                heard_most(float(a), float(b), nearest=False)
                 for a, b in zip(words, ends, strict=True)
             ]
-            if len({label for label in labels if label}) > 1:
+            if 0 in labels:
+                # A tie is positive evidence of ambiguity. Even one contested
+                # word must survive the usual smoothing of short runs.
+                pieces = split_segment(item, labels, smooth=False)
+            elif len({label for label in labels if label}) > 1:
                 pieces = [(piece, label or whole) for piece, label in split_segment(item, labels)]
         for piece, voice in pieces:
             piece.pop("voice", None)

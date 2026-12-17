@@ -54,16 +54,36 @@ the microphone (speaker bleed at 15%). Call detection costs about a millisecond 
 
 ### 1. Live transcript (done)
 
-`LiveTranscript` follows the WAV ffmpeg is writing. Every 2 s it reads new audio; once 12 s have
+`LiveTranscript` follows the WAV ffmpeg is writing. It checks meetings every 0.5 s and voice notes every 2 s. Once 12 s have
 gathered it cuts at the quietest 100 ms in the last 4 s (never more than 25 s per chunk), skips
 silent chunks, and transcribes the rest with the already-loaded model. Each segment gets a
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
 segments become the saved text. Voice notes use the same path in mono, without labels.
 
+### Reading a meeting as it happens
+
+Open the Live Panel or the Meetings page. A line marked **Draft** can change as the speaker
+continues. Every half second a visible panel refreshes the display. After at least 0.8 s of
+audio, the same worker can decode the unfinished part at most about once per second. Slow decodes space
+these attempts farther apart. Final chunks have priority. Closing or hiding the panel lets
+the preview request expire after five seconds. Copy, Ask, MCP, notes and history use only
+finalized lines. The end-of-meeting log includes counts and timings without the draft words.
+
+**You** and **Them** identify the louder input. A shared room mic can pick up several people.
+For individual call voices, enable live speaker labeling in meeting settings, then give a
+voice a name under Speakers in the panel or Meetings page once it has a speaker number. This can take longer than
+the words. Tied voice assignments stay unknown. A live name follows a saved voice only
+with at least one second of shared speech, 60% coverage in both directions, and 1.5 times
+the evidence for any competing voice. Suggestions still need confirmation. No participant
+needs to install Talkies.
+
+### Separate channels
+
 With the Settings switch "Transcribes your mic and the call separately" on
 (`behavior.separate_channels`, off by default) each chunk's two channels are
 transcribed and hole-filled by themselves and labelled by channel, and "Transcribe again"
-does the same. A side is transcribed wherever it is above silence and not much quieter than
+does the same. Before removing repeated words on the quieter side, Talkies checks for a
+correlated waveform within 300 ms on the other track. A side is transcribed wherever it is above silence and not much quieter than
 the other side, not only where the voice detector hears speech: it misses quiet speech.
 Scored against AMI's human word transcripts (three excerpts, four chunk phases) it kept more words said over the other side (correctly attributed overlap words
 36% to 60%) but took 1.58x the wall time live and 1.61x on Transcribe again, past the
@@ -293,10 +313,10 @@ further behind.
 Every minute the process prints each voice heard for a minute or more (CAM++, read back from
 the recording file), and remembered voices name or suggest it as after a meeting (0.7 names,
 0.55-0.7 suggests). The invitation's one remaining name is offered as after a meeting too. The
-Meetings page shows a **Speakers** card once two voices are heard. A name typed there
+Meetings page and floating panel show **Speakers** with the first numbered remote voice. A name typed there
 (`/api/meeting/voices`, command `name_live_voice`) is saved with the meeting. When the
-separation after the meeting replaces the live labels, each typed name goes to the new voice
-whose lines overlap its lines longest (`carry_live_names`), and is learned like any name. The
+separation after the meeting replaces the live labels, only a clear match can inherit a typed name
+(`carry_live_names`, thresholds above). Uncertain transfers cannot teach a new name. The
 lines of a meeting saved before that separation finishes keep the live labels.
 
 Chosen and measured on AMI (headset mix, 0.25 s collar; streaming fed 2 s at a time):

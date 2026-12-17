@@ -3818,3 +3818,40 @@ def test_stale_zero_length_header_does_not_destroy_pcm(tmp_path, monkeypatch):
     result = instance.handle({"command": "stop"})
     assert not result["ok"] and path.read_bytes() == before
     assert instance.store.recovery_counts()["error"] == 1
+
+
+def test_only_the_live_display_leases_uncommitted_meeting_captions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from talkies.live import PREVIEW_POLL_SECONDS, Segment
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    live = instance.active.live
+    assert live.poll_seconds == PREVIEW_POLL_SECONDS
+    assert live.preview_status()["enabled"]
+    command = {"command": "live_transcript"}
+    stable = instance.handle(command)
+    assert "partial_segments" not in stable
+    assert not live.preview_status()["display_active"]
+    draft = Segment(6.0, 7.1, "provisional", "them", "them-2", (6.0,))
+    monkeypatch.setattr(live, "display_segments", lambda: (live.segments(), [draft]))
+    display = {**command, "include_partial": True}
+    result = instance.handle(display)
+    assert result["partial_segments"] == [
+        {"start": 6.0, "end": 7.1, "text": "provisional", "speaker": "them"}
+    ]
+    for field in ("text", "segments", "segment_count"):
+        assert result[field] == stable[field]
+    for extra in ({"since_seconds": 5}, {"after_segment": 0}, {"include_partial": "false"}):
+        assert "partial_segments" not in instance.handle({**display, **extra})
+
+
+def test_meeting_retry_leaves_weak_or_tied_voice_matches_unassigned() -> None:
+    from talkies.daemon import _carry_voices
+
+    segment = {"start": 0, "end": 5, "speaker": "them", "text": "hello"}
+    old = {**segment, "voice": "them-1"}
+    assert _carry_voices([segment], [{**old, "end": 0.01}]) == [segment]
+    assert _carry_voices([segment], [old, {**old, "voice": "them-2"}]) == [segment]
+    assert _carry_voices([segment], [old]) == [old]

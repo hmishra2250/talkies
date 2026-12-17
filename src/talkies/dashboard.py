@@ -1284,7 +1284,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             self._send_json(context.destinations())
             return
         if path == "/api/live":
-            self._send_json(self.server.context.command({"command": "live_transcript"}))
+            self._send_json(
+                self.server.context.command({"command": "live_transcript", "include_partial": True})
+            )
             return
         if path == "/api/meeting/chat":
             # A meeting's chat, and who would answer: ?transcript_id=12, or ?started_at=<the

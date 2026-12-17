@@ -1,0 +1,287 @@
+"""Display provisional captions without treating them as finalized meeting content."""
+
+from pathlib import Path
+
+import pytest
+from test_web_app import MEETING, NODE, run_page
+from test_web_live_panel import LIVE, PANEL
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+
+
+@pytest.mark.parametrize("page", ["live", "meetings"])
+def test_drafts_update_in_place_then_give_way_to_final_lines(tmp_path: Path, page: str) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + f'const page = "{page}";'
+        + """
+let snapshot = live("A", { segments: [line(1, "Final words", { voice: "them-1" })],
+  voices: { "them-1": { name: "Priya" } },
+  partial_segments: [line(8, "the next", { voice: "them-1" })] });
+H.routes["/api/live"] = () => snapshot;
+go(page);
+await H.advance(0);
+const box = region(page === "live" ? "lp-lines" : "mtg-lines");
+const draft = () => box.querySelector('[data-region="live-partials"]');
+const original = draft();
+const first = draft().innerHTML;
+const finalMarkup = box.innerHTML;
+snapshot.partial_segments = [line(8, "the next words <script>")];
+await tick();
+const updated = draft().innerHTML;
+const stable = original === draft() && box.innerHTML === finalMarkup;
+snapshot.segments.push(line(8, "the next words", { voice: "them-1" }));
+snapshot.partial_segments = [];
+await tick();
+return { first, updated, stable, final: box.innerHTML, remaining: draft().innerHTML,
+  segments: snapshot.segments.length, partials: snapshot.partial_segments.length };
+""",
+        search=PANEL,
+    )
+    assert "Draft" in result["first"] and "Them" in result["first"]
+    assert "Priya" not in result["first"]  # A source side isn't a verified identity.
+    assert "&lt;script&gt;" in result["updated"] and "<script>" not in result["updated"]
+    assert result["stable"]
+    assert "Priya" in result["final"]
+    assert result["final"].count("the next words") == 1
+    assert "provisional" not in result["final"] and not result["remaining"]
+    assert result["segments"] == 2 and result["partials"] == 0
+
+
+def test_drafts_appear_before_any_final_line_and_do_not_offer_copy(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+H.routes["/api/live"] = () => live("A", {
+  partial_segments: [line(0, "Still speaking", { speaker: "you" })] });
+go("live");
+await H.advance(0);
+const box = linesBox();
+const html = box.querySelector('[data-region="live-partials"]').innerHTML;
+await click({ action: "lp-copy" });
+return { html, final: box.innerHTML, segments: S.live.segments,
+  sent: H.sent("/api/meeting/transcript/copy").map((r) => r.body) };
+""",
+        search=PANEL,
+    )
+    assert "Still speaking" in result["html"] and "You" in result["html"]
+    assert "Draft" in result["html"] and "data-action" not in result["html"]
+    assert "Listening" not in result["final"]
+    assert result["segments"] == []
+    assert result["sent"] == [{"started_at": "A"}]
+
+
+def test_fully_finalized_drafts_are_hidden_without_hiding_the_other_channel(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+H.routes["/api/live"] = () => live("A", {
+  segments: [line(3, "Already final")],
+  partial_segments: [line(1, "Stale draft"), line(1, "Other side", { speaker: "you" }),
+    line(8, "Fresh draft"), line(20, "  ")] });
+go("live");
+await H.advance(0);
+return linesBox().querySelector('[data-region="live-partials"]').innerHTML;
+""",
+        search=PANEL,
+    )
+    assert "Stale draft" not in result
+    assert "Other side" in result and "Fresh draft" in result
+    assert result.count('class="ln provisional') == 2
+
+
+def test_partial_updates_keep_the_readers_scroll_position(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+let text = "First draft";
+H.routes["/api/live"] = () => live("A", { segments: [line(0, "Final")],
+  partial_segments: [line(5, text)] });
+go("live");
+await H.advance(0);
+const box = linesBox();
+Object.assign(box, { scrollHeight: 1000, clientHeight: 200, scrollTop: 800 });
+scrollTo(box, 200);
+text = "Expanded draft";
+await tick();
+const kept = box.scrollTop;
+scrollTo(box, 800);
+text = "Expanded draft again";
+await tick();
+return { kept, followed: box.scrollTop };
+""",
+        search=PANEL,
+    )
+    assert result == {"kept": 200, "followed": 1000}
+
+
+def test_live_requests_are_shared_released_and_polled_every_half_second(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+const intervals = [];
+window.setInterval = (callback, ms) => { intervals.push({ callback, ms }); return 0; };
+// This harness drives intervals explicitly. Re-register boot's timers to exercise the
+// actual live callback and its configured cadence, without a real-clock delay.
+boot();
+await H.advance(0);
+H.routes["/api/live"] = () => live("A");
+go("live");
+await H.advance(0);
+const before = H.requests.filter((r) => r.path === "/api/live").length;
+await intervals.find((timer) => timer.ms === 500).callback();
+const after = H.requests.filter((r) => r.path === "/api/live").length;
+const liveTimer = intervals.find((timer) => timer.ms === 500);
+document.hidden = true;
+await liveTimer.callback();
+document.hidden = false;
+go("home");
+await H.advance(0);
+await liveTimer.callback();
+const stopped = H.requests.filter((r) => r.path === "/api/live").length === after;
+let resolve;
+H.routes["/api/live"] = () => new Promise((done) => { resolve = done; });
+const start = H.requests.length;
+const a = loadLive();
+const b = loadLive();
+await H.settle();
+const overlap = H.requests.slice(start).filter((r) => r.path === "/api/live").length;
+resolve(live("A", { partial_segments: [line(0, "Newest")] }));
+await Promise.all([a, b]);
+H.routes["/api/live"] = () => ({ ok: false, error: "Unavailable" });
+await loadLive();
+const failed = S.live === null;
+H.routes["/api/live"] = () => live("B");
+await loadLive();
+return { before, after, stopped, overlap, failed, recovered: S.live.started_at };
+""",
+        search=PANEL,
+    )
+    assert result["after"] == result["before"] + 1
+    assert result["overlap"] == 1
+    assert result["stopped"]
+    assert result["failed"] and result["recovered"] == "B"
+
+
+def test_a_single_remote_voice_can_be_named_using_its_real_id(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+H.routes["/api/live"] = () => live("A", { voices: { "them-1": { seconds: 4 } },
+  segments: [{ start: 0, end: 4, speaker: "them", voice: "them-1", text: "Hello" }] });
+go("meetings");
+await H.advance(0);
+const html = region("mtg-speakers").innerHTML;
+await nameLiveVoice("them-1", "Sam");
+return { html, sent: H.sent("/api/meeting/voices").map((request) => request.body),
+  lines: region("mtg-lines").innerHTML, hidden: liveSpeakersCard({ voices: {} }) };
+""",
+    )
+    assert 'data-input="live-voice-name" data-voice="them-1"' in result["html"]
+    assert result["sent"] == [{"voice": "them-1", "name": "Sam", "started_at": "A"}]
+    assert "Sam" in result["lines"] and result["hidden"] == ""
+
+
+def test_floating_panel_names_speakers_without_losing_focus_or_expansion(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+const voices = { "them-1": { name: null, seconds: 4 } };
+H.routes["/api/live"] = () => live("A", { voices,
+  segments: [line(0, "Hello", { voice: "them-1" })] });
+go("live");
+await H.advance(0);
+const details = region("lp-speakers");
+const fields = region("lp-speaker-fields");
+const initial = fields.innerHTML;
+const collapsed = !details.open;
+details.open = true;
+const input = fields.querySelector('[data-input="live-voice-name"]');
+input.dataset = { input: "live-voice-name", voice: "them-1", startedAt: "A" };
+input.value = "Half typed";
+input.focus();
+voices["them-1"].seconds = 9;
+await tick();
+const kept = document.activeElement === input && fields.innerHTML === initial
+  && input.value === "Half typed";
+document.activeElement = document.body;
+await nameLiveVoice("them-1", "Sam", "A");
+return { initial, collapsed, hidden: details.hidden, kept,
+  same: details === region("lp-speakers"), expanded: region("lp-speakers").open,
+  lines: linesBox().innerHTML, sent: H.sent("/api/meeting/voices").map((r) => r.body),
+  page: S.page, livePanel: Boolean(region("lp-lines")) };
+""",
+        search=PANEL,
+    )
+    assert result["collapsed"] and not result["hidden"]
+    assert result["kept"] and result["same"] and result["expanded"]
+    assert 'data-started-at="A"' in result["initial"]
+    assert "only when the voice match is clear" in result["initial"]
+    assert result["sent"] == [{"voice": "them-1", "name": "Sam", "started_at": "A"}]
+    assert result["page"] == "live" and result["livePanel"] and "Sam" in result["lines"]
+
+
+def test_old_name_inputs_and_suggestions_cannot_target_a_new_meeting(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+let started = "A";
+H.routes["/api/live"] = () => live(started, { voices: { "them-1": { name: null } } });
+go("live");
+await H.advance(0);
+started = "B";
+await tick();
+onChange({ target: { dataset: { input: "live-voice-name", voice: "them-1", startedAt: "A" },
+  value: "Old name" } });
+await click({ action: "live-voice-accept", voice: "them-1", name: "Old suggestion",
+  startedAt: "A" });
+await H.advance(0);
+return { sent: H.sent("/api/meeting/voices").length, name: S.live.voices["them-1"].name };
+""",
+        search=PANEL,
+    )
+    assert result == {"sent": 0, "name": None}
+
+
+def test_late_naming_response_does_not_change_the_next_meetings_voice(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + """
+let started = "A";
+H.routes["/api/live"] = () => live(started, { voices: { "them-1": { name: null } } });
+go("live");
+await H.advance(0);
+let resolve;
+H.routes["/api/meeting/voices"] = () => new Promise((done) => { resolve = done; });
+const saving = nameLiveVoice("them-1", "Previous name", "A");
+await H.settle();
+started = "B";
+await tick();
+resolve({ ok: true });
+await saving;
+return { started: S.live.started_at, name: S.live.voices["them-1"].name,
+  fields: region("lp-speaker-fields").innerHTML,
+  sent: H.sent("/api/meeting/voices").map((request) => request.body) };
+""",
+        search=PANEL,
+    )
+    assert result["started"] == "B" and result["name"] is None
+    assert "Previous name" not in result["fields"] and 'data-started-at="B"' in result["fields"]
+    assert result["sent"] == [{"voice": "them-1", "name": "Previous name", "started_at": "A"}]

@@ -5,6 +5,7 @@ import wave
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from talkies import diarize, live_speakers
 from talkies.live_speakers import LiveSpeakers, Recording, carry_live_names
@@ -287,3 +288,49 @@ def test_voiceprints_read_back_at_most_half_a_minute_of_each_turn(monkeypatch) -
     monkeypatch.setattr(diarize, "_voiceprint", lambda _x, _rec, turns: seen.extend(turns))
     live_speakers._prints(probs, object(), 1, extractor=object())
     assert seen and all(t.end - t.start <= diarize.VOICEPRINT_SECONDS for t in seen)
+
+
+@pytest.mark.parametrize(
+    "live_lines,after_lines",
+    [
+        ([_line(0, 10, voice="them-1")], [_line(9.99, 11, voice="them-2")]),
+        (
+            [_line(0, 10, voice="them-1")],
+            [_line(0, 10, voice="them-2"), _line(0, 10, voice="them-3")],
+        ),
+        (
+            [_line(0, 10, voice="them-1")],
+            [_line(0, 5.1, voice="them-2"), _line(5.1, 10, voice="them-3")],
+        ),
+        (
+            [_line(0, 10, voice="them-1"), _line(10, 20, voice="them-4")],
+            [_line(0, 20, voice="them-2")],
+        ),
+        # A competing overlapping transcription prevents an otherwise adequate match.
+        (
+            [_line(0, 10, voice="them-1")],
+            [_line(0, 7, voice="them-2"), _line(4, 10, voice="them-3")],
+        ),
+        # Unnamed live voices count as competitors too.
+        (
+            [_line(0, 10, voice="them-1"), _line(0, 10, voice="them-4")],
+            [_line(0, 10, voice="them-2")],
+        ),
+        # Repeated transcript spans must not turn a 0.2-second match into a second.
+        ([_line(0, 0.2, voice="them-1")] * 10, [_line(0, 0.2, voice="them-2")] * 10),
+    ],
+)
+def test_names_are_not_carried_on_tiny_or_ambiguous_evidence(live_lines, after_lines) -> None:
+    original = {key: {"name": None} for key in ("them-2", "them-3")}
+    voices, carried = carry_live_names(
+        after_lines, original, live_lines, {"them-1": {"name": "Ana", "live": True}}
+    )
+    assert voices == original
+    assert carried == set()  # These voices must never enter the name-learning set.
+
+
+def test_live_labels_abstain_when_two_voices_overlap_equally(tmp_path: Path) -> None:
+    speakers = _speakers(tmp_path, [(0, 0, 10), (1, 0, 10)], 12)
+    labelled, voices = speakers.label([_line(1, 9)])
+    assert "voice" not in labelled[0]
+    assert voices == {}

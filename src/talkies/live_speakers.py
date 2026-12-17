@@ -47,6 +47,10 @@ STOP_SECONDS = 5.0  # how long stopping waits for the process before ending it
 # A line ending this long before the end of what was heard keeps its voice: the turns around
 # it no longer change (a pause shorter than SPEECH_BRIDGE may still join two runs, padded).
 SETTLED_SECONDS = diarize.SPEECH_BRIDGE + 2 * diarize.SPEECH_PAD
+# Name transfer must have a clear majority in both directions, with actual shared speech.
+NAME_OVERLAP_SECONDS = 1.0
+NAME_COVERAGE = 0.6
+NAME_MARGIN = 1.5
 
 
 def profile() -> Any:
@@ -535,8 +539,9 @@ def carry_live_names(
 ) -> tuple[dict[str, Any], set[str]]:
     """The names typed during the call, on the voices told apart after it.
 
-    Each named live voice goes to the new voice whose lines overlap its lines longest, if that
-    voice has no name yet; a name remembered voices gave live is left to them to give again.
+    Transfer requires at least a second of shared lines, 60% coverage of both voices, and
+    1.5 times the overlap of either competing match. Otherwise the name needs confirmation.
+    A name remembered voices gave live is left to them to give again.
     Returns the voices and the keys that took a name.
     """
 
@@ -548,24 +553,55 @@ def carry_live_names(
     out = {key: dict(value) for key, value in voices.items()}
     if not typed:
         return out, set()
-    overlap: dict[tuple[str, str], float] = {}
+
+    def duration(intervals: list[tuple[float, float]]) -> float:
+        # Transcript revisions or overlapping lines must not manufacture more evidence.
+        total, until = 0.0, float("-inf")
+        for start, end in sorted(intervals):
+            total += max(0.0, end - max(start, until))
+            until = max(until, end)
+        return total
+
+    def spans(lines: list[dict[str, Any]]) -> dict[str, list[tuple[float, float]]]:
+        found: dict[str, list[tuple[float, float]]] = {}
+        for line in lines:
+            if line.get("voice"):
+                found.setdefault(str(line["voice"]), []).append(
+                    (float(line["start"]), float(line["end"]))
+                )
+        return found
+
+    old_seconds = {key: duration(value) for key, value in spans(live_segments or []).items()}
+    new_seconds = {key: duration(value) for key, value in spans(segments).items()}
+    shared_spans: dict[tuple[str, str], list[tuple[float, float]]] = {}
     for old in live_segments or []:
-        if old.get("voice") not in typed:
+        if not old.get("voice"):
             continue
         for new in segments:
             if not new.get("voice") or new.get("speaker") != old.get("speaker"):
                 continue
-            shared = min(float(new["end"]), float(old["end"])) - max(
-                float(new["start"]), float(old["start"])
-            )
-            if shared > 0:
+            start = max(float(new["start"]), float(old["start"]))
+            end = min(float(new["end"]), float(old["end"]))
+            if end > start:
                 pair = (str(old["voice"]), str(new["voice"]))
-                overlap[pair] = overlap.get(pair, 0.0) + shared
-    # Each live voice's best match only: a name that loses its best match to another name is
-    # left for the user to give again, never put on a voice it barely overlaps (and learned).
+                shared_spans.setdefault(pair, []).append((start, end))
+    overlap = {pair: duration(value) for pair, value in shared_spans.items()}
     best: dict[str, tuple[float, str]] = {}
     for (old, new), seconds in overlap.items():
-        if seconds > best.get(old, (0.0, ""))[0]:
+        if old not in typed:
+            continue
+        rival_new = max(
+            (value for (a, b), value in overlap.items() if a == old and b != new), default=0.0
+        )
+        rival_old = max(
+            (value for (a, b), value in overlap.items() if a != old and b == new), default=0.0
+        )
+        if (
+            seconds >= NAME_OVERLAP_SECONDS
+            and seconds >= NAME_COVERAGE * old_seconds[old]
+            and seconds >= NAME_COVERAGE * new_seconds[new]
+            and seconds >= NAME_MARGIN * max(rival_new, rival_old)
+        ):
             best[old] = (seconds, new)
     carried: set[str] = set()
     for old, (_seconds, new) in sorted(best.items(), key=lambda item: -item[1][0]):

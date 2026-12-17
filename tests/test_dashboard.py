@@ -457,6 +457,7 @@ def test_meeting_page_endpoints_reach_the_service(tmp_path: Path) -> None:
     handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         assert _read_json(f"{handle.url}api/live")["command"] == "live_transcript"
+        assert service.requests[-1] == {"command": "live_transcript", "include_partial": True}
         assert _read_json(f"{handle.url}api/notes-model")["command"] == "notes_model"
         for path, payload, expected in (
             ("start", {}, {"command": "record_meeting"}),

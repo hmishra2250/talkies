@@ -535,18 +535,18 @@ def test_fill_silences_counts_exactly_the_join_distance() -> None:
 
 
 def test_fill_silences_keeps_the_order_of_turns_that_start_together() -> None:
-    # Voices 2 and 1 start together at 3.9, voice 2's turn first: on an overlap tie that order
-    # says whose a line is, so neither a stretch left out nor one kept elsewhere may change it.
+    # Voices 2 and 1 start together at 3.9. Filling an unrelated gap preserves the order
+    # and leaves equal-overlap attribution unknown.
     turns = [_turn(0.0, 2.0, 1), _turn(3.9, 5.0, 2), _turn(3.9, 6.0, 1)]
     assert diarize.fill_silences(turns, [(9.0, 10.0)]) == turns
     filled = diarize.fill_silences(turns, [(2.0, 2.5), (9.0, 10.0)])
     assert _spans(filled) == [(0.0, 2.5, 1), (3.9, 5.0, 2), (3.9, 6.0, 1)]
     line = [{"speaker": "them", "start": 4.2, "end": 4.8, "text": "hello"}]
 
-    def voice_of(turns: list[diarize.Turn]) -> str:
-        return diarize.assign(line, [[t.start, t.end, t.voice] for t in turns])[0]["voice"]
+    def voice_of(turns: list[diarize.Turn]) -> str | None:
+        return diarize.assign(line, [[t.start, t.end, t.voice] for t in turns])[0].get("voice")
 
-    assert voice_of(turns) == voice_of(filled) == "them-2"
+    assert voice_of(turns) is None and voice_of(filled) is None
 
 
 def test_fill_silences_leaves_out_a_stretch_apart_from_every_turn() -> None:
@@ -1251,3 +1251,28 @@ def test_separation_threads_are_a_quarter_of_the_cpus(monkeypatch) -> None:
     for cpus, threads in ((4, 2), (10, 2), (16, 4), (28, 6), (64, 6), (None, 2)):
         monkeypatch.setattr(diarize.os, "cpu_count", lambda cpus=cpus: cpus)
         assert diarize.separation_threads() == threads
+
+
+def test_equal_overlap_does_not_guess_a_voice_by_turn_order() -> None:
+    turns = [[0.0, 10.0, 1], [0.0, 10.0, 2]]
+    for ordered in (turns, list(reversed(turns))):
+        for words in ([], [float(i) for i in range(10)]):
+            segment = _segment(0, 10, voice="them-7", text="word " * 10, words=words)
+            labelled = diarize.assign([segment], ordered)
+            assert len(labelled) == 1 and "voice" not in labelled[0]
+            assert segment["voice"] == "them-7"
+
+
+def test_equal_nearest_turns_leave_voice_unknown() -> None:
+    turns = [[0.0, 1.0, 1], [3.0, 4.0, 2]]
+    labelled = diarize.assign([_segment(1.5, 2.5)], turns)
+    assert "voice" not in labelled[0]
+    # Several turns from a single voice still identify the nearest speaker.
+    assert diarize.assign([_segment(1.5, 2.5)], [[0, 1, 1], [3, 4, 1]])[0]["voice"] == "them-1"
+
+
+def test_competing_voiced_word_does_not_inherit_its_neighbours_name() -> None:
+    line = {**_segment(0, 3), "text": "one two three", "words": [0.0, 1.0, 2.0]}
+    pieces = diarize.assign([line], [[0, 3, 1], [1, 2, 2]])
+    assert [part["text"] for part in pieces] == ["one", "two", "three"]
+    assert [part.get("voice") for part in pieces] == ["them-1", None, "them-1"]

@@ -7,6 +7,9 @@ produces are what the live meeting view, the "paste meeting context" shortcut an
 server show while the meeting is still going; at the end only the unread tail is transcribed,
 so stopping a long meeting is quick.
 
+While the panel is visible it can also request replaceable captions before a chunk is ready.
+These use the same worker and never enter final segments, saved text or assistant context.
+
 Meetings are recorded in stereo, microphone on the left and the speaker output on the right.
 Mixed to one (the default), each line is labelled by the side that was louder while it was
 spoken; with ``by_channel`` (``behavior.separate_channels``) each side is
@@ -21,6 +24,7 @@ import logging
 import re
 import struct
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -37,6 +41,15 @@ MAX_CHUNK_SECONDS = 25.0  # never let a chunk grow past this, even without a pau
 CUT_WINDOW_SECONDS = 4.0  # look for the quietest moment in this final stretch of a chunk
 QUIET_STEP_SECONDS = 0.1
 POLL_SECONDS = 2.0
+# Display-only hypotheses use the same worker as final chunks. A short first pass gets
+# words onto the panel before a pause-aligned chunk is ready; subsequent passes are bounded
+# in both context and frequency, and back off when inference is slow.
+PREVIEW_MIN_SECONDS = 0.8
+PREVIEW_INTERVAL_SECONDS = 0.9
+PREVIEW_WINDOW_SECONDS = 12.0
+PREVIEW_POLL_SECONDS = 0.5
+PREVIEW_DUTY_FACTOR = 4.0
+PREVIEW_DISPLAY_LEASE_SECONDS = 5.0
 SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without transcribing
 SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
@@ -100,7 +113,9 @@ SPLIT_MIN_WORDS = 5
 SPLIT_MIN_SECONDS = 2.0
 
 
-def split_segment(segment: dict[str, Any], labels: list[Any]) -> list[tuple[dict[str, Any], Any]]:
+def split_segment(
+    segment: dict[str, Any], labels: list[Any], *, smooth: bool = True
+) -> list[tuple[dict[str, Any], Any]]:
     """A segment cut where the per-word ``labels`` change: (piece, label) for each piece.
 
     Words with no label (None) go with their neighbours, short runs join the longer neighbour,
@@ -141,7 +156,7 @@ def split_segment(segment: dict[str, Any], labels: list[Any]) -> list[tuple[dict
                 del runs[index + 1]
                 break
 
-    while len(runs) > 1:
+    while smooth and len(runs) > 1:
         unlabelled = [i for i, run in enumerate(runs) if run[0] is None]
         short = [
             i
@@ -416,11 +431,49 @@ def drop_echoes(
     Each side also hears the other a little (a headset's crosstalk, the call through the
     laptop's speakers), so the same words can come out of both. Two lines said at the same
     time are compared word by word; words they share (within ECHO_SECONDS of each other,
-    when both have times) are left out of the quieter side's line, and a line left out mostly
+    when both have times) are left out of the quieter side's line only when the waveforms
+    also match within 300 ms. A line left out mostly
     like that is left out whole: the rest of it is the other side, heard less well.
     """
 
     import difflib
+
+    import numpy as np
+
+    def acoustic_echo(begin: float, end: float) -> bool:
+        # Bound the work to two seconds. Text, timestamps and power alone cannot tell an
+        # echo from two people saying "yes" simultaneously. Require a scaled copy of the
+        # waveform, allowing the playback/capture delay and inverted microphone polarity.
+        first = max(0, int(begin * rate))
+        last = min(len(audio), int(end * rate), first + 2 * rate)
+        part = np.asarray(audio[first:last], dtype=np.float64)
+        minimum = max(2, int(0.08 * rate))
+        if len(part) < minimum or not np.isfinite(part).all():
+            return False
+        x, y = part[:, 0], part[:, 1]
+        count = len(x)
+        lag = min(int(0.3 * rate), count - minimum)
+        shifts = np.arange(-lag, lag + 1)
+        x_start, x_end = np.maximum(0, -shifts), np.minimum(count, count - shifts)
+        y_start, y_end = x_start + shifts, x_end + shifts
+        lengths = x_end - x_start
+
+        def sums(values: Any, start: Any, stop: Any) -> tuple[Any, Any]:
+            total = np.concatenate(([0.0], np.cumsum(values)))
+            squares = np.concatenate(([0.0], np.cumsum(values * values)))
+            return total[stop] - total[start], squares[stop] - squares[start]
+
+        sx, xx = sums(x, x_start, x_end)
+        sy, yy = sums(y, y_start, y_end)
+        size = 1 << (2 * count - 1).bit_length()
+        cross = np.fft.irfft(np.fft.rfft(y, size) * np.conj(np.fft.rfft(x, size)), size)
+        covariance = cross[shifts % size] - sx * sy / lengths
+        energy_x = np.maximum(0, xx - sx * sx / lengths)
+        energy_y = np.maximum(0, yy - sy * sy / lengths)
+        denominator = np.sqrt(energy_x * energy_y)
+        # Silence and constant offsets provide no evidence of a shared voice.
+        valid = denominator > lengths * 1e-12
+        return bool(np.any(np.abs(covariance[valid]) >= 0.95 * denominator[valid]))
 
     shared: dict[tuple[int, int], set[int]] = {}  # (side, line) -> words heard on the other
     for i, mine in enumerate(you):
@@ -444,7 +497,7 @@ def drop_echoes(
                     or abs(my_times[block.a + k] - their_times[block.b + k]) < ECHO_SECONDS
                 )
             ]
-            if not pairs:
+            if not pairs or not acoustic_echo(begin, end):
                 continue
             if _level(audio, 0, begin, end, rate) >= _level(audio, 1, begin, end, rate):
                 shared.setdefault((1, j), set()).update(b for _a, b in pairs)
@@ -518,12 +571,14 @@ class LiveTranscript:
         fill_holes: SegmentTranscriber | None = None,
         speech: Callable[[Any, int], list[tuple[float, float]]] | None = None,
         by_channel: bool = False,
+        preview: SegmentTranscriber | None = None,
     ) -> None:
         self.path = path
         # A stereo recording (a meeting) has each side transcribed by itself (see OWN_RATIO);
         # otherwise the channels are mixed and each line labelled by the side heard louder.
         self.by_channel = by_channel
         self._transcribe = transcribe
+        self._preview_transcribe = preview
         # Transcribes the stretches of speech the chunks were left without words in (None: they
         # stay as they are).
         self._fill = fill_holes
@@ -532,7 +587,11 @@ class LiveTranscript:
         self.max_chunk_seconds = max(max_chunk_seconds, chunk_seconds)
         self.poll_seconds = poll_seconds
         self._segments: list[Segment] = []
+        self._preview: list[Segment] = []
         self._lock = threading.Lock()
+        # Also protects callers of step() outside the worker: previews and final inference
+        # must never enter the shared recognizer concurrently.
+        self._working = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._read_bytes = 0  # PCM bytes read from the file so far
@@ -542,6 +601,12 @@ class LiveTranscript:
         self.error: str | None = None
         self.chunks = 0
         self.holes = 0  # stretches of speech without words transcribed again
+        self._preview_attempted = float("-inf")
+        self._preview_audio_end = 0.0
+        self._preview_cost = 0.0
+        self._preview_runs = 0
+        self._preview_failures = 0
+        self._preview_visible_until = float("-inf")
 
     # ---- reading ------------------------------------------------------------------------
 
@@ -604,13 +669,16 @@ class LiveTranscript:
         seconds = len(pending) / self.rate
         if not final and seconds < self.chunk_seconds:
             return None
-        mono = pending.mean(axis=1)
-        if final:
-            cut = len(mono)
-        elif seconds >= self.max_chunk_seconds:
-            cut = self._cut_point(mono[: int(self.max_chunk_seconds * self.rate)])
+        if self._preview_transcribe is not None and seconds >= self.chunk_seconds:
+            # The panel's work can shift a poll by a few hundred milliseconds.
+            # Fix the pause search to audio time, including a stop mid-preview.
+            window = pending[: max(1, round(self.chunk_seconds * self.rate))]
+            cut = self._cut_point(window.mean(axis=1))
+        elif final:
+            cut = len(pending)
         else:
-            cut = self._cut_point(mono)
+            window = pending[: int(self.max_chunk_seconds * self.rate)]
+            cut = self._cut_point(window.mean(axis=1))
         chunk = pending[:cut]
         start = self._pending_start
         self._pending = pending[cut:]
@@ -709,6 +777,8 @@ class LiveTranscript:
 
     def _transcribe_chunk(self, chunk: Any, start: float) -> None:
         if self._silent(chunk):
+            with self._lock:
+                self._preview = []
             return
         if self.by_channel and chunk.shape[1] == 2:
             found = self._by_channel(chunk, start)
@@ -717,6 +787,7 @@ class LiveTranscript:
         self.chunks += 1
         with self._lock:
             self._segments.extend(found)
+            self._preview = []
 
     def _mixed(self, chunk: Any, start: float) -> list[Segment]:
         """The chunk's channels mixed and transcribed, each line labelled by the side heard
@@ -837,14 +908,88 @@ class LiveTranscript:
                 )
         return found
 
-    def step(self, *, final: bool = False) -> None:
-        """Read new audio and transcribe whatever chunks are ready (one call, no thread)."""
+    def _update_preview(self) -> None:
+        """Replace the display-only hypothesis, without consuming any pending samples.
 
-        self._read_new()
-        while (taken := self._take_chunk(final)) is not None:
-            self._transcribe_chunk(*taken)
+        This runs on the final transcription's worker, never in another inference thread.
+        A slow pass gets a longer cooldown and is skipped when a final chunk is nearly due.
+        No hole filling, voice clustering or persisted result uses this provisional text.
+        """
+
+        transcribe = self._preview_transcribe
+        pending = self._pending
+        if transcribe is None or self._stop.is_set() or pending is None or not len(pending):
+            return
+        seconds = len(pending) / self.rate
+        end = self._pending_start + seconds
+        now = time.monotonic()
+        with self._lock:
+            if now >= self._preview_visible_until:
+                self._preview = []
+                return
+        interval = max(PREVIEW_INTERVAL_SECONDS, self._preview_cost * PREVIEW_DUTY_FACTOR)
+        if (
+            seconds < PREVIEW_MIN_SECONDS
+            or end - self._preview_audio_end < PREVIEW_MIN_SECONDS
+            or now - self._preview_attempted < interval
+            or seconds + max(0.2, self._preview_cost * 1.5) >= self.chunk_seconds
+        ):
+            return
+        count = min(len(pending), int(PREVIEW_WINDOW_SECONDS * self.rate))
+        chunk = pending[-count:]
+        if self._silent(chunk):
+            return
+        start = end - count / self.rate
+        # Capture first: neither failures nor empty hypotheses should trigger an immediate
+        # retry of the same audio. Stopping does not start another request.
+        self._preview_attempted = now
+        self._preview_audio_end = end
+        if self._stop.is_set():
+            return
+        try:
+            results = list(transcribe(chunk.mean(axis=1)))
+            found = []
+            for begin, finish, text, *_more in results:
+                text = str(text).strip()
+                if text:
+                    begin = max(0.0, min(float(begin), count / self.rate))
+                    finish = max(begin, min(float(finish), count / self.rate))
+                    found.append(
+                        Segment(
+                            start + begin,
+                            start + finish,
+                            text,
+                            self._speaker(chunk, begin, finish),
+                        )
+                    )
+            with self._lock:
+                self._preview_runs += 1
+                if not self._stop.is_set() and time.monotonic() < self._preview_visible_until:
+                    self._preview = found
+        except Exception:  # noqa: BLE001 - preview failure must not stop final transcription
+            # Exceptions may include model output. No draft text, even on failure, is logged.
+            LOG.warning("Meeting caption preview failed; final transcription continues")
+            with self._lock:
+                self._preview_failures += 1
+                self._preview = []
+        finally:
+            with self._lock:
+                self._preview_cost = max(0.0, time.monotonic() - now)
+
+    def step(self, *, final: bool = False) -> None:
+        """Read new audio, prioritizing final chunks over an optional display-only preview."""
+
+        with self._working:
+            self._read_new()
+            processed = False
+            while (taken := self._take_chunk(final)) is not None:
+                self._transcribe_chunk(*taken)
+                processed = True
             if final:
-                break
+                with self._lock:
+                    self._preview = []
+            elif not processed:
+                self._update_preview()
 
     # ---- thread -------------------------------------------------------------------------
 
@@ -859,12 +1004,16 @@ class LiveTranscript:
             except Exception as exc:  # keep recording; the full file is transcribed at the end
                 LOG.exception("Live transcription failed; it stops until the recording ends")
                 self.error = str(exc)
+                with self._lock:
+                    self._preview = []
                 return
 
     def finish(self) -> list[Segment]:
         """Stop following the file (after the recorder has closed it) and transcribe the rest."""
 
         self._stop.set()
+        with self._lock:
+            self._preview = []
         if self._thread is not None:
             self._thread.join()
         if self.error is None:
@@ -877,6 +1026,8 @@ class LiveTranscript:
 
     def cancel(self) -> None:
         self._stop.set()
+        with self._lock:
+            self._preview = []
         if self._thread is not None:
             self._thread.join(timeout=60)
 
@@ -889,6 +1040,39 @@ class LiveTranscript:
             return segments
         horizon = max(segment.end for segment in segments) - since_seconds
         return [segment for segment in segments if segment.end >= horizon]
+
+    def preview_segments(self) -> list[Segment]:
+        """The replaceable caption hypothesis, excluded from all final transcript accessors."""
+
+        with self._lock:
+            return list(self._preview)
+
+    def display_segments(self) -> tuple[list[Segment], list[Segment]]:
+        """An atomic (final, provisional) snapshot, renewing the panel's preview lease.
+
+        Only the visible panel should call this: history, assistants and other readers use
+        segments(). If the panel stops polling, previews stop after five seconds.
+        """
+
+        with self._lock:
+            self._preview_visible_until = time.monotonic() + PREVIEW_DISPLAY_LEASE_SECONDS
+            return list(self._segments), list(self._preview)
+
+    def preview_status(self) -> dict[str, bool | int | float]:
+        """Content-free diagnostic counters and seconds, never a transcript or audio."""
+
+        with self._lock:
+            return {
+                "enabled": self._preview_transcribe is not None,
+                "display_active": time.monotonic() < self._preview_visible_until,
+                "runs": self._preview_runs,
+                "failures": self._preview_failures,
+                "audio_end_seconds": round(self._preview_audio_end, 2),
+                "decode_ms": round(self._preview_cost * 1000, 1),
+                "interval_seconds": round(
+                    max(PREVIEW_INTERVAL_SECONDS, self._preview_cost * PREVIEW_DUTY_FACTOR), 2
+                ),
+            }
 
     def pending_seconds(self) -> float:
         pending = self._pending

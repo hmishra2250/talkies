@@ -692,7 +692,48 @@ def test_each_side_has_its_holes_filled_by_itself(tmp_path) -> None:
 
 
 def echo_audio(you_level: float, them_level: float) -> np.ndarray:
-    return np.stack((tone(4, level=you_level), tone(4, level=them_level)), axis=1)
+    waveform = np.random.default_rng(2026).normal(size=4 * RATE).astype(np.float32)
+    return np.stack((waveform * you_level, waveform * them_level), axis=1)
+
+
+def test_simultaneous_matching_words_from_independent_voices_survive() -> None:
+    rng = np.random.default_rng(29)
+    audio = rng.normal(size=(RATE, 2)).astype(np.float32) * [0.3, 0.02]
+    you = [(0.0, 1.0, "yes", [0.1])]
+    them = [(0.0, 1.0, "yes", [0.2])]
+    assert drop_echoes(you, them, audio, RATE) == (you, them)
+
+
+def test_delayed_attenuated_echo_is_removed_on_either_channel() -> None:
+    rng = np.random.default_rng(31)
+    original = rng.normal(0, 0.1, 2 * RATE).astype(np.float32)
+    delay = int(0.225 * RATE)
+    echo = np.concatenate((np.zeros(delay), original[:-delay])) * -0.1
+    you = [(0.0, 1.8, "yes", [0.1])]
+    them = [(0.225, 2.0, "yes", [0.325])]
+    audio = np.stack((original, echo), axis=1)
+    assert drop_echoes(you, them, audio, RATE) == (you, [])
+    assert drop_echoes(them, you, audio[:, ::-1], RATE) == ([], you)
+
+
+def test_silence_and_constant_offsets_cannot_establish_echo() -> None:
+    you = [(0.0, 1.0, "yes")]
+    them = [(0.0, 1.0, "yes")]
+    for levels in ([0, 0], [0.3, 0.02], [0.3, 0]):
+        audio = np.ones((RATE, 2), dtype=np.float32) * levels
+        assert drop_echoes(you, them, audio, RATE) == (you, them)
+
+
+def test_delays_outside_echo_bound_and_distorted_audio_are_preserved() -> None:
+    rng = np.random.default_rng(32)
+    original = rng.normal(0, 0.1, 2 * RATE).astype(np.float32)
+    delay = int(0.5 * RATE)
+    you = [(0.0, 2.0, "yes")]
+    them = [(0.0, 2.0, "yes")]
+    delayed = np.concatenate((np.zeros(delay), original[:-delay])) * 0.1
+    clipped = np.sign(original) * 0.01
+    for other in (delayed, clipped):
+        assert drop_echoes(you, them, np.stack((original, other), axis=1), RATE) == (you, them)
 
 
 def test_words_heard_on_both_sides_are_kept_once_on_the_louder_side() -> None:

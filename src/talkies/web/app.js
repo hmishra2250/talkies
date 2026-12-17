@@ -4,7 +4,7 @@
    by the local service from this device's history (/api/insights); nothing is sent anywhere. */
 
 const POLL_MS = 4000;
-const LIVE_POLL_MS = 1500;
+const LIVE_POLL_MS = 500;
 const DOWNLOAD_POLL_MS = 1000; // the speech model's download, while its progress bar shows
 const TYPING_WPM = 40;
 
@@ -480,12 +480,17 @@ async function loadFolders() {
   }
 }
 
-async function loadLive() {
-  try {
-    S.live = await getJson("/api/live");
-  } catch {
-    S.live = null;
+let liveRequest = null;
+function loadLive() {
+  // The general refresh and live timer share one request: a slow response cannot overlap a
+  // newer one and put an earlier draft back on screen.
+  if (!liveRequest) {
+    liveRequest = getJson("/api/live")
+      .then((live) => { S.live = live; })
+      .catch(() => { S.live = null; })
+      .finally(() => { liveRequest = null; });
   }
+  return liveRequest;
 }
 
 async function loadMeetings() {
@@ -2596,6 +2601,37 @@ function transcriptLines(segments, voices, { copy = false } = {}) {
     .join("");
 }
 
+// Drafts are display-only. They never join the finalized segments used by Copy, chat or
+// saved history, and their source side is shown without assigning a speaker's identity.
+function partialLines(live) {
+  return (live.partial_segments || [])
+    .filter((seg) => seg.text?.trim() && !(live.segments || []).some((final) =>
+      final.speaker === seg.speaker && Number(final.end) >= Number(seg.end)))
+    .map((seg) => {
+      const side = seg.speaker === "you" || seg.speaker === "them" ? seg.speaker : "";
+      const who = speakerLabel({ speaker: side }, {});
+      return `<div class="ln provisional${side ? ` ${side}` : ""}"><span class="who">${esc(who)}<small>Draft</small></span><p>${esc(seg.text)}</p></div>`;
+    })
+    .join("");
+}
+
+function updateLiveLines(lines, live, { copy = false } = {}) {
+  const finalHtml = transcriptLines(live.segments, live.voices, { copy });
+  const draftHtml = partialLines(live);
+  const waiting = !finalHtml && !draftHtml ? `<p class="dim">Listening. Words appear while you speak.</p>` : "";
+  // Keep finalized lines and selections intact while draft words change in the same place.
+  if (lines.dataset.finalHtml !== finalHtml || lines.dataset.waiting !== waiting) {
+    lines.innerHTML = finalHtml + waiting + '<div class="live-partials" data-region="live-partials" aria-label="Provisional captions"></div>';
+    lines.dataset.finalHtml = finalHtml;
+    lines.dataset.waiting = waiting;
+    lines.dataset.draftHtml = "";
+  }
+  if (lines.dataset.draftHtml !== draftHtml) {
+    lines.querySelector('[data-region="live-partials"]').innerHTML = draftHtml;
+    lines.dataset.draftHtml = draftHtml;
+  }
+}
+
 // Name the voices in a meeting: everywhere it is shown, and two named alike become one.
 function speakersCard(item) {
   if (item.mode !== "meeting" || item.edited) return "";
@@ -2670,9 +2706,10 @@ function voiceOffer(key, value, hints, invitation) {
 }
 
 // "It’s Meera", and why next to it ("introduced themselves").
-function offerButton(action, key, offer) {
+function offerButton(action, key, offer, startedAt = null) {
   const why = offer.why.charAt(0).toUpperCase() + offer.why.slice(1);
-  return `<span class="offer"><button type="button" class="btn hint" data-action="${action}" data-voice="${esc(key)}" data-name="${esc(offer.name)}" title="${esc(why)}">It’s ${esc(offer.name)}</button><small>${esc(offer.why)}</small></span>`;
+  const meeting = startedAt ? ` data-started-at="${esc(startedAt)}"` : "";
+  return `<span class="offer"><button type="button" class="btn hint" data-action="${action}" data-voice="${esc(key)}" data-name="${esc(offer.name)}"${meeting} title="${esc(why)}">It’s ${esc(offer.name)}</button><small>${esc(offer.why)}</small></span>`;
 }
 
 // The names a voice's field offers: the likeliest for that voice first (name_cues.suggest),
@@ -2718,11 +2755,11 @@ function tellingApart(meta) {
   return `${live > 1 ? `Telling ${live} voices apart` : "Telling the voices on the call apart"}…${share}`;
 }
 
-// The call's voices while it records (live_speakers.py): name one and the name stays with that
-// voice in the saved meeting. Hidden until two voices are heard.
-function liveSpeakersCard(live) {
+// The call's voices while it records (live_speakers.py): a name can carry into the saved
+// meeting on a clear voice match. Available as soon as one remote voice has an actual id.
+function liveSpeakersCard(live, { compact = false } = {}) {
   const voices = Object.entries(live.voices || {}).filter(([key]) => key.startsWith("them-"));
-  if (voices.length < 2) return "";
+  if (!voices.length) return "";
   const invitation = invitedNames(live.calendar, live.voices);
   const hints = live.voice_hints; // name_cues.suggest, from what has been said so far
   const names = [...invitation.invited, ...(S.people || []).map((person) => person.name).filter((name) => !invitation.invited.includes(name))];
@@ -2733,20 +2770,34 @@ function liveSpeakersCard(live) {
       const offer = voiceOffer(key, value, hints, invitation);
       const hint = value.named_by === "voice"
         ? `<span class="hint">Recognised by voice</span>`
-        : offer ? offerButton("live-voice-accept", key, offer) : "";
+        : offer ? offerButton("live-voice-accept", key, offer, live.started_at) : "";
       const list = voiceNames("live-voice-names", key, hints, names);
-      return `<form class="vrow ln ${voiceTint(key)}" data-form="live-voice" data-voice="${esc(key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="live-voice-name" data-voice="${esc(key)}" value="${esc(value.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</form>`;
+      return `<form class="vrow ln ${voiceTint(key)}" data-form="live-voice" data-voice="${esc(key)}"><span class="who">${esc(label)}</span>${compact ? "" : `<span class="note" style="margin:0">${esc(talk)}</span>`}<input class="field" name="name" data-input="live-voice-name" data-voice="${esc(key)}" data-started-at="${esc(live.started_at)}" value="${esc(value.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</form>`;
     })
     .join("");
-  return `<div class="sh"><h2>Speakers</h2></div><div class="grp pad speakers">${rows}
+  return `${compact ? "" : '<div class="sh"><h2>Speakers</h2></div>'}<div class="${compact ? "" : "grp pad "}speakers">${rows}
     <datalist id="live-voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
-    <p class="note" style="margin:0">Told apart on this device as the call goes, and again, more carefully, once it ends. Names you type here stay.</p></div>`;
+    <p class="note" style="margin:0">Speakers are checked again when the meeting ends. A name carries into the saved meeting only when the voice match is clear.</p></div>`;
 }
 
-async function nameLiveVoice(voice, name) {
+function updateLiveSpeakers(id, live, options = {}) {
+  const speakers = region(id);
+  if (!speakers) return;
+  // Keep a typed name and its cursor through fast caption refreshes.
+  if (document.activeElement?.dataset?.input === "live-voice-name") return;
+  const html = liveSpeakersCard(live, options);
+  if (speakers.dataset.html !== html) {
+    speakers.innerHTML = html;
+    speakers.dataset.html = html;
+  }
+}
+
+async function nameLiveVoice(voice, name, startedAt = S.live?.started_at) {
+  // Inputs and suggestions name their original meeting, including a late blur after the
+  // panel has already switched to another meeting with the same voice id.
+  if (!S.live?.active || S.live.started_at !== startedAt || !S.live.voices?.[voice]) return;
   const current = S.live?.voices?.[voice]?.name || "";
   if (name.trim() === current.trim()) return;
-  const startedAt = S.live?.started_at;
   try {
     await sendJson("/api/meeting/voices", "POST", { voice, name, started_at: startedAt });
     // Only on the meeting it was typed for: another may have started while this was sent.
@@ -2754,7 +2805,7 @@ async function nameLiveVoice(voice, name) {
   } catch (error) {
     showToast(error.message, "error");
   }
-  updateMeetings();
+  if (S.page === "meetings" || S.page === "live") updatePage();
 }
 
 function updateMeetings() {
@@ -2790,9 +2841,7 @@ function updateMeetings() {
     const lines = region("mtg-lines");
     if (lines) {
       const atEnd = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
-      lines.innerHTML = live.segments?.length
-        ? transcriptLines(live.segments, live.voices)
-        : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
+      updateLiveLines(lines, live);
       if (atEnd) lines.scrollTop = lines.scrollHeight;
     }
     // Notes added elsewhere (another window, an AI assistant) show up here, so the next edit
@@ -2808,16 +2857,7 @@ function updateMeetings() {
     ) {
       notesBox.value = live.notes || "";
     }
-    const speakers = region("mtg-speakers");
-    // Redrawn only when the voices change, and never under the cursor of a name being typed.
-    const editing = document.activeElement?.dataset?.input === "live-voice-name";
-    if (speakers && !editing) {
-      const html = liveSpeakersCard(live);
-      if (speakers.dataset.html !== html) {
-        speakers.innerHTML = html;
-        speakers.dataset.html = html;
-      }
-    }
+    updateLiveSpeakers("mtg-speakers", live);
   } else {
     const idle = region("mtg-idle");
     if (idle) {
@@ -2896,6 +2936,7 @@ function mountLive() {
       <div class="lp-head"><span class="live-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span>
         <span class="seg flat lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
       <div class="lines lp-lines" data-region="lp-lines" aria-live="polite"></div>
+      <details class="lp-speakers" data-region="lp-speakers" hidden><summary>Speakers</summary><div data-region="lp-speaker-fields"></div></details>
       <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${LIVE_MCP}</div>`;
   } else {
     const about = last ? `<p class="note lp-last">Last meeting: ${esc([appName(last), shortWhen(last.created_at)].filter(Boolean).join(", "))}</p>` : "";
@@ -2931,15 +2972,11 @@ function updateLive() {
     if (clock) clock.textContent = fmtDur(live.elapsed);
     const lines = region("lp-lines");
     if (lines) {
-      const html = live.segments?.length
-        ? transcriptLines(live.segments, live.voices, { copy: true })
-        : `<p class="dim">Listening. The first lines appear about ten seconds in.</p>`;
-      // Drawn only when a line came, so text being selected or read stays put.
-      if (lines.dataset.html !== html) {
-        lines.innerHTML = html;
-        lines.dataset.html = html;
-      }
+      updateLiveLines(lines, live, { copy: true });
     }
+    const speakers = region("lp-speakers");
+    if (speakers) speakers.hidden = !Object.keys(live.voices || {}).some((key) => key.startsWith("them-"));
+    updateLiveSpeakers("lp-speaker-fields", live, { compact: true });
   }
   updateChat();
   followLive();
@@ -4611,7 +4648,7 @@ async function onClick(event) {
       if (item) await nameVoice(item, target.dataset.voice, target.dataset.name);
       break;
     case "live-voice-accept":
-      await nameLiveVoice(target.dataset.voice, target.dataset.name);
+      await nameLiveVoice(target.dataset.voice, target.dataset.name, target.dataset.startedAt);
       break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
@@ -4837,7 +4874,7 @@ function onChange(event) {
     return;
   }
   if (event.target.dataset.input === "live-voice-name") {
-    nameLiveVoice(event.target.dataset.voice, event.target.value);
+    nameLiveVoice(event.target.dataset.voice, event.target.value, event.target.dataset.startedAt);
     return;
   }
   if (event.target.dataset.input === "style") {

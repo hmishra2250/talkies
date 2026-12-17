@@ -744,6 +744,10 @@ html[data-skin="gnome"] [data-region="ask-panel"] > .sh:first-child { margin-top
 .ln .who small { font-weight: 400; font-variant-numeric: tabular-nums; }
 .ln.you .who { color: var(--accInk); }
 .ln p { margin: 0; font-size: 15px; line-height: 22px; }
+.live-partials { display: flex; flex-direction: column; gap: 10px; }
+.live-partials:empty { display: none; }
+.ln.provisional p { color: var(--ink2); font-style: italic; }
+.ln.provisional .who small { font-style: italic; }
 /* Each voice keeps its own colour for its name. */
 .ln.v0 .who { color: #8a4b0f; }
 .ln.v1 .who { color: #5b3f99; }
@@ -822,6 +826,11 @@ html[data-compact] #page { height: 100%; max-width: none; margin: 0; padding: 2p
 .lp .ln { grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .lp .ln .who { flex-direction: row; gap: 6px; padding-top: 0; }
 .lp .ln p { font-size: 14px; line-height: 20px; }
+.lp-speakers { flex: none; max-height: 30%; overflow-y: auto; font-size: 12px; }
+.lp-speakers summary { color: var(--ink2); cursor: pointer; padding: 4px 0; }
+.lp-speakers .speakers { margin: 6px 0; }
+.lp-speakers .speakers .vrow { grid-template-columns: minmax(56px, 1fr) minmax(100px, 2fr); gap: 4px 8px; }
+.lp-speakers .speakers .vrow .hint, .lp-speakers .speakers .vrow .offer { grid-column: 2; }
 .lp-last { margin: 0; flex: none; }
 .lp-chat { flex: 0 1 auto; max-height: 45%; min-height: 0; display: flex; flex-direction: column; padding-top: 10px; box-shadow: inset 0 1px 0 var(--hair); }
 .lp-chat.grow { flex: 1 1 0; max-height: none; }
