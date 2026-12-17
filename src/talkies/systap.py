@@ -16,8 +16,10 @@ import logging
 import platform
 import shutil
 import subprocess
+import threading
 from importlib import resources
 from pathlib import Path
+from typing import BinaryIO
 
 from .config import data_dir
 from .platform import IS_MACOS
@@ -157,10 +159,39 @@ def permission(path: Path | None = None) -> str:
     return answer if answer in {"authorized", "denied", "undetermined"} else "unknown"
 
 
+def _read_diagnostics(stream: BinaryIO) -> None:
+    """Drain the helper pipe even during long recordings, retaining only capture diagnostics."""
+    with stream:
+        for raw in iter(lambda: stream.readline(1024), b""):
+            if not raw.startswith(b"talkies-systap: "):
+                continue
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line.startswith("talkies-systap: health "):
+                LOG.info("%s", line)
+            elif line.startswith("talkies-systap: capture "):
+                LOG.warning("%s", line)
+            elif line.startswith("talkies-systap: output format changed"):
+                LOG.info("System audio output format changed")
+            elif line.startswith("talkies-systap: error:"):
+                LOG.warning("System audio capture reported an error")
+
+
 def start(path: Path) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(
+    process = subprocess.Popen(
         [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )
+    if process.stderr is not None:
+        try:
+            threading.Thread(
+                target=_read_diagnostics,
+                args=(process.stderr,),
+                name="talkies-tap-log",
+                daemon=True,
+            ).start()
+        except RuntimeError:
+            stop(process)
+            raise
+    return process
 
 
 def stop(process: subprocess.Popen[bytes]) -> None:

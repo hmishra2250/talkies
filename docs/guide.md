@@ -552,7 +552,13 @@ every measurement are in [meetings.md](meetings.md).
   `talkies meeting`. Your microphone is the left channel and the other side the right, so the
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
-  (`behavior.meeting_detection = "auto"` records it and stops when the call ends; `"off"`).
+  by default. Under **Settings → Meetings → When a call starts**, choose **Record Zoom
+  and Google Meet, ask for others** (`behavior.meeting_detection = "zoom_meet"`) to record
+  those two services automatically. Detection takes a few seconds and a meeting can start
+  before Talkies recognizes it. Use **Record Meeting** if the recording indicator does
+  not appear. An automatic recording stops when Talkies detects the call has ended.
+  Choose **Record all detected calls** (`"auto"`) for all services or **Do nothing** (`"off"`)
+  to disable detection.
   With the calendar on, **Record it if it’s in my calendar**
   (`"calendar"`) records the calls your calendar has a meeting for, the same way, and only
   offers the rest (a personal WhatsApp call, say); without the calendar it offers every call.
@@ -1073,7 +1079,7 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
-| `behavior.meeting_detection` | `"notify"` | When a call starts: `"notify"` offers to record it, `"auto"` records it, `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
+| `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it, `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |

@@ -189,7 +189,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
     finally:
         del Engine.transcribe_samples, Engine.transcribe_words
     assert [engine.config.model for engine in started] == [V3, "small.en"]
-    assert previews == [(started[0], 0.5), (None, 2.0)]
+    assert previews == [(started[0], 0.25), (None, 2.0)]
 
 
 def test_a_change_during_a_meeting_applies_at_the_next_meeting(tmp_path: Path, monkeypatch) -> None:

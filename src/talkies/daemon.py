@@ -353,7 +353,7 @@ TOGGLE_DEBOUNCE_SECONDS = 0.75
 MEETING_POLL_SECONDS = 3.0
 CALENDAR_POLL_SECONDS = 60.0
 # behavior.meeting_detection's values that watch for calls (config.CHOICES; the rest is "off").
-DETECTING = frozenset({"notify", "calendar", "auto"})
+DETECTING = frozenset({"notify", "calendar", "auto", "zoom_meet"})
 # The pill's offers to record (or join) a meeting stay up this long.
 OFFER_HIDE_MS = 20000
 # A meeting recorded within this long of an offer that named a calendar event is named after
@@ -486,6 +486,7 @@ class ActiveRecording:
     private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
     warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
     silent_noticed: bool = False  # the silent-microphone notification was shown
+    remote_silent: bool = False  # sustained digital silence after call playback
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
     failure_stage: str = "capture_error"
@@ -716,6 +717,7 @@ def watch_field(
 
 MIC_SILENT = "Microphone is silent"
 CALL_LOST = "Not hearing the call"
+ONLY_MIC = "Only mic audio"
 _MIC_HINT = (
     "Talkies hears nothing. Check the input device in System Settings › Sound, and that the "
     "microphone isn’t muted."
@@ -1872,6 +1874,8 @@ class TalkiesService:
             "segment_count": len(everything),
             "text": format_segments(segments, voices),
             "pending_seconds": round(live.pending_seconds(), 1),
+            **({"remote_silent": True} if active.remote_silent else {}),
+            **({"call_lost": True} if active.warning == CALL_LOST else {}),
             **({"voices": shown_voices} if active.speakers is not None else {}),
             # Names to offer the voices, and why (none is an answer too: the window's own
             # guess is only for a service too old to send these).
@@ -1939,7 +1943,7 @@ class TalkiesService:
                 if match
                 else None
             )
-            if mode == "auto" or (mode == "calendar" and match is not None):
+            if self._records_app(mode, event.signal) or (mode == "calendar" and match is not None):
                 # Busy, or a dictation is running: try again on each poll while the call lasts.
                 self._auto_start_pending = True
                 self._auto_start()
@@ -2026,6 +2030,10 @@ class TalkiesService:
             and self.meeting_watcher.current is not None
         )
 
+    @staticmethod
+    def _records_app(mode: str, call: MeetingSignal) -> bool:
+        return mode == "auto" or (mode == "zoom_meet" and call.app in {"Zoom", "Google Meet"})
+
     def _auto_start(self) -> None:
         """Record the call detection found, unless something is already recording."""
 
@@ -2034,7 +2042,9 @@ class TalkiesService:
             self._auto_start_pending = False  # the call ended before Talkies was free
             return
         mode = self.config.behavior.meeting_detection
-        if mode != "auto" and not (mode == "calendar" and self._calendar_match(call)):
+        if not self._records_app(mode, call) and not (
+            mode == "calendar" and self._calendar_match(call)
+        ):
             # Waiting for a dictation to end, the setting changed, or the calendar was turned
             # off or no longer has the meeting: it isn't to be recorded by itself any more.
             self._auto_start_pending = False
@@ -2536,7 +2546,17 @@ class TalkiesService:
                     + ("." if call_gone else "; the call kept recording."),
                     urgency="critical",
                 )
-        if active.mode == "meeting" and warning is None:
+        if active.mode == "meeting":
+            silent = bool(active.live and active.live.remote_silent())
+            if silent != active.remote_silent:
+                active.remote_silent = silent
+                LOG.log(
+                    logging.WARNING if silent else logging.INFO,
+                    "Meeting audio id=%s wall_s=%.1f remote_silent=%s",
+                    active.capture_id,
+                    elapsed,
+                    silent,
+                )
             # The microphone check above can't see the other side of the call stop.
             speaker_problem = getattr(self.recorder, "speaker_problem", None)
             problem = speaker_problem() if speaker_problem else None
@@ -2550,6 +2570,8 @@ class TalkiesService:
                         f"{problem} Stop the meeting and record it again to hear both sides.",
                         urgency="critical",
                     )
+            elif silent and warning is None:
+                warning = ONLY_MIC
         if active.mode == "dictation" and limit > 0 and elapsed >= limit - LIMIT_WARNING_SECONDS:
             warning = f"Stopping in {max(1, round(limit - elapsed))} s"
         if warning == MIC_SILENT and not active.silent_noticed:
@@ -6733,7 +6755,10 @@ class TalkiesService:
             # A call waiting to be recorded: now it isn't, unless calendar meetings are
             # recorded and the calendar says this call is one.
             call = self.meeting_watcher.current
-            if not (value == "calendar" and call is not None and self._calendar_match(call)):
+            if call is None or not (
+                self._records_app(value, call)
+                or (value == "calendar" and self._calendar_match(call))
+            ):
                 self._auto_start_pending = False
         return {"ok": True, "key": key, "value": value}
 

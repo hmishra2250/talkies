@@ -282,6 +282,114 @@ def test_meeting_words_keep_their_times_and_split_between_you_and_them(tmp_path)
     assert "words" not in Segment(0, 1, "x").as_dict()
 
 
+def test_mixed_short_reply_and_overlap_do_not_inherit_the_longer_turn(tmp_path) -> None:
+    text = "we should ship today yes but check the review first"
+    times = [float(i) for i in range(10)]
+    live = LiveTranscript(tmp_path / "meeting.wav", lambda _: [(0, 10, text, times)])
+    mic = tone(10)
+    remote = tone(10, level=0.02)
+    mic[4 * RATE : 5 * RATE] *= 0.05
+    remote[4 * RATE : 5 * RATE] *= 15
+    remote[5 * RATE : 6 * RATE] *= 15
+    segments = live._mixed(np.stack((mic, remote), axis=1), 20)
+    assert [(s.text, s.speaker) for s in segments] == [
+        ("we should ship today", "you"),
+        ("yes", "them"),
+        ("but", None),
+        ("check the review first", "you"),
+    ]
+    assert [s.start for s in segments] == [20, 24, 25, 26]
+    assert [s.end for s in segments] == [24, 25, 26, 30]
+
+
+def test_speaker_rejects_subthreshold_noise_and_constant_offset(tmp_path) -> None:
+    live = LiveTranscript(tmp_path / "meeting.wav", Recorder())
+    weak = np.stack((tone(1, level=0.001), silence(1)), axis=1)
+    assert live._speaker(weak, 0, 1) is None
+    offset = np.stack((np.full(RATE, 0.2), tone(1, level=0.04)), axis=1)
+    assert live._speaker(offset, 0, 1) == "them"
+
+
+def test_speaker_rejects_a_line_containing_both_sides_without_word_times(tmp_path) -> None:
+    live = LiveTranscript(tmp_path / "meeting.wav", lambda _: [(0, 4, "two speakers")])
+    left = np.concatenate((tone(2), tone(2, level=0.01)))
+    right = np.concatenate((tone(2, level=0.01), tone(2, level=0.15)))
+    assert live._mixed(np.stack((left, right), axis=1), 0)[0].speaker is None
+
+
+def test_a_brief_loud_mic_noise_does_not_relabel_a_remote_sentence(tmp_path) -> None:
+    live = LiveTranscript(tmp_path / "meeting.wav", Recorder())
+    mic = tone(2, level=0.002)
+    mic[: RATE // 10] = tone(0.1, level=0.9)
+    remote = tone(2, level=0.04)
+    assert live._speaker(np.stack((mic, remote), axis=1), 0, 2) == "them"
+
+
+def test_word_source_ignores_the_pause_before_the_next_word(tmp_path) -> None:
+    live = LiveTranscript(tmp_path / "meeting.wav", lambda _: [(0, 5, "yes agreed", [0.0, 4.0])])
+    left = np.concatenate((tone(1, level=0.01), tone(4)))
+    right = np.concatenate((tone(1, level=0.1), tone(4, level=0.01)))
+    pieces = live._mixed(np.stack((left, right), axis=1), 0)
+    assert [(s.text, s.speaker) for s in pieces] == [("yes", "them"), ("agreed", "you")]
+
+
+@pytest.mark.parametrize("by_channel", [False, True])
+def test_lost_remote_track_preserves_mic_source_in_finals_and_previews(
+    tmp_path, by_channel
+) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+
+    def transcribe(mono):
+        if by_channel and np.abs(mono).max() < 0.25:
+            return [(0, 2, "earlier remote", [0, 1])]
+        return [(14, 15, "still heard", [14, 14.5])]
+
+    def preview(mono):
+        end = len(mono) / RATE
+        return [(end - 1, end, "still heard")]
+
+    live = LiveTranscript(
+        path, transcribe, preview=preview, by_channel=by_channel, chunk_seconds=30
+    )
+    append(path, tone(2), tone(2, level=0.2))
+    live.step()
+    assert not live.remote_silent()
+    append(path, tone(13), silence(13))
+    live.display_segments()
+    live.step()
+    assert live.remote_silent()
+    assert [(s.speaker, s.text) for s in live.preview_segments()] == [("mic", "still heard")]
+    final = live.finish()
+    assert final[-1].speaker == "mic"
+    if by_channel:
+        assert final[0].speaker == "them"  # a later outage never relabels earlier audio
+
+
+def test_remote_zero_detection_is_incremental_and_recovers(tmp_path) -> None:
+    path = tmp_path / "meeting.wav"
+    path.write_bytes(wav_header(2))
+    live = LiveTranscript(path, Recorder(), chunk_seconds=40)
+    append(path, tone(13), silence(13))
+    live.step()
+    assert not live.remote_silent()  # never heard a remote signal
+    append(path, tone(1), tone(1, level=0.2))
+    live.step()
+    for seconds in (5, 6):
+        append(path, tone(seconds), silence(seconds))
+        live.step()
+        assert not live.remote_silent()
+    append(path, tone(2), silence(2))
+    live.step()
+    assert live.remote_silent()
+    assert live._source_label("you", 26) == "mic"
+    append(path, tone(1), tone(1, level=0.2))
+    live.step()
+    assert not live.remote_silent()
+    assert live._source_label("you", 27.5) == "you"
+    assert live._source_label("you", 26) == "mic"
+
+
 def test_people_in_the_room_are_labelled_apart_from_the_call() -> None:
     one = {"room-1": {"name": None}, "them-1": {"name": None}}
     assert speaker_label({"speaker": "you", "voice": "room-1"}, one) == "In the room"

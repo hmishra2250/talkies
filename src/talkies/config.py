@@ -103,6 +103,7 @@ class BehaviorConfig:
     live_transcription: bool = True
     # When a call app (Zoom, Teams, Meet in a browser, ...) uses the microphone:
     # "notify" offers to record it, "auto" records it and stops when the call ends, "off".
+    # "zoom_meet" records Zoom and Google Meet automatically and offers other calls.
     # "calendar" records the calls the calendar confirms (an event under way whose call link is
     # that app's) as "auto" does and offers the rest; with the calendar off, as "notify".
     meeting_detection: str = "notify"
@@ -289,7 +290,7 @@ SWITCHES = (
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
 # this computer has is the service's to say (TalkiesService.option_choices).
 CHOICES: dict[str, tuple[str | int, ...]] = {
-    "meeting_detection": ("notify", "calendar", "auto", "off"),
+    "meeting_detection": ("notify", "calendar", "auto", "zoom_meet", "off"),
     "speaker_separation": ("auto", "nemotron", "classic"),
     "recorder": ("auto", "ffmpeg", "pyav"),
     "sample_rate": (16000, 22050, 32000, 44100, 48000),
@@ -443,6 +444,7 @@ dictation_audio_retention_days = 14
 keep_note_audio = true
 keep_meeting_audio = true
 live_transcription = true
+# "zoom_meet" records Zoom and Google Meet and offers other calls.
 # "notify" offers to record a call that starts, "auto" records it, "off" ignores calls.
 # "calendar" records calls your calendar has a meeting for and offers the others (needs
 # calendar_names; without it, as "notify").

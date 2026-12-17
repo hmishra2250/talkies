@@ -2214,7 +2214,7 @@ function mountMeetings() {
   if (shape === "live") {
     nodes.page.innerHTML = `${top}
       <div class="mtg">
-        <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="lines" data-region="mtg-lines"></div></div></div>
+        <div><div class="sh"><h2 data-region="mtg-title"></h2><span class="aside" data-region="mtg-clock"></span></div><div class="grp pad"><div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div><div class="lines" data-region="mtg-lines"></div></div></div>
         <div><div data-region="mtg-brief"></div><div data-region="mtg-speakers"></div>${askPanel("Ask about this meeting")}${chatPanel({ started_at: S.live.started_at }, "Chat about this meeting")}
           <div class="sh"><h2>My notes</h2></div><textarea class="field notes" data-input="mtg-notes" maxlength="${NOTES_MAX_CHARS}" placeholder="Jot points as you go. They’re saved with the meeting and included when you ask." spellcheck="true"></textarea>
         </div>
@@ -2574,6 +2574,7 @@ function speakerLabel(seg, voices) {
     const side = `${seg.speaker}-`;
     if (Object.keys(voices).filter((key) => key.startsWith(side)).length > 1) return `Speaker ${voice.split("-").pop()}`;
   }
+  if (seg.speaker === "mic") return "Mic";
   return seg.speaker === "you" ? "You" : seg.speaker === "them" ? "Them" : "";
 }
 
@@ -2608,7 +2609,7 @@ function partialLines(live) {
     .filter((seg) => seg.text?.trim() && !(live.segments || []).some((final) =>
       final.speaker === seg.speaker && Number(final.end) >= Number(seg.end)))
     .map((seg) => {
-      const side = seg.speaker === "you" || seg.speaker === "them" ? seg.speaker : "";
+      const side = ["you", "them", "mic"].includes(seg.speaker) ? seg.speaker : "";
       const who = speakerLabel({ speaker: side }, {});
       return `<div class="ln provisional${side ? ` ${side}` : ""}"><span class="who">${esc(who)}<small>Draft</small></span><p>${esc(seg.text)}</p></div>`;
     })
@@ -2616,6 +2617,14 @@ function partialLines(live) {
 }
 
 function updateLiveLines(lines, live, { copy = false } = {}) {
+  const warning = region("live-audio-warning");
+  if (warning) {
+    const message = live.call_lost
+      ? "Call audio disconnected. Check your output device."
+      : live.remote_silent ? "Only mic audio. If others are speaking, check your call output." : "";
+    if (warning.textContent !== message) warning.textContent = message;
+    warning.hidden = !message;
+  }
   const finalHtml = transcriptLines(live.segments, live.voices, { copy });
   const draftHtml = partialLines(live);
   const waiting = !finalHtml && !draftHtml ? `<p class="dim">Listening. Words appear while you speak.</p>` : "";
@@ -2935,6 +2944,7 @@ function mountLive() {
     nodes.page.innerHTML = `<div class="lp">
       <div class="lp-head"><span class="live-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span>
         <span class="seg flat lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
+      <div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div>
       <div class="lines lp-lines" data-region="lp-lines" aria-live="polite"></div>
       <details class="lp-speakers" data-region="lp-speakers" hidden><summary>Speakers</summary><div data-region="lp-speaker-fields"></div></details>
       <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${LIVE_MCP}</div>`;
@@ -4246,7 +4256,7 @@ const OPTIONS = {
   max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
-  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["auto", "Record it"], ["off", "Do nothing"]]],
+  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all detected calls"], ["off", "Do nothing"]]],
   speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
   transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
   cloud_edit_timeout_seconds: ["Waits for the rewrite", "Claude Code or Codex; then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],

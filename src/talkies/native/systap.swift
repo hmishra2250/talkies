@@ -29,6 +29,36 @@ func fail(_ message: String, _ status: OSStatus = 0) -> Never {
     exit(2)
 }
 
+// CallbackWatchdog is driven on the IO queue. Audio amplitude never enters this policy.
+// Three lifetime attempts prevent an unhealthy device from looping indefinitely.
+struct CallbackWatchdog {
+    var lastCallback: Double? = nil
+    var retryAfter = 0.0
+    var attempts = 0
+    var recovering = false
+
+    mutating func observed(at now: Double) { lastCallback = now }
+
+    func needsCheck(at now: Double) -> Bool {
+        guard let last = lastCallback else { return false }
+        return !recovering && attempts < 3 && now - last >= 3 && now >= retryAfter
+    }
+
+    mutating func begin(at now: Double, authorized: Bool) -> Int? {
+        guard needsCheck(at: now) else { return nil }
+        guard authorized else {
+            retryAfter = now + 10
+            return nil
+        }
+        attempts += 1
+        recovering = true
+        retryAfter = now + 10 * Double(attempts)
+        return attempts
+    }
+
+    mutating func finished() { recovering = false }
+}
+
 // ---- permission, without prompting (private but stable TCC call, as AudioCap uses) ----------
 func permission() -> String {
     guard let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW),
@@ -112,9 +142,16 @@ var converter = firstConverter
 let stdout = FileHandle.standardOutput
 signal(SIGPIPE, SIG_IGN)
 let queue = DispatchQueue(label: "talkies.systap", qos: .userInitiated)
+// AudioDeviceStop can wait on an IO callback. Never call it from that callback's queue.
+let recoveryQueue = DispatchQueue(label: "talkies.systap.recovery", qos: .utility)
+var watchdog = CallbackWatchdog()  // queue only
 let started = DispatchTime.now()
 var lastWrite = started  // touched only on `queue`
 var written = 0  // samples written so far; touched only on `queue`
+var callbacks = 0
+var convertedSamples = 0
+var nonzeroSamples = 0
+var lastReport = started
 
 func write(_ data: Data) {
     do {
@@ -142,6 +179,9 @@ AudioObjectAddPropertyListenerBlock(tap, &formatAddress, queue) { _, _ in
 
 var ioProc: AudioDeviceIOProcID?
 status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, input, _, _, _ in
+    // Even a zero-filled or unusable buffer proves the callback is still running.
+    watchdog.observed(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+    callbacks += 1
     guard let buffer = AVAudioPCMBuffer(
         pcmFormat: inputFormat, bufferListNoCopy: input, deallocator: nil) else { return }
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * 16000 / inputFormat.sampleRate) + 32
@@ -158,7 +198,12 @@ status = AudioDeviceCreateIOProcIDWithBlock(&ioProc, aggregate, queue) { _, inpu
         return buffer
     }
     if converted.frameLength > 0, let samples = converted.int16ChannelData {
-        write(Data(bytes: samples[0], count: Int(converted.frameLength) * 2))
+        let count = Int(converted.frameLength)
+        convertedSamples += count
+        nonzeroSamples += UnsafeBufferPointer(start: samples[0], count: count).reduce(0) {
+            $0 + ($1 == 0 ? 0 : 1)
+        }
+        write(Data(bytes: samples[0], count: count * 2))
     }
 }
 if status != 0 { release(); fail("could not attach to the aggregate device", status) }
@@ -169,6 +214,32 @@ let keepAlive = DispatchSource.makeTimerSource(queue: queue)
 keepAlive.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100))
 keepAlive.setEventHandler {
     let now = DispatchTime.now().uptimeNanoseconds
+    let seconds = Double(now) / 1e9
+    if Double(now - lastReport.uptimeNanoseconds) / 1e9 >= 30 {
+        // Counts only. Zero samples can be a muted call, even with a healthy callback.
+        let gap = watchdog.lastCallback.map { Int((seconds - $0) * 1000) } ?? -1
+        log("health callbacks=\(callbacks) callback_gap_ms=\(gap) received_samples=\(convertedSamples) nonzero_samples=\(nonzeroSamples) padded_samples=\(written - convertedSamples) restarts=\(watchdog.attempts)")
+        lastReport = DispatchTime.now()
+    }
+    if let callback = ioProc, watchdog.needsCheck(at: seconds),
+       let attempt = watchdog.begin(at: seconds, authorized: permission() == "authorized") {
+        // Reuse the existing IOProc, tap, device and pipe. Permission prompts and a silent
+        // call cannot trigger this, because a callback must have run and then stopped.
+        log("capture callbacks stalled; restarting IO (attempt \(attempt)/3)")
+        recoveryQueue.async {
+            let stopped = AudioDeviceStop(aggregate, callback)
+            var restarted: OSStatus? = nil
+            if stopped == 0 {
+                queue.sync { converter.reset() }
+                restarted = AudioDeviceStart(aggregate, callback)
+            }
+            queue.async {
+                watchdog.finished()
+                let startStatus = restarted.map { String($0) } ?? "skipped"
+                log("capture IO restart complete (stop \(stopped), start \(startStatus))")
+            }
+        }
+    }
     guard Double(now - lastWrite.uptimeNanoseconds) / 1e9 >= 0.25 else { return }
     let expected = Int(Double(now - started.uptimeNanoseconds) / 1e9 * 16000)
     if expected > written {

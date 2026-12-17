@@ -54,7 +54,7 @@ the microphone (speaker bleed at 15%). Call detection costs about a millisecond 
 
 ### 1. Live transcript (done)
 
-`LiveTranscript` follows the WAV ffmpeg is writing. It checks meetings every 0.5 s and voice notes every 2 s. Once 12 s have
+`LiveTranscript` follows the WAV ffmpeg is writing. It checks meetings every 0.25 s and voice notes every 2 s. Once 12 s have
 gathered it cuts at the quietest 100 ms in the last 4 s (never more than 25 s per chunk), skips
 silent chunks, and transcribes the rest with the already-loaded model. Each segment gets a
 speaker from the louder channel (ratio 1.6). At stop only the tail is transcribed; the joined
@@ -63,13 +63,25 @@ segments become the saved text. Voice notes use the same path in mono, without l
 ### Reading a meeting as it happens
 
 Open the Live Panel or the Meetings page. A line marked **Draft** can change as the speaker
-continues. Every half second a visible panel refreshes the display. After at least 0.8 s of
-audio, the same worker can decode the unfinished part at most about once per second. Slow decodes space
+continues. Every half second a visible panel refreshes the display. After at least 0.6 s of
+audio the same worker can decode unfinished speech, with at least 0.65 s between attempts. Slow decodes space
 these attempts farther apart. Final chunks have priority. Closing or hiding the panel lets
 the preview request expire after five seconds. Copy, Ask, MCP, notes and history use only
 finalized lines. The end-of-meeting log includes counts and timings without the draft words.
 
-**You** and **Them** identify the louder input. A shared room mic can pick up several people.
+**You** and **Them** indicate the microphone and remote track when the source is clear.
+The mixed mode leaves unclear overlaps unlabeled. If a previously active remote track has
+12 seconds of digital silence, new mic speech is marked **Mic** until that track returns.
+The panel and recording pill warn when only the microphone has signal. A silent remote
+track can also mean everyone else is quiet. Muting in Zoom or Meet may leave the microphone
+available to Talkies. A shared mic can pick up several people.
+
+On macOS the system audio helper checks for missing capture callbacks. After callbacks
+have begun, a three-second stall with recording permission can trigger a restart of the
+same audio device. There are at most three attempts per recording. A callback delivering
+silent samples does not trigger a restart. Every 30 seconds the helper logs counts of
+callbacks, converted samples, nonzero samples, padding and restarts, without audio or words.
+
 For individual call voices, enable live speaker labeling in meeting settings, then give a
 voice a name under Speakers in the panel or Meetings page once it has a speaker number. This can take longer than
 the words. Tied voice assignments stay unknown. A live name follows a saved voice only
@@ -386,11 +398,17 @@ a dictation to end is confirmed again before it is recorded, so turning the cale
 meanwhile stops it. Detection never reads the calendar: it uses the events the calendar thread
 read in the last 5 minutes (it reads them every minute).
 
-Spike result (macOS 26.5): works with no permission at all. Every audio client is checked on
-each poll (about 1 ms), not only when the default input is busy, so a call on another
-microphone is noticed. Auto mode only stops recordings it started, and a call that starts
-while Talkies is busy is recorded once it is free. Browser titles must name the service
-("Meet - ", "Microsoft Teams", "Huddle" with "Slack"...), never a bare word.
+The `"zoom_meet"` setting automatically records detected Zoom and Google Meet calls and
+offers other services. A call that starts during dictation can start recording once Talkies
+is free. The detector can see microphone clients on devices other than the default input.
+
+On macOS, visible Meet room codes and browser microphone activity can establish a call.
+Accessibility checks exclude recognizable English lobby and ended controls. A prejoin
+screen with the same room title and microphone use can still trigger when controls are
+unavailable. Named rooms and browser calls with audio output alone require a visible
+Meet title and a recognized in-call control. Hidden tabs and translated controls can
+prevent detection. On Linux, X11 window titles belonging to the browser help when the
+audio stream only says WebRTC. On Wayland the stream title may be the only evidence.
 
 Attribute each microphone user to its *responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
 Chrome captures in helper processes and Safari and every web view in `com.apple.WebKit.GPU`

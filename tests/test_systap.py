@@ -86,3 +86,24 @@ def test_a_failed_build_is_not_retried_until_install(fake_mac, monkeypatch, tmp_
     assert systap.available() is None and len(fake_mac) == 1  # remembered
     systap.available(retry=True)
     assert len(fake_mac) == 2  # install tries again
+
+
+def test_helper_health_is_drained_without_unrelated_output(caplog):
+    import io
+    import logging
+
+    caplog.set_level(logging.INFO, logger=systap.__name__)
+    stream = io.BytesIO(
+        b"unrelated device name\n"
+        b"talkies-systap: health callbacks=301 callback_gap_ms=10 received_samples=1 "
+        b"nonzero_samples=0 padded_samples=90 restarts=1\n"
+        b"talkies-systap: capture callbacks stalled; restarting IO (attempt 1/3)\n"
+        b"talkies-systap: output format changed: private device\n"
+        b"talkies-systap: error: internal error detail (status 7)\n"
+    )
+    systap._read_diagnostics(stream)
+    assert stream.closed
+    assert "callbacks=301" in caplog.text and "padded_samples=90" in caplog.text
+    assert "restarting IO" in caplog.text
+    assert "format changed" in caplog.text and "error" in caplog.text
+    assert "device" not in caplog.text and "internal error detail" not in caplog.text

@@ -3855,3 +3855,69 @@ def test_meeting_retry_leaves_weak_or_tied_voice_matches_unassigned() -> None:
     assert _carry_voices([segment], [{**old, "end": 0.01}]) == [segment]
     assert _carry_voices([segment], [old, {**old, "voice": "them-2"}]) == [segment]
     assert _carry_voices([segment], [old]) == [old]
+
+
+@pytest.mark.parametrize(
+    ("app", "record"),
+    [("Zoom", True), ("Google Meet", True), ("Slack", False), ("FaceTime", False)],
+)
+def test_zoom_meet_limits_automatic_recording_to_selected_apps(
+    tmp_path: Path, monkeypatch, app, record
+) -> None:
+    from talkies.meetings import MeetingSignal
+
+    states = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    instance, sense = _detecting(tmp_path, monkeypatch, "zoom_meet")
+    sense.signal = MeetingSignal(app, "example", 10)
+    instance.check_meetings()
+    if record:
+        assert instance.active and instance.active.mode == "meeting"
+        sense.on = False
+        instance.check_meetings()
+        instance.check_meetings()
+        assert instance.active is None
+        assert instance.store.search(mode="meeting")
+    else:
+        assert instance.active is None
+        assert states[-1]["action"] == "record_meeting"
+
+
+def test_switching_to_zoom_meet_drops_a_pending_unrelated_call(tmp_path, monkeypatch):
+    from talkies.meetings import MeetingSignal
+
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance, sense = _detecting(tmp_path, monkeypatch, "auto")
+    sense.signal = MeetingSignal("Slack", "slack", 10)
+    instance.handle({"command": "start", "mode": "dictation"})
+    instance.check_meetings()
+    assert instance._auto_start_pending
+    assert instance.set_option("meeting_detection", "zoom_meet")["ok"]
+    assert not instance._auto_start_pending
+    instance.handle({"command": "stop"})
+    instance.check_meetings()
+    assert instance.active is None
+
+
+def test_remote_silence_is_visible_and_clears_without_a_false_failure(
+    tmp_path, monkeypatch, caplog
+):
+    notes = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: notes.append(title))
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    instance = _live_meeting(tmp_path, monkeypatch)
+    active = instance.active
+    live = active.live
+    silent = [True]
+    monkeypatch.setattr(live, "remote_silent", lambda: silent[0])
+    for _ in range(2):
+        instance.check_recording(now=active.started_at.timestamp() + 1)
+    assert instance.live_transcript(include_partial=True)["remote_silent"]
+    assert active.warning == "Only mic audio"
+    assert not active.call_lost_noticed
+    assert "remote_silent=True" in caplog.text
+    silent[0] = False
+    instance.check_recording(now=active.started_at.timestamp() + 2)
+    assert not instance.live_transcript(include_partial=True).get("remote_silent")
+    assert active.warning is None
+    assert not notes

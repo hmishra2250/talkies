@@ -105,6 +105,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     ("key", "value"),
     [
         ("meeting_detection", "auto"),
+        ("meeting_detection", "zoom_meet"),
         ("meeting_detection", "off"),
         ("meeting_detection", "calendar"),
         ("speaker_separation", "classic"),
@@ -165,7 +166,7 @@ def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, 
 @pytest.mark.parametrize(
     ("key", "value", "error"),
     [
-        ("meeting_detection", "always", "one of notify, calendar, auto, off"),
+        ("meeting_detection", "always", "one of notify, calendar, auto, zoom_meet, off"),
         ("speaker_separation", "magic", "one of auto, nemotron, classic"),
         ("dictation_audio_retention_days", -1, "from 0 to 3650"),
         ("dictation_audio_retention_days", 2.5, "whole number"),

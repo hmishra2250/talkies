@@ -11,10 +11,11 @@ While the panel is visible it can also request replaceable captions before a chu
 These use the same worker and never enter final segments, saved text or assistant context.
 
 Meetings are recorded in stereo, microphone on the left and the speaker output on the right.
-Mixed to one (the default), each line is labelled by the side that was louder while it was
-spoken; with ``by_channel`` (``behavior.separate_channels``) each side is
-transcribed by itself, so its lines are "you" or "them". Against AMI's human transcripts that
-kept more words said over someone else, but took about 1.6x the time. A mono recording (voice
+Mixed to one (the default), words are labelled where one side consistently dominates the
+signal. Unclear words stay unattributed. With ``by_channel`` (``behavior.separate_channels``)
+each side is transcribed by itself, so its lines are "you" or "them". Against AMI's human
+transcripts that kept more words said over someone else, but took about 1.6x the time. A mono
+recording (voice
 notes, a Linux meeting without the speakers' monitor) has no labels.
 """
 
@@ -44,15 +45,18 @@ POLL_SECONDS = 2.0
 # Display-only hypotheses use the same worker as final chunks. A short first pass gets
 # words onto the panel before a pause-aligned chunk is ready; subsequent passes are bounded
 # in both context and frequency, and back off when inference is slow.
-PREVIEW_MIN_SECONDS = 0.8
-PREVIEW_INTERVAL_SECONDS = 0.9
+PREVIEW_MIN_SECONDS = 0.6
+PREVIEW_INTERVAL_SECONDS = 0.65
 PREVIEW_WINDOW_SECONDS = 12.0
-PREVIEW_POLL_SECONDS = 0.5
-PREVIEW_DUTY_FACTOR = 4.0
+PREVIEW_POLL_SECONDS = 0.25
+# At most half of the worker's time goes to drafts. A four-times decode cooldown
+# made a 2 s recognizer wait 8 s between drafts during uninterrupted speech.
+PREVIEW_DUTY_FACTOR = 2.0
 PREVIEW_DISPLAY_LEASE_SECONDS = 5.0
 SILENCE_RMS = 0.004  # a chunk quieter than this throughout is skipped without transcribing
 SILENCE_WINDOW_SECONDS = 0.25  # judged over windows this short, on each channel by itself
 SPEAKER_RATIO = 1.6  # one side must be this much louder to name the speaker
+REMOTE_ZERO_SECONDS = 12.0  # report a sustained digital-zero call track after it carried audio
 # Parakeet now and then leaves a whole sentence out of a chunk: its greedy decoding skips ahead
 # several seconds, and which sentence depends on where the chunk starts. So in a meeting, where
 # the voice detector hears speech that no word covers, that stretch is transcribed again by
@@ -88,7 +92,7 @@ class Segment:
     start: float  # seconds from the start of the recording
     end: float
     text: str
-    speaker: str | None = None  # "you", "them", or None when unknown
+    speaker: str | None = None  # "you", "them", "mic" when remote is silent, or None when unknown
     voice: str | None = None  # "them-2": which voice on that side, once voices are told apart
     # When each word of ``text`` starts (seconds from the start of the recording), when the
     # transcriber says: so a line can be split where the speaker changes.
@@ -192,7 +196,7 @@ def _clock(seconds: float) -> str:
     )
 
 
-SPEAKER_NAMES = {"you": "You", "them": "Them"}
+SPEAKER_NAMES = {"you": "You", "them": "Them", "mic": "Mic"}
 MERGE_GAP_SECONDS = 20.0  # a longer pause starts a new line, even for the same speaker
 MERGE_LINE_CHARS = 600
 
@@ -607,6 +611,11 @@ class LiveTranscript:
         self._preview_runs = 0
         self._preview_failures = 0
         self._preview_visible_until = float("-inf")
+        self._remote_seen = False
+        self._remote_zero_from: float | None = None
+        self._remote_gaps: list[list[float]] = []
+        self._remote_gap_open = False
+        self._remote_silent = False
 
     # ---- reading ------------------------------------------------------------------------
 
@@ -639,10 +648,55 @@ class LiveTranscript:
         self._read_bytes += usable
         frames = np.frombuffer(data[:usable], dtype="<i2").reshape(-1, channels)
         samples = frames.astype(np.float32) / 32768.0
+        self._track_remote(samples, (self._read_bytes - usable) / frame_bytes / self.rate)
         if self._pending is None or not len(self._pending):
             self._pending = samples
         else:
             self._pending = np.concatenate((self._pending, samples))
+
+    def _track_remote(self, samples: Any, start: float) -> None:
+        """Track observed digital silence. This cannot distinguish a mute from a lost tap."""
+        import numpy as np
+
+        if samples.shape[1] != 2 or not len(samples):
+            return
+        zero = samples[:, 1] == 0
+        edges = [0, *(np.flatnonzero(zero[1:] != zero[:-1]) + 1), len(samples)]
+        with self._lock:
+            for left, right in zip(edges, edges[1:], strict=False):
+                if zero[left]:
+                    if self._remote_zero_from is None:
+                        self._remote_zero_from = start + left / self.rate
+                    end = start + right / self.rate
+                    cutoff = self._remote_zero_from + REMOTE_ZERO_SECONDS
+                    if self._remote_seen and end >= cutoff:
+                        if self._remote_gap_open:
+                            self._remote_gaps[-1][1] = end
+                        else:
+                            self._remote_gaps.append([cutoff, end])
+                            self._remote_gap_open = True
+                else:
+                    self._remote_zero_from = None
+                    self._remote_gap_open = False
+                    remote = samples[left:right, 1]
+                    if float((remote**2).mean()) ** 0.5 >= SILENCE_RMS:
+                        self._remote_seen = True
+            mic = samples[-self.rate :, 0]
+            self._remote_silent = self._remote_gap_open and (
+                float(((mic - mic.mean()) ** 2).mean()) ** 0.5 >= SILENCE_RMS
+            )
+
+    def remote_silent(self) -> bool:
+        """Whether the mic is active after a previously active remote track became zero."""
+        with self._lock:
+            return self._remote_silent
+
+    def _source_label(self, speaker: str | None, start: float) -> str | None:
+        if speaker == "you":
+            with self._lock:
+                if any(begin <= start < end for begin, end in self._remote_gaps):
+                    return "mic"
+        return speaker
 
     # ---- chunking -----------------------------------------------------------------------
 
@@ -686,6 +740,12 @@ class LiveTranscript:
         return chunk, start
 
     def _speaker(self, chunk: Any, start: float, end: float) -> str | None:
+        """Name a side only when its signal dominates consistently while words were said.
+
+        A single microphone bump must not outweigh a remote sentence. Quiet or balanced
+        windows carry no identity, and a line spanning two turns stays unattributed when
+        the recognizer supplies no word times to split it.
+        """
         if chunk.shape[1] < 2:
             return None
         first = max(0, int(start * self.rate))
@@ -693,10 +753,31 @@ class LiveTranscript:
         part = chunk[first:last]
         if not len(part):
             return None
-        mic, speakers = (float((part[:, side] ** 2).mean()) ** 0.5 for side in (0, 1))
-        if mic > speakers * SPEAKER_RATIO:
+        import numpy as np
+
+        step = max(1, int(QUIET_STEP_SECONDS * self.rate))
+        durations = [0, 0, 0]  # microphone, remote, ambiguous active audio
+        for begin in range(0, len(part), step):
+            window = np.asarray(part[begin : begin + step], dtype=np.float64)
+            if not np.isfinite(window).all():
+                return None
+            # A device's DC offset is not speech and cannot establish its speaker.
+            levels = ((window - window.mean(axis=0)) ** 2).mean(axis=0) ** 0.5
+            mic, speakers = levels[:2]
+            if max(mic, speakers) < SILENCE_RMS:
+                continue
+            side = (
+                0
+                if mic > speakers * SPEAKER_RATIO
+                else (1 if speakers > mic * SPEAKER_RATIO else 2)
+            )
+            durations[side] += len(window)
+        total = sum(durations)
+        if not total:
+            return None
+        if durations[0] >= 0.8 * total:
             return "you"
-        if speakers > mic * SPEAKER_RATIO:
+        if durations[1] >= 0.8 * total:
             return "them"
         return None
 
@@ -758,7 +839,7 @@ class LiveTranscript:
                         start + seg_start,
                         start + seg_end,
                         text,
-                        speaker,
+                        self._source_label(speaker, start + seg_start),
                         words=tuple(start + w for w in words) if words else None,
                     )
                 )
@@ -803,9 +884,14 @@ class LiveTranscript:
             segment = {"start": seg_start, "end": seg_end, "text": text, "words": words}
             labels = []
             if words and len(words) == len(text.split()):
-                ends = [*words[1:], seg_end]
+                ends = [
+                    min(a + WORD_SECONDS, b)
+                    for a, b in zip(words, [*words[1:], seg_end], strict=True)
+                ]
                 labels = [self._speaker(chunk, a, b) for a, b in zip(words, ends, strict=True)]
-            pieces = split_segment(segment, labels) if labels else [(segment, None)]
+            # Source evidence comes from the capture tracks. A clear short reply or an
+            # overlapping word must not inherit the neighbouring speaker through smoothing.
+            pieces = split_segment(segment, labels, smooth=False) if labels else [(segment, None)]
             for piece, speaker in pieces:
                 if not labels:
                     speaker = self._speaker(chunk, piece["start"], piece["end"])
@@ -814,7 +900,7 @@ class LiveTranscript:
                         start + piece["start"],
                         start + piece["end"],
                         piece["text"],
-                        speaker,
+                        self._source_label(speaker, start + piece["start"]),
                         words=tuple(start + w for w in piece["words"]) if piece["words"] else None,
                     )
                 )
@@ -959,7 +1045,7 @@ class LiveTranscript:
                             start + begin,
                             start + finish,
                             text,
-                            self._speaker(chunk, begin, finish),
+                            self._source_label(self._speaker(chunk, begin, finish), start + begin),
                         )
                     )
             with self._lock:

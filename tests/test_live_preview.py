@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from talkies.live import PREVIEW_WINDOW_SECONDS, LiveTranscript
+from talkies.live import PREVIEW_POLL_SECONDS, PREVIEW_WINDOW_SECONDS, LiveTranscript
 
 RATE = 16000
 
@@ -151,12 +151,12 @@ def test_slow_previews_back_off_and_yield_before_next_final_chunk(recording, clo
     live.display_segments()
     append(recording, 1)
     live.step()
-    assert live.preview_status()["interval_seconds"] == 8.0
+    assert live.preview_status()["interval_seconds"] == 4.0
     append(recording, 1)
-    clock[0] = 4
+    clock[0] = 3.9
     live.step()
     assert len(calls) == 1
-    clock[0] = 8.1
+    clock[0] = 4.1
     live.display_segments()
     live.step()
     assert len(calls) == 2
@@ -314,3 +314,55 @@ def test_meeting_final_chunks_are_independent_of_poll_and_stop_timing(recording,
         return boundaries
 
     assert decode(8000, True) == decode(30111, False) == decode(len(signal), True)
+
+
+def test_uninterrupted_speech_gets_updates_without_waiting_for_sentence_end(recording, clock):
+    finished = []
+    emitted = []
+
+    def preview(audio):
+        emitted.append((clock[0], len(audio)))
+        clock[0] += 0.12
+        return [(0, len(audio) / RATE, "unfinished phrase without punctuation")]
+
+    live = LiveTranscript(recording, lambda _: finished.append(True) or [], preview=preview)
+    displayed = []
+    for _ in range(round(8 / PREVIEW_POLL_SECONDS)):
+        append(recording, PREVIEW_POLL_SECONDS)
+        clock[0] += PREVIEW_POLL_SECONDS
+        live.display_segments()
+        live.step()
+        draft = live.preview_segments()
+        if draft:
+            displayed.append((clock[0], draft[-1].end))
+
+    assert not finished and live.text == "" and live.pending_seconds() == 8
+    assert displayed[0][0] < 1.0
+    assert len(emitted) >= 9
+    assert max(b[0] - a[0] for a, b in zip(emitted, emitted[1:], strict=False)) <= 1.2
+    assert 8 - displayed[-1][1] < 1
+    assert all(s.text == "unfinished phrase without punctuation" for s in live.preview_segments())
+
+
+def test_fast_final_chunk_cannot_inherit_slow_preview_cooldown_forever(recording, clock):
+    calls = []
+
+    def preview(audio):
+        calls.append(clock[0])
+        clock[0] += 1
+        return [(0, len(audio) / RATE, "draft")]
+
+    live = LiveTranscript(recording, lambda _: [(0, 1, "final")], preview=preview)
+    live.display_segments()
+    append(recording, 1)
+    live.step()
+    append(recording, 12)
+    clock[0] = 12
+    live.display_segments()
+    live.step()
+    assert live.segments() and live.preview_segments() == []
+    append(recording, 1)
+    clock[0] = 13
+    live.display_segments()
+    live.step()
+    assert len(calls) == 2 and live.preview_segments()

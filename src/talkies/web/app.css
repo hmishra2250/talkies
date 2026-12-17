@@ -817,6 +817,7 @@ html[data-compact] #banner { margin: 0 14px 8px; }
 html[data-compact] #scroller { overflow: hidden; -webkit-mask-image: none; mask-image: none; }
 html[data-compact] #page { height: 100%; max-width: none; margin: 0; padding: 2px 14px 12px; }
 .lp { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; }
+.live-audio-warning { flex: none; font-size: 12px; line-height: 1.4; color: var(--danger); padding: 4px 0; }
 .lp-head { display: flex; align-items: center; gap: 8px; flex: none; min-height: 28px; }
 .lp-head b { font-size: 13px; line-height: 16px; font-weight: var(--ui-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lp-head .live-dot { flex: none; margin-right: 0; }

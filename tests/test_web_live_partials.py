@@ -285,3 +285,32 @@ return { started: S.live.started_at, name: S.live.voices["them-1"].name,
     assert result["started"] == "B" and result["name"] is None
     assert "Previous name" not in result["fields"] and 'data-started-at="B"' in result["fields"]
     assert result["sent"] == [{"voice": "them-1", "name": "Previous name", "started_at": "A"}]
+
+
+@pytest.mark.parametrize("page", ["live", "meetings"])
+def test_mic_only_banner_and_neutral_source_label(tmp_path: Path, page: str) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LIVE
+        + f'const page = "{page}";'
+        + """
+const snapshot = live("A", {remote_silent:true,
+  segments: [line(4, "First", {speaker:"mic"})],
+  partial_segments: [line(10, "Second", {speaker:"mic"})]});
+H.routes["/api/live"] = () => snapshot;
+go(page);
+await H.advance(0);
+const box = page === "live" ? linesBox() : region("mtg-lines");
+const alert = region("live-audio-warning");
+const first = { hidden:alert.hidden, html:box.innerHTML,
+  draft:box.querySelector('[data-region="live-partials"]').innerHTML };
+snapshot.remote_silent = false;
+await loadLive();
+updatePage();
+return {first, cleared:region("live-audio-warning").hidden};
+""",
+        search=PANEL if page == "live" else "",
+    )
+    assert not result["first"]["hidden"] and result["cleared"]
+    assert "Mic" in result["first"]["html"] and "Mic" in result["first"]["draft"]

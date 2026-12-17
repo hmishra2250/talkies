@@ -9,6 +9,11 @@ com.apple.WebKit.GPU. A browser only counts when one of its window titles looks 
 (Google Meet, Teams on the web, ...), read through Accessibility, which Talkies already has.
 
 Linux: PulseAudio/PipeWire list each recording stream ("source output") with its binary.
+Generic browser streams can use their own X11 window titles when xprop is available.
+Google Meet home/help titles do not establish a call. On macOS explicit lobby and
+ended-call controls override a room title; control discovery is bounded and local.
+A muted Mac browser can also count while its output is running, provided its room
+window exposes an explicit active-call control. Native app output alone never counts.
 
 The watcher debounces: a call app must hold the microphone for a few seconds before it counts
 as a meeting (fewer when the calendar says a meeting on that app is under way), and must have
@@ -25,6 +30,7 @@ import json
 import logging
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import time
@@ -86,16 +92,17 @@ BROWSERS: dict[str, str] = {
     "firefox": "Firefox",
     "firefox-esr": "Firefox",
     "brave": "Brave",
+    "brave-browser": "Brave",
     "msedge": "Edge",
+    "microsoft-edge": "Edge",
     "vivaldi-bin": "Vivaldi",
+    "vivaldi": "Vivaldi",
+    "opera": "Opera",
 }
 
 # (substrings a window title must all contain, the service it means). Kept specific: a title
 # that merely mentions a word ("Around the World") must not start a recording in auto mode.
 CALL_TITLES: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("Meet - ",), "Google Meet"),
-    (("Meet – ",), "Google Meet"),
-    (("Google Meet",), "Google Meet"),
     (("Microsoft Teams",), "Microsoft Teams"),
     (("Zoom Meeting",), "Zoom"),
     (("Zoom Workplace",), "Zoom"),
@@ -105,6 +112,12 @@ CALL_TITLES: tuple[tuple[tuple[str, ...], str], ...] = (
     (("Huddle", "Slack"), "Slack"),
 )
 
+# Home, help and search tabs also say "Google Meet". Only the room title identifies
+# a call; it still needs a microphone-owning process below. Prejoin pages can use
+# the same room title, so a title alone cannot establish that the user has joined.
+MEET_ROOM = re.compile(r"^Meet\s+[-–—]\s+[a-z]{3}-[a-z]{4}-[a-z]{3}(?:\s|$)", re.I)
+MEET_WINDOW = re.compile(r"^(?:Google\s+)?Meet\s+[-–—]\s+\S", re.I)
+
 
 @dataclass(frozen=True, slots=True)
 class MicUser:
@@ -113,6 +126,7 @@ class MicUser:
     pid: int
     app_id: str  # bundle id on macOS, binary name on Linux
     titles: tuple[str, ...] = ()  # window titles or stream names, for browsers
+    call_state: str | None = None  # explicit browser controls: active, prejoin or ended
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +143,17 @@ def classify(user: MicUser) -> MeetingSignal | None:
     if user.app_id in CALL_APPS:
         return MeetingSignal(CALL_APPS[user.app_id], user.app_id, user.pid)
     if user.app_id in BROWSERS:
+        if user.call_state in ("prejoin", "ended"):
+            return None
         for title in user.titles:
+            if (
+                MEET_ROOM.search(title)
+                or (user.call_state == "active" and MEET_WINDOW.search(title))
+            ) and not any(
+                text in title.casefold()
+                for text in ("ready to join", "join now", "ask to join", "meeting has ended")
+            ):
+                return MeetingSignal("Google Meet", user.app_id, user.pid, title)
             for hints, service in CALL_TITLES:
                 if all(hint in title for hint in hints):
                     return MeetingSignal(service, user.app_id, user.pid, title)
@@ -161,7 +185,12 @@ def still_capturing(signal: MeetingSignal, users: Iterable[MicUser] | None = Non
     except Exception:
         LOG.debug("Could not list microphone users", exc_info=True)
         return False
-    return any(user.pid == signal.pid and user.app_id == signal.app_id for user in found)
+    return any(
+        user.pid == signal.pid
+        and user.app_id == signal.app_id
+        and user.call_state not in ("prejoin", "ended")
+        for user in found
+    )
 
 
 def microphone_users() -> list[MicUser]:
@@ -347,14 +376,18 @@ def _bundle_id(executable: str) -> str:
     """The bundle id of the .app an executable lives in ("" for a command-line tool)."""
 
     path = Path(executable)
+    nearest = ""
     for parent in (path, *path.parents):
         if parent.suffix == ".app":
             try:
                 with (parent / "Contents" / "Info.plist").open("rb") as handle:
-                    return str(plistlib.load(handle).get("CFBundleIdentifier", ""))
+                    bundle = str(plistlib.load(handle).get("CFBundleIdentifier", ""))
+                if bundle in BROWSERS or bundle in CALL_APPS:
+                    return bundle
+                nearest = nearest or bundle
             except (OSError, plistlib.InvalidFileException):
-                return ""
-    return ""
+                continue
+    return nearest
 
 
 def _macos_microphone_users() -> list[MicUser]:
@@ -367,19 +400,42 @@ def _macos_microphone_users() -> list[MicUser]:
     # (a headset chosen in Zoom). The whole scan takes about a millisecond.
     own = audio.responsible_pid(os.getpid())
     users: dict[int, MicUser] = {}
+    clients = []
     for obj in audio.ids(audio.SYSTEM_OBJECT, "prs#"):  # macOS 14+: one object per client
         try:
-            if not audio.get(obj, "piri", ctypes.c_uint32):
-                continue
-            pid = audio.get(obj, "ppid", ctypes.c_int32)
+            recording = bool(audio.get(obj, "piri", ctypes.c_uint32))
+            if recording or audio.get(obj, "piro", ctypes.c_uint32):
+                clients.append((recording, audio.get(obj, "ppid", ctypes.c_int32)))
         except OSError:
             continue  # the process went away between the list and the query
+    clients.sort(key=lambda client: not client[0])  # prioritize actual microphone owners
+    deadline = time.monotonic() + 0.75
+    for recording, pid in clients:
+        if time.monotonic() >= deadline:
+            break
         app_pid = audio.responsible_pid(pid)
         if app_pid in (own, os.getpid()) or app_pid in users:
             continue  # Talkies' own recording, or an app already seen
         app_id = _bundle_id(audio.executable(app_pid))
+        if not recording and app_id not in BROWSERS:
+            continue  # native app sounds and ringtones do not establish a joined call
         titles = _ax_window_titles(app_pid) if app_id in BROWSERS else ()
-        users[app_pid] = MicUser(app_pid, app_id, titles)
+        if app_id in BROWSERS and not titles:
+            # Core Audio can attribute a browser's audio helper to itself. Only use a
+            # parent with the same browser bundle, never another instance by name.
+            for parent in _process_ancestors(app_pid):
+                if _bundle_id(audio.executable(parent)) != app_id:
+                    continue
+                parent_titles = _ax_window_titles(parent)
+                if parent_titles:
+                    app_pid, titles = parent, parent_titles
+                    break
+        user = MicUser(app_pid, app_id, titles)
+        if any(MEET_WINDOW.search(title) for title in titles):
+            user = MicUser(app_pid, app_id, titles, _ax_meet_state(app_pid))
+        if not recording and user.call_state != "active":
+            continue  # muted browser: positive joined controls are required
+        users[app_pid] = user
     return list(users.values())
 
 
@@ -391,21 +447,82 @@ def _ax_window_titles(pid: int) -> tuple[str, ...]:
     except ImportError:
         return ()
     app = ax.AXUIElementCreateApplication(pid)
+    timeout = getattr(ax, "AXUIElementSetMessagingTimeout", None)
+    if timeout is not None:
+        timeout(app, 0.02)
+    deadline = time.monotonic() + 0.1
     error, windows = ax.AXUIElementCopyAttributeValue(app, "AXWindows", None)
     if error or not windows:
         return ()
     titles = []
-    for window in windows:
+    for window in windows[:32]:
+        if time.monotonic() >= deadline:
+            break
         error, title = ax.AXUIElementCopyAttributeValue(window, "AXTitle", None)
         if not error and title:
             titles.append(str(title))
     return tuple(titles)
 
 
+def _ax_meet_state(pid: int) -> str | None:
+    """Explicit controls in room windows, with no page text or input values read.
+
+    English control names are hints. Unsupported or unavailable accessibility stays
+    unknown, preserving title plus microphone detection. A lobby title can otherwise
+    look exactly like an active call while its microphone preview is running.
+    """
+
+    try:
+        import ApplicationServices as ax
+    except ImportError:
+        return None
+    app = ax.AXUIElementCreateApplication(pid)
+    deadline = time.monotonic() + 0.15
+    timeout = getattr(ax, "AXUIElementSetMessagingTimeout", None)
+    if timeout is not None:
+        timeout(app, 0.02)
+
+    def attr(element: object, name: str) -> object | None:
+        if time.monotonic() >= deadline:
+            return None
+        try:
+            error, value = ax.AXUIElementCopyAttributeValue(element, name, None)
+            return value if not error else None
+        except Exception:  # noqa: BLE001 - an accessibility element may disappear
+            return None
+
+    windows = (attr(app, "AXWindows") or ())[:32]
+    pending = [(w, 0) for w in windows if MEET_WINDOW.search(str(attr(w, "AXTitle") or ""))]
+    seen_states = set()
+    for _ in range(600):
+        if not pending or time.monotonic() >= deadline:
+            break
+        element, depth = pending.pop()
+        role = attr(element, "AXRole")
+        if role in {"AXTextField", "AXTextArea", "AXSecureTextField", "AXMenu", "AXMenuBar"}:
+            continue
+        if role in {"AXButton", "AXPopUpButton", "AXMenuButton"}:
+            for field in ("AXTitle", "AXDescription"):
+                name = str(attr(element, field) or "").strip().casefold()
+                if name in {"leave call", "leave meeting", "end call", "end meeting"}:
+                    return "active"
+                if name in {"join now", "ask to join"} or name.startswith("join with "):
+                    seen_states.add("prejoin")
+                if name in {"rejoin", "return to home screen"}:
+                    seen_states.add("ended")
+        if depth < 20:
+            children = attr(element, "AXChildren") or ()
+            pending.extend((child, depth + 1) for child in children[: max(0, 600 - len(pending))])
+    if "prejoin" in seen_states:
+        return "prejoin"
+    return "ended" if "ended" in seen_states else None
+
+
 # ---- Linux: PulseAudio / PipeWire source outputs ------------------------------------------------
 
 
 def _linux_microphone_users(listing: str | None = None) -> list[MicUser]:
+    live = listing is None
     if listing is None:
         if not shutil.which("pactl"):
             return []
@@ -437,9 +554,97 @@ def _linux_microphone_users(listing: str | None = None) -> list[MicUser]:
             continue  # Talkies, or the ffmpeg it runs
         binary = str(properties.get("application.process.binary") or "")
         names = (str(properties.get("media.name") or ""), str(properties.get("window.title") or ""))
+        if live and binary in BROWSERS and classify(MicUser(pid, binary, names)) is None:
+            owners = {pid}
+            for parent in _process_ancestors(pid):
+                try:
+                    parent_binary = Path(f"/proc/{parent}/exe").resolve(strict=True).name
+                except OSError:
+                    continue
+                if BROWSERS.get(parent_binary) == BROWSERS[binary]:
+                    owners.add(parent)
+            names += _linux_window_titles(owners)
         user = MicUser(pid, binary, tuple(name for name in names if name))
         users.setdefault(pid or len(users) + 1_000_000, user)
     return list(users.values())
+
+
+def _linux_window_titles(pids: set[int]) -> tuple[str, ...]:
+    """Titles of X11 windows owned by the capturing browser, read locally and discarded."""
+
+    if not os.environ.get("DISPLAY") or not shutil.which("xprop"):
+        return ()
+    pids = {pid for pid in pids if pid > 0}
+    if not pids:
+        return ()
+    deadline = time.monotonic() + 0.5
+
+    def query(*args: str) -> str:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return ""
+        try:
+            result = subprocess.run(
+                ["xprop", *args], capture_output=True, text=True, timeout=left, check=False
+            )
+            return result.stdout if result.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    windows = re.findall(r"0x[0-9a-fA-F]+", query("-root", "_NET_CLIENT_LIST_STACKING"))
+    titles = []
+    # The most recently stacked windows first. PID comes before title so unrelated
+    # applications' titles are never read, including another browser's windows.
+    for window in reversed(windows[-64:]):
+        owner = re.search(r"=\s*(\d+)\s*$", query("-id", window, "_NET_WM_PID"))
+        if owner is None or int(owner[1]) not in pids:
+            continue
+        listing = query("-id", window, "_NET_WM_NAME", "WM_NAME")
+        for line in listing.splitlines():
+            title = re.search(r'= "(.*)"$', line)
+            if title:
+                value = title[1].replace(r"\"", '"').replace(r"\\", "\\")
+                if value and value not in titles:
+                    titles.append(value)
+    return tuple(titles)
+
+
+def _process_ancestors(pid: int) -> list[int]:
+    """A bounded parent chain. The caller still verifies ownership of any window used."""
+
+    if pid <= 0:
+        return []
+    if not IS_MACOS:
+        ancestors = []
+        for _ in range(8):
+            pid = _parent_pid(pid)
+            if pid <= 1 or pid in ancestors:
+                break
+            ancestors.append(pid)
+        return ancestors
+    try:
+        result = subprocess.run(
+            ["/bin/ps", "-axo", "pid=,ppid="],
+            capture_output=True,
+            text=True,
+            timeout=1,
+            check=False,
+        )
+        if result.returncode:
+            return []
+        parents = {}
+        for line in result.stdout.splitlines():
+            child, parent = map(int, line.split())
+            parents[child] = parent
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    ancestors = []
+    for _ in range(8):
+        pid = parents.get(pid, 0)
+        if pid <= 1 or pid in ancestors:
+            break
+        ancestors.append(pid)
+    return ancestors
 
 
 def _parent_pid(pid: int) -> int:
