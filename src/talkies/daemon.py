@@ -4740,11 +4740,15 @@ class TalkiesService:
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
             transcript_id,
-            {"segments": segments, "voices": voices, "voices_status": "done", "voice_hints": hints},
+            {
+                "segments": segments,
+                "voices": voices,
+                "voices_status": "done",
+                "voice_hints": hints,
+                "timing": {**(metadata.get("timing") or {}), "voices": seconds},
+            },
             drop=("voices_progress",),
         )
-        timing = {**(metadata.get("timing") or {}), "voices": seconds}
-        self.store.update_metadata(transcript_id, {"timing": timing})
         if segments:
             note_error = self._sync_note(transcript_id)
             if note_error:

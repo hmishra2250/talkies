@@ -1800,6 +1800,16 @@ def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypat
     instance.config.behavior.keep_meeting_audio = False
     monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
     calls = []
+    completed = []
+    update_metadata = instance.store.update_metadata
+
+    def observe_update(transcript_id, changes, **kwargs):
+        # Readers can see "done" immediately, before any subsequent write.
+        if changes.get("voices_status") == "done":
+            completed.append(changes)
+        return update_metadata(transcript_id, changes, **kwargs)
+
+    monkeypatch.setattr(instance.store, "update_metadata", observe_update)
 
     def separate(path, *, channel):
         calls.append((Path(path).exists(), channel))
@@ -1812,6 +1822,7 @@ def test_voices_on_the_call_are_told_apart_after_the_meeting(tmp_path, monkeypat
     assert metadata["voices"] == {"them-1": {"name": None, "seconds": 3.0, "embedding": [1.0]}}
     assert [s.get("voice") for s in metadata["segments"]] == [None, "them-1"]
     assert metadata["timing"]["voices"] >= 0
+    assert completed[0]["timing"] == metadata["timing"]
     for _ in range(100):  # the audio goes once the voices are done, as the user asked
         if not Path(instance.store.get(finished["transcript_id"])["audio_path"] or "").exists():
             break
