@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/hmishra2250/talkies/releases/download/v0.1.0-preview.1/Talkies-demo.mp4">Watch the 26-second demo</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#guides">Guides</a> ·
@@ -161,8 +162,9 @@ and an [MCP server](docs/mcp.md) for Claude Desktop, Claude Code and other assis
 
 ## Install
 
-Prebuilt downloads are not published yet. You can install from source in one command, or build
-the Mac disk image or the Linux package yourself.
+For the desktop app, use the installer scripts below. They set up the system dependencies and desktop integration.
+
+For the CLI, [download the Python preview](https://github.com/hmishra2250/talkies/releases/tag/v0.1.0-preview.1) with pinned dependency versions, installation instructions and checksums. Speech models download separately. You can also build a standalone macOS disk image or Linux package from source.
 
 | | From source | Self-contained package |
 | --- | --- | --- |
