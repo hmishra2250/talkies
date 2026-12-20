@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hmishra2250/talkies/releases/download/v0.1.0-preview.1/Talkies-demo.mp4">Watch the 26-second demo</a> ·
+  <a href="https://github.com/hmishra2250/talkies/releases/download/v0.1.0-preview.2/Talkies-demo.mp4">Watch the 26-second demo</a> ·
   <a href="#install">Install</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#guides">Guides</a> ·
@@ -162,9 +162,9 @@ and an [MCP server](docs/mcp.md) for Claude Desktop, Claude Code and other assis
 
 ## Install
 
-For the desktop app, use the installer scripts below. They set up the system dependencies and desktop integration.
+[Download the desktop source kit](https://github.com/hmishra2250/talkies/releases/download/v0.1.0-preview.2/Talkies-desktop-source-aa07f918d.tar.gz) for macOS or Linux. Extract the folder and read **START-HERE.md** for setup, permissions and dependencies. The scripts below also work from a Git checkout.
 
-For the CLI, [download the Python preview](https://github.com/hmishra2250/talkies/releases/tag/v0.1.0-preview.1) with pinned dependency versions, installation instructions and checksums. Speech models download separately. You can also build a standalone macOS disk image or Linux package from source.
+For the CLI, [download the Python preview](https://github.com/hmishra2250/talkies/releases/tag/v0.1.0-preview.2) with pinned dependency versions, installation instructions and checksums. Preview 2 fixes a Wayland input issue after the helper restarts. Speech models download separately. You can also build a standalone macOS disk image or Linux package from source.
 
 | | From source | Self-contained package |
 | --- | --- | --- |
