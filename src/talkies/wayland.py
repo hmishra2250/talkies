@@ -145,7 +145,9 @@ class Helper:
         self.process: subprocess.Popen[str] | None = None
         self.lock = threading.Lock()
         self.counter = 0
-        self.pending: dict[int, tuple[threading.Event, list[dict[str, Any]]]] = {}
+        self.pending: dict[
+            int, tuple[threading.Event, list[dict[str, Any]], subprocess.Popen[str]]
+        ] = {}
         self.timeouts = 0
 
     def _python(self) -> str | None:
@@ -194,8 +196,10 @@ class Helper:
         with self.lock:  # it exited: nobody waits for an answer that can't come
             if self.process is process:
                 self.process = None
-            waiting, self.pending = self.pending, {}
-        for event, _answer in waiting.values():
+            # The replacement may already be serving requests when the old pipe closes.
+            waiting = [key for key, (_, _, owner) in self.pending.items() if owner is process]
+            events = [self.pending.pop(key)[0] for key in waiting]
+        for event in events:
             event.set()
 
     def request(self, op: str, timeout: float = REQUEST_TIMEOUT, **fields: Any) -> dict[str, Any]:
@@ -207,7 +211,7 @@ class Helper:
             process = self.process
             self.counter += 1
             ident = self.counter
-            self.pending[ident] = (event, answer)
+            self.pending[ident] = (event, answer, process)
             try:
                 assert process.stdin is not None
                 process.stdin.write(json.dumps({"op": op, "id": ident, **fields}) + "\n")

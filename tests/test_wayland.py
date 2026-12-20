@@ -581,3 +581,31 @@ def test_helper_pipes_give_up_on_a_stalled_app(monkeypatch) -> None:
     read_end, write_end = os.pipe()
     assert wayland_helper._write_all(write_end, b"x" * 1_000_000) is False  # nobody reads
     os.close(read_end)
+
+
+def test_late_helper_exit_preserves_replacement_requests(monkeypatch) -> None:
+    """An old reader can observe EOF just after a replacement accepts its first request."""
+    import json
+
+    client = wayland.Helper()
+    old = SimpleNamespace(stdout=[], poll=lambda: 1)
+    client.process = old
+    writes = []
+    new = SimpleNamespace(stdin=SimpleNamespace(write=writes.append, flush=lambda: None))
+    monkeypatch.setattr(client, "_spawn", lambda: new)
+
+    class Waiting:
+        def wait(self, timeout):
+            client._read(old)
+            assert client.process is new
+            ident = json.loads(writes[0])["id"]
+            new.stdout = [json.dumps({"id": ident, "ok": True})]
+            client._read(new)
+            return True
+
+        def set(self):
+            pass
+
+    monkeypatch.setattr(wayland, "threading", SimpleNamespace(Event=Waiting))
+    assert client.request("ping")["ok"]
+    assert not client.pending
