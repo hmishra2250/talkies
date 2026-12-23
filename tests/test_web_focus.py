@@ -240,6 +240,46 @@ return drawn;
     assert drawn == 1  # a minute of a call; it was drawn 15 times
 
 
+def test_a_recording_is_moved_through_with_the_keys_of_a_slider(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        DICTATIONS
+        + """
+const html = pane().innerHTML;
+Object.assign(nodes.player, { readyState: 1, duration: 125, currentTime: 0 });
+S.playerFor = S.sel;
+const target = { dataset: { action: "seek" } };
+const at = {};
+const keys = ["ArrowRight", "ArrowUp", "ArrowLeft", "PageUp", "End", "ArrowRight", "PageDown",
+  "Home", "ArrowDown"];
+for (const key of keys) {
+  onKey({ key, target, preventDefault() {} });
+  await H.advance(0);
+  at[key] = [...(at[key] || []), nodes.player.currentTime];
+}
+return { at, slider: html.match(/<span class="w"[^>]*>/)[0],
+  said: [placeInWords(65, 3725), placeInWords(0, 60), placeInWords(1, 0)] };
+""",
+    )
+    assert result["at"] == {
+        "ArrowRight": [5, 125],
+        "ArrowUp": [10],
+        "ArrowLeft": [5],
+        "PageUp": [35],
+        "End": [125],
+        "PageDown": [95],
+        "Home": [0],
+        "ArrowDown": [0],
+    }
+    assert 'role="slider" tabindex="0"' in result["slider"]
+    assert 'aria-valuetext="0 seconds of 2 minutes 5 seconds"' in result["slider"]
+    assert result["said"] == [
+        "1 minute 5 seconds of 1 hour 2 minutes 5 seconds",
+        "0 seconds of 1 minute",
+        "1 second",
+    ]
+
+
 def test_a_click_reaches_its_button_before_what_waited_is_drawn(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

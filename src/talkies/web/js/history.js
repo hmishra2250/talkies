@@ -79,6 +79,7 @@ function updateHistory() {
   detail.dataset.shown = String(item?.id ?? "");
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item) loadPeaks(item);
+  if (item && S.playerFor === item.id) paintProgress({ moved: true }); // where it was left
   if (item) showMoment(detail, reading);
 }
 
@@ -618,5 +619,5 @@ function player(item) {
     .join("");
   const playing = S.playing === item.id;
   const length = item.duration_seconds ? fmtDur(item.duration_seconds) : "";
-  return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
+  return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek" role="slider" tabindex="0" aria-label="Place in the recording" aria-valuemin="0" aria-valuemax="${Math.round(item.duration_seconds || 0)}" aria-valuenow="0" aria-valuetext="${esc(placeInWords(0, item.duration_seconds))}">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
 }

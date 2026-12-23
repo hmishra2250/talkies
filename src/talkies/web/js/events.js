@@ -931,7 +931,7 @@ async function onSubmit(event) {
 }
 
 function onKey(event) {
-  if (rowKey(event)) return;
+  if (rowKey(event) || seekKey(event)) return;
   if (event.target.dataset.input !== "draft") return;
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

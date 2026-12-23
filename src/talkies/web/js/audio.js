@@ -69,9 +69,44 @@ async function togglePlay(item) {
   }
 }
 
-async function seek(item, event, bar) {
+function seek(item, event, bar) {
   const rect = bar.getBoundingClientRect();
   const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+  return seekTo(item, (_now, length) => fraction * length);
+}
+
+// The keys of a slider, on the recording's bars: 5 seconds an arrow, 30 a page, or either end.
+const SEEK_KEYS = {
+  ArrowLeft: (now) => now - 5,
+  ArrowDown: (now) => now - 5,
+  ArrowRight: (now) => now + 5,
+  ArrowUp: (now) => now + 5,
+  PageDown: (now) => now - 30,
+  PageUp: (now) => now + 30,
+  Home: () => 0,
+  End: (_now, length) => length,
+};
+
+function seekKey(event) {
+  const place = event.target.dataset?.action === "seek" ? SEEK_KEYS[event.key] : null;
+  if (!place || event.metaKey || event.ctrlKey || event.altKey) return false;
+  event.preventDefault();
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  if (item) seekTo(item, place);
+  return true;
+}
+
+// "1 minute 5 seconds of 12 minutes", as a screen reader says where the recording is.
+function placeInWords(now, length) {
+  const words = (seconds) => {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    const parts = [[Math.floor(s / 3600), "hour"], [Math.floor((s % 3600) / 60), "minute"], [s % 60, "second"]].filter(([n]) => n);
+    return parts.length ? parts.map(([n, unit]) => `${n} ${plural(n, unit)}`).join(" ") : "0 seconds";
+  };
+  return length ? `${words(now)} of ${words(length)}` : words(now);
+}
+
+async function seekTo(item, place) {
   try {
     await loadPlayer(item);
   } catch (error) {
@@ -79,8 +114,9 @@ async function seek(item, event, bar) {
     return;
   }
   whenReady(() => {
-    if (Number.isFinite(nodes.player.duration)) nodes.player.currentTime = fraction * nodes.player.duration;
-    paintProgress();
+    const length = nodes.player.duration;
+    if (Number.isFinite(length)) nodes.player.currentTime = Math.min(length, Math.max(0, place(nodes.player.currentTime, length)));
+    paintProgress({ moved: true });
   });
 }
 
@@ -97,7 +133,7 @@ function paintPlayer() {
   button.setAttribute("aria-label", playing ? "Pause" : "Play");
 }
 
-function paintProgress() {
+function paintProgress({ moved = false } = {}) {
   const wave = nodes.page.querySelector(".wave");
   if (!wave || !Number.isFinite(nodes.player.duration)) return;
   const fraction = nodes.player.currentTime / nodes.player.duration;
@@ -105,6 +141,12 @@ function paintProgress() {
   bars.forEach((bar, i) => bar.classList.toggle("p", i / bars.length < fraction));
   const time = wave.querySelector("[data-time]");
   if (time) time.textContent = `${fmtDur(nodes.player.currentTime)} of ${fmtDur(nodes.player.duration)}`;
+  // While it plays the time is not said over the recording each second, only when it is moved.
+  const slider = wave.querySelector('[data-action="seek"]');
+  if (!slider || (!moved && S.playing !== null && document.activeElement === slider)) return;
+  slider.setAttribute("aria-valuemax", String(Math.round(nodes.player.duration)));
+  slider.setAttribute("aria-valuenow", String(Math.round(nodes.player.currentTime)));
+  slider.setAttribute("aria-valuetext", placeInWords(nodes.player.currentTime, nodes.player.duration));
 }
 
 const PEAKS_MAX_SECONDS = 2 * 3600;
