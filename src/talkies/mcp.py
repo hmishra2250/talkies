@@ -1018,13 +1018,13 @@ class Server:
             span = f"the last {_plural(days, 'day')}"
         meetings: list[dict[str, Any]] = []
         blocks: list[str] = []
-        without = 0
+        without: list[int] = []
         left = limit
         cut = 0
         for row in rows:
             found = _found(row, kind)
             if not found.items:
-                without += 1
+                without.append(int(row["id"]))
                 continue
             shown = found.items[: max(0, left)]
             cut += len(found.items) - len(shown)
@@ -1037,7 +1037,7 @@ class Server:
         structured = {"kind": kind, "days": None if transcript_id else days, "meetings": meetings}
         if not meetings:
             text = f"No {what} found in {span}"
-            text += f" ({_plural(without, 'meeting')} looked at)." if without else ": no meetings."
+            text += f" ({_plural(len(rows), 'meeting')} looked at)." if rows else ": no meetings."
             if any(not outcomes.load_metadata(row).get("summary") for row in rows):
                 text += (
                     " Meetings without a write-up are searched by English wording only; "
@@ -1046,7 +1046,9 @@ class Server:
             return text, structured
         head = f"{what[:1].upper()}{what[1:]} from {span}, newest meeting first."
         if without:
-            head += f" {_plural(without, 'other meeting')} had none."
+            named = ", ".join(f"#{number}" for number in without[:10])
+            more = f" and {len(without) - 10} more" if len(without) > 10 else ""
+            head += f" None found in {named}{more}."
         if cut:
             head += f" {cut} more not shown: raise limit, or narrow by days, folder or id."
         after = (
@@ -1054,7 +1056,13 @@ class Server:
             "by Talkies: a place to look (get_transcript), not proof. Unconfirmed lines are not "
             "decisions or commitments until the user says so."
         )
-        structured = {"notice": STRUCTURED_NOTICE, **structured, "not_shown": cut, "about": after}
+        structured = {
+            "notice": STRUCTURED_NOTICE,
+            **structured,
+            "none_in": without,
+            "not_shown": cut,
+            "about": after,
+        }
         return _wrapped(head, "\n\n".join(blocks), after), structured
 
     def _week(self, arguments: dict[str, Any]) -> dict[str, Any]:
