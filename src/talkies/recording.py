@@ -73,6 +73,8 @@ class ActiveRecording:
     # change to the modes, doesn't change it. None: a note, a meeting or Command Mode.
     chosen: Chosen | None = None
     question: Question | None = None  # a coding agent's, which this dictation answers
+    correct: bool = False  # said with Shift and the talk key, about the last dictation
+    dropped: bool = False  # ... and was another program's shortcut after all
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     # A dictation: the field it started in (an injector.Destination), read as it started.
     place: Future[Any] | None = None

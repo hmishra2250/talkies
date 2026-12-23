@@ -258,6 +258,9 @@ class BehaviorConfig:
     # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
     # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
     talk_button: str = "off"
+    # Held with the hold key, what you say corrects the last dictation instead of adding to it:
+    # "shift", "control", "alt" (Option), "super" (Command) or "off" (hotkeys.CORRECT_KEYS).
+    correct_key: str = "shift"
     # How long a rewrite by app (see Config.transforms) may take, finding the local model
     # included, before the dictation is pasted as spoken instead.
     transform_timeout_seconds: float = 4.0
@@ -388,6 +391,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
     "device": ("auto", "cpu", "cuda"),
     "compute_type": ("auto", "int8", "int8_float16", "float16", "float32"),
     "talk_button": ("off", "back", "forward"),
+    "correct_key": ("shift", "control", "alt", "super", "off"),
 }
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
@@ -693,6 +697,9 @@ hold_hotkey = true
 note_key = "n"
 # A mouse's side button that talks as the hold key does: "back", "forward" or "off".
 talk_button = "off"
+# With this key held too, the hold key corrects the last dictation: say the right word, and only
+# that is changed. "shift", "control", "alt" (Option), "super" (Command) or "off".
+correct_key = "shift"
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
 transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the

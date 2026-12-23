@@ -66,6 +66,7 @@ from . import (
     questions,
     remains,
     retention,
+    second_key,
     shadow,
     shortfall,
     speech_model,
@@ -1108,6 +1109,7 @@ class TalkiesService:
         self.files = files.FileJobs(self, data_dir() / "added-files")
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
+        self.second = second_key.SecondKey(self)  # corrections of the last dictation
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
@@ -1764,8 +1766,10 @@ class TalkiesService:
         dictation_mode: str | None = None,
         event: calendars.Match | None = None,
         asked: float | None = None,
+        correct: bool = False,
     ) -> dict[str, Any]:
         """Start recording. ``event``: the calendar event a meeting is (Join's), named at once.
+        ``correct``: what is said corrects the last dictation (second_key.py).
         ``dictation_mode``: the mode whose shortcut is held, or that a client asks for.
         ``asked``: when the key was pressed (time.monotonic()), for the log.
 
@@ -1781,6 +1785,7 @@ class TalkiesService:
                     dictation_mode=dictation_mode,
                     event=event,
                     asked=asked,
+                    correct=correct,
                 )
             finally:
                 self._starting = False
@@ -1794,6 +1799,7 @@ class TalkiesService:
         dictation_mode: str | None,
         event: calendars.Match | None,
         asked: float | None,
+        correct: bool = False,
     ) -> dict[str, Any]:
         if mode not in VALID_MODES:
             raise ValueError(f"Unknown mode: {mode}")
@@ -1834,6 +1840,7 @@ class TalkiesService:
             # Notes and meetings keep going until stopped, like hands-free dictation.
             hands_free=hands_free or mode not in {"dictation", "command"},
             transform=held,
+            correct=correct,
             sample_rate=self.config.audio.sample_rate,
             channels=self.config.audio.channels,
         )
@@ -1889,6 +1896,7 @@ class TalkiesService:
         self._edit_watch.set()  # the last dictation's field: one last look, then no more
         # A plain dictation while a coding agent's question is up answers it, and goes to no app.
         plain = mode == "dictation" and held is None and dictation_mode is None
+        plain = plain and not recording.correct  # nor does a correction answer it
         question = recording.question = self.questions.take() if plain else None
         # Otherwise the result goes into the app in front.
         typed = mode in {"dictation", "command"} and question is None
@@ -1897,7 +1905,9 @@ class TalkiesService:
         # Settled here, as the key goes down, whatever is in front when it is let go.
         chosen = None
         if mode == "dictation":
-            chosen = self.modes.choose(app_name, dictation_mode, answering=question is not None)
+            chosen = self.modes.choose(
+                app_name, dictation_mode, answering=question is not None or recording.correct
+            )
         recording.chosen = chosen
         # A voice note goes with meetings while dictation is on the experimental Nano.
         pinned = mode == "meeting" or (mode == "note" and self._nano_dictation())
@@ -2018,7 +2028,11 @@ class TalkiesService:
         _or_without("loading the model already", self.warm_model_in_background)
         labels = {
             "dictation": (
-                f"Listening for {held[0]}…" if held else "Listening…",
+                f"Listening for {held[0]}…"
+                if held
+                else "Say the right word…"
+                if recording.correct
+                else "Listening…",
                 "Release the hold key, or use the toggle shortcut again",
             ),
             "note": ("Recording voice note…", "Press Ctrl+Super+N again to save"),
@@ -3048,6 +3062,8 @@ class TalkiesService:
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
         assert active is not None
+        if active.correct and not (active.hearing is not None and active.hearing.waiting):
+            return self.second.recording(active)
         if active.pauses.since is not None:
             clock = clock_text(active.pauses.recorded(active.started_at))
             return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
@@ -3109,6 +3125,7 @@ class TalkiesService:
         if (
             active.mode != "dictation"
             or active.question is not None  # the pill says whom it answers
+            or active.correct  # ... or what is being corrected
             or not self.config.behavior.live_words
             or transcribe is None
             or self.config.audio.sample_rate != 16000
@@ -8047,6 +8064,8 @@ class TalkiesService:
             self.injector.restore_delay_ms = value
         if key == "talk_button" and self.hotkeys:
             self.hotkeys.set_talk_button(value)
+        if key == "correct_key" and self.hotkeys:
+            self.hotkeys.set_correct_key(value)
         if key == "other_sound":
             self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key in retention.DAYS.values():
@@ -8873,7 +8892,12 @@ class TalkiesService:
                     )
                 why = "" if self.restart_requested else " for an update"
                 return {"ok": False, "error": f"Talkies is restarting{why}"}
+            if command in second_key.COMMANDS:
+                return self.second.handle(command)
             if command == "start":
+                correct = request.get("correct") is True
+                if correct and (refused := self.second.refuse()):
+                    return refused
                 return self.start(
                     str(request.get("mode", "dictation")),
                     hands_free=bool(request.get("hands_free")),
@@ -8882,6 +8906,7 @@ class TalkiesService:
                     dictation_mode=str(request["dictation_mode"])
                     if request.get("dictation_mode")
                     else None,
+                    correct=correct,
                 )
             if command == "transform":
                 name = str(request.get("name") or "")
@@ -8943,6 +8968,8 @@ class TalkiesService:
             if command == "use_builtin_mic":
                 return self.use_builtin_microphone()
             if command == "cancel":
+                if request.get("dropped") is True and self.active:
+                    self.active.dropped = True
                 return self._end(cancelled=True)
             if command == "hands_free":
                 return self.set_hands_free()
@@ -9359,6 +9386,10 @@ class Daemon:
             self.service._apply_transform_keys()
             self.hotkeys.question_up = self.service.questions.up
             self.hotkeys.held_up = lambda: pill_kind() == "held"
+            self.hotkeys.choice_up = lambda: pill_kind() == "choose"
+            setter = getattr(self.hotkeys, "set_correct_key", None)
+            if setter is not None:
+                setter(self.service.config.behavior.correct_key)
             # A dictation can be ready to paste while the talk key is held for the next one.
             self.service.injector.wait_for_keys = self.hotkeys.wait_for_release
             self.hotkeys.start()
@@ -9418,6 +9449,20 @@ class Daemon:
             request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
             if action == "record_note":
                 request["mode"] = "note"
+            if action == "correct":
+                # The talk key with Shift: a recording like any other, about the last dictation.
+                request |= {"command": "start", "correct": True}
+            if action == "drop_correct":
+                request |= {"command": "cancel", "dropped": True}
+            if action in second_key.COMMANDS:
+                # 1 or 2 pressed: made in the app off the key thread, as a transform is.
+                threading.Thread(
+                    target=self.service.handle,
+                    args=({"command": action, "source": "hotkey"},),
+                    name="talkies-correct",
+                    daemon=True,
+                ).start()
+                return None
             if action == "start" and listener:
                 # A double tap (or hold + lock key before the start) begins hands-free: as the
                 # keys were then, whatever they have done while this waited its turn.
@@ -9426,7 +9471,8 @@ class Daemon:
                 if said:
                     request["asked"] = said.when
             response = self.service.begin(request)
-            if action not in {"start", "record_note"} or not isinstance(response, dict):
+            begins = action in {"start", "record_note", "correct"}
+            if not begins or not isinstance(response, dict):
                 return None
             return bool(response.get("ok"))
 
@@ -9450,7 +9496,9 @@ class Daemon:
         if session == wayland.X11:
             listener.append(
                 XInputHotkeyListener(
-                    callback, hold_key=behavior.hold_key, talk_button=behavior.talk_button
+                    callback,
+                    hold_key=behavior.hold_key,
+                    talk_button=behavior.talk_button,
                 )
             )
             return listener[0]
@@ -9463,7 +9511,9 @@ class Daemon:
                 return None
             listener.append(
                 EvdevHotkeyListener(
-                    callback, hold_key=behavior.hold_key, talk_button=behavior.talk_button
+                    callback,
+                    hold_key=behavior.hold_key,
+                    talk_button=behavior.talk_button,
                 )
             )
             return listener[0]

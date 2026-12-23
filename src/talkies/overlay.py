@@ -17,6 +17,8 @@ from itertools import pairwise
 from multiprocessing.process import BaseProcess
 from typing import Any
 
+from . import second_pill
+
 LOG = logging.getLogger(__name__)
 
 ActionCallback = Callable[[str], None]
@@ -499,13 +501,14 @@ def _read_actions(handle: OverlayHandle) -> None:
 #
 #   kind          live | handsfree | paused | work | done | quiet | error | info: what the pill
 #                 looks like; held: a dictation not pasted, waiting for the user to say where;
-#                 question: a coding agent's, drawn as a card in its place (question_card.py)
+#                 question: a coding agent's, drawn as a card in its place (question_card.py);
+#                 fixing | fixed | choose: correcting the last dictation (second_pill.py)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
 #   detail        muted meta text ("→ Mail"); live kinds show their own m:ss clock instead
 #   action        "" or a daemon command sent back verbatim when the button is pressed
-#   second_action another command, offered beside it ("" for none; only a held pill has one)
+#   second_action another command, offered beside it ("" for none; a held or a fixed pill's)
 #   side          "" | pause | resume: a second, round button before the first, sent back the same
 #                 way (a meeting or voice note can be paused; a dictation can't)
 #   show_cancel   True iff action is cancel or stop (kept for older renderers)
@@ -523,6 +526,7 @@ KINDS = (
     "info",
     "held",
     "question",
+    *second_pill.KINDS,
 )
 ACTIONS = (
     "",
@@ -537,6 +541,7 @@ ACTIONS = (
     "always_record",
     "decline_question",
     "use_builtin_mic",
+    *second_pill.ACTIONS,
 )
 SIDES = ("", "pause", "resume")
 LIVE_KINDS = frozenset({"live", "handsfree"})
@@ -560,6 +565,7 @@ _KIND_STATUSES = {
     "info": "ready",
     "held": "ready",
     "question": "ready",
+    **second_pill.STATUSES,
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -572,6 +578,7 @@ _KIND_MESSAGES = {
     "info": "Ready",
     "held": "Not pasted",
     "question": "An assistant asks",
+    **second_pill.MESSAGES,
 }
 _KIND_ACTIONS = {
     "live": "cancel",
@@ -586,6 +593,7 @@ _KIND_AUTO_HIDE_MS = {
     "info": _DEFAULT_READY_MS,
     "error": 6000,
     "held": 60_000,
+    **second_pill.AUTO_HIDE_MS,
 }
 
 
@@ -619,7 +627,8 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         action = _KIND_ACTIONS.get(kind, "")
 
     second = str(state.get("second_action") or "")
-    second = second if kind == "held" and action and second in ACTIONS else ""
+    offers = {"held", second_pill.FIXED}
+    second = second if kind in offers and action and second in ACTIONS else ""
 
     auto_hide = state.get("auto_hide_ms")
     if auto_hide is None:
@@ -644,6 +653,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
         **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
+        **second_pill.kept(state, kind),
     }
 
 
@@ -725,6 +735,8 @@ class PillContent:
     max_width: int = PILL_MAX_WIDTH
     side: str = ""  # one of SIDES: the round button before the stop button
     side_name: str = ""  # its accessible name
+    glyph: str = ""  # "pencil" in place of the microphone (second_pill.py)
+    struck: int = 0  # how many of the text's first characters are struck through
 
     @property
     def live(self) -> bool:
@@ -757,6 +769,8 @@ def pill_content(
     state = _normalise_state(state)
     if state["status"] == "hidden":
         return None
+    if state["kind"] in second_pill.KINDS:
+        return second_pill.content(state)
     kind, message, detail = state["kind"], state["message"].strip(), state["detail"].strip()
     action = state["action"]
     text, shape, clock, words = message, "plain", False, ""

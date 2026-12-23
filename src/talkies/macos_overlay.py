@@ -53,9 +53,9 @@ from AppKit import (
     NSWindowStyleMaskNonactivatingPanel,
     NSWorkspace,
 )
-from Foundation import NSObject
+from Foundation import NSMutableAttributedString, NSObject
 
-from . import macos_fonts
+from . import macos_fonts, second_pill
 from .overlay import (
     _STOP,
     LIVE_KINDS,
@@ -161,6 +161,7 @@ ACTIONS = (
     "pause",
     "resume",
     "always_record",
+    *second_pill.ACTIONS,
 )
 
 
@@ -727,16 +728,19 @@ class OverlayController:
         self.second.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         Quartz.CATransaction.commit()
         self.bars.set_colour(_cg(tokens["bars"]))
-        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         self.label.setTextColor_(_colour(tokens["ink"]))
         self.chip_label.setTextColor_(_colour(tokens["ink"]))
         self.second_label.setTextColor_(_colour(tokens["ink"]))
         self.quiet.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
+        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         if self.content is not None:
             self._apply_glyph(self.content)
+            self._write_label(self.content)
 
     def _apply_glyph(self, content: PillContent) -> None:
         tokens = self.tokens
+        live = "pencil" if content.glyph == "pencil" else "mic"
+        self.mic.setImage_(_symbol((live,), 10.5, _colour(tokens["mic"])))
         image = None
         if content.shape in {"pasted", "check"}:
             image = _symbol(("checkmark",), 10.0, _colour(tokens["ok"]))
@@ -813,7 +817,7 @@ class OverlayController:
         self._apply_glyph(content)
         # The words so far are cut at the left, so the newest stay in view.
         self.label.setLineBreakMode_(3 if content.partial else 4)  # TruncatingHead / Tail
-        self.label.setStringValue_(content.text)
+        self._write_label(content)
         self.quiet.setStringValue_(self._quiet_text(content))
         self.chip_label.setStringValue_(content.control_text if content.control == "chip" else "")
         if content.live:
@@ -834,6 +838,28 @@ class OverlayController:
             Quartz.CATransaction.commit()
         self.relayout()
         return self.width
+
+    def _write_label(self, content: PillContent) -> None:
+        """The label's words: quiet while a correction is said (they are what was dictated, not
+        what is being said), and the old word struck through once it has been made."""
+
+        ink = self.tokens["ink"]
+        self.label.setTextColor_(_colour(ink, QUIET_ALPHA if content.glyph else 1.0))
+        self.label.setFont_(self.quiet_font if content.glyph else self.font)
+        self.label.setStringValue_(content.text)
+        if not content.struck:
+            return
+        text = NSMutableAttributedString.alloc().initWithAttributedString_(
+            self.label.attributedStringValue()
+        )
+        # Counted as Cocoa counts, in UTF-16.
+        old = len(content.text[: content.struck].encode("utf-16-le")) // 2
+        arrow = old + len(second_pill.ARROW)
+        quiet = _colour(ink, QUIET_ALPHA)
+        text.addAttribute_value_range_("NSColor", quiet, (0, arrow))
+        text.addAttribute_value_range_("NSFont", self.quiet_font, (0, arrow))
+        text.addAttribute_value_range_("NSStrikethrough", 1, (0, old))
+        self.label.setAttributedStringValue_(text)
 
     def _quiet_text(self, content: PillContent) -> str:
         if content.clock:

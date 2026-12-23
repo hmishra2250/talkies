@@ -106,6 +106,7 @@ const OPTIONS = {
   other_sound: ["Other sound while you dictate", "Put back as it was after. Voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
+  correct_key: ["Correct the last dictation", "Held with the talk key: say the right word, and only that is changed", [["shift", "Shift"], ["control", "Control"], ["alt", "Alt"], ["super", "Super"], ["off", "Off"]]],
   dictation_audio_retention_days: ["Keeps dictation audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   note_audio_retention_days: ["Keeps voice note audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   meeting_audio_retention_days: ["Keeps meeting audio for", "Older audio is deleted; the transcript, your notes and the write-up stay", RETENTION_DAYS],
@@ -134,6 +135,7 @@ const OPTIONS = {
   initial_prompt: ["Whisper prompt", "Words Whisper should expect. Parakeet takes no prompt; words after “Glossary:” are also spelled your way. Reloads the speech model between recordings", "Glossary: Talkies, Kubernetes."],
 };
 // On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
+const MAC_CORRECT_KEYS = { control: "⌃ Control", alt: "⌥ Option", shift: "⇧ Shift", super: "⌘ Command" };
 const MAC_OPTION_DETAILS = {
   recorder: "Automatic is Talkies’ own microphone helper, which keeps every sample. Applies at the next recording",
   cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings",
@@ -158,6 +160,7 @@ function optionRows(options, keys, offered = {}) {
       if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
       if (key === "talk_button" && S.hotkey?.talk_button_reaches_apps) detail += ". The app in front gets the click too: a browser also goes back or forward";
       if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
+      if (mac() && key === "correct_key") choices = choices.map(([v, name]) => [v, MAC_CORRECT_KEYS[v] || name]);
       const value = options[key];
       const missing = key === "recorder" && value === "ffmpeg" && here(key) && !here(key).includes(value);
       const warning = missing ? noFfmpeg() : mac() ? MAC_OPTION_WARNINGS[key]?.[value] : "";

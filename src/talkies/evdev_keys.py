@@ -264,6 +264,7 @@ class EvdevHotkeyListener(HotkeyListener):
         cancel_key: str | None = None,
         note_key: str | None = None,
         talk_button: str | None = None,
+        correct_key: str | None = None,
         keyboards=find_keyboards,
         mice=find_mice,
         clock=time.monotonic,
@@ -277,6 +278,7 @@ class EvdevHotkeyListener(HotkeyListener):
             cancel_key=cancel_key,
             note_key=note_key,
             talk_button=talk_button,
+            correct_key=correct_key,
         )
         self._keyboards = keyboards
         self._mice = mice
@@ -310,6 +312,7 @@ class EvdevHotkeyListener(HotkeyListener):
             for key in (self.machine.lock_key, self.machine.cancel_key, self.machine.note_key)
             if key
         )
+        wanted.update(self.machine.correct_keys)
         # Transforms' shortcuts: their keys and modifiers, and nothing else, are named.
         wanted.update(self.shortcuts.key_names())
         if f"keycode:{xkeycode}" in wanted:

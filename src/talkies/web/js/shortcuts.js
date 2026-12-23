@@ -9,6 +9,8 @@ function updateShortcuts() {
   const first = binding.split("+")[0];
   const button = { back: "back", forward: "forward" }[S.settings?.options?.talk_button];
   const rows = [["Hold to dictate", `Speak while held; let go to paste${button ? `. The mouse’s ${button} button does the same` : ""}`, caps(binding), ""]];
+  const second = { shift: "Shift", control: "Control", alt: "Alt", super: "Super" }[S.settings?.options?.correct_key];
+  if (second) rows.push(["Correct the last dictation", "Say the right word, and only that is changed. Or say what to do: “make that a list”", caps([second, ...binding.split("+")]), ""]);
   if (mac()) {
     rows.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],

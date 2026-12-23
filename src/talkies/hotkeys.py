@@ -38,12 +38,17 @@ _KEYCODE_BINDING_RE = re.compile(r"keycode:(\d+)\Z")
 _KEYSYM_BINDING_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]*\Z")
 MAX_BINDING_PARTS = 5
 
+# behavior.correct_key: the modifier that turns the talk key to correcting the last dictation.
+CORRECT_KEYS = {"shift": "Shift", "control": "Control", "alt": "Alt", "super": "Super"}
 # behavior.talk_button: a mouse's side buttons, by the names Talkies' key events use.
 TALK_BUTTONS = {"back": "Mouse_Back", "forward": "Mouse_Forward"}
 
 CaptureState = Literal["idle", "waiting", "captured", "timeout"]
-_BEGINS_A_RECORDING = frozenset({"start", "record_note"})
-_ENDS_A_RECORDING = frozenset({"stop", "cancel", "hands_free"})
+_BEGINS_A_RECORDING = frozenset({"start", "record_note", "correct"})
+_ENDS_A_RECORDING = frozenset({"stop", "cancel", "hands_free", "drop_correct"})
+# A correction waits a little longer than a dictation: Shift and the talk key can be the first two
+# keys of another program's shortcut.
+CORRECT_DELAY_SECONDS = 0.2
 
 _MODIFIER_KEYS = {
     "Shift_L",
@@ -439,8 +444,11 @@ class HoldKeyStateMachine:
     "cancel". ``note_key`` pressed while the hold key is down emits "record_note": a voice note,
     which keeps recording until the hold key is pressed again (or the note key, while the hold
     key is still down). ``talk_button``, a mouse's side button (TALK_BUTTONS), does all the hold
-    key does, beside it: either may be held, and letting go means letting go of both. All default
-    to None, which keeps the plain hold/double-tap behaviour.
+    key does, beside it: either may be held, and letting go means letting go of both.
+    ``correct_key``, a modifier's name in GENERIC_MODIFIERS, held as the hold key goes down (or
+    pressed before the recording begins) emits "correct": what is said then corrects the last
+    dictation. Any other key pressed meanwhile was a shortcut for another program, and
+    "drop_correct" drops it. All default to None, which keeps the plain hold/double-tap behaviour.
     """
 
     def __init__(
@@ -454,6 +462,7 @@ class HoldKeyStateMachine:
         cancel_key: str | None = None,
         note_key: str | None = None,
         talk_button: str | None = None,
+        correct_key: str | None = None,
     ) -> None:
         self.hold_key = normalize_binding(hold_key)
         self._binding = parse_binding(hold_key)
@@ -462,6 +471,9 @@ class HoldKeyStateMachine:
         self.lock_key = lock_key
         self.cancel_key = cancel_key
         self.note_key = note_key
+        self.correct_key = correct_key
+        self._correct_down: set[str] = set()  # the sides of it that are down
+        self._correct = False  # this press of the hold key is for a correction
         self.double_tap_seconds = double_tap_seconds
         self.start_delay_seconds = start_delay_seconds
         self.tap_max_seconds = tap_max_seconds
@@ -503,8 +515,20 @@ class HoldKeyStateMachine:
             self.forget_keys()
             self._reset_recording()
 
+    @property
+    def correct_keys(self) -> frozenset[str]:
+        """Each side of the correction's modifier, but for one that is the hold key's own."""
+        sides = GENERIC_MODIFIERS.get(self.correct_key or "", ())
+        return frozenset(sides) - set(self._binding.parts)
+
+    @property
+    def correcting(self) -> bool:
+        """What is said now corrects the last dictation."""
+        return self._correct and self._started_by_hold
+
     def forget_keys(self) -> None:
         """Nothing is held any more, as far as anyone can tell."""
+        self._correct_down.clear()
         self._binding_down_parts.clear()
         self._button_down = False
         self._hold_down = False
@@ -542,16 +566,21 @@ class HoldKeyStateMachine:
             self._pending_start
             and self._hold_down
             and not self._modified
-            and elapsed >= self.start_delay_seconds
+            and elapsed >= (CORRECT_DELAY_SECONDS if self._correct else self.start_delay_seconds)
         ):
             self._pending_start = False
             self._started_by_hold = True
             self._last_tap_time = None
-            return [self._begin("start", current)]
+            return [self._begin("correct" if self._correct else "start", current)]
         return []
 
     def _press(self, event: KeyEvent) -> list[HotkeyAction]:
         self._in_doubt = False
+        if event.key in self.correct_keys:
+            self._correct_down.add(event.key)
+            if self._pending_start or self.correcting:
+                self._correct = True
+                return []
         if self.talk_button is not None and event.key == self.talk_button:
             self._button_down = True
             return self._press_hold(event.when)  # nothing when the key is already held
@@ -568,6 +597,8 @@ class HoldKeyStateMachine:
             return self._lock_from_hold(event.when)
         if self.cancel_key is not None and event.key == self.cancel_key and self.recording:
             return self._cancel(event.when)
+        if self.correcting:
+            return self.drop_correct(event.when)
         if self._binding_is_down() or self._hold_down:
             self._modified = True
             self._pending_start = False
@@ -583,9 +614,11 @@ class HoldKeyStateMachine:
             self._locked = False
             self._last_tap_time = None
             return [HotkeyAction("stop", when)]
+        self._correct = bool(self._correct_down)
         if (
             self._last_tap_time is not None
             and when - self._last_tap_time <= self.double_tap_seconds
+            and not self._correct
         ):
             self._hold_down = True
             self._modified = False
@@ -601,7 +634,7 @@ class HoldKeyStateMachine:
 
     def _lock_from_hold(self, when: float) -> list[HotkeyAction]:
         """Hold key + lock key: keep recording after the hold key is released."""
-        if self._locked:
+        if self._locked or self.correcting:
             return []
         self._locked = True
         self._last_tap_time = None
@@ -619,6 +652,8 @@ class HoldKeyStateMachine:
         one), so holding the hold key a moment before the note key loses nothing. Pressing
         the note key again before the hold key is let go stops the note.
         """
+        if self.correcting:
+            return []
         if self._note_held:
             self._reset_recording()
             self._modified = True  # the hold key's release is not a tap
@@ -641,7 +676,16 @@ class HoldKeyStateMachine:
             self._modified = True
         return [HotkeyAction("cancel", when)]
 
+    def drop_correct(self, when: float) -> list[HotkeyAction]:
+        """Another program's shortcut after all: nothing said so far is a correction."""
+        if not self.correcting:
+            return []
+        self._reset_recording()
+        self._modified = True
+        return [HotkeyAction("drop_correct", when)]
+
     def _release(self, event: KeyEvent) -> list[HotkeyAction]:
+        self._correct_down.discard(event.key)
         if self.talk_button is not None and event.key == self.talk_button:
             self._button_down = False
             if self._in_doubt:
@@ -669,6 +713,11 @@ class HoldKeyStateMachine:
         if not held:
             return []
         self._note_held = False
+        if self._correct and not self._locked:
+            # A few words, never hands-free: what was said so far is the correction.
+            began = self._started_by_hold
+            self._reset_recording()
+            return [HotkeyAction("stop", when)] if began else []
         self._in_doubt = not self._locked
         if self._pending_start:
             self._pending_start = False
@@ -699,6 +748,7 @@ class HoldKeyStateMachine:
         # A first tap may outlast the start delay but still be a tap. Stop its
         # short capture and let the second press lock hands-free as usual.
         tap = not self._modified and when - self._press_time <= self.tap_max_seconds
+        tap = tap and not self._correct
         self._last_tap_time = when if tap and (was_pending or self._started_by_hold) else None
         if self._started_by_hold:
             self._started_by_hold = False
@@ -768,6 +818,7 @@ class HotkeyListener:
         cancel_key: str | None = None,
         note_key: str | None = None,
         talk_button: str | None = None,
+        correct_key: str | None = None,
     ) -> None:
         self.callback = callback
         self.hold_key = hold_key
@@ -779,6 +830,7 @@ class HotkeyListener:
             cancel_key=cancel_key,
             note_key=note_key,
             talk_button=TALK_BUTTONS.get(talk_button or ""),
+            correct_key=CORRECT_KEYS.get(correct_key or ""),
         )
         self.shortcuts = ShortcutMachine()
         self._thread: threading.Thread | None = None
@@ -806,6 +858,10 @@ class HotkeyListener:
         self.question_up: Callable[[], bool] = lambda: False
         # Whether a dictation waits on the pill to be pasted, which Esc leaves in History (Mac).
         self.held_up: Callable[[], bool] = lambda: False
+        # Whether two places wait to be chosen between on the pill, which 1 and 2 do (Mac).
+        self.choice_up: Callable[[], bool] = lambda: False
+        # Whether something is being read aloud, which Esc stops (Mac).
+        self.reading: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:
@@ -884,6 +940,12 @@ class HotkeyListener:
         """The mouse button that also talks: "back", "forward", or anything else for none."""
         with self._lock:
             self.machine.set_talk_button(TALK_BUTTONS.get(button or ""))
+
+    def set_correct_key(self, key: str | None) -> None:
+        """The modifier that makes the talk key correct the last dictation (CORRECT_KEYS)."""
+        with self._lock:
+            self.machine.correct_key = CORRECT_KEYS.get(key or "")
+            self.machine.forget_keys()
 
     @property
     def talk_button_reaches_apps(self) -> bool:
@@ -978,7 +1040,7 @@ class HotkeyListener:
         the shortcuts' (else the hold key's machine sees it as before)."""
 
         actions = self.shortcuts.tick(event.when)
-        if self.machine.recording and not self.shortcuts.active:
+        if self.machine.recording and not self.shortcuts.active and not self.machine.correcting:
             # Dictating with the talk key: its keys are the talk key's until it ends.
             return actions, False
         cancel = self.machine.cancel_key
@@ -998,7 +1060,7 @@ class HotkeyListener:
             # The key completing a shortcut is the shortcut's: with Control_R as the talk key,
             # Control+Space must not also be the talk key's hands-free chord.
             self.machine.yield_to_shortcut()
-            return actions, True
+            return actions + self.machine.drop_correct(event.when), True
         if actions:
             # The shortcut's own release (or a tick's start) also goes to the hold machine,
             # whose own actions (the talk key let go meanwhile) still count.
@@ -1124,7 +1186,7 @@ class HotkeyListener:
             self._began = False
             with self._lock:
                 self.machine.refused(action.when)
-        elif action.command in {"stop", "cancel"}:
+        elif action.command in {"stop", "cancel", "drop_correct"}:
             self._began = False
 
 
@@ -1148,6 +1210,7 @@ class XInputHotkeyListener(HotkeyListener):
         poll_seconds: float = 0.02,
         capture_modifier_debounce_seconds: float = DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
         talk_button: str | None = None,
+        correct_key: str | None = None,
     ) -> None:
         super().__init__(
             callback,
@@ -1155,6 +1218,7 @@ class XInputHotkeyListener(HotkeyListener):
             poll_seconds=poll_seconds,
             capture_modifier_debounce_seconds=capture_modifier_debounce_seconds,
             talk_button=talk_button,
+            correct_key=correct_key,
         )
         self.xinput_command = xinput_command
         self._process: subprocess.Popen[bytes] | None = None

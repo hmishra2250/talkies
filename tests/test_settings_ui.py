@@ -136,6 +136,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("note_key", "m"),
         ("talk_button", "back"),
         ("talk_button", "off"),
+        ("correct_key", "super"),
+        ("correct_key", "off"),
         ("restore_clipboard", False),
         ("keep_note_audio", False),
         ("keep_meeting_audio", False),
