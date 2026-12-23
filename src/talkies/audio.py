@@ -498,6 +498,7 @@ class AudioRecorder:
     # {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
     endings: list[dict] = field(default_factory=list)
     full: Exception | None = None  # the disk filled up as it recorded: the rest isn't in the file
+    was_full: bool = False  # it did before a pause, and there was room again at the resume
     _watch: _ErrorWatch | None = None  # reads ffmpeg's error output while it records
     paused: bool = False  # nothing is captured: resume() goes on in the same file, stop() ends it
     _call_too: bool = False  # the recording has the call's side, so the parts after a pause do
@@ -510,7 +511,7 @@ class AudioRecorder:
         if self.process is not None or self.paused:
             raise AudioError("A recording is already in progress")
         self._ended_before, self._appended = 0, False
-        self.endings, self.full = [], None
+        self.endings, self.full, self.was_full = [], None, False
         self._call_too = include_system_audio
         self._begin(destination)
 
@@ -551,6 +552,7 @@ class AudioRecorder:
             if sink is not None:
                 sink.close()  # the recorder has its own handle on it
         self.paused, self._appended = False, self._appended or sink is not None
+        self.was_full, self.full = self.was_full or self.full is not None, None
 
     def _begin(self, destination: Path, sink: BinaryIO | None = None) -> None:
         """Start capturing into ``destination``, or onto the end of it when ``sink`` is it."""

@@ -192,7 +192,10 @@ def check(
     lost = getattr(service.recorder, "lost_seconds", 0.0)
     if audio is not None:
         audio -= active.pauses.joins  # silence between two parts would hide as much loss
-    stopped = active.mode != "meeting" and any(e.get("input") == "microphone" for e in endings)
+    stopped = active.mode != "meeting" and (
+        any(ending.get("input") == "microphone" for ending in endings)
+        or getattr(service.recorder, "was_full", False)
+    )
     short = missing(active.clock.seconds, audio, lost=lost, endings=endings, stopped=stopped)
     if short is None:
         return None

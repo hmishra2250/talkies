@@ -475,7 +475,8 @@ class Capture:
                     time.sleep(IDLE_SECONDS)
                     continue
                 push(pcm)
-            push(source.flush())
+            if self.full is None:  # else the call's would be read, and held, until the stop
+                push(source.flush())
         except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
             if self._no_room(exc):
                 return

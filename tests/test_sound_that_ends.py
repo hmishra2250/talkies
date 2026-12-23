@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -16,7 +17,7 @@ import pytest
 from test_linux_pill import layout
 from test_service import _command_model, service
 
-from talkies import audio, capture
+from talkies import audio, capture, wavparts
 from talkies.config import Config
 from talkies.daemon import TalkiesService
 from talkies.injector import (
@@ -392,6 +393,85 @@ def test_a_disk_that_fills_up_after_a_pause_leaves_both_parts(talkies, full) -> 
     record(talkies, "note", then=pause_and_fill)
     (row,) = talkies.store.search()
     assert said(talkies)[0] == "Disk full" and row["duration_seconds"] >= 0.4
+
+
+@pytest.mark.parametrize("mode", ["note", "meeting"])
+def test_room_made_in_a_pause_and_it_records_on(talkies, full, monkeypatch, mode) -> None:
+    write = capture.WavWriter.write
+
+    def looked(message: str) -> bool:
+        talkies.check_recording()
+        return said(talkies)[0] == message
+
+    def make_room() -> None:
+        full("sound")
+        assert eventually(lambda: looked("Disk full"))
+        time.sleep(0.7)  # words that nothing records
+        assert talkies.handle({"command": "pause"})["ok"]
+        monkeypatch.setattr(capture.WavWriter, "write", write)
+        assert talkies.handle({"command": "resume"})["ok"]
+        size = talkies.active.path.stat().st_size
+        assert eventually(lambda: talkies.active.path.stat().st_size > size + 32000)
+        assert eventually(lambda: not looked("Disk full"))
+        assert not talkies.recorder.disk_full and talkies.active.warning is None
+
+    done = record(talkies, mode, then=make_room)
+    assert done["ok"] and done["text"] and done["status"] == "saved"
+    assert kept(talkies, done)["audio_missing"]["missing_seconds"] >= 0.6
+    assert "kept" not in str(talkies.pills)
+    told = [title for title, _text in talkies.notices]
+    if mode == "note":
+        assert said(talkies) == ("Words may be missing", "Note saved")
+        assert told == ["The disk is full"]
+    else:
+        assert told == ["The disk is full", "Part of that recording is missing"]
+
+
+def test_a_part_the_disk_cut_in_half_a_sample_doesnt_garble_the_next(tmp_path) -> None:
+    path = tmp_path / "a.wav"
+    path.write_bytes(capture.wav_header(16000, 2) + bytes(4000) + b"\1\2\3")
+    with wavparts.next_part(path, channels=2, rate=16000) as sink:
+        sink.write(b"\1\0\2\0")
+    assert path.read_bytes()[-4:] == b"\1\0\2\0" and (path.stat().st_size - 44) % 4 == 0
+
+
+def test_a_full_disk_lets_go_of_the_call_too() -> None:
+    """Nothing more can be written, so nothing more is read: neither is it kept in memory."""
+
+    ours, theirs = os.pipe()
+    call = capture.PipeSource(os.fdopen(ours, "rb", buffering=0), sample_rate=16000)
+
+    class Full:
+        sample_rate, channels = 16000, 2
+
+        def write(self, _pcm) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def close(self) -> None: ...
+
+    class Slow(Voice):  # as the microphone's helper is, to end
+        def close(self) -> None:
+            time.sleep(0.5)
+
+    os.write(theirs, bytes(16000))  # ahead of the microphone, which so meets the full disk
+    recording = capture.Capture(Full(), [Slow(), call])
+    recording.start()
+    broken = False
+
+    def helper_lets_go() -> bool:
+        nonlocal broken
+        try:
+            os.write(theirs, bytes(640))
+        except BrokenPipeError:
+            broken = True
+        return broken and not recording.running()
+
+    try:
+        assert eventually(helper_lets_go)
+    finally:
+        os.close(theirs)
+        recording.stop()
+    assert recording.full is not None and recording.endings == []
 
 
 def test_history_out_of_reach_for_another_reason_isnt_called_a_full_disk(talkies, monkeypatch):
