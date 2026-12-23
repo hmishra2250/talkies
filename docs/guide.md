@@ -1398,6 +1398,9 @@ When there is a newer Talkies, what comes next depends on how you installed it:
 | The `.deb` (Ubuntu) | Downloads and checks it, then gives you the `sudo apt install` command to run |
 | Source or `uv tool` | Gives you the command to run |
 
+On Ubuntu, Talkies restarts on the new version when you next open it. It never does while something
+is being recorded, transcribed or written up: the window says that an update is waiting until then.
+
 A download that can't be checked is refused, and Talkies says why. A disk image that isn't signed by
 a registered developer can't update itself: download the new one from the release's page. In a
 terminal, `talkies update --check` only says whether there is one, and `--previews` counts

@@ -62,6 +62,7 @@ def _first_run_fakes(monkeypatch, needed):
     calls: list[object] = []
     monkeypatch.setattr(cli, "IS_MACOS", False)
     monkeypatch.setattr(cli, "user_setup_needed", lambda: needed)
+    monkeypatch.setattr(cli, "busy", lambda: False)  # never the Talkies that runs here
     monkeypatch.setattr(cli, "mark_user_setup", lambda: calls.append("marked"))
     monkeypatch.setattr(cli, "talkies_command", lambda: ["/usr/bin/talkies"])
     monkeypatch.setattr(cli, "setup", lambda **kw: calls.append(("setup", kw)) or 0)

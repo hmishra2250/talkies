@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import outbound, updater
+from . import outbound, package, updater
 from .config import state_dir
 from .platform import python_command
 
@@ -40,6 +40,12 @@ OFFERED = {"available", "ready"}  # found something: the menu shows it rather th
 BUSY = {"checking", "downloading", "installing"}
 
 
+def _packaged() -> str:
+    """The version of the installed package (the .deb); "" for any other install."""
+
+    return (package.info() or {}).get("version", "")
+
+
 class Updates:
     """Where checking for updates has got to, for the window, the menu and the daily check.
 
@@ -57,6 +63,7 @@ class Updates:
         install: Callable[[], updater.Install] = updater.this_install,
         now: Callable[[], float] = time.time,
         mark: Path | None = None,
+        packaged: Callable[[], str] = _packaged,
     ) -> None:
         self._automatic = automatic
         self._notify = notify
@@ -64,6 +71,8 @@ class Updates:
         self._this_install = install
         self._now = now
         self._mark_path = mark
+        self._packaged = packaged
+        self._running = packaged()  # made as the service starts, so this is what it runs
         self._mark: dict[str, Any] | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -80,6 +89,13 @@ class Updates:
 
     # --- what the window and the menu are told ----------------------------------------------------
 
+    def waiting(self) -> str:
+        """The version a package upgrade put in the place of the one that runs, while Talkies has
+        yet to restart on it (cli._first_run); "" when there is none."""
+
+        now = self._packaged()
+        return now if self._running and now != self._running else ""
+
     def summary(self) -> dict[str, Any]:
         """For ``status``, which is asked for twice a second: no release notes."""
 
@@ -92,6 +108,7 @@ class Updates:
             "name": found.release.name if offered and found and found.release else "",
             # When the menu asked: a window that just opened scrolls to the answer.
             "shown_at": self._shown_at,
+            "waiting": self.waiting(),
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -102,7 +119,7 @@ class Updates:
         held = release.asset_for(install.kind) if release else None
         return {
             **self.summary(),
-            "build": install.build,
+            "build": self._running or install.build,
             "kind": install.kind,
             "checked_at": self._checked_at,
             "release": {
@@ -125,7 +142,8 @@ class Updates:
         }
 
     def _installed(self) -> updater.Install:
-        if self._install is None:
+        # After an upgrade, what a release is compared with is the version waiting to start.
+        if self._install is None or self.waiting():
             self._install = self._this_install()
         return self._install
 

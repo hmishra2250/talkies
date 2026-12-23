@@ -297,6 +297,8 @@ function renderBanner() {
   } else if (missing.length) {
     const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
     html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+  } else if (service.update?.waiting) {
+    html = `<span>An update to Talkies is installed. ${UPDATE_WAITS}.</span>`;
   }
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;
