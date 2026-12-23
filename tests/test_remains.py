@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import contextlib
 import io
 import os
 import re
@@ -281,8 +282,17 @@ def test_a_dictation_saved_meanwhile_waits_and_is_kept(old: Path, monkeypatch) -
         saved.append(_save(store, 91, mode="dictation"))
 
     def stop() -> bool:  # never: as if the recording had begun as the copying did
-        began.set()
+        if not began.is_set() and held():
+            began.set()
         time.sleep(0.01)
+        return False
+
+    def held() -> bool:  # SQLite reads the tables' names first: one that saves then comes first
+        try:
+            with contextlib.closing(sqlite3.connect(old, timeout=0)) as probe:
+                probe.execute("SELECT count(*) FROM transcripts").fetchone()
+        except sqlite3.OperationalError:
+            return True
         return False
 
     other = threading.Thread(target=dictate)
