@@ -469,10 +469,7 @@ is not saved, and its audio is deleted.
 
 **Why it is off by default.** The bar set before building it was at most 1 ordinary dictation in
 2,000 taken for a command. The dictation history it was checked on held only 52 dictations: none
-matched, which meets the bar as written but cannot show a rate that low. As a proxy, on the AMI
-meeting corpus (111,094 spoken sentences, not dictations) the parser matched 2, "Undo" and
-"Change channel to eight" (0.002%), and each would also have needed a matching dictation just
-before in the same app.
+matched, which meets the bar as written but cannot show a rate that low.
 
 ### Spoken lists
 
@@ -811,16 +808,8 @@ the draft's length, is kept as "truncated", never as a version. `talkies shadow 
 by you alone: `id`, `created_at`, `app`, `raw_text`, `pasted`, `shadow`, `provider`, `model`, `guard`
 (why the check would have held it back, or empty).
 
-Measured on an Apple-silicon Mac (December 2026), from start to answer, for a one-sentence edit
-of invented text, through Talkies' own paths (transform of a selection, Command Mode, Polished):
-
-| Edit text with | Seconds |
-| --- | --- |
-| Claude Code (its default model) | 2.5–2.9 |
-| Codex (its default model) | 6.6–7.4 |
-
-A local model's speed depends on the model and the computer. Cancel stops the CLI at once (its
-process is ended).
+Claude Code and Codex take some seconds. A local model's speed depends on the model and the
+computer. Cancel stops the CLI at once (its process is ended).
 
 ## Transcribe files
 
@@ -869,8 +858,9 @@ talkies transcribe call.wav --model whisper:small.en
 Text gets a new paragraph after a pause of two seconds. Subtitle cues are at most 6 seconds and
 84 characters (two lines of 42), split at sentence ends, then commas, then evenly by words.
 Fillers, replacements and dictionary spellings apply as in meetings; nothing else is reformatted.
-On a 10-core Apple Silicon Mac with Parakeet, 30 minutes of speech took 32 s and at most 2.9 GB;
-in a 3-minute test every cue fell inside the sentence it belongs to, starting within 0.2 s of it.
+On a 10-core Apple Silicon Mac with Parakeet v2, one 30-minute file took 32 s and at most 2.9 GB;
+in a 3-minute test of 24 sentences every cue fell inside the sentence it belongs to, and each
+sentence's first cue started within 0.2 s of it.
 It runs in its own process, so dictation keeps working while a long file is transcribed.
 
 ## Coming from another app
@@ -953,7 +943,7 @@ talkies import-wispr --history
 
 Each dictation keeps its time, app, length and the text Wispr delivered (your edit, if you made
 one). Audio stays in Wispr. Run it again later and only new dictations are added. 2,423
-dictations took 0.04 s.
+dictations took 0.04 s on a Mac.
 
 ## Cancel, undo and corrections
 
@@ -1072,10 +1062,11 @@ all in lowercase, which may be a command. Lowercase words that only add up to on
 stay English ("our sales force", "the co-pilot"), while "Sales Force" becomes Salesforce. A name
 close to one of yours ("Jithub", "Kriya") is fixed only when it is written as a name
 mid-sentence, is not a word itself ("the Motion app" is not Notion) and is not part of a longer
-name ("Natalie Portman" is not Postman). On a benchmark of 48 synthesized clips this
-took Parakeet v2's word errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11
-transcripts, all for the better. If Parakeet is not installed or not downloaded, Talkies uses
-Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whisper anyway.
+name ("Natalie Portman" is not Postman). On a benchmark of 48 synthesized clips, with 15 names and
+terms as the dictionary, this took Parakeet v2's word errors from 6.8% to 5.8%; over the author's
+2,453 dictations in Wispr Flow it changed 11, each read and found right. If Parakeet is not
+installed or not downloaded, Talkies uses Whisper `small.en`. Set `transcription.model =
+"whisper:small.en"` to use Whisper anyway.
 
 ## Screen context
 
@@ -1088,8 +1079,8 @@ the window's title and the text it shows, in the background, for that dictation 
   text** (Settings › While you dictate, `behavior.screen_ocr`, off by default) and, when an app
   gives only its title and a few words, the window you dictate into (the one in front when the
   dictation starts, matched by its window number; none if it has gone or another app's is in
-  front) is captured with ScreenCaptureKit and read with Apple's Vision on your Mac (about
-  0.2–0.8 s, while you speak). With a password field focused the screen is never read. Turning it on asks for
+  front) is captured with ScreenCaptureKit and read with Apple's Vision on your Mac,
+  while you speak. With a password field focused the screen is never read. Turning it on asks for
   **Screen Recording** once; Settings shows whether it is allowed, with **Open Settings** if not.
   Without it nothing is read from the screen and everything else works as before. The picture is
   never saved, and the text is used only for that dictation's spelling. The helper,
@@ -1098,7 +1089,7 @@ the window's title and the text it shows, in the background, for that dictation 
   Qt, Firefox and LibreOffice describe their windows there; Chromium and Electron apps do once
   accessibility is on. Talkies' own Python usually lacks PyGObject, so a small helper runs under
   the system Python (`python3-gi` and `gir1.2-atspi-2.0`, installed on Ubuntu by default; set
-  `TALKIES_GNOME_PYTHON` for another). It takes about 0.15–0.25 s. Under X11 it reads the
+  `TALKIES_GNOME_PYTHON` for another). Under X11 it reads the
   active window only while it still belongs to the app you dictate into (focus can move as the
   helper starts); on Wayland, where Talkies can't tell which window that is, the active one. There is no OCR on Linux:
   there is no built-in text recognition, and a screenshot on Wayland asks you each time.
@@ -1272,8 +1263,9 @@ every measurement are in [meetings.md](meetings.md).
   **Same as dictation**). It transcribes the meeting while it records, when it is saved and, if that
   failed, on **Retry transcription**; voice notes stay on dictation's model. A choice made during a
   meeting applies from the next one. On a Linux computer with an NVIDIA GPU, say, dictation can stay
-  on Whisper `small.en` on the GPU (about 0.3 s for 15 s of speech) while meetings use Parakeet v3
-  on the CPU (about 0.8 s), which made far fewer mistakes on recorded calls. The model for meetings
+  on Whisper `small.en` on the GPU, which is faster, while meetings use Parakeet v3 on the CPU,
+  which made far fewer mistakes on three recorded calls (there on a Mac; see the README's
+  [Speech models](../README.md#speech-models)). The model for meetings
   loads when a meeting first needs it, beside dictation's (Parakeet on the CPU holds about 1 GB),
   and is let go with it when the model's memory is released; the same model chosen for both is
   loaded once. One not downloaded is offered with its size; until it is here, or if it can't load,
@@ -1282,9 +1274,9 @@ every measurement are in [meetings.md](meetings.md).
   transcribed it.
 - **Your mic and the call separately.** The Settings switch "Transcribes your mic and the call
   separately" (`behavior.separate_channels`, off by default) transcribes your microphone and the
-  call each by itself instead of labelling each line by the louder side. Against AMI's human
-  transcripts it kept 60% of the words two people said over each other, against 36%, but took 1.58×
-  the time (1.61× for a recording transcribed again), over the 1.5× allowed for it, so it stays off.
+  call each by itself instead of labelling each line by the louder side. On three excerpts of AMI
+  meetings, against human transcripts, it kept 60% of the words two people said over each other,
+  against 36%, but took 1.58× the time (1.61× for a recording transcribed again), over the 1.5× allowed for it, so it stays off.
   Each meeting records which way it was transcribed (`channels`: `mixed` or `separate`).
 - **Who said what.** After a meeting, Talkies tells apart the people on the call by voice, on
   this computer, and labels their lines **Speaker 1**, **Speaker 2** and so on in History, the
@@ -1618,7 +1610,7 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
   libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
-- **About 1.5 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
+- **About 2.6 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
   and Whisper `small.en`, the fallback).
 
 ### Install from source
@@ -1755,7 +1747,7 @@ Logs are in `~/Library/Logs/talkies/` (`app.log` and `daemon.log`).
   also need cuBLAS for CUDA 12, which `faster-whisper` uses (an RTX laptop ran it without cuDNN).
   The installer does not add it. If it is missing, or the GPU fails while transcribing, Talkies
   falls back to the CPU on its own. With a working GPU, English dictation uses Whisper `small.en`
-  on it: faster than Parakeet on the CPU, with about as many mistakes (see the README's
+  on it: faster than Parakeet on the CPU, and no less exact on 36 dictations (see the README's
   [Speech models](../README.md#speech-models)).
 
 ### Install from source
@@ -1940,7 +1932,7 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
 | `transcription.vad_filter` | `true` | Whisper skips stretches without speech. Its voice detector misses some quiet and whispered speech; a fix waits on a guard against Whisper making up words in loud noise |
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
-| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory), then gives its memory back while Talkies goes on listening for the talk key; the next dictation records at once and waits for the model to load. `0` keeps it always. `60`, the default of earlier versions, is read as `1800` |
+| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory on Linux, 2 GB on a Mac), then gives its memory back while Talkies goes on listening for the talk key; the next dictation records at once and waits for the model to load. `0` keeps it always. `60`, the default of earlier versions, is read as `1800` |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
 | `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program on Linux, Talkies' microphone helper on a Mac), `"ffmpeg"` or `"pyav"` |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
