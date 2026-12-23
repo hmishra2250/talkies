@@ -1470,8 +1470,10 @@ class TalkiesService:
     def prune_audio_if_due(self, now: float | None = None) -> None:
         current_time = now if now is not None else time.monotonic()
         if current_time - self._last_audio_prune >= 3600:
-            self._prune_audio()
+            # Before it, not after: one that fails waits for the next hour as well, and days
+            # changed while it runs aren't forgotten.
             self._last_audio_prune = current_time
+            self._prune_audio()
 
     def _prune_audio(self) -> None:
         """Delete the audio kept longer than Settings says, for each kind of recording."""

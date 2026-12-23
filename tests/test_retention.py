@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -98,6 +99,42 @@ def test_deleting_audio_already_saved_is_asked_about_first(tmp_path, monkeypatch
     instance.prune_audio_if_due()  # the service's loop, in a moment
     assert audio_of(instance.store, old) is None and audio_of(instance.store, new)
     assert instance.store.get(old)["text"] == "Tea at four."
+
+
+def test_a_clean_up_that_fails_is_tried_again_in_an_hour_not_at_once(tmp_path, monkeypatch) -> None:
+    """A database held by another program costs five seconds a try, on the thread that answers."""
+
+    instance = service(tmp_path, monkeypatch)
+    tries: list[str] = []
+
+    def held(_days, mode, **_kwargs):
+        tries.append(mode)
+        if mode == "dictation":
+            raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(instance.store, "prune_audio", held)
+    instance._last_audio_prune = float("-inf")
+    with pytest.raises(sqlite3.OperationalError):
+        instance.prune_audio_if_due(now=10_000.0)
+    first = len(tries)
+    instance.prune_audio_if_due(now=10_001.0)
+    assert len(tries) == first
+    with pytest.raises(sqlite3.OperationalError):
+        instance.prune_audio_if_due(now=13_600.0)
+    assert len(tries) == 2 * first
+
+
+def test_days_changed_while_a_clean_up_runs_are_not_forgotten(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    change = {"command": "set_option", "key": "note_audio_retention_days", "value": 30}
+
+    def changed_meanwhile(_days, mode, **_kwargs):
+        if mode == "meeting" and not instance.config.behavior.note_audio_retention_days:
+            assert instance.handle(change)["ok"]
+
+    monkeypatch.setattr(instance.store, "prune_audio", changed_meanwhile)
+    instance.prune_audio_if_due(now=1e9)
+    assert instance._last_audio_prune == float("-inf")  # the loop looks again in a moment
 
 
 def test_pruning_keeps_what_is_failed_busy_or_of_another_kind(tmp_path) -> None:

@@ -538,7 +538,8 @@ clipboard_restore_delay_ms = 350
 keep_dictation_audio = true
 dictation_audio_retention_days = 14
 keep_note_audio = true
-# Days to keep voice note and meeting audio; 0 keeps it always. The text stays.
+# Days to keep voice note and meeting audio; 0 keeps it always. The text stays. Typed here,
+# audio already older is deleted at the next start without asking; Settings asks first.
 note_audio_retention_days = 0
 keep_meeting_audio = true
 meeting_audio_retention_days = 0
