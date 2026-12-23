@@ -879,7 +879,10 @@ def _announce_dictation(
         run.notify(WORDS_MISSING, f"{count} {done}{', not sent' if held else ''}", urgency="low")
         message = count if route.paste else "Copied"
         detail = NOT_SENT if held else WORDS_MISSING
-        run.publish({"kind": "done", "message": message, "detail": detail, **undo})
+        if run.service.active is not None:
+            undo = {}  # that has to wait until the recording under way is done
+        # For a moment also while the next one records, as a failure is: nothing else says it then.
+        run.service._say_now({"kind": "done", "message": message, "detail": detail, **undo})
         return
     if fallback:
         # The rewrite didn't happen: the pill says the text went in as spoken, and why.

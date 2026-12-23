@@ -334,6 +334,28 @@ def test_a_dictation_that_fails_is_told_and_does_not_stop_the_next(talkies, monk
     assert failed["status"] == "failed" and Path(failed["audio_path"]).is_file()
 
 
+def test_words_that_may_be_missing_are_told_while_the_next_one_records(
+    talkies, monkeypatch
+) -> None:
+    monkeypatch.setattr("talkies.daemon.PILL_BACK_SECONDS", 0.1)
+    talkies.config.behavior.press_enter_command = True
+    engine = talkies.transcriber
+
+    def with_a_hole(_path):
+        assert engine.go.wait(10)
+        return "On my way, press enter", {"language": "en", "words_missing": 2.0}
+
+    engine.transcribe = with_a_hole
+    dictate(talkies)
+    talkies.handle(START)
+    engine.go.set()
+    assert eventually(lambda: "Not sent: press Return" in [p.get("detail") for p in talkies.pills])
+    [told] = [pill for pill in talkies.pills if pill.get("detail") == "Not sent: press Return"]
+    assert "action" not in told  # Undo has to wait for the recording under way
+    assert talkies.pasted == ["On my way"] and talkies.injector.submitted == 0
+    assert eventually(lambda: said(talkies)[-1] == "Listening")  # it still is
+
+
 def test_nothing_that_needs_an_idle_talkies_runs_while_one_waits(talkies) -> None:
     dictate(talkies)
     dictate(talkies)

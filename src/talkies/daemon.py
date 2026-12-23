@@ -3316,7 +3316,7 @@ class TalkiesService:
                 urgency="critical",
             )
         elif quietly:
-            publish({"kind": "quiet", "message": quietly, "detail": "Audio saved"})
+            self._say({"kind": "quiet", "message": quietly, "detail": "Audio saved"})
         else:
             self._say({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
             notify("Audio saved", "Retry transcription in History.", urgency="normal")
@@ -4246,7 +4246,7 @@ class TalkiesService:
         if same and previous.get("words_missing") and found <= before:
             # Asked for the words that were missing: a text with no more of them isn't better.
             # Another model, chosen since, is asked for its own text.
-            publish({"kind": "quiet", "message": "No more words", "detail": "Text unchanged"})
+            self._say({"kind": "quiet", "message": "No more words", "detail": "Text unchanged"})
             raise NoTranscriptError("No more words were found. The text is unchanged.")
         if self._names_written(item) is not None:  # History marks them, as after a dictation
             named = [pair for pair in dict.fromkeys(names) if pair[1] in text]

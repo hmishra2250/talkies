@@ -70,7 +70,8 @@ arrives.
 You don't have to wait for the text: press the key again while the last words are still being
 transcribed, and Talkies records. The texts are finished one after another and pasted in the
 order you spoke them, each into the app in front when it is ready. While you speak the pill shows
-your recording; if an earlier one fails, it says so for a moment, and the audio is in History.
+your recording; if an earlier one fails (its audio is in History), or words of it may be missing,
+it says so for a moment.
 Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
 wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
 on your computer never waits: **Never send anything** on, or editing and meeting notes no longer by
