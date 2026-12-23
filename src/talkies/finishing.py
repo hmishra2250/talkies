@@ -687,6 +687,11 @@ def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> 
 
     timing = {key: round(value, 3) for key, value in run.timing.items()}
     timing["total"] = round(time.perf_counter() - run.clock, 3)
+    parts = ", ".join(f"{key} {value:.2f} s" for key, value in timing.items() if key != "total")
+    quiet = heard.quiet_at_end(capture.path) if run.mode == "dictation" else None
+    if quiet is not None:
+        timing["quiet"] = quiet  # before the key came up: no part of the wait
+        parts += f"; let go {quiet:.2f} s after the last word"
     # The experimental Nano's numbers for this dictation go beside its timing (counts
     # and times only, never words): see nano.Stats.
     nano_stats = {"nano": words.engine_stats} if words.engine_stats else {}
@@ -696,7 +701,7 @@ def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> 
         run.mode.capitalize(),
         capture.recorded,
         timing["total"],
-        ", ".join(f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"),
+        parts,
     )
     if words.engine_stats:
         LOG.info("Nano (experimental): %s", nano.stats_line(words.engine_stats))

@@ -27,7 +27,7 @@ FAINT = 0.0015  # ... and never quieter than this, below which a microphone only
 # ... but this level always counts, so that a recording with no quiet moment (a word from the
 # first sample to the last) isn't measured against itself.
 LOUD = 0.01
-QUIET_RATIO = 0.06  # for quiet_after: below this share of the loud parts of the speech
+QUIET_RATIO = 0.06  # quiet, in a dictation: below this share of the loud parts of the speech
 
 
 def tail(path: Path, seconds: float) -> tuple[Any, int, float] | None:
@@ -113,3 +113,13 @@ def quiet_after(mono: Any, rate: int) -> float | None:
     if not len(loud):
         return None
     return max(0.0, len(mono) / rate - (int(loud[-1]) + 1) * 0.02)
+
+
+def quiet_at_end(path: Path) -> float | None:
+    """How long after the last word a recording ended: how much could be done meanwhile. It ends
+    a moment after the key comes up (the recorder stopping), which is counted in. None without
+    speech in its last 10 seconds."""
+
+    ending = tail(path, 10.0)
+    quiet = quiet_after(ending[0], ending[1]) if ending else None
+    return None if quiet is None else round(quiet, 2)

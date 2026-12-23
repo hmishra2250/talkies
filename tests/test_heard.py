@@ -138,3 +138,25 @@ def test_a_real_yes_is_transcribed_and_pasted(tmp_path, monkeypatch) -> None:
 def test_a_note_is_not_judged(tmp_path, monkeypatch) -> None:
     instance, finished, _states, _told = _tapped(tmp_path, monkeypatch, room(0.5), "note")
     assert finished["ok"] and instance.transcriber.calls == 1
+
+
+def test_how_long_after_the_last_word_the_key_was_let_go_is_kept(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    class Said(FakeRecorder):
+        def start(self, path: Path, **_options) -> None:
+            super().start(path)
+            path.write_bytes(wav_header(1))
+            append(path, np.concatenate((tone(12), silence(0.6))))  # more than is looked at
+
+    caplog.set_level("INFO", logger="talkies.daemon")
+    instance = service(tmp_path, monkeypatch)
+    instance.recorder = Said()
+    instance.handle({"command": "start", "mode": "dictation"})
+    finished = instance.handle({"command": "stop"})
+    metadata = json.loads(instance.store.get(finished["transcript_id"])["metadata_json"])
+    timing = metadata["timing"]
+    assert timing["quiet"] == pytest.approx(0.6, abs=0.02)
+    parts = sum(value for key, value in timing.items() if key not in {"total", "quiet"})
+    assert timing["total"] >= parts - 0.01  # it is no part of the wait
+    assert "let go 0.60 s after the last word" in caplog.text

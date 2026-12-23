@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .heard import QUIET_RATIO
 from .live import (
     CHUNK_SECONDS,
     MAX_CHUNK_SECONDS,
@@ -57,8 +58,6 @@ SETTLE = MAX_CHUNK_SECONDS  # what was said longer ago than this is not transcri
 POLL = 0.1  # how often the recording is looked at for a pause
 FRAME = 0.02  # loudness is judged over windows this long
 PAUSE = 0.2  # quiet for this long is a pause (between words it is rarely over 0.15)
-# Quiet: below this share of the loud parts of the speech, or below what counts as silence.
-QUIET_RATIO = 0.06
 # What follows is "as quiet as the pause" up to this many times its loudest moment: a room's
 # noise wavers, a whispered word is well above it.
 AS_QUIET = 2.0
