@@ -499,7 +499,8 @@ def _read_actions(handle: OverlayHandle) -> None:
 #
 #   kind          live | handsfree | paused | work | done | quiet | error | info: what the pill
 #                 looks like; held: a dictation not pasted, waiting for the user to say where;
-#                 question: a coding agent's, drawn as a card in its place (question_card.py)
+#                 question: a coding agent's, drawn as a card in its place (question_card.py);
+#                 recall: an earlier dictation, stepped back to, on another (stepback.py; Mac only)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
@@ -525,6 +526,7 @@ KINDS = (
     "info",
     "held",
     "question",
+    "recall",
 )
 ACTIONS = (
     "",
@@ -563,6 +565,7 @@ _KIND_STATUSES = {
     "info": "ready",
     "held": "ready",
     "question": "ready",
+    "recall": "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -575,6 +578,7 @@ _KIND_MESSAGES = {
     "info": "Ready",
     "held": "Not pasted",
     "question": "An assistant asks",
+    "recall": "An earlier dictation",
 }
 _KIND_ACTIONS = {
     "live": "cancel",

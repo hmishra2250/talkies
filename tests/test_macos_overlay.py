@@ -447,3 +447,83 @@ def test_the_five_minute_reminder_is_never_cut(controller) -> None:
     label = controller.label
     assert label.frame().size.width >= label.fittingSize().width - 0.5
     assert not controller.quiet.isHidden()
+
+
+def test_an_earlier_dictation_has_a_card_that_holds_still() -> None:
+    from talkies.macos_recall import RecallCard
+    from talkies.stepback import Card
+
+    card = RecallCard(queue.Queue(), appearance="light", reduce_transparency=True)
+    long = card.render(
+        Card(text="The review moves to Thursday. " * 8, foot="Slack, 18:46 · 2 of 9")
+    )
+    assert long.width == 420
+    assert [bool(line.stringValue()) for line in card.lines] == [True, True]
+    assert card.lines[1].stringValue().endswith("…")
+    assert card.title.stringValue() == "Slack, 18:46 · 2 of 9"
+    ink = card.lines[0].textColor()
+    short = card.render(Card(text="Yes.", foot="Mail, 18:40 · 3 of 9"))
+    assert (short.width, short.height) == (long.width, long.height)
+    assert [line.stringValue() for line in card.lines] == ["Yes.", ""]
+    card.render(Card(text="Private dictation", foot="Mail, 18:40 · 4 of 9"))
+    assert card.lines[0].textColor() != ink  # it stands in for the words
+    assert not card.visible and card.chip.isHidden() and card.button.isHidden()
+
+
+def test_the_pill_a_question_and_an_earlier_dictation_take_turns(monkeypatch) -> None:
+    from talkies import macos_question, macos_recall
+
+    calls: list[str] = []
+
+    def stand_in(name: str):
+        class View:
+            def __init__(self, _queue) -> None:
+                pass
+
+            def show(self, _content) -> None:
+                calls.append(f"{name} up")
+
+            def hide(self) -> None:
+                calls.append(f"{name} away")
+
+            def _announce(self, _text) -> None:
+                pass
+
+        return View
+
+    monkeypatch.setattr(mo, "OverlayController", stand_in("pill"))
+    monkeypatch.setattr(macos_question, "QuestionCard", stand_in("question"))
+    monkeypatch.setattr(macos_recall, "RecallCard", stand_in("said"))
+    ticks: list = []
+
+    class App:
+        @staticmethod
+        def sharedApplication():  # noqa: N802
+            return App()
+
+        def setActivationPolicy_(self, _policy) -> None:  # noqa: N802
+            pass
+
+        def run(self) -> None:
+            ticks[0](None)
+
+    class Timer:
+        @staticmethod
+        def scheduledTimerWithTimeInterval_repeats_block_(_every, _again, block):  # noqa: N802
+            ticks.append(block)
+
+    monkeypatch.setattr(mo, "NSApplication", App)
+    monkeypatch.setattr(mo, "NSTimer", Timer)
+    states: queue.Queue = queue.Queue()
+    for state in (
+        {"kind": "recall", "message": "earlier", "detail": "Slack, 18:46 · 2 of 9"},
+        {"kind": "question", "message": "Which one?"},
+        {"kind": "live", "message": "Listening"},
+    ):
+        states.put(ov._normalise_state(state))
+    mo.run_overlay(states, queue.Queue())
+    assert calls == [
+        *("pill away", "said up"),
+        *("said away", "pill away", "question up"),
+        *("said away", "question away", "pill up"),
+    ]

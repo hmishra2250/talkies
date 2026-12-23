@@ -69,6 +69,7 @@ from . import (
     shadow,
     shortfall,
     speech_model,
+    stepback,
     systap,
     turns,
     unheard,
@@ -979,6 +980,9 @@ class TalkiesService:
         self._starting = False  # a recording is being started, and isn't ``active`` yet
         self._ending = False  # a recording is being ended, and isn't in _finishing yet
         self._pill_lock = threading.Lock()  # between looking at ``active`` and the pill
+        self.stepback = stepback.StepBack(
+            self.store.recent_dictations, self._show_said, is_private=is_private
+        )
         self._turns = turns.Turns(self._operating)
         self._last_toggle_request = float("-inf")
         self._last_model_activity = time.monotonic()
@@ -6170,6 +6174,40 @@ class TalkiesService:
             raise ValueError("No dictation to paste yet")
         return item
 
+    def _show_said(self, state: dict[str, Any] | None) -> None:
+        """An earlier dictation on its card (stepback.py), over whatever the pill said; None: the
+        card goes, and the pill says again what is under way."""
+
+        with self._pill_lock:
+            if state is None and self.active is not None:
+                state = self._recording_state()
+            elif state is None and self._finishing:
+                state = {"kind": "work", "message": "Transcribing"}
+            publish(state or {"status": "hidden"})
+
+    def paste_said(self, transcript_id: int, *, or_copy: bool = False) -> dict[str, Any]:
+        """Paste one earlier dictation into the app in front. ``or_copy``: put it on the clipboard
+        instead where the keyboard is in nothing that takes text, and say so."""
+
+        item = self.store.get(transcript_id)
+        text = str((item or {}).get("text") or "")
+        if item is None or item["mode"] != "dictation" or not text.strip():
+            raise ValueError("That dictation isn’t in History any more")
+        paste = True
+        if or_copy:
+            found = self.injector.capture_place(self.injector.capture_target())
+            shown = found.field is not None and not (found.writable or found.terminal)
+            paste = bool(found.target) and not shown
+        self._typed = None  # spoken edits act on a fresh dictation only
+        self.injector.inject(text, paste=paste)
+        if not paste:
+            self._say_now({"kind": "done", "message": "Copied", "detail": "Copied"})
+        return {
+            "ok": True,
+            "transcript_id": item["id"],
+            "delivery": "paste" if paste else "clipboard",
+        }
+
     def paste_last(self, *, paste: bool = True) -> dict[str, Any]:
         """Deliver the most recent non-empty dictation, cancelled or not, to the focused app."""
         item = self._last_dictation()
@@ -8640,6 +8678,23 @@ class TalkiesService:
                 return self.copy_live(request)
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
+        if command in stepback.COMMANDS:
+            # Outside it too: each answers a key the user has a finger on. The paste itself waits
+            # its turn below, as every paste does.
+            try:
+                if command == stepback.PASTE:
+                    said = self.stepback.take()
+                    if said is None:
+                        return {"ok": False, "error": "No dictation to paste yet"}
+                    command = "paste_said"
+                    request = {"command": command, "transcript_id": said.id}
+                elif command == stepback.LEAVE:
+                    self.stepback.leave()
+                    return {"ok": True}
+                else:
+                    return self.stepback.step(1 if command == stepback.BACK else -1)
+            except (ValueError, sqlite3.Error) as exc:
+                return {"ok": False, "error": str(exc)}
         if command in {"pause", "resume", "toggle_pause"}:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
@@ -9004,6 +9059,10 @@ class TalkiesService:
                 )
             if command == "paste_last":
                 return self.paste_last()
+            if command == "paste_said":
+                return self.paste_said(
+                    int(request["transcript_id"]), or_copy=bool(request.get("or_copy"))
+                )
             if command == "copy_last":
                 return self.paste_last(paste=False)
             if command == "paste_transcript":

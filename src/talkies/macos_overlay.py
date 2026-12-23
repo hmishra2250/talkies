@@ -77,6 +77,7 @@ from .overlay import (
     spot_origin,
 )
 from .question_card import card_content
+from .stepback import card as recall_content
 
 # ---- tokens (docs/design-system/v2/index.html, .gp) -------------------------------------------
 
@@ -1381,22 +1382,28 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     controller = OverlayController(action_queue)
-    card: list[Any] = []  # a coding agent's question, made for the first one
+    # In the pill's place, each made for the first one: a coding agent's question, and an earlier
+    # dictation stepped back to.
+    cards: dict[str, Any] = {}
 
     def show(state: dict[str, Any]) -> None:
-        question = card_content(state)
-        if question is None:
-            if card:
-                card[0].hide()
+        content = card_content(state) or recall_content(state)
+        wanted = state["kind"] if content is not None else ""
+        for kind, card in cards.items():
+            if kind != wanted:
+                card.hide()
+        if content is None:
             controller.show(state)
             return
-        if not card:
-            from .macos_question import QuestionCard
-
-            card.append(QuestionCard(action_queue))
+        if wanted not in cards:
+            if wanted == "question":
+                from .macos_question import QuestionCard as Card
+            else:
+                from .macos_recall import RecallCard as Card
+            cards[wanted] = Card(action_queue)
         controller.hide()
-        card[0].show(question)
-        controller._announce(question.spoken)
+        cards[wanted].show(content)
+        controller._announce(content.spoken)
 
     def poll(_timer) -> None:
         while True:

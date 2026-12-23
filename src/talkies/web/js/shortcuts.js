@@ -15,7 +15,7 @@ function updateShortcuts() {
       ["Cancel", "Stops without pasting; the recording stays in History", caps(["Escape"]), ""],
       ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys()), ""]] : []),
       ...(S.hotkey?.pause_key ? [["Pause", "A hands-free dictation, a voice note or a meeting: the microphone is off until you press it again", caps(["⌃", "⌘", S.hotkey.pause_key.toUpperCase()], true), ""]] : []),
-      ["Paste last transcript", "Into whatever app you’re in", caps(["⌃", "⌘", "V"], true), ""],
+      ["Paste last transcript", "Into whatever app you’re in. Keep ⌃ and ⌘ down and tap V again for the ones before it, ⇧V to come back; let go to paste, Esc to leave", caps(["⌃", "⌘", "V"], true), ""],
       ["Copy last transcript", "To the clipboard", caps(["⌃", "⌘", "C"], true), ""],
       ["Live panel", "Shows or hides the live transcript and the meeting’s chat over the call", caps(["⌃", "⌘", "L"], true), ""],
     );

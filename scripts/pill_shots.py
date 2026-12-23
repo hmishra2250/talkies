@@ -18,7 +18,9 @@ import Quartz
 from Foundation import NSURL
 
 from talkies import macos_overlay as mo
+from talkies.macos_recall import RecallCard
 from talkies.overlay import _normalise_state, pill_content
+from talkies.stepback import card as recall_content
 
 PAUSED = {"kind": "paused", "message": "Paused", "detail": "0:42"}
 GO_ON = {"action": "resume", "second_action": "stop", "key": "⌃⌘P"}
@@ -35,6 +37,20 @@ STATES: dict[str, dict[str, Any]] = {
     },
     "paused-meeting": {**PAUSED, "detail": "24:10", "side": "resume"},
     "opening": {"kind": "work", "message": "Opening the microphone"},
+    "stepped-back": {
+        "kind": "recall",
+        "message": "The review moves to Thursday at two, because Sam is away until then. Can you "
+        "send the numbers to Priya before Wednesday evening, so that she has a day with them?",
+        "detail": "Slack, 18:46 · 2 of 9",
+    },
+    "stepped-back-short": {
+        **{"kind": "recall", "message": "Yes, let’s do that."},
+        "detail": "Visual Studio Code, yesterday 22:50 · 7 of 9",
+    },
+    "stepped-back-private": {
+        **{"kind": "recall", "message": "Private dictation"},
+        "detail": "Mail, 17:02 · 4 of 9",
+    },
     "pasted": {"kind": "done", "message": "42 words", "detail": "→ Slack", "pasted": True},
 }
 GROUND = {"light": "#E4E7E8", "dark": "#0E1516"}
@@ -44,13 +60,19 @@ SCALE = 2.0
 def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
     """One state's picture and its size, in points."""
 
-    controller = mo.OverlayController(
-        queue.Queue(), appearance=look, reduce_transparency=True, reduce_motion=True
-    )
-    content = pill_content(_normalise_state(state))
-    assert content is not None
-    controller.render(content, state)
-    root = controller.root
+    state = _normalise_state(state)
+    if (said := recall_content(state)) is not None:
+        card = RecallCard(queue.Queue(), appearance=look, reduce_transparency=True)
+        card.render(said)
+        root = card.root
+    else:
+        controller = mo.OverlayController(
+            queue.Queue(), appearance=look, reduce_transparency=True, reduce_motion=True
+        )
+        content = pill_content(state)
+        assert content is not None
+        controller.render(content, state)
+        root = controller.root
     bitmap = root.bitmapImageRepForCachingDisplayInRect_(root.bounds())
     root.cacheDisplayInRect_toBitmapImageRep_(root.bounds(), bitmap)
     size = root.frame().size
@@ -60,7 +82,7 @@ def draw(state: dict[str, Any], look: str) -> tuple[Any, float, float]:
 def picture(names: list[str], path: str) -> None:
     drawn = [(name, [draw(STATES[name], look) for look in ("light", "dark")]) for name in names]
     column = max(width for _name, both in drawn for _c, width, _h in both) + 24
-    heights = [max(height for _c, _w, height in both) + 6 for _name, both in drawn]
+    heights = [max(height for _c, _w, height in both) + 20 for _name, both in drawn]
     size = (int(2 * column * SCALE), int(sum(heights) * SCALE))
     space = Quartz.CGColorSpaceCreateWithName(Quartz.kCGColorSpaceSRGB)
     context = Quartz.CGBitmapContextCreate(
@@ -75,7 +97,7 @@ def picture(names: list[str], path: str) -> None:
         y -= height
         for index, (image, width, tall) in enumerate(both):
             left = index * column + (column - width) / 2
-            Quartz.CGContextDrawImage(context, ((left, y), (width, tall)), image)
+            Quartz.CGContextDrawImage(context, ((left, y + 10), (width, tall)), image)
     whole = Quartz.CGBitmapContextCreateImage(context)
     target = Quartz.CGImageDestinationCreateWithURL(
         NSURL.fileURLWithPath_(path), "public.png", 1, None

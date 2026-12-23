@@ -262,7 +262,7 @@ Short versions here; the full reference is [docs/guide.md](docs/guide.md).
 | **Esc** while recording | `talkies cancel` | Cancel: nothing pasted, kept in History |
 | `talkies undo` | `talkies undo` | Paste the most recent cancelled dictation |
 | **Control+Command+P** | | Pause a hands-free dictation, voice note or meeting; again to go on |
-| **Control+Command+V** | | Paste the last transcript again |
+| **Control+Command+V** | | Paste the last transcript again; keep Control and Command down and tap **V** for the ones before it |
 | **Control+Command+C** | | Copy the last transcript |
 | | **Ctrl+Super+Space** | Fallback toggle: press, speak, press again |
 

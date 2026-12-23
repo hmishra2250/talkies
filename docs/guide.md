@@ -1765,7 +1765,8 @@ The defaults match Wispr Flow:
 | **Esc** while recording | Cancel: nothing is pasted, the transcript is kept in history |
 | **fn+N** | Record a voice note: it is never pasted, and is saved under Voice notes; press **fn** (or **fn+N**) to save it |
 | **Control+Command+P** while recording hands-free, a voice note or a meeting | Pause: the microphone is closed; again to go on |
-| **Control+Command+V** | Paste the last transcript again |
+| **Control+Command+V** | Paste the last transcript again, once you let go |
+| **Control+Command+V**, then **V** again with Control and Command still down | Step back through the last nine dictations of the day; **Shift+V** comes forward, letting go pastes the one shown, **Esc** leaves |
 | **Control+Command+C** | Copy the last transcript |
 | **Control+Command+M** | Paste the meeting so far |
 | A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |

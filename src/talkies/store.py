@@ -1086,6 +1086,26 @@ class TranscriptStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def recent_dictations(self, since: datetime, limit: int) -> list[dict[str, object]]:
+        """The last ``limit`` non-empty dictations made in Talkies since then, newest first,
+        cancelled or not; the last one always, however old it is (``last_dictation``)."""
+
+        last = self.last_dictation()
+        if last is None:
+            return []
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                """SELECT * FROM transcripts
+                   WHERE id < ? AND mode = 'dictation' AND trim(coalesce(text, '')) != ''
+                     AND julianday(created_at) >= julianday(?)
+                     AND NOT (json_valid(metadata_json)
+                              AND json_extract(metadata_json, '$.source') IS NOT NULL)
+                   ORDER BY id DESC LIMIT ?""",
+                (last["id"], since.isoformat(), max(0, limit - 1)),
+            ).fetchall()
+        return [last, *map(dict, rows)]
+
     def get(self, transcript_id: int) -> dict[str, object] | None:
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
