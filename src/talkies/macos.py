@@ -1066,11 +1066,13 @@ def _token_keycode(token: str) -> int | None:
 
 
 def _permission_subject() -> str:
-    """The binary macOS asks about: the resolved Python that runs the daemon."""
+    """What System Settings lists: Talkies when its app started it, else the resolved Python that
+    runs the daemon."""
 
     import sys
 
-    return os.path.realpath(sys.executable)
+    runs = os.path.realpath(sys.executable)
+    return "Talkies" if os.environ.get("TALKIES_APP_BUNDLE") or ".app/" in runs else runs
 
 
 # com.apple.HIToolbox AppleFnUsageType: System Settings → Keyboard → "Press 🌐 key to".

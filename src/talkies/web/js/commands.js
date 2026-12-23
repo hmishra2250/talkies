@@ -338,7 +338,7 @@ function onWindowKey(event) {
   // A letter or a mark by itself is typing, in a field or on a menu.
   if (!pressed.startsWith("mod+") && (typesText(document.activeElement) || document.activeElement?.matches?.("select"))) return;
   // In a field ⌘Z takes back what was typed there: that is the field's own.
-  if (["undo", "redo"].includes(command.id) && typesText(document.activeElement)) return;
+  if (["undo", "redo"].includes(command.id) && undoesTyping(document.activeElement)) return;
   event.preventDefault();
   if (command.id === "palette" && PALETTE.isOpen()) PALETTE.close();
   else runCommand(command);

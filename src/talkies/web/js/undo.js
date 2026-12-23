@@ -68,7 +68,7 @@ async function takeBack(way) {
 // For the Mac window's Edit menu: false where a field of the page has the cursor, whose own typing
 // it is then to take back.
 function undoFromMenu(way) {
-  if (typesText(document.activeElement)) return false;
+  if (undoesTyping(document.activeElement)) return false;
   takeBack(way);
   return true;
 }

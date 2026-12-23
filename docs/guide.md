@@ -2,41 +2,31 @@
 
 The full reference behind the [README](../README.md). Each section stands on its own.
 
-- [Setting up](#setting-up)
-- [Home](#home)
-- [What Talkies keeps](#what-talkies-keeps)
-- [Dictation](#dictation)
-- [Command Mode](#command-mode)
-- [Cleanup levels](#cleanup-levels)
-- [Modes](#modes)
-- [Transforms](#transforms)
-- [Who edits text](#who-edits-text)
-- [Shadow cleanup](#shadow-cleanup)
-- [Transcribe files](#transcribe-files)
-- [Coming from another app](#coming-from-another-app)
-- [Cancel, undo and corrections](#cancel-undo-and-corrections)
-- [Your dictionary](#your-dictionary)
-- [Screen context](#screen-context)
-- [Hindi and Hinglish](#hindi-and-hinglish)
-- [Transcribe again](#transcribe-again)
-- [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
-- [Meetings](#meetings)
-- [Folders](#folders)
-- [Send to other tools](#send-to-other-tools)
-- [What left this computer](#what-left-this-computer)
-- [Your things](#your-things)
-- [macOS](#macos)
-- [Linux](#linux)
-- [Configuration](#configuration)
-- [Files and folders](#files-and-folders)
-- [Updates](#updates)
-- [Uninstall](#uninstall)
-- [CLI reference](#cli-reference)
+**To begin with:** [Setting up](#setting-up) · [Home](#home) ·
+[What Talkies keeps](#what-talkies-keeps) · [Dictation](#dictation) ·
+[Cancel, undo and corrections](#cancel-undo-and-corrections) ·
+[Your dictionary](#your-dictionary) · [Meetings](#meetings) ·
+[Coming from another app](#coming-from-another-app)
+
+**To have it your way:** [Cleanup levels](#cleanup-levels) · [Modes](#modes) ·
+[Who edits text](#who-edits-text) · [Command Mode](#command-mode) · [Transforms](#transforms) ·
+[Folders](#folders) · [Transcribe files](#transcribe-files) ·
+[Send to other tools](#send-to-other-tools) · [Screen context](#screen-context) ·
+[Hindi and Hinglish](#hindi-and-hinglish) · [Transcribe again](#transcribe-again)
+
+**What is yours:** [What left this computer](#what-left-this-computer) ·
+[Your things](#your-things) · [Updates](#updates) · [Uninstall](#uninstall)
+
+**To look something up:** [macOS](#macos) · [Linux](#linux) · [Configuration](#configuration) ·
+[Files and folders](#files-and-folders) · [CLI reference](#cli-reference) ·
+[Shadow cleanup](#shadow-cleanup) ·
+[Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
 
 ## Setting up
 
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
-window and carry on later: it opens where you left off. **Settings → Setup** opens it again.
+window and carry on later: it opens where you left off. **Go through setup again**, in Settings
+under General, opens it.
 (The settings page is called Preferences in the GNOME window, as in its other apps.)
 
 - **Speech model.** The size, then the progress as it downloads. The other steps don't wait for it.
@@ -173,7 +163,8 @@ none. While it has one, the panel is kept ready, which takes about 40 MB of memo
 ### By keyboard, and with bigger text
 
 ⌘K (Ctrl+K on Ubuntu) opens one field over any page. Type what you want to do, a setting's name, or
-words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. With a model
+words you said: ↑ and ↓ choose, Return does it, Esc closes it and puts the cursor back. On a
+dictation or voice note it found, Return opens it and ⌘C copies it. With a model
 that writes your notes, its last row asks your meetings. In Talkies' own window ⌘1 to ⌘8 open the
 pages, ⌘, the settings, ⌘F searches the page and ⌘[ goes back; a browser keeps those keys for
 itself. `?` shows them all.

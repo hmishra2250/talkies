@@ -1714,6 +1714,8 @@ html[data-aside] .toast { z-index: 60; }
 .pal-d { flex: 1 1 0; min-width: 0; font-size: 12.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pal-a { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .pal-row[aria-selected="true"] :is(.pal-d, .pal-a) { color: var(--ink2); }
+.pal-k { display: none; flex: none; align-items: center; gap: 3px; font-size: 12px; color: var(--ink2); }
+.pal-row[aria-selected="true"] .pal-k { display: flex; }
 .pal-row mark { background: none; color: var(--accInk); font-weight: var(--ui-strong); }
 .pal-row.del .pal-n, .pal-row.del > svg:first-child { color: var(--danger); }
 /* A cap on a panel of its own colour, in the dark too. */

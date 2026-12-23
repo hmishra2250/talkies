@@ -112,12 +112,19 @@ function drawnSettings(html) {
   return rows;
 }
 
+// The key that a setting is about, beside its name: what it is set to is what was looked for.
+function settingCaps(key) {
+  const letter = { pause_key: S.hotkey?.pause_key, agent_key: S.hotkey?.agent_key, panel_key: S.hotkey?.panel_key }[key];
+  if (key === "hold_key") return caps(S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R"));
+  return mac() && letter ? caps(["⌃", "⌘", letter.toUpperCase()], true) : "";
+}
+
 function settingCommands() {
   // Settings in panes has all its rows by name, drawn or not, and lands on one by itself.
   if (typeof showSetting === "function") {
     return settingRows().filter((row) => row.id && row.title).map((row) => ({
       id: `setting ${row.id}`, name: row.title, group: row.paneName, about: row.detail,
-      also: [SETTING_WORDS[row.id] || ""], setting: true, run: () => goSetting(row),
+      also: [SETTING_WORDS[row.id] || ""], setting: true, caps: settingCaps(row.id), run: () => goSetting(row),
     }));
   }
   let html = "";
@@ -175,7 +182,7 @@ function commandRow(command, by = "") {
     icon: command.icon || (command.setting ? "gear" : "search"),
     name: commandName(command),
     detail: command.detail?.() || (command.setting ? `${pageLabel("settings")}, ${command.group}` : by),
-    keys: commandCaps(command),
+    keys: command.caps || commandCaps(command),
     tone: command.tone,
     choices: command.choices,
     ask: command.ask,
@@ -252,8 +259,11 @@ function rowsNow(typed) {
   const named = all.filter((one) => one.fit.tier <= OTHER_NAME);
   const close = all.filter((one) => one.fit.tier === NEARLY);
   const loose = all.filter((one) => one.fit.tier === ABOUT_IT);
-  const best = named.length ? [...named, ...loose.slice(0, 2)] : close.length ? close.slice(0, 4) : loose.slice(0, 4);
-  return best.slice(0, SHOWN).map((one) => one.row);
+  if (named.length) return [...named, ...loose.slice(0, 2)].slice(0, SHOWN).map((one) => one.row);
+  // Nothing has that name: a guess, which waits for what was said (palette.js). "rvn" for Record a
+  // Voice Note is none: nobody says that.
+  const short = (one) => one.fit.tier === NEARLY && !one.fit.at && typed.trim().length < 5;
+  return (close.length ? close : loose).slice(0, 4).map((one) => ({ ...one.row, guess: !short(one) }));
 }
 
 const markWords = (passage) => ({ html: passage.map((words, i) => (i % 2 ? `<mark>${esc(words)}</mark>` : esc(words))).join("") });
@@ -271,8 +281,19 @@ function recordingRow(row) {
     name: title ? (where === "title" ? markWords(passage) : title) : said || "No speech",
     detail: title && where && where !== "title" ? said : "",
     aside: long || !row.app_name ? when : `${row.app_name}, ${when === "Yesterday" ? "yesterday" : when}`,
+    ...(row.mode === "meeting" ? {} : { hint: { html: `${caps([mac() ? "⌘" : "Ctrl", "C"], true)} copies it` }, copies: row.id }),
     run: () => openItem(row.id),
   };
+}
+
+// What was said, on the clipboard without going to it. Words chosen in the field are the field's.
+function copyFound(event, row) {
+  const field = event.target;
+  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "c") return false;
+  if (!row?.copies || field.selectionStart !== field.selectionEnd) return false;
+  PALETTE.close();
+  copyItem({ id: row.copies });
+  return true;
 }
 
 async function rowsLater(typed) {
@@ -347,7 +368,7 @@ function startFinding() {
   learn();
 }
 
-const PALETTE = makePalette(document.querySelector("#palette"), { now: rowsNow, later: rowsLater, last: askRow, opened: startFinding, closed: bringBack });
+const PALETTE = makePalette(document.querySelector("#palette"), { now: rowsNow, later: rowsLater, last: askRow, opened: startFinding, closed: bringBack, key: copyFound });
 
 // What the commands offer is learnt once: the microphones, the modes, the folders, who can answer.
 let learnt = false;
@@ -422,7 +443,7 @@ function sheetGroups() {
   return [
     ["On this page", pageKeys()],
     ["In any app", [
-      ["Hold to dictate, let go to paste", caps(talk)],
+      ["Hold and talk, let go to write it", caps(talk)],
       ...anywhere("dictate", "note"),
       ...(mac() ? [["Cancel a dictation", caps(["Escape"])], ["Paste the last dictation", caps(["⌃", "⌘", "V"], true)]] : []),
       ...anywhere("correct", "panel", "copy-last"),
