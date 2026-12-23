@@ -133,7 +133,8 @@ choose Automatic.
   to send a chat message. "It closes when I press enter" and "the words press enter" are
   sentences about the key: they are written, and nothing is sent. Where Talkies can read the
   field, Return waits until your words are in it (up to a second and a half) and isn't pressed if
-  they don't appear; elsewhere it follows after a short pause.
+  they don't appear. Where it can't, Return follows a short pause; under Xorg, only once an app
+  has asked for the text.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
   yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
@@ -1175,7 +1176,7 @@ Useful defaults:
 | `behavior.paste_where` | `"follow"` | Where a dictation goes if you moved while it was transcribed: `"follow"` pastes where you are, `"ask"` only where you started and otherwise asks, `"return"` goes back there first ([Where your words go](#where-your-words-go)) |
 | `behavior.fit_cursor`, `behavior.readable_terminals` | `false` | Fits a dictation to the text around the cursor; pastes a long one into a terminal in readable pieces |
 | `behavior.voice_routing`, `behavior.voice_routing_return`, `behavior.app_aliases` | `false`, `false`, `""` | "Type in Slack, ..." goes to Slack; whether "press enter" at the end of one sends it there; your own names for apps |
-| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back. A dictation passing through is marked for clipboard managers to leave out of their history, on a Mac and on Wayland (not under Xorg), and on a Mac kept from your other devices; the marks are a convention, and an app that ignores them still sees it |
+| `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back. A dictation passing through is marked for clipboard managers to leave out of their history, and on a Mac kept from your other devices; the marks are a convention, and an app that ignores them still sees it |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
 | `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |

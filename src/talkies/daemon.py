@@ -776,6 +776,7 @@ class TalkiesService:
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
             readable_terminals=self.config.behavior.readable_terminals,
             restores_later=True,
+            marks_passing=True,
         )
         self.store = TranscriptStore()
         self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)

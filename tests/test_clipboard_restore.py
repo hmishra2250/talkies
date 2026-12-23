@@ -400,3 +400,158 @@ def test_a_password_goes_back_to_this_mac_alone(monkeypatch) -> None:
     monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
     injector.TextInjector().inject("hello there", target_window_id="42")
     assert options == [1] and [item.kinds for item in board.items] == [secret]
+
+
+def test_a_password_goes_back_through_the_helper_that_can_answer_for_its_mark(monkeypatch) -> None:
+    from talkies import linux_clipboard, x11_owner
+
+    started: list[str] = []
+    monkeypatch.setattr(linux_clipboard, "_owners", [])
+
+    def popen(answer):
+        class Process:
+            def __init__(self, command, **_kwargs) -> None:
+                started.append(Path(command[2]).name)
+                self.stdin = types.SimpleNamespace(
+                    write=lambda _data: None, flush=lambda: None, close=lambda: None
+                )
+                self.stdout = iter([answer(started[-1])])
+
+            def kill(self) -> None:
+                pass
+
+            def poll(self) -> None:
+                return None
+
+            def wait(self, timeout=None) -> int:
+                return 1
+
+        return Process
+
+    monkeypatch.setattr(linux_clipboard, "helper_python", lambda: "/usr/bin/python3")
+    password = {"UTF8_STRING": b"invented", "x-kde-passwordManagerHint": b"secret"}
+    ready = popen(lambda _name: "ready\n")
+    assert linux_clipboard.own(password, popen=ready) is True
+    assert started == ["x11_owner.py"]
+    # No libX11: GTK as before. A large clipboard and one with no mark: GTK straight away.
+    only_gtk = popen(lambda name: "" if name == "x11_owner.py" else "ready\n")
+    assert linux_clipboard.own(password, popen=only_gtk, timeout=0.2) is True
+    assert started[1:] == ["x11_owner.py", "linux_clipboard.py"]
+    started.clear()
+    large = {**password, "image/png": b"0" * (x11_owner.MAX_BYTES + 1)}
+    assert linux_clipboard.own(large, popen=ready) is True
+    assert linux_clipboard.own({"text/html": b"x"}, popen=ready) is True
+    assert started == ["linux_clipboard.py", "linux_clipboard.py"]
+
+
+def test_the_x11_helper_answers_for_text_by_every_name() -> None:
+    from talkies import x11_owner
+
+    held = x11_owner.offer({"text/plain;charset=utf-8": "caf\u00e9".encode(), "x-mark": b"secret"})
+    assert held["UTF8_STRING"] == held["text/plain"] == "caf\u00e9".encode()
+    assert held["STRING"] == b"caf\xe9" and held["x-mark"] == b"secret"
+
+
+# --- a dictation passing through the X11 clipboard ------------------------------------------------
+
+# In x11_owner's place: takes the text, then says "read" for each line of a file that grows.
+STAND_IN = """
+import json, pathlib, sys, time
+line = sys.stdin.readline()
+if line:
+    asked = pathlib.Path({asked!r}); asked.write_text(line)
+    print({says!r}, flush=True)
+    seen = 0
+    while asked.exists():
+        reads = pathlib.Path({reads!r}).read_text().count("x")
+        for _ in range(reads - seen):
+            print("read", flush=True)
+        seen = reads
+        time.sleep(0.01)
+"""
+
+
+def _stand_in(monkeypatch, tmp_path: Path, says: str = "ready"):
+    import base64
+    import json
+    import sys
+
+    from talkies import linux_clipboard, x11_owner
+
+    asked, reads, script = tmp_path / "asked", tmp_path / "reads", tmp_path / "owner.py"
+    reads.write_text("")
+    script.write_text(STAND_IN.format(asked=str(asked), reads=str(reads), says=says))
+    monkeypatch.setattr(x11_owner, "__file__", str(script))
+    monkeypatch.setattr(linux_clipboard, "helper_python", lambda: sys.executable)
+    monkeypatch.setattr(linux_clipboard, "_spare", [])
+    monkeypatch.setattr(linux_clipboard, "_owners", [])
+
+    def held() -> dict[str, bytes]:
+        return {k: base64.b64decode(v) for k, v in json.loads(asked.read_text())["types"].items()}
+
+    return linux_clipboard, held, lambda: reads.write_text(reads.read_text() + "x"), asked
+
+
+def test_a_dictation_passing_through_is_marked_and_known_to_be_taken(monkeypatch, tmp_path) -> None:
+    clipboard, held, read, asked = _stand_in(monkeypatch, tmp_path)
+    passing = clipboard.pass_through("On my way.", timeout=10)
+    assert held() == {
+        "text/plain;charset=utf-8": b"On my way.",
+        "x-kde-passwordManagerHint": b"secret",
+    }
+    assert passing.taken(0.05) is False
+    read()  # Talkies checking what is there, before the paste key
+    assert passing.taken(5) is True
+    passing.forget()
+    assert passing.taken(0.05) is False
+    read()
+    assert passing.taken(5) is True and passing.taken(0) is True  # asked again: still so
+    assert len(clipboard._spare) == 1  # the next one waits, started
+    asked.unlink()
+    clipboard._spare.pop().kill()
+
+
+def test_a_helper_that_fails_leaves_the_text_to_xclip(monkeypatch, tmp_path) -> None:
+    clipboard, _held, _read, _asked = _stand_in(monkeypatch, tmp_path, says="no")
+    assert clipboard.pass_through("On my way.", timeout=10) is None
+    assert clipboard.pass_through("") is None
+    assert clipboard.pass_through("x" * 200_000) is None  # too long for one answer
+    assert clipboard._spare == []
+
+
+class _Passing:
+    def __init__(self, takes: bool) -> None:
+        self.takes, self.forgot = takes, 0
+
+    def forget(self) -> None:
+        self.forgot += 1
+
+    def taken(self, _seconds: float) -> bool:
+        return self.takes and self.forgot > 0
+
+
+@pytest.mark.parametrize("takes", [True, False])
+def test_return_waits_until_an_app_has_taken_the_text(monkeypatch, takes) -> None:
+    from test_edit_targeting import X11World
+
+    from talkies import linux_clipboard, linux_context
+
+    x11 = X11World(clipboard={"UTF8_STRING": b"mine"}).install(monkeypatch)
+    monkeypatch.setattr(linux_context, "focus", lambda *_a, **_k: None)
+    passing = _Passing(takes)
+
+    def pass_through(text: str):
+        x11.clipboard = {"UTF8_STRING": text.encode(), "x-kde-passwordManagerHint": b"secret"}
+        return passing
+
+    monkeypatch.setattr(linux_clipboard, "pass_through", pass_through)
+    paster = injector.TextInjector(marks_passing=True)
+    assert paster.inject("On my way.", target_window_id="10", submit=True) is takes
+    assert x11.keys == ["ctrl+v", "Return"][: 1 + takes]  # and never pasted again
+    assert x11.clipboard == {"UTF8_STRING": b"mine"}
+
+    # Left on the clipboard for the user: an ordinary copy, without the mark.
+    x11.window = "20"
+    with pytest.raises(injector.FocusChanged):
+        paster.inject("For later", target_window_id="10", same_target=True)
+    assert x11.clipboard == {"UTF8_STRING": b"For later"}

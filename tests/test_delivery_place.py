@@ -508,6 +508,9 @@ def test_no_apps_are_offered_where_none_can_be_brought_forward(monkeypatch) -> N
 # ---- Return waits for the words ---------------------------------------------------------------
 
 
+READ = Destination("42", field="body")
+
+
 class _Field:
     """What around_cursor reads of a field, and the clock, which moves as Talkies waits."""
 
@@ -541,12 +544,21 @@ class _Field:
 )
 def test_whether_the_words_arrived(monkeypatch, holds, after, gains, expected) -> None:
     field = _Field(monkeypatch, holds, after, gains)
-    arrived = injector.TextInjector()._arrival("42", "On my way.")
+    arrived = injector.TextInjector()._arrival("42", "On my way.", READ)
     assert arrived() is expected
     if expected is None:
         assert field.now == pytest.approx(injector.SUBMIT_DELAY_SECONDS)
     else:
         assert field.now <= injector.ARRIVAL_SECONDS + injector.ARRIVED_SECONDS
+
+
+def test_an_app_that_doesnt_answer_is_not_asked_twice(monkeypatch) -> None:
+    field = _Field(monkeypatch, None, 0.0, "")
+    monkeypatch.setattr(
+        injector.TextInjector, "around_cursor", lambda *_a: pytest.fail("asked for its text")
+    )
+    arrived = injector.TextInjector()._arrival("42", "On my way.", Destination("42"))
+    assert arrived() is None and field.now == pytest.approx(injector.SUBMIT_DELAY_SECONDS)
 
 
 @pytest.mark.parametrize(("arrives", "pressed"), [(True, 1), (False, 0)])
@@ -556,7 +568,8 @@ def test_return_waits_for_the_words_and_isnt_pressed_without_them(
     board, seen = _mac_board(monkeypatch, RICH)
     keys = []
     monkeypatch.setattr(injector, "_press_mac_key", keys.append)
-    monkeypatch.setattr(injector.TextInjector, "capture_place", lambda *_a: Destination("42"))
+    monkeypatch.setattr(injector.TextInjector, "capture_place", lambda *_a: READ)
+    monkeypatch.setattr(injector.TextInjector, "same_place", lambda *_a: place.SAME)
     _Field(monkeypatch, ("", ""), 0.2 if arrives else 9.0, "On my way.")
     done = injector.TextInjector().inject("On my way.", target_window_id="42", submit=True)
     assert done is arrives and len(keys) == pressed and seen["pastes"] == 1  # never written twice

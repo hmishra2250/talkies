@@ -11,7 +11,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from . import apps, macos_pasteboard, place, terminal_paste, wayland
+from . import apps, linux_clipboard, macos_pasteboard, place, terminal_paste, wayland
 from .platform import IS_MACOS
 
 LOG = logging.getLogger(__name__)
@@ -29,6 +29,7 @@ AIMS = 5  # windows that may come forward one after another before a paste gives
 ARRIVAL_SECONDS = 1.5
 ARRIVAL_POLL_SECONDS = 0.03
 ARRIVED_SECONDS = 0.05
+TAKEN_SECONDS = 1.5  # past the usual delay, for a slow app to ask for the text (X11)
 _RETURN_KEYCODE = 36  # kVK_Return
 _C_KEYCODE = 8  # kVK_ANSI_C
 _DELETE_KEYCODE = 51  # kVK_Delete (backspace)
@@ -754,6 +755,9 @@ class TextInjector:
     # The user's clipboard goes back on a thread of its own, once the app has had time to take
     # the text: the pill needn't wait for it. settle() waits.
     restores_later: bool = False
+    # X11: a dictation passing through is marked for clipboard managers, and the helper that
+    # holds it says when an app has taken it (linux_clipboard.Passing).
+    marks_passing: bool = False
     _restoring: threading.Thread | None = None
 
     def settle(self) -> None:
@@ -764,13 +768,22 @@ class TextInjector:
         if restoring is not None and restoring is not threading.current_thread():
             restoring.join()
 
-    def _put_back(self, restore: Callable[[], None], *, sent: bool) -> None:
+    def _put_back(
+        self,
+        restore: Callable[[], None],
+        *,
+        sent: bool,
+        taken: Callable[[float], bool] | None = None,
+    ) -> None:
         """Put the user's clipboard back with ``restore``: when the paste key was ``sent``, not
-        before the app has had time to read what is there now."""
+        before the app has had time to read what is there now. Where it is known whether an app
+        has (``taken``), a slow one gets longer: it would paste the old clipboard instead."""
 
         def later() -> None:
             if sent:
                 time.sleep(self.restore_delay_ms / 1000)
+                if taken is not None and not taken(TAKEN_SECONDS):
+                    LOG.info("No app asked for the text pasted")
             restore()
 
         if not (sent and self.restores_later):
@@ -787,18 +800,32 @@ class TextInjector:
         self._restoring = threading.Thread(target=on_its_own, name="talkies-clipboard")
         self._restoring.start()
 
-    def _arrival(self, target: str | None, text: str) -> Callable[[], bool | None]:
+    def _arrival(
+        self,
+        target: str | None,
+        text: str,
+        into: Destination | None,
+        taken: Callable[[float], bool] | None = None,
+    ) -> Callable[[], bool | None]:
         """Called before the paste key: what it returns then waits to see ``text`` in the field.
         True once it is there, False when the field was read all along and it never came, None
-        where the field can't be read (after the time a paste is usually given)."""
+        where the field can't be read (after the time a paste is usually given). ``into`` is
+        the field: when it wasn't read, its text isn't asked for, as an app that doesn't answer
+        would hold the paste up a second time."""
 
-        before = self.around_cursor(target)
+        before = self.around_cursor(target) if into and into.field is not None else None
 
         def arrived() -> bool | None:
+            if before is None and taken is not None:
+                # Not to be seen in the field, but known to have been asked for by an app.
+                if not taken(ARRIVAL_SECONDS):
+                    return False
+                time.sleep(SUBMIT_DELAY_SECONDS)
+                return True
             limit = SUBMIT_DELAY_SECONDS if before is None else ARRIVAL_SECONDS
             until = time.monotonic() + limit
             while True:
-                now = self.around_cursor(target)
+                now = self.around_cursor(target) if before is not None else None
                 if now is not None and now != before and _ends_with(now[0], text):
                     time.sleep(ARRIVED_SECONDS)
                     return True
@@ -1120,11 +1147,20 @@ class TextInjector:
         pressed = sent = False
         placed: dict | None = None
         keep = False  # the result stays on the clipboard (not pasted, or pasted elsewhere)
+        marked = self.marks_passing and self.restore_clipboard and paste
+        passing: linux_clipboard.Passing | None = None
+
+        def write(part: str) -> None:
+            nonlocal passing
+            passing = linux_clipboard.pass_through(part) if marked else None
+            if passing is None:
+                result = _run([*_X11_CLIPBOARD, "-in"], input_text=part)
+                if result.returncode != 0:
+                    message = (result.stderr or "").strip() or "Could not update the clipboard"
+                    raise InjectionError(message)
+
         try:
-            result = _run(["xclip", "-selection", "clipboard", "-in"], input_text=text)
-            if result.returncode != 0:
-                message = (result.stderr or "").strip() or "Could not update the clipboard"
-                raise InjectionError(message)
+            write(text)
             clipboard_changed = True
 
             def check(part: str) -> None:
@@ -1141,8 +1177,7 @@ class TextInjector:
                 if _x11_state() != placed:
                     clipboard_changed = False
                     raise CopiedMeanwhile
-                if _run([*_X11_CLIPBOARD, "-in"], input_text=part).returncode != 0:
-                    raise InjectionError("Could not update the clipboard")
+                write(part)
                 check(part)
 
             if paste:
@@ -1180,7 +1215,10 @@ class TextInjector:
                         clipboard_changed = False
                         raise
 
-                arrived = self._arrival(target, text) if submit and not moved else None
+                arrived = None
+                if submit and not moved:
+                    taken = (lambda seconds: passing.taken(seconds)) if passing else None
+                    arrived = self._arrival(target, text, into, taken)
 
                 def press() -> None:
                     nonlocal clipboard_changed, sent, keep
@@ -1196,6 +1234,8 @@ class TextInjector:
                         # Aimed again only while nothing is pasted: never the text twice.
                         raise FocusChanged(FOCUS_CHANGED) if sent else _Aside
                     sent = True
+                    if passing is not None:
+                        passing.forget()  # those were the checks: from here on it is the app
                     result = _run(["xdotool", "key", "--clearmodifiers", shortcut])
                     if result.returncode != 0:
                         message = result.stderr.strip() or "Could not paste into the active window"
@@ -1250,7 +1290,10 @@ class TextInjector:
                     if placed is None or not _x11_restore(previous, placed):
                         LOG.info(COPY_KEPT)
 
-                self._put_back(restore, sent=sent)
+                self._put_back(restore, sent=sent, taken=passing.taken if passing else None)
+            elif marked and passing is not None and placed is not None and _x11_state() == placed:
+                # The text stays for the user to paste: from now on a copy like any other.
+                _run([*_X11_CLIPBOARD, "-in"], input_text=text)
         return pressed
 
     def press_return(
@@ -1644,7 +1687,7 @@ class TextInjector:
                     raise InjectionError(f"Could not update the clipboard: {exc}") from exc
                 placed = part
 
-            arrived = self._arrival(current, text) if submit and not moved else None
+            arrived = self._arrival(current, text, into) if submit and not moved else None
 
             def press() -> None:
                 nonlocal sent
@@ -1827,7 +1870,7 @@ class TextInjector:
                     placed = None  # another copy landed as it wrote: that one stays
                     raise CopiedMeanwhile
 
-            arrived = self._arrival(current, text) if submit and not moved else None
+            arrived = self._arrival(current, text, into) if submit and not moved else None
 
             def press() -> None:
                 nonlocal sent
