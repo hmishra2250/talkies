@@ -138,8 +138,10 @@ def test_the_notes_say_how_to_install_each_file_and_that_a_mac_build_is_not_sign
     files = tmp_path / "files"
     files.mkdir()
 
-    def notes() -> str:
-        command = ["bash", repo / "scripts/release-notes.sh", "v0.2.0", files]
+    subprocess.run([*git, "tag", "v0.2.1"], check=True)
+
+    def notes(tag: str = "v0.2.0") -> str:
+        command = ["bash", repo / "scripts/release-notes.sh", tag, files]
         return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
     (files / "Talkies-0.2.0+2.gabc-arm64.dmg").write_text("")
@@ -162,6 +164,17 @@ def test_the_notes_say_how_to_install_each_file_and_that_a_mac_build_is_not_sign
         "./talkies_local-0.2.0-py3-none-any.whl\n" in python
     )
     assert "sudo apt install ./talkies_0.2.0+2.gabc_amd64.deb" in python  # still the package
+
+    # Notes somebody wrote for the version take the place of the commits' subjects, also in a
+    # preview of it.
+    written = repo / "docs/releases/0.2.0.md"
+    written.parent.mkdir(parents=True)
+    written.write_text("# Talkies 0.2.0\n\nLists are better.\n\n## Known limits\n\n- None.\n")
+    for tag in ("v0.2.0", "v0.2.0-preview.1"):
+        ours = notes(tag)
+        assert ours.startswith("Lists are better.\n\n## Known limits\n\n- None.\n\n## Installing\n")
+        assert "- Lists read better" not in ours and "sudo apt install" in ours
+    assert "- Lists read better" in notes("v0.2.1")  # another version's aren't used
 
 
 def test_the_licence_list_names_each_package_and_library_and_reports_the_unknown(tmp_path) -> None:

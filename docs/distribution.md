@@ -45,8 +45,13 @@ Once, in this order:
 For each release:
 
 1. Set the version in `pyproject.toml` and `src/talkies/__init__.py`, run `uv lock`, commit, and
-   push `main`. A second preview of the same version (`-preview.4` after `-preview.3`) needs no
-   change: builds are told apart by their commit.
+   push `main`. A second preview of the same version (`-preview.2` after `-preview.1`) needs no
+   change: builds are told apart by their commit. pip can't tell them apart, though. It leaves a
+   wheel alone when the same version is installed, so people who use the Python package have to add
+   `--force-reinstall`. The version after 0.1.0 preview 2 is 0.2.0: the tag `v0.1.0`
+   belongs to a commit from before the previews.
+   Write what changed for the people who use it in `docs/releases/VERSION.md`. The draft's notes
+   are made from it, and from the commits' subjects where there is no such file.
 2. Tag that commit and push the tag. A tag that doesn't name the version in the code is refused.
 
    ```sh
@@ -58,13 +63,13 @@ For each release:
    another machine, and makes a **draft** release with checksums, the licences in each file and a
    parts list (SBOM). It never publishes, and never changes a release that is published. The
    draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
-4. Open the draft on GitHub, rewrite the notes (they start as the list of commit subjects), and
-   download and try the disk image and the Ubuntu package.
+4. Open the draft on GitHub, read the notes through, and download and try the disk image and the
+   Ubuntu package: on a Mac without ffmpeg, go through setup to the first dictation.
 5. Click **Publish release**. From then on Talkies offers it to people who check for updates.
    Previews are offered while there is no full release yet, and after that only to
    `talkies update --previews`.
 6. Point the README's download links at it. They name one release each (preview 2 now), so they
-   keep offering that one until they are changed.
+   keep offering that one until they are changed. Put the sizes of its files there and on this page.
 
 A release also carries Talkies as a Python package, as the previews did: the wheel, and
 `Talkies-constraints.txt` with the library versions in `uv.lock` (`scripts/release-wheel.sh` makes

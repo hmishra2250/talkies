@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Print draft release notes: how to install each file, and what changed since the release before,
-# from the commits' subjects. The owner edits them on GitHub before publishing.
+# Print draft release notes: what changed, and how to install each file. What changed is
+# docs/releases/VERSION.md, where someone wrote it (a preview has its version's), else the subjects
+# of the commits since the release before. The owner edits them on GitHub before publishing.
 #
 #   scripts/release-notes.sh TAG FOLDER      FOLDER: the release's files
 set -euo pipefail
@@ -14,13 +15,19 @@ adhoc="$(name "Talkies-*-arm64-adhoc.dmg")"
 deb="$(name "talkies_*_amd64.deb")"
 wheel="$(name "talkies_local-*.whl")"
 
-echo "## What changed"
-echo
-previous="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)"
-if [[ -n "$previous" ]]; then
-  git log --no-merges --reverse --format='- %s' "$previous..$TAG"
+version="${TAG#v}"
+written="docs/releases/${version%%-*}.md"
+if [[ -f "$written" ]]; then
+  tail -n +2 "$written" | sed '/./,$!d'  # without its title, which the release has
 else
-  echo "The first release."
+  echo "## What changed"
+  echo
+  previous="$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)"
+  if [[ -n "$previous" ]]; then
+    git log --no-merges --reverse --format='- %s' "$previous..$TAG"
+  else
+    echo "The first release."
+  fi
 fi
 echo
 echo "## Installing"
