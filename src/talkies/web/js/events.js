@@ -176,6 +176,8 @@ async function onClick(event) {
       }
       updateHistory(); // last, as it may scroll to where a search found the words
       break;
+    case "hist-look":
+      return lookFor(target.dataset.query);
     case "hist-more":
       {
         const shown = S.hist.items.length;

@@ -12,7 +12,7 @@ import sqlite3
 import sys
 import threading
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +38,7 @@ from . import (
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
+from .looking import Looking, looking
 from .store import has_recording, meeting_title
 from .transforms import edit_provider_choices
 
@@ -329,9 +330,12 @@ class _DashboardContext:
             except ValueError:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "Not a date: before_at") from None
             filters["before_at"] = before_at
+        looked = looking(query) if query.strip() else None
+        if looked is not None and not looked:
+            return {"items": [], "count": 0, "has_more": False, "total": 0}
         rows = self.store.search(
             limit=limit + 1,
-            query=query,
+            looked=looked,
             status=status,
             before_id=before_id,
             about=True,
@@ -340,11 +344,14 @@ class _DashboardContext:
         has_more = len(rows) > limit
         rows = rows[:limit]
         items = [_normalise_transcript(row) for row in rows]
-        if query:
+        if looked is not None and looked.words:
             # Only the rows sent are read for this, not all the search looked through.
             for item in items:
-                item["found"] = found.found(item, query)
+                item["found"] = found.found_all(item, looked.words)
+        kept = {key: value for key, value in filters.items() if key != "before_at"}
+        kept["status"] = status
         return {
+            **(self._how_many(looked, rows, has_more, before_id, kept) if looked else {}),
             "items": items,
             "count": len(items),
             **(
@@ -357,6 +364,39 @@ class _DashboardContext:
             # Its date, sent back with the id: the next page starts there even if it is deleted.
             "next_before_at": str(rows[-1].get("created_at") or "") if has_more and rows else None,
         }
+
+    def _how_many(
+        self,
+        looked: Looking,
+        rows: list[dict[str, Any]],
+        has_more: bool,
+        before_id: int | None,
+        filters: dict[str, Any],
+    ) -> dict[str, object]:
+        """How many a search found in all, said with its first page. Finding nothing for several
+        words, it says how many hold each of them, so the reader sees which one to leave out."""
+
+        if before_id:
+            return {}
+        if rows:
+            total = len(rows)
+            if has_more:
+                total = len(self.store.search(looked=looked, about=True, brief=True, **filters))
+            return {"total": total}
+        parts = [replace(looked, words=(word,), without=()) for word in looked.words]
+        if looked.filtered and looked.words:
+            parts.append(Looking(words=looked.words))  # the same words, wherever and whenever
+        if len(parts) < 2:
+            return {"total": 0}
+        held = [
+            {
+                "words": list(part.words),
+                "anywhere": looked.filtered and not part.filtered,
+                "count": len(self.store.search(looked=part, about=True, brief=True, **filters)),
+            }
+            for part in parts
+        ]
+        return {"total": 0, "held": held}
 
     def get(self, transcript_id: int) -> dict[str, object]:
         if not hasattr(self.store, "get"):

@@ -5,11 +5,16 @@ Looked for where a reader would first see it: the title, the people (those who s
 invited), the notes written up from it, the user's own notes, then what was said. ``passage`` is
 the words around the match in three parts, the second being the match as written; ``at`` is where
 opening the item brings the reader, as a citation in Ask does.
+
+A search of several words (looking.py) shows them where they stand together. Where they never do,
+it shows the line that holds most of them, each one marked: the passage then goes on in pairs, a
+match and what follows it.
 """
 
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Iterator, Sequence
 from itertools import accumulate, pairwise
 from typing import Any
 
@@ -49,6 +54,85 @@ def found(item: dict[str, Any], query: str) -> dict[str, Any] | None:
                 at = {"kind": "notes", "quote": line}
                 return {"where": where, "passage": around(line, *spot), "at": at}
     return _said(item, query, needle)
+
+
+def found_all(item: dict[str, Any], words: Sequence[str]) -> dict[str, Any] | None:
+    """Where the row holds ``words``: together, else the first of the lines with most of them."""
+
+    if not words:
+        return None
+    if together := found(item, " ".join(words)):
+        return together
+    if len(words) == 1:
+        return None
+    needles = [fold(word) for word in words]
+    best: tuple[int, dict[str, Any]] | None = None
+    for text, where, at in _places(item):
+        folded = fold(text)
+        held = sum(needle in folded for needle in needles)
+        if held > (best[0] if best else 0):
+            passage = around_all(text, words)
+            if at is None:  # a text without times: opened at its first word found
+                at = {"kind": "text", "quote": passage[1]} if where == "words" else {}
+            best = (held, {"where": where, "passage": passage, **({"at": at} if at else {})})
+            if held == len(needles):
+                break
+    return best[1] if best else None
+
+
+def _places(item: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any] | None]]:
+    """What can be shown of an item, line by line, in the order ``found`` looks through it."""
+
+    metadata = item["metadata"]
+    if item["mode"] == "meeting":
+        yield title(metadata), "title", {}
+        for name in names(metadata):
+            yield name, "name", _at(_first_said(item, name)).get("at", {})
+    for where, notes in (("notes", metadata.get("summary")), ("mine", metadata.get("notes"))):
+        for line in plain_lines(notes):
+            yield line, where, {"kind": "notes", "quote": line}
+    if segments := _segments(item):
+        for line in _lines(item, segments):
+            yield line.text, "words", _at(line)["at"]
+        return
+    for text, where in ((item["text"], "words"), (item.get("raw_text") or "", "heard")):
+        # Whole: a dictation is short, and what is marked in it should show together.
+        yield " ".join(str(text).split()), where, None if where == "words" else {}
+
+
+def around_all(text: str, words: Sequence[str]) -> list[str]:
+    """``around`` the first of ``words`` in ``text``, with every one that shows there marked."""
+
+    spots: list[tuple[int, int]] = []
+    for word in words:
+        begins = 0
+        while spot := fold_find(text[begins:], word):
+            spots.append((spot[0] + begins, spot[1] + begins))
+            begins = spots[-1][1]
+    if not spots:
+        return ["", "", text]
+    spots.sort()
+    first = _closest(spots, len(words))
+    before, match, after = around(text, *first)
+    parts, shown, ends = [before, match], after, first[1]
+    for start, end in spots:
+        if start < ends:
+            continue
+        if end - ends > len(shown):
+            break
+        parts += [shown[: start - ends], shown[start - ends : end - ends]]
+        shown, ends = shown[end - ends :], end
+    return [*parts, shown]
+
+
+def _closest(spots: list[tuple[int, int]], several: int) -> tuple[int, int]:
+    """The match to begin at: the one with most others in the line or two that are shown."""
+
+    def near(at: int) -> int:
+        begins = spots[at][0]
+        return min(several, sum(begins <= start < begins + PASSAGE_CHARS for start, _ in spots))
+
+    return spots[max(range(len(spots)), key=lambda at: (near(at), -at))]
 
 
 def _said(item: dict[str, Any], query: str, needle: str) -> dict[str, Any] | None:

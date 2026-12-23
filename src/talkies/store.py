@@ -19,6 +19,7 @@ from typing import Any, NamedTuple
 from . import notefile
 from .config import data_dir, state_dir
 from .fold import fold, plain_lines
+from .looking import Looking
 from .recording_health import inspect_audio
 
 LOG = logging.getLogger(__name__)
@@ -700,6 +701,7 @@ class TranscriptStore:
         about: bool = False,
         ids: Sequence[int] | None = None,
         brief: bool = False,
+        looked: Looking | None = None,
     ) -> list[dict[str, object]]:
         """Newest first, by when each was said. ``before_id`` (and ``before_at``, its
         ``created_at``) is the row the last page ended with. ``folder``: a folder's id, or "none"
@@ -714,7 +716,10 @@ class TranscriptStore:
         them; any other finds these once they are kept (fill_about).
 
         ``ids``: only among these. ``brief``: all there are, whatever the limit, but only each
-        one's id: a row holds its whole transcript."""
+        one's id: a row holds its whole transcript.
+
+        ``query`` is words that stand together, as written. ``looked`` is what the user typed in
+        History, taken apart (looking.py): every word somewhere in the row, in any order."""
 
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
@@ -745,27 +750,10 @@ class TranscriptStore:
             clauses.append("mode = ?")
             parameters.append(mode)
         if query:
-            # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
-            needle = fold(query)
-            if needle and SEARCH_SEPARATOR not in needle:
-                said = "instr({folded}, ?) > 0"
-                parameters.append(needle)
-                if about:
-                    said += (
-                        " OR id IN "
-                        "(SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0)"
-                    )
-                    parameters.append(needle)
-                    if self.read_only:
-                        said += (
-                            f" OR ({self._NOT_ABOUT}"
-                            f" AND instr(talkies_about({self._ABOUT_PARTS}), ?) > 0)"
-                        )
-                        parameters.append(needle)
-                clauses.append(f"({said})")
-            else:
-                # Nothing but accents (folded to nothing) finds nothing, not everything.
-                clauses.append("0")
+            clauses.append(self._holds(query, parameters, about=about))
+        if looked is not None:
+            self._looked(looked, clauses, parameters, about=about)
+        words = bool(query or looked)
         if status:
             clauses.append("status = ?")
             parameters.append(status)
@@ -788,9 +776,10 @@ class TranscriptStore:
         with self._connect() as connection:
             if recovery:
                 connection.create_function("talkies_audio_exists", 1, has_recording)
-            if query:
+            if words:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+                connection.create_function("talkies_people", 6, _people, deterministic=True)
                 if about and self.read_only:
                     connection.create_function("talkies_about", 6, _about, deterministic=True)
                     if not self._has_search_about(connection):
@@ -806,11 +795,12 @@ class TranscriptStore:
                 )
                 clauses = [clause.replace("{folded}", folded) for clause in clauses]
                 where = " WHERE " + " AND ".join(clauses)
-            if folder not in (None, "") and not self._has_folders(connection):
-                if folder != "none":
+            if not self._has_folders(connection):
+                if folder not in (None, "", "none"):
                     return []  # no folders yet, so nothing is in one
                 # A database from before folders (read, not migrated): everything is in none.
-                clauses.remove("folder_id IS NULL")
+                clauses = [clause for clause in clauses if clause != "folder_id IS NULL"]
+                clauses = [clause.replace(self._IN_FOLDER, "0") for clause in clauses]
                 where = " WHERE " + " AND ".join(clauses)
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
@@ -821,6 +811,55 @@ class TranscriptStore:
                 parameters,
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def _holds(self, words: str, parameters: list[object], *, about: bool) -> str:
+        """The clause that a row holds ``words``, together and as written."""
+
+        # Compared folded (fold.py): "elodie" finds "Élodie", "strasse" finds "Straße".
+        needle = fold(words)
+        if not needle or SEARCH_SEPARATOR in needle:
+            return "0"  # nothing but accents (folded to nothing) finds nothing, not everything
+        said = "instr({folded}, ?) > 0"
+        parameters.append(needle)
+        return f"({said}{self._or_about(needle, parameters)})" if about else f"({said})"
+
+    def _or_about(self, needle: str, parameters: list[object]) -> str:
+        said = " OR id IN (SELECT transcript_id FROM search_about WHERE instr(words, ?) > 0)"
+        parameters.append(needle)
+        if self.read_only:
+            said += f" OR ({self._NOT_ABOUT} AND instr(talkies_about({self._ABOUT_PARTS}), ?) > 0)"
+            parameters.append(needle)
+        return said
+
+    _IN_FOLDER = (
+        "folder_id IN (SELECT id FROM folders WHERE instr(talkies_fold(name, NULL), ?) > 0)"
+    )
+
+    def _looked(
+        self, looked: Looking, clauses: list[str], parameters: list[object], *, about: bool
+    ) -> None:
+        clauses.extend(self._holds(word, parameters, about=about) for word in looked.words)
+        clauses.extend(
+            f"NOT {self._holds(word, parameters, about=about)}" for word in looked.without
+        )
+        for person in looked.people:
+            # Who spoke or was invited, or whom the title names: not whom its notes mention.
+            clauses.append(
+                f"(mode = 'meeting' AND instr(talkies_people({self._ABOUT_PARTS}), ?) > 0)"
+            )
+            parameters.append(fold(person))
+        for place in looked.places:
+            needle = fold(place)
+            named = "instr(talkies_fold(coalesce(app_name, ''), NULL), ?) > 0"
+            kind = {"voice notes": "note", "notes": "note", "meetings": "meeting"}.get(needle)
+            clauses.append(f"({named} OR {self._IN_FOLDER}{' OR mode = ?' if kind else ''})")
+            parameters.extend([needle, needle, *([kind] if kind else [])])
+        for day, sign in ((looked.since, ">="), (looked.until, "<")):
+            if day is not None:
+                # Days are the user's own: from midnight where this computer is.
+                midnight = datetime(day.year, day.month, day.day).astimezone()
+                clauses.append(f"julianday(created_at) {sign} julianday(?)")
+                parameters.append(midnight.isoformat())
 
     # What Ask may read: meetings that hold text, never a private or discarded one.
     _ASKABLE = f"mode = 'meeting' AND {_NOT_DISCARDED} AND {_NOT_PRIVATE} AND trim(text) != ''"
@@ -2150,11 +2189,23 @@ def _about(mode: str, *parts: bytes | None) -> str:
     title, names, invited, summary, notes = (_readable(part or b"") for part in parts)
     lines = [*plain_lines(summary), *plain_lines(notes)]
     if mode == "meeting":
-        # A calendar can give an address as the name: no address is shown or looked through.
-        shown = [title, *names.splitlines()]
-        shown += [name for name in invited.splitlines() if "@" not in name]
-        lines = [" ".join(line.split()) for line in shown] + lines
+        lines = _named(title, names, invited) + lines
     return SEARCH_SEPARATOR.join(fold(line) for line in lines)
+
+
+def _named(title: str, names: str, invited: str) -> list[str]:
+    # A calendar can give an address as the name: no address is shown or looked through.
+    shown = [title, *names.splitlines()]
+    shown += [name for name in invited.splitlines() if "@" not in name]
+    return [" ".join(line.split()) for line in shown]
+
+
+def _people(mode: str, *parts: bytes | None) -> str:
+    """Who took part in a meeting, and its title, folded (read by _ABOUT_PARTS)."""
+
+    del mode
+    title, names, invited = (_readable(part or b"") for part in parts[:3])
+    return SEARCH_SEPARATOR.join(fold(line) for line in _named(title, names, invited))
 
 
 def _streaks(active: set[Any], today: Any) -> dict[str, int]:

@@ -43,6 +43,7 @@ from .install import (
     told_it_waits,
     user_setup_needed,
 )
+from .looking import looking
 from .macos_bundle import default_app_path, running_bundle
 from .mcp_install import CLIENTS as MCP_CLIENTS
 from .overlay import clock_text
@@ -2004,12 +2005,17 @@ def _history(args: argparse.Namespace) -> int:
                 print(f"talkies: no folder called {args.folder!r}", file=sys.stderr)
                 return 2
             folder = int(found["id"])
-    rows = store.search(
-        limit=max(1, min(args.limit, 100)),
-        query=args.search or "",
-        mode=args.mode or "",
-        folder=folder,
-        about=True,
+    looked = looking(args.search) if (args.search or "").strip() else None
+    rows = (
+        store.search(
+            limit=max(1, min(args.limit, 100)),
+            looked=looked,
+            mode=args.mode or "",
+            folder=folder,
+            about=True,
+        )
+        if looked is None or looked
+        else []
     )
     for item in rows:
         preview = str(item["text"]).replace("\n", " ")[:100]

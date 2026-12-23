@@ -1,0 +1,309 @@
+"""Talkies' window on invented data, for looking at a change, for pictures and for tests by hand.
+
+    uv run python scripts/demo/serve.py [--home FOLDER] [--port 8899] [--fresh] [--empty] [--big N]
+
+It is the real service and the real pages, in a home folder of its own, with everything that
+could reach the computer it runs on taken out: no microphone, no keys, no pasting, no
+notifications, no network and no model. A Talkies in use here never notices it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+VOICES = HERE.parent.parent / "build" / "demo-voices"  # git-ignored
+sys.path[:0] = [str(HERE), str(HERE.parent.parent / "src")]
+
+
+def apart(home: Path) -> None:
+    """Before talkies is imported: its folders are read from the environment."""
+
+    os.environ["HOME"] = str(home)
+    for name, place in {
+        "XDG_CONFIG_HOME": "config",
+        "XDG_STATE_HOME": "state",
+        "XDG_DATA_HOME": "data",
+        "XDG_RUNTIME_DIR": "run",
+    }.items():
+        (home / place).mkdir(parents=True, exist_ok=True)
+        os.environ[name] = str(home / place)
+    (home / "run").chmod(0o700)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+
+
+def _voice_over(
+    lines: list[tuple[str, str]], target: Path, seconds: list[tuple[float, float]]
+) -> bool:
+    """The call read out by macOS' own voices into a file, each line at its time. Never played."""
+
+    if sys.platform != "darwin" or not shutil.which("say"):
+        return False
+    rate = 16000
+    voices = {"you": "Daniel", "them-1": "Samantha", "them-2": "Karen", "them-3": "Moira"}
+    VOICES.mkdir(parents=True, exist_ok=True)
+    # Kept by what is said and by whom: reading it all out takes a minute, the first time only.
+    pieces = [
+        VOICES / f"{hashlib.sha256(f'{who}|{words}'.encode()).hexdigest()[:20]}.wav"
+        for who, words in lines
+    ]
+
+    def read_out(job: tuple[Path, tuple[str, str]]) -> bool:
+        piece, (who, words) = job
+        if piece.exists():
+            return True
+        making = piece.with_suffix(f".{os.getpid()}.wav")
+        command = ["say", "-v", voices.get(who, "Samantha"), "-o", str(making)]
+        done = subprocess.run(
+            [*command, "--data-format=LEI16@16000", words], capture_output=True, check=False
+        )
+        if done.returncode == 0:
+            making.replace(piece)
+        return done.returncode == 0
+
+    with ThreadPoolExecutor(4) as several:
+        read = list(several.map(read_out, zip(pieces, lines, strict=True)))
+    track = bytearray()
+    for index, piece in enumerate(pieces if all(read) else []):
+        with wave.open(str(piece)) as sound:
+            frames = sound.readframes(sound.getnframes())
+        start = len(track) / 2 / rate
+        track += frames
+        seconds[index] = (round(start, 2), round(len(track) / 2 / rate, 2))
+        track += b"\0\0" * int(rate * 0.45)
+    if not all(read):
+        return False
+    with wave.open(str(target), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(rate)
+        sound.writeframes(bytes(track))
+    return True
+
+
+def _tone(target: Path, seconds: float) -> None:
+    with wave.open(str(target), "wb") as sound:
+        sound.setnchannels(1)
+        sound.setsampwidth(2)
+        sound.setframerate(16000)
+        sound.writeframes(b"\0\0" * int(16000 * seconds))
+
+
+def fill(store, recordings: Path, *, big: int = 0) -> None:
+    import data
+
+    now = datetime.now().astimezone()
+    recordings.mkdir(parents=True, exist_ok=True)
+    folders = {name: store.create_folder(name)["id"] for name in data.FOLDERS}
+    latest = data.dictations(now, weeks=9)
+    if big:
+        latest = (latest * (big // len(latest) + 1))[:big]
+    for number, row in enumerate(latest):
+        audio = None
+        if len(latest) - number <= 12:
+            audio = recordings / f"dictation-{number}.wav"
+            _tone(audio, min(row["seconds"], 20))
+        raw = row["text"]
+        text = raw.replace("Ghosty", "Ghostty")
+        ident = store.save(
+            mode="dictation",
+            text=text,
+            raw_text=raw if not row["fixed"] else raw.replace("the", "uh the", 1),
+            audio_path=audio,
+            note_path=None,
+            metadata={
+                "model": "parakeet-tdt-0.6b-v3",
+                "dictation_mode": "Exact" if row["app"] == "Ghostty" else "Everyday",
+            },
+            status="pasted",
+            duration_seconds=row["seconds"],
+            app_name=row["app"],
+            created_at=row["at"],
+        )
+        if row["fixed"]:
+            store.update_text(ident, text + " ")
+    failed = recordings / "dictation-failed.wav"
+    _tone(failed, 41)
+    store.save(
+        mode="dictation",
+        text="",
+        raw_text="",
+        audio_path=failed,
+        note_path=None,
+        metadata={
+            "error": "The speech model stopped before it answered",
+            "recovery": {"reason": "error", "signal": "present"},
+        },
+        status="failed",
+        duration_seconds=41.0,
+        app_name="Ghostty",
+        created_at=now - timedelta(hours=5),
+    )
+    for back, (title, text, seconds) in enumerate(data.NOTES):
+        audio = recordings / f"note-{back}.wav"
+        if not _voice_over([("you", text)], audio, [(0, 0)]):
+            _tone(audio, seconds)
+        store.save(
+            mode="note",
+            text=text,
+            raw_text=text,
+            audio_path=audio,
+            note_path=None,
+            metadata={"title": title, "model": "parakeet-tdt-0.6b-v3"},
+            status="saved",
+            duration_seconds=float(seconds),
+            app_name=None,
+            created_at=data.when(now, 1 + back * 2.5, 18, 20 + back),
+        )
+    for number, call in enumerate(reversed(data.MEETINGS)):
+        lines = call["lines"]
+        at, seconds = 4.0, []
+        for _who, words in lines:
+            length = max(1.6, len(words.split()) / 2.6)
+            seconds.append((round(at, 2), round(at + length, 2)))
+            at += length + 0.7
+        audio = recordings / f"meeting-{number}.wav"
+        if not _voice_over(lines, audio, seconds):
+            _tone(audio, at)
+        segments = [
+            {
+                "start": start,
+                "end": end,
+                "text": words,
+                "speaker": "you" if who == "you" else "them",
+                **({} if who == "you" else {"voice": who}),
+            }
+            for (who, words), (start, end) in zip(lines, seconds, strict=True)
+        ]
+        voices = {voice: {"name": name, "seconds": 60} for voice, name in call["voices"].items()}
+        metadata = {
+            "segments": segments,
+            "voices": voices,
+            "voices_status": "done",
+            "model": "parakeet-tdt-0.6b-v3",
+            **({"title": call["title"]} if call["title"] else {}),
+            **({"notes": call["notes"]} if call["notes"] else {}),
+            **(
+                {
+                    "summary": call["summary"],
+                    "summary_model": "gemma-4-e4b",
+                    "summary_preset": "general",
+                }
+                if call["summary"]
+                else {}
+            ),
+        }
+        ident = store.save(
+            mode="meeting",
+            text=" ".join(words for _who, words in lines),
+            raw_text=None,
+            audio_path=audio,
+            note_path=None,
+            metadata=metadata,
+            status="saved",
+            duration_seconds=seconds[-1][1] + 3,
+            app_name=call["app"],
+            created_at=data.when(now, call["days"], call["hour"], 2),
+        )
+        if call["folder"]:
+            store.move_to_folder([ident], folders[call["folder"]])
+
+
+def quiet() -> None:
+    """Take out of the service what could touch this computer."""
+
+    import socket
+
+    from talkies import daemon, hearing, injector, macos_notify, media
+
+    daemon.input_devices = lambda: []
+    hearing.input_devices = lambda: []
+    macos_notify.IS_MACOS = False
+    macos_notify._fallback = lambda *_args: None
+    media._run = media._spawn = media._mac_sound = lambda *_args, **_kwargs: None
+    daemon.notify = lambda *_args, **_kwargs: None
+
+    def no_paste(self, *_args, **_kwargs):
+        raise RuntimeError("The demo doesn't paste")
+
+    injector.TextInjector.inject = no_paste
+    daemon.TalkiesService._permissions = lambda self: {
+        "accessibility": True,
+        "input_monitoring": True,
+        "microphone": True,
+    }
+    daemon.TalkiesService.model_ready = lambda self, *args, **kwargs: True
+
+    connect = socket.socket.connect
+
+    def local_only(self, address):
+        if isinstance(address, tuple) and str(address[0]) not in {"127.0.0.1", "localhost", "::1"}:
+            raise OSError("The demo doesn't use the network")
+        return connect(self, address)
+
+    socket.socket.connect = local_only
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--home", type=Path, default=HERE.parent.parent / "build" / "demo-home")
+    parser.add_argument("--port", type=int, default=8899)
+    parser.add_argument("--fresh", action="store_true", help="make the invented data again")
+    parser.add_argument("--empty", action="store_true", help="a Talkies nobody has used yet")
+    parser.add_argument("--big", type=int, default=0, metavar="N", help="with this many dictations")
+    parser.add_argument("--setup", action="store_true", help="leave first-run setup to be done")
+    given = parser.parse_args()
+    home = given.home.resolve()
+    if given.fresh and (home / "talkies-demo").exists():
+        shutil.rmtree(home)
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "talkies-demo").touch()
+    apart(home)
+
+    import data
+
+    from talkies import config
+    from talkies.dashboard import start_dashboard
+
+    quiet()
+    from talkies.daemon import TalkiesService
+
+    first = not (home / "filled").exists()
+    if first and not given.empty:
+        config.ensure_user_dirs()
+        config.save_replacements(data.WORDS)
+        config.save_snippets(data.SNIPPETS)
+    service = TalkiesService()
+    if first and not given.empty:
+        fill(service.store, home / "data" / "talkies" / "recordings", big=given.big)
+        (home / "filled").touch()
+    if not given.setup:
+        service.first_run.progress.mark(step=None, state="done")
+    handle = start_dashboard(service, port=given.port, token="demo")
+    service.dashboard_url = handle.url
+    print(
+        json.dumps({"url": f"{handle.url}?skin=mac&shell=mac#t=demo", "home": str(home)}),
+        flush=True,
+    )
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        handle.shutdown()
+
+
+if __name__ == "__main__":
+    main()

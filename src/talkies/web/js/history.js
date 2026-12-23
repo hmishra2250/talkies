@@ -25,11 +25,7 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${filesSlot}<p class="lead">${
-      S.hist.query || S.hist.filter !== "all"
-        ? "Nothing matches."
-        : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
-    }</p><p class="lead">${chooseFileButton()}</p>`);
+    draw(list, `${filesSlot}${nothingHere()}<p class="lead">${chooseFileButton()}</p>`);
     paintFiles();
     draw(detail, "", { now: true });
     return;
@@ -44,6 +40,7 @@ function updateHistory() {
   draw(
     list,
     filesSlot +
+    (S.hist.query && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}</p>` : "") +
     groups
       .map(
         ([label, items], i) =>
@@ -143,8 +140,32 @@ function showFound(item) {
 }
 
 // The words around a search's match, the match marked.
-function markFound([before, match, after]) {
-  return `${esc(before)}<mark class="at">${esc(match)}</mark>${esc(after)}`;
+// What is around the words found, then each of them and what follows it.
+function markFound(passage) {
+  return passage.map((part, i) => (i % 2 ? `<mark class="at">${esc(part)}</mark>` : esc(part))).join("");
+}
+
+// A search that found nothing says which of its words is the rare one, and looks for the others.
+function nothingHere() {
+  if (!S.hist.query && S.hist.filter === "all") return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
+  const held = (S.hist.query && S.hist.held) || [];
+  if (!held.length) return '<p class="lead">Nothing matches.</p>';
+  const several = held.length > 2 || held.some((part) => part.anywhere) ? "all of that" : "both words";
+  const quoted = (word) => (/\s/.test(word) ? `"${word}"` : word);
+  const rows = held.map(({ words, count, anywhere }) => {
+    const query = words.map(quoted).join(" ");
+    const said = `<b>${esc(words.join(" "))}</b>${anywhere ? " anywhere" : ""}`;
+    return `<li>${count ? `<button type="button" class="link" data-action="hist-look" data-query="${esc(query)}">${said}</button>` : `<span>${said}</span>`}<span class="num">${count ? `${fmt(count)} ${plural(count, "result")}` : "nothing"}</span></li>`;
+  });
+  return `<p class="lead">Nothing has ${several}.</p><ul class="held">${rows.join("")}</ul>`;
+}
+
+function lookFor(query) {
+  S.hist.query = query;
+  const field = document.querySelector('[data-input="hist-query"]');
+  if (field) field.value = query;
+  nativeSync();
+  return searchHistory();
 }
 
 function histRow(item, { selectable = false, stop = false, link = false } = {}) {
