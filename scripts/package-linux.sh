@@ -36,7 +36,7 @@ PROFILE=/etc/apparmor.d/talkies-window
   echo "package-linux.sh builds an amd64 .deb: run it on x86_64 Linux" >&2
   exit 1
 }
-for tool in uv dpkg-deb; do
+for tool in uv dpkg-deb cc; do
   command -v "$tool" >/dev/null || { echo "package-linux.sh needs $tool" >&2; exit 1; }
 done
 OFFLINE=(--offline)
@@ -87,8 +87,7 @@ echo "Installing Talkies and its locked dependencies…"
 uv build --wheel "${OFFLINE[@]}" --out-dir "$BUILD/wheel" --quiet
 uv export --frozen --no-dev --no-hashes --no-emit-project --format requirements-txt \
   --output-file "$BUILD/requirements.txt" --quiet
-PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --compile-bytecode
-  --link-mode copy --quiet)
+PIP=(uv pip install "${OFFLINE[@]}" --python "$PY" --break-system-packages --link-mode copy --quiet)
 if ! "${PIP[@]}" -r "$BUILD/requirements.txt" "$BUILD"/wheel/talkies_local-*.whl; then
   [[ ${#OFFLINE[@]} -gt 0 ]] || exit 1
   # Offline, uv's cache may hold other versions than uv.lock's: take the newest it has that
@@ -117,6 +116,8 @@ printf '%s\n' "$VERSION" > "$SITE/talkies/BUILD"
 # shellcheck source=scripts/trim-site-packages.sh
 source "$REPO/scripts/trim-site-packages.sh"
 trim_site_packages "$SITE"
+stub_gpl_encoders "$SITE"
+forget_build_machine "$STAGED" "$PREFIX/python"
 # The python executable has the interpreter linked in; nothing loads the shared copy (32 MB).
 # The dependencies' own commands go too: Talkies runs as /usr/bin/talkies.
 rm -f "$STAGED/lib/libpython$PY_VERSION.so"* "$STAGED/lib/libpython3.so" \
@@ -153,8 +154,15 @@ for module in pkgutil.iter_modules(talkies.__path__):
         importlib.import_module(f"talkies.{module.name}")
 EOF
 
-find "$SITE" -name direct_url.json -delete  # the wheel's build path, nothing else reads it
-if leaks="$(grep -rlI "$BUILD" "$ROOT" 2>/dev/null | head -5)" && [[ -n "$leaks" ]]; then
+# All of it compiled once, Python's own library too: nobody but root can write under $PREFIX, so
+# what isn't compiled here is compiled again by every command (3 of the 5 seconds
+# `talkies --version` took on a busy machine). Compiled files name their source: where it will be,
+# not the folder it was built in.
+"$PY" -I -W ignore -m compileall -q -f -j 0 --invalidation-mode unchecked-hash \
+  -s "$ROOT" -p / "$STDLIB" >/dev/null ||
+  echo "Some files weren't compiled: they are compiled when imported instead" >&2
+
+if leaks="$(names_build_machine "$ROOT" "$BUILD" "$SOURCE_PREFIX")"; then
   printf 'Files still naming the build folder:\n%s\n' "$leaks" >&2
   exit 1
 fi
@@ -205,7 +213,7 @@ Path(desktop).write_text(desktop_entry_text([command]), encoding="utf-8")
 EOF
 cp "$SITE/talkies/assets/icon.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$DESKTOP_ID.svg"
 cp LICENSE "$ROOT/usr/share/doc/talkies/copyright"
-cp "$BUILD/installed.txt" "$ROOT/usr/share/doc/talkies/python-packages.txt"
+"$PY" -I -B scripts/licences.py "$SITE" "$ROOT/usr/share/doc/talkies/THIRD-PARTY-LICENCES.txt"
 
 # -- AppArmor: user namespaces for the window's launcher only (as Ubuntu does for Epiphany)
 cat > "$ROOT$PROFILE" <<EOF

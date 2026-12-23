@@ -92,6 +92,7 @@ const WHY = {
   join: "You joined a call",
   update: "To look for a new version",
   update_download: "To download a new version",
+  update_page: "To read about a new version",
 };
 // What an assistant did, by the tool it used (mcp.py).
 const READS = {

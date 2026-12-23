@@ -54,6 +54,7 @@ from . import (
     shortfall,
     speech_model,
     systap,
+    update_flow,
     wayland,
 )
 from . import brief as briefs
@@ -908,6 +909,13 @@ class TalkiesService:
         # Shadow cleanup (shadow.py): a second editor's version of each pasted dictation, written
         # in the background and kept beside it. Off unless behavior.shadow_provider is set.
         self.shadow = shadow.ShadowCleanup(self.store, lambda: self.config.behavior)
+        # Checking for updates (update_flow.py): when the user asks, or once a day with
+        # behavior.check_for_updates on. ``notify`` is looked up at each call, for the tests.
+        self.updates = update_flow.Updates(
+            lambda: self.config.behavior.check_for_updates,
+            lambda *said: notify(*said),
+            copy=lambda text: self.injector.inject(text, paste=False),
+        )
 
     @property
     def _model_name(self) -> str:
@@ -1411,6 +1419,8 @@ class TalkiesService:
             "separating": sorted(self._separating),
             # Shadow cleanup's worker: dictations waiting, and how many were dropped unasked.
             "shadow": self.shadow.snapshot(),
+            # Whether there is a newer Talkies, once asked (update_flow.py), for the menu.
+            "update": self.updates.summary(),
             **({"permissions": _mac_permissions()} if IS_MACOS else {}),
             # Screen reading when an app shows no text (macOS): whether Talkies may record the
             # screen, asked only once it is turned on.
@@ -6973,6 +6983,9 @@ class TalkiesService:
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
             return self.download_model(meetings=request.get("for") == "meetings")
+        if command in update_flow.COMMANDS:
+            # Outside the operation lock too: each only starts the updater's own thread.
+            return self.updates.handle(request)
         if command == "live_transcript":
             # Read-only, and wanted most while a long meeting is busy being saved.
             since = request.get("since_seconds")
@@ -7713,6 +7726,7 @@ class Daemon:
                 self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
                 self.service.shadow.stop_if_idle()
+                self.service.updates.check_if_due()
                 try:
                     self.service.switch_to_downloaded_model()
                 except Exception:

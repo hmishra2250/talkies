@@ -244,6 +244,9 @@ class BehaviorConfig:
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+    # Ask GitHub once a day whether there is a newer Talkies, and say so when there is
+    # (updater.py). Off: Talkies asks only when the user does. Nothing is ever downloaded unasked.
+    check_for_updates: bool = False
     # Let coding agents using that server ask one question at a time, shown on the pill and
     # answered by holding the talk key (questions.py). Off: the tool isn't there.
     mcp_ask_by_voice: bool = False
@@ -300,6 +303,7 @@ SWITCHES = (
     "vad_filter",
     "offline",
     "mcp_allow_changes",
+    "check_for_updates",
     "mcp_ask_by_voice",
     "never_send",
 )
@@ -575,6 +579,9 @@ check_edits = true
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
+# (Settings, Updates, or `talkies update`). Nothing is downloaded either way until you say so.
+check_for_updates = false
 # Nothing leaves this computer while this is true, whatever else is chosen here: no Claude Code
 # or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
 # address, no download. What has left is listed in the window under "What left this computer".

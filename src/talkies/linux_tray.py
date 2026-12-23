@@ -58,6 +58,7 @@ from typing import Any
 
 from . import client
 from .macos_app import (
+    CHECK_FOR_UPDATES,
     POLL_SECONDS,
     AppCore,
     MenuItem,
@@ -623,6 +624,9 @@ class TrayIcon:
         elif action == "downloadModel:":
             self.core.dispatch({"command": "download_model"})
             self.open_window("home")
+        elif action == "checkUpdates:":
+            self.core.dispatch(dict(CHECK_FOR_UPDATES))
+            self.open_window("settings")
         elif action in WINDOW_PAGES:
             self.open_window(WINDOW_PAGES[action])
         elif action == "quit:":
