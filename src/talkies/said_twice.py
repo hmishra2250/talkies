@@ -3,7 +3,8 @@ the same, where one clause ends and the next begins ("once you find it it become
 
 Taking out the second kind loses a word that was meant; leaving in the first only looks untidy. So
 a repeat goes when the word can't end a clause ("the", "and", "we"), or nothing before it could
-have made one, and stays wherever both copies may have been meant.
+have made one, and stays wherever both copies may have been meant. Hindi doubles words on purpose,
+also written in Roman letters: "kabhi kabhi" is sometimes, "ek ek karke" one by one.
 """
 
 from __future__ import annotations
@@ -23,15 +24,36 @@ _ON_PURPOSE = one_of(
     # Digits read out: "GH four four seven", "twenty twenty three", "double one one".
     " zero oh one two three four five six seven eight nine ten eleven twelve twenty thirty forty"
     " fifty sixty seventy eighty ninety hundred thousand"
+    # "A long long time", "much much better".
+    " much many long far"
     # French "nous nous retrouvons", "vous vous connectez"; German "die, die gestern kam".
     " nous vous die der das sie"
 )
+# Said twice in Hindi: "ek ek karke", "alag alag tables". None is an ordinary English word.
+_HINDI_TWICE = one_of(
+    "kabhi ek dheere dhire baar alag thoda thodi thode jaldi saath sath kya kaun kaunse kaunsa"
+    " kaunsi jo chhota chhoti chhote chota choti chote bada badi bade abhi ghar roz kahin kahan"
+    " kaise apna apni apne haan nahi nahin bas chalo chal acha accha achha theek garam thanda bahut"
+    " bohot kuch kisi sab kitna kitne kitni itna itne itni jaise jahan jagah naya naye nayi paas"
+    " sach arre ji kab raat subah karte karke kal aaj paanch saat aath sau hazaar lakh"
+)
+# English words too: "do do licence" is two each, "are are" hey, "log log in" people logging in.
+# Both copies stay with Hindi around them; "so so" and "ha ha" always do.
+_HINDI_TOO = one_of("do are log hum main bar teen char che par door din pal tab jab koi")
+_HINDI = _HINDI_TWICE | one_of(
+    "hai hain hoon ho hota hoti hote hoga hogi tha thi ka ki ke ko se mein aur ya bhi toh yeh woh"
+    " unko usko isko mujhe humko humein tum aap mera meri tera uska unka har kar karo karna kiya"
+    " kiye rakho rakhna dena dedo diya lena lelo liya gaya gayi gaye raha rahe rahi wala wale wali"
+    " liye phir agar lekin kyunki matlab yaar bhai batao dekho bolo pehle baad chahiye rupaye unhe"
+    " inhe na aaya aaye aayi"
+)
+_AROUND = 3  # words on either side
 # These never end a clause, so a second one is a stumble.
 _ENDS_NOTHING = one_of(
     "the a an i we they he she my your our their its and or but if when because while of to at"
     " from with into than as i'm i'll i've i'd it's we're we'll they're he's she's that's there's"
     " you're you'll don't doesn't didn't can't for by about what how which why who some any every"
-    " each other another many new not just like only also will would should could am be get make"
+    " each other another new not just like only also will would should could am be get make"
     " want them him me us then"
 )
 # The object of one clause and the subject of the next.
@@ -72,7 +94,9 @@ def once(text: str) -> str:
 def _kept(text: str, match: re.Match[str]) -> str:
     word, said = match.group(1), match.group(0)
     key = word.casefold().replace("’", "'")
-    if key in _ON_PURPOSE or key.isdigit():
+    if key in _ON_PURPOSE or key in _HINDI_TWICE or key.isdigit():
+        return said
+    if key in _HINDI_TOO and _hindi_around(text, match):
         return said
     if key in _ENDS_NOTHING or len(key) == 1:
         return word
@@ -93,6 +117,12 @@ def _kept(text: str, match: re.Match[str]) -> str:
     later = _SENTENCE_END.split(text[match.end() :])[0].partition(",")[2]
     to_come = "," not in said and len(_WORD.findall(later)) > 2
     return said if len(copies) == 2 and _ends_a_clause(before) and not to_come else word
+
+
+def _hindi_around(text: str, match: re.Match[str]) -> bool:
+    before = _WORD.findall(_SENTENCE_END.split(text[: match.start()])[-1])[-_AROUND:]
+    after = _WORD.findall(_SENTENCE_END.split(text[match.end() :])[0])[:_AROUND]
+    return any(word.casefold() in _HINDI for word in (*before, *after))
 
 
 def _ends_a_clause(before: list[str]) -> bool:

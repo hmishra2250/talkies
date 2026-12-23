@@ -321,9 +321,11 @@ starts, and the music too if that is within 5 minutes.
   "comma", "period" (or "full stop"), "question mark", "exclamation point", "colon", "semicolon",
   "open quote" / "close quote", "open paren" / "close paren", "dot dot dot".
 - Talk about a mark and it stays a word: "explain the word comma", "split on comma", "replace
-  comma with semicolon", "comma separated", "the trailing comma", "the trial period", "put a new
-  line under each name". "After that comma we left" still gets its comma. When Talkies reads you
-  wrong, say "literal" first: "literal comma" is always the word.
+  comma with semicolon", "comma separated", "the trailing comma", "the trial period", "a big
+  question mark", "put a new line under each name". A period with "the" or "a" before it and the
+  sentence running straight on is a noun too: "the sprint period ends in March". "After that comma
+  we left" still gets its comma. When Talkies reads you wrong, say "literal" first: "literal comma"
+  is always the word.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
   to send a chat message. "It closes when I press enter" and "the words press enter" are
   sentences about the key: they are written, and nothing is sent. Where Talkies can read the
@@ -503,7 +505,8 @@ hiring" a bulleted one. The list starts at "first" (or "number one", or "one,") 
 must come in order; without punctuation around them it takes three items, so "I came first and
 she came second" stays a sentence, as do "first of all" and "at first". Said far apart, "first",
 "second" and "finally" are a way of telling something: they make a list only when you announced one
-("there are two reasons", "here are the steps") or counted on to "third".
+("there are two reasons", "here are the steps") or counted on to "third". "The second bullet point
+is wrong" and "add a bullet point about pricing" are sentences about one.
 
 ### Snippets
 
@@ -615,9 +618,9 @@ your default.
 - **By app:** on the **Modes** page, choose apps, or a kind of app: messages, email, or
   terminals, code editors and coding agents. An app has one mode, and its own comes before its
   kind's. No app has one to begin with: Everyday is used everywhere, terminals included, since what
-  it leaves out there ("like", "you know", a word said twice) is mostly clutter. If you would
-  rather a coding agent got every word, **Use in terminals and code editors** on Exact's card
-  does that.
+  it leaves out there (a "like" or "you know" that is plainly a filler, a word stumbled over) is
+  clutter. If you would rather a coding agent got every word, **Use in terminals and code editors**
+  on Exact's card does that.
 - **By shortcut:** give a mode one, and hold it to dictate in that mode, or tap it to pick the
   mode for your next dictation (tap it again to take that back).
 - **By hand:** **Use next** on the Modes page, or `talkies mode Exact`, picks a mode for one
@@ -1161,8 +1164,8 @@ on the CoSHE clips, 54.5% on MUCS and no text on all 16 silence clips; a clip un
 Cleanup keeps to what fits Hindi: um and uh go, the dictionary and snippets work in Devanagari
 too, and a Formal style ends a Hindi sentence with a danda (।). The verbal-tic rules, learned on
 English, are not run on a dictation with Devanagari in it, since a word said twice is often
-grammar in Hindi ("धीरे धीरे"). The Linux build is unit-tested; the measurements above are from
-a Mac.
+grammar in Hindi ("धीरे धीरे"). Written in Roman letters, "dheere dheere" and "ek ek karke" keep
+both words too. The Linux build is unit-tested; the measurements above are from a Mac.
 
 ## Transcribe again
 
@@ -1915,7 +1918,7 @@ Useful defaults:
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
 | `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
-| `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). "like" stays where it means something: "feels like", "I like", "tools like Codex", "like 500", "like I said", "a place like this"; so does "I mean it" or "I mean to", and numbers, "sorry sorry" and "dot dot dot" said twice. A word that ends one clause and begins the next stays twice ("once you find it it becomes easy"). Measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
+| `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). Each goes only where it is plainly a filler: between pauses ("it was, like, hard"), before a pause where a sentence opens ("You know, we should wait"), or in a few patterns that mean nothing else ("it was like really slow", "and like we could wait"). In doubt it stays: "someone like you", "like 500", "she was like, no way", "let me know what you know", "she said yeah", "I mean it". So do numbers, "sorry sorry" and "dot dot dot" said twice, and what Hindi doubles on purpose ("ek ek karke", "alag alag"; "do do" where the words around it are Hindi). A word that ends one clause and begins the next stays twice ("once you find it it becomes easy"). Earlier rules, which took out more, were measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |
 | `behavior.spell_vocabulary` | `true` | Dictionary and glossary words are spelled your way when the transcript nearly has them |
 | `behavior.context_awareness` | `true` | Names and terms in the app you dictate into (the text around the cursor, the window's title and what it shows, read through Accessibility on macOS and AT-SPI on Linux when you start; see [Screen context](#screen-context)) are spelled as shown: "Kriya" becomes Priya when Priya is on screen, "git hub" GitHub. Read in the background, used for that dictation only, never stored or sent. Over 2,423 Wispr Flow dictations with the screen as Flow saw it, it changed one, and whether that change helped is unclear. In a synthetic test, where one letter of a name shown on screen was changed in the transcript, it restored 40 of 42 names and made one wrong change |
 | `behavior.learn_from_edits` | `true` | A dictation fixed where it was pasted suggests dictionary entries (see [Learns from your fixes](#learns-from-your-fixes)) |
