@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from . import outbound
+from .platform import give_way
 
 DIMENSIONS = 256
 QUESTION = "task: search result | query: "
@@ -94,8 +95,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--threads", type=int, default=1)
     options = parser.parse_args(argv)
-    if hasattr(os, "nice"):
-        os.nice(NICENESS)
+    give_way(NICENESS)
     # Replies go to the original stdout; anything a library prints goes to stderr.
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)

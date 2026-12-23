@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from . import diarize, outbound
-from .platform import python_command
+from .platform import give_way, python_command
 
 LOG = logging.getLogger(__name__)
 
@@ -617,6 +617,5 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.WARNING, format="talkies.live_speakers %(message)s")
     for pool in diarize.THREAD_POOLS:  # before numpy is loaded
         os.environ.setdefault(pool, "1")
-    if hasattr(os, "nice"):  # below the daemon: the call and its transcript come first
-        os.nice(diarize.NICENESS)
+    give_way(diarize.NICENESS)  # below the daemon: the call and its transcript come first
     raise SystemExit(main())
