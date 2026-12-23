@@ -1,0 +1,59 @@
+"""The invented Talkies (scripts/demo/serve.py) never opens this computer's microphone."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# In a process of its own: ``quiet`` takes things out of the modules for good. PyAV's own way in is
+# replaced before that, so that a gap in the seal is found here and still opens nothing.
+ASKS = """
+import sys
+from pathlib import Path
+sys.path[:0] = [sys.argv[2]]
+import serve
+serve.apart(Path(sys.argv[1]))
+import av
+opened = []
+av.open = lambda *args, **kwargs: opened.append((args, kwargs))
+from talkies import capture, first_run, mic, mic_meter
+from talkies.audio import AudioError
+from talkies.config import AudioConfig
+serve.quiet()
+
+def refused(ask):
+    try:
+        ask()
+    except AudioError as exc:
+        return str(exc) == "The demo has no microphone"
+    return False
+
+assert refused(lambda: capture.DeviceSource("default", sample_rate=16000, channels=1))
+assert refused(lambda: mic.start(Path("/nowhere"), "default", sample_rate=16000))
+assert refused(lambda: mic_meter.open_microphone("default", AudioConfig(recorder="pyav")))
+meter = mic_meter.MicMeter(lambda device: first_run.open_microphone(device, AudioConfig()))
+import time
+for _ in range(40):
+    level = meter.read("default")
+    time.sleep(0.05)
+meter.stop()
+assert level["state"] == "listening", level
+assert not opened, opened
+print("sealed")
+"""
+
+
+def test_the_demo_opens_no_microphone(tmp_path: Path) -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", ASKS, str(tmp_path), str(ROOT / "scripts" / "demo")],
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+        env={**os.environ, "HOME": str(tmp_path), "PYTHONPATH": str(ROOT / "src")},
+    )
+    assert done.stdout.strip() == "sealed", done.stderr[-2000:]
