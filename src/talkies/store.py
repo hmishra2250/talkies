@@ -42,7 +42,8 @@ MAX_FOLDER_RULE = 100
 TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
 SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
 PROGRESS_STEPS = 10_000  # of SQLite's, between looks at whether to break it off
-CLEARING_SECONDS = 30.0  # waited at most for that to end: 20,000 entries took about 5
+# Waited at most for that to end, as the next dictation may be waiting too: 20,000 entries took 5.
+CLEARING_SECONDS = 15.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -281,11 +282,12 @@ class TranscriptStore:
     # does end, CLEARING_SECONDS.
     _waits = 5.0
 
-    def wait_for_clearing(self) -> None:
+    def wait_for_clearing(self) -> bool:
         """Wait until Talkies' own clearing (clear_remains) has let go of the file, if it is at
-        it. Another program that holds the file isn't waited for here."""
+        it; False when it still hasn't after CLEARING_SECONDS. Another program that holds the file
+        isn't waited for here."""
 
-        self._not_clearing.wait(CLEARING_SECONDS)
+        return self._not_clearing.wait(CLEARING_SECONDS)
 
     def clear_remains(self, stop: Callable[[], bool]) -> str:
         """Write the history's file anew, without what was deleted from it before. Why it didn't,

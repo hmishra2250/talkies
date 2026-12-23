@@ -173,6 +173,7 @@ class Saved:
     unsaved: Exception | None = None  # why a dictation couldn't be saved: its audio stays
     tried: datetime | None = None  # ... and when that was tried first
     on_clipboard: bool = False  # ... and pasted nowhere either: left there
+    clearing: bool = False  # ... as Talkies itself held History all the time (clear_remains)
 
 
 @dataclass(frozen=True, slots=True)
@@ -799,7 +800,8 @@ def save_late(
     unplaced = bool(delivery.error or delivery.held or delivery.aside)
     pasted = route is not None and route.paste and route.question is None and not unplaced
     status = "failed" if delivery.error else "pasted" if pasted else "saved"
-    service.store.wait_for_clearing()  # Talkies' own, some seconds at most, once: no message
+    # Talkies may be clearing History's file itself: that has a firm limit, and then a try as ever.
+    cleared = service.store.wait_for_clearing()
     saved = save(run, capture, words, status=status, tried=tried)
     if saved.transcript_id is not None:
         # What the paste left waiting for a row has one now (a later paste has its own).
@@ -815,7 +817,7 @@ def save_late(
         with contextlib.suppress(InjectionError):
             service.injector.inject(words.text, paste=False)
             copied = True
-    return replace(saved, on_clipboard=copied)
+    return replace(saved, on_clipboard=copied, clearing=not cleared)
 
 
 def note_on_row(write: Callable[..., Any], transcript_id: int | None, what: Any) -> None:
@@ -830,10 +832,10 @@ def note_on_row(write: Callable[..., Any], transcript_id: int | None, what: Any)
         LOG.warning("Couldn't add to History item %d: %s", transcript_id, exc)
 
 
-def why_unsaved(exc: Exception | None) -> str:
+def why_unsaved(exc: Exception | None, *, clearing: bool = False) -> str:
     said = str(exc).casefold()
     if "locked" in said or "busy" in said:
-        return "another program is using it"
+        return "Talkies was tidying up its History" if clearing else "another program is using it"
     if "full" in said or "no space" in said:
         return "the disk is full"
     if "readonly" in said or "read-only" in said or isinstance(exc, PermissionError):
@@ -1159,7 +1161,7 @@ def announce(
 def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
     """One message: what became of the words, that they aren't in History, and why."""
 
-    why = why_unsaved(saved.unsaved)
+    why = why_unsaved(saved.unsaved, clearing=saved.clearing)
     title, became = "Not in History", ""
     if delivery.held:
         run.publish(landing.held_pill(delivery.held))  # it can still be pasted from there

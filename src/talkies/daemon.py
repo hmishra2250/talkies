@@ -8925,8 +8925,8 @@ class Daemon:
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
         self.service.first_run.close()
         self.service.meaning.close()
-        self.service.remains.close()
         stop_overlay()
+        self.service.remains.close()  # last: it may take a moment
 
     def _pill_action(self, action: str) -> None:
         """A button on the pill. Cancel at once; anything else on its own thread, since Stop

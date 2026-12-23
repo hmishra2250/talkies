@@ -24,6 +24,7 @@ LOG = logging.getLogger(__name__)
 # Nothing recorded, transcribed or written up and no call for this long, also after the start.
 QUIET_SECONDS = 600.0
 AGAIN_SECONDS = 600.0  # between looks at whether it is plugged in, or another day
+ENDING_SECONDS = 3.0  # what the copying has left as Talkies ends (its Mac app gives it five)
 
 
 class Remains:
@@ -81,4 +82,9 @@ class Remains:
         return self._thread is None or not self._thread.is_alive()
 
     def close(self) -> None:
+        """Talkies ends. The making of the new file is broken off at once. The copying gets a
+        moment to be done: cut off it harms nothing, but SQLite's journal, which puts the history
+        right when it is next opened, would lie beside it until then."""
+
         self._ended = True
+        self.wait(ENDING_SECONDS)

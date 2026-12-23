@@ -14,16 +14,18 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock, call
 
 import pytest
 from test_deleted_words import _delete, _marks, _of, _save, sqlite_as_most_build_it  # noqa: F401
-from test_history_out_of_reach import _dictate, out  # noqa: F401
+from test_history_out_of_reach import _dictate, _unsaved, out  # noqa: F401
 from test_landing import SAID
 from test_service import service
 
-from talkies import finishing, remains
+from talkies import daemon, finishing, remains
 from talkies import store as store_module
 from talkies.remains import Remains
 from talkies.store import TranscriptStore
@@ -329,6 +331,78 @@ def test_killed_part_way_it_harms_nothing(old: Path, moment: str) -> None:
     assert _of(_marks(store), 92) and _of(_marks(store), 2)
 
 
+QUIT = """
+import sys, threading, time
+from pathlib import Path
+from talkies import remains, store
+moment = sys.argv[2]
+remains.QUIET_SECONDS = 0.0
+store.PROGRESS_STEPS = 50  # a small history is soon written
+if moment == "copying, with no time left":
+    remains.ENDING_SECONDS = 0.0
+making = threading.Event()
+
+def idle():
+    if threading.current_thread().name == "talkies-remains":
+        making.set()
+        while moment == "making the new file" and not job._ended:
+            time.sleep(0.01)
+    return True
+
+job = remains.Remains(store.TranscriptStore(Path(sys.argv[1])), idle=idle, mains=lambda: True)
+job.tick()
+making.wait(60)
+print("making", flush=True)
+sys.stdin.readline()
+print("over" if job.wait(0) else "under way", flush=True)
+job.close()
+"""
+
+
+@pytest.mark.parametrize(
+    "moment", ["making the new file", "copying it over the old one", "copying, with no time left"]
+)
+def test_quit_part_way_it_harms_nothing(old: Path, moment: str) -> None:
+    """As Quit and a restart end it, and with that the process and its threads."""
+
+    store = TranscriptStore(old)
+    for item in range(100, 125):
+        _save(store, item, count=20000)
+    store = TranscriptStore(old)  # the folded copies are made
+    before = _rows(old)
+    journal = old.with_name(f"{old.name}-journal")
+    command = [sys.executable, "-c", QUIT, str(old), moment]
+    pipes = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True}
+    with subprocess.Popen(command, **pipes) as talkies:
+        assert talkies.stdout.readline() == "making\n"
+        until = time.monotonic() + 20
+        while moment.startswith("copying") and time.monotonic() < until:
+            if _size(journal) > 100_000 or talkies.poll() is not None:
+                break
+        said, _ = talkies.communicate("quit\n", timeout=60)
+    assert talkies.returncode == 0
+    if said != "under way\n":
+        pytest.skip("it was over before Talkies could be quit")
+    left = sorted(path.name for path in old.parent.iterdir())
+    if moment != "copying, with no time left":
+        assert left == [old.name]  # no journal, and no half of a new file
+    elif not _size(journal):
+        pytest.skip("it was over before the process was")
+    store = TranscriptStore(old)
+    assert _rows(old) == before and [path.name for path in old.parent.iterdir()] == [old.name]
+    assert store.has_remains == (moment != "copying it over the old one") == bool(_deleted(store))
+    _save(store, 92)
+    assert _of(_marks(store), 92) and _of(_marks(store), 2)
+
+
+def test_talkies_ends_it_when_it_ends(monkeypatch) -> None:
+    ending = MagicMock()
+    monkeypatch.setattr(daemon, "stop_overlay", ending.stop_overlay)
+    monkeypatch.setattr(daemon, "wayland", ending.wayland)
+    daemon.Daemon._stop_companions(ending)
+    assert ending.mock_calls[-2:] == [call.stop_overlay(), call.service.remains.close()]
+
+
 def _size(path: Path) -> int:
     try:
         return path.stat().st_size
@@ -356,16 +430,11 @@ def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch)
     assert not instance.remains.idle()
 
 
-def test_a_dictation_during_the_copying_is_pasted_first(out, monkeypatch) -> None:  # noqa: F811
-    """The copying is held until the words are pasted, and a while after: the second try comes
-    when it is over, the dictation has its one row, and nobody is told anything."""
+def _held_copying(monkeypatch, instance, until: threading.Event, after: Callable) -> Callable:
+    """Clear the service's history, with the copying held until ``until``; call it to wait for the
+    end. Never broken off: the recording begins as the copying does."""
 
-    instance, desk, pills, notices = out
-    monkeypatch.setattr(finishing, "SAVE_WAIT_SECONDS", 0.2)
-    monkeypatch.setattr(finishing, "SAVE_LATE_SECONDS", 30.0)
-    copying, pasted, over = threading.Event(), threading.Event(), threading.Event()
-    connect, inject, save = sqlite3.connect, desk.inject, instance.store.save
-    order, given_up = [], []
+    connect, copying, given_up = sqlite3.connect, threading.Event(), []
 
     class Held(sqlite3.Connection):
         def execute(self, sql: str, *rest: object) -> sqlite3.Cursor:
@@ -373,31 +442,72 @@ def test_a_dictation_during_the_copying_is_pasted_first(out, monkeypatch) -> Non
                 return super().execute(sql, *rest)
             super().execute("BEGIN EXCLUSIVE")  # as the copying has it: not even read
             copying.set()
-            pasted.wait(20)
-            time.sleep(1)
-            order.append("copied")
+            until.wait(60)
+            after()
             return super().execute("ROLLBACK")
+
+    def clear() -> None:
+        given_up.append(instance.store.clear_remains(lambda: False))
+
+    def ended() -> bool:
+        clearing.join(60)
+        return given_up == [""]
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: connect(*a, **{"factory": Held, **k}))
+    clearing = threading.Thread(target=clear, daemon=True)
+    clearing.start()
+    assert copying.wait(60)
+    return ended
+
+
+def test_a_dictation_during_the_copying_is_pasted_first(out, monkeypatch) -> None:  # noqa: F811
+    """The copying is held until the words are pasted, and a while after: the second try comes
+    when it is over, the dictation has its one row, and nobody is told anything."""
+
+    instance, desk, pills, notices = out
+    monkeypatch.setattr(finishing, "SAVE_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(finishing, "SAVE_LATE_SECONDS", 60.0)
+    monkeypatch.setattr(store_module, "CLEARING_SECONDS", 60.0)
+    pasted, order = threading.Event(), []
+    inject, save = desk.inject, instance.store.save
 
     def paste(text: str, **how: object) -> object:
         order.append("pasted")
         pasted.set()
         return inject(text, **how)
 
-    def clear() -> None:  # never broken off: the recording began as the copying did
-        given_up.append(instance.store.clear_remains(lambda: False))
-        over.set()
-
-    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: connect(*a, **{"factory": Held, **k}))
     monkeypatch.setattr(desk, "inject", paste)
     monkeypatch.setattr(instance.store, "save", lambda **row: (order.append("try"), save(**row))[1])
-    threading.Thread(target=clear, daemon=True).start()
-    assert copying.wait(20)
+    ended = _held_copying(
+        monkeypatch, instance, pasted, lambda: (time.sleep(1), order.append("copied"))
+    )
     done, _path = _dictate(instance)
-    assert over.wait(20) and given_up == [""]
-    assert order == ["try", "pasted", "copied", "try"] and desk.text == {desk.at: SAID}
+    assert ended() and order == ["try", "pasted", "copied", "try"]
+    assert desk.text == {desk.at: SAID}
     (row,) = instance.store.search(limit=5)
     assert (row["id"], row["text"], row["status"]) == (done["transcript_id"], SAID, "pasted")
     assert notices == [] and "error" not in {pill.get("kind") for pill in pills}
+
+
+def test_a_copying_that_takes_too_long_is_not_waited_out(out, monkeypatch) -> None:  # noqa: F811
+    """The next dictation waits for this one's turn to end. What the user is told is true."""
+
+    instance, desk, pills, notices = out
+    for owner, name in (
+        (finishing, "SAVE_WAIT_SECONDS"),
+        (finishing, "SAVE_LATE_SECONDS"),
+        (store_module, "CLEARING_SECONDS"),
+    ):
+        monkeypatch.setattr(owner, name, 0.1)
+    answered = threading.Event()
+    ended = _held_copying(monkeypatch, instance, answered, lambda: None)
+    done, path = _dictate(instance)
+    answered.set()
+    why = "Talkies was tidying up its History"
+    assert done["status"] == "pasted" and desk.text == {desk.at: SAID}
+    assert _unsaved(notices) == [f"Pasted, but not in History: {why}. The sound is kept"]
+    assert pills[-1]["detail"] == why and path.is_file()
+    assert ended() and instance.store.search(limit=5) == []
 
 
 def test_only_its_own_clearing_is_waited_for_longer(old: Path, monkeypatch) -> None:
