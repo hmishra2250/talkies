@@ -6,7 +6,7 @@ function updateDictionary() {
   const list = region("dict");
   if (!list) return;
   const suggested = region("app-learned");
-  if (suggested) suggested.innerHTML = projectOffer() + appLearnedCard();
+  if (suggested) draw(suggested, projectOffer() + appLearnedCard());
   updateMisspelled();
   updateProjects();
   const all = S.settings?.replacements || [];
@@ -16,15 +16,15 @@ function updateDictionary() {
     ? all.filter((r) => `${r.phrase} ${r.replacement}`.toLowerCase().includes(q))
     : all;
   if (!items.length) {
-    list.innerHTML = `<div class="grp"><p class="empty">${all.length ? "Nothing matches." : "No words yet. Add a name or term Talkies gets wrong, and it’s spelled your way from then on."}</p></div>`;
+    draw(list, `<div class="grp"><p class="empty">${all.length ? "Nothing matches." : "No words yet. Add a name or term Talkies gets wrong, and it’s spelled your way from then on."}</p></div>`);
     return;
   }
-  list.innerHTML = `<div class="grp dict"><div class="row hdr"><span>Write</span><span>When it hears</span><span class="u">Used</span><span></span></div>${items
+  draw(list, `<div class="grp dict"><div class="row hdr"><span>Write</span><span>When it hears</span><span class="u">Used</span><span></span></div>${items
     .map(
       (r) =>
         `<div class="row"><span class="w">${esc(r.replacement)}</span><span class="h">${r.phrase === r.replacement ? "Close spellings" : `“${esc(r.phrase)}”`}</span><span class="u">${fmt(r.used || 0)}×</span><button type="button" class="icon-btn" data-action="dict-remove" data-phrase="${esc(r.phrase)}" aria-label="Remove ${esc(r.replacement)}" title="Remove">${svg("x")}</button></div>`,
     )
-    .join("")}</div>`;
+    .join("")}</div>`);
 }
 
 function updateSnippets() {
@@ -32,15 +32,15 @@ function updateSnippets() {
   if (!list) return;
   const all = S.settings?.snippets || [];
   if (!all.length) {
-    list.innerHTML = "";
+    draw(list, "");
     return;
   }
-  list.innerHTML = `<div class="grp dict snips"><div class="row hdr"><span>When you say</span><span>Talkies writes</span><span></span></div>${all
+  draw(list, `<div class="grp dict snips"><div class="row hdr"><span>When you say</span><span>Talkies writes</span><span></span></div>${all
     .map(
       (s) =>
         `<div class="row"><span class="w">“${esc(s.trigger)}”</span><span class="h x">${esc(s.expansion)}</span><button type="button" class="icon-btn" data-action="snip-remove" data-trigger="${esc(s.trigger)}" aria-label="Remove ${esc(s.trigger)}" title="Remove">${svg("x")}</button></div>`,
     )
-    .join("")}</div>`;
+    .join("")}</div>`);
 }
 
 async function updateSnippet(trigger, expansion) {
@@ -90,13 +90,10 @@ function updateMisspelled() {
   if (!box) return;
   const offers = S.misspelled?.offers || [];
   // Drawn again only when the list has changed, so that what is typed or ticked in it stays.
-  const drawn = JSON.stringify(offers);
-  if (box.innerHTML && box.dataset.drawn === drawn) return;
-  box.dataset.drawn = drawn;
-  box.innerHTML = offers.length
+  paint("misspelled", offers.length
     ? `<div class="sh"><h2>Talkies keeps misspelling these</h2></div><div class="grp">${offers.map(misspelledForm).join("")}</div>
       <p class="note">Found in your History, on this computer. Correct the spelling if it is wrong, and leave ticked what should be written so from now on. Nothing is added until you press Add.</p>`
-    : "";
+    : "");
 }
 
 const FORMS_SHOWN = 8;
@@ -188,14 +185,14 @@ function updateProjects() {
   const left = ({ heard, written }) =>
     `<div class="row"><span class="w">“${esc(heard)}”</span><span class="h">Left as you say it, not ${esc(written)}</span><button type="button" class="icon-btn" data-action="project-word" data-heard="${esc(heard)}" aria-label="Write ${esc(written)} again" title="Remove">${svg("x")}</button></div>`;
   const list = folders.map(row).join("") + off.map(left).join("");
-  region("project-list").innerHTML = list ? `<div class="grp dict snips">${list}</div>` : "";
+  draw(region("project-list"), list ? `<div class="grp dict snips">${list}</div>` : "");
   const kept = S.projects.projects || 0;
   const used = S.projects.used || {};
-  region("project-note").innerHTML = [
+  draw(region("project-note"), [
     "When you dictate into a terminal or editor working in one of these folders, names are spelled as that project spells them. They stay on this computer.",
     kept ? `Names of ${fmt(kept)} ${plural(kept, "project")} are kept. <button type="button" class="link" data-action="project-clear">Delete them</button>` : "",
     used.dictations ? `They spelled ${fmt(used.names)} ${plural(used.names, "word")} in ${used.dictations === 1 ? "the one dictation" : `${fmt(used.spelled)} of the ${fmt(used.dictations)} dictations`} made there.` : "",
-  ].filter(Boolean).join(" ");
+  ].filter(Boolean).join(" "));
 }
 
 // In History: which words were written as one of the project's names, each to be left as said.

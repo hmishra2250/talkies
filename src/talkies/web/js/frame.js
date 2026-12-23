@@ -56,14 +56,14 @@ function gradient() {
 function renderNav() {
   const counts = navCounts();
   nativeSync();
-  nodes.nav.innerHTML = NAV.map(
+  draw(nodes.nav, NAV.map(
     ([key, , icon]) =>
       `<button type="button" class="nav-item${key === "settings" ? " end" : ""}" data-page="${key}"${
         key === S.page ? ' aria-current="page"' : ""
       }>${svg(icon)}<span>${esc(pageLabel(key))}</span>${
         counts[key] ? `<span class="count">${counts[key]}</span>` : ""
       }</button>`,
-  ).join("");
+  ).join(""));
 }
 
 /* The toolbar (the header bar on GNOME): title, subtitle and the page's own controls. In the
@@ -169,7 +169,7 @@ function renderTools() {
     const field = nodes.tools.querySelector(`[data-input="${spec.action}"]`);
     if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>`;
     const slot = nodes.tools.querySelector('[data-region="filter"]');
-    if (slot) slot.innerHTML = spec.filter ? filterTool(spec.filter) : "";
+    if (slot) draw(slot, spec.filter ? filterTool(spec.filter) : "");
   }
 }
 
@@ -178,9 +178,9 @@ function renderHeader() {
   nodes.pageSub.textContent = pageSubtitle();
   nodes.pageSub.hidden = !nodes.pageSub.textContent;
   const item = reading();
-  nodes.toolbarLeft.innerHTML = item || S.page === "left" || S.page === "todos"
+  draw(nodes.toolbarLeft, item || S.page === "left" || S.page === "todos"
     ? `<button type="button" class="icon-btn" data-action="reading-back" aria-label="Back" title="Back">${svg("back")}</button>`
-    : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`;
+    : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`);
   renderTools();
   nativeSync();
 }
@@ -312,7 +312,7 @@ function renderBanner() {
   }
   nodes.banner.hidden = !html;
   nodes.banner.dataset.tone = tone;
-  if (html) nodes.banner.innerHTML = html;
+  if (html) draw(nodes.banner, html); // said again, and its button replaced, only when it changes
 }
 
 const PERMISSION_LABELS = {

@@ -3,6 +3,7 @@ page bridge, its look, and how the package launches it. Runs on any host; gi is 
 
 import ast
 import json
+import re
 import subprocess
 import sys
 import time
@@ -435,6 +436,14 @@ def test_a_toast_on_its_own_keeps_the_sub_page_and_its_back_button() -> None:
     assert scripts == [] and waiting.pending == "notes" and not waiting.ready
 
 
+def test_an_error_is_told_apart_from_what_passes() -> None:
+    # It is shown until it is dismissed: the only word on a setting that went back.
+    bridge, _, _ = make_bridge()
+    bridge.receive({"toast": {"text": "Couldn’t save that", "tone": "error"}})
+    bridge.receive({"toast": {"text": "Copied", "tone": "ok"}})
+    assert bridge.errors == ["Couldn’t save that"] and bridge.toasts == ["Copied"]
+
+
 def test_the_page_loads_only_once_the_address_answers_as_talkies() -> None:
     asked: list[tuple[str, object]] = []
     loads: list[str] = []
@@ -639,6 +648,30 @@ def test_window_css_sets_the_type_and_the_sidebar_wash() -> None:
     assert 'font-family: "Atkinson Hyperlegible Next"' in light
     assert "rgba(255,255,255,0.5)" in light and "rgba(255,255,255,0.04)" in dark
     assert "@define-color accent_bg_color #85CED1;" in dark
+
+
+def test_bigger_text_makes_all_of_the_windows_own_text_bigger() -> None:
+    sizes = [
+        [float(size) for size in re.findall(r"font-size: ([\d.]+)px", css)]
+        for css in (gnome_window.window_css(False), gnome_window.window_css(False, size=2.0))
+    ]
+    assert sizes[0] and sizes[1] == [size * 2 for size in sizes[0]]
+
+
+def test_the_text_size_is_kept_between_starts(tmp_path: Path) -> None:
+    path = tmp_path / "talkies" / "text-size"
+    assert gnome_window.load_text_size(path) == 1
+    size = 1.0
+    for expected in (1.1, 1.25, 1.5, 1.75, 2, 2):
+        size = gnome_window.next_text_size(size, 1)
+        assert size == expected
+    gnome_window.save_text_size(size, path)
+    assert gnome_window.load_text_size(path) == 2
+    assert gnome_window.next_text_size(size, -1) == 1.75
+    assert gnome_window.next_text_size(size, 0) == 1 == gnome_window.next_text_size(1.0, -1)
+    path.write_text("40")
+    assert gnome_window.load_text_size(path) == 1
+    assert gnome_window.text_size_path({"XDG_STATE_HOME": str(tmp_path)}) == path
 
 
 def test_sections_match_the_page_keys() -> None:

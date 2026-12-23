@@ -38,6 +38,23 @@ async function copyLive(body) {
   }
 }
 
+// The transcript is drawn again with each line, so a screen reader is given the new lines alone, in
+// a place of their own. What was said before the panel opened is there to be read, not announced.
+let linesSaid = { meeting: null, keys: new Set() };
+
+function sayNewLines(live) {
+  const place = region("lp-said");
+  if (!place) return;
+  const key = (seg) => `${seg.speaker} ${seg.start}`;
+  const first = linesSaid.meeting !== live.started_at;
+  if (first) linesSaid = { meeting: live.started_at, keys: new Set() };
+  const fresh = (live.segments || []).filter((seg) => !linesSaid.keys.has(key(seg)));
+  if (!fresh.length) return;
+  for (const seg of fresh) linesSaid.keys.add(key(seg));
+  if (first) return;
+  place.textContent = fresh.map((seg) => [speakerLabel(seg, live.voices), seg.text].filter(Boolean).join(": ")).join(" ");
+}
+
 function liveShape() {
   return S.live?.active ? `live ${S.live.started_at}` : `idle ${S.meetings?.[0]?.id ?? ""}`;
 }
@@ -52,7 +69,7 @@ function mountLive() {
       <div class="lp-head"><span data-region="lp-dot"></span><b data-region="lp-title"></b><span class="aside" data-region="lp-clock"></span><span data-region="lp-pause"></span>
         <span class="seg flat lp-copy" role="group" aria-label="Copy the transcript"><button type="button" data-action="lp-copy" title="Copy the meeting so far">${svg("copy")}All</button><button type="button" data-action="lp-copy" data-minutes="5" title="Copy the last 5 minutes">Last 5 min</button></span></div>
       <div class="live-audio-warning" role="status" data-region="live-audio-warning" hidden></div>
-      <div class="lines lp-lines" data-region="lp-lines" aria-live="polite"></div>
+      <div class="lines lp-lines" data-region="lp-lines"></div><p class="sr-only" data-region="lp-said" aria-live="polite"></p>
       <details class="lp-speakers" data-region="lp-speakers" hidden><summary>Speakers</summary><div data-region="lp-speaker-fields"></div></details>
       <div class="lp-chat">${chatPanel({ started_at: S.live.started_at })}</div>${LIVE_MCP}</div>`;
   } else {
@@ -89,11 +106,12 @@ function updateLive() {
     if (clock) clock.textContent = `${live.paused ? "Paused at " : ""}${fmtDur(live.elapsed)}`;
     for (const [name, html] of [["lp-dot", recordingDot(live.paused)], ["lp-pause", pauseButton(Boolean(live.paused), { small: true })]]) {
       const place = region(name);
-      if (place && place.dataset.html !== html) place.innerHTML = place.dataset.html = html;
+      draw(place, html);
     }
     const lines = region("lp-lines");
     if (lines) {
       updateLiveLines(lines, live, { copy: true });
+      sayNewLines(live);
     }
     const speakers = region("lp-speakers");
     if (speakers) speakers.hidden = !Object.keys(live.voices || {}).some((key) => key.startsWith("them-"));

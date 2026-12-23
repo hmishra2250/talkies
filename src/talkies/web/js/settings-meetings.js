@@ -212,7 +212,7 @@ function calendarGroup(settings) {
     );
     if (calendar.source === "ics") {
       rows.push(
-        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button>${calendar.address ? `<button type="button" class="btn" data-action="calendar-remove">Remove</button>` : ""}</span></form>`,
+        `<form class="fr calform" data-form="calendar-ics"><span><b>Address</b><span class="s">${calendar.address ? `Using ${esc(calendar.address)}. ` : ""}An https:// address, or the full path of an .ics file. A private address (Google Calendar’s “secret address in iCal format”) lets anyone who has it read the calendar: it stays in Talkies’ settings on ${where()}.</span></span><span class="acts"><input class="field" name="address" data-input="calendar-ics" value="${esc(S.calAddress)}" placeholder="https://…/basic.ics" aria-label="Calendar address" autocomplete="off" spellcheck="false"><button type="submit" class="btn">Save</button>${calendar.address ? `<button type="button" class="btn" data-action="calendar-remove">Remove</button>` : ""}</span></form>`,
       );
     }
   }
@@ -253,6 +253,7 @@ async function setCalendar(key, value) {
   try {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
+    if (key === "calendar_ics") S.calAddress = "";
   } catch (error) {
     showToast(error.message, "error");
     updatePage();

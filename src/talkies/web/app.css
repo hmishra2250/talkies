@@ -53,6 +53,7 @@
   --warm: #8a5a44;
   --ok: #2f7a57;
   --danger: #a8392a;
+  --onDanger: #ffffff;
   --gl: rgba(255, 255, 255, 0.15);
   --glEdge: rgba(255, 255, 255, 0.75);
   --glRim: rgba(22, 46, 48, 0.07);
@@ -75,6 +76,7 @@
     --warm: #ffbe98;
     --ok: #6fcb9c;
     --danger: #ff9c8a;
+    --onDanger: #182324;
     --gl: rgba(255, 255, 255, 0.05);
     --glEdge: rgba(255, 255, 255, 0.22);
     --glRim: rgba(255, 255, 255, 0.08);
@@ -1200,7 +1202,10 @@ html[data-skin="gnome"] .addform.xform textarea.field { min-height: 56px; }
   z-index: 30;
   animation: fade-in var(--t-pane) var(--ease);
 }
-.toast[data-tone="error"] { background: var(--danger); color: #fff; }
+.toast[data-tone="error"] { display: flex; align-items: center; gap: 10px; padding-right: 8px; background: var(--danger); color: var(--onDanger); }
+.toast[hidden] { display: none; }
+.toast button { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; }
+.toast button svg { width: 13px; height: 13px; }
 @keyframes fade-in { from { opacity: 0; } }
 
 /* ---------- narrower windows ---------- */

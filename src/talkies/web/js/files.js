@@ -63,14 +63,16 @@ function chooseFileButton() {
 
 // Redrawn whole only when its rows or buttons change: progress moves every second, and the
 // keyboard may be on Cancel.
+const filesShown = new WeakMap();
+
 function paintFiles() {
   if (S.page !== "history") return;
   const slot = region("files");
   if (!slot) return;
   const shape = JSON.stringify(S.files.map((job) => [job.id, job.state, job.transcript_id]));
-  if (slot.dataset.shape !== shape) {
-    slot.innerHTML = filesList();
-    slot.dataset.shape = shape;
+  if (filesShown.get(slot) !== shape) {
+    draw(slot, filesList());
+    filesShown.set(slot, shape);
     return;
   }
   for (const job of S.files) {

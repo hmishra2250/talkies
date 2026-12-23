@@ -77,6 +77,23 @@ Meetings you marked private are never on Home or in the list, nor are discarded 
 in **Insights**. The last line says whether anything of yours has left this computer, and links to
 the record.
 
+### By keyboard, and with bigger text
+
+A page can be drawn again while you use it, as a dictation arrives or a recording begins. The field
+you are typing or dictating in stays as it is until you leave it, and elsewhere the keyboard stays
+where it was.
+
+- **History's list** is one stop for Tab. The arrow keys, Home and End move among its rows, Enter
+  opens one, and Tab goes on to the item shown.
+- **A recording's bars** are a slider: the arrow keys move 5 seconds, Page Up and Page Down 30,
+  Home and End to either end. A screen reader says the time.
+- **While a meeting is transcribed live**, the live panel's page gives a screen reader each new line
+  once.
+- **An error** stays until you dismiss it (⌘. on a Mac) or another message takes its place, and is
+  read out.
+- **Bigger text:** ⌘ and + or − on a Mac (Ctrl on Linux), up to 200%, and with 0 back to normal.
+  Both windows keep the size. On a Mac the toolbar's title and search stay as they are.
+
 ## What Talkies keeps
 
 One choice covers the audio of dictations, voice notes and meetings, and the voices you name. It is
@@ -2021,6 +2038,7 @@ uses the model at once, without a restart.
 | Names from the projects you allow (0600); the folders asked about | `~/.local/state/talkies/projects/`; `~/.local/state/talkies/project-folders.json` |
 | Misspelled names you turned down (0600) | `~/.local/state/talkies/dictionary-offers.json` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
+| How big the window's text is (Linux) | `~/.local/state/talkies/text-size` |
 | How far setup got | `~/.local/state/talkies/setup.json` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 

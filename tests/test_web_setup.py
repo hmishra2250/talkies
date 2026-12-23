@@ -1133,6 +1133,30 @@ return { ticked, finished, open_, refused: part("todo-list").includes('class="me
     ]
 
 
+def test_the_open_list_has_a_to_do_as_soon_as_its_meeting_is_written_up(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + TODOS
+        + """
+await open();
+go("todos");
+await H.advance(0);
+const before = listed();
+const written = { text: "You: write to Ben", done: false, whose: "you", ...from2 };
+const todos = [written, ...H.routes["/api/todos"]().items];
+H.routes["/api/todos"] = () => ({ ok: true, days: 30, items: todos });
+H.routes["/api/transcripts/4"] = () =>
+  ({ ok: true, item: { id: 4, mode: "meeting", metadata: {} } });
+await refreshWritten([4]);
+return { before, after: listed() };
+""",
+    )
+    assert result["before"] == ["You: call the venue"]
+    assert result["after"] == ["You: write to Ben", "You: call the venue"]
+
+
 @pytest.mark.parametrize(
     ("recall", "expected"),
     [
