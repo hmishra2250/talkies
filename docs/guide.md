@@ -628,7 +628,7 @@ talkies import superwhisper --undo    # take it out again, except what you've wo
 
 | App | What comes over | Written against |
 | --- | --- | --- |
-| Superwhisper | words, replacements, dictations, meetings with speakers, notes and summaries, recordings; from its modes, a formal or casual tone and your own prompts | 2.18, and notes on 3.0.2 |
+| Superwhisper | words, replacements, dictations, meetings with speakers, notes and summaries, recordings; from its modes, plain dictation, your own prompts, and a formal or casual tone | 2.18, and notes on 3.0.2 |
 | VoiceInk | words, replacements, dictations, recordings | 2.30 |
 | MacWhisper | dictations, meetings with speakers, transcribed files | 15.10 |
 | Handy (macOS and Linux) | words, dictations, transcribed files, recordings | 0.10.3 |
@@ -645,8 +645,16 @@ as nothing, or the import says what it couldn't read; look at the examples befor
   you've changed since stays, and so does a transcript you've worked on: corrected, titled, put in
   a folder, given notes, written up, made private, or changed in any other way. Talkies says how
   many stay, and deleting those is a separate choice (`--undo --worked-on`) that can't be undone.
-- **Prompts are off by default** and come over only as [transforms](#transforms) you run by name.
-  Scripts, API keys and switching by website never come over.
+  A mode you've changed, or given a shortcut or an app, stays too.
+- **Modes are off by default.** Superwhisper's plain dictation and your own prompts become
+  [modes](#modes) here, with no shortcut, and none is your default. Nothing is sent until you use
+  one; its prompt is then run by the model under [Edit text with](#who-edits-text), and with
+  Claude Code or Codex that means your words leave the computer. The apps a mode switches on in
+  are a second choice, made with the modes (`--also modes,apps`): an app that has a mode here
+  keeps it, and apps aren't added later to a mode already brought over. A prompt of more than
+  4,000 characters is listed as staying behind, not cut. Superwhisper's own kinds, such as Message
+  and Email, bring only a formal or casual tone: their prompts aren't in its files. Scripts, API
+  keys, a prompt's examples, translating to English and switching by website never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,
   Recordings, so a dictation's audio older than Talkies would keep isn't copied. Choose them with
   the transcripts: audio isn't added later to a transcript already here.

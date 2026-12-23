@@ -7047,7 +7047,9 @@ class TalkiesService:
 
     def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
         if command == "import":
-            return importers.handle(request, self.config, self.store, self._remove_imported)
+            return importers.handle(
+                request, self.config, self.store, self._remove_imported, self.modes.update
+            )
         if command == "models":
             return self.models()
         if command == "speech_settings":
