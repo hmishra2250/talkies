@@ -1381,7 +1381,7 @@ every measurement are in [meetings.md](meetings.md).
   - **Finds answers by meaning** (Settings › Meetings, off by default) also finds lines that share
     no word with the question. It downloads a model once, when you press the button (207 MB, from
     Hugging Face), then reads the last 90 days of your meetings on this computer, in the
-    background and only on mains power: about two minutes of processor time for an hour of talk.
+    background and only on mains power: per hour of talk, about 3 minutes of an Apple M5's processor.
     Older meetings are found by their words alone, unless you turn on **Reads older meetings too**;
     the page says which are not read yet. Turning it off deletes what it kept of them.
     In a test with invented meetings, and questions often worded differently from the answer, a line
