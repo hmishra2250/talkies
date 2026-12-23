@@ -73,6 +73,7 @@ from . import (
     roman,
     second_key,
     shadow,
+    shapes,
     shortfall,
     speech_model,
     stepback,
@@ -141,7 +142,7 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .dictionary_offers import DictionaryOffers
-from .edit_contract import contract_for
+from .edit_contract import Contract, contract_for
 from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
@@ -263,6 +264,7 @@ from .transforms import (
     cloud_editor,
     find_transform,
     instruction_for,
+    model_here,
     rewrite,
     run_cancellable,
     timeout_seconds,
@@ -325,6 +327,7 @@ KEPT_ON_RETRY = (
     "chat_thread",  # the meeting's chat goes on with the new transcript
     "pauses",
     "file",  # the file it was made from (files.py)
+    "shapes",  # each knows the text it was written from (shapes.py)
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
     "voices",
@@ -1144,6 +1147,7 @@ class TalkiesService:
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self.second = second_key.SecondKey(self)  # corrections of the last dictation
         self.reader = readback.Reader(self)
+        self.shapes = shapes.Shapes(self)
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
@@ -4211,12 +4215,15 @@ class TalkiesService:
         item: tuple[int | None, str] | None = None,
         told: str | None = None,
         keep: tuple[str, ...] = (),
+        contract: Contract | None = None,
+        edit: _Edit | None = None,
     ) -> Rewrite | None:
         """The dictation rewritten before it is pasted, by the edit provider; None when nothing
         asks for it (no model is asked anything then). ``item``: the dictation, for the record of
         what left this computer (_left_item). ``told``: the company a page said the words would go
         to ("" for none); it raises if another would get them. Which rewrite: _rewrite_asked.
         ``keep``: numbers in the text that have to come back in it (while_talking.markers).
+        ``contract`` and ``edit``: a voice note's shape (shapes.py), and how it is stopped.
         """
 
         behavior = self.config.behavior
@@ -4256,6 +4263,7 @@ class TalkiesService:
             label,
             detail=app_label(app_name or app),
             announce=announce,
+            edit=edit,
             cloud=cloud is not None,
         ) as edit:
             result = rewrite(
@@ -4271,13 +4279,17 @@ class TalkiesService:
                 cloud=cloud,
                 cancel=edit.cancel,
                 gate=outbound.about(
-                    edit.gate, "rewrite", words=outbound.words(text), items=[item] if item else []
+                    edit.gate,
+                    "shape" if contract else "rewrite",
+                    words=outbound.words(text),
+                    items=[item] if item else [],
                 ),
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
                 guard=behavior.check_edits,
                 writes=str(extra.get("writes") or ""),
                 keep=keep,
+                contract=contract,
             )
         if result.fallback:
             why = result.metadata.get("error") or result.fallback
@@ -4399,6 +4411,17 @@ class TalkiesService:
             edits = [edit for edit in self._edits if edit.allowed is not None]
         for edit in edits:
             edit.stop()
+
+    def new_edit(self) -> _Edit:
+        """An edit whose Stop is asked for before the model begins (shapes.py)."""
+
+        return _Edit()
+
+    def local_editor(self) -> str:
+        """The model on this computer that would edit text now, "" when none runs."""
+
+        behavior = self.config.behavior
+        return model_here(find_model, behavior.notes_model_url, behavior.notes_model)
 
     def _edit_text(
         self,
@@ -7902,8 +7925,8 @@ class TalkiesService:
 
     def copy_transcript(self, transcript_id: int, what: str = "text") -> dict[str, Any]:
         """Put a transcript, a meeting's written notes (``what="notes"``), what the user noted
-        in it (``what="mine"``) or a dictation's shadow version (``what="shadow"``) on the
-        clipboard."""
+        in it (``what="mine"``), a dictation's shadow version (``what="shadow"``) or a voice
+        note's shape (``what="shape:list"``) on the clipboard."""
 
         item = self.store.get(transcript_id)
         if what in {"notes", "mine"}:
@@ -7921,6 +7944,8 @@ class TalkiesService:
             text = record.get("text") if isinstance(record.get("text"), str) else ""
             if not text.strip():
                 raise ValueError("This dictation has no shadow version")
+        elif what.startswith("shape:"):
+            text = shapes.text_of(item, what.removeprefix("shape:"))
         else:
             if not item or not str(item["text"]):
                 raise ValueError("Transcript is unavailable or empty")
@@ -9083,6 +9108,12 @@ class TalkiesService:
                 return self.set_option(str(request["key"]), request.get("value"))
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command in shapes.COMMANDS:
+            # Outside the operation lock: a model may take a minute, and dictation goes on.
+            try:
+                return self.shapes.handle(request)
+            except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command in readback.COMMANDS:
             # Outside the operation lock: Stop means now, whatever else is under way.
             try:
@@ -9339,7 +9370,9 @@ class TalkiesService:
                 what = request.get("what")
                 return self.copy_transcript(
                     int(request["transcript_id"]),
-                    str(what) if what in {"notes", "mine", "shadow"} else "text",
+                    str(what)
+                    if what in {"notes", "mine", "shadow"} or str(what).startswith("shape:")
+                    else "text",
                 )
             if command == "project_names":
                 return self.project_words.command(request)

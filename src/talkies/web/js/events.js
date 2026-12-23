@@ -20,6 +20,10 @@ async function onClick(event) {
     await PROOF_ACTIONS[action](target);
     return;
   }
+  if (SHAPE_ACTIONS[action]) {
+    await shapeAction(action, target);
+    return;
+  }
   if (action.startsWith("set-")) {
     settingsAction(action, target);
     return;
@@ -220,7 +224,7 @@ async function onClick(event) {
       }
       break;
     case "copy":
-      if (item) await copyItem(item);
+      if (item) await copyItem(item, shapeShown(item) ? `shape:${shapeShown(item)}` : "text");
       break;
     case "copy-notes":
       if (item) await copyItem(item, "notes");
@@ -230,6 +234,7 @@ async function onClick(event) {
       break;
     case "edit":
       S.editing = true;
+      shaping.view = null; // what is corrected is what was said
       S.draft = null;
       updateHistory();
       region("detail")?.querySelector("textarea")?.focus();

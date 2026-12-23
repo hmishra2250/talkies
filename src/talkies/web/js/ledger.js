@@ -96,6 +96,7 @@ const WHY = {
   chat: "To answer in a meeting’s chat",
   edit: "To edit text you selected",
   rewrite: "To rewrite a dictation",
+  shape: "To write a voice note another way",
   shadow: "To clean up a dictation a second time",
   send_to: "Send to",
   model: "A download",

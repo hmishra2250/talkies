@@ -166,8 +166,8 @@ function onItemMenu(event) {
 /* ---------- the keys ---------- */
 
 // As pressing its button does.
-function doItem(action) {
-  const button = { dataset: { action }, closest: (what) => (what === "[data-action]" ? button : null) };
+function doItem(action, data = {}) {
+  const button = { dataset: { action, ...data }, closest: (what) => (what === "[data-action]" ? button : null) };
   return onClick({ target: button });
 }
 
@@ -204,9 +204,9 @@ function itemKey(event) {
   let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === "Delete") key = "Backspace"; // both of a Mac's, and a PC's own
   else if (key === "Backspace" && !mac()) return false;
-  const command = key === "m" ? { action: "item-more" } : itemCommands(item).find((one) => one.key === key);
+  const command = shapeKey(item, key) || (key === "m" ? { action: "item-more" } : itemCommands(item).find((one) => one.key === key));
   if (!command || (!free && key.length > 1) || (!free && key === " ")) return false;
-  if (!event.repeat && !command.busy) doItem(command.action);
+  if (!event.repeat && !command.busy) doItem(command.action, command.shape ? { shape: command.shape } : {});
   return take();
 }
 
@@ -218,7 +218,7 @@ function onRowDrag(event) {
   if (!row || !event.dataTransfer) return;
   const id = Number(row.dataset.id);
   const several = S.multi.size > 1 && S.multi.has(id);
-  const texts = S.hist.items.filter((item) => (several ? S.multi.has(item.id) : item.id === id)).map((item) => item.text).filter((text) => text?.trim());
+  const texts = S.hist.items.filter((item) => (several ? S.multi.has(item.id) : item.id === id)).map((item) => shapeText(item)).filter((text) => text?.trim());
   if (!texts.length) {
     event.preventDefault();
     return;

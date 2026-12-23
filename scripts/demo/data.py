@@ -93,6 +93,47 @@ WEIGHTS = {
 }
 MODES = {"Ghostty": "exact"}
 
+# What the made-up model says (serve.py, --model): (how the note begins, what is asked) -> answer.
+SHAPES = {
+    ("So thinking about search", "Tidy this voice note"): (
+        "When I look for something I said, I almost never remember the words. I remember where I "
+        "was and roughly when. So the first thing should be the time and the app, and then the "
+        "words.\n\nIf I type a name it should show me the person, not every line where the name "
+        "comes up.\n\nIt should be instant. If I have to press Return it has already lost."
+    ),
+    ("So thinking about search", "as a list"): (
+        "- I almost never remember the words, I remember where I was and roughly when\n"
+        "- First the time and the app, and then the words\n"
+        "- If I type a name, show the person, not every line where the name comes up\n"
+        "- Instant: if I have to press Return it has already lost"
+    ),
+    ("So thinking about search", "as a message"): (
+        "I've been thinking about search. When I look for something I said, I almost never "
+        "remember the words, I remember where I was and roughly when. So I'd like it to show the "
+        "time and the app first, and then the words.\n\nIf I type a name, it should show me the "
+        "person, not every line where the name comes up. And it should be instant: if I have to "
+        "press Return, it has already lost."
+    ),
+    ("So thinking about search", "coding agent"): (
+        "Change the search page so that I find something I said by where I was and roughly when, "
+        "as I almost never remember the words.\n\n"
+        "- Show the time and the app first, and then the words\n"
+        "- If I type a name, show the person, not every line where the name comes up\n"
+        "- It should be instant: results must not wait for Return"
+    ),
+    ("Okay I think I understand it now", "as a message"): (
+        "I understand the sync bug now. The lease expires while the upload is still running, so "
+        "a second worker picks it up after 30 seconds. That's why we only see it with big files. "
+        "The fix is to renew the lease from the upload loop, not from a timer."
+    ),
+    ("Okay I think I understand it now", "coding agent"): (
+        "Fix the sync queue so that the lease is renewed from the upload loop, not from a "
+        "timer.\n\n"
+        "- The lease expires while the upload is still running, so a second worker picks it up\n"
+        "- We only see it with big files"
+    ),
+}
+
 NOTES = [
     (
         "What I want from the search page",

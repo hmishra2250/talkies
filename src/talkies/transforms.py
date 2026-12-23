@@ -179,9 +179,10 @@ def edit_consent(company: str, program: str, caveat: str = "") -> str:
         f"Text you ask Talkies to edit is sent to {company} through {program}, with the "
         "instruction for it: the selection and your spoken instruction in Command Mode, the "
         "selection or dictation for a transform, dictations into apps you set a rewrite for, "
-        "dictations in a mode with a rewrite, every dictation at the Polished cleanup level, and "
-        "what you said in a dictation you rewrite again from History. Nothing else is sent: no "
-        "audio, meetings or other history."
+        "dictations in a mode with a rewrite, every dictation at the Polished cleanup level, "
+        "what you said in a dictation you rewrite again from History, and a voice note you want "
+        "written another way, each time you say so. Nothing else is sent: no audio, meetings or "
+        "other history."
     )
     return f"{consent} {caveat}" if caveat else consent
 
@@ -192,6 +193,16 @@ def cloud_editor(
     """The CLI chosen to edit text, or None when it isn't installed."""
 
     return cli_provider(provider_id, model=model, find=find)
+
+
+def model_here(find: Callable[..., LocalModel | None], url: str, model: str) -> str:
+    """The name of the model on this computer that would edit text now, "" when none does."""
+
+    try:
+        local = find(url, model, timeout=FIND_TIMEOUT)
+    except (ValueError, OSError, HTTPException):
+        return ""
+    return str(local.model) if local is not None else ""
 
 
 def instruction_for(app: str | None, transforms: dict[str, str]) -> tuple[str, str] | None:
@@ -269,6 +280,7 @@ def rewrite(
     guard: bool = True,
     writes: str = "",
     keep: tuple[str, ...] = (),
+    contract: Contract | None = None,
 ) -> Rewrite:
     """Apply ``instruction`` to the dictation, within ``timeout`` seconds.
 
@@ -286,6 +298,7 @@ def rewrite(
 
     ``keep``: the numbers in the text ("[1]") that stand for what was copied while it was said
     (while_talking.py). An answer without each of them, once, is held back, with ``guard`` or not.
+    ``contract``: what may change, where the instruction is Talkies' own (shapes.py).
     """
 
     started = time.perf_counter()
@@ -299,7 +312,8 @@ def rewrite(
     # Polished may only tidy; what else may change is read from the user's own instruction.
     polish = record.get("kind") == "polish"
     try:
-        contract, unchecked = TIDY if polish else _contract(instruction, writes), False
+        allowed = contract or (TIDY if polish else _contract(instruction, writes))
+        contract, unchecked = allowed, False
     except Exception as exc:
         LOG.warning("Reading an instruction failed: %s", type(exc).__name__)
         contract, unchecked = REWORD, True

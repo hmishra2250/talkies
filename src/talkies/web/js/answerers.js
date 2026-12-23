@@ -27,11 +27,17 @@ answererSheet.addEventListener("close", () => window.clearTimeout(answering.time
 
 async function answererAction(action) {
   if (action !== "answerers-open") return false;
-  Object.assign(answering, { found: null, busy: "", error: "", say: "" });
+  await openAnswerers();
+  return true;
+}
+
+// ``local``: a model to write a voice note another way (shapes.js), so only those of this computer:
+// who else edits text is chosen in Settings, which says what is sent.
+async function openAnswerers({ local = false } = {}) {
+  Object.assign(answering, { found: null, busy: "", error: "", say: "", local });
   drawAnswerers();
   answererSheet.showModal();
   await lookForAnswerers();
-  return true;
 }
 
 function closeAnswerers() {
@@ -77,12 +83,18 @@ function answererRow(one) {
 function drawAnswerers() {
   const found = answering.found;
   const group = (leaves) => `<div class="grp">${found.filter((one) => one.leaves === leaves).map(answererRow).join("")}</div>`;
-  const body = found
+  const here = found && answering.local
+    ? `${group(false)}<p class="note">Claude Code or Codex can write instead, and send the note to their makers. <button type="button" class="link" data-page-link="settings" data-setting="edit_provider" data-do="close">Choose them in ${esc(pageLabel("settings"))}</button></p>`
+    : "";
+  const body = here || (found
     ? `<h3>Your words stay on ${where()}</h3>${group(false)}<h3>Sends the lines a question is about</h3>${group(true)}
       <p class="note">The one you use also writes up your meetings, and for that it is given the whole transcript. Private meetings never leave ${where()}.</p>`
-    : `<p class="note">${answering.error ? esc(answering.error) : `Looking at what is on ${where()}…`}</p>`;
+    : `<p class="note">${answering.error ? esc(answering.error) : `Looking at what is on ${where()}…`}</p>`);
   const focus = answererSheet.contains(document.activeElement) ? document.activeElement : null;
-  const html = `<h2>Choose what answers</h2><p class="lead">A model reads the lines your question is about, and answers from them.</p>${body}${
+  const head = answering.local
+    ? `<h2>A model to write with</h2><p class="lead">It turns a voice note into a message or a prompt. It runs on ${where()}, and your words stay here.</p>`
+    : '<h2>Choose what answers</h2><p class="lead">A model reads the lines your question is about, and answers from them.</p>';
+  const html = `${head}${body}${
     found && answering.error ? `<p class="note err" role="alert">${esc(answering.error)}</p>` : ""
   }<div class="acts sheet-end"><button type="button" class="btn" data-do="close">Close<kbd class="k">esc</kbd></button></div>`;
   if (answering.html === html) return;
@@ -109,7 +121,8 @@ async function answererDo(what, id) {
       await useAnswerer(one);
       if (nobodyAnswers()) throw new Error(`${one.name} didn’t answer. Try again`);
       closeAnswerers();
-      backToQuestion();
+      if (answering.local) await loadShaper({ fresh: true });
+      else backToQuestion();
       return;
     }
   } catch (error) {

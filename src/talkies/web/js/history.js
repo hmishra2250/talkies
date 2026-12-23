@@ -99,6 +99,7 @@ function updatePane({ flying = false } = {}) {
 function fillPane(item, chatting = null) {
   updateChat(chatting);
   loadAgain(item);
+  if (canShape(item)) loadShaper();
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item && !longOne(item)) loadPeaks(item);
 }
@@ -475,11 +476,16 @@ function detailCard(item) {
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
   const at = S.at?.id === item.id ? S.at : null;
-  const text = segments.length
+  const shape = shapeShown(item);
+  const text = shape
+    ? shapeCard(item, shape)
+    : segments.length
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices, { at: at?.kind === "said" ? at : null, play: Boolean(item.audio_path) })}</div>`
     : `<div class="txt lit-in" data-said="${item.id}">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
-  return card(`${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
+  if (shape) note = ""; // how what was said was made: it isn't shown
+  const above = shape ? "" : `${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}`;
+  return card(`${shapesRow(item)}${fileNote(item)}${above}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
     ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
     ${long ? sendShown(item) : ""}
     ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}

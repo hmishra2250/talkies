@@ -2276,3 +2276,38 @@ html[data-skin="gnome"] .pp-line kbd { color: var(--ink1); }
 .pp-words { max-width: 62ch; font-size: 16px; line-height: 25px; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
 .pp-words.heard { font-size: 14px; line-height: 21px; color: var(--ink2); }
 .pp-sheet .cite-pop { display: none; } /* the line itself stands below the answer */
+
+/* ---------- One voice note, several shapes (shapes.js) ---------- */
+.nsh { margin: 14px 0 0; }
+.nsh .seg { max-width: 100%; }
+.nsh .seg button { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px 0 10px; }
+.nsh .seg kbd, html[data-skin="gnome"] .nsh .seg kbd { min-width: 0; height: 15px; padding: 0 4px; border-radius: 4px; font-size: 10.5px; line-height: 15px; font-weight: 400; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.nsh .seg button[aria-pressed="true"] { font-weight: 500; } /* as wide as the others: nothing moves */
+html[data-skin="gnome"] .nsh .seg button[aria-pressed="true"] { font-weight: 600; }
+.nsh .seg [aria-busy="true"] { color: var(--ink1); }
+.nsh .seg kbd { flex: none; }
+@container card (max-width: 480px) {
+  html[data-skin] .nsh .seg button { gap: 4px; padding-left: 7px; padding-right: 6px; }
+  html[data-skin] .nsh .seg kbd { padding: 0; box-shadow: none; }
+}
+@container card (max-width: 540px) {
+  html[data-skin="gnome"] .nsh .seg button { gap: 4px; padding-left: 8px; padding-right: 7px; font-size: 13px; }
+  html[data-skin="gnome"] .nsh .seg kbd { padding: 0; box-shadow: none; }
+}
+@container card (max-width: 420px) { html[data-skin] .nsh .seg { height: auto; border-radius: 14px; flex-wrap: wrap; } html[data-skin] .nsh .seg button { min-height: 24px; } }
+.sheet .lead + .grp { margin-top: 16px; }
+.nsh-say { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 28px; margin: 10px 0 0; font-size: 12.5px; line-height: 18px; color: var(--ink2); }
+.nsh-say.lit { color: var(--ink1); }
+.nsh-card { margin: 12px 0 0; padding: 12px 14px 14px; border-radius: 10px; background: var(--hover); font-size: 13px; line-height: 19px; }
+.nsh-card > p { margin: 0; max-width: 62ch; }
+.nsh-card > .acts { margin: 12px 0 0; }
+.nsh-held .txt { margin: 10px 0 0; padding-left: 12px; border-left: 2px solid var(--hair); font-size: 15px; line-height: 23px; }
+.nsh-text .stale { margin: 14px 0 -4px; }
+html[data-skin] .it-card .nsh + .txt, html[data-skin] .nsh-text .txt { margin-top: 16px; }
+.txt[class*="nsh-"] { white-space: normal; }
+.txt[class*="nsh-"] > * { margin: 0; }
+.txt[class*="nsh-"] > * + * { margin-top: 12px; }
+.txt[class*="nsh-"] ul { padding-left: 18px; }
+.txt[class*="nsh-"] li { padding-left: 2px; }
+.txt[class*="nsh-"] li + li { margin-top: 5px; }
+.txt[class*="nsh-"] li::marker { color: var(--ink2); }

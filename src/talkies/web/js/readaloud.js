@@ -66,7 +66,10 @@ function readAloudGroup(options) {
 
 // A meeting's notes, when it has any; else what was said.
 const canRead = (item) => S.settings?.options?.read_key !== undefined && Boolean(item?.text) && !["failed", "cancelled"].includes(item.status);
-const readOut = (item) => item && readAloud({ transcript_id: item.id, ...(item.metadata?.summary ? { text: item.metadata.summary } : {}) });
+const readOut = (item) => {
+  const text = shapeShown(item) ? shapeText(item) : item?.metadata?.summary;
+  return item && readAloud({ transcript_id: item.id, ...(text ? { text } : {}) });
+};
 
 async function readAloud(what) {
   try {
