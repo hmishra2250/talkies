@@ -310,13 +310,6 @@ def quiet() -> None:
     webbrowser.open = lambda *_args, **_kwargs: True
     mac_keys.request_permission = macos.request_permission = lambda _name: None
     ocr.request_permission = lambda: "denied"
-    # Nor does it listen, or show the live panel of the Talkies in the menu bar.
-    daemon.toggle_live_panel = lambda *_args: {"ok": True}
-
-    def deaf(self, *_args, **_kwargs):
-        raise RuntimeError("The demo doesn't listen")
-
-    daemon.TalkiesService._start_recorder = deaf
     FirstRun.ask_to_paste = lambda _self: {"ok": True}
     daemon.TalkiesService._permissions = lambda self: {
         "accessibility": True,
@@ -333,6 +326,14 @@ def quiet() -> None:
         return connect(self, address)
 
     socket.socket.connect = local_only
+
+    # What the window's commands (⌘K) ask for: it neither listens, nor shows the live panel of the Talkies in the menu bar.
+    daemon.toggle_live_panel = lambda *_args: {"ok": True}
+
+    def deaf(self, *_args, **_kwargs):
+        raise RuntimeError("The demo doesn't listen")
+
+    daemon.TalkiesService._start_recorder = deaf
 
 
 def main() -> None:
