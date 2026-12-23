@@ -278,7 +278,7 @@ let settings = { replacements: [], snippets: [], notes_provider: "local",
     dictation_audio_retention_days: 14, max_dictation_minutes: 10,
     clipboard_restore_delay_ms: 350, transform_timeout_seconds: 4,
     model_idle_timeout_seconds: 1800, notes_model_url: "", notes_model: "",
-    notes_provider_model: "", note_key: "n", talk_button: "off" } };
+    notes_provider_model: "", talk_button: "off", note_key: "n" } };
 H.routes["/api/settings"] = () => ({ ok: true, settings });
 H.routes["/api/options"] = ({ body }) => {
   const where = body.key in settings.switches ? "switches" : "options";
