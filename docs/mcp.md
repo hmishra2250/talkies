@@ -94,8 +94,10 @@ for the line each item came from:
   (no line found for it)
 ```
 
-- The quote is the transcript line that shares most of the item's words. It is a place to look,
-  not proof. "No line found for it" can mean the write-up put it in other words, or made it up.
+- The quote is from the transcript line the item rests on, found by its words. Its numbers, dates
+  and names have to have been said there too, and an action item has to have been taken on by whoever
+  it names. It is a place to look, not proof. "No line found for it" can mean the write-up put it in
+  other words, or made it up.
 - A meeting without a write-up is marked **unconfirmed**: these are lines that sound like a
   decision ("we've decided", "we'll go with") or like someone taking something on ("I'll send",
   "can you review"). Questions, conditions and proposals ("should we", "if", "maybe", "I think we

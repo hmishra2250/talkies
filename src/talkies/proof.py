@@ -961,7 +961,10 @@ class Transcript:
             return True
         if len(one.held) < FEWEST or one.fit < PROBABLE:
             return False
-        if one.share < ALL and (self._turned(one, claim) or not one.promised):
+        turned = self._turned(one, claim)
+        if turned and one.first == one.last:  # it says the opposite, in the same words
+            return False
+        if one.share < ALL and (turned or not one.promised):
             return False
         # Names and dates alone say who and when, not what: it takes three to stand for a line.
         # Nor does one word beside a name: "Ravi" and "launch" are in half of what was said.
@@ -977,11 +980,14 @@ class Transcript:
         spoken = [_plain(self.said[at].text) for at in range(one.first, one.last + 1)]
         if claim.against:
             return not any(_AGAINST.search(text) for text in spoken)
-        return any(
-            _AGAINST.search(sentence) and any(key in _keys(sentence)[0] for key in claim.terms)
-            for text in spoken
-            for sentence in _SENTENCE_END.split(text)
-        )
+        no: set[str] = set()
+        yes: set[str] = set()
+        for text in spoken:
+            for sentence in _SENTENCE_END.split(text):
+                said = _keys(sentence)[0] & claim.terms.keys()
+                (no if _AGAINST.search(sentence) else yes).update(said)
+        # "Nine use it every day. One uses it less, and two have stopped": "use" is a yes too.
+        return bool(no - yes)
 
     def _two(self, claim: _Claim, windows: list[_Window]) -> list[_Window]:
         """Two passages that hold the line between them: a line of two parts, each with words of
@@ -1047,7 +1053,18 @@ class Transcript:
                 turns[-1] = Piece(text, before.start, piece.end, piece.speaker)
             else:
                 turns.append(piece)
-        main = max(carried, key=lambda at: carried[at])
+        # Whoever is to do it, where they speak there: not the one who asked them.
+        owner = {part for part in claim.owner.split() if len(part) > 1}
+        theirs = [
+            at
+            for at in carried
+            if (
+                self.said[at].speaker == "You"
+                if claim.owner == "you"
+                else owner & self.speakers[at]
+            )
+        ]
+        main = max(theirs or carried, key=lambda at: carried[at])
         return Place(tuple(turns), self.said[main].speaker, main)
 
 

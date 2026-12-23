@@ -169,6 +169,23 @@ def test_a_question_is_heard_with_its_answer() -> None:
     assert [turn.text for turn in place.turns] == [said[0][1], said[1][1]]
 
 
+def test_who_promised_leads_and_not_who_asked() -> None:
+    said = [
+        ("Maya", "Is anyone still using the old webhook endpoint?"),
+        ("You", "Two callers. I'll warn everybody before it goes."),
+    ]
+    (place,) = prove("You: warn everybody using the old webhook endpoint", "actions", said).places
+    assert place.speaker == "You"
+    assert [turn.speaker for turn in place.turns] == ["Maya", "You"]
+
+
+def test_a_no_beside_it_is_not_a_no_to_it() -> None:
+    said = [("Priya", "Nine of the twelve use it every day. One uses it less, and two stopped.")]
+    assert prove("Nine of twelve people use it every day", "", said).places
+    said = [("Priya", "The nine of twelve don't use it every day.")]
+    assert not prove("Nine of twelve people use it every day", "", said).places
+
+
 def test_a_line_of_two_parts_may_rest_on_two_places_and_never_more() -> None:
     filler = [("Ana", f"Then something else came up about the garden, part {n}.") for n in range(9)]
     said = [

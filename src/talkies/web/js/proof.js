@@ -64,6 +64,12 @@ function listenForPassages() {
     });
   }
   document.addEventListener("keydown", todoListKey);
+  // With a finger there is no pointing at a line: a tap on its words does it.
+  const touch = window.matchMedia?.("(hover: none)");
+  nodes.page.addEventListener("click", (event) => {
+    if (!touch?.matches || event.target.closest("button, a")) return;
+    event.target.closest(".proofs .pf")?.querySelector(".pf-b")?.click();
+  });
 }
 
 /* ---------- where the lines were said ---------- */
@@ -114,7 +120,7 @@ function proofButton(id, n, { who = false, stop = true, words = "" } = {}) {
   const label = [time, speaker].filter(Boolean).join(" ") || "Source";
   const name = `proof-${id}-${n}`;
   const named = words ? ` aria-labelledby="${words} ${name}"` : "";
-  return `<button type="button" class="pf-b" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}" aria-expanded="${isHeard(id, n)}"${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span></button>`;
+  return `<button type="button" class="pf-b${place ? "" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}" aria-expanded="${isHeard(id, n)}"${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span></button>`;
 }
 
 function proofCard(id, n) {
@@ -198,7 +204,10 @@ async function pressProof(id, n, p) {
     const playing = playPassage({ id }, place.start, place.end, key);
     updatePage();
     await playing;
-  } else if (again) S.heard = null; // nothing to play: the second press puts the words away
+  } else {
+    stopPassage(); // another line's
+    if (again) S.heard = null; // nothing to play: the second press puts the words away
+  }
   updatePage();
 }
 
