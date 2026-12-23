@@ -48,6 +48,12 @@ def test_a_meeting_called_that_comes_before_a_newer_one_where_it_was_said(store)
     assert found["total"] == 3
 
 
+def test_a_voice_note_s_title_is_marked_as_a_meeting_s_is(store) -> None:
+    _save(store, 1, "the price is right", "note", metadata={"title": "Walk home, pricing"})
+    (row,) = finding.find(store, "pric")["titled"]
+    assert row["found"] == {"where": "title", "passage": ["Walk home, ", "pric", "ing"]}
+
+
 def test_a_row_carries_what_it_shows_and_not_the_transcript(store) -> None:
     ident = _save(store, 1, "The harbour. " + "And so on. " * 500, app_name="Slack")
 

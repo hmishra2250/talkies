@@ -77,14 +77,19 @@ def _row(row: dict[str, Any], words: tuple[str, ...]) -> dict[str, Any]:
         "edited": bool(row.get("edited_at")),
         "metadata": metadata,
     }
-    where = found.found_all(whole, words) if words else None
+    title = found.title(metadata)
+    where = None
+    if words and all(fold(word) in fold(title) for word in words):
+        where = {"where": "title", "passage": found.around_all(title, words)}
+    elif words:
+        where = found.found_all(whole, words)
     begins = " ".join(text[: BEGINS_CHARS * 2].split())
     if len(begins) > BEGINS_CHARS:
         begins = begins[:BEGINS_CHARS].rsplit(" ", 1)[0] + "…"
     return {
         "id": int(row["id"]),
         "mode": mode,
-        "title": found.title(metadata),
+        "title": title,
         "app_name": str(row.get("app_name") or "") or None,
         "created_at": str(row.get("created_at") or ""),
         "begins": begins,

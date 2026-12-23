@@ -90,44 +90,52 @@ const SETTING_ALSO = {
   meeting_detection: ["automatic", "zoom", "teams"], recorder: ["ffmpeg"], keep_dictation_audio: ["storage"], other_sound: ["music", "duck"],
 };
 
-function plainText(html) {
+function htmlText(html) {
   return String(html || "").replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 }
 
 // The page's HTML, cut where a heading (.sh) or a row (.fr) begins: a row's title is its first
 // <b>, what it says about itself its .s, its control known by data-key or data-input.
-function settingRows(html) {
+function drawnSettings(html) {
   const rows = [];
   let group = "";
   for (const piece of String(html || "").split(/(?=<[a-z]+ class="(?:sh|fr)[ "])/)) {
     if (/^<\w+ class="sh[ "]/.test(piece)) {
-      group = plainText(piece.match(/<h2[^>]*>([\s\S]*?)<\/h2>/)?.[1]) || group;
+      group = htmlText(piece.match(/<h2[^>]*>([\s\S]*?)<\/h2>/)?.[1]) || group;
       continue;
     }
     if (!/^<\w+ class="fr[ "]/.test(piece)) continue;
-    const name = plainText(piece.match(/<b\b[^>]*>([\s\S]*?)<\/b>/)?.[1]);
+    const name = htmlText(piece.match(/<b\b[^>]*>([\s\S]*?)<\/b>/)?.[1]);
     if (!name || rows.some((row) => row.name === name && row.group === group)) continue;
-    rows.push({ name, group, about: plainText(piece.match(/<span class="s[ "][^>]*>([\s\S]*?)<\/span>/)?.[1]), key: (piece.match(/data-key="([^"]+)"/) || piece.match(/data-input="([^"]+)"/))?.[1] || "" });
+    rows.push({ name, group, about: htmlText(piece.match(/<span class="s[ "][^>]*>([\s\S]*?)<\/span>/)?.[1]), key: (piece.match(/data-key="([^"]+)"/) || piece.match(/data-input="([^"]+)"/))?.[1] || "" });
   }
   return rows;
 }
 
 function settingCommands() {
+  // Settings in panes has all its rows by name, drawn or not, and lands on one by itself.
+  if (typeof showSetting === "function") {
+    return settingRows().filter((row) => row.id && row.title).map((row) => ({
+      id: `setting ${row.id}`, name: row.title, group: row.paneName, about: row.detail,
+      also: [SETTING_WORDS[row.id] || ""], setting: true, run: () => goSetting(row),
+    }));
+  }
   let html = "";
   try {
     html = settingsPage();
   } catch {
     return []; // not loaded yet
   }
-  return settingRows(html).map((row) => ({ ...row, id: `setting ${row.key || row.name}`, also: SETTING_ALSO[row.key] || [], setting: true, run: () => goSetting(row) }));
+  return drawnSettings(html).map((row) => ({ ...row, id: `setting ${row.key || row.name}`, also: SETTING_ALSO[row.key] || [], setting: true, run: () => goSetting(row) }));
 }
 
 /* Settings, at this very row, tinted for a moment with its control in focus. What Settings still
    loads above it moves it: it is looked for again until that has settled, unless the reader has
    gone elsewhere. */
 async function goSetting(row) {
+  if (typeof showSetting === "function") return showSetting(row.id);
   const isIt = (el) => {
-    const title = plainText(el.querySelector("b")?.innerHTML);
+    const title = htmlText(el.querySelector("b")?.innerHTML);
     return row.name ? title === row.name : Boolean(el.querySelector(`[data-key="${row.key}"], [data-input="${row.key}"]`));
   };
   S.group = row.group || "";
@@ -156,7 +164,7 @@ async function goSetting(row) {
 
 function settingGroup(el) {
   const heads = [...nodes.page.querySelectorAll(".sh h2")].filter((head) => head.compareDocumentPosition(el) & 4);
-  return plainText(heads.at(-1)?.innerHTML);
+  return htmlText(heads.at(-1)?.innerHTML);
 }
 
 /* ---------- rows ---------- */
@@ -178,7 +186,7 @@ function commandRow(command, by = "") {
   };
 }
 
-// What fits the page, at most so many: the rest is a word away.
+// What fitsName the page, at most so many: the rest is a word away.
 const HERE = 6;
 function rowsHere() {
   const here = COMMANDS.filter((command) => command.here && can(command) && command.here());
@@ -198,23 +206,25 @@ function rowsNow(typed) {
   const add = (row, fit, kind, id) => all.push({ row, fit, kind, used: howUsed(id), order: all.length });
   for (const command of COMMANDS) {
     if (command.hidden || !can(command)) continue;
-    const fit = fits(typed, { name: commandName(command), also: command.also });
+    const fit = fitsName(typed, { name: commandName(command), also: command.also });
     // "Copy" by itself doesn't say what, once it isn't under "This dictation".
     const by = fit?.by || (command.group === THIS ? `This ${thingName(openThing())}` : "");
     if (fit) add(commandRow(command, by), fit, command.rare ? 1.5 : 0, command.id);
     // "exact" finds the mode itself, not only the command that switches modes.
     if (!command.choices || !command.short) continue;
     for (const choice of command.choices()) {
-      const good = fits(typed, { name: choice.name, also: [command.short, ...(command.also || [])], own: true });
+      const good = fitsName(typed, { name: choice.name, also: [command.short, ...(command.also || [])], own: true });
       if (good && good.tier <= OTHER_NAME) add({ ...choice, id: `${command.id} ${choice.id}`, detail: command.short }, good, 0.5, choice.id);
     }
   }
   for (const page of pageCommands()) {
-    const fit = fits(typed, page);
+    const fit = fitsName(typed, page);
     if (fit) add(commandRow(page, fit.by), fit, 1, page.id);
   }
+  const commands = new Set(all.map((one) => one.row.name));
   for (const setting of settingCommands()) {
-    const fit = fits(typed, setting);
+    if (commands.has(setting.name)) continue; // the command by that name does it from here
+    const fit = fitsName(typed, setting);
     if (fit) add(commandRow(setting), fit, 2, setting.id);
   }
   all.sort((a, b) => a.fit.tier - b.fit.tier || b.used - a.used || a.kind - b.kind || a.fit.at - b.fit.at || a.order - b.order);
@@ -296,10 +306,10 @@ function setAside() {
   nativePost({ aside: true });
 }
 
-function bringBack() {
+function bringBack(taken = false) {
   delete root.dataset.aside;
   nodes.app.inert = false;
-  nativePost({ aside: false });
+  nativePost({ aside: false, taken });
   const { at, range } = heldFocus || {};
   heldFocus = null;
   // The page may have been drawn again meanwhile: the same field, where it is now.
@@ -393,5 +403,8 @@ const openKeySheet = () => SHEET.show();
 function listenForKeys() {
   if (compactView) return; // the live panel, over a call: its few buttons have no keys
   document.addEventListener("keydown", onWindowKey);
-  window.addEventListener("hashchange", () => wentTo(S.page));
+  window.addEventListener("hashchange", () => {
+    if (PALETTE.isOpen()) PALETTE.close(true); // gone elsewhere from the window's own sidebar
+    wentTo(S.page);
+  });
 }

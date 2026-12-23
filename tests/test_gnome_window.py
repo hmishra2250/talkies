@@ -864,3 +864,45 @@ def test_the_live_panel_keeps_its_size(tmp_path: Path) -> None:
     path.write_text("9 99999")
     assert gnome_window.load_live_panel_size(path) == (360, 520)
     assert gnome_window.live_panel_size_path({"XDG_STATE_HOME": str(tmp_path)}) == path
+
+
+def test_the_window_s_keys_go_to_the_page_s_commands(tmp_path) -> None:
+    from test_web_app import run_page
+
+    from talkies.gnome_window import COMMAND_KEYS
+
+    bridge, _, scripts = make_bridge()
+    bridge.open(URL, None)
+    bridge.command("note")
+    assert scripts == []  # nothing to do it yet
+    bridge.command("page meetings")
+    assert bridge.pending == "meetings"
+    bridge.receive({"page": "meetings"})
+    bridge.command("page history")
+    assert "talkiesCommand" in scripts[-1] and '"page history"' in scripts[-1]
+
+    # Each is one of the page's, on the key the page shows for it.
+    known = run_page(
+        tmp_path,
+        "return Object.fromEntries(allCommands().map((one) => [one.id, one.keys || []]));",
+        search="?shell=native&skin=gnome",
+    )
+    named = {"mod+[": "bracketleft", "mod+,": "comma", "mod+/": "slash"}
+    for _action, command, keys in COMMAND_KEYS:
+        shown = [
+            "<Control>" + named.get(key, key.removeprefix("mod+").replace("shift+", "<Shift>"))
+            for key in known[command]
+            if key.startswith("mod+")
+        ]
+        assert set(shown) & set(keys), (command, shown, keys)
+    every = [key for _action, _command, keys in COMMAND_KEYS for key in keys]
+    assert len(every) == len(set(every))
+
+
+def test_the_window_steps_back_while_the_palette_is_open_and_keeps_its_sub_page() -> None:
+    bridge, _, _ = make_bridge()
+    bridge.receive({"page": "history", "title": "Slack", "back": True})
+    bridge.receive({"aside": True})
+    assert bridge.aside and bridge.back and bridge.heading()[0] == "Slack"
+    bridge.receive({"aside": False, "taken": True})
+    assert not bridge.aside

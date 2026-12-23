@@ -4,7 +4,7 @@
    asks ``source`` for its rows, and knows nothing of the rest of the page, so that it can also be
    the whole of a small window of its own.
 
-   source.now(typed): rows known at once, best first. With nothing typed: what fits the place.
+   source.now(typed): rows known at once, best first. With nothing typed: what fitsName the place.
    source.later(typed): a promise of { rows, note }, for what has to be looked up. They go under
      the others, which never move for them.
    source.last(typed): the row that always stands at the foot, or null.
@@ -54,14 +54,15 @@ function makePalette(host, source) {
     part("field").focus();
   }
 
-  function close() {
+  // ``taken``: for a row whose work begins now, so nobody is given the cursor back.
+  function close(taken = false) {
     if (!p.open) return;
     window.clearTimeout(p.timer);
     p.open = false;
     p.turn += 1; // an answer on its way finds nobody waiting
     host.hidden = true;
     host.innerHTML = "";
-    source.closed();
+    source.closed(taken);
   }
 
   function showStep() {
@@ -192,7 +193,7 @@ function makePalette(host, source) {
       light(true);
       return;
     }
-    close();
+    close(true);
     row.run();
   }
 
@@ -206,8 +207,9 @@ function makePalette(host, source) {
   function onKey(event) {
     if (event.isComposing) return;
     const plain = !event.metaKey && !event.altKey;
-    const down = event.key === "ArrowDown" || (event.ctrlKey && event.key === "n");
-    const up = event.key === "ArrowUp" || (event.ctrlKey && event.key === "p");
+    const control = mac() && event.ctrlKey; // as in every field of a Mac; elsewhere Ctrl+N is a command
+    const down = event.key === "ArrowDown" || (control && event.key === "n");
+    const up = event.key === "ArrowUp" || (control && event.key === "p");
     if (plain && (down || up)) move(down ? 1 : -1);
     else if (event.key === "Enter") take(lit());
     else if (event.key === "Escape") p.step ? back() : close();
@@ -242,15 +244,16 @@ function makePalette(host, source) {
   return { open, close, isOpen: () => p.open, rows, lit, take, again: look };
 }
 
-/* ---------- which of the names fits what was typed ---------- */
+/* ---------- which of the names fitsName what was typed ---------- */
 
 function foldName(text) {
   return String(text || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[’']/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-// One letter wrong, missing, too many, or two swapped.
+// One letter wrong, missing, too many, or two swapped. Of five letters or more: "pric" is on its
+// way to "price", not a slip for "priv".
 function nearly(typed, word) {
-  if (typed.length < 4 || typed[0] !== word[0]) return false;
+  if (typed.length < 5 || typed[0] !== word[0]) return false;
   const near = (a, b) => {
     let i = 0;
     while (i < a.length && a[i] === b[i]) i += 1;
@@ -281,7 +284,7 @@ const EXACT = 0, STARTS = 1, OTHER_NAME = 2, NEARLY = 3, ABOUT_IT = 4;
    name for it (also: ["trash", "bin"]), nearly its name, or a word of what is said about it. null:
    it doesn't. ``own``: a word of its own name has to be there (a choice, found by its command's
    other names, would bring all the others with it). */
-function fits(typed, { name, also = [], about = "", own = false }) {
+function fitsName(typed, { name, also = [], about = "", own = false }) {
   const q = foldName(typed);
   const n = foldName(name);
   if (!q) return null;
@@ -307,7 +310,7 @@ function fits(typed, { name, also = [], about = "", own = false }) {
 function among(choices, typed) {
   if (!typed) return choices;
   return choices
-    .map((row) => [row, fits(typed, row)])
+    .map((row) => [row, fitsName(typed, row)])
     .filter(([, fit]) => fit)
     .sort(([, a], [, b]) => a.tier - b.tier || a.at - b.at)
     .map(([row]) => row);

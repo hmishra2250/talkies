@@ -94,7 +94,8 @@ S.settings = { replacements: [], snippets: [], background: "rich", switches: {} 
 mod("k");
 await H.advance(0);
 const first = {};
-for (const text of ["dark", "trash", "insights", "vocabulary", "rvn", "updats", "zzzz"]) {
+const all = ["dark", "trash", "insights", "vocabulary", "rvn", "updats", "pric", "zzzz"];
+for (const text of all) {
   typed(text);
   first[text] = ids()[0] || "";
 }
@@ -108,6 +109,7 @@ return first;
         "vocabulary": "word",
         "rvn": "note",  # Record a Voice Note
         "updats": "updates",
+        "pric": "",  # on its way to "price": not taken for a slip in "privacy"
         "zzzz": "",
     }
 
@@ -258,7 +260,7 @@ def test_settings_are_found_in_the_rows_as_they_are_drawn(tmp_path: Path) -> Non
     result = palette(
         tmp_path,
         """
-return settingRows(`<div class="sh" data-region="group Sound"><h2>Sound &amp; cues</h2></div>
+return drawnSettings(`<div class="sh" data-region="group Sound"><h2>Sound &amp; cues</h2></div>
   <div class="grp"><div class="fr"><span><b>Plays a sound</b>
   <span class="s">When it <i>starts</i></span></span>
   <button data-action="toggle" data-key="sound_cues"></button></div>
@@ -416,3 +418,33 @@ return { rows: names().slice(-2), written: JSON.stringify([...store.values()]) }
     assert result["rows"] == ["Modes", "Redundancies"]
     assert "Redundancies" not in result["written"]
     assert "between us" not in result["written"]
+
+
+def test_settings_in_panes_and_the_list_s_keys_are_taken_from_their_owners(tmp_path: Path) -> None:
+    result = palette(
+        tmp_path,
+        """
+const shown = [];
+globalThis.SETTING_WORDS = { background: "theme dark" };
+globalThis.showSetting = (id) => shown.push(id);
+globalThis.settingRows = () => [
+  { id: "background", title: "Background", detail: "Behind the pages", paneName: "General" },
+];
+globalThis.keyName = (key) => key.toUpperCase();
+globalThis.itemCommands = () => [{ action: "edit", key: "f" }];
+S.page = "history";
+S.hist.items = [{ id: 7, mode: "dictation", status: "pasted", text: "hello", metadata: {} }];
+S.sel = 7;
+mod("k");
+typed("theme");
+const row = PALETTE.rows().find((one) => one.id === "setting background");
+PALETTE.take(row);
+mod("k");
+typed("fix a word");
+return { shown, detail: row.detail, keys: PALETTE.lit().keys };
+""",
+    )
+    assert isinstance(result, dict)
+    assert result["shown"] == ["background"]
+    assert result["detail"] == "Settings, General"
+    assert ">F<" in result["keys"]

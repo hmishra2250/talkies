@@ -122,7 +122,7 @@ async function setNeverSend(on) {
   updatePage();
 }
 
-function saveFormats(item) {
+function fileFormats(item) {
   return [["txt", "Text"], ["md", "Markdown"], ...(!item.edited && item.metadata?.segments?.length ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
 }
 
@@ -162,7 +162,7 @@ const COMMANDS = [
   { id: "write-up", group: THIS, name: "Write up the notes", also: ["summarise", "summarize", "summary", "minutes"], icon: "note", when: () => canWriteUp(openThing()), here: () => true, detail: () => S.notesModel?.model || "", run: () => press("write-up", { id: String(S.sel), with: "local" }) },
   { id: "move", group: THIS, name: "Move to a folder", also: ["file", "project", "organise"], icon: "folder", when: () => Boolean(openThing()), here: () => true, detail: () => openThing()?.folder || "", choices: () => folderChoices([S.sel], openThing()?.folder_id ?? null) },
   { id: "send", group: THIS, name: "Send to an app", also: ["share", "slack", "notion", "webhook", "export"], icon: "out", when: () => isLong(openThing()) && S.destinations.length > 0, run: () => press("send-open") },
-  { id: "save-as", group: THIS, name: "Save as a file", also: ["export", "download", "markdown", "subtitles"], icon: "save", when: () => isLong(openThing()) && Boolean(openThing().text), choices: () => saveFormats(openThing()).map(([format, name]) => ({ id: `save ${format}`, icon: "file", name, run: () => press("save-as", { format }) })) },
+  { id: "save-as", group: THIS, name: "Save as a file", also: ["export", "download", "markdown", "subtitles"], icon: "save", when: () => isLong(openThing()) && Boolean(openThing().text), choices: () => fileFormats(openThing()).map(([format, name]) => ({ id: `save ${format}`, icon: "file", name, run: () => press("save-as", { format }) })) },
   { id: "private", group: THIS, name: () => (openThing()?.metadata?.private ? "Let assistants see it" : "Make it private"), also: ["hide", "secret", "confidential", "private"], icon: "lock", when: () => isLong(openThing()), run: () => press("private", { id: String(S.sel), ...(openThing().metadata?.private ? { on: "1" } : {}) }) },
   { id: "compare", group: THIS, name: "Compare speech models on it", also: ["whisper", "parakeet"], icon: "sliders", when: () => Boolean(openThing()?.audio_path) && openThing().status !== "failed", rare: true, run: () => press("compare-open") },
   { id: "discard", group: THIS, name: "Discard", also: ["trash", "delete", "remove", "bin"], icon: "bin", tone: "del", when: () => Boolean(openThing()) && openThing().status !== "cancelled", here: () => true, detail: () => "Can be restored", run: () => press("discard") },
@@ -191,7 +191,7 @@ const COMMANDS = [
   { id: "pill", group: CHANGE, name: "Put the pill back in its place", also: ["reset the pill", "overlay position"], icon: "again", rare: true, when: () => !S.offline, run: () => press("pill-reset") },
 
   // Talkies itself.
-  { id: "updates", group: ABOUT_APP, name: "Check for updates", also: ["new version", "upgrade", "release"], icon: "again", rare: true, when: () => !S.offline, here: () => S.page === "settings", run: () => { goSetting({ group: "Updates", key: "check_for_updates" }); return updateStep("check"); } },
+  { id: "updates", group: ABOUT_APP, name: "Check for updates", also: ["new version", "upgrade", "release"], icon: "again", rare: true, when: () => !S.offline, here: () => S.page === "settings", run: () => { goSetting({ id: "check_for_updates", key: "check_for_updates", group: "Updates" }); return updateStep("check"); } },
   { id: "setup", group: ABOUT_APP, name: "Go through setup again", also: ["permissions", "first run", "welcome", "onboarding"], icon: "check", rare: true, when: () => !S.offline, run: () => press("setup-open") },
   { id: "import", group: ABOUT_APP, name: "Move from another app", also: ["import", "wispr flow", "superwhisper", "macwhisper"], icon: "save", rare: true, when: () => !S.offline, run: () => press("move-open") },
   { id: "keys", group: ABOUT_APP, name: "Show keyboard shortcuts", also: ["keys", "help", "hotkeys", "cheat sheet"], icon: "kbd", keys: ["?", "mod+/"], rare: true, here: () => S.page === "shortcuts", run: () => openKeySheet() },
@@ -240,7 +240,7 @@ function againChoices(item) {
 // One whose model isn't here changes nothing by itself: Settings says what it would download.
 function setLanguage(value) {
   chooseSpeech("language", value);
-  if (S.speechPending) goSetting({ key: "speech-language", group: "Transcription" });
+  if (S.speechPending) goSetting({ id: "language", key: "speech-language", group: "Transcription" });
 }
 
 function handsFreeCaps() {
@@ -268,8 +268,17 @@ function windowCaps(key) {
   return caps(parts.map((part) => names[part] || part.toUpperCase()), true);
 }
 
+// The keys of the open item belong to its list (item.js), which has them by the same names.
+function itemCaps(command) {
+  if (command.group !== THIS || typeof itemCommands !== "function" || !openThing()) return "";
+  const key = itemCommands(openThing()).find((one) => one.action === command.id)?.key;
+  return key ? caps([keyName(key)], true) : "";
+}
+
 const commandCaps = (command) => {
-  const key = usableKeys(command)[0];
+  const key = usableKeys(command)[0] || "";
+  const ofItem = key ? "" : itemCaps(command);
+  if (ofItem) return ofItem;
   return key ? windowCaps(key) : command.anywhere?.() || "";
 };
 
@@ -298,7 +307,7 @@ function onWindowKey(event) {
 
 function runCommand(command) {
   if (SHEET.isOpen()) SHEET.close();
-  if (command.id !== "palette" && PALETTE.isOpen()) PALETTE.close();
+  if (command.id !== "palette" && PALETTE.isOpen()) PALETTE.close(true);
   usedCommand(command.id);
   return command.run ? command.run() : PALETTE.open({ ...command, name: commandName(command) });
 }
