@@ -77,8 +77,12 @@ def busy_with(service: Any) -> str:
             return RECORDING
     finally:
         service._capture_lock.release()
+    if service._retrying:
+        return "Talkies is transcribing a recording again: restart it when that’s done"
     if service.download.running:
         return "The speech model is still downloading: restart Talkies when it’s here"
+    if service.meaning.download.running:
+        return "The model for Ask is still downloading: restart Talkies when it’s here"
     if service._writing_up or service._separating:
         return "Talkies is still working on a meeting: restart it when that’s done"
     if service.files.busy:

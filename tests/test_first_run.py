@@ -389,6 +389,13 @@ def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:
     assert "meeting" in instance.handle(restart)["error"]
     assert instance.restart_requested is False
     instance._separating.clear()
+    instance._retrying.add(7)  # no lock is held while a recording is transcribed again
+    assert "transcribing a recording again" in instance.handle(restart)["error"]
+    instance._retrying.clear()
+    for download in (instance.download, instance.meaning.download):
+        monkeypatch.setattr(download, "state", "downloading")
+        assert "still downloading" in instance.handle(restart)["error"]
+        monkeypatch.setattr(download, "state", None)
     monkeypatch.setattr(instance.questions, "_current", object())
     assert "coding agent" in instance.handle(restart)["error"]
     monkeypatch.setattr(instance.questions, "_current", None)
