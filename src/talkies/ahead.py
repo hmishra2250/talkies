@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from .live import CUT_WINDOW_SECONDS, SILENCE_RMS, LiveTranscript, Segment, SegmentTranscriber
+from .nano import is_nano
+from .qwen import is_qwen
 
 LOG = logging.getLogger(__name__)
 
@@ -42,6 +44,15 @@ NOISE_FLOOR = 0.0005  # ... and never held to less than this (a muted room is ne
 LEAD_IN = 0.1  # of the pause, left for the next piece to begin with
 # After a pass that took t seconds the next waits 2t: at most a third of the model's time.
 REST = 2.0
+
+
+def suits(engine: Any) -> bool:
+    """Whether the last words are worth hearing ahead with ``engine``: Whisper and Parakeet, for
+    which the text was compared with today's. Nano and Qwen3-ASR take far longer over each pass,
+    and Nano's counts, kept with the dictation, would take in the passes thrown away."""
+
+    model = getattr(getattr(engine, "config", None), "model", None)
+    return bool(model) and not is_nano(model) and not is_qwen(model)
 
 
 @dataclass(frozen=True, slots=True)

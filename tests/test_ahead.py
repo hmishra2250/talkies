@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from test_live import RATE, append, silence, tone, wav_header
+from test_service import FakeTranscriber, service
 
-from talkies.ahead import AheadTranscript
+from talkies import nano, qwen
+from talkies.ahead import AheadTranscript, suits
 from talkies.live import LiveTranscript
 
 
@@ -238,3 +241,44 @@ def test_the_key_let_go_as_a_pass_runs_waits_for_it_and_uses_it(recording) -> No
     threading.Timer(0.05, go_on.set).start()
     assert [segment.text for segment in live.finish()] == ["word"]
     assert len(words.heard) == 1
+
+
+def engine(model: str | None):
+    made = FakeTranscriber()
+    made.config = SimpleNamespace(model=model)
+    made.transcribe_samples = lambda _mono: []
+    return made
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        *(("small.en", True), ("large-v3-turbo", True), ("parakeet-tdt-0.6b-v3", True)),
+        *((nano.MODEL, False), (qwen.MODEL, False), (None, False)),
+    ],
+)
+def test_only_models_compared_this_way_hear_ahead(model, expected) -> None:
+    assert suits(engine(model)) is expected
+    assert suits(FakeTranscriber()) is False  # an engine that doesn't say what it is
+
+
+@pytest.mark.parametrize(
+    ("mode", "model", "expected"),
+    [
+        ("dictation", "small.en", AheadTranscript),
+        ("command", "small.en", AheadTranscript),
+        ("dictation", nano.MODEL, LiveTranscript),
+        ("note", "small.en", LiveTranscript),  # nobody waits for a note
+        ("meeting", "small.en", LiveTranscript),
+    ],
+)
+def test_which_recordings_hear_ahead(tmp_path, monkeypatch, mode, model, expected) -> None:
+    monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = engine(model)
+    monkeypatch.setattr(instance, "_meeting_engine", lambda: (instance.transcriber, None))
+    instance.handle({"command": "start", "mode": mode})
+    try:
+        assert type(instance.active.live) is expected
+    finally:
+        instance.handle({"command": "cancel"})
