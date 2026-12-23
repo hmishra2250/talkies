@@ -38,6 +38,11 @@ const S = {
   appLearned: [],
   appLearnedRevision: null, // the service's learned_revision the list was loaded at
   appLearnedLoading: false,
+  // The folders whose projects' names dictation may use, and the one to ask about
+  // (/api/project-names), with the service's projects_revision they were loaded at.
+  projects: null,
+  projectsRevision: null,
+  projectsLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),

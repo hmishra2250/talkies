@@ -99,6 +99,7 @@ class CleanupProfile:
     # Names as the project in front spells them, for a project the user has allowed
     # (project_terms.py). On its own it reads nothing.
     project_names: bool = False
+    file_mentions: bool = False  # "at file auth provider" -> @src/AuthProvider.tsx, with them
     remove_fillers: bool = False
     remove_verbal_tics: bool = False
     backtrack: bool = False
@@ -126,6 +127,7 @@ class CleanupProfile:
             spoken_commands=behavior.spoken_commands and own_words,
             spoken_code=behavior.spoken_code and dictation,
             project_names=dictation,
+            file_mentions=behavior.file_mentions and dictation,
             remove_fillers=behavior.remove_fillers,
             remove_verbal_tics=behavior.remove_verbal_tics and own_words,
             backtrack=behavior.backtrack and own_words,
@@ -155,8 +157,8 @@ class CleanupProfile:
 # - project_names: "auth provider dot tsx", in a project the user has allowed (project_terms.py);
 # - spell_vocabulary: the user's own dictionary, which corrects the recogniser, not the speaker.
 #
-# Not named here, so as the user has them: replacements (their dictionary too), and "press enter"
-# at the end, which is a key press and not cleanup.
+# Not named here, so as the user has them: replacements (their dictionary too), file mentions, and
+# "press enter" at the end, which is a key press and not cleanup.
 EXACT: dict[str, Any] = {
     "spoken_commands": True,
     "spoken_code": True,

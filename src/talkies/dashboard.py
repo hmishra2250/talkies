@@ -1139,6 +1139,18 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            if parsed.path == "/api/project-names":
+                # An answer about a folder, a word left as said, or the names read so far deleted.
+                payload = self._read_json()
+                request = {
+                    key: payload[key]
+                    for key in ("do", "folder", "rule", "heard", "written")
+                    if payload.get(key) is not None
+                }
+                self._send_json(
+                    self.server.context.service_call({**request, "command": "project_names"})
+                )
+                return
             if parsed.path == "/api/learned/dismiss":
                 # A suggestion from a fix made in another app, answered: added, or not now.
                 payload = self._read_json()
@@ -1335,6 +1347,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/calendar":
             # Settings' Calendar group: the source, and whether it can be read now.
             self._send_json(context.service_call({"command": "calendar_status"}))
+            return
+        if path == "/api/project-names":
+            # The folders whose projects' names may be read, and the one to ask about.
+            self._send_json(context.service_call({"command": "project_names"}))
             return
         if path == "/api/learned":
             # Dictionary entries suggested by fixes made where dictations were pasted.

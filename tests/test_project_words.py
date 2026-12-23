@@ -7,13 +7,14 @@ import time
 from pathlib import Path
 
 import pytest
+from test_service import service
 
-from talkies import project_words
+from talkies import project_folder, project_words
+from talkies.config import Config, load_config
 from talkies.project_names import ProjectNames, _git_program
 from talkies.project_words import (
     ProjectWords,
     folder_to_offer,
-    left_as_said,
     project_of,
     rule_for,
     shown,
@@ -34,6 +35,7 @@ def home(tmp_path: Path, monkeypatch) -> Path:
     home = (tmp_path / "home").resolve()
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     return home
 
 
@@ -41,10 +43,10 @@ class Words(ProjectWords):
     """With the rules a test sets, and how often the user was asked."""
 
     def __init__(self, home: Path, **rules: str) -> None:
-        self.rules: dict[str, str] = dict(rules)
+        self.settings = Config(project_folders=dict(rules))
         self.times = 0
         super().__init__(
-            lambda: self.rules,
+            lambda: self.settings,
             self.ask,
             ProjectNames(home / "state/projects"),
             home / "state/project-folders.json",
@@ -53,9 +55,9 @@ class Words(ProjectWords):
     def ask(self) -> None:
         self.times += 1
 
-    def answer(self, folder: str, rule: str | None) -> None:
-        self.rules = self.answered(folder, rule)
-        self.after_answer(folder)
+    @property
+    def rules(self) -> dict[str, str]:
+        return self.settings.project_folders
 
 
 class TestAsking:
@@ -131,12 +133,10 @@ class TestAsking:
     def test_clearing_keeps_the_answers(self, home: Path) -> None:
         words = Words(home, **{"~/Dev": "names"})
         words.find(repository(home / "Dev/shop"))
-        assert words.clear() == 1
-        assert words.status() == {
-            "offers": [],
-            "folders": [{"folder": "~/Dev", "rule": "names"}],
-            "projects": 0,
-        }
+        assert words.status()["projects"] == 1
+        words.clear()
+        assert words.status()["projects"] == 0
+        assert words.status()["folders"] == [{"folder": "~/Dev", "rule": "names"}]
 
 
 class TestRules:
@@ -176,14 +176,17 @@ class TestRules:
     @pytest.mark.parametrize("folder", ["Dev", "", "~", "/", "~/Dev/..", "~/a\nb"])
     def test_what_cannot_be_allowed(self, home: Path, folder: str) -> None:
         with pytest.raises(ValueError):
-            Words(home).answered(folder, "names")
+            Words(home).answer(folder, "names")
 
     def test_an_answer_replaces_the_one_before(self, home: Path) -> None:
         words = Words(home, **{str(home / "Dev"): "names", "~/Else": "never"})
-        assert words.answered("~/Dev/", "never") == {"~/Dev": "never", "~/Else": "never"}
-        assert words.answered("~/Dev", None) == {"~/Else": "never"}
+        words.answer("~/Dev/", "never")
+        assert words.rules == {"~/Dev": "never", "~/Else": "never"}
+        assert load_config().project_folders == words.rules  # and it is kept
+        words.answer("~/Dev", None)
+        assert words.rules == {"~/Else": "never"}
         with pytest.raises(ValueError):
-            words.answered("~/Dev", "everything")
+            words.answer("~/Dev", "everything")
 
 
 def test_the_folder_asked_about(home: Path) -> None:
@@ -197,12 +200,6 @@ def test_the_folder_asked_about(home: Path) -> None:
     assert shown(folder_to_offer(Path("/srv/shop"))) == "/srv/shop"
 
 
-def test_words_left_as_said() -> None:
-    off = {"Cart  service": "CartService"}
-    assert left_as_said("cart service", off)
-    assert not left_as_said("the cart service", off)
-
-
 def test_a_damaged_list_of_offers_is_started_again(home: Path) -> None:
     words = Words(home)
     for broken in ("{", "[]", json.dumps({"~/Dev": 3})):
@@ -211,3 +208,58 @@ def test_a_damaged_list_of_offers_is_started_again(home: Path) -> None:
         words.status()
     words.find(repository(home / "Dev/shop"))
     assert words.status()["offers"]
+
+
+def test_words_to_leave_as_said_are_kept_and_can_be_taken_back(home: Path) -> None:
+    words = Words(home)
+    kept = words.command({"do": "leave", "heard": "Cart  service", "written": "CartService"})
+    assert kept["off"] == [{"heard": "Cart service", "written": "CartService"}]
+    assert load_config().project_words_off == {"Cart service": "CartService"}
+    assert words.command({"do": "leave", "heard": "cart service"})["off"] == []
+    assert load_config().project_words_off == {}
+    for request in ({"do": "leave", "heard": " "}, {"do": "something"}):
+        with pytest.raises(ValueError):
+            words.command(request)
+
+
+def test_a_dictation_is_spelled_as_the_project_and_the_change_kept(home, monkeypatch) -> None:
+    """Through the service: found as the dictation starts, written, and recorded in History."""
+
+    instance = service(home, monkeypatch)
+    shop = repository(home / "Dev/shop", "src/AuthProvider.tsx")
+    monkeypatch.setattr(project_folder, "working_directory", lambda *_: shop / "src")
+    monkeypatch.setattr(project_folder, "window_title", lambda *_: "")
+    said = "open auth provider dot tsx, thanks"
+    monkeypatch.setattr(instance.transcriber, "transcribe", lambda _: (said, {}))
+    instance.config.behavior.spoken_code = True
+
+    def dictate() -> tuple[str, dict]:
+        instance.handle({"command": "start", "mode": "dictation"})
+        if instance.active.project is not None:
+            instance.active.project.result(timeout=20)
+        done = instance.handle({"command": "stop"})
+        row = instance.store.get(done["transcript_id"])
+        return done["text"], json.loads(row["metadata_json"])
+
+    text, metadata = dictate()
+    assert text == "open auth provider.tsx, thanks"  # not allowed yet
+    assert "project_words" not in metadata
+    asked = instance.handle({"command": "project_names"})
+    assert asked["offers"][0]["folder"] == "~/Dev"
+
+    instance.handle(
+        {"command": "project_names", "do": "folder", "folder": "~/Dev", "rule": "names"}
+    )
+    text, metadata = dictate()
+    assert text == "open AuthProvider.tsx, thanks"
+    assert metadata["project_words"] == [["auth provider.tsx", "AuthProvider.tsx"]]
+
+    instance.handle(
+        {
+            "command": "project_names",
+            "do": "leave",
+            "heard": "auth provider.tsx",
+            "written": "AuthProvider.tsx",
+        }
+    )
+    assert dictate()[0] == "open auth provider.tsx, thanks"

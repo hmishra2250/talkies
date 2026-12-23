@@ -333,37 +333,51 @@ def _ordinary(word: str) -> bool:
     return word.endswith("ies") and language.known_word(word[:-3] + "y")
 
 
+_LETTERS = re.compile(r"[^\W_]+")
+
+
 def apply_project_terms(
     text: str,
     project: Project | None,
     *,
     keep: Iterable[str] = (),
+    leave: Iterable[str] = (),
+    changed: list[tuple[str, str]] | None = None,
     mentions: bool = False,
     directory: Path | None = None,
 ) -> str:
     """The text with what was said as one of the project's names written as that name.
 
-    ``keep`` are the user's own words, which win. With ``mentions``, "at file auth provider"
-    becomes ``@src/AuthProvider.tsx``, which coding agents read as the file itself; the path is
-    from ``directory``, the terminal's, or else from the project's root.
+    ``keep`` are the user's own words, which win, and ``leave`` what they said that they don't
+    want written as a name. Each change is added to ``changed``, as (heard, written).
+
+    With ``mentions``, "at file auth provider" becomes ``@src/AuthProvider.tsx``, which coding
+    agents read as the file itself; the path is from ``directory``, the terminal's, or else from
+    the project's root.
     """
 
     if project is None or not text or not project.by_key:
         return text
     if mentions:
-        text = _mention_files(text, project, directory)
+        text = _mention_files(text, project, directory, changed)
     words = _words(text)
     kept = {word.casefold() for word in keep}
+    left = {" ".join(_LETTERS.findall(phrase.casefold())) for phrase in leave}
     out: list[str] = []
     position = index = 0
     doubtful = 0  # up to this word there is a name that was not surely meant
     while index < len(words):
         written, size = _best_name(text, words, index, project, kept, doubtful)
+        heard = text[words[index].start : words[index + size - 1].end] if written else ""
+        if left and written and " ".join(_LETTERS.findall(heard.casefold())) in left:
+            written = None
         if written is None:
             doubtful = max(doubtful, index + size)
             index += 1
             continue
         out.append(text[position : words[index].start] + written)
+        if changed is not None:
+            changed.append((heard, written))
         position = words[index + size - 1].end
         index += size
     return "".join(out) + text[position:]
@@ -660,7 +674,12 @@ _TESTS = re.compile(
 )
 
 
-def _mention_files(text: str, project: Project, directory: Path | None) -> str:
+def _mention_files(
+    text: str,
+    project: Project,
+    directory: Path | None,
+    changed: list[tuple[str, str]] | None = None,
+) -> str:
     out: list[str] = []
     position = 0
     for match in _MENTION.finditer(text):
@@ -675,10 +694,11 @@ def _mention_files(text: str, project: Project, directory: Path | None) -> str:
                 continue
             lead = text[position : match.start()]
             said_at = _LOOKED.search(lead) is not None  # "look at file ...": its own "at"
-            out.append(
-                lead + ("at " if said_at else "") + "@" + _from(file, project.root, directory)
-            )
+            written = "@" + _from(file, project.root, directory)
+            out.append(lead + ("at " if said_at else "") + written)
             position = match.end() + words[size - 1].end
+            if changed is not None:
+                changed.append((text[match.start() : position], written))
             break
     return "".join(out) + text[position:]
 

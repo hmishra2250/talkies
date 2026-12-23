@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote, urlparse
 
+from . import linux_context, wayland
 from .platform import IS_MACOS
 from .project_names import git_root
 from .project_terms import Project
@@ -141,14 +142,16 @@ class FrontProject:
 def capture(
     find: Callable[[Path], Project | None],
     app: str | None,
-    pid: int | str | None,
-    window: str | None = None,
+    target: str | None,
+    *,
+    titles: bool = True,
 ) -> Future[FrontProject | None]:
     """Start finding the project in front as a dictation starts, in the background. The future
     holds None when there is none; a caller that finds it not done yet goes on without.
 
     ``find`` gives a folder's names, or None where they may not be read (project_words.py).
-    ``window`` is the X11 window dictated into.
+    ``target`` is what injector.capture_target gave. Without ``titles`` the window's title isn't
+    read (the user turned reading the screen off), and the tab typed in last is taken.
     """
 
     future: Future[FrontProject | None] = Future()
@@ -156,7 +159,8 @@ def capture(
     def work() -> None:
         found = None
         try:
-            directory = working_directory(app, pid, window_title(pid, window))
+            pid, window = _owner(target)
+            directory = working_directory(app, pid, window_title(pid, window) if titles else "")
             if directory is not None:
                 project = find(directory)
                 found = FrontProject(project, directory) if project else None
@@ -166,6 +170,16 @@ def capture(
 
     threading.Thread(target=work, name="talkies-project", daemon=True).start()
     return future
+
+
+def _owner(target: str | None) -> tuple[int | str | None, str | None]:
+    """(process, X11 window) of the app dictated into: a Mac's target is the process itself."""
+
+    if IS_MACOS:
+        return target, None
+    if (pid := wayland.target_pid(target)) or (target or "").startswith("wayland:"):
+        return pid, None
+    return linux_context.window_pid(target), target
 
 
 def window_title(pid: int | str | None, window: str | None = None) -> str:

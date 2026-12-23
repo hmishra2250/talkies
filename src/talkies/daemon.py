@@ -144,6 +144,8 @@ from .overlay import (
     stop_overlay,
 )
 from .platform import IS_MACOS, python_command
+from .project_folder import FrontProject
+from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -864,6 +866,8 @@ class TalkiesService:
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
         self._watch_token = 0  # changed when learning is turned off: watches running are void
         self._learned_revision = 0  # changes with every change to the suggestions
+        # The names of the project in front, for the folders the user allows (project_words.py).
+        self.project_words = ProjectWords(lambda: self.config, self._ask_about_projects)
         # Shadow cleanup (shadow.py): a second editor's version of each pasted dictation, written
         # in the background and kept beside it. Off unless behavior.shadow_provider is set.
         self.shadow = shadow.ShadowCleanup(self.store, lambda: self.config.behavior)
@@ -1308,6 +1312,8 @@ class TalkiesService:
             # Dictionary entries suggested by fixes made in other apps, waiting for an answer.
             "learned": len(self._learned),
             "learned_revision": self._learned_revision,
+            # The same for the folders to ask about, and those answered (project_words.py).
+            "projects_revision": self.project_words.revision,
             # Telling voices apart after a meeting: a quit now would lose it (an update waits).
             "separating": sorted(self._separating),
             # Shadow cleanup's worker: dictations waiting, and how many were dropped unasked.
@@ -1445,6 +1451,8 @@ class TalkiesService:
             transcriber=engine if pinned else None,
             model_notice=notice,
         )
+        if mode == "dictation":  # found while the user speaks
+            self.active.project = self.project_words.capture(self.active.app_name, target_window_id)
         LOG.info(
             "Capture started id=%s mode=%s hands_free=%s recorder=%s",
             self.active.capture_id,
@@ -2533,6 +2541,7 @@ class TalkiesService:
         active.target_window_id = None
         active.app_name = None
         active.context = None
+        active.project = None
         active.warning = None  # "Stopping in 10 s" was the dictation's limit
         self._write_sidecar(active)
         publish(self._recording_state())
@@ -3483,9 +3492,12 @@ class TalkiesService:
         *,
         app_name: str | None,
         context: list[str] | None = None,
+        front: FrontProject | None = None,
+        changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them
+        are added to ``changed``."""
 
         return normalize_text(
             raw_text,
@@ -3504,6 +3516,11 @@ class TalkiesService:
             else None,
             context=context,
             style=style_for(app_name, profile.styles) if profile.styles is not None else None,
+            project=front.project if front else None,
+            directory=front.directory if front else None,
+            mentions=profile.file_mentions,
+            leave=self.config.project_words_off,
+            changed=changed,
         )
 
     @staticmethod
@@ -6051,6 +6068,17 @@ class TalkiesService:
             )
         return added
 
+    @staticmethod
+    def _ask_about_projects() -> None:
+        """Once for each folder with projects dictated about, which only its path is known of."""
+
+        # Not which folder: a notification can be logged, and is seen by others.
+        notify(
+            "Spell names as your project does?",
+            "Talkies can write AuthProvider.tsx when you say it. Talkies › Dictionary asks which "
+            "folder’s file names it may use.",
+        )
+
     def learned(self) -> dict[str, Any]:
         with self._learned_lock:
             return {"ok": True, "suggestions": [dict(item) for item in self._learned]}
@@ -6978,6 +7006,8 @@ class TalkiesService:
                     int(request["transcript_id"]),
                     str(what) if what in {"notes", "shadow"} else "text",
                 )
+            if command == "project_names":
+                return self.project_words.command(request)
             if command == "learned":
                 return self.learned()
             if command == "dismiss_learned":

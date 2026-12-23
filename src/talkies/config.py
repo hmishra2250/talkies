@@ -141,6 +141,9 @@ class BehaviorConfig:
     # "Camel case user id", "dash dash dry run" and "src slash index dot ts" are written as code
     # (spoken_code.py). Off by default in the user's own cleanup; the Exact cleanup has it on.
     spoken_code: bool = False
+    # "At file auth provider" is written as @src/AuthProvider.tsx, which coding agents read as the
+    # file itself. Only for projects whose names may be read.
+    file_mentions: bool = False
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
     # "Scratch that", "never mind" and "2, actually 3" take back what was just said (not in
@@ -271,6 +274,7 @@ SWITCHES = (
     "spoken_lists",
     "spoken_commands",
     "spoken_code",
+    "file_mentions",
     "spell_vocabulary",
     "context_awareness",
     "learn_from_edits",
@@ -391,6 +395,13 @@ class Config:
     # How dictations read per kind of app (messages, email, code, other) or per app by name:
     # "as-said", "formal", "casual" (no final full stop) or "lowercase".
     styles: dict[str, str] = field(default_factory=lambda: dict(_DEFAULT_STYLES))
+    # Folder -> which names of the projects in it dictation is spelled with: "names" (files,
+    # folders, branches, packages), "code" (those inside the source files too) or "never".
+    # A folder that isn't here is asked about once, and not read (project_words.py).
+    project_folders: dict[str, str] = field(default_factory=dict)
+    # What was said -> the project's name Talkies wrote for it, for the ones the user said not
+    # to: these words are left as they are said.
+    project_words_off: dict[str, str] = field(default_factory=dict)
     # App name -> an instruction a local model applies to every dictation into that app before
     # it is pasted ("Slack" -> "Turn this into a short, friendly Slack message"). None by
     # default; see transforms.py.
@@ -489,6 +500,7 @@ press_enter_command = true
 # dictation you just pasted (within 2 minutes, in the same app).
 spoken_edits = false
 spoken_code = false
+file_mentions = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).
@@ -659,6 +671,8 @@ def load_config(path: Path | None = None) -> Config:
         behavior=behavior_config,
         replacements={str(k): str(v) for k, v in replacements.items()},
         snippets={str(k): str(v) for k, v in snippets.items()},
+        project_folders={str(k): str(v) for k, v in _section(raw, "project_folders").items()},
+        project_words_off={str(k): str(v) for k, v in _section(raw, "project_words_off").items()},
         styles=styles,
         transforms=transforms,
         named_transforms=named,
@@ -810,6 +824,16 @@ def save_replacements(replacements: dict[str, str], path: Path | None = None) ->
 
 def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
+
+
+def save_project_folders(folders: dict[str, str], path: Path | None = None) -> None:
+    """The folders whose projects' names may be read, or never."""
+
+    _save_table("project_folders", folders, path)
+
+
+def save_project_words_off(words: dict[str, str], path: Path | None = None) -> None:
+    _save_table("project_words_off", words, path)
 
 
 def save_styles(styles: dict[str, str], path: Path | None = None) -> None:

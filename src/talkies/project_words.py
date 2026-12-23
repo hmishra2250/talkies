@@ -25,7 +25,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
-from .config import state_dir
+from .config import Config, save_project_folders, save_project_words_off, state_dir
 from .platform import IS_MACOS
 from .project_folder import FrontProject, asks_first, capture
 from .project_names import ProjectNames, git_root
@@ -95,17 +95,17 @@ def shown(folder: Path | str, home: Path | None = None) -> str:
 
 class ProjectWords:
     """What the service asks: the project in front as a dictation starts, and the answers given
-    in the window. ``folders`` gives the user's rules as they are now; ``asked`` is told, once
-    for each folder, that there is something to answer."""
+    in the window. ``config`` gives the settings as they are now; ``asked`` is told, once for
+    each folder, that there is something to answer."""
 
     def __init__(
         self,
-        folders: Callable[[], Mapping[str, str]],
+        config: Callable[[], Config],
         asked: Callable[[], object] = lambda: None,
         names: ProjectNames | None = None,
         offers: Path | None = None,
     ) -> None:
-        self._folders = folders
+        self._config = config
         self._asked = asked
         self.names = names or ProjectNames()
         self._path = offers or state_dir() / "project-folders.json"
@@ -114,19 +114,28 @@ class ProjectWords:
 
     # ---- while dictating -------------------------------------------------------------------------
 
-    def capture(
-        self, app: str | None, pid: int | str | None, window: str | None = None
-    ) -> Future[FrontProject | None]:
+    def capture(self, app: str | None, target: str | None) -> Future[FrontProject | None]:
         """Start finding the project in front, in the background."""
 
-        return capture(self.find, app, pid, window)
+        return capture(self.find, app, target, titles=self._config().behavior.context_awareness)
+
+    @staticmethod
+    def front(found: Future[FrontProject | None] | None) -> FrontProject | None:
+        """The project found, if there is one and it was found in time."""
+
+        if found is None:
+            return None
+        if not found.done():
+            LOG.info("Project names: not found in time")
+            return None
+        return found.result()
 
     def find(self, directory: Path) -> Project | None:
         """The names of the project ``directory`` is in, if the user allows its folder."""
 
         # macOS counts looking into some folders as asking for them, and would put its own
         # question up in the middle of a dictation: there the path alone has to do.
-        folders = self._folders()
+        folders = self._config().project_folders
         rule = rule_for(directory, folders)
         if rule is None and asks_first(directory):
             self._offer(directory)
@@ -174,9 +183,11 @@ class ProjectWords:
         self._asked()
 
     def status(self) -> dict[str, Any]:
-        """What the window shows: the folder to ask about, and those answered."""
+        """What the window shows: the folder to ask about, those answered, and the words that are
+        left as they are said."""
 
-        folders = self._folders()
+        config = self._config()
+        folders = config.project_folders
         with self._lock:
             offers = self._read_offers()
         waiting = [
@@ -185,17 +196,29 @@ class ProjectWords:
             if rule_for(Path(project), folders) is None
         ]
         return {
+            "ok": True,
             "offers": waiting[-1:],  # one question at a time, the latest
             "folders": [
                 {"folder": folder, "rule": rule}
                 for folder, rule in sorted(folders.items(), key=lambda pair: pair[0].casefold())
                 if rule in RULES
             ],
+            "off": [
+                {"heard": heard, "written": written}
+                for heard, written in sorted(
+                    config.project_words_off.items(), key=lambda pair: pair[0].casefold()
+                )
+            ],
             "projects": self.names.count(),
+            "revision": self.revision,
         }
 
-    def answered(self, folder: str, rule: str | None) -> dict[str, str]:
-        """``[project_folders]`` with the answer for one folder in it (None: ask again)."""
+    def answer(self, folder: str, rule: str | None) -> None:
+        """What the user says about a folder, saved (None: as if it had never been asked).
+
+        What was read under it is deleted, as it may allow less now. What it allows is read again
+        now, at the user's click: where macOS asks about a folder, it asks while the window it was
+        allowed in is still in front."""
 
         folder = folder.strip()
         path = Path(folder).expanduser()
@@ -208,24 +231,21 @@ class ProjectWords:
             raise ValueError("Choose a folder inside your home folder, not all of it")
         folders = {
             kept: value
-            for kept, value in self._folders().items()
+            for kept, value in self._config().project_folders.items()
             if Path(kept).expanduser() != path
         }
         if rule is not None:
             folders[shown(path)] = rule
-        return folders
-
-    def after_answer(self, folder: str) -> None:
-        """Forget what was read under a folder whose rule changed: it may allow less now. What
-        it allows is read again now, in the background, at the user's click: where macOS asks
-        about a folder, it asks while the window it was allowed in is still in front."""
-
-        path = Path(folder).expanduser()
+        save_project_folders(folders)
+        self._config().project_folders = folders
         self.names.forget(path)
         with self._lock:
-            project = self._read_offers().get(str(path))
+            offers = self._read_offers()
+            project = offers.get(str(path))
+            if rule is None and offers.pop(str(path), None):
+                self._write_offers(offers)
             self.revision += 1
-        if rule_for(path, self._folders()) in (NAMES, CODE):
+        if rule in (NAMES, CODE):
             start = Path(project) if project else path
             threading.Thread(
                 target=self._read_quietly, args=(start,), name="talkies-project", daemon=True
@@ -237,17 +257,43 @@ class ProjectWords:
                 os.listdir(directory)  # macOS's own question, answered once
             self.find(directory)
 
-    def clear(self) -> int:
-        """Delete every name read so far. The folders allowed stay allowed."""
+    def leave(self, heard: str, written: str | None) -> None:
+        """ "Don't do this": ``heard`` is left as it is said from now on (None: written again)."""
 
-        gone = self.names.clear()
+        heard = " ".join(heard.split())
+        if not heard or len(heard) > 300 or (written is not None and len(written) > 300):
+            raise ValueError("Those words are too long, or there are none")
+        off = {
+            kept: value
+            for kept, value in self._config().project_words_off.items()
+            if kept.casefold() != heard.casefold()
+        }
+        if written is not None:
+            off[heard] = " ".join(written.split())
+        save_project_words_off(off)
+        self._config().project_words_off = off
         with self._lock:
             self.revision += 1
-        return gone
 
+    def clear(self) -> None:
+        """Delete every name read so far. The folders allowed stay allowed."""
 
-def left_as_said(heard: str, off: Mapping[str, str]) -> bool:
-    """Whether the user said not to write a project's name for these words."""
+        self.names.clear()
+        with self._lock:
+            self.revision += 1
 
-    said = " ".join(heard.casefold().split())
-    return any(" ".join(kept.casefold().split()) == said for kept in off)
+    def command(self, request: Mapping[str, Any]) -> dict[str, Any]:
+        """A request from the window: what is there now, after what it asks to change."""
+
+        do = request.get("do")
+        if do == "folder":
+            rule = request.get("rule")
+            self.answer(str(request.get("folder") or ""), None if rule is None else str(rule))
+        elif do == "leave":
+            written = request.get("written")
+            self.leave(str(request.get("heard") or ""), None if written is None else str(written))
+        elif do == "clear":
+            self.clear()
+        elif do is not None:
+            raise ValueError("Unknown request")
+        return self.status()

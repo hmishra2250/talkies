@@ -320,6 +320,21 @@ async function onClick(event) {
     case "live-voice-accept":
       await nameLiveVoice(target.dataset.voice, target.dataset.name, target.dataset.startedAt);
       break;
+    case "project-folder":
+      await changeProjects({ do: "folder", folder: target.dataset.folder, rule: target.dataset.rule ?? null }, {
+        names: `Names from ${target.dataset.folder} are used from now on`,
+        never: `Nothing in ${target.dataset.folder} is read`,
+      }[target.dataset.rule]);
+      break;
+    case "project-word":
+      await changeProjects(
+        { do: "leave", heard: target.dataset.heard, written: target.dataset.written ?? null },
+        target.dataset.written ? `“${target.dataset.heard}” is left as you say it from now on` : "",
+      );
+      break;
+    case "project-clear":
+      await changeProjects({ do: "clear" }, "Deleted. They are read again when you next dictate there");
+      break;
     case "snip-remove":
       await updateSnippet(target.dataset.trigger, null);
       break;
@@ -518,6 +533,10 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "cleanup-level") {
     setCleanupLevel(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "project-rule") {
+    changeProjects({ do: "folder", folder: event.target.dataset.folder, rule: event.target.value });
     return;
   }
   if (event.target.dataset.input === "calendar-source") {

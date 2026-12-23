@@ -95,6 +95,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     # Style by app, Rewrite by app and Transforms (their shortcuts with them).
     tables = {"replacements", "snippets", "styles", "transforms", "named_transforms"}
     tables |= {"transform_keys"}
+    # On the Dictionary page, both through one route (tests/test_web_project_names.py).
+    tables |= {"project_folders", "project_words_off"}
     assert set(Config.__annotations__) - set(sections) == tables
     script = dashboard.web_script()
     for route in ("replacements", "snippets", "styles", "transforms", "named-transforms"):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -1418,10 +1419,13 @@ def normalize_text(
     project: Project | None = None,
     mentions: bool = False,
     directory: Path | None = None,
+    leave: Iterable[str] = (),
+    changed: list[tuple[str, str]] | None = None,
 ) -> str:
     """What was recognised, cleaned as the switches say. ``code`` writes code said aloud
     (spoken_code.py). Names of the ``project`` in front are spelled as it does
-    (project_terms.py), and with ``mentions`` "at file ..." is written as ``@path``, from
+    (project_terms.py), but for the phrases in ``leave``, and each is added to ``changed`` as
+    (heard, written); with ``mentions`` "at file ..." is written as ``@path``, from
     ``directory``."""
 
     value = re.sub(r"[ \t]+", " ", text).strip()
@@ -1467,6 +1471,8 @@ def normalize_text(
             value,
             project,
             keep=(*(vocabulary or ()), *asked),
+            leave=leave,
+            changed=changed,
             mentions=mentions,
             directory=directory,
         )

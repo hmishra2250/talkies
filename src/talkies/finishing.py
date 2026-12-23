@@ -30,6 +30,7 @@ from . import edits, nano
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .injector import AccessibilityRequired, InjectionError
+from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
@@ -324,13 +325,19 @@ def recognise(run: Finish, capture: Capture) -> Words:
 def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
     """Fillers, corrections, punctuation, spelling and the app's style, as the profile says."""
 
+    changed: list[tuple[str, str]] = []
     text = run.service._normalised(
         words.raw,
         profile,
         app_name=run.active.app_name,
         context=run.service._context_terms(run.active) if profile.context_awareness else None,
+        front=ProjectWords.front(run.active.project) if profile.project_names else None,
+        changed=changed,
     )
-    return replace(words, text=text)
+    words = replace(words, text=text)
+    # History marks these, and offers to leave them as said from then on.
+    named = [pair for pair in dict.fromkeys(changed) if pair[1] in text]
+    return words.noting(project_words=named) if named else words
 
 
 def edit_by_voice(
