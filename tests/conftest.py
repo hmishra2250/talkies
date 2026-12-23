@@ -4,12 +4,14 @@ import socket
 import pytest
 
 from talkies import (
+    apps,
     audio,
     cli,
     daemon,
     gnome_window,
     injector,
     install,
+    macos,
     macos_notify,
     media,
     qwen,
@@ -25,7 +27,7 @@ def linux_platform(request, monkeypatch):
     """
     if request.node.get_closest_marker("macos"):
         return
-    for module in (audio, cli, daemon, injector, install, media):
+    for module in (apps, audio, cli, daemon, injector, install, media):
         monkeypatch.setattr(module, "IS_MACOS", False)
 
 
@@ -102,6 +104,24 @@ def no_real_mute(monkeypatch):
     monkeypatch.setattr(media, "_run", refuse)
     monkeypatch.setattr(media, "_spawn", refuse)
     monkeypatch.setattr(media, "_mac_sound", refuse)
+
+
+@pytest.fixture(autouse=True)
+def no_real_keys_or_app_switches(monkeypatch):
+    """Never press a key on the Mac running the tests, nor bring one of its apps forward: a key
+    no app wants makes it beep, and one that an app does want is worse."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("tests must not press real keys or switch apps")
+
+    for module, name in (
+        (macos, "_send_command_key"),
+        (injector, "_press_mac_key"),
+        (injector, "_press_mac_arrow"),
+        (injector, "_post_mac_copy"),
+        (apps, "_mac_forward"),
+    ):
+        monkeypatch.setattr(module, name, refuse)
 
 
 @pytest.fixture(autouse=True)
