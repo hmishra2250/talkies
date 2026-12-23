@@ -56,7 +56,9 @@ transcribed, and Talkies records. The texts are finished one after another and p
 order you spoke them, each into the app in front when it is ready. While you speak the pill shows
 your recording; if an earlier one fails, it says so for a moment, and the audio is in History.
 Everything else (Command Mode, transforms, Undo, **Transcribe again**, a change in Settings) has to
-wait until the last one is done: until then Talkies says it is busy.
+wait until the last one is done: until then Talkies says it is busy. A change that only keeps more
+on your computer never waits: **Never send anything** on, or editing no longer by Claude Code or
+Codex. It counts for the words being finished too, if they haven't left yet.
 
 On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
 is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.
@@ -1218,7 +1220,8 @@ time. The record never holds the words themselves.
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
 downloads too, from the moment you turn it on: a write-up or a rewrite being answered by Claude
-Code or Codex is stopped as well. Where something was stopped, Talkies says so, and the list has
+Code or Codex is stopped as well, and a dictation being finished as you press it stays here if it
+hasn't been sent yet. Turning it off waits until that dictation is done. Where something was stopped, Talkies says so, and the list has
 it as stopped. Dictation needs no network and works as before; a dictation that would have been
 rewritten by Claude Code or Codex is pasted as spoken. A `config.toml` that can't be read counts
 as the switch being on.

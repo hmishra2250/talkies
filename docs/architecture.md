@@ -37,7 +37,10 @@ Two locks in `daemon.py` let the next recording begin before the last one is pas
 - `_operation_lock` is held while a recording is finished, and by nearly every other request
   (settings, retry, undo, edits), which is refused with "Talkies is busy" when it is taken.
   `_take_operation()` refuses them too while a recording is being ended or waits for its turn: words
-  already spoken never go to a model chosen after them.
+  already spoken never go to a model chosen after them. A setting that only stops something from
+  leaving (`_only_keeps_here()`) takes neither lock and is never refused. It is saved first and what
+  is being sent is stopped after; a CLI's run first makes itself known and then looks at the setting
+  again before it is given the words, so one of the two always sees the other.
 
 When both are needed the operation lock comes first: whoever holds the capture lock may try the
 operation lock, never wait for it. `turns.py` has the one worker that finishes recordings, in the

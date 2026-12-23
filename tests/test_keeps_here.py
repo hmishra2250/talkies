@@ -34,6 +34,7 @@ def cloud(talkies, tmp_path, monkeypatch):  # noqa: F811
         tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result("Rewritten.")
     )
     talkies.config.behavior.edit_provider = "claude-cli"
+    talkies.config.behavior.check_edits = False  # or this answer is no edit of what was said
     talkies.config.transforms = {"Mail": "Make it polite"}
     monkeypatch.setattr("talkies.daemon.cloud_editor", lambda *_a, **_k: ClaudeCLI(executable))
     monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: object())
@@ -65,6 +66,7 @@ def test_words_that_have_not_left_yet_stay_here(cloud, change) -> None:
 @either
 def test_one_being_sent_is_stopped(cloud, monkeypatch, change) -> None:
     monkeypatch.setenv("FAKE_SLEEP", "120")
+    monkeypatch.setenv("FAKE_OUT", "")  # it has the words, and hasn't answered
     dictate(cloud)
     cloud.transcriber.go.set()
     assert eventually(cloud.given.exists, 60)
