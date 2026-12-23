@@ -70,6 +70,10 @@ const S = {
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  update: null, // Settings' Updates: this build and what the last check found (/api/update)
+  updateSig: "",
+  updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
+  updateScroll: 0, // until when it does (Date.now), while the groups above still load
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
@@ -169,7 +173,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
-      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null]);
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -177,5 +181,6 @@ async function load(page, { fresh = false } = {}) {
   if (S.page === page) {
     updatePage();
     renderHeader();
+    if (page === "settings") showUpdates();
   }
 }

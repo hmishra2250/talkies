@@ -237,6 +237,9 @@ class BehaviorConfig:
     # and add to its typed notes. Off: the server only reads. Never for a private or discarded
     # meeting, and always through the daemon (mcp.py).
     mcp_allow_changes: bool = False
+    # Ask GitHub once a day whether there is a newer Talkies, and say so when there is
+    # (updater.py). Off: Talkies asks only when the user does. Nothing is ever downloaded unasked.
+    check_for_updates: bool = False
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -285,6 +288,7 @@ SWITCHES = (
     "vad_filter",
     "offline",
     "mcp_allow_changes",
+    "check_for_updates",
 )
 # One of a few values. speaker_separation's are diarize.METHODS (config doesn't import it);
 # recorder's are audio.RECORDERS and "auto". Which of the recorders, devices and compute types
@@ -534,6 +538,9 @@ edit_provider = "local"
 # Anthropic or OpenAI. Private dictations and meetings never have one.
 shadow_provider = ""
 shadow_model = ""
+# Ask GitHub once a day whether there is a newer Talkies. Off, Talkies asks only when you do
+# (Settings, Updates, or `talkies update`). Nothing is downloaded either way until you say so.
+check_for_updates = false
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.

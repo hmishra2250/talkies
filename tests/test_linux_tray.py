@@ -403,6 +403,13 @@ def test_a_disabled_item_does_nothing() -> None:
     assert daemon.requests == []
 
 
+def test_check_for_updates_asks_the_service_and_opens_settings() -> None:
+    _tray, bus, daemon, windows, _quits = make_tray({**READY, "update": {"state": "idle"}})
+    click(bus, "Check for Updates…")
+    assert daemon.requests == [{"command": "update_check", "source": "menu"}]
+    assert windows == ["settings"]
+
+
 def test_open_talkies_shortcuts_and_quit() -> None:
     _tray, bus, daemon, windows, quits = make_tray()
     click(bus, "Open Talkies…")

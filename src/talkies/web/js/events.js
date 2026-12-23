@@ -23,6 +23,9 @@ async function onClick(event) {
       await downloadModel({ for: "meetings" });
       await loadSpeech();
       break;
+    case "update":
+      await updateStep(target.dataset.step);
+      break;
     case "pill-reset":
       try {
         await sendJson("/api/pill/reset", "POST", {});

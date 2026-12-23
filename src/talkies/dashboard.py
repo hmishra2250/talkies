@@ -86,6 +86,7 @@ MEETING_COMMANDS = {
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
 }
+UPDATE_STEPS = ("check", "download", "cancel", "install", "copy")  # update_flow.COMMANDS
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 # Every /api/ request carries the dashboard's key for this launch of the daemon in this header
 # (the health check's public answer aside). Loopback TCP has no per-user boundary: without it,
@@ -989,6 +990,11 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 # Settings, Pill position: back to the default place.
                 self._send_json(self.server.context.service_call({"command": "reset_pill"}))
                 return
+            if parsed.path in {f"/api/update/{step}" for step in UPDATE_STEPS}:
+                # Settings, Updates. "check" and "download" are the clicks that reach GitHub.
+                step = parsed.path.rsplit("/", 1)[1]
+                self._send_json(self.server.context.service_call({"command": f"update_{step}"}))
+                return
             if parsed.path == "/api/model/download":
                 # Home's Download button: the one time Talkies fetches anything for speech.
                 # Settings, Meetings asks for the model chosen for meetings ("for": "meetings").
@@ -1317,6 +1323,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/calendar":
             # Settings' Calendar group: the source, and whether it can be read now.
             self._send_json(context.service_call({"command": "calendar_status"}))
+            return
+        if path == "/api/update":
+            # What the last check found: this asks the service, never GitHub.
+            self._send_json(context.service_call({"command": "update_status"}))
             return
         if path == "/api/learned":
             # Dictionary entries suggested by fixes made where dictations were pasted.

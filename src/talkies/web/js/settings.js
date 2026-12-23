@@ -106,6 +106,7 @@ function settingsPage() {
       ),
     ]);
   }
+  if (S.update || "check_for_updates" in switches) groups.push(updatesGroup(switches));
   groups.push([
     "History",
     [

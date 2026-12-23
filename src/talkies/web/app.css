@@ -1004,6 +1004,13 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
 /* Settings > Calendar: the address on a line of its own, under what it does. */
 .grp > .fr + .calform { box-shadow: inset 0 1px 0 var(--hair); }
 .fr.calform { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
+
+/* Settings, Updates: the rows an answer from GitHub brings, the command to run and the notes. */
+[data-region="updates"] + .fr { box-shadow: inset 0 1px 0 var(--hair); }
+.fr.tall { align-items: start; }
+.cmd { display: block; margin-top: 6px; padding: 6px 8px; border-radius: 6px; background: var(--hover); font-weight: 400; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.update-notes { max-height: 260px; overflow-y: auto; margin: 8px 0 0; font-size: 12.5px; user-select: text; -webkit-user-select: text; }
+.update-notes > :first-child { margin-top: 0; }
 .calform .acts { display: flex; gap: 8px; margin: 0; }
 .calform .field { flex: 1; min-width: 0; }
 

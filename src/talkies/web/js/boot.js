@@ -64,6 +64,10 @@ function boot() {
     const state = S.service?.model_download?.state;
     if (!document.hidden && (state === "downloading" || state === "loading")) loadHealth();
   }, DOWNLOAD_POLL_MS);
+  // As an update's does, and the answer to a check comes as soon as it is there.
+  window.setInterval(() => {
+    if (!document.hidden && S.page === "settings" && updateBusy()) loadHealth();
+  }, DOWNLOAD_POLL_MS);
   // The Meeting page (and the live panel) follows the live transcript more closely than the
   // rest of the window.
   window.setInterval(async () => {
