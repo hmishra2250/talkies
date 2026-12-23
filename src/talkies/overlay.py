@@ -643,7 +643,7 @@ _PILL_CONTROL_TEXT = {
     "join_meeting": "Join",
     "cancel": "Cancel",
     "decline_question": "Decline",
-    "use_builtin_mic": "Use built-in",
+    "use_builtin_mic": "Built-in",
 }
 _PILL_CONTROL_NAMES = {
     "stop": "Stop",

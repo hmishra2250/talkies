@@ -36,7 +36,7 @@ second; what is pasted is still the final transcription.
 The pill says "Listening", and the start sound plays, when the microphone's first sound arrives.
 Until then it says "Opening the microphone": a Bluetooth headset can take a second or more, and
 what you say meanwhile isn't recorded by anything. If it takes longer than 0.3 seconds, the pill
-names the microphone and offers **Use built-in**, which records this one with the computer's own
+names the microphone and offers **Built-in**, which records this one with the computer's own
 (not in a meeting, whose other side is already being recorded). Settings stay as they are.
 
 If you let go of the key in the middle of a word, the recording goes on until the word is over, for

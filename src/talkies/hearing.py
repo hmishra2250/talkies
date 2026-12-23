@@ -87,9 +87,11 @@ class Hearing:
         self._opening.stop()
 
     def pill(self, warning: str | None = None) -> dict[str, Any]:
+        # Beside the button there is room for the name only; the dots say that it is opening.
+        name = self._name if self._name and self._instead else ""
         return {
             "kind": "work",
-            "message": warning or f"Opening {self._name or 'the microphone'}",
+            "message": warning or name or f"Opening {self._name or 'the microphone'}",
             "action": "use_builtin_mic" if self._instead else "",
         }
 

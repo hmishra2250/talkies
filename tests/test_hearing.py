@@ -105,12 +105,12 @@ def test_a_quick_microphone_shows_listening_at_once(talkies, monkeypatch) -> Non
 def test_a_slow_microphone_is_named_and_the_built_in_one_offered(talkies, monkeypatch) -> None:
     monkeypatch.setattr(edges, "SLOW_SECONDS", 0.05)
     talkies.handle({"command": "start", "mode": "dictation"})
-    assert eventually(lambda: said(talkies)[-1] == "Opening AirPods Pro")
+    assert eventually(lambda: said(talkies)[-1] == "AirPods Pro")
     pill = pill_content(talkies.pills[-1])
     assert (pill.action, pill.control, pill.control_text) == (
         "use_builtin_mic",
         "chip",
-        "Use built-in",
+        "Built-in",
     )
     path = talkies.active.path
     assert talkies.handle({"command": "use_builtin_mic"})["ok"]
