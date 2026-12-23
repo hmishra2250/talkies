@@ -1113,13 +1113,13 @@ class OverlayController:
                 x, y = pill_origin(area, width, caret_on_screen)
             self.anchor = (area, x + width / 2, y)
             self.screen_name = name
-        self.moved()
         final = self._panel_rect(x, y, width)
         self.generation += 1
         generation = self.generation
         self.final_rect = final
-        if not self.visible:
-            self.visible = True
+        appearing, self.visible = not self.visible, True
+        self.moved()
+        if appearing:
             start_y = y if self.reduce_motion else y - SLIDE
             self.panel.setFrame_display_(self._panel_rect(x, start_y, width), True)
             self.panel.orderFrontRegardless()

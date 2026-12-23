@@ -95,6 +95,25 @@ def test_the_chips_are_there_only_while_something_is_recorded(chips, pill) -> No
     assert not chips.visible
 
 
+def test_the_chips_come_back_with_the_pill_after_a_card_took_its_place(
+    chips, pill, monkeypatch
+) -> None:
+    area = (0.0, 0.0, 1440.0, 875.0)
+    monkeypatch.setattr(mo, "_caret_rect", lambda: None)
+    monkeypatch.setattr(mo, "_target_screen", lambda _caret=None: None)
+    monkeypatch.setattr(mo, "_visible_area", lambda _screen: area)
+    monkeypatch.setattr(mo, "_screen_name", lambda _screen: "")
+    pill.panel = Panel(pill.panel)
+    pill.moved = lambda: chips.follow(pill)
+    chips.show(_items("Safari"), pill)
+    assert chips.visible
+    pill.hide()  # an earlier dictation, stepped back to while this one records
+    assert not chips.visible
+    pill.show(LIVE)
+    assert chips.visible
+    pill.hide()
+
+
 def test_many_copies_take_a_second_row_and_long_names_are_cut() -> None:
     spots, size = while_talking.chip_rows([200.0, 200.0, 100.0], 22, 6, 460)
     assert spots == [(0, 28), (206, 28), (153, 0)]
