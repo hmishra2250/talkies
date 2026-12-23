@@ -132,7 +132,7 @@ from .dictionary_offers import DictionaryOffers
 from .edit_contract import contract_for
 from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
-from .finishing import app_label
+from .finishing import app_label, words_label
 from .first_run import FirstRun
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
