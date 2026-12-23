@@ -239,7 +239,7 @@ def test_the_end_of_a_long_recording_is_missed_too() -> None:
     assert shortfall.missing(3600.0, 3599.7, endings=ended, stopped=True) is None
 
 
-# ---- the microphone stays, and its sound doesn't --------------------------------------------------
+# ---- the microphone stays, and its sound doesn't -------------------------------------------------
 
 
 def fails(how: str, seconds: float = 1.4):
@@ -453,7 +453,74 @@ def pills_after(talkies, message: str) -> list[tuple[str, str]]:
     return [(pill["message"], pill.get("detail", "")) for pill in talkies.pills[at:]]
 
 
-@pytest.mark.parametrize("mode", ["dictation", "note", "meeting"])
+def fills(full, *what: str, seconds: float = 0.8):
+    """The disk fills up, and ``seconds`` of words go by."""
+
+    def then() -> None:
+        full(*what)
+        time.sleep(seconds)
+
+    return then
+
+
+def test_what_was_dictated_before_the_disk_was_full_is_pasted(talkies, full) -> None:
+    talkies.transcriber.said = "running late press enter"
+    done = record(talkies, seconds=1.0, then=fills(full, "sound"))
+    assert done["status"] == "pasted" and talkies.injector.value == "running late"
+    assert said(talkies) == ("2 words", "Not sent: press Return")
+    assert talkies.injector.submitted == 0
+    (row,) = talkies.store.search()
+    assert row["status"] == "pasted" and row["duration_seconds"] >= 0.5
+    assert kept(talkies, done)["audio_missing"]["missing_seconds"] >= 0.7
+    assert talkies.notices == [("The disk is full", NO_ROOM)]
+
+
+def test_the_full_disk_is_named_though_the_key_was_let_go_at_once(talkies, full) -> None:
+    looks, talkies.check_recording = talkies.check_recording, lambda *_a: None
+    done = record(talkies, seconds=1.0, then=fills(full, "sound"))
+    assert done["status"] == "pasted" and said(talkies) == ("3 words", "Words may be missing")
+    assert talkies.notices == [("The disk is full", NO_ROOM)]
+    talkies.check_recording = looks
+
+
+def test_a_dictation_pasted_from_a_full_disk_that_history_has_no_room_for(talkies, full) -> None:
+    done = record(talkies, seconds=1.0, then=fills(full, "sound", "History"))
+    assert done["ok"] and talkies.injector.value == "one two three"
+    assert said(talkies) == ("Pasted, but not in History", "Words may be missing")
+    title, text = talkies.notices[-1]
+    assert title == "Pasted, but not in History"
+    assert text == "The disk is full. Words may be missing. The sound is kept"
+    (row,) = TalkiesService(Config()).store.search()
+    assert row["mode"] == "dictation" and row["duration_seconds"] > 0.3
+
+
+@pytest.mark.parametrize("fault", ["no words", "the model"])
+def test_a_beginning_without_words_is_kept_and_the_disk_named(talkies, full, fault) -> None:
+    def broken(_path):
+        raise RuntimeError("The model stopped")
+
+    if fault == "the model":
+        talkies.transcriber.transcribe = broken
+    talkies.transcriber.said = ""
+    done = record(talkies, seconds=1.0, then=fills(full, "sound"))
+    assert not done["ok"] and talkies.injector.value == ""
+    message, detail = said(talkies)
+    assert message == "Disk full" and detail.startswith("First ") and detail.endswith(" s kept")
+    title, text = talkies.notices[-1]
+    assert title == "The disk is full" and "Talkies kept the sound of the first" in text
+    assert text.endswith("Make room on the disk, then transcribe it in History.")
+    assert "icrophone" not in text
+    (row,) = talkies.store.search()
+    assert row["status"] == "failed"
+
+
+def test_a_dictation_cancelled_on_a_full_disk_is_only_kept(talkies, full) -> None:
+    done = record(talkies, seconds=1.0, then=fills(full, "sound"), how="cancel")
+    assert done["status"] == "cancelled" and talkies.injector.value == ""
+    assert said(talkies) == ("Cancelled", "Saved in history")
+
+
+@pytest.mark.parametrize("mode", ["note", "meeting"])
 def test_a_disk_that_fills_up_is_named_and_what_is_kept_is_said(talkies, full, mode) -> None:
     done = record(talkies, mode, seconds=1.0, then=lambda: full("sound"))
     assert not done["ok"] and "of the first" in done["error"]
@@ -467,7 +534,7 @@ def test_a_disk_that_fills_up_is_named_and_what_is_kept_is_said(talkies, full, m
     assert last[0] == "The disk is full" and "transcribe it in History" in last[1]
 
 
-@pytest.mark.parametrize("mode", ["dictation", "note", "meeting"])
+@pytest.mark.parametrize("mode", ["note", "meeting"])
 def test_with_no_room_in_history_either_the_sound_comes_back(talkies, full, mode) -> None:
     record(talkies, mode, then=lambda: full("sound", "History"))
     message, detail = said(talkies)

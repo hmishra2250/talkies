@@ -260,7 +260,7 @@ def finish(run: Finish, capture: Capture) -> Response:
         if words.submit:  # only "press enter"
             if part_unheard(run, capture, words):
                 cut = run.active.cut_short
-                why = "the microphone stopped" if cut else "some speech gave no words"
+                why = run.active.cut_by if cut else "some speech gave no words"
                 why = f"Return not pressed: {why}"
                 return keep_for_retry(run, words, why, pill="Return not pressed")
             return press_return_only(run, capture, words)
@@ -277,7 +277,7 @@ def finish(run: Finish, capture: Capture) -> Response:
             elif words.metadata.get("speech_without_words"):
                 what = "Speech was heard, but no words came back"
             if run.active.cut_short:
-                what += ". The microphone stopped"
+                what += f". {run.active.cut_by[:1].upper()}{run.active.cut_by[1:]}"
             elif run.active.warning == MIC_SILENT:
                 what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
@@ -327,12 +327,20 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     active.wall_seconds = round(recorded, 3)
     if active.clock is not None:
         active.clock.stop()
+    filled = None
     try:
-        path = service.recorder.stop()
+        try:
+            path = service.recorder.stop()
+        except Exception as exc:
+            stopped = getattr(service.recorder, "process", None) is None
+            if active.mode != "dictation" or not (disk_full(exc) and stopped):
+                raise
+            # What was said until then is pasted, as when the microphone goes.
+            path, filled = active.path, exc
         captured = _wav_seconds(path)
-        size = path.stat().st_size
+        size = path.stat().st_size if filled is None or path.exists() else 0
         if size <= EMPTY_WAV_BYTES or captured == 0:
-            raise NothingRecorded("The recording was empty")
+            raise filled or NothingRecorded("The recording was empty")
     except Exception as exc:
         if getattr(service.recorder, "process", None) is None:
             active.endings = service._input_endings()
@@ -376,6 +384,10 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         len(endings),
         run.cancelled,
     )
+    if filled is not None:
+        active.disk_filled = True
+        if not run.cancelled:
+            service._tell_disk_full(active)
     missing = shortfall.check(
         service, active, captured, endings, run.notify if not run.cancelled else None
     )
@@ -658,6 +670,7 @@ def keep_for_retry(run: Finish, words: Words, message: str, *, pill: str | None 
         pill=pill,
         # The key touched, not a recording that went wrong: the pill says so and no more.
         quietly=NOTHING_HEARD if message.startswith(NOTHING_HEARD) else None,
+        full=run.active.disk_filled and run.active.cut_short,
     )
 
 
@@ -1181,7 +1194,7 @@ def announce(
     publish, notify = run.publish, run.notify
     count = words_label(len(words.text.split()))
     if saved.unsaved is not None:
-        _announce_unsaved(run, delivery, saved)
+        _announce_unsaved(run, words, delivery, saved)
     elif not words.text:
         notify("No speech detected", "Try again and speak closer to the microphone")
         publish({"kind": "quiet", "message": "Didn’t catch that"})
@@ -1220,7 +1233,7 @@ def announce(
         publish({"kind": "done", "message": label, "detail": count})
 
 
-def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
+def _announce_unsaved(run: Finish, words: Words, delivery: Delivery, saved: Saved) -> None:
     """One message: what became of the words, that they aren't in History, and why."""
 
     why = why_unsaved(saved.unsaved, clearing=saved.clearing)
@@ -1250,6 +1263,9 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
             did = "Pasted" if route is None or route.paste else "Copied"
             title, became = f"{did}, but not in History", ""
     parts = [became, why]
+    some_missing = run.active.cut_short or words.metadata.get("words_missing")
+    if some_missing:
+        parts.append(WORDS_MISSING)
     if saved.on_clipboard:
         parts.append("The words are on the clipboard")
     if saved.audio is not None:
@@ -1263,7 +1279,8 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
         detail = became.partition(":")[0]
         if detail == "Not pasted" and saved.on_clipboard:
             detail = "Not pasted. It’s on the clipboard"
-        run.publish({"kind": "error", "message": title, "detail": detail or why})
+        detail = detail or (WORDS_MISSING if some_missing else why)
+        run.publish({"kind": "error", "message": title, "detail": detail})
 
 
 def command_not_pasted(

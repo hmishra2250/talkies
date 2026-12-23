@@ -281,9 +281,10 @@ def check(
         zeros = zeros_at_end(active.path, gaps[-1] + JOIN_SECONDS if gaps else 0.0)
     if audio is not None:
         audio -= active.pauses.joins + zeros  # silence between two parts would hide as much loss
+    no_room = active.disk_filled or getattr(service.recorder, "was_full", False)
     stopped = active.mode != "meeting" and (
-        any(ending.get("input") == "microphone" for ending in endings)
-        or getattr(service.recorder, "was_full", False)
+        no_room
+        or any(ending.get("input") == "microphone" for ending in endings)
         or active.clock.idle > SECONDS
         or zeros > 0
     )
@@ -300,6 +301,8 @@ def check(
         short["missing_percent"],
     )
     active.cut_short = stopped
+    if no_room:
+        active.cut_by = "the disk was full"
     if notify is not None and not stopped and not service.shortfall_told:
         service.shortfall_told = True
         on_ffmpeg = IS_MACOS and type(service.recorder).__name__ == "AudioRecorder"

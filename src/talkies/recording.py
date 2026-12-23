@@ -56,8 +56,12 @@ class ActiveRecording:
     overlapped: bool = False  # recorded while another was being finished, or the other way round
     # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
     endings: list[dict[str, Any]] = field(default_factory=list)
-    # Its microphone ended well before it was stopped, so its last words may be missing.
+    # Its microphone, or the room on the disk, ended well before it was stopped, so its last words
+    # may be missing.
     cut_short: bool = False
+    cut_by: str = "the microphone stopped"  # why, in that case
+    # A dictation: the disk filled up as it was spoken, so its sound is only the beginning.
+    disk_filled: bool = False
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
     # How long it has been capturing, to compare with the audio's length (shortfall.py).
     clock: CaptureClock | None = None

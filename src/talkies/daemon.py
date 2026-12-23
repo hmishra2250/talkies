@@ -3175,13 +3175,7 @@ class TalkiesService:
             return
         if getattr(self.recorder, "disk_full", False):
             # Neither the microphone nor the call is at fault, whatever the file looks like.
-            if active.warning != DISK_FULL:
-                active.warning = DISK_FULL
-                notify(
-                    "The disk is full",
-                    "Nothing more is recorded. Talkies has what was said until then.",
-                    urgency="critical",
-                )
+            if self._tell_disk_full(active):
                 publish(self._recording_state())
             return
         warning = None
@@ -3282,6 +3276,20 @@ class TalkiesService:
         if warning != active.warning:
             active.warning = warning
             publish(self._recording_state())
+
+    @staticmethod
+    def _tell_disk_full(active: ActiveRecording) -> bool:
+        """Say that the disk filled up as this was recorded, once. Whether it was said now."""
+
+        if active.warning == DISK_FULL:
+            return False
+        active.warning = DISK_FULL
+        notify(
+            "The disk is full",
+            "Nothing more is recorded. Talkies has what was said until then.",
+            urgency="critical",
+        )
+        return True
 
     def _input_endings(self) -> list[dict[str, Any]]:
         """The recorder's inputs that ended before it was stopped (capture.Capture.endings)."""
@@ -3610,6 +3618,7 @@ class TalkiesService:
         full = disk_full(exc)
         why = "The disk is full" if full else str(exc) or type(exc).__name__
         cut = full and active.failure_stage == "capture_error"
+        cut = cut or (active.disk_filled and active.cut_short)
         kept = self._save_failed_recording(
             active,
             why,
@@ -3935,7 +3944,7 @@ class TalkiesService:
             # Said after speech that gave no words, or not to its end: not known to be about the
             # dictation before.
             active.failure_stage = "no_output"
-            why = "the microphone stopped" if active.cut_short else "some speech gave no words"
+            why = active.cut_by if active.cut_short else "some speech gave no words"
             what = f"Not edited: {why}"
             return self._save_failed_recording(active, what, raw_text=heard[1], pill="Not edited")
         response: dict[str, Any] = {
