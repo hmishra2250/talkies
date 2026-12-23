@@ -77,6 +77,7 @@ def test_only_settings_page_names_the_settings_page() -> None:
             if names and id(node) not in docstrings:
                 named.append((path.name, text.strip()[:40]))
     assert named == [
+        ("audio.py", "Set Records with to Automatic (Settings "),  # on a Mac alone
         ("daemon.py", "Assistants can only read Talkies: turn o"),  # to an assistant
         ("daemon.py", "The calendar is off: turn on Settings › "),  # in the terminal
         ("outbound.py", "The user has turned on “Never send anyth"),  # to an assistant
