@@ -352,7 +352,9 @@ it lost struck through, with **Use this version** and **Rewrite again**.
 Polished and "fix the grammar" may only tidy. For your own instructions the check reads what they
 ask for: "make it formal" may use other words, "summarise" may leave things out, "translate" may
 change every word, and "write a reply" may write what it likes; none but the last may bring in a
-new number or name. In Command Mode and transforms of a selection, the selection is left as it is
+new number or name. Only a sentence that asks for such a change counts, not one that describes
+("these are usually replies to a colleague"). A name or number in the instruction itself may be
+used, so an example written into it can end up in your text unnoticed. In Command Mode and transforms of a selection, the selection is left as it is
 and the model's version is in History. Selected program code, and an instruction with nothing
 selected, are only checked for a refusal.
 

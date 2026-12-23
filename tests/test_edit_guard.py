@@ -238,6 +238,29 @@ def test_the_contract_is_read_from_the_instruction() -> None:
     assert not contract_for("Make it formal. Do not translate it or add anything.").translate
 
 
+def test_only_an_order_loosens_what_is_checked() -> None:
+    # A mode's own instruction has many lines, and most of them describe or forbid.
+    chat = "Clean up my chat messages.\nThey are usually a reply to a colleague."
+    assert contract_for(chat) == CORRECT
+    assert contract_for("Fix the grammar. It is often about code or a story.") == CORRECT
+    assert contract_for("Fix punctuation.\nRemove fillers, ums and repeated words.") == CORRECT
+    assert contract_for("Add punctuation and paragraph breaks") == CORRECT
+    email = "Write this as an email.\n- Start with a greeting\n- Include every name and number"
+    assert contract_for(email).name == "write up" and not contract_for(email).change_facts
+    # A prompt for a coding agent is what was said, written up: no file or name is made up.
+    prompt = "Turn this into a prompt for Claude Code.\nState the goal first."
+    said = "the button in app dot tsx does nothing on Safari"
+    fixed = "Goal: fix the button in app.tsx, which does nothing on Safari"
+    assert check(said, f"{fixed}.", contract_for(prompt), instruction=prompt).ok
+    held = check(said, f"{fixed} and Firefox.", contract_for(prompt), instruction=prompt)
+    assert held.code == "name"
+    # An order still does, wherever it stands, and so does saying what is wanted.
+    assert contract_for("I dictate in Hindi.\nTranslate it to English.").translate
+    assert contract_for("I want a reply to this") == FREE
+    assert contract_for("Remove the phone number").change_facts
+    assert contract_for("Fix the grammar.\nReplace ASAP with soon.").change_facts
+
+
 def test_a_real_change_that_was_asked_for_is_allowed_but_not_an_invention() -> None:
     formal = contract_for("Rewrite this in a clear, formal tone.")
     said = "hey can you send 3 chairs by Friday thanks"
