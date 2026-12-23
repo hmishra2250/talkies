@@ -151,6 +151,10 @@ arrives. If the microphone goes while you speak (a headset that drops), the pill
 What was heard until then is pasted or saved, and the pill says **Words may be missing**, unless you
 had finished by then (it went less than half a second before the end).
 
+If the disk fills up while you speak, the pill says "Disk full" and nothing more is recorded. At the
+end it says how much of the sound was kept, which is in History to transcribe once there is room. If
+History had no room for it either, it is there when Talkies next starts.
+
 ### Dictating again at once
 
 You don't have to wait for the text: press the key again while the last words are still being

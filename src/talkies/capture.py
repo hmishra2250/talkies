@@ -29,7 +29,7 @@ from typing import Any, BinaryIO, Protocol
 
 from . import systap
 from .audio import SYSTEM_AUDIO_PIPE, AudioError, AudioRecorder, NoCallSound
-from .platform import IS_MACOS
+from .platform import IS_MACOS, disk_full
 from .wavparts import UNKNOWN_SIZE
 
 LOG = logging.getLogger(__name__)
@@ -437,6 +437,7 @@ class Capture:
         self.sources = sources
         self.mixer = Mixer(writer, len(sources))
         self.error: str | None = None
+        self.full: Exception | None = None  # the disk is, so nothing more is written
         # The inputs that ended before the recording was stopped (unplugged, failed), in the
         # order they ended: {"input": "microphone" | "call", "at": ISO time, "error": str | None}.
         # Added to those of the parts before a pause.
@@ -476,6 +477,8 @@ class Capture:
                 push(pcm)
             push(source.flush())
         except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
+            if self._no_room(exc):
+                return
             LOG.exception("Recording input %d failed", index)
             error = str(exc) or type(exc).__name__
             self.error = self.error or error
@@ -495,7 +498,22 @@ class Capture:
                 source.close()
             except Exception:  # noqa: BLE001
                 LOG.debug("Could not close recording input %d", index, exc_info=True)
-            self.mixer.end(index)
+            try:
+                self.mixer.end(index)
+            except OSError as exc:
+                if not self._no_room(exc):
+                    raise
+
+    def _no_room(self, exc: Exception) -> bool:
+        """Whether it was the disk, not the input: then nothing can be recorded any more."""
+
+        if not disk_full(exc):
+            return False
+        if self.full is None:
+            LOG.error("The disk is full: nothing more is recorded")
+            self.full = exc
+        self._stop.set()
+        return True
 
     def running(self) -> bool:
         return any(thread.is_alive() for thread in self._threads)
@@ -516,8 +534,18 @@ class Capture:
             thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 LOG.warning("%s did not stop; finishing the recording without it", thread.name)
-        self.mixer.finish()
-        self.writer.close()
+        try:
+            if self.full is None:
+                self.mixer.finish()
+        except OSError as exc:
+            if not self._no_room(exc):
+                raise
+        finally:
+            try:
+                self.writer.close()
+            except OSError as exc:  # the header keeps its unknown sizes, which readers take
+                if not disk_full(exc):
+                    raise
 
 
 @dataclass(slots=True)
@@ -571,6 +599,10 @@ class PyAVRecorder(AudioRecorder):
         device = self.config.microphone
         return lambda: DeviceSource(device, sample_rate=rate, channels=channels)
 
+    @property
+    def disk_full(self) -> bool:
+        return self.full is not None or getattr(self.process, "full", None) is not None
+
     def _note_ending(self, name: str, error: str | None) -> None:
         """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
 
@@ -585,6 +617,7 @@ class PyAVRecorder(AudioRecorder):
             capture.stop(before_join=self._stop_tap)
         finally:
             self.endings = list(capture.endings)
+            self.full = self.full or capture.full
             self.monitor = None
         return capture.error or ""
 

@@ -21,6 +21,7 @@ from .shortfall import CaptureClock
 # while it records, and an entry in History when no audio was captured at all.
 SILENCE_CHECK_SECONDS = 2.5
 MIC_SILENT = "Microphone is silent"
+DISK_FULL = "Disk full"
 MIC_STOPPED = "Mic stopped"  # it ended by itself: a headset that dropped
 
 

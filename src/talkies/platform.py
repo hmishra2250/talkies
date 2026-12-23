@@ -1,10 +1,21 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import sys
 
 IS_MACOS = sys.platform == "darwin"
+
+
+def disk_full(exc: BaseException | None) -> bool:
+    """Whether ``exc`` came of a full disk: from the system, or from SQLite or ffmpeg, which only
+    say so."""
+
+    if isinstance(exc, OSError) and exc.errno in {errno.ENOSPC, errno.EDQUOT}:
+        return True
+    said = str(exc).casefold()
+    return "disk is full" in said or "no space left" in said
 
 
 def settings_page() -> str:

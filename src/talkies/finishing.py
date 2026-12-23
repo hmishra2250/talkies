@@ -56,8 +56,10 @@ from .injector import (
     NewerBeganThere,
     NotWhereStarted,
 )
+from .platform import disk_full
 from .project_words import ProjectWords
 from .recording import (
+    DISK_FULL,
     MIC_SILENT,
     SILENCE_CHECK_SECONDS,
     ActiveRecording,
@@ -348,6 +350,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                         getattr(service.recorder, "refusal", None)
                         or "No audio captured. Check the microphone before recording again.",
                         error_type=type(exc).__name__,
+                        full=disk_full(exc),
                     )
                 _drop_empty_capture(run, recorded, size, exc)
         raise
@@ -397,6 +400,9 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     )
     active.path.unlink(missing_ok=True)
     recording_sidecar(active.path).unlink(missing_ok=True)
+    if disk_full(exc):
+        run.publish({"kind": "error", "message": DISK_FULL, "detail": "Nothing recorded"})
+        return
     if refusal := getattr(run.service.recorder, "refusal", None):  # asked just now: no
         run.publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
         return
@@ -879,7 +885,7 @@ def why_unsaved(exc: Exception | None, *, clearing: bool = False) -> str:
     said = str(exc).casefold()
     if "locked" in said or "busy" in said:
         return "Talkies was tidying up its History" if clearing else "another program is using it"
-    if "full" in said or "no space" in said:
+    if disk_full(exc):
         return "the disk is full"
     if "readonly" in said or "read-only" in said or isinstance(exc, PermissionError):
         return "its folder can’t be written to"
@@ -1327,6 +1333,17 @@ def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Resp
 
 def words_label(count: int) -> str:
     return "1 word" if count == 1 else f"{count} words"
+
+
+def length_label(seconds: float, *, short: bool = False) -> str:
+    """About how long: "2 seconds", "25 minutes"; ``short``, for the pill: "2 s", "25 min"."""
+
+    count, unit, brief = max(1, round(seconds)), "second", "s"
+    if count >= 90:
+        count, unit, brief = round(seconds / 60), "minute", "min"
+    if short:
+        return f"{count} {brief}"
+    return unit if count == 1 else f"{count} {unit}s"
 
 
 def app_label(name: str | None) -> str:
