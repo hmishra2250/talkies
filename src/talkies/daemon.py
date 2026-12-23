@@ -90,7 +90,7 @@ from .audio import (
     tail_level,
 )
 from .call_signs import CallSigns, side_quiet
-from .callwatch import CallWatch
+from .callwatch import CallWatch, Retries
 from .cleanup import CleanupProfile
 from .companion import (
     ASSISTANTS,
@@ -550,6 +550,12 @@ class RecordingSavedError(RuntimeError):
     """The failure has already been logged and its audio is in History."""
 
 
+class StartFailedError(RuntimeError):
+    """A recording ended as it began, and had words in it already."""
+
+    pill = "Audio saved"  # beside "Can’t record"
+
+
 class NoTranscriptError(RuntimeError):
     """Recognition or cleanup returned no text during a retry."""
 
@@ -731,6 +737,7 @@ ANSWER_SECONDS = 60.0  # for an answer to be taken, there
 ANSWERS_AT_ONCE = 32
 LAST_ANSWERS_SECONDS = 2.0  # what Talkies gives the answers under way as it ends
 BUSY = "Talkies is busy"
+WORD_SECONDS = 0.5  # a start that failed sooner has no word in it: the key's click and the room
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
 LEVEL_WINDOW_SECONDS = 0.1
@@ -1044,6 +1051,7 @@ class TalkiesService:
         # The recording whose call ended while Talkies was too busy to stop it.
         self._auto_stop_pending: ActiveRecording | None = None
         self._auto_start_pending = False  # a call started but Talkies couldn't record it yet
+        self._limit_stops = Retries(time.monotonic)  # of a dictation at its time limit
         self._alternate: tuple[str, Any] | None = None  # (model, transcriber) to compare with
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
@@ -1813,27 +1821,69 @@ class TalkiesService:
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
         began = time.monotonic()
         microphone = self._recording_microphone()
-        try:
-            self._start_recorder(destination, mode, microphone)
-        except mic.MicrophoneRefused:
-            raise  # no other microphone would be allowed either
-        except AudioError:
-            if not self._microphone_gone(microphone):
-                raise
-            self._record_with_default_microphone(destination, mode, microphone)
-            microphone = DEFAULT_MICROPHONE
-        clock = shortfall.CaptureClock(
-            destination,
+        recording = ActiveRecording(
+            mode=mode,
+            started_at=started_at,
+            path=destination,
+            # Notes and meetings keep going until stopped, like hands-free dictation.
+            hands_free=hands_free or mode not in {"dictation", "command"},
+            transform=held,
             sample_rate=self.config.audio.sample_rate,
-            channels=2 if mode == "meeting" else self.config.audio.channels,
+            channels=self.config.audio.channels,
         )
-        clock.start()
+        # From here the microphone may be on: it is seen to be recording, or it is let go.
+        try:
+            try:
+                self._start_recorder(destination, mode, microphone)
+            except mic.MicrophoneRefused:
+                raise  # no other microphone would be allowed either
+            except AudioError:
+                if not self._microphone_gone(microphone):
+                    raise
+                self._record_with_default_microphone(destination, mode, microphone)
+                microphone = DEFAULT_MICROPHONE
+            return self._go_on(
+                recording,
+                microphone,
+                dictation_mode=dictation_mode,
+                event=event,
+                began=began,
+                asked=asked,
+            )
+        except BaseException as exc:
+            if self._undo_start(recording, exc):
+                why = str(exc).rstrip(".")
+                raise StartFailedError(f"{why}. What was recorded is in History.") from exc
+            raise
+
+    def _go_on(
+        self,
+        recording: ActiveRecording,
+        microphone: str,
+        *,
+        dictation_mode: str | None,
+        event: calendars.Match | None,
+        began: float,
+        asked: float | None,
+    ) -> dict[str, Any]:
+        """The recorder has just started: all else a recording has. What it can do without is
+        left out if it fails (_or_without). Anything else raises, and the recording ends: which
+        app its words go to, its mode (which may keep them from a model on the internet), and
+        the pill, without which the microphone would be on with nothing to show it."""
+
+        mode, destination, held = recording.mode, recording.path, recording.transform
+        recording.clock = shortfall.CaptureClock(
+            destination,
+            sample_rate=recording.sample_rate,
+            channels=2 if mode == "meeting" else recording.channels,
+        )
+        _or_without("the clock its length is compared with", recording.clock.start)
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
-            self._check_system_audio_permission()
+            _or_without("a look at the permission", self._check_system_audio_permission)
         self._edit_watch.set()  # the last dictation's field: one last look, then no more
         # A plain dictation while a coding agent's question is up answers it, and goes to no app.
         plain = mode == "dictation" and held is None and dictation_mode is None
-        question = self.questions.take() if plain else None
+        question = recording.question = self.questions.take() if plain else None
         # Otherwise the result goes into the app in front.
         typed = mode in {"dictation", "command"} and question is None
         target_window_id = self.injector.capture_target() if typed else None
@@ -1842,113 +1892,77 @@ class TalkiesService:
         chosen = None
         if mode == "dictation":
             chosen = self.modes.choose(app_name, dictation_mode, answering=question is not None)
-        live = None
+        recording.chosen = chosen
         # A voice note goes with meetings while dictation is on the experimental Nano.
         pinned = mode == "meeting" or (mode == "note" and self._nano_dictation())
-        engine, notice = self._meeting_engine() if pinned else (self.transcriber, None)
+        engine, notice = self.transcriber, None
+        if pinned:
+            engine, notice = _or_without(
+                "the model for meetings", self._meeting_engine, (engine, notice)
+            )
         if mode == "dictation":
             # What the dictation's model does from here (Nano counts; others don't) is kept
             # with it at the stop, beside its timing.
             reset = getattr(engine, "reset_stats", None)
             if reset is not None and not self._finishing:
-                reset()  # with one before it still being transcribed, they are counted together
+                # With one before it still being transcribed, they are counted together.
+                _or_without("a count of its own", reset)
         if notice:
             LOG.warning("Meeting model: %s", notice)
-            notify("Transcribing this meeting with dictation’s model", notice, urgency="normal")
+            said = "Transcribing this meeting with dictation’s model"
+            _or_without("saying so", lambda: notify(said, notice, urgency="normal"))
         if chosen is not None and chosen.mode.language:
-            told = in_language(engine, chosen.mode.language)
+            told = _or_without(
+                "its mode's language", lambda: in_language(engine, chosen.mode.language), engine
+            )
             pinned, engine = told is not engine, told
-        transcribe_samples = getattr(engine, "transcribe_samples", None)
-        # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
-        # Dictations too: a long one is mostly transcribed by the time the key is released, so
-        # only its last few seconds are left to wait for (a minute took 38 s, now about 1 s).
+        recording.live = _or_without(
+            "transcribing as it records", lambda: self._transcribe_live(mode, destination, engine)
+        )
+        if mode == "meeting" and recording.live is not None:
+            _or_without("telling voices apart live", lambda: self._tell_apart_live(recording))
         if (
-            self.config.behavior.live_transcription
-            and transcribe_samples
-            and self.config.audio.sample_rate == 16000
-        ):
-            # A meeting's words keep their times, so lines can be split where the speaker changes.
-            words = getattr(engine, "transcribe_words", None)
-            meeting = mode == "meeting" and words is not None
-            if mode == "dictation":
-                live = self._live_dictation(destination, engine)
-            else:
-                live = LiveTranscript(
-                    destination,
-                    words if meeting else transcribe_samples,
-                    fill_holes=_careful(engine) if meeting else None,
-                    speech=speech_finder(engine),
-                    by_channel=mode == "meeting" and self._channels_apart(),
-                    preview=transcribe_samples if mode == "meeting" else None,
-                    poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
-                )
-            live.start()
-        speakers, known = None, None
-        if mode == "meeting" and live is not None and self._live_speakers_on():
-            if self.config.behavior.remember_voices:
-                try:
-                    known = self._known_voices()
-                except Exception:  # noqa: BLE001 - the voices are still told apart, unnamed
-                    LOG.exception("Couldn't read the voices remembered")
-            speakers = live_speakers.LiveSpeakers(destination)
-            try:
-                speakers.start()
-            except OSError as exc:  # the meeting still records; its voices are told apart after
-                LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
-                speakers = None
-        seen = (
-            context.capture(target_window_id, ocr=IS_MACOS and self.config.behavior.screen_ocr)
-            if chosen is not None
+            chosen is not None
             and typed
             and self.config.behavior.context_awareness
             and chosen.mode.profile(self.config).context_awareness  # Exact never looks
-            else None
-        )
+        ):
+            screen = IS_MACOS and self.config.behavior.screen_ocr
+            recording.context = _or_without(
+                "what the window shows", lambda: context.capture(target_window_id, ocr=screen)
+            )
         # The field it starts in, for "Only paste where I started" and for a bare "press enter".
         # On Linux reading it starts a process, so only when it decides where the text goes.
         checked = self.config.behavior.paste_where != landing.FOLLOW or (
             IS_MACOS and self.config.behavior.press_enter_command
         )
-        began_in = (
-            landing.note_start(self.injector, target_window_id)
-            if mode == "dictation" and checked and question is None
-            else None
-        )
+        if mode == "dictation" and checked and question is None:
+            recording.place = _or_without(
+                "the field it starts in",
+                lambda: landing.note_start(self.injector, target_window_id),
+                landing.unread(target_window_id),
+            )
         call = self.meeting_watcher.current  # read once: the watcher thread may clear it
         self._detected_recording = False  # record_meeting sets it for the detector's recordings
-        recording = ActiveRecording(
-            mode=mode,
-            started_at=started_at,
-            path=destination,
-            target_window_id=target_window_id,
-            app_name=app_name if typed else call.app if mode == "meeting" and call else None,
-            # Notes and meetings keep going until stopped, like hands-free dictation.
-            hands_free=hands_free or mode not in {"dictation", "command"},
-            live=live,
-            speakers=speakers,
-            known_voices=known,
-            context=seen,
-            place=began_in,
-            transform=held,
-            chosen=chosen,
-            question=question,
-            sample_rate=self.config.audio.sample_rate,
-            channels=self.config.audio.channels,
-            clock=clock,
-            # A meeting keeps the model it started with, dictation's too (a download may replace
-            # that one meanwhile), as does a dictation whose mode told the model its language;
-            # any other dictation or a note reads dictation's again at the stop.
-            transcriber=engine if pinned else None,
-            model_notice=notice,
-            overlapped=bool(self._finishing),
-        )
+        recording.target_window_id = target_window_id
+        recording.app_name = app_name if typed else call.app if mode == "meeting" and call else None
+        # A meeting keeps the model it started with, dictation's too (a download may replace that
+        # one meanwhile), as does a dictation whose mode told the model its language; any other
+        # dictation or a note reads dictation's again at the stop.
+        recording.transcriber = engine if pinned else None
+        recording.model_notice = notice
+        recording.overlapped = bool(self._finishing)
         for before in list(self._finishing):  # one may end meanwhile
             before.overlapped = True
+        self._limit_stops.afresh()
         with self._pill_lock:  # from here on the pill is this recording's (_say)
             self.active = recording
         self.modes.used(chosen)
         if mode == "dictation":  # found while the user speaks
-            self.active.project = self.project_words.capture(self.active.app_name, target_window_id)
+            recording.project = _or_without(
+                "its project's names",
+                lambda: self.project_words.capture(recording.app_name, target_window_id),
+            )
         LOG.info(
             "Capture started id=%s mode=%s hands_free=%s recorder=%s",
             self.active.capture_id,
@@ -1957,20 +1971,21 @@ class TalkiesService:
             type(self.recorder).__name__,
         )
         if mode == "meeting":
-            self.calls.began(self.active, call)
-        self._write_sidecar(self.active)
+            _or_without("the call before it", lambda: self.calls.began(recording, call))
+        _or_without("a note beside its file", lambda: self._write_sidecar(recording))
         if mode == "meeting" and self.config.behavior.calendar_names:
             # Reading the calendar can take a moment (an address fetched): the recording
             # doesn't wait for it, and takes the event's name once it is found. Join's event, or
             # an offer to record that named an event a moment ago, names it at once.
-            threading.Thread(
+            find_name = threading.Thread(
                 target=self._name_from_calendar,
-                args=(self.active, call, event or self._take_offer()),
+                args=(recording, call, event or self._take_offer()),
                 name="talkies-calendar-match",
                 daemon=True,
-            ).start()
-        self._start_level_meter(self.active)
-        self._start_words(self.active)
+            )
+            _or_without("its name in the calendar", find_name.start)
+        _or_without("its level on the pill", lambda: self._start_level_meter(recording))
+        _or_without("its words on the pill", lambda: self._start_words(recording))
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             self.active.destination = self._edit_destination(target_window_id)
@@ -1994,7 +2009,7 @@ class TalkiesService:
         self._last_paste = None
         self._held = None  # the pill now shows this recording; that one stays in History
         self._last_model_activity = time.monotonic()
-        self.warm_model_in_background()
+        _or_without("loading the model already", self.warm_model_in_background)
         labels = {
             "dictation": (
                 f"Listening for {held[0]}…" if held else "Listening…",
@@ -2019,7 +2034,118 @@ class TalkiesService:
             notify=lambda *said, **how: notify(*said, **how),
         )
         self.active.hearing.begin()
-        return self.status()
+        # It records, and the pill says so: an answer that can't be put together changes nothing.
+        going = {"ok": True, "state": "recording", "mode": mode}
+        return _or_without("how Talkies is", self.status, going)
+
+    def _transcribe_live(self, mode: str, path: Path, engine: Any) -> LiveTranscript | None:
+        """What transcribes a recording while it is made, started; None when nothing does."""
+
+        transcribe_samples = getattr(engine, "transcribe_samples", None)
+        # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
+        # Dictations too: a long one is mostly transcribed by the time the key is released, so
+        # only its last few seconds are left to wait for (a minute took 38 s, now about 1 s).
+        if not (
+            self.config.behavior.live_transcription
+            and transcribe_samples
+            and self.config.audio.sample_rate == 16000
+        ):
+            return None
+        # A meeting's words keep their times, so lines can be split where the speaker changes.
+        words = getattr(engine, "transcribe_words", None)
+        meeting = mode == "meeting" and words is not None
+        if mode == "dictation":
+            live = self._live_dictation(path, engine)
+        else:
+            live = LiveTranscript(
+                path,
+                words if meeting else transcribe_samples,
+                fill_holes=_careful(engine) if meeting else None,
+                speech=speech_finder(engine),
+                by_channel=mode == "meeting" and self._channels_apart(),
+                preview=transcribe_samples if mode == "meeting" else None,
+                poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
+            )
+        live.start()
+        return live
+
+    def _tell_apart_live(self, recording: ActiveRecording) -> None:
+        """Tell the people on the call apart while the meeting records, when Settings asks."""
+
+        if not self._live_speakers_on():
+            return
+        if self.config.behavior.remember_voices:
+            try:
+                recording.known_voices = self._known_voices()
+            except Exception:  # noqa: BLE001 - the voices are still told apart, unnamed
+                LOG.exception("Couldn't read the voices remembered")
+        speakers = live_speakers.LiveSpeakers(recording.path)
+        try:
+            speakers.start()
+        except Exception as exc:  # noqa: BLE001 - its voices are told apart after the meeting
+            LOG.warning("Couldn't tell the call's voices apart live: %s", exc)
+            speakers.stop(wait=0)  # its process may have started
+            return
+        recording.speakers = speakers
+
+    def _undo_start(self, recording: ActiveRecording, exc: BaseException) -> bool:
+        """A recording that can't go on, a moment after the recorder was started or as it was:
+        nothing of it is left running, and the next can start. The microphone comes first, and
+        no step that fails keeps the others from being done. Whether what was recorded is kept."""
+
+        _or_without("its first words", lambda: self._stop_words(recording))
+        if recording.hearing is not None:
+            _or_without("its first sound", recording.hearing.stop)
+        self._close_microphone()
+        with self._pill_lock:
+            if self.active is recording:
+                self.active = None
+                publish({"status": "hidden"})  # "Listening": the error is said next (_failed)
+        if recording.clock is not None:
+            _or_without("its clock", recording.clock.stop)
+        if recording.live is not None:
+            _or_without("its live transcript", recording.live.cancel)
+        _or_without("its voices", lambda: self._stop_speakers(recording))
+        if recording.hearing is not None:
+            _or_without("other sound as it was", self.speakers.restore)
+        # The agent goes on waiting for an answer, and the mode picked is for the next one.
+        _or_without("the question", lambda: self.questions.release(recording.question))
+        _or_without("the mode picked", lambda: self.modes.give_back(recording.chosen))
+        return _or_without("its file", lambda: self._keep_start(recording, exc), False)
+
+    def _close_microphone(self) -> None:
+        """End what the recorder does, whatever state it is in."""
+
+        if getattr(self.recorder, "process", True) is None:
+            return  # it didn't start
+        try:
+            self.recorder.stop()
+        except Exception as exc:  # noqa: BLE001 - it hadn't started, or has nothing yet
+            LOG.info("Stopping a recorder that had just begun: %s", _in_short(exc))
+        if getattr(self.recorder, "process", None) is not None:
+            LOG.warning("The recorder didn't stop; ending it")
+            _or_without("a clean end", lambda: self.recorder.abandon())
+
+    def _keep_start(self, recording: ActiveRecording, exc: BaseException) -> bool:
+        """What was recorded before the start failed: in History if a word fits in it."""
+
+        path = recording.path
+        if not path.is_file():
+            return False
+        seconds = _wav_seconds(path)
+        size = path.stat().st_size
+        if size <= EMPTY_WAV_BYTES or (seconds is not None and seconds < WORD_SECONDS):
+            path.unlink()
+            recording_sidecar(path).unlink(missing_ok=True)
+            return False
+        recording.let_go = True
+        self._save_failed_recording(
+            recording,
+            str(exc) or type(exc).__name__,
+            error_type=type(exc).__name__,
+            quietly="Can’t record",
+        )
+        return True
 
     def use_builtin_microphone(self) -> dict[str, Any]:
         """The pill's button while the microphone chosen is slow to open (hearing.py)."""
@@ -2400,7 +2526,7 @@ class TalkiesService:
             )
             if self._records_app(mode, event.signal) or (mode == "calendar" and match is not None):
                 # Busy, or a dictation is running: try again on each poll while the call lasts.
-                # After an error too, but further apart (callwatch.Tries).
+                # After an error too, but further apart (callwatch.Retries).
                 self._auto_start_pending = True
                 self._auto_start()
                 if self._auto_start_pending and not self.calls.starts.failures:
@@ -3025,14 +3151,20 @@ class TalkiesService:
         elapsed = current - active.started_at.timestamp() - active.pauses.away()
         limit = self.config.behavior.max_dictation_minutes * 60
         if active.mode == "dictation" and limit > 0 and elapsed >= limit:
+            if not self._limit_stops.due():
+                return
             minutes = self.config.behavior.max_dictation_minutes
-            LOG.warning("Dictation reached its %d-minute limit; stopping it", minutes)
+            if not self._limit_stops.failures:
+                LOG.warning("Dictation reached its %d-minute limit; stopping it", minutes)
             stop = {"command": "stop", "source": "limit", "recording": active.capture_id}
-            if callable(self.begin(stop)):
+            ended = self.begin(stop)
+            if callable(ended):
                 notify(
                     "Dictation stopped",
                     f"Dictations stop after {minutes} minutes. What you said is being transcribed.",
                 )
+            else:
+                LOG.info("Not stopped at its limit: %s", _in_short(ended.get("error")))
             return
         warning = None
         # A meeting writes nothing until the speaker capture runs too, so it gets longer.
@@ -8738,8 +8870,8 @@ class TalkiesService:
                 command,
                 exc,
                 request,
-                starting=starts and command != "transform",
-                again=detector,
+                starting=starts and command != "transform" and self.active is None,
+                again=detector or request.get("source") == "limit",
             )
         finally:
             if capturing:
@@ -8759,7 +8891,8 @@ class TalkiesService:
     ) -> dict[str, Any]:
         """What a request that went wrong is answered with, once it is logged and the user told.
         ``starting``: no recording began, which the pill says too, for somebody who has
-        notifications off. ``again``: detection asked, and will ask again until it works."""
+        notifications off. ``again``: detection asked, or a dictation's time limit, and will ask
+        again until it works."""
 
         if isinstance(exc, RuntimeError) and str(exc).startswith("Already recording"):
             # A second start while something records (a menu, a shortcut): not a fault.
@@ -8779,8 +8912,11 @@ class TalkiesService:
             return {"ok": False, "error": str(exc)}
         if isinstance(exc, RecordingSavedError):
             return {"ok": False, "error": str(exc)}
-        if again and not self.calls.failed(command, exc):
-            return {"ok": False, "error": str(exc)}  # told already; _auto_start logs a line
+        if again:
+            limit = request.get("source") == "limit"
+            new = self._limit_stops.failed(exc) if limit else self.calls.failed(command, exc)
+            if not new:  # told already; who asked logs a line
+                return {"ok": False, "error": str(exc)}
         LOG.error("Request failed: %s", command, exc_info=exc)
         title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
         notify(title, str(exc), urgency="critical")
@@ -8788,6 +8924,17 @@ class TalkiesService:
             detail = getattr(exc, "pill", "")
             self._say({"kind": "error", "message": "Can’t record", "detail": detail})
         return {"ok": False, "error": str(exc)}
+
+
+def _or_without(what: str, do: Callable[[], Any], instead: Any = None) -> Any:
+    """Something a recording can do without: when it fails, the log says so and the rest goes on
+    with ``instead``."""
+
+    try:
+        return do()
+    except Exception:  # noqa: BLE001 - whatever it is, the sound matters more
+        LOG.exception("Went wrong, and left out: %s", what)
+        return instead
 
 
 def _in_short(error: object) -> str:

@@ -181,7 +181,7 @@ def test_a_stop_that_went_wrong_is_done_even_with_detection_off(desk, monkeypatc
 class Refusing(WavRecorder):
     """A recorder that can't start, or stop, for as long as there is an error to raise."""
 
-    process = object()  # so a stop that failed is taken to be recording on
+    process = None  # as the real ones: something while it records, and after a stop that failed
 
     def __init__(self, clock, error=None) -> None:
         super().__init__()
@@ -193,11 +193,13 @@ class Refusing(WavRecorder):
         if self.error is not None:
             raise self.error.with_traceback(None)  # or it grows with each time it is raised
         super().start(path, include_system_audio=include_system_audio)
+        self.process = self
 
     def stop(self) -> Path:
         if self.stuck is not None:
             self.tried.append(self.clock())
             raise self.stuck.with_traceback(None)
+        self.process = None
         return super().stop()
 
 
@@ -335,6 +337,19 @@ def test_a_recording_the_user_asked_for_that_cannot_start_shows_on_the_pill(
         refusing.service._last_toggle_request = 0.0
         assert not refusing.service.handle(request_)["ok"]
     assert refusing.shown == [CANT] * 2 and refusing.said == [NO_MICROPHONE] * 2
+
+
+def test_the_pill_does_not_say_cant_record_while_something_is_recorded(desk, monkeypatch) -> None:
+    """An error after the recording began: it goes on, and the notification says what failed."""
+
+    def broken(*_args, **_kwargs) -> None:
+        raise OSError("the list of calls can't be written")
+
+    desk.call()
+    monkeypatch.setattr(desk.calls, "recording", broken)
+    assert not desk.ask("record_meeting")["ok"]
+    assert desk.service.active is not None and "Something went wrong" in desk.said
+    assert "Can’t record" not in [state.get("message") for state in desk.shown]
 
 
 def test_a_stop_that_waited_does_not_end_the_next_recording(desk, monkeypatch) -> None:

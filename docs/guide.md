@@ -122,7 +122,8 @@ names the microphone and offers **Built-in**, which records this one with the co
 If the microphone turns out not to be connected, the system's default one records instead. If it is
 connected and can't be opened, the pill says "Microphone didn't open".
 If a recording you ask for can't start at all, the pill says "Can't record" and what to look at
-("Allow microphone", "Install ffmpeg"), and a notification says it in full.
+("Allow microphone", "Install ffmpeg"), and a notification says it in full. The microphone is off
+then, and what was recorded by that time is kept in History if it is half a second or longer.
 
 If you let go of the key in the middle of a word, the recording goes on until the word is over, for
 at most 0.35 seconds. If you had stopped speaking, it ends at once.

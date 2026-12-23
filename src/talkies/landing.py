@@ -36,6 +36,14 @@ FIRST_WORDS = 40  # characters of them on the pill, cut at a word
 # ---- the field it started in ---------------------------------------------------------------------
 
 
+def unread(target: str | None) -> Future[Destination]:
+    """The field when looking at it failed: not known, which isn't the same as not looked at."""
+
+    found: Future[Destination] = Future()
+    found.set_result(Destination(target))
+    return found
+
+
 def note_start(injector: TextInjector, target: str | None) -> Future[Destination]:
     """Read the field the keyboard is in, on a thread of its own: the recording doesn't wait."""
 
