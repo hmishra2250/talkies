@@ -180,7 +180,7 @@ const DEFAULTS = {
 async function fetch(url, options = {}) {
   const [path, query = ""] = String(url).split("?");
   const method = options.method || "GET";
-  const body = options.body ? JSON.parse(options.body) : null;
+  const body = typeof options.body === "string" ? JSON.parse(options.body) : options.body || null; // or a file
   H.requests.push({ path, query, method, body, headers: options.headers || {} });
   const handler = H.routes[path] || DEFAULTS[path] || (() => ({ ok: true }));
   const payload = await handler({ path, query: new URLSearchParams(query), method, body });

@@ -18,6 +18,9 @@ const S = {
   recent: [],
   hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
+  // The line of the item shown that a citation opened it at: { id, start, end, speaker, quote,
+  // kind, fresh }, "fresh" until it has been scrolled to.
+  at: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
   anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
   folders: [], // { id, name, rule, count } (/api/folders)
@@ -49,6 +52,8 @@ const S = {
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
+  files: [], // audio and video files being transcribed (/api/files)
+  addingFiles: 0, // how many this window is sending: closing it would cut them off
   notes: null,
   dictQuery: "",
   peaks: new Map(),
@@ -78,6 +83,10 @@ const S = {
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  update: null, // Settings' Updates: this build and what the last check found (/api/update)
+  updateSig: "",
+  updateAsked: null, // when the menu last asked to check: Settings scrolls to the answer
+  updateScroll: 0, // until when it does (Date.now), while the groups above still load
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
@@ -99,6 +108,7 @@ const S = {
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
+  clearing: false, // that page's Clear the record waits for its confirm
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
@@ -118,6 +128,7 @@ function route() {
   const from = S.page;
   S.page = NAV.some((n) => n[0] === key) || key === "live" || key === "left" ? key : "home";
   S.editing = false;
+  S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
   S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
@@ -129,6 +140,7 @@ function route() {
   nodes.scroller.scrollTop = 0;
   mountPage();
   renderHeader();
+  renderBanner(); // a call being on is said on every page but the Meetings page
   load(S.page);
 }
 
@@ -178,7 +190,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {
@@ -196,7 +208,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "settings") {
       // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
       // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
-      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), S.settings?.calendar?.names ? loadCalendar() : null]);
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), loadLeft(), S.settings?.calendar?.names ? loadCalendar() : null, loadUpdate()]);
     }
   } catch (error) {
     if (!S.offline) showToast(error.message, "error");
@@ -204,5 +216,6 @@ async function load(page, { fresh = false } = {}) {
   if (S.page === page) {
     updatePage();
     renderHeader();
+    if (page === "settings") showUpdates();
   }
 }

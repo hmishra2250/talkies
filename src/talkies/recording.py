@@ -5,7 +5,7 @@ finishing.py takes it from the stop on."""
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from . import live_speakers
 from .live import LiveTranscript, LiveWords
 from .modes import Chosen
 from .questions import Question
+from .shortfall import CaptureClock
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
 # while it records, and an entry in History when no audio was captured at all.
@@ -47,6 +48,8 @@ class ActiveRecording:
     progress_minute: int = 0
     history_saved: bool = False  # never register a second row after a late error
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
+    # How long it has been capturing, to compare with the audio's length (shortfall.py).
+    clock: CaptureClock | None = None
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
@@ -68,6 +71,8 @@ class ActiveRecording:
     # Settings may choose another meanwhile, for the next one. None: the service's own.
     transcriber: Any = None
     model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
+    # A meeting's call: how it ended, and the one just before it may be the rest of (callwatch.py).
+    call: dict[str, Any] = field(default_factory=dict)
 
     @property
     def capture_id(self) -> str:

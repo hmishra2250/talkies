@@ -34,6 +34,7 @@ async function loadHealth() {
   if (projectsRevision !== undefined && projectsRevision !== S.projectsRevision && !S.projectsLoading) loadProjects(projectsRevision);
   const misspelledRevision = S.service?.misspelled_revision;
   if (S.page === "dictionary" && misspelledRevision !== undefined && misspelledRevision !== S.misspelled?.revision) loadMisspelled();
+  noteUpdate(S.service?.update);
   const download = S.service?.model_download;
   const sig = JSON.stringify([
     S.offline, S.service?.state, S.service?.mode, S.service?.busy, S.service?.permissions, S.service?.screen_recording,
@@ -51,7 +52,7 @@ async function loadHealth() {
 // notes not yet saved, or a form filled in and not yet added (a snippet's expansion with the
 // focus already on its button). Also asked by the native window before it quits.
 function hasUnsavedWork() {
-  if (S.editing || notesDraft) return true;
+  if (S.editing || notesDraft || S.addingFiles) return true;
   if (S.xform.text.trim() && S.xform.text.trim() !== savedInstruction(S.xform.app)) return true;
   if (S.tx.text.trim() && S.tx.text.trim() !== savedTransform(S.tx.editing)?.instruction) return true;
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;

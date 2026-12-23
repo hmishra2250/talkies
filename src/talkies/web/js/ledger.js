@@ -56,10 +56,20 @@ function dateSince(value) {
 // Not "times": a plain script's names are every script's.
 const timesOver = (n) => (n === 1 ? "once" : n === 2 ? "twice" : `${fmt(n)} times`);
 
+// Since when, in words that are true of the whole of it. A date alone would take in that day's
+// morning, whose lines went when the record was cleared or begun again in the afternoon.
+function leftSince(left) {
+  const date = dateSince(left.since);
+  if (left.because === "cleared") return `since you cleared the record on ${date}`;
+  if (left.because === "damaged") return `since ${date}, when a new record was begun`;
+  if (left.days) return left.days === 365 ? "in the last year" : `in the last ${fmt(left.days)} ${plural(left.days, "day")}`;
+  return `since ${date}`;
+}
+
 // "Nothing of yours has left this Mac since 23 December 2026": Settings' line and Home's.
 function leftSentence() {
   if (!S.left?.since) return S.left?.unreadable ? "The record can’t be opened, so nothing is sent until it can" : "";
-  const since = `since ${dateSince(S.left.since)}`;
+  const since = leftSince(S.left);
   return S.left.left ? `Words of yours have left ${where()} ${timesOver(S.left.left)} ${since}` : `Nothing of yours has left ${where()} ${since}`;
 }
 
@@ -92,6 +102,7 @@ const WHY = {
   join: "You joined a call",
   update: "To look for a new version",
   update_download: "To download a new version",
+  update_page: "To read about a new version",
 };
 // What an assistant did, by the tool it used (mcp.py).
 const READS = {
@@ -167,6 +178,35 @@ function tripRow(trip) {
   }${end ? `<span class="app-n${trip.state === "failed" ? " err" : ""}">${end}</span>` : ""}</span><span class="tm">${esc(whenLong(trip.until || trip.at))}</span></div>`;
 }
 
+async function clearLeft() {
+  S.clearing = "now";
+  updatePage();
+  try {
+    await sendJson("/api/left", "POST", { action: "clear" });
+    S.trips = { who: "", items: [], more: false, loaded: false };
+    showToast("The record is cleared");
+    await loadTrips();
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  S.clearing = false;
+  updatePage();
+}
+
+// How long lines are kept, and the end of all of them. Only here, in the window.
+function keepingGroup(left) {
+  const rows = optionRows(S.settings?.options || {}, ["left_retention_days"]);
+  if (left.places?.length || left.because === "damaged") {
+    const aside = left.because === "damaged" ? ", and the damaged record goes with them" : "";
+    rows.push(
+      S.clearing
+        ? `<div class="fr" role="alertdialog" aria-label="Clear the record"><span><b>Clear the record?</b><span class="s">Every line goes${aside}, except for a send still under way. This doesn’t call back anything that was sent, and it can’t be undone.</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="left-clear-confirm"${S.clearing === "now" ? " disabled" : ""}>Clear the record</button><button type="button" class="btn" data-action="left-clear-cancel">Cancel</button></span></div>`
+        : `<div class="fr"><span><b>Clear the record</b><span class="s">The page then says when you did</span></span><button type="button" class="btn" data-action="left-clear">Clear the record…</button></div>`,
+    );
+  }
+  return rows.length ? `<div class="sh"><h2>Keeping the record</h2></div><div class="grp">${rows.join("")}</div>` : "";
+}
+
 function leftPage() {
   const left = S.left;
   if (!left) return '<p class="empty">Loading…</p>';
@@ -175,10 +215,16 @@ function leftPage() {
   if (left.unreadable) {
     return `<div class="form"><div class="head"><div><h2 class="big">The record can’t be opened</h2><p class="lead">Until it can, Talkies sends nothing: ${esc(left.unreadable)}.</p></div></div>${control}</div>`;
   }
-  const since = dateSince(left.since);
+  const since = leftSince(left);
   const head = left.left
-    ? [`${fmt(left.left)} ${plural(left.left, "time")}`, `Words of yours have left ${where()} since ${since}: ${leftHow(left.places)}.`]
-    : ["Nothing", `Nothing you said, wrote or recorded has left ${where()} since ${since}, when Talkies began to keep this record.`];
+    ? [`${fmt(left.left)} ${plural(left.left, "time")}`, `Words of yours have left ${where()} ${since}: ${leftHow(left.places)}.`]
+    : ["Nothing", `Nothing you said, wrote or recorded has left ${where()} ${since}${left.because ? "" : ", when Talkies began to keep this record"}.`];
+  const why = { damaged: " The record before it was damaged and set aside.", kept: " Older lines have been removed, as you chose." }[left.because] || "";
+  // What a missing line means: lines that are gone, or a time before there were any.
+  const before = {
+    cleared: `What left before you cleared the record on ${esc(dateSince(left.since))}. A recording from before then may have left, though nothing here says so.`,
+    kept: `What left before ${esc(dateSince(left.since))}. A recording from before then may have left, though nothing here says so.`,
+  }[left.because] || `Anything before ${esc(dateSince(left.since))}.`;
   // Each place once, whatever went there; and apart, those that were only asked for something.
   const places = [...new Set((left.places || []).map((place) => place.who))];
   const asked = (left.places || []).filter((place) => !YOURS.includes(place.kind) && !place.stopped);
@@ -191,7 +237,7 @@ function leftPage() {
     ? `<div class="grp">${items.map(tripRow).join("")}</div>${more ? '<p class="note"><button type="button" class="link" data-action="left-more">Show older</button></p>' : ""}`
     : `<div class="grp"><p class="empty">${loaded ? "Nothing yet." : "Loading…"}</p></div>`;
   return `<div class="form">
-    <div class="head"><div><h2 class="big">${esc(head[0])}</h2><p class="lead">${esc(head[1])}${left.set_aside ? " An earlier record was damaged and set aside, so this one starts there." : ""}</p></div></div>
+    <div class="head"><div><h2 class="big">${esc(head[0])}</h2><p class="lead">${esc(head[1])}${why}</p></div></div>
     ${control}
     ${places.length || items.length ? `<div class="sh tall"><h2>${who && items.length && !items.some((trip) => YOURS.includes(trip.kind)) ? "What Talkies asked for" : "What left"}</h2>${filter}</div>${list}` : ""}
     ${
@@ -206,7 +252,8 @@ function leftPage() {
       <li>What an assistant does next. One that reads a transcript through MCP, or an app you put a meeting into, can send it on; Talkies records that it was given, and no more.</li>
       <li>What you dictate into an app, paste or copy yourself, and files Talkies saves in a folder that another program syncs.</li>
       <li>Other programs on ${where()} that read Talkies’ own files or run its terminal commands.</li>
-      <li>Anything before ${esc(since)}.</li>
+      <li>${before}</li>
     </ul>
+    ${keepingGroup(left)}
     <p class="note">The record says where, when, why and how many words, never the words. It stays on ${where()}. If Talkies can’t write a line here first, it doesn’t send.</p></div>`;
 }
