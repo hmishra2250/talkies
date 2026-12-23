@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ KINDS: dict[str, tuple[str, str, bool]] = {
 SETTINGS = ("words", "replacements", "snippets", "styles", "transforms")
 MODES = {"dictations": "dictation", "notes": "note", "meetings": "meeting"}
 SAMPLES = 3
+WORD_SAMPLES = 8  # on one line
 SAMPLE_CHARS = 90
 _FREE_DISK = 1_000_000_000  # left over after copying recordings
 
@@ -255,10 +257,14 @@ def preview(key: str, config: Any, store: Any, folder: Path | None = None) -> di
         else:
             entries = plan.new[kind]
             shown |= {"new": len(entries), "already": plan.known[kind]}
-            shown["samples"] = [
-                short(k if kind == "words" else f"{k} → {v}", SAMPLE_CHARS)
-                for k, v in list(entries.items())[:SAMPLES]
-            ]
+            if kind == "words":
+                some = ", ".join(list(entries)[:WORD_SAMPLES])
+                shown["samples"] = [short(some, SAMPLE_CHARS)] if some else []
+            else:
+                shown["samples"] = [
+                    short(f"{name} → {value}", SAMPLE_CHARS)
+                    for name, value in list(entries.items())[:SAMPLES]
+                ]
         if shown["new"] or shown["already"]:
             kinds.append(shown)
     return {
@@ -294,7 +300,8 @@ def carry(
         modes = {mode for kind, mode in MODES.items() if kind in chosen}
         items = [item for item in plan.items if item.mode in modes]
         audio = {i.id for i in items if i.id in plan.audio} if "audio" in chosen else set()
-        _check_room(sum(plan.audio[id] for id in audio))
+        if audio:
+            _make_room(sum(plan.audio[id] for id in audio))
         counts = dict.fromkeys(KINDS, 0)
         new = {kind: plan.new[kind] for kind in SETTINGS if kind in chosen and plan.new[kind]}
         now = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -314,13 +321,14 @@ def carry(
     return {"app": app.key, "name": app.name, "added": counts}
 
 
-def _check_room(size: int) -> None:
-    if not size:
-        return
-    import shutil
+def _make_room(size: int) -> None:
+    """The folder recordings are copied to, with space for them, and without what an import cut
+    short left half copied."""
 
     recordings = data_dir() / "recordings"
     recordings.mkdir(parents=True, exist_ok=True)
+    for part in recordings.glob("*.importing"):
+        part.unlink(missing_ok=True)
     if shutil.disk_usage(recordings).free < size + _FREE_DISK:
         raise ImportProblem("There isn’t enough free disk space for the recordings")
 

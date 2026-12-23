@@ -182,9 +182,8 @@ def _applied(done: dict[str, Any], args: argparse.Namespace) -> int:
 
 def _counts(added: dict[str, int]) -> str:
     parts = []
-    for kind, amount in added.items():
-        if amount:
-            one = move.KINDS[kind][1]
+    for kind, (_name, one, _on) in move.KINDS.items():
+        if amount := added.get(kind, 0):
             parts.append(f"{amount:,} {one if amount == 1 else one + 's'}")
     return ", ".join(parts) or "nothing"
 

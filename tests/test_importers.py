@@ -377,6 +377,7 @@ def test_audio_is_copied_only_when_chosen_and_only_if_it_would_be_kept(
 ) -> None:
     root, _ = folder_of(tmp_path, "superwhisper")
     put(root / "recordings" / "1700000003" / "output.wav", b"not a recording" * 50)
+    put(data_dir() / "recordings" / "half.importing", b"RIFF")  # left by an import cut short
     config = Config()
     done = importers.carry("superwhisper", ["dictations", "meetings", "audio"], config, store, root)
     assert done["added"]["audio"] == 1

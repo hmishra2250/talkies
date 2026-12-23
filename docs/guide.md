@@ -8,7 +8,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Transforms](#transforms)
 - [Who edits text](#who-edits-text)
 - [Transcribe files](#transcribe-files)
-- [Coming from Wispr Flow](#coming-from-wispr-flow)
+- [Coming from another app](#coming-from-another-app)
 - [Cancel, undo and corrections](#cancel-undo-and-corrections)
 - [Hindi and Hinglish](#hindi-and-hinglish)
 - [Compare models and benchmark your voice](#compare-models-and-benchmark-your-voice)
@@ -380,10 +380,63 @@ On a 10-core Apple Silicon Mac with Parakeet, 30 minutes of speech took 32 s and
 in a 3-minute test every cue fell inside the sentence it belongs to, starting within 0.2 s of it.
 It runs in its own process, so dictation keeps working while a long file is transcribed.
 
-## Coming from Wispr Flow
+## Coming from another app
 
-`talkies import-wispr` reads Wispr Flow's local database (read-only, without locking it; nothing
-is sent anywhere) and brings over your dictionary: words become vocabulary and replacements stay
+Settings, **Move from another app** (or `talkies import`) brings over what another dictation app
+has that Talkies can keep. It looks for the apps' folders by name and opens none of them until you
+choose one. Then it shows how much there is of each kind, with a few examples and a switch for
+each, and lists what stays behind. Nothing changes until you press **Import**.
+
+```bash
+talkies import                        # the apps found here
+talkies import superwhisper           # what it has, and what would stay behind
+talkies import superwhisper --apply   # bring it over (--only words,meetings; --also audio)
+talkies import superwhisper --undo    # take out everything that import added
+```
+
+| App | What comes over | Written against |
+| --- | --- | --- |
+| Superwhisper | words, replacements, dictations, meetings with speakers, notes and summaries, recordings; from its modes, a formal or casual tone and your own prompts | 2.18, and notes on 3.0.2 |
+| VoiceInk | words, replacements, dictations, recordings | 2.30 |
+| MacWhisper | dictations, meetings with speakers, transcribed files | 15.10 |
+| Handy (macOS and Linux) | words, dictations, transcribed files, recordings | 0.10.3 |
+| Aqua Voice | words, replacements, the last 100 dictations it keeps | 0.17.2 |
+| Wispr Flow | words, replacements, snippets, dictations | a 2026 release |
+
+Apart from Wispr Flow's, these were written from each app's published layout and tested on
+invented data, not yet on a real install. If a newer version has moved something, that kind shows
+as nothing, or the import says what it couldn't read; look at the examples before you import.
+
+- **Your own entries win.** A phrase, snippet or style you already have stays as it is. Importing
+  again adds only what is new, and what you've removed since stays removed.
+- **Remove** (`--undo`) takes out exactly what was imported, with anything added to those
+  transcripts since. A dictionary entry you've changed since stays.
+- **Prompts are off by default** and come over only as [transforms](#transforms) you run by name.
+  Scripts, API keys and switching by website never come over.
+- **Recordings are off by default**: they can take many gigabytes. They follow Settings,
+  Recordings, so a dictation's audio older than Talkies would keep isn't copied. Choose them with
+  the transcripts: audio isn't added later to a transcript already here.
+- **Meetings** can be read by an assistant you've connected, like any other meeting, unless you
+  mark them private. Which speaker was you isn't recorded, so everyone is listed by name.
+- At most 2,000 dictionary entries come over at once: each is looked for in every dictation.
+- The other app's files are never written to. Its databases are read from a private copy, which is
+  deleted straight after, and nothing is sent anywhere.
+
+For an app's folder copied from another computer, add `--from FOLDER`.
+
+A dictionary in a file works the same way: `talkies import words.csv` shows it and `--apply` adds
+it. It can be CSV (what is heard, what to write), one word on each line, or JSON.
+`talkies export-dictionary words.csv` (or `.json`) writes yours, and reads back the same. What came
+from files is taken out with `talkies import file --undo`.
+
+### Coming from Wispr Flow
+
+Settings and `talkies import wispr` work as above. The older `talkies import-wispr` is still here:
+it puts words in the speech model's prompt, which Whisper uses, rather than in your dictionary, and
+can make a benchmark of your Wispr recordings. It can't be undone in one go.
+
+It reads a private copy of Wispr Flow's local database (nothing is written to Wispr or sent
+anywhere) and brings over your dictionary: words become vocabulary and replacements stay
 replacements. Add `--history` to copy your past dictations into History and Insights, so your
 words, pace, time saved, top apps and streaks carry on where they were:
 
@@ -1145,6 +1198,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Your write-up templates | `~/.config/talkies/templates.json` |
 | Send-to destinations (addresses and keys, 0600) | `~/.config/talkies/destinations.json` |
 | History database | `~/.local/state/talkies/history.sqlite3` |
+| What was imported, for Remove | `~/.local/state/talkies/imports.json` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
@@ -1201,6 +1255,8 @@ talkies calendar        # whether the calendar can be read (--next: the next mee
 talkies command         # Command Mode: run, say what to do, run again
 talkies transform NAME  # rewrite the selected text with a transform; no name lists them
 talkies transcribe      # audio or video files to text, SRT, VTT or JSON
+talkies import          # another dictation app's words and transcripts (--apply, --undo)
+talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
 talkies dashboard       # open the window (--no-open prints the URL)
