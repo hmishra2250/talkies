@@ -84,8 +84,12 @@ function paintProgress() {
   if (time) time.textContent = `${fmtDur(nodes.player.currentTime)} of ${fmtDur(nodes.player.duration)}`;
 }
 
+const PEAKS_MAX_SECONDS = 2 * 3600;
+
 async function loadPeaks(item) {
   if (!item.audio_path || S.peaks.has(item.id)) return;
+  // Drawing it takes all of it in memory, decoded: over 4 GB for six hours. The bars stay flat.
+  if (item.duration_seconds > PEAKS_MAX_SECONDS) return;
   S.peaks.set(item.id, null);
   try {
     const Context = window.AudioContext || window.webkitAudioContext;
