@@ -598,8 +598,6 @@ html[data-skin="gnome"] .todo .step .s { font-size: 13px; line-height: 18px; }
 .meter { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: var(--hair); overflow: hidden; }
 .meter i { display: block; height: 100%; border-radius: inherit; background: var(--accInk); transition: width var(--t-sel) var(--ease); }
 
-.try { display: grid; justify-items: start; gap: 14px; padding: 20px 16px; }
-.try p { margin: 0; color: var(--ink2); max-width: 52ch; }
 .keycap {
   min-width: 86px;
   height: 70px;
@@ -612,7 +610,185 @@ html[data-skin="gnome"] .todo .step .s { font-size: 13px; line-height: 18px; }
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 4px 0 var(--hair);
   transition: box-shadow var(--t-sel) var(--ease), transform var(--t-press) var(--ease);
 }
-.keycap.lit { transform: translateY(2px); box-shadow: 0 0 0 1.5px var(--aqua), 0 2px 0 var(--hair); }
+.keycap.lit { transform: translateY(3px); background: var(--acc); color: var(--accOn); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 0 var(--hair); }
+
+/* A keycap in the page's big line: the key itself, as large as the words around it. */
+.cap-run { display: inline-flex; gap: 6px; vertical-align: 4px; }
+.cap {
+  min-width: 48px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 10px;
+  font: 600 20px/1 var(--f-ui);
+  letter-spacing: 0;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 3px 0 var(--hair);
+}
+html[data-skin="gnome"] .cap { height: 35px; border-radius: 9px; font-size: 18px; }
+
+:is([data-region="home-memory"], [data-region="home-recent"], [data-region="mtg-keep"]) > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] :is([data-region="home-memory"], [data-region="home-recent"], [data-region="mtg-keep"]) > .sh:first-child { margin-top: 24px; }
+
+/* What can be started from here, in one bar: a meeting, a note, a question. */
+.starts { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 20px; padding: 12px 16px; }
+html[data-skin="gnome"] .starts { padding: 12px; }
+.starts-b { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.starts-b .keys { margin-left: 2px; }
+.starts-q { flex: 1 1 260px; }
+.starts-q:empty { display: none; }
+.starts .now { display: inline-flex; align-items: center; font-weight: var(--ui-strong); margin-right: 8px; }
+.todo.fix { margin-top: 20px; }
+
+/* Decisions and action items: the words open their meeting, the box ticks them off. */
+.memory ul { list-style: none; margin: 0; padding: 0; }
+.mem { display: flex; align-items: flex-start; }
+.mem + .mem { box-shadow: inset 0 1px 0 var(--hair); }
+.mem-b { flex: 1; border: 0; background: none; text-align: left; padding: 12px 16px; border-radius: inherit; transition: background-color var(--t-sel) var(--ease); }
+.mem-b:hover { background: var(--hover); }
+.mem:first-child, .mem:first-child .mem-b { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.mem:last-child, .mem:last-child .mem-b { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.mem .check { margin: 13px 0 0 16px; }
+.mem .check + .mem-b { padding-left: 12px; }
+.mem.done .say { color: var(--ink2); text-decoration: line-through; }
+html[data-skin="gnome"] .mem-b { padding: 12px; }
+html[data-skin="gnome"] .mem .check { margin: 13px 0 0 12px; }
+.check { appearance: none; -webkit-appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border-radius: 5px; background: var(--solid) center / 12px no-repeat; box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.check:checked { background-color: var(--acc); box-shadow: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230E2C2E' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12.5 4.5 4.5L19 7'/%3E%3C/svg%3E"); }
+
+/* An empty place that says what will be there, and the one way to get it. */
+.teach { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 16px; }
+.teach p { margin: 0; color: var(--ink2); max-width: 62ch; flex: 1 1 300px; text-wrap: pretty; }
+html[data-skin="gnome"] .teach { padding: 12px; }
+.home-foot { margin-top: 28px; }
+.home-words { margin: 0; color: var(--ink2); }
+.home-foot .note { margin-top: 4px; font-size: inherit; line-height: inherit; }
+.home-words .link, .home-foot .note .link { font-size: inherit; }
+.setup-move { margin-top: 20px; }
+html .setup-move .link { font-size: inherit; }
+
+/* ---------- Setting up ---------- */
+
+/* The steps and the open one side by side; the open step follows its button in the page's order,
+   so it reads (and tabs) as a disclosure, and stacks as one where the window is narrow. */
+.setup {
+  list-style: none;
+  margin: 24px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 264px) minmax(0, 1fr);
+  grid-template-rows: repeat(6, auto) 1fr;
+  gap: 2px 24px;
+}
+.setup > li { display: contents; }
+.leave { padding: 11px 0; }
+.step-b {
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+  transition: background-color var(--t-sel) var(--ease);
+}
+.step-b:hover { background: var(--hover); }
+.step-b[aria-expanded="true"] { background: var(--sel); }
+.step-n b { display: block; font-weight: 500; line-height: 20px; }
+.step-b[aria-expanded="true"] .step-n b { font-weight: var(--ui-strong); }
+.step-n .s { display: block; font-size: 12px; line-height: 16px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+html[data-skin="gnome"] .step-n .s { font-size: 13px; line-height: 18px; }
+.step-n .err { color: var(--danger); }
+
+/* As tall as the window allows, so Continue is in the same place from step to step. */
+.pane.det { grid-column: 2; grid-row: 1 / -1; margin: 0; height: auto; min-height: clamp(372px, calc(100vh - 204px), 440px); overflow: visible; padding: 24px; display: flex; flex-direction: column; align-items: stretch; }
+html[data-skin="gnome"] .pane.det { margin: 0; height: auto; padding: 22px; }
+.pane h3 { margin: 0 0 6px; font-size: 17px; line-height: 24px; font-weight: var(--ui-strong); }
+.pane h3:focus-visible { outline: none; } /* where reading starts, not a control */
+.pane .p { margin: 0; max-width: 58ch; line-height: 20px; color: var(--ink2); text-wrap: pretty; }
+html[data-skin="gnome"] .pane .p { line-height: 21px; }
+.pane > div:empty { display: none; }
+.pane.det .acts { margin-top: 16px; }
+.pane.det .on { margin-top: auto; padding-top: 24px; }
+.pane .state { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-weight: 500; }
+.pane .state.ok { color: var(--ok); }
+.pane .state.ok svg { stroke-width: 2.4; }
+.pane .err { color: var(--danger); }
+.pane .plain { margin: 16px 0 0; }
+.pane .plain .fr { padding-inline: 0; }
+.pane.det .plain .acts { margin: 0; }
+.pick { margin-top: 20px; }
+.pick select.pop { width: 100%; height: 30px; }
+html[data-skin="gnome"] .pick select.pop { height: 36px; }
+.pick .s { margin: 6px 0 0; font-size: 12px; line-height: 16px; color: var(--ink2); }
+html[data-skin="gnome"] .pick .s { font-size: 13px; line-height: 18px; }
+.pane .p + .p, .pane .keep + .p, .pane .keep-ask + .p, .pane .plain + .p, .pane .fetch + .p { margin-top: 12px; }
+.aside-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 16px; }
+.aside-row p { margin: 0; flex: 1 1 240px; line-height: 20px; }
+.to-run { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; padding: 8px 8px 8px 12px; border-radius: 9px; background: var(--hover); }
+.to-run code { overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+
+.fetch { display: grid; gap: 2px; margin-top: 20px; }
+.fetch-n { font-size: 26px; line-height: 32px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.fetch .s { margin-top: 4px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+/* The microphone's last few seconds, drawn as the pill draws a dictation. */
+.wave { display: flex; align-items: center; justify-content: space-between; height: 72px; margin-top: 20px; }
+.wave i { --l: 0; width: 4px; border-radius: 2px; height: calc(4px + var(--l) * 64px); background: color-mix(in srgb, var(--aqua) calc(35% + var(--l) * 65%), var(--ink3)); }
+
+.press { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 24px 0 8px; }
+.press-k { display: flex; gap: 10px; }
+.press .keycap { min-width: 96px; height: 78px; font-size: 24px; }
+.press .state { margin: 0; }
+.press .aside-row { margin: 0; }
+
+/* The rehearsal: the line to read stands where your words will, in the same type. */
+.rehearse {
+  width: 100%;
+  margin: 16px 0 0;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: 12px;
+  resize: none;
+  overflow: hidden;
+  font: 500 26px/34px var(--f-disp);
+  letter-spacing: -0.01em;
+  color: var(--ink1);
+  background: var(--solid);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+.rehearse::placeholder, .starts input::placeholder { color: var(--ink2); opacity: 1; }
+.rehearse:focus-visible { outline: 2px solid var(--accInk); outline-offset: 1px; }
+.pane .p kbd { height: 21px; transition: background-color var(--t-press) var(--ease); }
+/* In a line of text a keycap is as tall as the line lets it be, and the line keeps its height. */
+.pane .p .keys { margin-block: -4px; vertical-align: baseline; }
+.keys.lit kbd { background: var(--acc); color: var(--accOn); }
+.went-wrong { margin-top: 18px; }
+.went-wrong > p { margin: 0; line-height: 20px; }
+.went-wrong .err { font-weight: 500; }
+.went-wrong .pick { margin-top: 12px; }
+.heard { margin: 16px 0 0; font-size: 14px; line-height: 20px; }
+.heard + .p { margin-top: 2px; }
+.else { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--hair); }
+.else h4 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 14px; line-height: 20px; font-weight: var(--ui-strong); }
+.else h4 svg { color: var(--ok); stroke-width: 2.4; }
+
+/* What to keep: three radio rows. */
+.keep { display: grid; gap: 14px; }
+.p + .keep, .pane [data-region="step-main"] > .keep:first-child { margin-top: 16px; }
+.keep-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 12px; }
+.keep-row input { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; margin: 3px 0 0; border-radius: 50%; background: var(--solid); box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.keep-row input:checked { box-shadow: inset 0 0 0 5.5px var(--accInk); }
+.keep-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; font-weight: 500; }
+.keep-row .s { display: block; max-width: 58ch; color: var(--ink2); font-size: 12.5px; line-height: 18px; }
+html[data-skin="gnome"] .keep-row .s { font-size: 13px; }
+html[data-skin="gnome"] .keep-row:has(select) input { margin-top: 8px; } /* its name is as tall as the menu */
+.keep-ask { margin-top: 16px; padding: 12px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--hair); }
+.keep-ask p { margin: 0; line-height: 20px; }
+.keep-ask .acts { margin-top: 10px; }
+.fr.keep-fr { grid-template-columns: minmax(0, 1fr); }
+.keep-fr .keep-ask { margin: 0; padding: 4px 0; box-shadow: none; }
 
 /* ---------- Insights ---------- */
 
@@ -1061,6 +1237,13 @@ html[data-skin="mac"][data-side="open"]:not([data-shell="native"]) .sidebar {
   html[data-skin="gnome"] .dict.snips .icon-btn { grid-area: 1 / 2; }
 }
 html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: 280px; z-index: 20; background: var(--flat); box-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
+/* Setup beside its steps needs room for both: under this the open step sits below its button. */
+@media (max-width: 760px) {
+  .setup { display: block; }
+  .setup > li { display: block; }
+  .step-b { width: 100%; }
+  html[data-skin] .pane.det { margin: 6px 0 12px; min-height: 0; }
+}
 /* Phone width: the list alone; a row opens its own page, with Back. */
 @media (max-width: 639px) {
   .fr.wraps { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
@@ -1093,6 +1276,7 @@ html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fi
   /* Reduce Motion: fades only. */
   *, *::before, *::after { transition-property: opacity, background-color, color !important; }
   .btn:active, .keycap.lit { transform: none; }
+  .wave i { height: 8px; } /* the level as brightness, without the movement */
   .det { animation-name: fade-in; }
 }
 

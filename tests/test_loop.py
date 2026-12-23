@@ -21,6 +21,7 @@ JOBS = (
     "updates.check_if_due",
     "switch_to_downloaded_model",
     "check_recording",
+    "first_run.recovery.check",
     "questions.tick",
     "release_idle_model",
 )
@@ -71,3 +72,20 @@ def test_a_job_that_goes_on_failing_is_logged_once_a_minute(loop, monkeypatch, c
     clock[0] += 60.0
     daemon._between_requests()
     assert len(caplog.records) == 4
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_restart_asked_for_in_setup_ends_the_loop_and_a_failing_one_does_not(
+    loop, monkeypatch, fails
+) -> None:
+    daemon, done, _failing = loop
+
+    def ends(_service: object) -> bool:
+        if fails:
+            raise RuntimeError("couldn't look")
+        return True
+
+    daemon.running = True
+    monkeypatch.setattr(daemon_module.window_home, "ends_now", ends)
+    daemon._between_requests()
+    assert daemon.running is fails and done == list(JOBS)

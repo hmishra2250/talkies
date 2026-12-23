@@ -6,7 +6,7 @@ import math
 import re
 import sqlite3
 import wave
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -1593,32 +1593,58 @@ class TranscriptStore:
             ).fetchone()
         return {"dictations": int(row[0]), "spelled": int(row[1]), "names": int(row[2])}
 
-    def prune_audio(self, retention_days: int) -> int:
-        """Delete dictation audio older than ``retention_days``, the text staying. Never the
-        audio of one that failed (it can still be transcribed again; a recording recovered
-        after a crash is one) or that has no transcript at all: it is all there is of it."""
+    # Audio that may go once it is old enough: of the mode asked for, never one that failed (it
+    # can still be transcribed again; a recording recovered after a crash is one) or that has no
+    # transcript at all: it is all there is of it.
+    _PRUNABLE = """mode = ? AND created_at < ? AND audio_path IS NOT NULL
+            AND status != 'failed'
+            AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')"""
+
+    @staticmethod
+    def _prune_cutoff(retention_days: int) -> str:
+        return (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
+
+    def count_prunable(self, retention_days: int, mode: str = "dictation") -> int:
+        """How many recordings ``prune_audio`` would delete the audio of now."""
 
         if retention_days <= 0:
             return 0
-        cutoff = (datetime.now().astimezone() - timedelta(days=retention_days)).isoformat()
-        prunable = """mode = 'dictation' AND created_at < ? AND audio_path IS NOT NULL
-            AND status != 'failed'
-            AND (trim(coalesce(text, '')) != '' OR trim(coalesce(raw_text, '')) != '')"""
+        with self._connect() as connection:
+            (count,) = connection.execute(
+                f"SELECT COUNT(*) FROM transcripts WHERE {self._PRUNABLE}",
+                (mode, self._prune_cutoff(retention_days)),
+            ).fetchone()
+        return int(count)
+
+    def prune_audio(
+        self, retention_days: int, mode: str = "dictation", *, busy: Collection[int] = ()
+    ) -> int:
+        """Delete audio of ``mode`` older than ``retention_days``, the text staying; 0 deletes
+        nothing. ``busy``: ones Talkies is reading now (its voices being told apart, a new
+        transcription), left for the next time."""
+
+        if retention_days <= 0:
+            return 0
+        cutoff = self._prune_cutoff(retention_days)
         pruned = 0
         with self._connect() as connection:
             rows = connection.execute(
-                f"SELECT id, audio_path FROM transcripts WHERE {prunable}",
-                (cutoff,),
+                f"SELECT id, audio_path, note_path FROM transcripts WHERE {self._PRUNABLE}",
+                (mode, cutoff),
             ).fetchall()
-            for transcript_id, audio_path in rows:
+            for transcript_id, audio_path, note_path in rows:
+                if transcript_id in busy:
+                    continue
                 # Asked again as the row is changed: a retry may have failed it since.
                 changed = connection.execute(
-                    f"UPDATE transcripts SET audio_path = NULL WHERE id = ? AND {prunable}",
-                    (transcript_id, cutoff),
+                    f"UPDATE transcripts SET audio_path = NULL WHERE id = ? AND {self._PRUNABLE}",
+                    (transcript_id, mode, cutoff),
                 ).rowcount
                 if changed:
                     connection.commit()  # the row no longer names it before it is deleted
                     Path(audio_path).unlink(missing_ok=True)
+                    if note_path:  # its Markdown note names the recording
+                        notefile.forget_audio(Path(note_path), str(audio_path))
                     pruned += 1
         return pruned
 

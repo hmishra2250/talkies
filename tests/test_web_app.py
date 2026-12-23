@@ -362,18 +362,18 @@ await H.advance(1000);
 const searched = { query: S.hist.query, ids: S.hist.items.map((item) => item.id) };
 go("home");
 await H.advance(0);
-talkiesTool("home-range", "30");
+const home = toolSpec();
+go("insights");
 await H.advance(0);
-const asked = H.requests.filter((request) => request.path === "/api/insights");
-return { searched, homeDays: S.homeDays, tools: toolSpec().value,
-  asked30: asked.some((request) => request.query.includes("days=30")) };
+talkiesTool("insight-range", "7");
+await H.advance(0);
+return { searched, home, days: S.insightDays, tools: toolSpec().value };
 """,
         search="?shell=native",
     )
     assert result["searched"] == {"query": "hotfix", "ids": [1]}
-    assert result["homeDays"] == 30
-    assert str(result["tools"]) == "30"
-    assert result["asked30"] is True
+    assert result["home"] is None  # Home leads with what to do; the numbers are Insights'
+    assert result["days"] == 7 and str(result["tools"]) == "7"
 
 
 def test_the_native_shells_hear_counts_status_and_toasts(tmp_path: Path) -> None:
@@ -674,8 +674,7 @@ return nodes.page.innerHTML;
 
 def test_the_note_keys_are_shown_on_linux_and_where_they_are_listed(tmp_path: Path) -> None:
     scenario = """
-H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
-S.insights.clear();
+H.routes["/api/setup"] = () => ({ ok: true, state: "done", steps: [], access: [] });
 go("notes");
 await H.advance(0);
 const notes = nodes.page.innerHTML;
@@ -684,7 +683,7 @@ await H.advance(0);
 const shortcuts = nodes.page.querySelector('[data-region="keys"]').innerHTML;
 go("home");
 await H.advance(0);
-return { notes, shortcuts, home: nodes.page.innerHTML };
+return { notes, shortcuts, home: region("home-acts").innerHTML };
 """
     linux = run_page(tmp_path, scenario, search="?skin=gnome")
     assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["notes"]
@@ -694,8 +693,9 @@ return { notes, shortcuts, home: nodes.page.innerHTML };
     mac = run_page(tmp_path, scenario)
     assert "<kbd>fn</kbd><kbd>N</kbd>" in mac["shortcuts"]
     assert "fn saves it" in mac["shortcuts"]
-    # Try it, on Home's first run, names the gesture in one line.
-    assert "voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
+    # Beside Home's button for one.
+    assert "New voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
+    assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["home"]
 
 
 def test_the_note_keys_follow_the_setting(tmp_path: Path) -> None:
@@ -714,18 +714,17 @@ return { moved, off: nodes.page.innerHTML };
     assert "menu bar" in result["off"] and "<kbd>" not in result["off"]
 
 
-# --- the speech model on first run ---------------------------------------------------------------
+# --- the speech model on Home, once setup is over (test_web_setup.py has setup's own step) --------
 
 MODEL = """
 let service = { state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
   model_size: 2508532829, model_download: null };
 H.routes["/api/health"] = () => ({ ok: true, service, build: "b1" });
-H.routes["/api/insights"] = () => ({ ok: true, insights: { first_day: null } });
-S.insights.clear(); // boot asked before these routes were set
+H.routes["/api/setup"] = () => ({ ok: true, state: "done", steps: [], access: [] });
 const click = (dataset) =>
   onClick({ target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
 const step = () => {
-  const html = nodes.page.innerHTML;
+  const html = region("home-fix").innerHTML;
   const at = html.indexOf('data-region="model-step"');
   return at < 0 ? "" : html.slice(at, html.indexOf("</div>", at));
 };
@@ -742,7 +741,7 @@ await H.advance(0);
 const html = nodes.page.innerHTML;
 return {
   step: step(),
-  first: html.indexOf("model-step") < html.indexOf("Try it"),
+  first: html.indexOf("home-fix") < html.indexOf("home-acts"),
   status: S.status,
 };
 """,
@@ -750,7 +749,7 @@ return {
     assert "Download the speech model" in result["step"]
     assert "Parakeet v3, 2.5 GB. It stays on this Mac" in result["step"]
     assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
-    assert result["first"]  # before Try it: nothing is transcribed without it
+    assert result["first"]  # above everything there is to start: nothing is transcribed without it
     assert result["status"] == {
         "state": "ready",
         "title": "Almost ready",
@@ -813,7 +812,7 @@ return { failed, posted: H.sent("/api/model/download").length };
     assert result["posted"] == 1
 
 
-def test_the_step_is_ticked_once_the_model_is_ready(tmp_path: Path) -> None:
+def test_the_step_goes_once_the_model_is_ready(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         MODEL
@@ -822,16 +821,12 @@ await refreshAll();
 await H.advance(0);
 service = { ...service, model_ready: true, model_download: { state: "done", done: 2471596080,
   total: 2471596080, percent: 100, model: "parakeet-tdt-0.6b-v3" } };
+const before = step() !== "";
 await loadHealth();
-const html = nodes.page.innerHTML;
-return { step: step(), last: html.indexOf("model-step") > html.indexOf("Try it"),
-  status: S.status.title };
+return { before, step: step(), status: S.status.title };
 """,
     )
-    assert 'class="tick done"' in result["step"]
-    assert "Parakeet v3 is on this Mac." in result["step"]
-    assert result["last"]  # back in its place under Try it, done
-    assert result["status"] == "Ready"
+    assert result == {"before": True, "step": "", "status": "Ready"}
 
 
 def test_a_better_model_is_offered_while_v2_dictates(tmp_path: Path) -> None:
@@ -857,7 +852,7 @@ return { offered, status, after: step() };
     )
     assert ">Download<" in result["offered"] and 'class="tick"' in result["offered"]
     assert result["status"] == "Ready"  # dictation works meanwhile
-    assert 'class="tick done"' in result["after"]
+    assert result["after"] == ""
 
 
 def test_an_older_service_shows_no_model_step(tmp_path: Path) -> None:
@@ -1334,9 +1329,7 @@ await H.advance(0);
 return page().match(/<b>Downloading [^<]*<\\/b><span[^>]*>[^<]*</)?.[0] || page();
 """,
     )
-    assert result == (
-        '<b>Downloading Parakeet v3</b><span class="s" aria-live="polite">1,254 of 2,509 MB, 50%<'
-    )
+    assert result == ('<b>Downloading Parakeet v3</b><span class="s">1,254 of 2,509 MB, 50%<')
 
 
 def test_a_saved_microphone_that_is_missing_reads_as_the_default_with_a_note(

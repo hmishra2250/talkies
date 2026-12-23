@@ -73,6 +73,7 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
 }
 
 const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
+const RETENTION_DAYS = [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]];
 // Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
 // field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
 const OPTIONS = {
@@ -84,7 +85,9 @@ const OPTIONS = {
   other_sound: ["Other sound while you dictate", "Put back as it was after. Voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
-  dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
+  dictation_audio_retention_days: ["Keeps dictation audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
+  note_audio_retention_days: ["Keeps voice note audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
+  meeting_audio_retention_days: ["Keeps meeting audio for", "Older audio is deleted; the transcript, your notes and the write-up stay", RETENTION_DAYS],
   // Drawn by the page of what left (ledger.js).
   left_retention_days: ["Keeps each line for", "Older lines are removed for good. A new choice takes effect within the hour", [[0, "Always"], [365, "1 year"], [90, "90 days"], [30, "30 days"]]],
   meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all calls, ask for FaceTime"], ["off", "Do nothing"]]],
@@ -172,7 +175,7 @@ async function setOption(button, key = button.dataset.key, value = button.getAtt
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
     // These show or hide a setting of their own.
-    if (["keep_dictation_audio", "separate_speakers", "search_by_meaning"].includes(key)) updatePage();
+    if (/^keep_/.test(key) || ["remember_voices", "separate_speakers", "search_by_meaning"].includes(key)) updatePage();
     if (key === "never_send") await neverSendChanged();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
     if (response.settings?.pending) showToast("Saved. It applies once this recording ends");

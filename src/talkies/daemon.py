@@ -59,6 +59,7 @@ from . import (
     outbound,
     pauses,
     questions,
+    retention,
     shadow,
     shortfall,
     speech_model,
@@ -68,6 +69,7 @@ from . import (
     update_flow,
     wayland,
     whole,
+    window_home,
 )
 from . import brief as briefs
 from . import chat as meeting_chat
@@ -127,6 +129,7 @@ from .edit_contract import contract_for
 from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
+from .first_run import FirstRun
 from .hotkeys import HotkeyListener, XInputHotkeyListener
 from .ics import Event
 from .injector import (
@@ -874,7 +877,9 @@ class TalkiesService:
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
         )
         self.store = TranscriptStore()
-        self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
+        self._separating: set[int] = set()  # meetings whose voices are being told apart now
+        self._retrying: set[int] = set()  # recordings being transcribed again
+        self._prune_audio()
         recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
         if recovered:
             LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
@@ -938,7 +943,6 @@ class TalkiesService:
         self.speakers = Speakers(state_dir() / "muted.json", data_dir() / "sounds")
         self._detected_recording = False  # the current meeting recording was started by detection
         self._writing_up: set[int] = set()  # meetings being written up now
-        self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._writing_lock = threading.Lock()
         # Making a saved meeting private and handing it to a cloud CLI take turns: a send checks
         # privacy and registers how to cancel itself under this lock (_send_gate), and
@@ -981,9 +985,8 @@ class TalkiesService:
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
         self._voices_lock = threading.RLock()
-        # Recordings being transcribed again, and ones being deleted permanently (under
-        # _writing_lock): one never runs while the other does.
-        self._retrying: set[int] = set()
+        # Recordings being deleted permanently, and ones being transcribed again (_retrying),
+        # under _writing_lock: one never runs while the other does.
         self._deleting: set[int] = set()
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
@@ -1008,6 +1011,13 @@ class TalkiesService:
         self._ranking = threading.Lock()
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
+        # The daemon's too: listen for the talk key afresh, once what it needs is allowed.
+        self.listen_again: Callable[[], None] | None = None
+        # The setup page and Home (first_run.py, window_home.py). The daemon ends when the page
+        # asks for a restart (a permission macOS gives only to a new process), and the app that
+        # looks after it starts another.
+        self.first_run = FirstRun(self)
+        self.restart_requested = False
         # Audio and video files added in the window.
         self.files = files.FileJobs(self, data_dir() / "added-files")
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
@@ -1502,8 +1512,17 @@ class TalkiesService:
     def prune_audio_if_due(self, now: float | None = None) -> None:
         current_time = now if now is not None else time.monotonic()
         if current_time - self._last_audio_prune >= 3600:
-            self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
+            # Before it, not after: one that fails waits for the next hour as well, and days
+            # changed while it runs aren't forgotten.
             self._last_audio_prune = current_time
+            self._prune_audio()
+
+    def _prune_audio(self) -> None:
+        """Delete the audio kept longer than Settings says, for each kind of recording."""
+
+        for mode, key in retention.DAYS.items():
+            days = getattr(self.config.behavior, key)
+            self.store.prune_audio(days, mode, busy=self._separating | self._retrying)
 
     def prune_left_if_due(self, now: float | None = None) -> None:
         """Old lines of the record of what left go, if the user chose to keep them for a time. On
@@ -1647,6 +1666,7 @@ class TalkiesService:
                 raise ValueError("Only a dictation has a mode")
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
+        self.first_run.meter.stop()  # setup's level bar lets go of the microphone
         if self._speech_pending:
             with self._between_recordings() as between:
                 if between:  # else it waits: the last recording is being transcribed with it
@@ -7252,7 +7272,7 @@ class TalkiesService:
             self.hotkeys.set_talk_button(value)
         if key == "other_sound":
             self.speakers.restore()  # what a dictation under way did; the next does as chosen
-        if key == "dictation_audio_retention_days":
+        if key in retention.DAYS.values():
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         if key == "left_retention_days":
             self._last_left_prune = time.monotonic()  # in an hour: a slip can be put right
@@ -7769,6 +7789,11 @@ class TalkiesService:
             return self.status()
         if command == "open_permissions":
             return open_permissions()
+        if command in window_home.COMMANDS:
+            return window_home.run(self, request)
+        if self.first_run.trying_key(request):
+            # Setup's talk key step: the keycap on the page answers the press, nothing records.
+            return {"ok": False, "error": "Trying the talk key", "trying": True}
         if command == "permission_state":
             # Asked again and again by a page that watches the user allow things.
             if not IS_MACOS:
@@ -8030,14 +8055,16 @@ class TalkiesService:
                     ", hands-free" if request.get("hands_free") else "",
                 )
             if starts and time.monotonic() < self._held_until:
+                doing = "Restarting" if self.restart_requested else "Updating"
                 publish(
                     {
                         "kind": "error",
-                        "message": "Updating Talkies",
+                        "message": f"{doing} Talkies",
                         "detail": "Try again in a moment",
                     }
                 )
-                return {"ok": False, "error": "Talkies is restarting for an update"}
+                why = "" if self.restart_requested else " for an update"
+                return {"ok": False, "error": f"Talkies is restarting{why}"}
             if command == "start":
                 return self.start(
                     str(request.get("mode", "dictation")),
@@ -8352,9 +8379,11 @@ class Daemon:
             ("Looking for an update", service.updates.check_if_due),
             ("Switching to the downloaded speech model", service.switch_to_downloaded_model),
             ("Checking the recording", service.check_recording),
+            ("Listening for the talk key again", self._listen_again),
             ("Letting go of a question", service.questions.tick),
             # In this process, which goes on listening for the key: it never restarts itself.
             ("Releasing the idle speech model", service.release_idle_model),
+            ("Ending for the restart asked for in setup", self._end_for_setup),
         ):
             try:
                 step()
@@ -8363,6 +8392,14 @@ class Daemon:
                 if now - self._failed_at.get(what, float("-inf")) >= FAILED_AGAIN_SECONDS:
                     self._failed_at[what] = now
                     LOG.exception("%s failed", what)
+
+    def _listen_again(self) -> None:
+        self.service.first_run.recovery.check(self.service)
+
+    def _end_for_setup(self) -> None:
+        if window_home.ends_now(self.service):
+            LOG.info("Stopping, for the app to start Talkies again: asked for in setup")
+            self.running = False
 
     def _finish_active_recording(self) -> None:
         """Close ffmpeg cleanly on shutdown so the mic is released and the WAV is valid.
@@ -8425,6 +8462,7 @@ class Daemon:
             self.dashboard = None
         self.service.files.close()
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
+        self.service.first_run.close()
         self.service.meaning.close()
         stop_overlay()
 
@@ -8442,14 +8480,15 @@ class Daemon:
             daemon=True,
         ).start()
 
-    def _hold_hotkey_changed(self, _on: bool) -> None:
-        """Start the hold-key listener, or stop it, as behavior.hold_hotkey now says."""
+    def _hold_hotkey_changed(self, _on: bool, *, ask: bool = True) -> None:
+        """Start the hold-key listener, or stop it, as behavior.hold_hotkey now says. ``ask``:
+        macOS may show its dialogs for what is still missing."""
 
         if self.hotkeys:
             self.hotkeys.stop()
             self.hotkeys = None
             self.service.hotkeys = None
-        self.hotkeys = self._create_hotkey_listener()
+        self.hotkeys = self._create_hotkey_listener(ask=ask)
         if self.hotkeys:
             self.hotkeys.trouble = _tell_key_trouble
             self.service.hotkeys = self.hotkeys
@@ -8460,7 +8499,7 @@ class Daemon:
             self.service.injector.wait_for_keys = self.hotkeys.wait_for_release
             self.hotkeys.start()
 
-    def _create_hotkey_listener(self) -> HotkeyListener | None:
+    def _create_hotkey_listener(self, *, ask: bool = True) -> HotkeyListener | None:
         behavior = self.service.config.behavior
         if not behavior.hold_hotkey:
             return None
@@ -8530,7 +8569,7 @@ class Daemon:
         if IS_MACOS:
             from .macos import MacHotkeyListener, permissions
 
-            granted = permissions(prompt=True)
+            granted = permissions(prompt=ask)
             missing = [name for name, ok in granted.items() if not ok]
             if missing:
                 LOG.warning("Missing macOS permissions: %s", ", ".join(missing))
@@ -8677,6 +8716,7 @@ class Daemon:
                 target=_open_wayland_portal, name="talkies-wayland-portal", daemon=True
             ).start()
         self.service.hold_hotkey_changed = self._hold_hotkey_changed
+        self.service.listen_again = functools.partial(self._hold_hotkey_changed, True, ask=False)
         self.key_watch.start()
         self._hold_hotkey_changed(True)
         self._open_dashboard()
@@ -8696,6 +8736,8 @@ class Daemon:
         try:
             while self.running:
                 self._between_requests()
+                if not self.running:
+                    break
                 try:
                     connection, _ = self.server.accept()
                 except TimeoutError:

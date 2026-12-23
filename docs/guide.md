@@ -2,6 +2,9 @@
 
 The full reference behind the [README](../README.md). Each section stands on its own.
 
+- [Setting up](#setting-up)
+- [Home](#home)
+- [What Talkies keeps](#what-talkies-keeps)
 - [Dictation](#dictation)
 - [Command Mode](#command-mode)
 - [Cleanup levels](#cleanup-levels)
@@ -21,6 +24,72 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Updates](#updates)
 - [Uninstall](#uninstall)
 - [CLI reference](#cli-reference)
+
+## Setting up
+
+A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
+window and carry on later: it opens where you left off. **Settings → Setup** opens it again.
+
+- **Speech model.** The size, then the progress as it downloads. The other steps don't wait for it.
+- **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
+  is ticked within a few seconds of being allowed, and Talkies starts hearing the talk key without
+  a restart where the system lets it. Where macOS only tells an app when it starts, the page says
+  so and has a button to restart Talkies. On Wayland, joining the `input` group needs you to log
+  out and back in.
+- **Microphone.** Choose one, and a line moves as you talk. The microphone is open only while this
+  step is on screen, three minutes at most, and the sound is measured and dropped: nothing is
+  recorded or saved.
+- **Talk key.** Press it and its keycap lights up; nothing is recorded while this step is open.
+- **What to keep.** See [below](#what-talkies-keeps).
+- **Try it.** Read a line aloud into a text field on the page. It shows what Talkies heard and
+  what it tidied, lets you try another, and then ticks off your first dictation in another app.
+  If nothing arrives it says what failed: the key wasn't seen, the microphone was silent (with its
+  name, and another to choose), no words were heard, the cursor had left the field, or the paste
+  was blocked. **Try again** gives you the same line.
+  These are ordinary dictations: they are in History, and deleted there like any other.
+
+Coming from another dictation app? The link under the steps opens
+[Move from another app](#coming-from-another-app), which brings its words and history over.
+
+How far you got is in `~/.local/state/talkies/setup.json`.
+
+## Home
+
+Home starts with how to dictate, with your own talk key, then **Record a meeting**, **New voice
+note** and a box to ask your meetings a question. A local model answers at once; with a cloud one,
+the Meetings page first says what would be sent, and waits for its button.
+
+**Still to do** and **Decided** are the open action items and the decisions in your meetings'
+write-ups from the last 30 days. Choose one to open its meeting. Ticking an action item ticks it in
+that meeting's write-up, and in its Markdown note. Meetings you marked private are never on Home,
+nor are discarded ones. Below are your last three dictations, and the week's words, with the rest
+in **Insights**. The last line says whether anything of yours has left this computer, and links to
+the record.
+
+## What Talkies keeps
+
+One choice covers the audio of dictations, voice notes and meetings, and the voices you name. It is
+asked in setup and before your first meeting, and is at the top of **Settings → Recordings**:
+
+| Choice | Audio | Voices you name |
+| --- | --- | --- |
+| **Everything** | Until you delete it | Recognised in later meetings |
+| **All text, and audio for** 1 week to 1 year | Deleted once it is that old | Recognised in later meetings |
+| **Only the text** | Deleted once it's written down | Not remembered |
+
+The text always stays until you delete it. Each choice only sets ordinary settings (the switches
+and days under **Recordings**, and **Remembers the voices you name**), so you can change any of
+them by itself; the choice then reads **Your own choice**. Until you choose, dictation audio is
+kept for 14 days, and note and meeting audio until you delete it.
+
+- A choice that would delete audio you already have says how many recordings first, and waits for
+  you.
+- **Only the text** applies from the next recording. Older audio is still deleted at the age set
+  for it, and voices already remembered stay until you forget them.
+- A recording that failed, or has no text yet, keeps its audio whatever you choose, so you can try
+  it again.
+- It covers this computer. It can't reach copies that have left Talkies: text pasted into an app, a
+  meeting sent to a [destination](#send-to-other-tools) or an assistant, or a file you copied.
 
 ## Dictation
 
@@ -1386,9 +1455,10 @@ macOS asks for three permissions, each naming **Talkies**, and a fourth if you u
 | **Calendars** (optional) | naming meetings from Calendar | when you turn on Settings › Calendar with Calendar as the source |
 
 The menu bar menu lists each permission with a check mark; choose a missing one to open the right
-pane of System Settings → Privacy & Security. The talk key starts working a
-couple of seconds after you allow it, with no restart. `talkies doctor` reports what the running
-app has. **System Audio Recording** is asked for the first time a meeting records what your
+pane of System Settings → Privacy & Security. The talk key starts working a couple of seconds
+after you allow it, with no restart; if it still doesn't, run `talkies restart` (or quit and reopen
+Talkies), as macOS sometimes tells an app only when it starts. `talkies doctor` reports what the
+running app has. **System Audio Recording** is asked for the first time a meeting records what your
 speakers play; Talkies checks for it when a meeting starts and says so if it is missing. Without
 **Microphone** a recording doesn't start, and Talkies names the setting to turn on. **Screen
 Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
@@ -1519,8 +1589,8 @@ Two things need you once:
   Remote Interaction**, keep **Allow Clipboard Access** and **Remember This Selection** on, and
   choose **Share**. GNOME remembers it, so later starts don't ask. Talkies then puts the text on
   the clipboard, presses Ctrl+V (Ctrl+Shift+V in terminals) and puts the previous clipboard back
-  with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a message saying so,
-  until `talkies restart`.
+  with each format it held, as on Xorg. If you choose Cancel, each dictation is only copied, with a
+  message saying so, until you choose **Ask now** in [setup](#setting-up) or run `talkies restart`.
 - **The hold key.** Wayland keeps apps from seeing each other's keys, so Talkies reads the
   keyboards' device files, which needs the `input` group:
 
@@ -1549,8 +1619,8 @@ Python has GTK 4, libadwaita and WebKitGTK (the `.deb` brings them), otherwise y
 ## Configuration
 
 Every setting is in Settings and applies without a restart: the switches, the language,
-speech model and microphone, the talk key and voice note key, **Recordings** (what audio is
-kept, and dictation audio for how long), **Meetings** (the speech model for meetings, what
+speech model and microphone, the talk key and voice note key, **Recordings** (what is kept,
+and for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
 its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
@@ -1606,8 +1676,9 @@ Useful defaults:
 | `behavior.file_mentions` | `false` | "At file auth provider" is written as `@src/AuthProvider.tsx`, in projects whose names may be read ([Names from your projects](#names-from-your-projects)) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
-| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
-| `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio (never pruned); `false` keeps only the text |
+| `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's); `0` for never. Settings says how many recordings a shorter time would delete the audio of, and waits for you; a number typed into `config.toml` doesn't: audio already older goes at the next `talkies restart` |
+| `behavior.keep_note_audio`, `behavior.keep_meeting_audio` | `true` | Keeps note and meeting audio; `false` keeps only the text |
+| `behavior.note_audio_retention_days`, `behavior.meeting_audio_retention_days` | `0` | Prunes that audio after this many days, the text staying (not a failed or untranscribed one's); `0` for never ([What Talkies keeps](#what-talkies-keeps)). Settings says how many recordings a shorter time would delete the audio of, and waits for you; a number typed into `config.toml` doesn't: audio already older goes at the next `talkies restart` |
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings. "Um" and "er" stay where they are words: German "um drei Uhr", Portuguese "um café", Dutch and Scandinavian "er" |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
@@ -1675,8 +1746,8 @@ phrase of more words is replaced before a shorter one, so "grafanna clout" can b
 Transforms are under `[named_transforms]` (name = instruction) and their shortcuts under
 `[transform_keys]` (name = keys); an empty `[named_transforms]` table means none.
 
-The speech model downloads only when you ask: **Download the speech model** on Home (or in the
-Mac menu bar), `talkies download-model`, or `talkies setup` (or as it loads, if you turn off
+The speech model downloads only when you ask: on Home, in setup or above everything else until it
+is here (or in the Mac menu bar), `talkies download-model`, or `talkies setup` (or as it loads, if you turn off
 **Never goes online to transcribe**). Once the download finishes, Talkies
 uses the model at once, without a restart.
 
@@ -1716,12 +1787,13 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Names from the projects you allow (0600); the folders asked about | `~/.local/state/talkies/projects/`; `~/.local/state/talkies/project-folders.json` |
 | Misspelled names you turned down (0600) | `~/.local/state/talkies/dictionary-offers.json` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
+| How far setup got | `~/.local/state/talkies/setup.json` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 
 The same paths are used on macOS and Linux. Cancelled dictations are saved in history so they can
 be undone or corrected. Dictation audio is kept for 14 days by default, then pruned from history
-rows; note and meeting audio is never pruned (see `keep_note_audio` and `keep_meeting_audio`).
-Nor is the audio of a dictation that failed or was recovered after a crash (it can still be
+rows; note and meeting audio is kept until you delete it, unless you
+[choose otherwise](#what-talkies-keeps). Never pruned is the audio of a dictation that failed or was recovered after a crash (it can still be
 transcribed again), or one with no transcript at all: it stays until you discard it.
 Talkies' folders are private to your account (0700, files 0600). The window's data is served on
 `127.0.0.1` only, and each request needs a key made at each launch (see

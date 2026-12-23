@@ -21,7 +21,18 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, exports, files, gnome_window, notefile, outbound, pauses, shadow
+from . import (
+    cleanup,
+    exports,
+    files,
+    gnome_window,
+    notefile,
+    outbound,
+    pauses,
+    retention,
+    shadow,
+    window_home,
+)
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -574,6 +585,8 @@ class _DashboardContext:
             ],
             "apps": self.store.dictated_apps() if hasattr(self.store, "dictated_apps") else [],
             "transform_timeout": getattr(behavior, "transform_timeout_seconds", None),
+            # What to keep, as the preset those switches and numbers of days amount to.
+            "retention": retention.current(behavior),
             # Settings with a value (meeting detection, retention, the notes model, ...).
             "options": option_values(config),
             # What became of the last calls, in plain words ({"at", "text"}), newest first.
@@ -1223,6 +1236,12 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 settings = self.server.context.update_named_transform(self._read_json())
                 self._send_json({"ok": True, "settings": settings})
                 return
+            if parsed.path in window_home.WRITES:
+                command, fields = window_home.WRITES[parsed.path]
+                payload = self._read_json() if self._has_body() else {}
+                request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
+                self._send_json(self.server.context.command(request))
+                return
             if parsed.path == "/api/modes":
                 self._send_json(self.server.context.change_mode(self._read_json()))
                 return
@@ -1483,6 +1502,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
+        if path in window_home.READS:
+            self._send_json(context.command({"command": window_home.READS[path]}))
+            return
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))
             return
