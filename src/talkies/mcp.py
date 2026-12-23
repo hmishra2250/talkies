@@ -41,7 +41,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
-from . import notefile, outcomes, questions
+from . import notefile, outbound, outcomes, questions
 from .companion import MAX_CONTEXT_CHARS, PRESETS
 from .config import load_config, state_dir
 from .fold import fold_find
@@ -585,6 +585,7 @@ class Server:
     ) -> None:
         self._request = request or _daemon_request
         self._store = store
+        self.client = outbound.client_name(None)  # who reads, once it has said (initialize)
         self._allow_changes = allow_changes or _changes_allowed
         self._allow_asking = allow_asking or _asking_allowed
         self._clock = clock
@@ -657,6 +658,7 @@ class Server:
 
     def dispatch(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "initialize":
+            self.client = outbound.client_name(params.get("clientInfo"))
             requested = params.get("protocolVersion")
             client = params.get("clientInfo")
             name = client.get("name") if isinstance(client, dict) else None
@@ -694,12 +696,18 @@ class Server:
         if not isinstance(arguments, dict):
             raise JsonRpcError(INVALID_PARAMS, "Tool arguments must be an object")
         try:
+            # Before anything else: with the switch on, no question is shown to the user either.
+            if refused := outbound.refused(outbound.Trip(outbound.READ, self.client, "read")):
+                raise ToolError(refused)
             if name in {tool["name"] for tool in WRITE_TOOLS} and not self._allow_changes():
                 raise ToolError(CHANGES_OFF)
             if name == ASK and not self._allow_asking():
                 raise ToolError(questions.ASK_OFF)
             text, structured = tool(arguments)
+            self._note_reading(str(name), text, structured)
             is_error = False
+        except outbound.Blocked as exc:  # it couldn't be recorded: nothing of it is given
+            text, structured, is_error = str(exc), {"error": str(exc)}, True
         except ToolError as exc:
             text, structured, is_error = str(exc), {"error": str(exc)}, True
         except sqlite3.Error as exc:
@@ -713,6 +721,16 @@ class Server:
                 structured = {key: value for key, value in structured.items() if key != "text"}
             result["structuredContent"] = structured
         return result
+
+    def _note_reading(self, tool: str, text: str, structured: dict[str, Any]) -> None:
+        """In the record of what left this computer (outbound.py), before the client has it:
+        which tool, how many words of the user's, and of which meetings. An answer with none
+        of either ("nothing is being recorded", nothing new said) isn't a reading."""
+
+        count = _marked_words(text)
+        items = _items_read(structured)
+        if count or any(number is not None for number, _made in items) or structured.get("folders"):
+            outbound.read_by(self.client, tool, count, items)
 
     def get_prompt(self, params: dict[str, Any]) -> dict[str, Any]:
         name = params.get("name")
@@ -738,7 +756,22 @@ class Server:
                     request["minutes"] = float(minutes)
                 except (TypeError, ValueError) as exc:
                     raise JsonRpcError(INVALID_PARAMS, "minutes must be a number") from exc
-        response = self._request(request)
+        trip = outbound.Trip(outbound.READ, self.client, "read", "prompt")
+        if refused := outbound.refused(trip):
+            response: dict[str, Any] = {"ok": False, "error": refused}
+        else:
+            response = self._request(request)
+        if response.get("ok"):
+            item = response.get("item")
+            try:
+                outbound.read_by(
+                    self.client,
+                    "prompt",
+                    outbound.words(response["text"]),
+                    [(item[0], str(item[1]))] if item else [],
+                )
+            except outbound.Blocked as exc:
+                response = {"ok": False, "error": str(exc)}
         if not response.get("ok"):
             # Not a protocol error: the client shows this text, which says what to do.
             text = _daemon_problem(response)
@@ -1656,6 +1689,35 @@ def _defused(text: str) -> str:
     changed, so it can't seem to end early ("<<<" said or typed into it)."""
 
     return text.replace("<<<", "‹‹‹").replace(">>>", "›››")
+
+
+def _marked_words(text: str) -> int:
+    """How many words of what was said, or typed about it, a result carries: those between
+    the markers."""
+
+    return sum(
+        outbound.words(part.split(END_MARKER, 1)[0]) for part in text.split(BEGIN_MARKER)[1:]
+    )
+
+
+def _items_read(structured: dict[str, Any]) -> list[tuple[int | None, str]]:
+    """The recordings a result is about, as the record refers to them: by History's number and
+    when each was made, or by when it started for the one being recorded."""
+
+    found: dict[tuple[int | None, str], None] = {}
+    stack: list[Any] = [structured]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, dict):
+            made, number = value.get("created_at"), value.get("id")
+            if isinstance(number, int) and isinstance(made, str):
+                found[number, made] = None
+            elif value.get("active") is True and isinstance(value.get("started_at"), str):
+                found[None, value["started_at"]] = None
+            stack.extend(value.values())
+        elif isinstance(value, list):
+            stack.extend(value)
+    return list(found)
 
 
 def _wrapped(own: str, untrusted: str, after: str = "") -> str:
