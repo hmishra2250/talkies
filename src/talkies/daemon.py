@@ -7675,6 +7675,20 @@ class Daemon:
             LOG.warning("Client disconnected before the reply: %s", exc)
         return response
 
+    def _open_dashboard(self) -> None:
+        """Serve the window, which can add files from then on: what a crash left of the last
+        ones goes first."""
+
+        self.service.files.clear_leftovers()
+        try:
+            token = secrets.token_urlsafe(32)  # a new key each launch
+            write_dashboard_token(token)
+            self.dashboard = start_dashboard(self.service, background=True, token=token)
+            self.service.dashboard_url = self.dashboard.url
+            write_dashboard_port(self.dashboard.server.server_address[1])
+        except OSError:
+            LOG.exception("Could not start the local dashboard")
+
     def serve(self) -> None:
         # Everything the daemon writes from here (history, recordings, notes, voiceprints,
         # logs) is the owner's alone, and what an older Talkies left readable is repaired.
@@ -7724,14 +7738,7 @@ class Daemon:
         self.service.hold_hotkey_changed = self._hold_hotkey_changed
         self.key_watch.start()
         self._hold_hotkey_changed(True)
-        try:
-            token = secrets.token_urlsafe(32)  # a new key each launch
-            write_dashboard_token(token)
-            self.dashboard = start_dashboard(self.service, background=True, token=token)
-            self.service.dashboard_url = self.dashboard.url
-            write_dashboard_port(self.dashboard.server.server_address[1])
-        except OSError:
-            LOG.exception("Could not start the local dashboard")
+        self._open_dashboard()
         # A mute left behind by a crash or a forced quit.
         self.service.speakers.restore()
         try:  # and voices it was still telling apart

@@ -130,13 +130,19 @@ class FileJobs:
 
     def __init__(self, service: Any, folder: Path) -> None:
         self.service = service
-        self.folder = folder  # Talkies' own, emptied when it starts
+        self.folder = folder  # Talkies' own, emptied when it starts serving (clear_leftovers)
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}  # in the order added
         self._thread: threading.Thread | None = None
         self._speed: float | None = None  # seconds of sound a second, by the last file
         self._closed = False
-        shutil.rmtree(folder, ignore_errors=True)
+
+    def clear_leftovers(self) -> None:
+        """Delete what a crash or a forced quit left. Only for the Talkies that serves, before a
+        window can send it a file: another process may make a service of its own, and must not
+        delete what this one is working on."""
+
+        shutil.rmtree(self.folder, ignore_errors=True)
 
     # ---- what the window asks ------------------------------------------------------------------
 
