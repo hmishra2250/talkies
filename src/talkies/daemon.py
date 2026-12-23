@@ -66,6 +66,7 @@ from . import (
     questions,
     remains,
     retention,
+    roman,
     shadow,
     shortfall,
     speech_model,
@@ -222,6 +223,7 @@ from .text import (
     STYLES,
     apply_backtrack,
     apply_snippets,
+    apply_style,
     context_terms,
     learn_corrections,
     normalize_text,
@@ -5040,7 +5042,10 @@ class TalkiesService:
         closing "press enter" is off. The names written as the project in ``front`` spells them
         are added to ``changed``; without one, those written ``before`` are written again."""
 
-        return normalize_text(
+        latin = profile.latin_hindi and roman.has_devanagari(raw_text)
+        words = vocabulary_terms(self.config.transcription.initial_prompt, profile.replacements)
+        style = style_for(app_name, profile.styles) if profile.styles is not None else None
+        text = normalize_text(
             raw_text,
             replacements=profile.replacements,
             spoken_commands=profile.spoken_commands,
@@ -5053,13 +5058,9 @@ class TalkiesService:
             code=profile.spoken_code,
             numbers=profile.spoken_numbers,
             # The user's words, spelled their way (Parakeet takes no vocabulary prompt).
-            vocabulary=vocabulary_terms(
-                self.config.transcription.initial_prompt, profile.replacements
-            )
-            if profile.spell_vocabulary
-            else None,
+            vocabulary=words if profile.spell_vocabulary else None,
             context=context,
-            style=style_for(app_name, profile.styles) if profile.styles is not None else None,
+            style=None if latin else style,
             project=front.project if front else None,
             directory=front.directory if front else None,
             mentions=profile.file_mentions,
@@ -5067,6 +5068,11 @@ class TalkiesService:
             changed=changed,
             before=before,
         )
+        if not latin:
+            return text
+        # After the rest, which knows Hindi by its script; the app's style last, as ever.
+        text = roman.romanized(text, names=(*words, *(context or ())))
+        return apply_style(text, style) if style else text
 
     @staticmethod
     def _write_transcript_note(

@@ -31,6 +31,16 @@ def _word_diff(raw: str, text: str, options: dict | None = None) -> dict:
     return json.loads(output.stdout)
 
 
+def test_hindi_in_latin_letters_is_no_correction() -> None:
+    raw, text = "कल मिलते हैं, Kriya को बताना", "Kal milte hain, Priya ko batana"
+    diff = _word_diff("कल मिलते हैं at Kriya", "Kal milte hain at Priya")
+    assert diff["html"] == 'Kal milte hain at <mark class="fix">Priya</mark>'
+    assert diff["pairs"] == [["Priya", "Kriya"]]
+    assert _word_diff(raw, text)["pairs"] == []
+    # Side by side, both are shown.
+    assert _word_diff(raw, text, {"removed": True})["changed"]
+
+
 def test_compare_sees_words_only_added_or_only_left_out() -> None:
     added = _word_diff("Approve payment", "Do not approve payment", {"removed": True})
     assert added["changed"] and added["pairs"] == []  # nothing replaced, still different

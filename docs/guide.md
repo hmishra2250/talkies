@@ -1194,6 +1194,16 @@ Run through `talkies transcribe` itself (its pieces, its cleanup), Qwen3-ASR mad
 on the CoSHE clips, 54.5% on MUCS and no text on all 16 silence clips; a clip under 15 s took
 1.0 s at the median and 2.4 s at the 95th percentile, the time the command reports per file.
 
+**In Latin letters.** To have the Hindi words as you'd type them to a friend, turn on **Writes
+Hindi in Latin letters** (Settings; `behavior.latin_hindi`; off by default): "Kal milte hain, 5
+baje?" instead of "कल मिलते हैं, 5 बजे?". To have it in WhatsApp and Slack and nowhere else, make a
+mode for those apps and turn it on there. It is done by rule, with no model, so nothing is
+translated and no word is added or left out; a name in your dictionary is spelled your way. People
+spell Hindi in more ways than one ("nahi", "nahin", "nai"): Talkies always writes the same one.
+On 109 everyday words set aside for the test, 105 came out as people write them. History also
+keeps what the speech model wrote, so a search in either script finds the dictation. Meetings stay
+in Devanagari.
+
 Cleanup keeps to what fits Hindi: um and uh go, the dictionary and snippets work in Devanagari
 too, and a Formal style ends a Hindi sentence with a danda (।). The verbal-tic rules, learned on
 English, are not run on a dictation with Devanagari in it, since a word said twice is often
@@ -1945,6 +1955,7 @@ Useful defaults:
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
 | `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
+| `behavior.latin_hindi` | `false` | Hindi in dictations and voice notes in Latin letters, "kal milte hain", instead of Devanagari ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `behavior.file_mentions` | `false` | "At file auth provider" is written as `@src/AuthProvider.tsx`, in projects whose names may be read ([Names from your projects](#names-from-your-projects)) |
 | `behavior.paste_where` | `"follow"` | Where a dictation goes if you moved while it was transcribed: `"follow"` pastes where you are, `"ask"` only where you started and otherwise asks, `"return"` goes back there first ([Where your words go](#where-your-words-go)) |
 | `behavior.fit_cursor`, `behavior.readable_terminals` | `false` | Fits a dictation to the text around the cursor; pastes a long one into a terminal in readable pieces |

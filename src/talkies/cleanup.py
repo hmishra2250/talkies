@@ -97,6 +97,7 @@ class CleanupProfile:
     spoken_commands: bool = False  # "new line", "comma"
     spoken_code: bool = False  # "dash dash dry run", "snake case user id" (spoken_code.py)
     spoken_numbers: bool = False  # "port eighty eighty" is port 8080 (spoken_numbers.py)
+    latin_hindi: bool = False  # "kal milte hain", not Devanagari (roman.py)
     # Names as the project in front spells them, for a project the user has allowed
     # (project_terms.py). On its own it reads nothing.
     project_names: bool = False
@@ -132,6 +133,7 @@ class CleanupProfile:
             spoken_commands=behavior.spoken_commands and own_words,
             spoken_code=behavior.spoken_code and dictation,
             spoken_numbers=behavior.spoken_numbers and dictation,
+            latin_hindi=behavior.latin_hindi and own_words,
             project_names=dictation,
             file_mentions=behavior.file_mentions and dictation,
             remove_fillers=behavior.remove_fillers,

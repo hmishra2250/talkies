@@ -16,6 +16,7 @@ const SWITCHES = [
   ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
   ["spoken_code", "Writes code you say as code", "“Snake case user id” is user_id, “dash dash force” is --force, “src slash index dot ts” is src/index.ts", "dictate"],
   ["spoken_numbers", "Writes developers’ numbers as digits", "“Port eighty eighty” is port 8080, “Python three point twelve” is Python 3.12. “Twenty people” stays", "dictate"],
+  ["latin_hindi", "Writes Hindi in Latin letters", "“Kal milte hain”, as you’d type it, not “कल मिलते हैं”. To have it in WhatsApp and Slack only, switch it on in a mode for them instead", "dictate"],
   ["file_mentions", "Writes files as @ mentions", "“At file auth provider” is @src/AuthProvider.tsx, which coding agents open. For the folders allowed in Dictionary", "dictate"],
   ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
   ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],

@@ -173,6 +173,9 @@ class BehaviorConfig:
     # "Port eighty eighty" is port 8080, "Python three point twelve" 3.12: numbers the recogniser
     # left in words, only where they are surely read as digits (spoken_numbers.py).
     spoken_numbers: bool = True
+    # Hindi in Latin letters, as people type it: "kal milte hain", not "कल मिलते हैं" (roman.py).
+    # The recogniser writes Devanagari.
+    latin_hindi: bool = False
     # "At file auth provider" is written as @src/AuthProvider.tsx, which coding agents read as the
     # file itself. Only for projects whose names may be read.
     file_mentions: bool = False
@@ -349,6 +352,7 @@ SWITCHES = (
     "spoken_commands",
     "spoken_code",
     "spoken_numbers",
+    "latin_hindi",
     "file_mentions",
     "spell_vocabulary",
     "context_awareness",
@@ -425,6 +429,7 @@ MODE_SWITCHES = (
     "spoken_commands",
     "spoken_code",
     "spoken_numbers",
+    "latin_hindi",
     "project_names",
     "file_mentions",
     "spoken_edits",
@@ -638,6 +643,8 @@ press_enter_command = true
 spoken_edits = false
 spoken_code = false
 spoken_numbers = true
+# Hindi in Latin letters, as people type it: "kal milte hain" instead of Devanagari.
+latin_hindi = false
 file_mentions = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true

@@ -68,7 +68,15 @@ function wordDiff(raw, text, { removed: showRemoved = false } = {}) {
   let changed = false;
   let removed = [];
   let added = [];
+  // Hindi written in Latin letters (roman.py) is the same words, not a correction.
+  const indic = (words) => words.some((w) => /[\u0900-\u097f]/.test(w));
   const flush = () => {
+    if (!showRemoved && added.length && indic(removed) && !indic(added)) {
+      out.push(esc(added.join(" ")));
+      removed = [];
+      added = [];
+      return;
+    }
     if (added.length || removed.length) changed = true;
     if (showRemoved && removed.length) out.push(`<del class="fix">${esc(removed.join(" "))}</del>`);
     if (added.length) out.push(`<mark class="fix">${esc(added.join(" "))}</mark>`);
