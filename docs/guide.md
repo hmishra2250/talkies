@@ -907,7 +907,7 @@ time. The record never holds the words themselves.
 | Anthropic or OpenAI, through Claude Code or Codex | A write-up, an answer about your meetings, an edit, a rewrite or the shadow cleanup, if you chose one of them |
 | Slack, Notion, or a webhook's address | You pressed Send, or turned on auto-send |
 | Claude, ChatGPT or the app in front | You put a meeting into it: **Ask**, or pasting the meeting's context |
-| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, or was given a prompt from it (the week's calls, say). Reading the same thing again within 15 minutes is one line, counted |
+| Claude Code, Codex, Cursor and others | An assistant read something through Talkies' MCP server, was given a prompt from it (the week's calls, say), or was told what you answered by voice. Reading the same thing again within 15 minutes is one line, counted |
 | Downloads and links, under their own heading | Models from Hugging Face, what Qwen3-ASR or Nano needs from PyPI, a calendar's address, a call link you opened with Join. Nothing of yours is sent for these; the other end sees your internet address |
 
 **Never send anything** (off as Talkies comes; `behavior.never_send`) stops every one of those,
