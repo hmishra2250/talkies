@@ -451,7 +451,6 @@ BRIEF_LEAD = timedelta(minutes=5)
 UNDO_PASTE_SECONDS = 10.0
 START_WAIT_SECONDS = 2.0  # at most, before a paste: for a recording that is just starting
 PILL_BACK_SECONDS = 1.5  # after this, a recording's pill comes back from under an error
-NOT_PASTED = {"kind": "quiet", "message": "Not pasted", "detail": "Saved in history"}
 FAILED_AGAIN_SECONDS = 60.0  # a job of the loop that goes on failing is logged this often
 _NOTIFICATION_ID: str | None = None
 _NOTIFICATION_LOCK = threading.Lock()
@@ -3151,7 +3150,7 @@ class TalkiesService:
             # Undo now, or a spoken edit, would change something else.
             self._last_paste = self._typed = None
             if last.transcript_id is not None:
-                self.store.set_delivery(last.transcript_id, "failed")
+                finishing.note_on_row(self.store.set_delivery, last.transcript_id, "failed")
         detail = "The words are on the clipboard"
         if not on_clipboard:
             detail = "Something else was copied just then"
@@ -3182,20 +3181,21 @@ class TalkiesService:
                     # Back in the app, but not seen to be in the field: only the user can say now.
                     publish(landing.held_pill(held, can_return=False if back else None))
             if not asking:  # a dictation begun meanwhile has the pill: this one stays in History
-                self._say_now(NOT_PASTED)
+                self._say_now({"kind": "quiet", "message": "Not pasted", "detail": held.is_kept})
             return {"ok": False, "error": str(exc), "status": "held" if asking else "saved"}
         except InjectionError as exc:
             LOG.warning("Injection failed: %s", exc)
-            self.store.set_delivery(held.transcript_id, "failed")
-            failed = {"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"}
-            self._say_now(failed)
-            notify("Couldn’t paste", f"Saved in History. {exc}", urgency="critical")
+            finishing.note_on_row(self.store.set_delivery, held.transcript_id, "failed")
+            self._say_now({"kind": "error", "message": "Couldn’t paste", "detail": held.is_kept})
+            kept = held.is_kept.replace("history", "History")
+            notify("Couldn’t paste", f"{kept}. {exc}", urgency="critical")
             return {"ok": False, "error": str(exc), "status": "failed"}
-        self.store.set_delivery(held.transcript_id, "pasted")
+        finishing.note_on_row(self.store.set_delivery, held.transcript_id, "pasted")
         finishing.remember_paste(self, held.text, held.transcript_id)
         into = self._last_paste.target if self._last_paste else None
         app = window_app_name(into)
-        self._watch_edits(held.text, held.transcript_id, app, into)
+        if held.transcript_id is not None:
+            self._watch_edits(held.text, held.transcript_id, app, into)
         label = app_label(app)
         self._say_now(
             {
@@ -3208,9 +3208,16 @@ class TalkiesService:
         return {"ok": True, "transcript_id": held.transcript_id, "status": "pasted"}
 
     def _thrown_away(self, held: landing.Held) -> bool:
-        """Whether a held dictation was discarded, or deleted, in History since."""
+        """Whether a held dictation was discarded, or deleted, in History since. Not one that
+        never got there, nor one that History can't be asked about now."""
 
-        row = self.store.get(held.transcript_id)
+        if held.transcript_id is None:
+            return False
+        try:
+            row = self.store.get(held.transcript_id)
+        except finishing.CANT_SAVE as exc:
+            LOG.warning("Couldn't look in History before a held paste: %s", exc)
+            return False
         return row is None or row.get("status") == "cancelled"
 
     def drop_held(self, transcript_id: int) -> None:
@@ -3229,7 +3236,7 @@ class TalkiesService:
         held, self._held = self._held, None
         if held is None:
             return {"ok": False, "error": "Nothing is waiting to be pasted"}
-        self._say_now(NOT_PASTED)
+        self._say_now({"kind": "quiet", "message": "Not pasted", "detail": held.is_kept})
         return {"ok": True, "transcript_id": held.transcript_id}
 
     def _release_hotkey(self) -> None:

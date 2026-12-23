@@ -218,6 +218,13 @@ History:
   stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one. Talkies
   can only tell when it puts your clipboard back afterwards.
 
+If a dictation can't be saved in History (the disk is full, say, or another program holds the
+database for more than two seconds), it is pasted all the same, and saved after that if it can be
+by then. If not, Talkies says that it isn't in History and why, and keeps the sound: at its next
+start that shows in History as a recording to transcribe again. Words that couldn't be pasted
+either are left on the clipboard, unless you copied something else just then. A spoken edit can't
+change such a dictation.
+
 These are off until you turn them on:
 
 - **Fits your words around the cursor** (`behavior.fit_cursor`): in the middle of a sentence, a

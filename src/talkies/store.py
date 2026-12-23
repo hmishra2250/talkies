@@ -353,11 +353,17 @@ class TranscriptStore:
         duration_seconds: float | None = None,
         app_name: str | None = None,
         created_at: datetime | None = None,
+        wait: float | None = None,
     ) -> int:
+        """Add a row, and return its number. ``wait``: how many seconds at most for another
+        program's change to end, when that is less than usual (sqlite3.OperationalError after)."""
+
         if status not in {"saved", "pasted", "cancelled", "failed"}:
             raise ValueError(f"Unknown transcript status: {status}")
         created = created_at or datetime.now().astimezone()
         with self._connect() as connection:
+            if wait is not None:
+                connection.execute(f"PRAGMA busy_timeout = {int(wait * 1000)}")
             cursor = connection.execute(
                 """INSERT INTO transcripts
                    (created_at, mode, text, audio_path, note_path, metadata_json,
