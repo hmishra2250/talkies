@@ -559,3 +559,19 @@ def test_a_call_back_before_its_first_part_is_saved_is_one_meeting(tmp_path, mon
     desk.hang_up()
     second, first = desk.meetings()
     assert desk.calls.joins == [(first["id"], second["id"])]
+
+
+@pytest.mark.parametrize("mode", ["note", "command"])
+def test_a_call_that_starts_during_a_note_is_recorded_when_it_ends(
+    tmp_path, monkeypatch, mode
+) -> None:
+    """Only a dictation was waited for: after a voice note the call was neither recorded nor
+    offered."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    assert desk.ask("start", mode=mode)["ok"]
+    desk.call(seconds=20)
+    desk.ask("cancel")
+    desk.settle()
+    desk.run(6)
+    assert desk.service.active is not None and desk.service.active.mode == "meeting"

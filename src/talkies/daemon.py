@@ -2673,7 +2673,7 @@ class TalkiesService:
             self._auto_start_pending = False
             return
         if self.active is not None:
-            if self.active.mode != "dictation":
+            if self.active.mode == "meeting":
                 self._auto_start_pending = False  # the user is already recording it
             return
         if not self.calls.starts.due():
