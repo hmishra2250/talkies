@@ -5,7 +5,7 @@ finishing.py takes it from the stop on."""
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,6 +13,7 @@ from typing import Any
 from . import live_speakers
 from .live import LiveTranscript, LiveWords
 from .modes import Chosen
+from .pauses import Pauses
 from .questions import Question
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
@@ -66,6 +67,7 @@ class ActiveRecording:
     # Settings may choose another meanwhile, for the next one. None: the service's own.
     transcriber: Any = None
     model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
+    pauses: Pauses = field(default_factory=Pauses)  # a meeting's or note's (pauses.py)
 
     @property
     def capture_id(self) -> str:

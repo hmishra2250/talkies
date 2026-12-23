@@ -31,6 +31,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .pauses import spoken_length
+
 LOG = logging.getLogger(__name__)
 
 # A function that transcribes mono float32 samples at the recording's rate and returns
@@ -280,6 +282,9 @@ def format_segments(
     last_end = 0.0
     for raw in segments:
         segment = raw.as_dict() if isinstance(raw, Segment) else raw
+        if away := segment.get("after_pause"):  # pauses.marked
+            lines.append(f"[Recording paused for {spoken_length(float(away))}]")
+            last_label = object()
         label = speaker_label(segment, voices)
         start, end = float(segment["start"]), float(segment["end"])
         same_turn = (
@@ -578,11 +583,15 @@ class LiveTranscript:
         by_channel: bool = False,
         preview: SegmentTranscriber | None = None,
         read_seconds: float | None = None,
+        parts: list[float] | None = None,
     ) -> None:
         self.path = path
         # A file that is all there already (files.py) is read this much at a time: six hours
         # at once would be 1.4 GB.
         self._read_seconds = read_seconds
+        # Where the recording was paused (pauses.py), in seconds: a chunk ends there, so no
+        # line runs from before a pause to after it.
+        self._parts = list(parts or [])
         # A stereo recording (a meeting) has each side transcribed by itself (see OWN_RATIO);
         # otherwise the channels are mixed and each line labelled by the side heard louder.
         self.by_channel = by_channel
@@ -734,6 +743,11 @@ class LiveTranscript:
         pending = self._pending
         if pending is None or not len(pending):
             return None
+        for part in self._parts:
+            left = round((part - self._pending_start) * self.rate)
+            if 0 < left <= len(pending):  # no more is coming before the pause: all of it, now
+                pending, final = pending[:left], True
+                break
         seconds = len(pending) / self.rate
         if not final and seconds < self.chunk_seconds:
             return None
@@ -749,7 +763,7 @@ class LiveTranscript:
             cut = self._cut_point(window.mean(axis=1))
         chunk = pending[:cut]
         start = self._pending_start
-        self._pending = pending[cut:]
+        self._pending = self._pending[cut:]
         self._pending_start = start + cut / self.rate
         return chunk, start
 
@@ -1090,6 +1104,12 @@ class LiveTranscript:
                     self._preview = []
             elif not processed:
                 self._update_preview()
+
+    def end_part(self, at: float) -> None:
+        """The recording was paused ``at`` seconds in: what was said by then is transcribed on
+        the next poll, rather than once there is enough audio for a chunk."""
+
+        self._parts = [*self._parts, at]
 
     # ---- thread -------------------------------------------------------------------------
 
