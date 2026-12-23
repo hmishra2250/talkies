@@ -8,7 +8,7 @@ from pathlib import Path
 
 from test_service import service
 
-from talkies import ask
+from talkies import ask, outbound
 from talkies.daemon import TalkiesService
 from talkies.passages import Line, Passage
 
@@ -24,11 +24,13 @@ class FakeProvider:
         self.company = "Anthropic" if cloud else ""
         self.window_chars = 150_000 if cloud else 24_000
         self.calls: list[tuple[str, str]] = []
+        self.gates: list[object] = []
         self.on_start = None  # while a CLI starts, before the prompt goes to it
 
     def complete(self, system: str, prompt: str, *, timeout: float, gate=None) -> str:
         if self.on_start:
             self.on_start()
+        self.gates.append(gate)
         release = gate(lambda: None) if gate else None
         try:
             self.calls.append((system, prompt))
@@ -438,3 +440,25 @@ def test_a_question_with_little_in_common_with_what_was_found_is_loose(
     ):
         found = instance.handle({"command": "ask_meetings", "question": question, "preview": True})
         assert found["sources"] and found["loose"] is loose, question
+
+
+def test_the_record_of_what_left_names_the_meetings_sent_and_no_others(
+    tmp_path: Path, monkeypatch
+) -> None:
+    provider = FakeProvider("On the third [L1].")
+    instance = _asking(tmp_path, monkeypatch, provider)
+    sent = _meeting(instance, "The launch is on the third of March.")
+    _meeting(instance, "We had lunch by the river.")
+    _meeting(instance, "The launch is a secret.", private=True)
+    assert instance.ask_meetings("When is the launch?", preview=True)["ok"]
+    assert provider.gates == []
+    assert instance.ask_meetings("When is the launch?")["ok"]
+    (gate,) = provider.gates
+    trip = outbound.to_company(gate, provider.calls[0][1], who="Anthropic", via="Claude Code")
+    assert (trip.kind, trip.why) == (outbound.SENT, "ask")
+    assert [number for number, _made in trip.items] == [sent]
+    assert trip.words == outbound.words(provider.calls[0][1])
+    # A model on this computer: nothing leaves, so there is no gate and nothing to record.
+    provider.cloud = False
+    assert instance.ask_meetings("When is the launch?")["ok"]
+    assert provider.gates[1] is None

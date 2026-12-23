@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window
+from . import build, client, gnome_window, outbound
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -628,6 +628,17 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _fetch_model(model: str) -> int:
+    """``_download_model``, saying so when "Never send anything" (or an unwritable record of
+    what left this computer) stops it."""
+
+    try:
+        return _download_model(model)
+    except outbound.Blocked as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+
+
 def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches the default for the configured
     language (Parakeet v3 where it runs) and the Whisper model that stands in for it if
@@ -758,6 +769,7 @@ def only_reads(args: argparse.Namespace) -> bool:
         command in {"status", "history"}
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
+        or (command == "mode" and not (args.clear or args.default or " ".join(args.name).strip()))
         or (command == "transform" and not " ".join(args.name).strip())
         or (command == "speakers" and not (args.name or args.again or args.forget is not None))
         or (command == "chat" and args.show)
@@ -857,7 +869,7 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
     if models:
         print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
         try:
-            downloaded = _download_model("auto")
+            downloaded = _fetch_model("auto")
         except Exception as exc:  # the network, the disk, the model hub: say so and go on
             print(f"   Couldn't download them: {exc}")
             downloaded = 1
@@ -953,6 +965,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="toggle Command Mode: say what to do with the selected text (needs a local model)",
     )
     subparsers.add_parser("meeting", help="toggle a microphone + speaker meeting recording")
+    mode = subparsers.add_parser(
+        "mode",
+        help="list the modes, or pick one for the next dictation, such as Exact",
+    )
+    mode.add_argument("name", nargs="*", help="the mode's name (see Modes in the window)")
+    which = mode.add_mutually_exclusive_group()
+    which.add_argument("--clear", action="store_true", help="take back the mode picked")
+    which.add_argument("--default", action="store_true", help="make it the default from now on")
     transform = subparsers.add_parser(
         "transform",
         help='rewrite the selected text with a saved transform, such as "Fix grammar"; '
@@ -1322,6 +1342,7 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    outbound.guard()  # nothing connects off this computer unrecorded, from here on
     ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
     stop = None if ending or only_reads(args) else _first_run(args.command)
     if stop is not None:
@@ -1392,7 +1413,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return doctor()
     if args.command == "download-model":
-        return _download_model(args.model or load_config().transcription.model)
+        return _fetch_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
         if IS_MACOS and args.live_panel and not args.no_open:
             # The menu bar app holds the panel (macos_live_panel.py): ask it, as ⌃⌘L does.
@@ -1517,6 +1538,8 @@ def main(argv: list[str] | None = None) -> int:
         return _speakers(args)
     elif args.command == "chat":
         return _chat(args)
+    elif args.command == "mode":
+        return _mode(" ".join(args.name), clear=args.clear, default=args.default)
     elif args.command == "transform":
         return _transform(" ".join(args.name))
     elif args.command == "calendar":
@@ -1644,6 +1667,51 @@ def _chat(args: argparse.Namespace) -> int:
         if "new one" in event["text"]:
             print(f"({event['text']})", file=sys.stderr)
     print(response["answer"])
+    return 0
+
+
+def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
+    """`talkies mode NAME` picks a mode for the next dictation; `talkies mode` lists them."""
+
+    name = name.strip()
+    if default and not name:
+        print("Name the mode to make the default: talkies mode Exact --default", file=sys.stderr)
+        return 2
+    if clear and name:
+        print("--clear takes no name: talkies mode --clear", file=sys.stderr)
+        return 2
+    if name or clear:
+        request = (
+            {"command": "set_option", "key": "default_mode", "value": name}
+            if default
+            else {"command": "pick_mode", "name": name}
+        )
+        response = send_request(request)
+        if not response.get("ok"):
+            return print_response(response, quiet=False)
+        if default:
+            print(f"{response.get('value') or name} is the default from now on.")
+        elif clear:
+            print("No mode picked: the app in front, or the default, chooses.")
+        else:
+            print(f"{response.get('next') or name} for your next dictation.")
+        return 0
+    response = ask_running({"command": "modes"})
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    for entry in response.get("modes") or []:
+        marks = [
+            "default" if entry["name"] == response.get("default") else "",
+            "next dictation" if entry["name"] == response.get("next") else "",
+            *(f"{kind} apps" for kind in entry.get("kinds") or []),
+            *(entry.get("apps") or []),
+            entry.get("key") or "",
+        ]
+        said = ", ".join(mark for mark in marks if mark)
+        print(f"  {entry['name']}" + (f"  ({said})" if said else ""))
+        if entry.get("trouble"):
+            print(f"      {entry['trouble']}")
+    print(response.get("order") or "")
     return 0
 
 

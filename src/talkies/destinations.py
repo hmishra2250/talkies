@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import outbound
 from .config import config_dir, locked_file, write_private_file
 
 LOG = logging.getLogger(__name__)
@@ -404,6 +405,31 @@ class Outgoing:
     requests: list[Request] = field(default_factory=list)
     # Notion: the body of each request after the first goes to the page the first one made.
     follow_on: list[list[dict[str, Any]]] = field(default_factory=list)
+    # What it is made from, for the record of what left this computer (outbound.py).
+    item: Item | None = None
+    parts: tuple[str, ...] = ()
+
+    def trip(self) -> outbound.Trip:
+        """What the record says of it: a reference to the item, and how many of its words."""
+
+        item, count = self.item, 0
+        if item is not None:
+            count = outbound.words(
+                item.title,
+                *((item.notes, item.my_notes) if "notes" in self.parts else ()),
+                *((item.transcript,) if "transcript" in self.parts else ()),
+            )
+        kind = KINDS[self.destination.kind]
+        named = self.destination.name
+        return outbound.Trip(
+            outbound.SENT,
+            kind if self.destination.kind != "webhook" else self.destination.where(),
+            "send_to",
+            " and ".join(self.parts),
+            count,
+            via=named if named != kind else "",
+            items=((item.id, item.created_at),) if item is not None else (),
+        )
 
     def preview(self) -> dict[str, Any]:
         """Exactly what will be sent, its secrets masked: for the window, before sending."""
@@ -481,10 +507,13 @@ def build(destination: Destination, item: Item, parts: list[str] | tuple[str, ..
         raise SendError(f"This {'meeting' if item.kind == 'meeting' else 'note'} has no {what}")
     chosen = [part for part in chosen if part not in missing]
     if destination.kind == "webhook":
-        return Outgoing(destination, [_json_post(destination.url, webhook_body(item, chosen))])
-    if destination.kind == "slack":
-        return Outgoing(destination, [_json_post(destination.url, slack_body(item, chosen))])
-    return notion_outgoing(destination, item, chosen)
+        outgoing = Outgoing(destination, [_json_post(destination.url, webhook_body(item, chosen))])
+    elif destination.kind == "slack":
+        outgoing = Outgoing(destination, [_json_post(destination.url, slack_body(item, chosen))])
+    else:
+        outgoing = notion_outgoing(destination, item, chosen)
+    outgoing.item, outgoing.parts = item, tuple(chosen)
+    return outgoing
 
 
 def _json_post(url: str, body: dict[str, Any]) -> Request:
@@ -750,7 +779,7 @@ def _open(
     except ValueError:
         raise SendError("The destination's address has a port that isn't a number") from None
     if parts.scheme == "https":
-        connection: http.client.HTTPConnection = http.client.HTTPSConnection(
+        connection: http.client.HTTPConnection = outbound.https(
             host, parts.port, timeout=timeout, context=_context()
         )
     elif parts.scheme == "http" and _is_loopback(host):
@@ -819,8 +848,26 @@ def deliver(
     but "" (the item was made private or deleted meanwhile, say) stops the send there. With
     ``guard`` (the lock Make Private takes), that last check and the start of the request are
     made inside it: Make Private either completes before a request starts, and that request
-    isn't sent, or waits until it has started. What has been sent can't be called back."""
+    isn't sent, or waits until it has started. What has been sent can't be called back.
 
+    It is written down in the record of what left this computer before Talkies connects; with
+    "Never send anything" on, or when it can't be written, SendError says so (outbound.py)."""
+
+    try:
+        with outbound.leave(outgoing.trip(), left=False) as going:
+            return _deliver(outgoing, opener, notion_api, proceed, guard, going)
+    except outbound.Blocked as exc:
+        raise SendError(str(exc)) from None
+
+
+def _deliver(
+    outgoing: Outgoing,
+    opener: Opener,
+    notion_api: str,
+    proceed: Callable[[], str] | None,
+    guard: Callable[[], ContextManager[Any]] | None,
+    going: outbound.Going,
+) -> str:
     destination = outgoing.destination
     created = ""
 
@@ -830,6 +877,7 @@ def deliver(
             refusal = proceed() if proceed else ""
             if refusal:
                 raise SendError(refusal)
+            going.left = True
             yield
 
     for index, request in enumerate(_requests(outgoing, notion_api or NOTION_API)):

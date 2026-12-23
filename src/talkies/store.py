@@ -1369,7 +1369,8 @@ class TranscriptStore:
 
     def shadow_counts(self, since: str) -> dict[str, int]:
         """Dictations since ``since`` (ISO time) the shadow cleanup compared, how many of those
-        it wrote differently, and how many it couldn't (an error, or cut short). Counts only."""
+        it wrote differently, how many the edit check would have held back, and how many it
+        couldn't (an error, or cut short). Counts only."""
 
         with self._connect() as connection:
             row = connection.execute(
@@ -1379,6 +1380,8 @@ class TranscriptStore:
                                    AND json_extract(metadata_json, '$.shadow.same') = 0
                                    THEN 1 END), 0),
                       coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.error')
+                                   IS NOT NULL THEN 1 END), 0),
+                      coalesce(sum(CASE WHEN json_extract(metadata_json, '$.shadow.guard.code')
                                    IS NOT NULL THEN 1 END), 0)
                    FROM transcripts
                    WHERE mode = 'dictation' AND julianday(created_at) >= julianday(?)
@@ -1386,7 +1389,12 @@ class TranscriptStore:
                      AND json_extract(metadata_json, '$.shadow') IS NOT NULL""",
                 (since,),
             ).fetchone()
-        return {"compared": int(row[0]), "different": int(row[1]), "failed": int(row[2])}
+        return {
+            "compared": int(row[0]),
+            "different": int(row[1]),
+            "failed": int(row[2]),
+            "held": int(row[3]),
+        }
 
     def shadowed(self, since: str | None = None) -> list[dict[str, object]]:
         """The dictations with a shadow version, oldest first, since ``since`` (ISO time) if

@@ -104,6 +104,24 @@ class _Nano:
         return int(self.mx.get_peak_memory())
 
 
+def stay_here() -> None:
+    """No network for this process: it was given a model that is on disk and the user's audio.
+    HF_HUB_OFFLINE says so to one library; this holds for whatever Python code asks. (Talkies'
+    own processes have outbound.guard, which this environment can't import.)"""
+
+    def watch(event: str, args: tuple[Any, ...]) -> None:
+        if event in {"socket.connect", "socket.sendto", "socket.sendmsg"}:
+            outside = isinstance(args[1], tuple) and args[1][0] not in {"127.0.0.1", "::1"}
+        elif event in {"socket.getaddrinfo", "socket.gethostbyname"}:
+            outside = args[0] not in {None, "", "localhost", "127.0.0.1", "::1"}
+        else:
+            return
+        if outside:
+            raise ConnectionError("the speech model's process may not use the network")
+
+    sys.addaudithook(watch)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", required=True, help="the model's folder")
@@ -112,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     replies = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
     sys.stdout = sys.stderr
+    stay_here()
     try:
         model = _Nano(args.model)
         import numpy as np
