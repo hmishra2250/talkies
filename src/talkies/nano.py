@@ -50,7 +50,6 @@ from typing import Any
 
 from . import outbound
 from .config import data_dir
-from .platform import NUMPY_THREADS
 
 LOG = logging.getLogger(__name__)
 
@@ -541,7 +540,6 @@ class NanoTranscriber:
             "HF_HUB_OFFLINE": "1",
             "TOKENIZERS_PARALLELISM": "false",
             "TRANSFORMERS_VERBOSITY": "error",
-            NUMPY_THREADS: os.environ.get(NUMPY_THREADS, "1"),
         }
         started = time.perf_counter()
         self._errors.clear()
