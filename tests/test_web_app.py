@@ -1775,7 +1775,7 @@ return {
     assert result["untitled"].startswith(f'<span class="say">{match}{small}')
     assert "begins" not in result["untitled"]
     assert result["failed"].endswith(f"{third}{match}</span>")
-    assert result["dictation"] == f'<span class="say">{match}{small}Mail</span>'
+    assert result["dictation"] == f'<span class="say">{match}{small}Mail · 1 min</span>'
     assert result["heard"].endswith(f'{third}Heard “to <mark class="at">tie oh</mark>”</span>')
 
 

@@ -195,11 +195,14 @@ function fileNote(item) {
   return name ? `<p class="why">From the file ${esc(name)}. The date is when it was added.</p>` : "";
 }
 
+function saveFormats(item) {
+  const timed = !item.edited && item.metadata?.segments?.length;
+  return [["txt", "Text"], ["md", "Markdown"], ...(timed ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
+}
+
 function saveAsMenu(item) {
   if (!["meeting", "note"].includes(item.mode) || !item.text) return "";
-  const timed = !item.edited && item.metadata?.segments?.length;
-  const entries = [["txt", "Text"], ["md", "Markdown"], ...(timed ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
-  return `<details class="more save"><summary class="btn">Save as…</summary><div class="menu-pop" role="menu">${entries
+  return `<details class="more save"><summary class="btn">Save as…</summary><div class="menu-pop" role="menu">${saveFormats(item)
     .map(([format, label]) => `<button type="button" role="menuitem" data-action="save-as" data-format="${format}">${label}</button>`)
     .join("")}</div></details>`;
 }

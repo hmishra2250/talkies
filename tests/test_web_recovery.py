@@ -129,20 +129,25 @@ H.routes["/api/history"] = () => ({ ok: true, items: [],
   recovery_counts: { all: 18, signal: 7, quiet: 0, error: 11 } });
 await loadHistory({ reset: true });
 const counted = histFilters().filter(([key]) => key === "failed" || key.startsWith("recovery:"));
+await setHistFilter("failed");
+const kinds = failureKinds().match(/<button.*?<\\/button>/g)
+  .map((one) => one.replace(/<[^>]+>/g, ""));
 H.routes["/api/history"] = () => ({ ok: true, items: [] });
 await loadHistory({ reset: true });
-return { counted, older: histFilters().find(([key]) => key === "failed")[1] };
+return { counted, kinds, older: histFilters().find(([key]) => key === "failed")[1] };
 """,
     )
     assert result == {
-        "counted": [
-            ["failed", "Needs retry (18)"],
-            ["recovery:signal", "Sound recorded, no text (7)"],
-            ["recovery:quiet", "Quiet or silent, no text (0)"],
-            ["recovery:error", "Recording or processing error (11)"],
-            ["recovery:empty", "No audio captured"],
+        # One entry in the pull-down; the kinds there are, once it is chosen.
+        "counted": [["failed", "Needs a look (18)"]],
+        "kinds": [
+            "Can be tried again 18",
+            "Sound, but no text 7",
+            "Stopped by an error 11",
+            "No audio",
+            "All",
         ],
-        "older": "Needs retry",
+        "older": "Needs a look",
     }
 
 

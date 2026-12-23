@@ -43,6 +43,7 @@ const S = {
   // The Send to panel of the item shown: where, which parts, what would go, and how it went.
   send: null, // { id, destination, parts: [], preview, loading, busy, error }
   titleEdit: null, // { id, text }: a meeting or note being renamed
+  more: false, // More, the sheet over the shown item's bar, is open
   editing: false,
   draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
   learned: null, // dictionary suggestions from the last edit: { id, pairs }

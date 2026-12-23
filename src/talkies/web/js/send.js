@@ -30,15 +30,23 @@ function sendRecords(item) {
 }
 
 function sendRow(item) {
+  return sendButton(item) + sendShown(item);
+}
+
+function sendButton(item) {
   // Private stops what hasn't gone; a copy already sent stays where it was sent.
   // Any attempt, not only the latest success: a failed retry may follow a copy that arrived.
   const sentBefore = Object.keys(item.metadata?.sends || {}).length > 0;
-  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>${sendRecords(item)}`;
-  const panel = S.send?.id === item.id ? sendPanel(item) : "";
+  if (item.metadata?.private) return `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>`;
   const button = S.destinations.length
-    ? `<button type="button" class="btn" data-action="send-open"${panel ? " disabled" : ""}>${svg("share")}Send to…</button>`
+    ? `<button type="button" class="btn" data-action="send-open"${S.send?.id === item.id ? " disabled" : ""}>${svg("share")}Send to…</button>`
     : `<button type="button" class="link" data-page-link="settings">Set up Send to in ${esc(pageLabel("settings"))}</button>`;
-  return `<div class="acts send-row">${button}</div>${sendRecords(item)}${panel}`;
+  return `<div class="acts send-row">${button}</div>`;
+}
+
+// What was sent, or couldn't be, and what is about to go.
+function sendShown(item) {
+  return `${sendRecords(item)}${S.send?.id === item.id && !item.metadata?.private ? sendPanel(item) : ""}`;
 }
 
 function sendPanel(item) {
