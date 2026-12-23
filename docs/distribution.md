@@ -48,13 +48,13 @@ For each release:
    push `main`. A second preview of the same version (`-preview.2` after `-preview.1`) needs no
    change: builds are told apart by their commit. pip can't tell them apart, though. It leaves a
    wheel alone when the same version is installed, so people who use the Python package have to add
-   `--force-reinstall`. The version after 0.1.0 preview 2 is 0.2.0: the tag `v0.1.0`
+   `--force-reinstall`. The version after 0.1.0 preview 2 is 0.2.1 (0.2.0 was built but not published): the tag `v0.1.0`
    belongs to a commit from before the previews.
    Write what changed for the people who use it in `docs/releases/VERSION.md`. The draft's notes
    are made from it, and from the commits' subjects where there is no such file.
 2. If you like, build and check both files here before anybody sees a tag, from that very commit
    with nothing uncommitted. Each build takes ten to twenty minutes, and nothing is installed or
-   opened. `scripts/release-tag.sh v0.2.0` says whether the tag will be accepted.
+   opened. `scripts/release-tag.sh v0.2.1` says whether the tag will be accepted.
 
    ```sh
    scripts/package-macos.sh && scripts/check-dmg.sh dist/Talkies-*.dmg   # on a Mac
@@ -69,7 +69,7 @@ For each release:
 3. Tag that commit and push the tag. A tag that doesn't name the version in the code is refused.
 
    ```sh
-   git tag -a v0.2.0 -m "Talkies 0.2.0" && git push origin v0.2.0      # or v0.2.0-preview.1
+   git tag -a v0.2.1 -m "Talkies 0.2.1" && git push origin v0.2.1      # or v0.2.1-preview.1
    ```
 
 4. Wait for the Release workflow. It runs the tests, builds every file, installs and removes the
