@@ -188,6 +188,7 @@ def test_live_transcription_of_a_meeting_uses_the_meeting_model(
     tmp_path: Path, monkeypatch
 ) -> None:
     instance, _notices = _service(tmp_path, monkeypatch)
+    instance.config.behavior.dictation_text = "pieces"  # what is replaced below hears both
     _set(instance, "meeting_model", V3)
     started: list = []
     previews: list = []

@@ -98,10 +98,11 @@ def test_the_default_is_offered_while_another_model_stands_in(monkeypatch) -> No
     assert speech_model.upgrade(config) is None
     _have(monkeypatch, "small.en")
     assert speech_model.upgrade(TranscriptionConfig(model="whisper:small.en")) is None
-    # With an NVIDIA GPU small.en is the English default: nothing to offer once it is here.
+    # With a small NVIDIA GPU small.en is the English default: nothing to offer once it is here.
     from talkies import transcriber
 
     monkeypatch.setattr(transcriber, "nvidia_gpu", lambda _config: True)
+    monkeypatch.setattr(transcriber, "_gpu_memory", lambda: 4096)
     assert speech_model.wanted(config) == "small.en"
     assert speech_model.stand_ins(config) == [PARAKEET, V2]
     assert speech_model.upgrade(config) is None
