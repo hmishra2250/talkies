@@ -145,7 +145,7 @@ function dayUpdate(day) {
       const on = !day.out.has(dayKey(line));
       const key = esc(dayKey(line));
       const from = line.from && line.from !== lines[i - 1]?.from ? `<li class="day-from">${esc(line.from)}</li>` : "";
-      return `${from}<li><label class="${on ? "" : "off"}"><input type="checkbox" class="check" data-input="day-line" data-key="${key}" data-id="${line.said ? line.id : ""}" data-focus="day-line-${key}"${on ? " checked" : ""}><span>${esc(line.text)}</span></label></li>`;
+      return `${from}<li><label class="${on ? "" : "off"}"><input type="checkbox" class="check" data-input="day-line" data-key="${key}" data-id="${line.said ? line.id : ""}" data-focus="day-line-${key}"${on ? " checked" : ""}><span>${esc(line.text)}${dueInLine(line)}</span></label></li>`;
     });
     return rows.length ? `<h4>${esc(title)}</h4><ul>${rows.join("")}</ul>` : "";
   }).join("");

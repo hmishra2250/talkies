@@ -1,17 +1,19 @@
 """What Home, To-dos and a meeting's write-up ask for to let their lines be heard (proof.py), and
-the to-do list: whose each one is, which are older, and the list as text to paste elsewhere.
+the to-do list: whose each one is, which are older, when one is due (due.py), and the list as text
+to paste elsewhere.
 
 ``window_home`` lists the commands; they run outside the service's lock on recordings.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from . import meeting_recall, proof
+from . import brief, due, meeting_recall, proof
 from .store import has_recording
 
 MOST_MEETINGS = 12  # in one request: the page asks for the rest after it
@@ -22,6 +24,7 @@ _NOBODY_SURE = re.compile(
 )
 _LABEL = re.compile(r"([^:]{1,40}):\s+(?=\S)")
 _SEVERAL = re.compile(r",|&|/|\band\b", re.I)
+DUE_NOW = "Due now"
 HEADINGS = (
     (meeting_recall.YOU, "You said you would"),
     (meeting_recall.OTHERS, "You’re waiting for"),
@@ -39,8 +42,47 @@ def proofs(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         row = service.store.get(ident)
         if row is not None and row.get("mode") in {"meeting", "note"}:
             audio = bool(has_recording(row.get("audio_path")))
-            found.append({**proof.for_window(row), "audio": audio})
+            shown = proof.for_window(row)
+            _add_due(shown["lines"], row)
+            found.append({**shown, "audio": audio})
     return {"ok": True, "meetings": found}
+
+
+def _add_due(lines: list[dict[str, Any]], row: dict[str, Any]) -> None:
+    """To the lines of a write-up that are open to-dos: the day each is due, in words."""
+
+    metadata = meeting_recall._metadata(row)
+    today = datetime.now().astimezone().date()
+    items = brief.sections(str(metadata.get("summary") or ""))["actions"]
+    for line in lines:
+        if (line.get("item"), False) in items and (found := due.of(line["item"], row, metadata)[0]):
+            line["due"] = due.shown(found, today)
+
+
+def set_due(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """The day a to-do is due, as the user says; "" for none, whatever its words say. Kept with
+    its meeting, as its tick is, and the write-up stays as it was written."""
+
+    meeting_id = int(request.get("meeting_id") or 0)
+    text, day = str(request.get("text") or "").strip(), str(request.get("day") or "").strip()
+    try:
+        wanted = date.fromisoformat(day) if day else None
+    except ValueError:
+        wanted = None
+    if day and (wanted is None or not 2000 <= wanted.year < 2200):
+        raise ValueError("Write the day as 2026-12-31")
+    row = service.store.get(meeting_id)
+    if row is None or row.get("mode") != "meeting":
+        raise ValueError("That meeting is no longer in History")
+    metadata = json.loads(str(row.get("metadata_json") or "{}"))
+    if text not in [
+        one for one, _done in brief.sections(str(metadata.get("summary") or ""))["actions"]
+    ]:
+        raise ValueError("Its write-up has changed since: open the meeting to see it")
+    kept = wanted.isoformat() if wanted else ""
+    service.store.update_metadata_entry(meeting_id, "due", text, kept)
+    today = datetime.now().astimezone().date()
+    return {"ok": True, "due": due.shown(due.Due(wanted), today) if wanted else None}
 
 
 def grouped(items: Iterable[dict[str, Any]], now: datetime | None = None) -> list[dict[str, Any]]:
@@ -72,20 +114,38 @@ def _when(stamp: str) -> datetime | None:
 
 
 def as_text(items: Iterable[dict[str, Any]]) -> str:
-    """The list as it is pasted: under the headings of the page, each with its meeting."""
+    """The list as it is pasted: under the headings of the page, each with its meeting and the
+    day it is due."""
 
     items = list(items)
-    parts = []
+    now = sorted((item for item in items if is_now(item)), key=now_first)
+    items = [item for item in items if not is_now(item)]
+    parts = ["\n".join([DUE_NOW, *map(_line, now)])] if now else []
     for older in (False, True):
         for group, heading in HEADINGS:
             lines = [
-                f"- {item['say']} ({item['title']})"
-                for item in items
-                if item["group"] == group and item["older"] == older
+                _line(item) for item in items if item["group"] == group and item["older"] == older
             ]
             if lines:
                 parts.append("\n".join([heading + (", older" if older else ""), *lines]))
     return "\n\n".join(parts)
+
+
+def is_now(item: dict[str, Any]) -> bool:
+    """Due today, or late."""
+
+    return not due.first(item)[0]
+
+
+def now_first(item: dict[str, Any]) -> tuple[bool, tuple[bool, int]]:
+    """The order of what is due now: the user's own, today's, then the latest that is late."""
+
+    return item["group"] != meeting_recall.YOU, due.first(item)
+
+
+def _line(item: dict[str, Any]) -> str:
+    says = str((item.get("due") or {}).get("says") or "")
+    return f"- {item['say']} ({item['title']}{f', {says[0].lower()}{says[1:]}' if says else ''})"
 
 
 def copy_todos(service: Any, request: dict[str, Any]) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import notefile, proof
+from . import due, notefile, proof
 from .brief import sections
 from .live import MERGE_GAP_SECONDS, MERGE_LINE_CHARS, speaker_label
 from .terms import question_words, term_hits
@@ -105,6 +105,7 @@ class Item:
     heard: str = ""  # from a transcript: "decided"; "taken on", "asked for" or "mentioned"
     line: Line | None = None
     quote: str = ""
+    due: str = ""  # "2026-12-24", where the words of an open to-do name a day, or the user set one
 
     def as_dict(self) -> dict[str, Any]:
         """Without what it doesn't have."""
@@ -116,6 +117,8 @@ class Item:
             shown["owner"] = self.owner
         if self.done:
             shown["done"] = True
+        if self.due:
+            shown["due"] = self.due
         if self.heard:
             shown["heard"] = self.heard
         if self.line is not None:
@@ -190,6 +193,9 @@ def find(row: dict[str, Any], metadata: dict[str, Any], voices: Any, kind: str) 
         text = _TIME.sub("", written).strip()  # as a write-up of a long meeting has them
         owner = _OWNER.match(text) if kind == ACTIONS else None
         item = Item(text[owner.end() :] if owner else text, done, owner.group(1) if owner else "")
+        when = due.of(written, row, metadata)[0] if kind == ACTIONS and not done else None
+        if when and not when.week:
+            item.due = when.day.isoformat()
         places = said.prove(written, kind=kind).places
         if places:
             main = said.said[places[0].main]

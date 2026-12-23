@@ -1,9 +1,9 @@
 "use strict";
 
 /* To-dos: every action item in the write-ups of the last month's meetings (meeting_recall.py),
-   by whose it is, open or done, newest first, the older open ones folded away. Opened from Home's
-   "Still to do", which shows the first few; Back returns there. Ticked here as on Home, in the
-   meeting's own write-up. */
+   by whose it is, open or done, newest first, the older open ones folded away. What is due today
+   or late stands before all of them (due.js). Opened from Home's "Still to do", which shows the
+   first few; Back returns there. Ticked here as on Home, in the meeting's own write-up. */
 
 async function loadTodos() {
   const before = S.todos;
@@ -28,14 +28,14 @@ function saidIn(item) {
 // Its words and its meeting, with where it was said: a to-do's or a decision's line.
 function memLine(item, words) {
   const { button, card } = proofParts(item);
-  return `<div class="mem-w${button ? " timed" : ""}"><button type="button" class="mem-b" data-focus="mem-${item.meeting_id}-${esc(item.text)}" ${meetingLink(item)}><span class="say">${esc(words)}</span><span class="app-n">${saidIn(item)}</span></button>${button}</div>${card}`;
+  return `<div class="mem-w${button ? " timed" : ""}"><button type="button" class="mem-b" data-focus="mem-${item.meeting_id}-${esc(item.text)}" ${meetingLink(item)}><span class="say">${esc(words)}</span><span class="app-n">${dueWord(item)}${saidIn(item)}</span></button>${button}</div>${card}`;
 }
 
 // A to-do with its box, here and on Home. ``input``: which list the box is in. ``words``: how it
 // is said there, when not as in the write-up.
 function todoItem(item, index, input, words = item.text) {
   const done = Boolean(item.done);
-  return `<li class="mem${done ? " done" : ""}"><input type="checkbox" class="check" data-input="${input}" data-index="${index}" data-focus="tick-${index}"${done ? " checked" : ""} aria-label="Done: ${esc(words)}">${memLine(item, words)}</li>`;
+  return `<li class="mem${done ? " done" : ""}"><input type="checkbox" class="check" data-input="${input}" data-index="${index}" data-focus="tick-${index}"${done ? " checked" : ""} aria-label="Done: ${esc(words)}">${memLine(item, words)}${input === "todo-tick" ? dueButton(item) : ""}</li>`;
 }
 
 // Ticks it in its meeting's write-up; back as it was if that fails.
@@ -80,6 +80,7 @@ function todoChoice(action, label, options, current) {
 }
 
 function mountTodos() {
+  S.dueOpen = "";
   nodes.page.innerHTML = '<div class="form"><div data-region="todo-head"></div><div data-region="todo-list"></div></div>';
 }
 
@@ -95,13 +96,15 @@ function updateTodos() {
   const count = (isDone) => fmt(items.filter((item) => Boolean(item.done) === isDone).length);
   const state = todoChoice("todo-state", "Open or done", [["open", `Open (${count(false)})`], ["done", `Done (${count(true)})`]], done ? "done" : "open");
   const shown = items.map((item, index) => ({ item, index })).filter(({ item }) => Boolean(item.done) === done || item.turned);
+  const now = done ? [] : dueFirst(shown);
   const copy = shown.length ? `<button type="button" class="btn" data-action="todo-copy">${svg("copy")}Copy list ${caps(["C"], true)}</button>` : "";
-  paint("todo-head", `<div class="aside-row todo-show">${state}${copy}</div><p class="note">From the write-ups of your meetings in ${inDays(days)}, newest first.</p>`);
+  paint("todo-head", `<div class="aside-row todo-show">${state}${copy}</div><p class="note">From the write-ups of your meetings in ${inDays(days)}${now.length ? ": what is due, then the newest" : ", newest first"}.</p>`);
   const recent = shown.some(({ item }) => !item.older);
-  const groups = TODO_GROUPS.map(([group, title, why]) => {
-    const own = shown.filter(({ item }) => (item.group ?? item.whose) === group);
+  const rows = (some) => some.map(({ item, index }) => todoItem(item, index, "todo-tick", item.say)).join("");
+  const due = now.length ? `<div class="sh"><h2>Due now</h2></div><ul class="grp">${rows(now)}</ul>` : "";
+  const groups = due + TODO_GROUPS.map(([group, title, why]) => {
+    const own = shown.filter((one) => (one.item.group ?? one.item.whose) === group && !now.includes(one));
     if (!own.length) return "";
-    const rows = (some) => some.map(({ item, index }) => todoItem(item, index, "todo-tick", item.say)).join("");
     const older = done ? [] : own.filter(({ item }) => item.older);
     const open = S.todos.unfolded[group] ?? !recent; // with nothing newer, there is nothing to fold them under
     const fold = older.length
@@ -110,7 +113,7 @@ function updateTodos() {
     return `<div class="sh"><h2>${title}</h2>${why ? `<span class="aside">${why}</span>` : ""}</div><ul class="grp">${rows(own.filter((one) => !older.includes(one)))}${fold}${open ? rows(older) : ""}</ul>`;
   }).join("");
   const keys = shown.length
-    ? `<p class="note todo-keys"><span>${caps(["↑", "↓"], true)} move</span><span>${caps(["space"])} ticks</span><span>${caps(["P"], true)} plays where it was said</span></p>`
+    ? `<p class="note todo-keys"><span>${caps(["↑", "↓"], true)} move</span><span>${caps(["space"])} ticks</span><span>${caps(["P"], true)} plays where it was said</span>${done ? "" : `<span>${caps(["D"], true)} sets the day</span>`}</p>`
     : "";
   const none = `<div class="grp"><p class="empty">${done ? "Nothing ticked as done" : "Nothing left open"}.</p></div>`;
   paint("todo-list", groups ? `<div class="memory">${groups}</div>${keys}` : none);

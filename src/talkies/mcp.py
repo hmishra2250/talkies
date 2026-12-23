@@ -454,7 +454,8 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Action items across meetings",
         "description": (
             "What is still to do from recent meetings, newest first, with the owner if one was "
-            "written down (You is the user), and the time, speaker and quote. For what the user "
+            "written down (You is the user), the day it is due if its words name one, and the "
+            "time, speaker and quote. For what the user "
             "promised pass mine; for one subject or person, about. From write-ups (ticked items "
             "left out); without one, the lines where someone took something on or was asked to, "
             "labelled unconfirmed."
@@ -2181,6 +2182,7 @@ def _item_line(item: outcomes.Item) -> str:
         heard = f" ({item.heard})" if item.heard != "decided" else ""
         return f"- {said}{heard}"
     written = f"- {f'{item.owner}: ' if item.owner else ''}{item.text}"
+    written += f" (due {item.due})" if item.due else ""
     return f"{written}\n  {said}" if said else f"{written}\n  (no line found for it)"
 
 

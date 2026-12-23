@@ -2455,3 +2455,27 @@ span.ty-at { color: var(--ink2); font-size: 12px; font-variant-numeric: tabular-
 .why.ty-says { display: flex; align-items: baseline; gap: 7px; margin: 0 0 14px; }
 html[data-skin] .ty-says kbd { height: 18px; min-width: 18px; margin: 0 2px; padding: 0 5px; font-size: 11px; line-height: 18px; }
 .summary.typed li.ty > ul > li.todo { margin-left: 0; }
+
+
+/* ---------- when a to-do is due (due.js) ---------- */
+
+.due { font-weight: 500; }
+.due.now { font-weight: var(--ui-strong); color: var(--ink1); }
+.due-in { font-size: 12px; color: var(--ink2); white-space: nowrap; }
+/* The calendars stand in one column at the right edge, whatever the to-do has beside its words. */
+.mem > .due-b { align-self: flex-end; width: 28px; height: 28px; margin: 0 10px 7px 0; }
+.mem-w:has(~ .due-b) .mem-b { border-radius: 10px; } /* it ends before the row does */
+.mem > .due-b svg { width: 16px; height: 16px; }
+.mem > .due-b[aria-expanded="true"] { background: var(--sel); color: var(--ink1); }
+.due-set { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 0 calc(100% - 58px); margin: 0 12px 12px 46px; animation: proof-in var(--t-sel) var(--ease); }
+.due-set .chip { height: 28px; border-radius: 14px; font-size: 12.5px; }
+.due-on { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+.due-on .field { width: 136px; font: inherit; font-size: 13px; font-variant-numeric: tabular-nums; }
+.due-on .btn { height: 28px; }
+.due-set .link { margin-left: 8px; }
+html[data-skin="gnome"] .mem > .due-b { width: 32px; height: 32px; margin: 0 6px 5px 0; }
+html[data-skin="gnome"] .due-set { margin-left: 42px; }
+html[data-skin="gnome"] .due-set :is(.chip, .field, .btn) { height: 32px; font-size: 13.5px; }
+html[data-skin="gnome"] .due-set .chip { border-radius: 16px; }
+html[data-skin="gnome"] .due-in { font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .due-set { animation: none; } }

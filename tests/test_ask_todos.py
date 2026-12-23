@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -86,7 +86,7 @@ def test_what_i_promised_is_answered_from_my_to_dos_and_no_model_is_asked(
         segments=segments(("them", "Our exports time out."),
                           ("you", "I will send you the draft on Monday.")),
         voices=voices,
-        summary=todos("- [ ] **You**: send the draft, by Monday [00:10]", "- [ ] Priya: test it"),
+        summary=todos("- [ ] **You**: send the draft [00:10]", "- [ ] Priya: test it"),
     )  # fmt: skip
     second = _meeting(
         instance, "Bye.", days_ago=1, title="Weekly [L2]",
@@ -104,7 +104,7 @@ def test_what_i_promised_is_answered_from_my_to_dos_and_no_model_is_asked(
             "(1 more ticked as done):",
             "",
             "- Book a room (Weekly (L2)) [L1]",
-            "- Send the draft, by Monday (Northwind) [L2] [L3]",
+            "- Send the draft (Northwind) [L2] [L3]",
         ]
     assert found["todos"] == {"shown": 2, "of": 2, "done": 1, "period": "the last 30 days"}
     assert [(c["ref"], c["id"], c["kind"], c["start"]) for c in found["citations"]] == [
@@ -112,7 +112,7 @@ def test_what_i_promised_is_answered_from_my_to_dos_and_no_model_is_asked(
         ("L2", first, "notes", None),
         ("L3", first, "said", 10.0),
     ]
-    assert found["citations"][1]["quote"] == "- [ ] **You**: send the draft, by Monday [00:10]"
+    assert found["citations"][1]["quote"] == "- [ ] **You**: send the draft [00:10]"
     assert found["citations"][2]["speaker"] == "You"
     assert [(s["ref"], s["id"]) for s in found["sources"]] == [("M1", second), ("M2", first)]
     assert provider is None or provider.calls == []
@@ -123,11 +123,27 @@ def test_what_i_promised_is_answered_from_my_to_dos_and_no_model_is_asked(
 
     # To whom: named in the to-do or the title, or the one other person there.
     assert listed("What do I owe Northwind?") == listed("What did I promise Priya?")
-    assert listed("What do I owe Northwind?") == [
-        "- Send the draft, by Monday (Northwind) [L1] [L2]"
-    ]
+    assert listed("What do I owe Northwind?") == ["- Send the draft (Northwind) [L1] [L2]"]
     # Nothing of theirs fits: what was said is searched, as for any question.
     assert ask_todos.answer(instance.store, "What did I promise about exports to Zebra?") is None
+
+
+def test_what_is_due_comes_first_and_says_when(tmp_path: Path) -> None:
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    tuesday = datetime(2026, 12, 22, 15).astimezone()
+    for at, text in [(tuesday, "send the draft by Thursday"), (tuesday, "pay the bill tomorrow"),
+                     (tuesday + timedelta(days=1), "book a room")]:  # fmt: skip
+        store.save(
+            mode="meeting", text="Bye.", audio_path=None, note_path=None, status="saved",
+            created_at=at, metadata={"summary": todos(f"- [ ] You: {text}"), "title": "Weekly"},
+        )  # fmt: skip
+    now = datetime(2026, 12, 24, 9).astimezone()
+    found = ask_todos.answer(store, "What do I have to do this week?", now=now)
+    assert found["answer"].splitlines()[2:] == [
+        "- Send the draft by Thursday (Weekly, due today) [L1]",
+        "- Pay the bill tomorrow (Weekly, was due yesterday) [L2]",
+        "- Book a room (Weekly) [L3]",
+    ]
 
 
 def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
@@ -137,9 +153,7 @@ def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
         metadata={"summary": todos(*(f"- [ ] You: task {n}" for n in range(25)))},
     )  # fmt: skip
     found = ask_todos.answer(store, "What do I have to do?")
-    assert (
-        "25 to-dos of yours still open" in found["answer"] and "The newest 20:" in found["answer"]
-    )
+    assert "25 to-dos of yours still open" in found["answer"] and "The first 20:" in found["answer"]
     assert found["answer"].count("\n- ") == found["todos"]["shown"] == 20
 
 

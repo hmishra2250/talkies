@@ -161,7 +161,7 @@ function proofSummary(item, draw = markdown, look = "") {
     const said = (same ? parts : parts.slice(0, 1)).map((n) => {
       const own = same ? found.lines[n].raw : words;
       const name = `line-${item.id}-${n}`;
-      return `<span class="pf"><span id="${name}">${inline(own.trimEnd())}</span>${proofButton(item.id, n, { stop: n === first, words: name })}</span>`;
+      return `<span class="pf"><span id="${name}">${inline(own.trimEnd())}</span>${dueInLine(found.lines[n])}${proofButton(item.id, n, { stop: n === first, words: name })}</span>`;
     });
     return { words: said.join(" "), card: parts.map((n) => proofCard(item.id, n)).join("") };
   };
@@ -288,6 +288,7 @@ function proofKey(event) {
 
 // In a list of to-dos or decisions: up and down keep to the boxes, the words or the times.
 function memKey(event, row) {
+  if (event.target.closest(".due-set")) return false;
   if (event.key.toLowerCase() === "p") {
     const button = row.querySelector('[data-action="proof"]');
     if (button) pressProof(Number(button.dataset.id), Number(button.dataset.n), 0);

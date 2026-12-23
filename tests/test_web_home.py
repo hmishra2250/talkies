@@ -61,9 +61,52 @@ await open();
 return { top: part("home-top"), memory: part("home-memory") };
 """,
     )
-    assert "Two things waiting" in result["top"]
+    assert "Two things to do" in result["top"]
+    # Every number says what it counts, and is found again where it leads.
+    assert "With everybody’s there are 3." in result["top"]
     assert "Send Priya the runbook" in result["memory"] and ">You:" not in result["memory"]
     assert "Ana" not in result["memory"] and "Show all 3" in result["memory"]
+
+
+def test_what_is_due_leads_in_the_big_line_and_in_the_list(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        USED
+        + """
+const due = (when, says) => ({ day: "2026-12-24", when, says });
+const mine = (text, more) => ({ ...from, text: `You: ${text}`, say: text, whose: "you",
+  done: false, ...more });
+recall = { ...recall, yours: 4, open_actions: 7, due: { today: 1, late: 2 }, actions: [
+  mine("Send the <numbers>", { due: due("today", "Due today") }),
+  mine("Pay the bill", { due: due("late", "Was due Tuesday") }),
+  mine("Call Bo", { due: due("later", "Due Friday") })] };
+await open();
+const top = part("home-top"), memory = part("home-memory");
+H.routes["/api/home/action"] = () => ({ ok: true, done: true });
+const tick = async (index) => {
+  onChange({ target: { dataset: { input: "home-tick", index }, checked: true } });
+  await H.advance(0);
+  return part("home-top");
+};
+const ticked = await tick("0");
+const only = async (more) => { recall = { ...recall, actions: [], ...more };
+  await open(); return part("home-top"); };
+return { top, memory, ticked,
+  late: await only({ yours: 1, open_actions: 1, due: { today: 0, late: 1 } }),
+  lost: await only({ yours: 0, open_actions: 2, due: { today: 0, late: 0 },
+    to_retry: { count: 1, id: 3, mode: "dictation", created_at: from.created_at } }) };
+""",
+    )
+    assert "One thing due today, two late" in result["top"]
+    assert "You have 4 open to-dos. With everybody’s there are 7." in result["top"]
+    assert '<b class="due now">Due today</b> · ' in result["memory"]
+    assert '<b class="due">Due Friday</b> · ' in result["memory"]
+    assert "due-b" not in result["memory"]  # a day is set in To-dos
+    # One ticked here no longer counts, at once.
+    assert "Two things are late" in result["ticked"]
+    assert "You have 3 open to-dos. With everybody’s there are 6." in result["ticked"]
+    assert "One thing is late" in result["late"] and "everybody" not in result["late"]
+    assert "One thing waiting" in result["lost"]
 
 
 NEXT = """

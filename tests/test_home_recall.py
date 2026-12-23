@@ -261,3 +261,27 @@ def test_a_write_up_begins_before_or_after_a_tick_never_during_it(tmp_path, monk
     begun[0].join(5)
     assert order == ["ticked", "writing up"]
     assert "- [x] Ana" in json.loads(instance.store.get(meeting)["metadata_json"])["summary"]
+
+
+def test_what_is_due_comes_first_yours_before_the_others() -> None:
+    summary = """**Action items**
+- [ ] Ana: send the draft by Friday
+- [ ] You: write one page
+- [ ] You: pay the bill by Wednesday
+- [ ] You: send the numbers by Thursday
+- [ ] You: call Bo by Monday
+- [x] You: book the room by Thursday
+"""
+    # NOW is a Thursday, and the meeting was on the Tuesday before.
+    found = meeting_recall.recall([row(1, 2, summary=summary)], now=NOW)
+    assert [(item["say"], item.get("due", {}).get("says")) for item in found["actions"]] == [
+        ("Send the numbers by Thursday", "Due today"),
+        ("Pay the bill by Wednesday", "Was due yesterday"),
+        ("Write one page", None),
+        ("Call Bo by Monday", "Due Monday"),
+        ("Ana: send the draft by Friday", "Due tomorrow"),
+    ]
+    assert found["due"] == {"today": 1, "late": 1}
+    done = [item for item in meeting_recall.todos([row(1, summary=summary)],
+            since=meeting_recall.period(NOW)) if item["done"]]  # fmt: skip
+    assert done and "due" not in done[0]

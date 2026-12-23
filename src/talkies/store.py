@@ -982,7 +982,7 @@ class TranscriptStore:
         with self._connect() as connection:
             connection.row_factory = sqlite3.Row
             rows = connection.execute(
-                f"""SELECT id, mode, status, app_name, created_at,
+                f"""SELECT id, mode, status, app_name, created_at, duration_seconds,
                     CASE WHEN json_valid(metadata_json)
                     THEN json_remove(metadata_json, '$.segments', '$.before')
                     ELSE metadata_json END AS metadata_json
