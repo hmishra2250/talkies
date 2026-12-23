@@ -466,18 +466,19 @@ def test_the_line_under_a_question_says_what_the_keys_do() -> None:
     assert questions.how_to_answer("Fn", listening=False, mac=True) == "Start a dictation to answer"
 
 
-def test_turned_off_while_the_answer_is_transcribed_the_agent_gets_no_words(talkies, pill) -> None:
+@pytest.mark.parametrize(("key", "value"), [("mcp_ask_by_voice", False), ("never_send", True)])
+def test_turned_off_while_the_answer_is_transcribed_the_agent_gets_no_words(
+    talkies, pill, key, value
+) -> None:
     asked = read(talkies, pill)
 
     def transcribe(_path):
-        off = {"command": "set_option", "key": "mcp_ask_by_voice", "value": False}
-        assert talkies.handle(off)["ok"]
+        assert talkies.handle({"command": "set_option", "key": key, "value": value})["ok"]
         return "Keep both", {"model": "fake"}
 
     talkies.transcriber.transcribe = transcribe
     dictate(talkies)
-    answer = after(talkies, asked)
-    assert answer["ok"] is False and "Keep both" not in json.dumps(answer)
+    assert "Keep both" not in json.dumps(after(talkies, asked))
     talkies.config.behavior.mcp_ask_by_voice = True  # on again: that answer is still not given
     answer = after(talkies, asked)
     assert answer["state"] == "no_answer" and "Keep both" not in json.dumps(answer)

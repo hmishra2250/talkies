@@ -30,6 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from . import outbound
 from .platform import IS_MACOS
 
 if TYPE_CHECKING:
@@ -278,7 +279,8 @@ class Questions:
 
         with self._lock:
             given = question.state == ANSWERING
-            if given and self._service.config.behavior.mcp_ask_by_voice is not True:
+            off = self._service.config.behavior.mcp_ask_by_voice is not True
+            if given and (off or outbound.never()):
                 given = False  # turned off since it was asked: the words stay in History
                 self._end(question, WITHDRAWN)
             if given:

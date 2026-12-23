@@ -11,7 +11,8 @@ from mac_keyboard import eventually
 from test_llm import claude_result, fake_cli
 from test_overlapping import START, STOP, dictate, talkies  # noqa: F401
 
-from talkies import ledger, outbound
+from talkies import destinations, ledger, outbound
+from talkies.audio import AudioError
 from talkies.llm import ClaudeCLI
 from talkies.transforms import SENDING_OFF
 
@@ -210,3 +211,77 @@ def test_the_switch_does_not_wait_for_a_recording_that_is_starting(cloud) -> Non
     holding.join(60)
     assert answers and answers[0]["ok"]
     assert cloud.handle(START)["ok"] and cloud.recorder.recording
+
+
+@pytest.fixture
+def stalled(talkies):  # noqa: F811
+    """A meeting's notes on their way to Slack, on a network that has gone away."""
+
+    going, go = threading.Event(), threading.Event()
+
+    def opener(_method, _url, _headers, _body, _timeout, start):
+        with start():
+            going.set()
+            go.wait(120)
+        return 200, "OK", b"ok"
+
+    place = destinations.Destination(
+        id="x", name="Slack", kind="slack", url="https://hooks.slack.com/services/T0/B0/x"
+    )
+    notes = destinations.Item(
+        id=1,
+        kind="meeting",
+        title="Plan",
+        created_at="2026-12-23T10:00:00+05:30",
+        duration_seconds=60.0,
+        folder=None,
+        notes="Ship it",
+        my_notes="",
+        transcript="",
+    )
+    out = destinations.build(place, notes, ["notes"])
+    sending = threading.Thread(
+        target=lambda: destinations.deliver(out, opener=opener, guard=lambda: talkies._privacy_lock)
+    )
+    sending.start()
+    assert going.wait(60)
+    yield sending
+    go.set()
+    sending.join(60)
+
+
+def test_a_paste_does_not_wait_for_a_send_that_is_stalled(talkies, stalled) -> None:  # noqa: F811
+    talkies.transcriber.go.set()
+    dictate(talkies)
+    assert eventually(lambda: talkies.pasted == ["old words 1"], 60)
+    assert stalled.is_alive() and talkies._privacy_lock.locked()
+
+
+def test_nor_does_the_talk_key_when_nothing_was_recorded(talkies, stalled, monkeypatch) -> None:  # noqa: F811
+    assert talkies.handle({"command": "record_note"})["ok"]
+    path, stop = talkies.active.path, talkies.recorder.stop
+
+    def nothing():
+        monkeypatch.setattr(talkies.recorder, "stop", stop)
+        stop()
+        path.write_bytes(b"")
+        raise AudioError("The recording was empty")
+
+    monkeypatch.setattr(talkies.recorder, "stop", nothing)
+    answers: list[dict] = []
+
+    def again() -> None:
+        talkies.begin(STOP)
+        answers.append(talkies.handle(START))
+
+    pressing = threading.Thread(target=again, daemon=True)
+    pressing.start()
+    pressing.join(60)
+    assert answers and answers[0]["ok"]
+    assert stalled.is_alive() and talkies._privacy_lock.locked()
+
+
+def test_a_value_that_is_no_value_is_refused_in_words(talkies) -> None:  # noqa: F811
+    for key in ("notes_provider", "edit_provider", "shadow_provider", "never_send"):
+        answer = talkies.handle(put(key, ["claude-cli"]))
+        assert answer["ok"] is False and answer["error"], key

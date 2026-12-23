@@ -915,6 +915,10 @@ class TalkiesService:
         # privacy and registers how to cancel itself under this lock (_send_gate), and
         # set_private marks the meeting and cancels its sends under it before it answers.
         self._privacy_lock = threading.Lock()
+        # Private and the place in History of a recording that is being saved. A send holds the
+        # lock above while its request goes out, up to 20 s on a stalled network; saving, which
+        # the talk key and the paste wait for, takes only this one. Taken inside the other.
+        self._saving_lock = threading.Lock()
         # A model editing text now (Command Mode, a transform, a dictation's rewrite): Cancel on
         # the pill (or `talkies cancel`) sets the event and kills a CLI's run. Read outside the
         # operation lock, which the edit holds.
@@ -3167,7 +3171,7 @@ class TalkiesService:
     ) -> None:
         """Its row is written, with ``metadata``. Marked private as that was done: the row too."""
 
-        with self._privacy_lock:
+        with self._saving_lock:
             active.history_saved, active.transcript_id = True, transcript_id
             if active.private and not metadata.get("private"):
                 self.store.update_metadata(transcript_id, {"private": True})
@@ -5525,11 +5529,12 @@ class TalkiesService:
             if target.private and not private and target is not self.active:
                 raise ValueError("Talkies is busy")  # it lets more leave: once it is saved
             with self._privacy_lock:
-                target.private = private
-                if target.transcript_id is not None:
-                    self.store.update_metadata(target.transcript_id, {"private": private})
-                else:
-                    self._write_sidecar(target)
+                with self._saving_lock:
+                    target.private = private
+                    if target.transcript_id is not None:
+                        self.store.update_metadata(target.transcript_id, {"private": private})
+                    else:
+                        self._write_sidecar(target)
                 self._mark_chat_private(target.chat_thread, private)
                 # A chat's turn already handed to a CLI is stopped before this answers.
                 for cancel in list(self._live_sending) if private else ():
@@ -6987,6 +6992,8 @@ class TalkiesService:
         that haven't left. Every other change waits its turn: one that lets more leave would get
         words said before it (_take_operation)."""
 
+        if not isinstance(value, (bool, str)):
+            return False  # no such value: refused as any other
         now = getattr(self.config.behavior, key, None)
         if key == "never_send":
             return value is True
@@ -7239,9 +7246,10 @@ class TalkiesService:
             raise ValueError("Write up notes with: " + ", ".join(PROVIDERS))
         if value in CLI_PROVIDERS and cli_provider(str(value)) is None:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
+        was = self.config.behavior.notes_provider
         save_setting("behavior", "notes_provider", str(value))
         self.config.behavior.notes_provider = str(value)
-        if value not in CLI_PROVIDERS:
+        if was in CLI_PROVIDERS and value not in CLI_PROVIDERS:
             # What a CLI is reading is stopped, and what waits for its turn isn't sent (the gates).
             with self._privacy_lock:
                 saved = [cancel for sends in self._sending.values() for cancel in sends]
