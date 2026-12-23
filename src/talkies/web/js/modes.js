@@ -5,12 +5,12 @@
    a mode is and which applies are the service's to say: this page shows and changes them. */
 
 const MODE_ABOUT = {
-  Everyday: "The cleanup, styles and rewrites chosen in Settings",
+  Everyday: `The cleanup, styles and rewrites chosen in ${pageLabel("settings")}`,
   Exact: "For when every word counts: only “um” and “uh” are left out, code said aloud is written as code, and nothing is restyled or rewritten",
   Polished: "Standard cleanup, then a model smooths it",
 };
 const MODE_LEVELS = [
-  ["settings", "As in Settings"],
+  ["settings", `As in ${pageLabel("settings")}`],
   ["exact", "Exact"],
   ["none", "None"],
   ["light", "Light"],
@@ -79,7 +79,7 @@ function modeCard(mode, view) {
 function modeAbout(mode) {
   if (MODE_ABOUT[mode.name] && mode.built_in) return MODE_ABOUT[mode.name];
   const level = MODE_LEVELS.find(([value]) => value === mode.level)?.[1] || "";
-  const how = mode.level === "settings" ? "The cleanup in Settings" : `${mode.level === "none" ? "No" : level} cleanup`;
+  const how = mode.level === "settings" ? `The cleanup in ${pageLabel("settings")}` : `${mode.level === "none" ? "No" : level} cleanup`;
   return [how, mode.instruction ? `then “${modeBrief(mode.instruction)}”` : "", mode.language_name ? `in ${mode.language_name}` : ""].filter(Boolean).join(", ");
 }
 
@@ -200,7 +200,7 @@ function modeOwnRows(mode, view) {
   ];
   if (view.languages.length) {
     const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
-    rows.push(`<div class="fr"><span><b>Language</b></span><select class="pop" data-input="mode-field" data-key="language" aria-label="Language"><option value="">As in Settings</option>${options}</select></div>`);
+    rows.push(`<div class="fr"><span><b>Language</b></span><select class="pop" data-input="mode-field" data-key="language" aria-label="Language"><option value="">As in ${pageLabel("settings")}</option>${options}</select></div>`);
   } else if (mode.language) {
     rows.push(`<div class="fr"><span><b>Language</b><span class="s">${esc(view.language_note)}</span></span><span class="v">${esc(mode.language_name)}</span></div>`);
   }
