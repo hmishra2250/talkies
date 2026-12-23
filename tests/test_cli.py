@@ -254,9 +254,9 @@ def test_setup_downloads_the_models_before_starting_the_service(monkeypatch, tmp
     )
     monkeypatch.setattr(cli, "_download_model", lambda model: order.append(model) or 0)
     monkeypatch.setattr(
-        cli, "install", lambda hotkey: order.append(hotkey) or (tmp_path / "unit", "toggle")
+        cli, "install", lambda hotkey, **_: order.append(hotkey) or (tmp_path / "unit", "toggle")
     )
-    monkeypatch.setattr(cli, "mark_user_setup", lambda: order.append("marked"))
+    monkeypatch.setattr(cli, "mark_user_setup", lambda **_: order.append("marked"))
     assert cli.setup() == 0
     assert order == ["auto", "<Control><Super>space", "marked"]
     order.clear()
@@ -656,3 +656,147 @@ def test_a_disabled_top_bar_icon_stays_off(monkeypatch) -> None:
     monkeypatch.setattr(cli.subprocess, "run", run)
     cli._start_daemon()
     assert ["systemctl", "--user", "start", "talkies-tray.service"] not in calls
+
+
+@pytest.fixture
+def mac_restart(monkeypatch, tmp_path):
+    """`talkies restart` on a Mac, with a stand-in for the service: ``go(answer)`` is the exit
+    status and what was done. The socket goes only when ``ends``."""
+
+    def go(answer: dict, *, busy="", app=True, open_already=True, ends=True):
+        done: list[str] = []
+        there = [not answer.get("unreachable")]
+
+        def send(request, *, autostart, timeout):
+            assert autostart is False
+            done.append(request["command"])
+            if request["command"] == "shutdown":
+                there[0] = there[0] and not (answer.get("ok") and ends)
+                return answer
+            return {"ok": True, "state": "idle"}
+
+        def wait(*, present, seconds=5):
+            if present and not there[0]:
+                there[0] = True  # the app, or what was started, brings it back
+            return there[0] == present
+
+        monkeypatch.setattr(cli, "busy_with", lambda: busy)
+        monkeypatch.setattr(cli, "send_request", send)
+        monkeypatch.setattr(cli, "_wait_for_socket", wait)
+        monkeypatch.setattr(cli, "_app_bundle", lambda: tmp_path if app else None)
+        monkeypatch.setattr(cli, "launch_agent_path", lambda: tmp_path / "none.plist")
+        monkeypatch.setattr(cli, "_open_app", lambda bundle: done.append("open the app"))
+        monkeypatch.setattr(cli, "_start_daemon", lambda: done.append("start the service"))
+        monkeypatch.setattr("talkies.macos_app.app_running", lambda path=None: open_already)
+        return cli._restart_macos(), done
+
+    return go
+
+
+ENDS = {"ok": True, "shutdown": True}
+NOT_THERE = {"ok": False, "error": "Could not reach Talkies daemon", "unreachable": True}
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("answer", [ENDS, NOT_THERE])
+def test_restart_on_a_mac_brings_talkies_back(mac_restart, capsys, answer) -> None:
+    assert mac_restart(answer) == (0, ["shutdown", "status"])  # the open app starts the next one
+    assert mac_restart(answer, open_already=False) == (0, ["shutdown", "open the app", "status"])
+    assert mac_restart(answer, app=False) == (0, ["shutdown", "start the service", "status"])
+    said = capsys.readouterr()
+    assert said.out == "idle\n" * 3 and said.err == ""
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize("app", [True, False])
+def test_restart_on_a_mac_says_when_talkies_is_busy_and_leaves_it(mac_restart, capsys, app) -> None:
+    from talkies.daemon import BUSY
+
+    refused = {"ok": False, "error": BUSY}
+    assert mac_restart(refused, app=app, open_already=False) == (1, ["shutdown"])
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert said.err.startswith(f"talkies: {BUSY}. It was not restarted. Try again when")
+    # A recording, a write-up: the service isn't even asked to end, as it would.
+    assert mac_restart(ENDS, busy="Talkies is recording", app=app) == (1, [])
+    said = capsys.readouterr()
+    assert said.out == "" and said.err.startswith("talkies: Talkies is recording. It was not")
+
+
+@pytest.mark.macos
+@pytest.mark.parametrize(
+    ("answer", "says"),
+    [
+        (
+            {"ok": False, "error": "Talkies daemon did not answer within 30 s", "timeout": True},
+            "did not answer within 30 s. It has not restarted, but may still end",
+        ),
+        (ENDS, "still ending. It has not restarted, but may still end"),  # agreed, and takes long
+    ],
+)
+def test_restart_on_a_mac_never_says_it_is_done_while_the_old_service_is_there(
+    mac_restart, capsys, answer, says
+) -> None:
+    for app in (True, False):
+        done = mac_restart(answer, app=app, open_already=False, ends=False)
+        assert done == (1, ["shutdown"])  # nothing started beside it
+        said = capsys.readouterr()
+        assert said.out == "" and says in said.err
+
+
+@pytest.mark.macos
+def test_restart_on_a_mac_with_the_old_launch_agent_asks_before_it_is_ended(
+    mac_restart, monkeypatch, tmp_path
+) -> None:
+    ran: list[list[str]] = []
+    run = lambda command, **_: ran.append(command) or subprocess.CompletedProcess(command, 0)  # noqa: E731
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    (tmp_path / "none.plist").touch()
+    assert mac_restart({"ok": False, "error": "Talkies is busy"}, app=False)[0] == 1
+    assert ran == []
+    assert mac_restart(ENDS, app=False) == (0, ["shutdown"])
+    assert [command[:3] for command in ran] == [["launchctl", "kickstart", "-k"]]
+
+
+@pytest.fixture
+def linux_restart(monkeypatch):
+    """`talkies restart` on Linux with nothing real: ``go`` is the exit status and what was done."""
+
+    def go(line: str, *, busy: str = "", needed: str | None = None, status: int = 0):
+        done: list[object] = []
+
+        def run(command, **_):
+            done.append(command[2])
+            return subprocess.CompletedProcess(command, status)
+
+        monkeypatch.setattr(cli, "busy_with", lambda: busy)
+        monkeypatch.setattr(cli, "busy", lambda: bool(busy))
+        monkeypatch.setattr(cli, "user_setup_needed", lambda: needed)
+        monkeypatch.setattr(cli, "install_tray", lambda: done.append("tray"))
+        monkeypatch.setattr(cli, "mark_user_setup", lambda: done.append("marked"))
+        monkeypatch.setattr(cli.subprocess, "run", run)
+        return cli.main(line.split()), done
+
+    return go
+
+
+def test_restart_on_linux_leaves_a_busy_talkies_unless_it_is_forced(linux_restart, capsys) -> None:
+    assert linux_restart("restart") == (0, ["restart"])
+    assert linux_restart("restart", status=5) == (5, ["restart"])  # systemctl's own
+    assert capsys.readouterr().err == ""
+    assert linux_restart("restart", busy="Talkies is recording") == (1, [])
+    said = capsys.readouterr().err
+    assert said.startswith("talkies: Talkies is recording. It was not restarted.")
+    assert "`talkies restart --force`" in said
+    assert linux_restart("restart --force", busy="Talkies is recording") == (0, ["restart"])
+
+
+def test_restart_puts_an_upgraded_package_in_place_once(linux_restart, capsys) -> None:
+    upgraded = {"needed": "upgraded"}
+    assert linux_restart("restart", **upgraded) == (0, ["restart", "tray", "marked"])
+    forced = linux_restart("restart --force", busy="Talkies is busy", **upgraded)
+    assert forced == (0, ["restart", "tray", "marked"])
+    assert capsys.readouterr().err == ""  # not that it starts later: it has
+    # Refused, or failed: it is still to be done.
+    assert linux_restart("restart", busy="Talkies is busy", **upgraded) == (1, [])
+    assert linux_restart("restart", status=1, **upgraded) == (1, ["restart"])

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import joining, meetings, notefile
 from .call_log import CallLog
+from .platform import settings_page
 
 if TYPE_CHECKING:
     from .daemon import TalkiesService
@@ -98,12 +99,18 @@ class CallWatch:
 
         app, self.asking = self.asking, ""
         if not app:
-            raise ValueError("Choose which calls to always record in Settings, under Meetings")
+            raise ValueError(
+                f"Choose which calls to always record in {settings_page()}, under Meetings"
+            )
         apps = named(self.service.config.behavior.always_record)
         self.service._set_value("always_record", ", ".join(dict.fromkeys([*apps, app])))
         LOG.info("Always recording %s calls from now on", app)
         self.publish(
-            {"kind": "done", "message": f"Recording all {app} calls", "detail": "Set in Settings"}
+            {
+                "kind": "done",
+                "message": f"Recording all {app} calls",
+                "detail": f"Set in {settings_page()}",
+            }
         )
         return {"ok": True, "app": app}
 
@@ -197,7 +204,7 @@ class CallWatch:
         self.log.asked_always(app)
         self.notify(
             f"Always record {app} calls?",
-            "Choose Always on the pill, or any time in Settings, under Meetings.",
+            f"Choose Always on the pill, or any time in {settings_page()}, under Meetings.",
         )
         # The label beside Always says which: the whole question left the pill no room.
         self.publish(

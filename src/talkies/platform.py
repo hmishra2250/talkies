@@ -7,6 +7,14 @@ import sys
 IS_MACOS = sys.platform == "darwin"
 
 
+def settings_page() -> str:
+    """The settings page by the name the window gives it (pageLabel in web/js/core.js), for what a
+    person reads there, on the pill or in a notification. An assistant and the terminal are told
+    of Settings on both systems."""
+
+    return "Settings" if IS_MACOS else "Preferences"
+
+
 def python_command(module: str, *args: str, python: str | None = None) -> list[str]:
     """How Talkies starts Python for one of its own modules: isolated (-I), so neither the
     working directory nor PYTHON* variables can put other code ahead of Talkies' own, and

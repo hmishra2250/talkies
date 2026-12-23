@@ -50,10 +50,6 @@ function dayMonth(iso) {
   return parseDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 }
 
-function longDate(iso) {
-  return parseDay(iso).toLocaleDateString(undefined, { day: "numeric", month: "long" });
-}
-
 function dayLabel(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Earlier";

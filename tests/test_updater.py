@@ -4,15 +4,17 @@ asked unless the user asks, and a download that can't be checked isn't used."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
 import plistlib
+import queue
 import shutil
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,10 +28,18 @@ OLD, NEW = "0.1.0+400.g0a0a0a0a0", "0.1.0+412.g1b1b1b1b1"
 DMG, DEB = f"Talkies-{NEW}-arm64.dmg", f"talkies_{NEW}_amd64.deb"
 
 
+class Held:
+    """A file the server sends half of, and the rest once it is let ``go``."""
+
+    def __init__(self) -> None:
+        self.half, self.go = threading.Event(), threading.Event()
+
+
 class GitHub:
     """A release server: ``files`` by path, and every request it was sent."""
 
     def __init__(self) -> None:
+        self.held: dict[str, Held] = {}
         self.files: dict[str, bytes] = {}
         self.redirects: dict[str, str] = {}
         self.status: dict[str, int] = {}
@@ -49,7 +59,15 @@ class GitHub:
                 self.send_response(github.status.get(path, 200 if body is not None else 404))
                 self.send_header("Content-Length", str(len(body or b"")))
                 self.end_headers()
-                self.wfile.write(body or b"")
+                body = body or b""
+                if held := github.held.get(path):
+                    self.wfile.write(body[: len(body) // 2])
+                    self.wfile.flush()
+                    held.half.set()
+                    held.go.wait()
+                    body = body[len(body) // 2 :]
+                with contextlib.suppress(ConnectionError):  # whoever asked was killed
+                    self.wfile.write(body)
 
             def log_message(self, *_args: object) -> None:
                 pass
@@ -103,6 +121,8 @@ class GitHub:
 def github() -> Iterator[GitHub]:
     server = GitHub()
     yield server
+    for held in server.held.values():
+        held.go.set()
     server.server.shutdown()
     server.server.server_close()
 
@@ -286,6 +306,96 @@ def test_a_download_that_cant_be_checked_is_refused_and_removed(github, how, say
     assert not folder.exists() or list(folder.iterdir()) == []
 
 
+def test_a_file_that_isnt_on_disk_as_it_was_sent_is_refused(github) -> None:
+    github.publish(github.release())
+    found = updater.check(deb(), github.source)
+
+    def scribble(_done: int, _total: int) -> None:
+        (part,) = updater.updates_dir().glob(".*.part")
+        part.write_bytes(b"something longer than the package")
+
+    with pytest.raises(updater.Refused, match="doesn’t match its checksum"):
+        updater.download(found.release, deb(), github.source, progress=scribble)
+    assert list(updater.updates_dir().iterdir()) == []
+
+
+@pytest.mark.parametrize("instead", [b"another file", None])
+def test_only_the_file_that_was_checked_gets_the_name(github, monkeypatch, instead) -> None:
+    github.publish(github.release())
+    found = updater.check(mac(), github.source, team=TEAM)
+    monkeypatch.setattr(updater, "verify_app", lambda *_args: NEW)
+
+    @contextlib.contextmanager
+    def mounted(image: Path) -> Iterator[Path]:
+        yield image.parent
+        image.unlink()
+        if instead:
+            image.write_bytes(instead)
+
+    monkeypatch.setattr(updater, "mounted", mounted)
+    with pytest.raises(updater.UpdateError, match="moved or replaced"):
+        updater.download(found.release, mac(), github.source, team=TEAM)
+    assert list(updater.updates_dir().iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="hdiutil is macOS's")
+def test_macos_opens_the_disk_image_while_the_download_is_still_held(
+    github, tmp_path, monkeypatch
+) -> None:
+    """The other tests replace ``mounted``. The image is made as scripts/package-macos.sh does."""
+
+    inside = tmp_path / "volume/Talkies.app"
+    inside.mkdir(parents=True)
+    (inside / "hello").write_text("from the image")
+    image = tmp_path / DMG
+    made = subprocess.run(
+        ["/usr/bin/hdiutil", "create", "-quiet", "-volname", "Talkies test", "-srcfolder"]
+        + [str(inside.parent), "-fs", "HFS+", "-format", "ULMO", str(image)],
+        check=False,
+    )
+    if made.returncode != 0:
+        pytest.skip("hdiutil couldn't make an image here")
+    seen: list[str] = []
+    monkeypatch.setattr(
+        updater, "verify_app", lambda app, *_args: seen.append((app / "hello").read_text())
+    )
+    github.publish(github.release(files={DMG: image.read_bytes()}))
+    found = updater.check(mac(), github.source, team=TEAM)
+    file = updater.download(found.release, mac(), github.source, team=TEAM)
+    assert seen == ["from the image"]
+    assert list(file.parent.iterdir()) == [file] and file.read_bytes() == image.read_bytes()
+
+
+def test_a_finished_file_stays_until_a_newer_one_is_in_its_place(github) -> None:
+    """The user has been told where it is, and may be about to install it."""
+
+    def offered(made: dict) -> updater.Release:
+        github.publish(made)
+        return updater.check(deb(), github.source).release
+
+    first = updater.download(offered(github.release()), deb(), github.source)
+    name = "talkies_0.1.0+420.g2c2c2c2c2_amd64.deb"
+    later = {"tag": "v0.1.2", "files": {name: b"a newer package"}}
+
+    with pytest.raises(updater.Refused, match="different checksums"):
+        sums = f"{'0' * 64}  {name}\n"
+        updater.download(offered(github.release(**later, sums=sums)), deb(), github.source)
+    release = offered(github.release(**later))
+    with pytest.raises(updater.UpdateError, match="stopped"):
+        updater.download(release, deb(), github.source, stopped=lambda: True)
+    github.files[f"/v0.1.2/{name}"] = b"another package"  # as long as the real one
+    with pytest.raises(updater.Refused, match="doesn’t match its checksum"):
+        updater.download(release, deb(), github.source)
+    github.status[f"/v0.1.2/{name}"] = 500
+    with pytest.raises(updater.UpdateError, match="answered 500"):
+        updater.download(release, deb(), github.source)
+    assert first.read_bytes() == b"package" and list(first.parent.iterdir()) == [first]
+
+    github.status.clear()
+    second = updater.download(offered(github.release(**later)), deb(), github.source)
+    assert second.read_bytes() == b"a newer package" and list(second.parent.iterdir()) == [second]
+
+
 def test_a_full_disk_is_said_before_the_download(github, monkeypatch) -> None:
     github.publish(github.release())
     found = updater.check(deb(), github.source)
@@ -295,6 +405,140 @@ def test_a_full_disk_is_said_before_the_download(github, monkeypatch) -> None:
     with pytest.raises(updater.UpdateError, match="isn’t room"):
         updater.download(found.release, deb(), github.source)
     assert f"/v0.1.1/{DEB}" not in [path for path, _ in github.requests]
+
+
+# --- one download at a time, whoever asked --------------------------------------------------------
+
+# `talkies update --yes`, as an installed package runs it.
+TERMINAL = """
+import argparse, sys
+from talkies import update_flow, updater
+updater.TIMEOUT = None  # the server holds the file for as long as the test takes
+flags = argparse.Namespace(check=False, yes=True, previews=False, install=None)
+sys.exit(update_flow.command(flags, install=updater.Install("deb", sys.argv[1])))
+"""
+ALREADY = "Talkies is already being downloaded"
+
+
+@pytest.fixture
+def terminal(github, monkeypatch) -> Iterator[Callable[[], subprocess.Popen]]:
+    monkeypatch.setenv("TALKIES_UPDATE_API", github.source.api)
+    started: list[subprocess.Popen] = []
+
+    def start() -> subprocess.Popen:
+        started.append(
+            subprocess.Popen(
+                [sys.executable, "-c", TERMINAL, OLD],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        )
+        return started[-1]
+
+    yield start
+    for process in started:
+        process.kill()  # does nothing to one that has ended
+        process.communicate()
+
+
+@pytest.fixture
+def held(github) -> Held:
+    """The package of the one release there is, which arrives half and then waits."""
+
+    github.publish(github.release())
+    github.held[f"/v0.1.1/{DEB}"] = made = Held()
+    return made
+
+
+def _asked_for_the_package(github: GitHub) -> int:
+    return [path for path, _ in github.requests].count(f"/v0.1.1/{DEB}")
+
+
+def test_of_two_at_the_same_moment_one_downloads_and_the_other_is_told(
+    github, terminal, held
+) -> None:
+    ended: queue.Queue[tuple[int, str, str]] = queue.Queue()
+
+    def follow(process: subprocess.Popen) -> None:
+        out, err = process.communicate()
+        ended.put((process.returncode, out, err))
+
+    for process in [terminal(), terminal()]:
+        threading.Thread(target=follow, args=(process,), daemon=True).start()
+    # The file is held, so whichever ends now is the one that was refused.
+    code, out, err = ended.get(timeout=120)
+    assert (code, err) == (1, f"talkies: {ALREADY}\n") and "Downloaded" not in out
+    assert held.half.wait(120)
+    (part,) = updater.updates_dir().iterdir()  # the other one's, as it was
+    assert part.name.endswith(".part")
+    held.go.set()
+    code, out, err = ended.get(timeout=120)
+    assert (code, err) == (0, "") and "checked against the release's checksum" in out
+    (file,) = updater.updates_dir().iterdir()
+    assert (file.name, file.read_bytes()) == (DEB, b"package")
+    assert _asked_for_the_package(github) == 1
+    # The refused one asked GitHub for nothing but the list, and the record says so.
+    made = sorted((trip["why"], trip["state"], trip["times"]) for trip in ledger.trips())
+    assert made == [("update", "done", 2), ("update_download", "done", 1)]
+
+
+def test_a_second_one_that_is_stopped_leaves_the_first_alone(
+    github, service, terminal, held
+) -> None:
+    first = terminal()
+    assert held.half.wait(120)
+    (part,) = updater.updates_dir().iterdir()
+    was = part.stat()
+    window = service()
+    _do(window, "update_check")
+    _do(window, "update_download")
+    assert (window.state, window.summary()["error"]) == ("available", ALREADY)
+    _do(window, "update_cancel")
+    assert os.path.samestat(part.stat(), was)
+    held.go.set()
+    out, err = first.communicate(timeout=120)
+    assert (first.returncode, err) == (0, "") and "checked against" in out
+    (file,) = updater.updates_dir().iterdir()
+    assert (file.name, file.read_bytes()) == (DEB, b"package")
+    # Now the window may, and finds it there, checked.
+    _do(window, "update_download")
+    assert window.state == "ready" and window.snapshot()["command"].endswith(DEB)
+    assert _asked_for_the_package(github) == 1
+
+
+def test_stop_still_stops_the_first_when_a_second_was_refused(
+    github, service, terminal, held, monkeypatch
+) -> None:
+    monkeypatch.setattr(updater, "TIMEOUT", None)
+    window = service()
+    _do(window, "update_check")
+    window.handle({"command": "update_download"})
+    assert held.half.wait(120)
+    second = terminal()
+    assert second.communicate(timeout=120)[1] == f"talkies: {ALREADY}\n"
+    window.handle({"command": "update_cancel"})
+    held.go.set()
+    window.wait(120)
+    assert (window.state, window.summary()["error"]) == ("available", "")
+    assert list(updater.updates_dir().iterdir()) == []
+    third = terminal()
+    assert "checked against" in third.communicate(timeout=120)[0] and third.returncode == 0
+
+
+def test_what_a_killed_download_left_is_cleared_by_the_next(github, terminal, held) -> None:
+    first = terminal()
+    assert held.half.wait(120)
+    first.kill()
+    first.communicate(timeout=120)
+    (part,) = updater.updates_dir().iterdir()
+    assert part.name.endswith(".part")
+    held.go.set()
+    second = terminal()
+    assert "checked against" in second.communicate(timeout=120)[0] and second.returncode == 0
+    (file,) = updater.updates_dir().iterdir()
+    assert (file.name, file.read_bytes()) == (DEB, b"package")
 
 
 # --- the Mac app must be from the same developer --------------------------------------------------
@@ -627,6 +871,7 @@ def test_never_send_anything_stops_updates_and_says_so(github, service) -> None:
     _do(updates, "update_download")
     assert updates.summary()["state"] == "available"
     assert "GitHub wasn’t asked: “Never send anything” is on" in updates.summary()["error"]
+    assert list(updater.updates_dir().parent.glob("updates*")) == []  # not a folder, nor a lock
     _do(updates, "update_check")
     assert updates.summary()["state"] == "failed" and "is on" in updates.summary()["error"]
     # The daily check doesn't try, so the record doesn't fill with what was stopped.

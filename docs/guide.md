@@ -36,6 +36,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 
 A new Talkies opens on its setup, on Home. Do the steps in any order, skip them all, or close the
 window and carry on later: it opens where you left off. **Settings → Setup** opens it again.
+(The settings page is called Preferences in the GNOME window, as in its other apps.)
 
 - **Speech model.** The size, then the progress as it downloads. The other steps don't wait for it.
 - **Permissions** (on a Mac), or **Keyboard and pasting** (on Wayland; Xorg needs nothing). Each
@@ -527,8 +528,8 @@ said** and **Rewrite again**.
 
 The main dictation flow is press-and-hold with a configurable key:
 
-1. Open the window's **Shortcuts** page. Under **Talk key**, choose a key, or select **Detect
-   key…** and press the one you want. Then select **Save**.
+1. Open the window's **Shortcuts** page. Under **Talk key**, choose a key, type its name, or select
+   **Detect key…** and press the one you want. Then select **Save**.
 2. Hold the selected key and speak; release it to transcribe and paste.
 3. Double-tap the selected key to lock recording hands-free, then tap it again to stop.
 
@@ -1612,11 +1613,11 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
 
 ### Requirements
 
-- **macOS 13 (Ventura) or newer**, Apple silicon or Intel. Meetings record system audio with
-  the built-in helper on macOS 14.2 and later.
+- **macOS 14 (Sonoma) or newer** on Apple silicon. Meetings record system audio with the built-in
+  helper on macOS 14.2 and later. An Intel Mac can install from source too, with the newest
+  libraries still made for it, which Talkies hasn't been tested with.
 - **Xcode Command Line Tools** (`xcode-select --install`): the installer compiles Talkies.app's
   small launcher with `clang`.
-- **Homebrew** for `ffmpeg` (the installer runs `brew install ffmpeg` when it is missing).
 - **About 1.5 GB of free memory** and 3 GB of disk for the speech models (Parakeet v3, 2.5 GB,
   and Whisper `small.en`, the fallback).
 
@@ -1853,7 +1854,8 @@ precisions only for CUDA (CTranslate2 can't load them on the CPU). **Records wit
 unless you change it: the ffmpeg program on Linux, and on a Mac Talkies' own microphone helper,
 which keeps every sample however busy the computer is. The ffmpeg program loses about a tenth of
 the microphone's sound on a Mac, whatever it is used by, so there it records only if you choose
-it, and Settings says so; the built-in recorder (PyAV) stands in where the helper can't be built
+it, and Settings says so (it is offered where the program is installed: `brew install ffmpeg`);
+the built-in recorder (PyAV) stands in where the helper can't be built
 (no Xcode Command Line Tools). The `TALKIES_RECORDER` environment variable, set, overrides the
 setting, and Settings then doesn't offer it. Rates other than 16 kHz turn off live
 transcription and the pill's live words, since the speech models hear 16 kHz.
@@ -2008,8 +2010,11 @@ On Ubuntu, Talkies restarts on the new version when you next open it. It never d
 is being recorded, transcribed or written up: the window says that an update is waiting until then.
 
 A download that can't be checked is refused, and Talkies says why. A disk image that isn't signed by
-a registered developer can't update itself: download the new one from the release's page. In a
-terminal, `talkies update --check` only says whether there is one, and `--previews` counts
+a registered developer can't update itself: download the new one from the release's page. One
+download runs at a time: while the window is downloading, `talkies update` in a terminal says so and
+leaves it alone, and the other way round.
+
+In a terminal, `talkies update --check` only says whether there is one, and `--previews` counts
 preview releases too.
 
 ## Uninstall
@@ -2080,3 +2085,8 @@ talkies uninstall       # take Talkies out of this account; recordings stay (--d
 Commands that only show something, such as `talkies status`, `talkies speakers` or
 `talkies calendar`, never start Talkies. If it isn't running, they say so and exit with status 1.
 So do `talkies stop` and `talkies cancel`, as there is nothing to end.
+
+`talkies restart` changes nothing while Talkies is recording, transcribing or writing something up:
+it says so and exits with status 1. Run it again when that is done. To restart it all the same, use
+`talkies restart --force` on Linux, or quit Talkies from its menu and open it again on a Mac. A
+recording ends there; its audio is kept.

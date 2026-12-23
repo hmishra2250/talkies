@@ -3,6 +3,7 @@ recording never waits for anything else, nor does what the service's loop sees t
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import json
 import socket
@@ -16,6 +17,7 @@ from test_overlapping import talkies  # noqa: F401 - the fixture
 
 from talkies import daemon as daemon_module
 from talkies.daemon import Daemon
+from talkies.store import read_sidecar
 
 TOGGLE = {"command": "toggle", "mode": "dictation"}
 LONG = 60  # seconds; only where nobody answers any more
@@ -115,29 +117,39 @@ def test_a_recording_can_be_ended_while_a_model_is_asked(
     assert answer(asked)["slow"]
 
 
-def test_the_loop_goes_on_with_its_own_work_while_a_model_is_asked(loop, slow, monkeypatch) -> None:
-    """A dictation ends at its time limit, which only the loop looks at."""
+def test_the_loop_goes_on_with_its_own_work_while_models_are_asked(loop, slow, monkeypatch) -> None:
+    """As many as there is room for. Only the loop looks whether the microphone is silent, and how
+    long a dictation has run."""
 
-    looks: list[int] = []
-    monkeypatch.setattr(loop.service, "release_idle_model", lambda *_: looks.append(1))
+    monkeypatch.setattr(daemon_module, "ANSWERS_AT_ONCE", 2)
     monkeypatch.setattr(loop.service, "write_up_meeting", slow)
-    asked = loop.ask(command="write_up", transcript_id=1)
-    assert slow.began.acquire(timeout=LONG)
-    before = len(looks)
+    monkeypatch.setattr(loop.service, "chat_turn", slow)
+    asked = [loop.ask(command=what, transcript_id=1) for what in ("write_up", "chat_turn")]
+    for _ in asked:
+        assert slow.began.acquire(timeout=LONG)
+    assert answer(loop.ask(command="status"))["error"] == "Talkies is busy"
+
     assert answer(loop.toggle(1.0))["state"] == "recording"
+    active, notices = loop.service.active, loop.service.notices
+    active.started_at -= datetime.timedelta(seconds=30)  # and only 0.2 s of sound were written
+    assert eventually(lambda: active.warning == "Microphone is silent", LONG)
     minutes = loop.service.config.behavior.max_dictation_minutes
     assert minutes > 0
-    loop.service.active.started_at -= datetime.timedelta(minutes=minutes, seconds=1)
-    assert eventually(lambda: loop.service.active is None, LONG)
-    assert eventually(lambda: any("Dictation stopped" in one for one in loop.service.notices), LONG)
-    assert eventually(lambda: len(looks) > before + 2, LONG)
+    active.started_at -= datetime.timedelta(minutes=minutes)
+    assert eventually(lambda: any("Dictation stopped" in notice for notice in notices), LONG)
+    assert loop.service.active is None
+
+    loop.service.transcriber.go.set()
+    assert answer(loop.toggle(2.0))["state"] == "recording"
+    assert answer(loop.toggle(3.0))["text"] == "old words 2"
+    assert not slow.go.is_set()
     slow.go.set()
-    assert answer(asked)["slow"]
+    assert all(answer(client)["slow"] for client in asked)
 
 
 def test_a_client_that_says_nothing_keeps_nobody_waiting(loop, monkeypatch) -> None:
     monkeypatch.setattr(daemon_module, "AT_ONCE_SECONDS", 0.05)
-    monkeypatch.setattr(daemon_module, "REQUEST_SECONDS", 0.2)
+    monkeypatch.setattr(daemon_module, "REQUEST_SECONDS", 1.0)
     silent = loop.connect()
     assert answer(loop.ask(command="status"))["ok"]
     assert "within its time" in answer(silent)["error"]
@@ -145,11 +157,43 @@ def test_a_client_that_says_nothing_keeps_nobody_waiting(loop, monkeypatch) -> N
 
 def test_a_request_that_comes_slowly_is_done_all_the_same(loop, monkeypatch) -> None:
     monkeypatch.setattr(daemon_module, "AT_ONCE_SECONDS", 0.05)
+    monkeypatch.setattr(daemon_module, "REQUEST_SECONDS", LONG)
     slowly = loop.connect()
     slowly.sendall(b'{"command": "start", ')
     assert answer(loop.ask(command="status"))["state"] == "idle"
     slowly.sendall(b'"mode": "dictation"}\n')
     assert answer(slowly)["state"] == "recording"
+
+
+def test_a_recording_is_ended_whoever_else_is_busy(loop, slow, monkeypatch) -> None:
+    """Neither models at work, nor clients that say nothing, nor texts still waited for take the
+    place of a toggle, even of one that is slow to come."""
+
+    monkeypatch.setattr(daemon_module, "ANSWERS_AT_ONCE", 2)
+    monkeypatch.setattr(daemon_module, "AT_ONCE_SECONDS", 0.05)
+    monkeypatch.setattr(daemon_module, "REQUEST_SECONDS", LONG)
+    monkeypatch.setattr(loop.service, "chat_turn", slow)
+    asked = [loop.ask(command="chat_turn", transcript_id=1) for _ in range(2)]
+    for _ in asked:
+        assert slow.began.acquire(timeout=LONG)
+    late = loop.connect()
+    late.sendall(b'{"command": "toggle", "mode": "dictation", ')
+    late.sendall(b'"request_time": 1.0')
+    assert eventually(lambda: "reading" in loop.daemon._answering.values(), LONG)
+    late.sendall(b"}\n")
+    assert answer(late)["state"] == "recording"
+    silent = [loop.connect() for _ in range(2)]
+    assert eventually(
+        lambda: list(loop.daemon._answering.values()).count("reading") == len(silent), LONG
+    )
+    first = loop.toggle(2.0)
+    assert eventually(lambda: "ending" in loop.daemon._answering.values(), LONG)
+    slow.go.set()
+    assert all(answer(client)["slow"] for client in asked)
+    assert eventually(lambda: "answering" not in loop.daemon._answering.values(), LONG)
+    assert answer(loop.ask(command="status"))["ok"]  # silent clients take no answer's place
+    loop.service.transcriber.go.set()
+    assert answer(first)["text"] == "old words 1"
 
 
 def test_a_client_that_does_not_read_its_answer_keeps_nobody_waiting(loop, monkeypatch) -> None:
@@ -226,23 +270,34 @@ def test_shutdown_gives_what_is_nearly_answered_a_moment(loop, slow, monkeypatch
     assert not loop.daemon._answering and answer(asked)["slow"]
 
 
-def test_shutdown_waits_for_what_is_being_done_and_keeps_out_nothing(loop) -> None:
-    """`talkies restart` while a selection is being rewritten, say."""
+def test_the_users_sound_is_back_before_an_answer_is_waited_for(loop, slow, monkeypatch) -> None:
+    """The Mac's app ends a service that takes longer than five seconds to."""
 
-    with loop.service._operation_lock:
-        asked = loop.ask(command="shutdown")
-        assert answer(loop.ask(command="status"))["ok"]
-        assert loop.daemon.running
-    assert answer(asked)["shutdown"]
-    loop.thread.join(LONG)
-    assert not loop.thread.is_alive()
+    done: list[str] = []
+    back: concurrent.futures.Future = concurrent.futures.Future()
+    back.set_result(None)
+    service = loop.service
+
+    def note(what: str, answer: Any = None) -> Any:
+        return lambda *_: (done.append(what), answer)[1]
+
+    monkeypatch.setattr(loop.daemon, "_finish_active_recording", note("recording"))
+    monkeypatch.setattr(service.speakers, "restore", note("sound", back))
+    monkeypatch.setattr(loop.daemon, "_let_answers_go", note("answers"))
+    monkeypatch.setattr(service.injector, "settle", note("clipboard"), raising=False)
+    monkeypatch.setattr(loop.daemon, "_stop_companions", note("companions"))
+    loop.daemon._wind_up()
+    assert done == ["recording", "sound", "answers", "clipboard", "companions"]
 
 
-def test_shutdown_is_refused_in_the_end(loop, monkeypatch) -> None:
-    monkeypatch.setattr(daemon_module, "SHUTDOWN_SECONDS", 0.05)
+def test_shutdown_is_refused_while_something_is_being_done(loop) -> None:
+    """At once: words may be on their way into History. Nothing waits for it meanwhile."""
+
     with loop.service._operation_lock:
         refused = answer(loop.ask(command="shutdown"))
-    assert refused == {"ok": False, "error": "Talkies is busy"} and loop.daemon.running
+        assert refused == {"ok": False, "error": "Talkies is busy"}
+        assert answer(loop.ask(command="status"))["ok"] and loop.daemon.running
+    assert answer(loop.ask(command="shutdown"))["shutdown"]
 
 
 @pytest.mark.parametrize("saved", [False, True])
@@ -283,6 +338,40 @@ def test_notes_added_by_two_assistants_at_once_are_all_kept(
         notes = talkies.active.notes
     expected = sorted(f"note {who}.{number}" for who in range(4) for number in range(5))
     assert sorted(notes.split("\n\n")) == expected
+
+
+def test_a_note_added_as_a_meeting_is_made_private_does_not_undo_it(
+    talkies,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Beside the recording, from where the meeting comes back should Talkies end before it is
+    saved: with both, whichever was written last."""
+
+    write, inside, together = daemon_module.write_sidecar, threading.Lock(), []
+
+    def slowly(path, **kept: Any) -> None:
+        if not inside.acquire(blocking=False):
+            together.append(kept)
+            return
+        try:
+            time.sleep(0.02)  # for the other to come in, if it can
+            write(path, **kept)
+        finally:
+            inside.release()
+
+    monkeypatch.setattr(daemon_module, "write_sidecar", slowly)
+    assert talkies.handle({"command": "record_meeting"})["ok"]
+    asked = (
+        {"command": "set_private", "private": True},
+        {"command": "meeting_notes", "text": "the offer"},
+    )
+    both = [threading.Thread(target=talkies.handle, args=(one,), daemon=True) for one in asked]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join(LONG)
+    kept = read_sidecar(talkies.active.path)
+    assert not together and kept["private"] is True and kept["notes"] == "the offer"
 
 
 def test_the_model_compared_with_is_let_go_of_without_waiting(talkies) -> None:  # noqa: F811

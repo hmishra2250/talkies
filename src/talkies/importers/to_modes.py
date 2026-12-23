@@ -14,15 +14,12 @@ from typing import Any
 
 from .. import modes
 from ..config import save_modes
+from ..platform import settings_page
 from .base import Left, short
 
 # What the preview says beside them. A prompt is the one thing an import brings that can later
 # send words anywhere.
 WAITS = "Each waits until you pick it"
-SENDS = (
-    "Nothing is sent until you use one. A prompt is then run by the model in Settings, Edit "
-    "text with: with Claude Code or Codex, your words leave this computer"
-)
 BY_ITSELF = "Dictating in one then uses its mode without asking, prompt included"
 
 
@@ -101,6 +98,14 @@ def fit(
     return out
 
 
+def sends() -> str:
+    return (
+        "Nothing is sent until you use one. A prompt is then run by the model in "
+        f"{settings_page()}, Edit text with: with Claude Code or Codex, your words leave this "
+        "computer"
+    )
+
+
 def note(ready: Sequence[Ready]) -> str:
     """What the preview says beside these modes."""
 
@@ -108,12 +113,12 @@ def note(ready: Sequence[Ready]) -> str:
         return WAITS
     lacking = [mode for mode in ready if mode.unfilled]
     if not lacking:
-        return SENDS
+        return sends()
     parts = _listed(list(dict.fromkeys(part for mode in lacking for part in mode.unfilled)), "or")
     who = (
         f"{len(lacking)} prompts use" if lacking[1:] else f"The prompt of “{lacking[0].name}” uses"
     )
-    return f"{SENDS}. {who} {parts}, which Talkies doesn’t fill in"
+    return f"{sends()}. {who} {parts}, which Talkies doesn’t fill in"
 
 
 def _listed(parts: Sequence[str], last: str) -> str:
