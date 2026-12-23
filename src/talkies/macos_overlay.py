@@ -78,6 +78,7 @@ from .overlay import (
     save_pill_spot,
     spot_origin,
 )
+from .question_card import card_content
 
 # ---- tokens (docs/design-system/v2/index.html, .gp) -------------------------------------------
 
@@ -1254,6 +1255,22 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     controller = OverlayController(action_queue)
+    card: list[Any] = []  # a coding agent's question, made for the first one
+
+    def show(state: dict[str, Any]) -> None:
+        question = card_content(state)
+        if question is None:
+            if card:
+                card[0].hide()
+            controller.show(state)
+            return
+        if not card:
+            from .macos_question import QuestionCard
+
+            card.append(QuestionCard(action_queue))
+        controller.hide()
+        card[0].show(question)
+        controller._announce(question.spoken)
 
     def poll(_timer) -> None:
         while True:
@@ -1278,8 +1295,7 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
             if words is not None:  # the words so far: the listening pill's label, nothing else
                 controller.show_words(words)
                 continue
-            state = item if isinstance(item, dict) else _normalise_state(item)
-            controller.show(state)
+            show(item if isinstance(item, dict) else _normalise_state(item))
 
     NSTimer.scheduledTimerWithTimeInterval_repeats_block_(0.05, True, poll)
     app.run()

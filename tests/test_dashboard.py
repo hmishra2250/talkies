@@ -874,7 +874,9 @@ def test_every_answer_refuses_framing_sniffing_and_other_origins(tmp_path: Path)
         for headers in answers:
             assert headers["X-Content-Type-Options"] == "nosniff"
             assert headers["Cross-Origin-Resource-Policy"] == "same-origin"
-            assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+            policy = headers["Content-Security-Policy"]
+            assert "frame-ancestors 'none'" in policy and "connect-src 'self'" in policy
+            assert "default-src 'none'" in policy  # nothing from anywhere else
             assert headers["X-Frame-Options"] == "DENY"
     finally:
         handle.shutdown()

@@ -72,6 +72,8 @@ function settingsPage() {
   groups.push(destinationGroup());
   const calendar = calendarGroup(settings);
   if (calendar) groups.push(calendar);
+  const privacy = privacyGroup(switches);
+  if (privacy) groups.push(privacy);
   groups.push([
     "Pill",
     [
@@ -107,6 +109,7 @@ function settingsPage() {
     ]);
   }
   if (S.update || "check_for_updates" in switches) groups.push(updatesGroup(switches));
+  groups.push(moveGroup());
   groups.push([
     "History",
     [

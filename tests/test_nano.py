@@ -826,9 +826,9 @@ def test_an_idle_nano_is_let_go_like_any_model(tmp_path, monkeypatch) -> None:
     engine = ScriptedNano([])
     instance.transcriber = engine
     later = instance._last_model_activity + 1801
-    assert instance.should_recycle_model(now=later) is True  # worker up: recycled when idle
+    assert instance.should_release_model(now=later) is True  # worker up: let go when idle
     engine.warm = False
-    assert instance.should_recycle_model(now=later) is False  # nothing loaded, nothing to free
+    assert instance.should_release_model(now=later) is False  # nothing loaded, nothing to free
     engine.warm = True
     instance.config.transcription.model_idle_timeout_seconds = 0
-    assert instance.should_recycle_model(now=later) is False  # 0 keeps it warm
+    assert instance.should_release_model(now=later) is False  # 0 keeps it warm

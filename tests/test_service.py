@@ -292,14 +292,14 @@ def test_recording_start_warms_cold_model_in_background(tmp_path: Path, monkeypa
     assert cold.loaded is True
 
 
-def test_loaded_model_recycles_only_after_idle_timeout(tmp_path: Path, monkeypatch) -> None:
+def test_loaded_model_is_released_only_after_idle_timeout(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 60
     instance._last_model_activity = 100
-    assert instance.should_recycle_model(now=159.9) is False
-    assert instance.should_recycle_model(now=160) is True
+    assert instance.should_release_model(now=159.9) is False
+    assert instance.should_release_model(now=160) is True
     instance.handle({"command": "start", "mode": "dictation"})
-    assert instance.should_recycle_model(now=1000) is False
+    assert instance.should_release_model(now=1000) is False
 
 
 def test_meeting_uses_system_audio_and_writes_note(tmp_path: Path, monkeypatch) -> None:
@@ -380,23 +380,23 @@ def _write_wav(path: Path, seconds: float = 1.0) -> None:
         audio.writeframes(b"\0\0" * int(16000 * seconds))
 
 
-def test_model_is_not_recycled_while_a_long_recording_transcribes(
+def test_model_is_not_released_while_a_long_recording_transcribes(
     tmp_path: Path, monkeypatch
 ) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 60
-    recycle_checks: list[bool] = []
+    release_checks: list[bool] = []
 
     class WatchedTranscriber(FakeTranscriber):
         def transcribe(self, path: Path):
             # The recording outlasted the idle timeout before transcription began.
-            recycle_checks.append(instance.should_recycle_model(now=10**9))
+            release_checks.append(instance.should_release_model(now=10**9))
             return super().transcribe(path)
 
     instance.transcriber = WatchedTranscriber()
     instance.handle({"command": "start", "mode": "dictation"})
     finished = instance.handle({"command": "stop"})
-    assert recycle_checks == [False]
+    assert release_checks == [False]
     assert finished["text"] == "hello\nworld"
 
 
@@ -1141,13 +1141,13 @@ def test_notes_reach_a_meeting_that_is_being_saved(tmp_path: Path, monkeypatch) 
     assert instance.handle({"command": "meeting_notes", "text": "later"})["ok"] is False
 
 
-def test_no_restart_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
+def test_no_release_while_a_write_up_runs(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
     instance.config.transcription.model_idle_timeout_seconds = 1
     instance._last_model_activity = 0.0
-    assert instance.should_recycle_model(now=1000.0)
+    assert instance.should_release_model(now=1000.0)
     instance._writing_up.add(7)
-    assert not instance.should_recycle_model(now=1000.0)
+    assert not instance.should_release_model(now=1000.0)
 
 
 def test_an_edited_meeting_is_handed_over_as_edited(tmp_path: Path, monkeypatch) -> None:
@@ -1665,7 +1665,7 @@ def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> 
 def test_command_mode_rewrites_the_selection_with_a_local_model(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from talkies.writeup import LocalModel
+    from talkies.writeup import LocalModel, command_prompt
 
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "hey can u send the doc"
@@ -1687,7 +1687,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert done["ok"] and done["instruction"] == "Make this more formal."
     assert done["text"] == "Could you please send the document?"  # the fence is dropped
     assert instance.injector.value == "Could you please send the document?"  # pasted over it
-    assert asked[0][2] == "Instruction: Make this more formal.\n\nText:\nhey can u send the doc"
+    assert asked[0][2] == command_prompt("Make this more formal.", "hey can u send the doc")
     assert not recording.exists()  # the spoken instruction is not kept
     row = instance.store.get(done["transcript_id"])
     assert row["mode"] == "command" and row["status"] == "pasted"
@@ -1695,7 +1695,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert metadata["instruction"] == "Make this more formal." and metadata["selection_chars"] == 22
 
 
-def _command_model(monkeypatch) -> list[str]:
+def _command_model(monkeypatch, answer: str) -> list[str]:
     from talkies.writeup import LocalModel
 
     asked: list[str] = []
@@ -1704,7 +1704,7 @@ def _command_model(monkeypatch) -> list[str]:
         lambda *_a: LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3"),
     )
     monkeypatch.setattr(
-        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or "UP"
+        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or answer
     )
     return asked
 
@@ -1717,7 +1717,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS + "the tail"
     instance.transcriber.transcribe = lambda _path: ("Make this uppercase.", {})
-    asked = _command_model(monkeypatch)
+    asked = _command_model(monkeypatch, "A" * COMMAND_SELECTION_CHARS)
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     # Cutting the selection would let the reply replace the tail the model never saw.
@@ -1729,7 +1729,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS
     instance.handle({"command": "start", "mode": "command"})
     assert instance.handle({"command": "stop"})["ok"]
-    assert asked[0].endswith("a" * COMMAND_SELECTION_CHARS)
+    assert "a" * COMMAND_SELECTION_CHARS in asked[0]
 
 
 def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
@@ -1741,13 +1741,13 @@ def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
     instance.injector = RefusingInjector(FocusChanged(FOCUS_CHANGED))
     instance.injector.copy_selection = lambda: "hey can u send the doc"
     instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
-    _command_model(monkeypatch)
+    _command_model(monkeypatch, "Could you send the document?")
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     assert done["ok"] is False and "clipboard" in done["error"]
-    assert done["status"] == "saved" and done["text"] == "UP"
+    assert done["status"] == "saved" and done["text"] == "Could you send the document?"
     row = instance.store.get(done["transcript_id"])  # the result is kept in History
-    assert row["text"] == "UP" and row["status"] == "saved"
+    assert row["text"] == "Could you send the document?" and row["status"] == "saved"
 
     # The real paste asks the injector to keep to the app the command started in.
     instance = service(tmp_path, monkeypatch)
@@ -2101,7 +2101,7 @@ def test_someone_in_the_room_is_told_apart_once_the_users_voice_is_known(
     ]
 
 
-def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
+def test_no_idle_release_while_voices_are_told_apart_and_stale_runs_recover(
     tmp_path, monkeypatch
 ) -> None:
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
@@ -2110,16 +2110,16 @@ def test_no_idle_recycle_while_voices_are_told_apart_and_stale_runs_recover(
     instance._last_model_activity = 0.0
     release = threading.Event()
     monkeypatch.setattr(instance, "_separate_voices", lambda _tid, _path: release.wait(5))
-    assert instance.should_recycle_model(now=10_000.0)
+    assert instance.should_release_model(now=10_000.0)
     instance._separate_voices_later(1, tmp_path / "a.wav", delete_audio=False)
-    assert not instance.should_recycle_model(now=10_000.0)  # "Tell Apart Again" is running
+    assert not instance.should_release_model(now=10_000.0)  # "Tell Apart Again" is running
     assert instance.status()["separating"] == [1]  # so an update doesn't quit Talkies now
     release.set()
     for _ in range(100):
-        if instance.should_recycle_model(now=10_000.0):
+        if instance.should_release_model(now=10_000.0):
             break
         time.sleep(0.01)
-    assert instance.should_recycle_model(now=10_000.0)
+    assert instance.should_release_model(now=10_000.0)
 
     # A run cut short by a quit: failed, so it can be told apart again. Audio the meeting kept
     # stays, even with meeting audio no longer kept; audio kept only for the voices goes.

@@ -9,6 +9,10 @@ class ProviderError(RuntimeError):
     """The model didn't answer: not signed in, timed out, or it failed. Never holds the prompt."""
 
 
+class SendingOff(ProviderError):
+    """Nothing was sent: "Never send anything" is on, or it couldn't be recorded (outbound.py)."""
+
+
 class ToolUseAttempted(ProviderError):
     """A CLI tried to use a tool (run a command, read a file): the run was stopped."""
 
