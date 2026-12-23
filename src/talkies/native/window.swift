@@ -135,8 +135,16 @@ extension EnvironmentValues {
 }
 
 struct Toast: Equatable {
+    // Undo, or Redo once it is taken back: one of the page's commands, with its key.
+    struct Offer: Equatable {
+        var button: String
+        var command: String
+        var keys: String
+    }
     var text: String
     var error = false
+    var offer: Offer?
+    var above: CGFloat = 0  // the height of the page's own row of buttons, which it stands clear of
 }
 
 struct Status: Equatable {
@@ -393,7 +401,17 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         if let toast = body["toast"] {
             let text = (toast as? [String: Any])?["text"] as? String ?? toast as? String ?? ""
             let tone = (toast as? [String: Any])?["tone"] as? String ?? "ok"
-            if !text.isEmpty { show(Toast(text: text, error: tone == "error")) }
+            var offer: Toast.Offer?
+            if let given = toast as? [String: Any], let button = given["button"] as? String,
+                let command = given["command"] as? String, ["undo", "redo"].contains(command)
+            {
+                offer = Toast.Offer(
+                    button: button, command: command, keys: given["keys"] as? String ?? "")
+            }
+            let above = CGFloat((toast as? [String: Any])?["above"] as? Double ?? 0) * textSize
+            if !text.isEmpty {
+                show(Toast(text: text, error: tone == "error", offer: offer, above: above))
+            }
             return
         }
         // The palette (⌘K) opened or closed; or ⌘F, on a page whose search is in the toolbar.
@@ -539,9 +557,40 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
             notification: .announcementRequested,
             userInfo: [.announcement: next.text, .priority: level.rawValue])
         guard !next.error else { return }
-        toastTimer = Timer.scheduledTimer(withTimeInterval: 2.4, repeats: false) {
+        endToast(after: next.offer == nil ? 2.4 : 6)
+    }
+
+    private func endToast(after seconds: TimeInterval) {
+        toastTimer?.invalidate()
+        toastTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) {
             [weak self] _ in
             Task { @MainActor in self?.toast = nil }
+        }
+    }
+
+    // One with a button stays while the pointer is on it.
+    func holdToast(_ held: Bool) {
+        guard let toast, !toast.error else { return }
+        if held { toastTimer?.invalidate() } else { endToast(after: 1) }
+    }
+
+    // The message's own button: what it names, wherever the cursor is.
+    func takeOffer(_ offer: Toast.Offer) {
+        dismissToast()
+        command(offer.command)
+    }
+
+    // Edit, Undo and Redo. A field with the cursor takes back what was typed in it: the toolbar's
+    // search, or one of the page's, which the page alone can tell. Otherwise the page takes back
+    // what was done in the window (web/js/undo.js).
+    func undo(redo: Bool) {
+        let typed = { _ = NSApp.sendAction(Selector((redo ? "redo:" : "undo:")), to: nil, from: nil) }
+        guard ready, web.window?.firstResponder is NSText == false else { return typed() }
+        let way = redo ? "redo" : "undo"
+        web.evaluateJavaScript(
+            "typeof undoFromMenu === 'function' && undoFromMenu('\(way)')"
+        ) { taken, _ in
+            if taken as? Bool != true { typed() }
         }
     }
 
@@ -976,7 +1025,11 @@ struct RootView: View {
             .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
-                .overlay(alignment: .bottom) { ToastView(toast: bridge.toast, dismiss: bridge.dismissToast) }
+                .overlay(alignment: .bottom) {
+                    ToastView(
+                        toast: bridge.toast, dismiss: bridge.dismissToast, take: bridge.takeOffer,
+                        hold: bridge.holdToast)
+                }
                 .navigationTitle(bridge.title)
                 .toolbar {
                     PageToolbar(
@@ -1101,6 +1154,8 @@ struct GlassWindow: ViewModifier {
 struct ToastView: View {
     let toast: Toast?
     let dismiss: () -> Void
+    let take: (Toast.Offer) -> Void
+    let hold: (Bool) -> Void
     @Environment(\.textSize) private var size
 
     var body: some View {
@@ -1121,10 +1176,26 @@ struct ToastView: View {
                         .help("Dismiss (⌘.)")
                         .accessibilityLabel("Dismiss")
                     }
+                    if let offer = toast.offer {
+                        Button { take(offer) } label: {
+                            HStack(spacing: 7 * size) {
+                                Text(offer.button).font(Typeface.font(13 * size, weight: 600))
+                                Text(offer.keys).font(Typeface.font(11.5 * size, weight: 500))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 11 * size)
+                            .frame(height: 24 * size)
+                            .background(.quaternary, in: Capsule())
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(offer.button)
+                    }
                 }
+                .onHover { if toast.offer != nil { hold($0) } }
                 .foregroundStyle(toast.error ? Ink.onWarning : Ink.primary)
                 .padding(.leading, 16)
-                .padding(.trailing, toast.error ? 8 : 16)
+                .padding(.trailing, toast.error ? 8 : toast.offer == nil ? 16 : 5)
                 .padding(.vertical, 6)
                 .frame(minHeight: 34)
                 .background(
@@ -1136,9 +1207,9 @@ struct ToastView: View {
         }
         .frame(maxWidth: 560 * size)
         .padding(.horizontal, 24)
-        .padding(.bottom, 28)
+        .padding(.bottom, max(28, (toast?.above ?? 0) + 12))
         .animation(.easeOut(duration: 0.2), value: toast)
-        .allowsHitTesting(toast?.error == true)
+        .allowsHitTesting(toast?.error == true || toast?.offer != nil)
     }
 }
 
@@ -1211,6 +1282,12 @@ struct TalkiesWindowApp: App {
             CommandGroup(replacing: .appSettings) {
                 Button("Settings…") { bridge.open(settingsSection) }
                     .keyboardShortcut(",")
+            }
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { bridge.undo(redo: false) }
+                    .keyboardShortcut("z")
+                Button("Redo") { bridge.undo(redo: true) }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
             }
             CommandGroup(after: .pasteboard) {
                 Divider()

@@ -85,6 +85,7 @@ async function saveNotesProvider(value) {
   try {
     const response = await sendJson("/api/options", "POST", { key: "notes_provider", value });
     S.settings = response.settings || S.settings;
+    cannot(SENDING);
     await loadNotesModel({ fresh: true });
   } catch (error) {
     showToast(error.message, "error");
@@ -170,7 +171,14 @@ function templateDraft(tpl) {
   };
 }
 
+async function deleteTemplate(tpl) {
+  if (!tpl) return;
+  await changeTemplate({ action: "delete", id: tpl.id }, () => `Deleted ${tpl.label}`);
+  if (S.template === tpl.id) S.template = "general";
+}
+
 async function changeTemplate(body, done) {
+  const was = S.templates.find((one) => one.id === body.id);
   try {
     const response = await sendJson("/api/templates", "POST", body);
     S.templates = response.templates || S.templates;
@@ -180,7 +188,14 @@ async function changeTemplate(body, done) {
       // Straight on to changing the copy: that's why it was made.
       S.tpl = templateDraft(response.template);
     }
-    showToast(done(response.template));
+    const made = response.template;
+    const take = (answer) => {
+      S.templates = answer.templates || S.templates;
+    };
+    const saved = (one, action = "save") => ({ action, id: one.id, name: one.label, instructions: one.instructions, sections: one.sections || [] });
+    if (body.action === "delete") didSend(done(), `${was.label} is back`, "/api/templates", saved(was, "restore"), body, take);
+    else if (body.action === "save" && was) didSend(done(made), `${was.label} is as it was`, "/api/templates", saved(was), saved(made), take);
+    else didSend(done(made), `Deleted ${made.label}`, "/api/templates", { action: "delete", id: made.id }, saved(made, "restore"), take);
   } catch (error) {
     if (body.action === "save") {
       S.tpl.error = error.message;
@@ -260,6 +275,7 @@ async function setCalendar(key, value) {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
     if (key === "calendar_ics") S.calAddress = "";
+    cannot("Undo leaves your calendar alone. Change it where you did");
   } catch (error) {
     showToast(error.message, "error");
     updatePage();
@@ -302,8 +318,9 @@ function peopleGroup() {
   return [
     "People known by voice",
     S.people.map(
-      (person) =>
-        `<div class="fr" data-row="person-${esc(person.name)}"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice</button></div>`,
+      (person) => S.forgetting === person.name
+        ? `<div class="fr" role="alertdialog" aria-label="Forget ${esc(person.name)}’s voice"><span><b>Forget ${esc(person.name)}’s voice?</b><span class="s">What was kept of it is deleted at once, and this can’t be undone. Meetings keep the name</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="forget-person-yes" data-name="${esc(person.name)}">Forget it</button><button type="button" class="btn" data-action="forget-person-no">Cancel</button></span></div>`
+        : `<div class="fr" data-row="person-${esc(person.name)}"><span><b>${esc(person.name)}</b><span class="s">${person.meetings} ${plural(person.meetings, "meeting")}, ${esc(fmtSeconds(person.seconds))} heard</span></span><button type="button" class="btn" data-action="forget-person" data-name="${esc(person.name)}">Forget voice…</button></div>`,
     ),
   ];
 }
@@ -312,6 +329,7 @@ async function forgetPerson(name) {
   try {
     const response = await sendJson("/api/people/forget", "POST", { name });
     S.people = response.people || [];
+    cannot(`${name}’s voice was forgotten, which can’t be undone`);
     showToast(`Forgot ${name}’s voice; meetings keep the name`);
   } catch (error) {
     showToast(error.message, "error");

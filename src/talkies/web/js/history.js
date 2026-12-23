@@ -733,7 +733,6 @@ async function answerAppLearned(index, add) {
   } catch {
     S.appLearned = S.appLearned.filter((p) => p !== pair);
   }
-  if (add) showToast(`Added ${pair.written} to your dictionary`);
   if (S.page === "dictionary") updateDictionary();
   if (showsItem()) updateHistory();
 }

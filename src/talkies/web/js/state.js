@@ -131,6 +131,7 @@ const S = {
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
   clearing: false, // that page's Clear the record waits for its confirm
+  forgetting: "", // whose voice Settings asks about before it is forgotten
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
   replacing: null, // { id, action }: a corrected text, and what would replace it once agreed to
   again: null, // { id, offered, modes, mode }: Transcribe again for the item shown (again.js)

@@ -271,5 +271,14 @@ def test_the_menus_ask_for_the_page_s_own_commands_on_the_keys_it_shows(tmp_path
     for number, (page, _title) in enumerate(pages[:-1], start=1):
         assert known[f"page {page}"] == [f"mod+{number}"]
     assert known["page settings"] == ["mod+,"]
-    every = re.findall(r'keyboardShortcut\("(.)"', source)
-    assert len(every) == len(set(every))
+    every = re.findall(r'keyboardShortcut\("(.)"(?:, modifiers: ([^)]*))?\)', source)
+    held = [(key, "shift" in modifiers) for key, modifiers in every]
+    assert len(held) == len(set(held))
+    # Undo and Redo ask the page, which leaves them to a field that has the cursor.
+    for name, redo, key in (
+        ("undo", "false", 'z"'),
+        ("redo", "true", 'z", modifiers: [.command, .s'),
+    ):
+        item = rf'bridge\.undo\(redo: {redo}\) \}}\s*\.keyboardShortcut\("{re.escape(key)}'
+        assert re.search(item, source) and known[name] == [f"mod+{'shift+' * (name == 'redo')}z"]
+    assert "undoFromMenu('\\(way)')" in source

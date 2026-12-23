@@ -428,14 +428,13 @@ function keyCaps(lit) {
 }
 
 async function setTalkKey(binding) {
+  const was = S.hotkey?.binding;
   try {
-    const response = await sendJson("/api/hotkey", "PUT", { binding });
-    S.hotkey = response.hotkey || S.hotkey;
+    await putTalkKey(binding);
     S.keySeen = false;
     S.keyBase = null;
     S.capture = "";
-    showToast(`Talk key set to ${describeBinding(binding)}`);
-    renderStatus();
+    didTalkKey(was, binding);
   } catch (error) {
     S.capture = error.message;
   }

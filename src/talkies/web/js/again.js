@@ -115,7 +115,12 @@ async function replaceText(item, action, agreed = false) {
     if (item.mode === "meeting") S.meetings = null;
     if (action === "compare-use") S.compare = null;
     if (shown.as_spoken) S.spoken = { id: item.id, mode, why: shown.unchanged, agreed };
-    else showToast(...replacedToast(shown, action, model));
+    else {
+      const [said, tone] = replacedToast(shown, action, model);
+      // A meeting keeps no earlier text (earlier_text.py), and was asked about if it was corrected.
+      if (item.mode === "meeting" && !shown.unchanged) cannot("A meeting that was transcribed again keeps no earlier text");
+      if (!didText(shown, said, "The text is as it was", { quiet: tone === "error" }) || tone === "error") showToast(said, tone);
+    }
   });
 }
 

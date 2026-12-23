@@ -616,6 +616,8 @@ class Bridge:
     pending: str | None = None
     toasts: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)  # toasts that stay until they are dismissed
+    # Toasts with a button: the text, the button's, and the page's command it is for.
+    offers: list[tuple[str, str, str]] = field(default_factory=list)
     loads: int = 0
 
     def open(self, base: str | None, page: str | None) -> None:
@@ -682,7 +684,8 @@ class Bridge:
     def receive(self, body: object) -> None:
         """A message from the page: ``{page, counts, status}``, and optionally ``title``,
         ``subtitle`` and ``back`` (a sub-page such as a transcript's detail, with Back),
-        ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast)."""
+        ``gradient`` (rich, subtle or off) and ``toast`` (a line to show as an AdwToast, with
+        ``button`` and ``command`` for one that offers Undo)."""
 
         if not isinstance(body, dict):
             return
@@ -700,9 +703,14 @@ class Bridge:
         # the page, so its absent title and back must not reset the sub-page's heading.
         if "toast" in body:
             toast, tone = body.get("toast"), "ok"
+            button = command = None
             if isinstance(toast, dict):
+                button, command = toast.get("button"), toast.get("command")
                 toast, tone = toast.get("text"), toast.get("tone")
-            if _text(toast):
+            if _text(toast) and _text(button) and command in {"undo", "redo"}:
+                self.offers.append((str(toast), str(button), str(command)))
+                self.changed()
+            elif _text(toast):
                 (self.errors if tone == "error" else self.toasts).append(str(toast))
                 self.changed()
             return
@@ -1335,6 +1343,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
 
             self.toasts = Adw.ToastOverlay()
             self.error: Adw.Toast | None = None
+            self.offered: Adw.Toast | None = None
             self.split = Adw.NavigationSplitView(
                 min_sidebar_width=250, max_sidebar_width=250, sidebar_width_fraction=0.25
             )
@@ -1502,18 +1511,31 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.detail.set_visible(bool(status.detail))
             while bridge.toasts:
                 self.say(bridge.toasts.pop(0))
+            while bridge.offers:
+                text, button, command = bridge.offers.pop(0)
+                self.say(text, offer=(button, command))
             while bridge.errors:
                 self.say(bridge.errors.pop(0), error=True)
             self.restyle()
 
-        def say(self, text: str, error: bool = False) -> None:
+        def say(self, text: str, error: bool = False, offer: tuple[str, str] | None = None) -> None:
             """A message at the foot of the window. An error, often the only word on a setting
-            that went back, stays until it is dismissed or another message takes its place."""
+            that went back, stays until it is dismissed or another message takes its place.
+            ``offer``: its button (Undo) and the page's command that is for."""
 
             if self.error:
                 self.error.dismiss()
                 self.error = None
+            if self.offered:  # what it would take back is no longer the last thing done
+                self.offered.dismiss()
+                self.offered = None
             toast = Adw.Toast(title=text, use_markup=False)
+            if offer:
+                button, command = offer
+                toast.set_button_label(button)
+                toast.connect("button-clicked", lambda _toast: self.bridge.command(command))
+                toast.set_timeout(6)
+                self.offered = toast
             if error:
                 toast.set_timeout(0)
                 toast.set_priority(Adw.ToastPriority.HIGH)

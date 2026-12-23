@@ -22,6 +22,8 @@ Object.assign(IC, {
   bin: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12a1 1 0 0 0 1 1h7.4a1 1 0 0 0 1-1l.8-12"/>',
   pen: '<path d="M4 20l1-4.5L16 4.5a1.8 1.8 0 0 1 2.6 0l.9.9a1.8 1.8 0 0 1 0 2.6L8.5 19z"/>',
   again: '<path d="M19.5 12a7.5 7.5 0 1 1-2.3-5.4"/><path d="M19.5 3.5v4.2h-4.2"/>',
+  undo: '<path d="M8.5 5 4.5 9l4 4"/><path d="M4.5 9H15a5 5 0 0 1 0 10h-4"/>',
+  redo: '<path d="m15.5 5 4 4-4 4"/><path d="M19.5 9H9a5 5 0 0 0 0 10h4"/>',
   folder: '<path d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5V17a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17z"/>',
   lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
   save: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
@@ -108,9 +110,11 @@ const newFolderAsk = (ids) => ({
 });
 
 async function addWord(word) {
-  const answer = await tell("/api/replacements", { phrase: word, replacement: word }, `Added ${word} to your dictionary`);
+  const before = wordsNow();
+  const answer = await tell("/api/replacements", { phrase: word, replacement: word });
   if (!answer) return;
   S.settings = answer.settings || S.settings;
+  didWords(before, { said: `Added ${word} to your dictionary`, undone: `${word} is out of your dictionary`, write: word });
   renderNav();
   if (S.page === "dictionary") updatePage();
 }
@@ -118,6 +122,7 @@ async function addWord(word) {
 // The switch that stops every way out, as Settings has it.
 async function setNeverSend(on) {
   if (!(await tell("/api/options", { key: "never_send", value: on }, on ? `Nothing leaves ${where()} from now on` : "What you allowed can be sent again"))) return;
+  cannot(SENDING);
   await loadSettings();
   await neverSendChanged();
   updatePage();
@@ -176,6 +181,9 @@ const COMMANDS = [
 
   // Finding and going.
   { id: "palette", group: FIND, name: "Find a command or a recording", icon: "search", keys: ["mod+k"], hidden: true, run: () => PALETTE.open() },
+  // Hidden when there is nothing to take back; the keys then say so.
+  { id: "undo", group: FIND, name: "Undo", also: ["take back", "revert", "restore"], icon: "undo", keys: ["mod+z"], rare: true, get hidden() { return !lastStep("undo"); }, detail: () => lastStep("undo")?.said || "", run: () => takeBack("undo") },
+  { id: "redo", group: FIND, name: "Redo", also: ["do it again"], icon: "redo", keys: ["mod+shift+z"], rare: true, get hidden() { return !lastStep("redo"); }, detail: () => lastStep("redo")?.said || "", run: () => takeBack("redo") },
   { id: "find", group: FIND, name: () => (S.page === "dictionary" ? "Search the dictionary" : "Search this page"), also: ["find", "look for"], icon: "search", keys: ["mod+f", "/"], rare: true, run: findOnPage },
   { id: "back", group: FIND, name: "Back", also: ["previous"], icon: "back", keys: ["mod+["], rare: true, when: () => ownWindow, run: () => goBack() || window.history.back?.() },
   { id: "filter", group: FIND, name: "Show only some of History", also: ["filter", "failed", "meetings only"], icon: "filter", when: () => S.page === "history", choices: () => histFilters().map(([key, name]) => ({ id: `filter ${key}`, icon: "filter", name, checked: key === S.hist.filter, run: () => setHistFilter(key) })) },
@@ -312,6 +320,8 @@ function onWindowKey(event) {
   if (!command) return;
   // A letter or a mark by itself is typing, in a field or on a menu.
   if (!pressed.startsWith("mod+") && (typesText(document.activeElement) || document.activeElement?.matches?.("select"))) return;
+  // In a field ⌘Z takes back what was typed there: that is the field's own.
+  if (["undo", "redo"].includes(command.id) && typesText(document.activeElement)) return;
   event.preventDefault();
   if (command.id === "palette" && PALETTE.isOpen()) PALETTE.close();
   else runCommand(command);

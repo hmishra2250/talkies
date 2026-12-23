@@ -285,6 +285,17 @@ function voiceNames(shared, key, hints, names) {
   return { id, html: `<datalist id="${esc(id)}">${all.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>` };
 }
 
+// Quietly where the name itself shows it: the field, or a voice given one after another.
+function didVoice(id, voice, was, now, quiet) {
+  const put = (name) => async () => {
+    const response = await sendJson(`/api/transcripts/${id}/voices`, "POST", { voice, name });
+    if (response.item) replaceItem(response.item);
+    return response.note_error || "";
+  };
+  const called = (name) => (name ? `This voice is ${name}` : "This voice has no name");
+  did({ item: id, said: called(now), undone: called(was), back: put(was), again: put(now) }, { quiet });
+}
+
 async function nameVoice(item, voice, name) {
   const current = voice === "them" ? "" : item.metadata?.voices?.[voice]?.name || "";
   if (name.trim() === current.trim()) return;
@@ -292,6 +303,8 @@ async function nameVoice(item, voice, name) {
   try {
     const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
     if (response.item) replaceItem(response.item);
+    if (response.merged_into) cannot("Two voices made one person can’t be told apart again by Undo");
+    else didVoice(item.id, voice, current, name.trim(), Boolean(response.note_error));
     if (response.note_error) showToast(response.note_error, "error");
     else if (response.merged_into) showToast(`${name}: one person now`);
   } catch (error) {

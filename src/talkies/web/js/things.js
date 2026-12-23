@@ -259,6 +259,7 @@ async function bringIn() {
   try {
     S.things.came = await sendJson("/api/things/bring", "POST", { given: file.given, ids: [...file.ticked] });
     S.things.file = null;
+    cannot("What was brought in from a file can’t be undone in one go");
     await loadSettings(); // the words, and the count beside Dictionary
   } catch (error) {
     file.busy = false;

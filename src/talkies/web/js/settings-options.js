@@ -194,17 +194,27 @@ function optionRows(options, keys, offered = {}) {
     });
 }
 
+// Saves a switch or a choice, and what the page has to look at again because of it.
+async function saveOption(key, value) {
+  const response = await sendJson("/api/options", "POST", { key, value });
+  S.settings = response.settings || S.settings;
+  delete S.optDraft[key];
+  if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+  if (key === "typing_wpm") {
+    S.insights.clear(); // time saved is counted again at the new speed
+    await load(S.page);
+  }
+  if (key === "never_send") await neverSendChanged();
+  if (["language", "model", "meeting_model", "microphone"].includes(key)) await loadSpeech();
+  return response.settings || {};
+}
+
 async function setValue(key, value) {
+  const was = optionNow(key);
   try {
-    const response = await sendJson("/api/options", "POST", { key, value });
-    S.settings = response.settings || S.settings;
-    delete S.optDraft[key];
-    if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
-    if (key === "typing_wpm") {
-      S.insights.clear(); // time saved is counted again at the new speed
-      await load(S.page);
-    }
-    showToast(response.settings?.pending ? "Saved. It applies once this recording ends" : "Saved");
+    const { pending } = await saveOption(key, value);
+    if (pending) showToast("Saved. It applies once this recording ends");
+    if (!didOption(key, was, value, { quiet: Boolean(pending) }) && !pending) showToast("Saved");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -213,14 +223,14 @@ async function setValue(key, value) {
 
 async function setOption(button, key = button.dataset.key, value = button.getAttribute("aria-checked") !== "true") {
   button.setAttribute("aria-checked", String(value));
+  const was = optionNow(key);
   try {
-    const response = await sendJson("/api/options", "POST", { key, value });
-    S.settings = response.settings || S.settings;
+    const { pending } = await saveOption(key, value);
+    didOption(key, was, value, { quiet: true }); // the switch says it
     // These show or hide a setting of their own.
     if (/^keep_/.test(key) || ["remember_voices", "separate_speakers", "search_by_meaning"].includes(key)) updatePage();
-    if (key === "never_send") await neverSendChanged();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
-    if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
+    if (pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {
     button.setAttribute("aria-checked", String(!value));
     showToast(error.message, "error");

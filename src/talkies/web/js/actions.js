@@ -130,24 +130,24 @@ async function saveEdit(item) {
   await withBusy(item, async () => {
     const response = await sendJson(`/api/transcripts/${item.id}`, "PATCH", { text });
     replaceItem(response.item);
+    const said = didText(response.item, "Saved", "The text is as it was before your correction", { quiet: Boolean(response.item.note_error) });
     // Words fixed by hand that the dictionary could get right next time.
     S.learned = response.learned?.length ? { id: item.id, pairs: response.learned } : null;
     S.editing = false;
     S.insights.clear();
     // History has it; the Markdown note may not (a full disk, a read-only folder): say so.
     if (response.item.note_error) showToast(response.item.note_error, "error");
-    else showToast("Saved");
+    else if (!said) showToast("Saved");
   });
   if (!S.editing) focusRow();
 }
 
 async function setStatus(item, status) {
+  const was = item.status; // one that failed goes back to being tried again
   await withBusy(item, async () => {
-    const response = await sendJson(`/api/transcripts/${item.id}/status`, "POST", { status });
-    replaceItem(response.item);
-    S.insights.clear();
-    showToast(status === "cancelled" ? "Discarded. It no longer counts in your stats or in Ask." : "Restored");
-    await loadStats();
+    await putStatus(item.id, status);
+    const [said, undone] = status === "cancelled" ? ["Discarded. It no longer counts in your stats or in Ask.", "Restored"] : ["Restored", "Discarded again"];
+    did({ item: item.id, said, undone, back: () => putStatus(item.id, was), again: () => putStatus(item.id, status) });
   });
 }
 
@@ -155,6 +155,7 @@ async function deleteItem(item) {
   await withBusy(item, async () => {
     const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
     S.deleting = null;
+    cannot("It was deleted permanently, which can’t be undone");
     S.hist.items = S.hist.items.filter((candidate) => candidate.id !== item.id);
     if (S.sel === item.id) S.sel = S.hist.items[0]?.id ?? null;
     if (S.meeting?.id === item.id && S.page === "meeting") leaveMeeting();
@@ -176,6 +177,7 @@ async function joinParts(id, first) {
     await sendJson("/api/meeting/join", "POST", { transcript_id: id });
     S.meetings = null;
     S.insights.clear();
+    cannot("Two parts joined into one meeting can’t be taken apart");
     showToast("Joined with the part before it");
     S.busy.delete(id);
     S.hist.stale = true; // the list still has the two
@@ -232,15 +234,19 @@ async function transformItem(item, action) {
     replaceItem(response.item);
     S.insights.clear();
     const t = response.item?.metadata?.transform;
-    if (action === "retry" && t?.fallback && t.guard) showToast("Kept your words again");
-    else showToast({ retry: "Rewritten again", use: "Using the model’s version" }[action] || "Back as you said it");
+    if (action === "retry" && t?.fallback && t.guard) return showToast("Kept your words again");
+    const said = { retry: "Rewritten again", use: "Using the model’s version" }[action] || "Back as you said it";
+    if (!didText(response.item, said, "The text is as it was")) showToast(said);
+    return undefined;
   });
 }
 
 // A word Talkies suggested after a fix, taken: the Dictionary page says where it came from.
 async function updateReplacement(phrase, replacement) {
+  const before = wordsNow();
   try {
     await changeWords({ set: { [phrase]: replacement }, source: "fix" });
+    didWords(before, { said: `Added ${replacement} to your dictionary`, undone: `${replacement} is out of your dictionary`, write: replacement });
     updateDictionary();
     return true;
   } catch (error) {
@@ -296,18 +302,29 @@ async function saveKey(button) {
     return;
   }
   button.disabled = true;
+  const was = S.hotkey?.binding;
   try {
-    const response = await sendJson("/api/hotkey", "PUT", { binding });
-    S.hotkey = response.hotkey || S.hotkey;
+    await putTalkKey(binding);
     S.capture = "Saved";
-    showToast(`Talk key set to ${describeBinding(binding)}`);
-    const talk = region("talk-key");
-    if (talk) delete talk.dataset.sig;
+    didTalkKey(was, binding);
     updateShortcuts();
-    renderStatus();
   } catch (error) {
     S.capture = error.message;
     paintCapture();
   }
   button.disabled = false;
+}
+
+async function putTalkKey(binding) {
+  const response = await sendJson("/api/hotkey", "PUT", { binding });
+  S.hotkey = response.hotkey || S.hotkey;
+  const talk = region("talk-key");
+  if (talk) delete talk.dataset.sig;
+  renderStatus();
+}
+
+function didTalkKey(was, binding) {
+  const said = (key) => `Talk key set to ${describeBinding(key)}`;
+  if (!was || was === binding) showToast(said(binding));
+  else did({ said: said(binding), undone: said(was), back: () => putTalkKey(was), again: () => putTalkKey(binding) });
 }

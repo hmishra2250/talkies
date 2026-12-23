@@ -59,8 +59,9 @@ WRITES = {
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # The update of a day, as the user left it: {"text"}.
     "/api/day/copy": ("copy_update", ("text",)),
-    # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
-    "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
+    # An action item on Home, ticked or not: {"meeting_id", "text", "done"}; and {"at"}, when it
+    # was done, for a tick put back (⌘Z).
+    "/api/home/action": ("tick_action", ("meeting_id", "text", "done", "at")),
     # The next meeting on Home, recorded and, with "join", its call opened: {"uid", "start"}.
     "/api/home/next": ("home_next", ("uid", "start", "join")),
     # Start one of the programs /api/answerers lists, or with "get" open its maker's page: {"id"}.
@@ -335,13 +336,16 @@ def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         # When, for the update of the day it was done (day.py).
         ticked = metadata.get("ticked")
         ticked = {**ticked} if isinstance(ticked, dict) else {}
-        ticked.pop(text, None)
+        was = ticked.pop(text, None)
         if done:
-            ticked[text] = datetime.now().astimezone().isoformat(timespec="seconds")
+            at = request.get("at")
+            when = datetime.fromisoformat(str(at)) if at else datetime.now()
+            ticked[text] = when.astimezone().isoformat(timespec="seconds")
         service.store.update_metadata(meeting_id, {"summary": summary, "ticked": ticked})
     # Outside it: this reads the newest write-up itself, under the note's own lock.
     note_error = service._sync_note(meeting_id)
-    return {"ok": True, "done": done, **({"note_error": note_error} if note_error else {})}
+    more = {key: value for key, value in (("at", was), ("note_error", note_error)) if value}
+    return {"ok": True, "done": done, **more}
 
 
 COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
