@@ -379,8 +379,16 @@ Keep it short all the same: a model on your computer may miss rules in a long on
 seconds before your words are pasted as the mode cleaned them (`transform_timeout_seconds`).
 Claude Code and Codex have 30, and send the dictation away. What a model makes of it is
 [checked](#kept-your-words) by one reading of the whole instruction: a single line that asks for a
-reply, or for a name or number to be changed, loosens the check for every dictation in that mode.
-Leave out examples with real names or numbers, which can end up in your text.
+name or number to be changed loosens the check for every dictation in that mode. Leave out examples
+with real names or numbers, which can end up in your text.
+
+**What the model does** says how an answer is checked. **Edits what I say** compares it with your
+words, and pastes yours if it seems to lose or change something. **Writes something new** is for
+answers and replies, where there is nothing to compare: only a refusal is caught, so read it before
+you send it. Talkies guesses which from the instruction, and says it is a guess. Choose the other
+if it is wrong: your choice stays when you change the instruction, until you press **Guess
+again**. When a dictation went in unchecked by a guess, History says so, with a link to the mode.
+It says the same of Rewrite by app and transforms, which always go by the guess.
 
 With a Whisper that knows many languages, a mode can also have its own language; Parakeet and
 Qwen3-ASR hear the language for themselves.
@@ -406,7 +414,8 @@ else. It isn't used, and the Modes page, `talkies mode`, the pill and the log sa
 
 `level` is `"settings"` (the cleanup Settings has), `"exact"` or a cleanup level. A switch named
 as under `[behavior]`, such as `spoken_code` or `file_mentions`, or `snippets`, `styles` or
-`project_names`, changes that part only.
+`project_names`, changes that part only. `writes` is what the model does with the instruction,
+`"edit"` or `"new"`; without it Talkies guesses.
 
 ## Transforms
 
@@ -515,8 +524,16 @@ Polished and "fix the grammar" may only tidy. For your own instructions the chec
 ask for: "make it formal" may use other words, "summarise" may leave things out, "translate" may
 change every word, and "write a reply" may write what it likes; none but the last may bring in a
 new number or name. Only a sentence that asks for such a change counts, not one that describes
-("these are usually replies to a colleague"). A name or number in the instruction itself may be
-used, so an example written into it can end up in your text unnoticed.
+("these are usually replies to a colleague"), forbids ("never answer the question") or shows an
+example. A mode that is an assistant may answer: say so in a plain order, such as "Answer the
+question" or "Write the reply". A name or number in the instruction itself may be used, so an
+example written into it can end up in your text unnoticed.
+
+A mode's prompt can be misread. Of 50 invented ones the rules had not been built on (December
+2026), 24 only tidied, and for all of those an answer was still stopped; of the 26 that asked for
+something new, 6 were read as asking for less, so some of what they wrote would be held back. If
+that happens to a mode of yours, choose **Writes something new** for it on the Modes page. For
+Rewrite by app and transforms, put what you want in a short sentence that starts with the verb.
 
 In Command Mode and transforms of a selection, the selection is left as it is and the model's
 version is in History. Selected program code, and an instruction with nothing selected, are only

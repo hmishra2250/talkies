@@ -221,7 +221,7 @@ function detailCard(item) {
   note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
-    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : ""}</p>`;
+    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : uncheckedNote({ guessed: item.metadata.guessed, name: item.metadata.transform_name })}</p>`;
   }
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
@@ -303,7 +303,7 @@ function rewriteNote(item, busy) {
     what = `${t.kind === "polish" ? "Polished" : t.name ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
   } else {
     const how = t.kind === "polish" ? "polished this" : t.name ? `applied ${esc(t.name)} to this` : `rewrote this for ${app}`;
-    what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.`;
+    what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.${uncheckedNote(t)}`;
     buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
   }
   return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;

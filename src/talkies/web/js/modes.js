@@ -103,6 +103,23 @@ function modeRewriteRow(mode) {
   return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none.${long}${examples}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
 }
 
+// An edit is checked against what was said; an answer or a reply has nothing to be checked
+// against. Talkies guesses which from the instruction, and the user's choice comes first.
+const MODE_WRITES = {
+  edit: ["Edits what I say", "Checked against your words: if it seems to lose or change something, yours are pasted instead"],
+  new: ["Writes something new", "For answers and replies. Only a refusal is caught, so read it before you send it"],
+};
+function modeWritesRow(mode) {
+  // Nothing to say without a rewrite in use, or with every check turned off in Settings.
+  if (mode.model !== "rewrite" || !mode.guess || S.settings?.switches?.check_edits === false) return "";
+  const now = mode.writes || mode.guess;
+  const options = Object.entries(MODE_WRITES).map(([value, [label]]) => `<option value="${value}"${value === now ? " selected" : ""}>${label}</option>`).join("");
+  const whose = mode.writes
+    ? `Chosen by you. <button type="button" class="link" data-action="mode-guess" data-name="${esc(mode.name)}">Guess again</button>`
+    : "Guessed from your instruction.";
+  return `<div class="fr"><span><b>What the model does</b><span class="s">${MODE_WRITES[now][1]}. ${whose}</span></span><select class="pop" data-input="mode-field" data-key="writes" aria-label="What the model does">${options}</select></div>`;
+}
+
 // The example is what the cleanup makes of it; a model's part can't be shown without asking it.
 function modeModelNote(mode) {
   if (!mode.model) return "";
@@ -179,6 +196,7 @@ function modeOwnRows(mode, view) {
     `<div class="fr"><span><b>Cleanup</b><span class="s">Another level starts again from its own switches</span></span><select class="pop" data-input="mode-field" data-key="level" aria-label="Cleanup">${levels}</select></div>`,
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
     modeRewriteRow(mode),
+    modeWritesRow(mode),
   ];
   if (view.languages.length) {
     const options = view.languages.map((l) => `<option value="${esc(l.code)}"${l.code === mode.language ? " selected" : ""}>${esc(l.name)}</option>`).join("");
@@ -197,6 +215,13 @@ function openMode(name) {
   S.modeState = "";
   S.modeSwitches = false;
   updatePage();
+}
+
+// From another page: the mode, open to be changed.
+function showMode(name) {
+  S.modeOpen = "";
+  openMode(name);
+  go("modes");
 }
 
 // One change to one mode, saved at once; the page shows what the service then says.
@@ -244,7 +269,7 @@ async function copyMode(name) {
   let copy = `${base} copy`;
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
-  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, ...mode.own };
+  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, ...mode.own };
   if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) openMode(copy);
 }
 
@@ -304,4 +329,15 @@ function modeNote(item) {
   const mode = item.metadata?.dictation_mode;
   if (!mode?.name) return "";
   return `<p class="why">Dictated in ${esc(mode.name)}${MODE_WHY[mode.why] ? `: ${MODE_WHY[mode.why]}` : ""}.</p>`;
+}
+
+// History: a rewrite that went in unchecked because Talkies took its instruction to ask for
+// something new. A wrong guess turns the check off, so it is said where it matters. A mode has a
+// choice to change; a transform and Rewrite by app only have their instruction, in Settings.
+function uncheckedNote(rewrite) {
+  if (rewrite.guessed !== "new") return "";
+  const unchecked = (what, link) => ` Not checked against your words: this ${what} writes something new. <button type="button" class="link" ${link}</button>`;
+  if (rewrite.kind === "mode") return unchecked("mode", `data-action="mode-show" data-name="${esc(rewrite.name)}">Change that`);
+  const group = rewrite.name ? "Transforms" : "Rewrite by app";
+  return unchecked("rewrite", `data-page-link="settings" data-group="${group}">See its instruction in ${esc(pageLabel("settings"))} › ${group}`);
 }

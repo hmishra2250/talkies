@@ -116,7 +116,8 @@ from .config import (
 )
 from .dashboard import DashboardHandle, start_dashboard
 from .dictionary_offers import DictionaryOffers
-from .edit_guard import KEPT, UNCHECKED, Verdict, contract_for, judge
+from .edit_contract import contract_for
+from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -3198,6 +3199,8 @@ class TalkiesService:
         elif profile.rewrite is not None:
             app, (label, saved) = app_name or "", profile.rewrite
             extra = {"kind": "mode", "name": label}
+            if profile.writes:
+                extra["writes"] = profile.writes
             if len(saved) > modes.MAX_INSTRUCTION_CHARS:  # config.toml's: whole, or not at all
                 record = {"app": app, "instruction": saved, "original": text, **extra}
                 reason = modes.TOO_LONG
@@ -3247,6 +3250,7 @@ class TalkiesService:
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
                 guard=behavior.check_edits,
+                writes=str(extra.get("writes") or ""),
             )
         if result.fallback:
             why = result.metadata.get("error") or result.fallback
@@ -3440,11 +3444,16 @@ class TalkiesService:
             kind = record.get("kind")
             held = own = None
             if kind == "mode":
-                # The mode's instruction as it is now, or as it was if it has none any more.
+                # The mode's instruction as it is now, or as it was if it has none any more, and
+                # what that writes with it, so the answer is checked the same way.
                 name = str(record.get("name") or "")
                 now = modes.find(name, self.modes.all())
-                match = (name, (now and now.instruction) or str(record.get("instruction") or ""))
-                own = CleanupProfile(rewrite=match)
+                if now and now.instruction:
+                    match, writes = (name, now.instruction), now.writes
+                else:
+                    match = (name, str(record.get("instruction") or ""))
+                    writes = str(record.get("writes") or "")
+                own = CleanupProfile(rewrite=match, writes=writes)
             elif kind == "transform":
                 # The transform as it is now, or as it was if it has since been removed.
                 held = find_transform(str(record.get("name") or ""), self.config.named_transforms)
@@ -3652,12 +3661,11 @@ class TalkiesService:
             )
             publish({"kind": "error", "message": "Selection too long", "detail": "Select less"})
             return {"ok": False, "error": message}
+        answers = self._asks_for_an_answer(instruction)
         try:
             result, who = self._edit_text(
                 EDIT_SYSTEM,
-                command_prompt(
-                    instruction, selection, answers=self._asks_for_an_answer(instruction)
-                ),
+                command_prompt(instruction, selection, answers=answers),
                 label=name,
                 started_at=started_at,
                 edit=edit,
@@ -3676,6 +3684,8 @@ class TalkiesService:
             "transform_name": name,
             "instruction": instruction,
             "selection_chars": len(selection),
+            # Not compared with the selection, by a reading of the instruction: History says so.
+            **({"guessed": "new"} if answers and self.config.behavior.check_edits else {}),
             **who,
             "timing": timing,
             **({} if verdict.ok else {"guard": verdict.record()}),

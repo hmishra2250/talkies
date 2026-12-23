@@ -5,6 +5,7 @@
 async function onClick(event) {
   const link = event.target.closest("[data-page-link]");
   if (link) {
+    S.group = link.dataset.group || "";
     go(link.dataset.pageLink);
     return;
   }
@@ -360,6 +361,12 @@ async function onClick(event) {
       break;
     case "mode-open":
       openMode(target.dataset.name);
+      break;
+    case "mode-show":
+      showMode(target.dataset.name);
+      break;
+    case "mode-guess":
+      await changeMode({ name: target.dataset.name, fields: { writes: null } });
       break;
     case "mode-next":
       await nextMode(target.dataset.name);
