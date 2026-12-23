@@ -147,6 +147,7 @@ def serve(types: dict[str, bytes], wanted: Any, stdout: Any) -> int:
     window = x.XCreateSimpleWindow(display, root, 0, 0, 1, 1, 0, 0, 0)
     clipboard, targets, timestamp = atom("CLIPBOARD"), atom("TARGETS"), atom("TIMESTAMP")
     utf8 = atom("UTF8_STRING")
+    by_xclip = atom("XCLIP_OUT")  # where xclip has answers put: Talkies looking, not an app
     held = {atom(name): (name, data) for name, data in offer(types).items()}
     event = Event()
     # The time the clipboard is taken at has to be the server's own: a change to a property says.
@@ -167,8 +168,9 @@ def serve(types: dict[str, bytes], wanted: Any, stdout: Any) -> int:
         elif request.target in held:
             name, data = held[request.target]
             if name in TEXT_NAMES or name == "STRING":
+                who = b"checked\n" if into == by_xclip else b"read\n"
                 with contextlib.suppress(OSError):  # Talkies has quit: nobody to tell
-                    os.write(stdout.fileno(), b"read\n")
+                    os.write(stdout.fileno(), who)
             kind = utf8 if name == "TEXT" else request.target
             size, count = 8, len(data)
         else:

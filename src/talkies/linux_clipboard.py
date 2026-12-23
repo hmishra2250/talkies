@@ -211,25 +211,37 @@ class Passing:
         self._process = process
         self._pipe = process.stdout.fileno()
         self._taken = False
+        # Another program read the text before the paste key: a clipboard manager, or an app that
+        # fetches every copy at once and may paste that. Whether it landed is then unknown.
+        self.read_early = False
+        self._read = False  # by another program than xclip, since forget()
 
-    def _line(self, seconds: float) -> bool:
-        """Whether the helper says anything more within ``seconds`` (one read of the pipe)."""
+    def _line(self, seconds: float) -> bytes:
+        """What the helper says next within ``seconds`` (one read of the pipe)."""
 
         ready, _, _ = select.select([self._pipe], [], [], max(0.0, seconds))
-        return bool(ready) and bool(os.read(self._pipe, 4096))
+        line = os.read(self._pipe, 4096) if ready else b""
+        self._read = self._read or b"read" in line
+        return line
 
     def forget(self) -> None:
         """What was read until now was Talkies checking, or a clipboard manager."""
 
         while self._line(0):
             pass
-        self._taken = False
+        self.read_early = self.read_early or self._read
+        self._taken = self._read = False
 
     def taken(self, seconds: float) -> bool:
         """Whether an app asks for the text within ``seconds``, or has since forget()."""
 
-        self._taken = self._taken or self._line(seconds)
+        self._taken = self._taken or bool(self._line(seconds))
         return self._taken
+
+    def unasked(self, seconds: float) -> bool:
+        """Whether no program at all asks for the text within ``seconds``: it isn't pasted."""
+
+        return not self.taken(seconds) and not self.read_early
 
 
 _spare: list[subprocess.Popen[bytes]] = []

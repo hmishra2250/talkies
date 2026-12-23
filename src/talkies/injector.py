@@ -758,6 +758,9 @@ class TextInjector:
     # X11: a dictation passing through is marked for clipboard managers, and the helper that
     # holds it says when an app has taken it (linux_clipboard.Passing).
     marks_passing: bool = False
+    # Called when no app asked for the text of a paste, with the time (monotonic) of its key: it
+    # wasn't pasted, and is still on the clipboard.
+    on_unasked: Callable[[float], None] | None = None
     _restoring: threading.Thread | None = None
 
     def settle(self) -> None:
@@ -773,17 +776,25 @@ class TextInjector:
         restore: Callable[[], None],
         *,
         sent: bool,
-        taken: Callable[[float], bool] | None = None,
+        unasked: Callable[[float], bool] | None = None,
+        leave: Callable[[], None] = lambda: None,
     ) -> None:
         """Put the user's clipboard back with ``restore``: when the paste key was ``sent``, not
-        before the app has had time to read what is there now. Where it is known whether an app
-        has (``taken``), a slow one gets longer: it would paste the old clipboard instead."""
+        before the app has had time to read what is there now. Where it is known whether any app
+        has (``unasked``), a slow one gets longer: it would paste the old clipboard instead. When
+        none has, the text wasn't pasted: ``leave`` it there, and say so (``on_unasked``)."""
+
+        at = time.monotonic()
 
         def later() -> None:
             if sent:
                 time.sleep(self.restore_delay_ms / 1000)
-                if taken is not None and not taken(TAKEN_SECONDS):
-                    LOG.info("No app asked for the text pasted")
+                if unasked is not None and unasked(TAKEN_SECONDS):
+                    LOG.info("No app asked for the text pasted: it stays on the clipboard")
+                    leave()
+                    if self.on_unasked is not None:
+                        self.on_unasked(at)
+                    return
             restore()
 
         if not (sent and self.restores_later):
@@ -1289,6 +1300,12 @@ class TextInjector:
                         target, field=only_in or into, strict=only_in is not None, arrived=arrived
                     )
         finally:
+
+            def leave() -> None:
+                # The text stays for the user to paste: from now on a copy like any other.
+                if passing is not None and placed is not None and _x11_state() == placed:
+                    _run([*_X11_CLIPBOARD, "-in"], input_text=text)
+
             if self.restore_clipboard and clipboard_changed and paste and not keep:
 
                 def restore() -> None:
@@ -1297,10 +1314,10 @@ class TextInjector:
                     if placed is None or not _x11_restore(previous, placed):
                         LOG.info(COPY_KEPT)
 
-                self._put_back(restore, sent=sent, taken=passing.taken if passing else None)
-            elif marked and passing is not None and placed is not None and _x11_state() == placed:
-                # The text stays for the user to paste: from now on a copy like any other.
-                _run([*_X11_CLIPBOARD, "-in"], input_text=text)
+                asks = passing.unasked if passing is not None else None
+                self._put_back(restore, sent=sent, unasked=asks, leave=leave)
+            elif marked:
+                leave()
         return pressed
 
     def press_return(

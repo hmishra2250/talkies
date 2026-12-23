@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import random
+import time
 
 import pytest
 from test_service import FakeInjector, service
@@ -409,3 +410,40 @@ def test_moving_about_at_random_never_misplaces_sends_or_loses_a_dictation(
         assert sum(text.count(said) for text in desk.text.values()) <= 1
         desk.text.clear()
         desk.returns.clear()
+
+
+# ---- words no app took (X11 says so) ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("recording", [False, True])
+def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch, recording) -> None:
+    instance, _desk_, pills = _desk(tmp_path, monkeypatch, "follow")
+    notes: list[tuple] = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda *text, **_how: notes.append(text))
+    before = time.monotonic()
+    done = _dictate(instance)
+    assert done["status"] == "pasted"
+    if recording:
+        instance.active = object()
+    shown = len(pills)
+    instance._paste_unasked(before)
+    assert instance.store.get(done["transcript_id"])["status"] == "failed"
+    assert notes[-1] == ("Couldn’t paste", "No app took them. The words are on the clipboard")
+    said = {
+        "kind": "error",
+        "message": "Couldn’t paste",
+        "detail": "The words are on the clipboard",
+    }
+    assert pills[shown:] == ([] if recording else [said])  # the pill is the new recording's
+    # Undo would take back something else, and a spoken edit would change it.
+    assert instance._typed is None and not instance.undo_paste()["ok"]
+
+
+def test_a_later_paste_no_app_asked_for_leaves_the_dictation_before_it(
+    tmp_path, monkeypatch
+) -> None:
+    instance, _desk_, _pills = _desk(tmp_path, monkeypatch, "follow")
+    done = _dictate(instance)
+    instance._paste_unasked(time.monotonic())  # an AI edit's, say
+    assert instance.store.get(done["transcript_id"])["status"] == "pasted"
+    assert instance._last_paste is not None

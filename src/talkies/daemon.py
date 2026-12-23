@@ -777,6 +777,7 @@ class TalkiesService:
             readable_terminals=self.config.behavior.readable_terminals,
             restores_later=True,
             marks_passing=True,
+            on_unasked=self._paste_unasked,
         )
         self.store = TranscriptStore()
         self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
@@ -2633,6 +2634,21 @@ class TalkiesService:
         self._typed = None
         publish({"kind": "quiet", "message": "Paste undone"})
         return {"ok": True, "transcript_id": last.transcript_id}
+
+    def _paste_unasked(self, sent: float) -> None:
+        """No app asked for the text of the paste made at ``sent`` (monotonic), which is still
+        on the clipboard: nothing had the keyboard that takes text. (X11 can tell.)"""
+
+        last = self._last_paste
+        if last is not None and last.at >= sent:
+            # Undo now, or a spoken edit, would change something else.
+            self._last_paste = self._typed = None
+            if last.transcript_id is not None:
+                self.store.set_status(last.transcript_id, "failed")
+        detail = "The words are on the clipboard"
+        notify("Couldn’t paste", f"No app took them. {detail}", urgency="critical")
+        if self.active is None:
+            publish({"kind": "error", "message": "Couldn’t paste", "detail": detail})
 
     def paste_held(self, *, back: bool = False) -> dict[str, Any]:
         """The held pill's Paste here, or with ``back`` its Go back and paste."""
