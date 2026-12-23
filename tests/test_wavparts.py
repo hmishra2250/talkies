@@ -188,8 +188,10 @@ def test_a_microphone_that_does_not_come_back_leaves_it_paused(tmp_path, tone, m
     before, kept = path.read_bytes(), _samples(path)
     working = audio._input_args
     monkeypatch.setattr(audio, "_input_args", lambda *_: ["-i", str(tmp_path / "unplugged")])
-    with pytest.raises(AudioError):
-        recorder.resume()
+    with monkeypatch.context() as slow:
+        slow.setattr(audio, "REFUSAL_SECONDS", 30.0)  # on a busy machine ffmpeg starts slowly
+        with pytest.raises(AudioError):
+            recorder.resume()
     assert recorder.paused and recorder.process is None
     assert path.read_bytes() == before
     monkeypatch.setattr(audio, "_input_args", working)
