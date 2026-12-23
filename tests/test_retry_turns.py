@@ -527,3 +527,15 @@ def test_whisper_says_which_language_it_hears(monkeypatch) -> None:
     assert whisper("auto", many=False).spoken_language(sound) is None
     speech.clear()
     assert whisper("auto").spoken_language(sound) == ("", 0.0) and len(asked) == 2
+
+    # Let go before it is asked: it is loaded again, and can't be let go until it has answered.
+    speech.append({"start": 0, "end": 800})
+    let_go, loaded = whisper("auto"), whisper("auto")._model
+    let_go.close()
+
+    def load() -> None:
+        assert let_go._inference_lock.locked()
+        let_go._model = loaded
+
+    let_go.load = load
+    assert let_go.spoken_language(sound) == ("de", 0.75)

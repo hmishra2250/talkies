@@ -739,11 +739,13 @@ class Transcriber:
         For a recording given to it in pieces, which each would be heard in a language of their
         own (model_turns.one_language). Given one whole, it hears it from the first 30 seconds."""
 
-        self.load()
-        assert self._model is not None
-        if whisper_language(self.config.language) or not self._model.model.is_multilingual:
+        if whisper_language(self.config.language):
             return None
         with self._inference_lock:
+            self.load()  # in the lock: close() can't let the model go before it is asked
+            assert self._model is not None
+            if not self._model.model.is_multilingual:
+                return None
             if self.config.vad_filter:  # as when it transcribes: only what is speech to it
                 import numpy as np
                 from faster_whisper.vad import collect_chunks, get_speech_timestamps
