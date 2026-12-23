@@ -28,6 +28,20 @@ async function onClick(event) {
       await downloadModel({ for: "meetings" });
       await loadSpeech();
       break;
+    case "meaning-ask":
+      S.meaningAsked = !S.meaningAsked;
+      updatePage();
+      break;
+    case "meaning-cancel":
+      S.meaningAsked = false;
+      if (S.settings?.switches?.search_by_meaning) await setOption(target, "search_by_meaning", false);
+      updatePage();
+      break;
+    case "meaning-download":
+      await downloadModel({ for: "meaning" });
+      S.meaningAsked = false;
+      await loadSettings();
+      break;
     case "update":
       await updateStep(target.dataset.step);
       break;
