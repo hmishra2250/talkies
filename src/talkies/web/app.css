@@ -2029,12 +2029,10 @@ html[data-skin="gnome"] .nav-find { height: 36px; padding: 0 9px 0 12px; gap: 12
 .memory .say { text-wrap: pretty; }
 .said .say { -webkit-line-clamp: 4; } /* cut at a word before it comes to that (firstWords) */
 .copy-b { flex: none; min-width: 86px; justify-content: flex-end; margin: 0 12px 0 4px; }
-/* At rest its number; the word, and that it is a button, come with the pointer or the keyboard. */
+/* At rest the word and its number; that it is a button comes with the pointer or the keyboard. */
 @media (hover: hover) {
   .copy-b { transition: background-color var(--t-press) var(--ease), box-shadow var(--t-press) var(--ease); }
-  .copy-b > span { transition: opacity var(--t-press) var(--ease), visibility var(--t-press); }
-  .said .mem:not(:hover, :focus-within) .copy-b:not(.done) { background: none; box-shadow: none; }
-  .said .mem:not(:hover, :focus-within) .copy-b:not(.done) > span { opacity: 0; visibility: hidden; }
+  .said .mem:not(:hover, :focus-within) .copy-b:not(.done) { background: none; box-shadow: none; color: var(--ink-2); font-weight: 400; }
 }
 [data-region="home-ask"]:not(:empty) { margin-top: 28px; }
 [data-region="home-ask"] .askq { position: relative; }

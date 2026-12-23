@@ -127,8 +127,8 @@ shows a static waveform.
 - **Home is one headline and two lists**: what is still to do, and the last dictations. The two
   recordings to start stand beside the headline with the talk key. What needs a look or is offered
   is one card of quiet lines, their marks in one column and their words in the next (`homeRows()`).
-  A dictation's number is always there and copies it; the word "Copy" comes with the pointer or the
-  keyboard. The question box is there only with a model to ask. What was decided is in To-dos.
+  A dictation has "Copy" and its number, the key that does it, as plain words; the button's shape comes
+  with the pointer or the keyboard. The question box is there only with a model to ask. What was decided is in To-dos.
 - **How to dictate** is Home's headline for the first 20 dictations, with the whole of it in order:
   click where the words should go, hold, talk, let go; and, once there is one, what to do about a
   word that came out wrong.
