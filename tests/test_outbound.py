@@ -1,0 +1,619 @@
+"""The record of what left this computer (outbound.py, ledger.py), and "Never send anything".
+
+What each path does is checked on the path itself: a fake ``claude``, a small server on this
+computer, the MCP server, the service. That no path was forgotten is test_outbound_only.py's."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_ai_editing import _dictate, _metadata, _no_local_model
+from test_destinations import ITEM, Recorder, _saved_meeting, _send, server  # noqa: F401
+from test_llm import claude_result, fake_cli
+from test_mcp import live, run
+from test_service import _live_meeting, _saved, _wait_written, service
+
+from talkies import calendars, destinations, ledger, outbound, speech_model, transcriber
+from talkies.config import config_dir, save_setting
+from talkies.llm import ClaudeCLI, ProviderError, SendingOff
+from talkies.store import meeting_title
+from talkies.transforms import NOT_RECORDED, SENDING_OFF
+
+SENT = outbound.Trip("sent", "Slack", "send_to", "notes", 12, items=((3, "2026-12-01T10:00:00"),))
+
+
+def never(on: bool = True) -> None:
+    config_dir().mkdir(parents=True, exist_ok=True)
+    save_setting("behavior", "never_send", on)
+
+
+def unwritable(monkeypatch) -> None:
+    def full(*_args: Any, **_kwargs: Any) -> int:
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(ledger, "add", full)
+
+
+def states(**filters: Any) -> list[tuple[str, str, str]]:
+    return [(t["who"], t["why"], t["state"]) for t in ledger.trips(**filters)]
+
+
+# A trip -----------------------------------------------------------------------------------------
+
+
+def test_a_trip_is_written_down_before_it_goes_and_then_how_it_ended() -> None:
+    with outbound.leave(SENT):
+        (going,) = ledger.trips()  # a second process looking meanwhile sees it
+        assert going["state"] == "going"
+    (trip,) = ledger.trips()
+    assert (trip["who"], trip["why"], trip["what"], trip["words"]) == (
+        "Slack", "send_to", "notes", 12,
+    )  # fmt: skip
+    assert trip["state"] == "done" and trip["items"] == [{"id": 3, "made": "2026-12-01T10:00:00"}]
+    with pytest.raises(RuntimeError), outbound.leave(SENT):
+        raise RuntimeError("cut off")
+    with pytest.raises(RuntimeError), outbound.leave(SENT, left=False):
+        raise RuntimeError("no such host")
+    assert [t["state"] for t in ledger.trips()] == ["unsent", "failed", "done"]
+
+
+def test_a_trip_inside_another_to_the_same_place_is_part_of_it() -> None:
+    with outbound.download("the model"), outbound.download("one of its files"):
+        pass
+    assert [t["what"] for t in ledger.trips()] == ["the model"]
+    with outbound.download("the model", offline=True):  # only looks at what is here
+        pass
+    assert [t["times"] for t in ledger.trips()] == [1]
+    with outbound.download("the model"):  # again today: counted, not listed twice
+        pass
+    assert [t["times"] for t in ledger.trips()] == [2]
+
+
+def test_with_the_switch_on_nothing_goes_and_what_was_stopped_is_listed() -> None:
+    never()
+    for _ in range(3):
+        with (
+            pytest.raises(outbound.Blocked, match="Not sent: “Never send anything” is on"),
+            outbound.leave(SENT),
+        ):
+            pytest.fail("it went")
+    (trip,) = ledger.trips()
+    assert trip["state"] == "blocked" and trip["times"] == 3
+    found = outbound.summary()
+    assert found["never"] is True and found["left"] == 0
+    never(False)
+    with outbound.leave(SENT):
+        pass
+    assert outbound.summary()["left"] == 1
+
+
+def test_what_cant_be_written_down_doesnt_go(monkeypatch) -> None:
+    unwritable(monkeypatch)
+    with (
+        pytest.raises(outbound.NotRecorded, match="Nothing was sent.*disk is full"),
+        outbound.leave(SENT),
+    ):
+        pytest.fail("it went")
+
+
+def test_a_trip_whose_end_cant_be_written_has_still_happened(monkeypatch) -> None:
+    def locked(*_args: Any) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ledger, "end", locked)
+    with outbound.leave(SENT):
+        pass
+    assert [t["state"] for t in ledger.trips()] == ["going"]
+
+
+def test_settings_that_cant_be_read_count_as_never() -> None:
+    assert outbound.never() is False  # no settings yet: as Talkies comes
+    never(False)
+    path = config_dir() / "config.toml"
+    path.write_text("[behavior\nnever_send = ", encoding="utf-8")
+    assert outbound.never() is True
+    with pytest.raises(outbound.Blocked), outbound.leave(SENT):
+        pytest.fail("it went")
+
+
+def test_a_talkies_that_stopped_halfway_leaves_no_trip_going() -> None:
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    row = ledger.add(kind="sent", who="Anthropic")
+    mine = ledger.add(kind="sent", who="OpenAI")
+    with ledger.connect() as db:
+        db.execute("UPDATE trips SET pid = ? WHERE id = ?", (gone.pid, row))
+    outbound.begin()
+    assert {t["id"]: t["state"] for t in ledger.trips()} == {row: "unknown", mine: "going"}
+
+
+def test_a_damaged_record_is_set_aside_and_a_new_one_says_since_when() -> None:
+    ledger.add(kind="sent", who="Slack")
+    ledger.path().write_bytes(b"not a database at all" * 100)
+    outbound.begin()
+    found = ledger.about()
+    assert found["set_aside"] and found["places"] == [] and found["since"]
+    assert [p.name for p in ledger.path().parent.glob("left.damaged-*")]
+    with outbound.leave(SENT):
+        pass
+    assert len(ledger.trips()) == 1
+
+
+def test_a_record_that_cant_be_opened_doesnt_stop_the_service(monkeypatch) -> None:
+    ledger.path().mkdir(parents=True)  # a folder where the file should be
+    outbound.begin()
+    with pytest.raises(outbound.NotRecorded), outbound.leave(SENT):
+        pytest.fail("it went")
+
+
+def test_the_record_is_the_owners_alone() -> None:
+    ledger.add(kind="sent", who="Slack")
+    assert ledger.path().stat().st_mode & 0o777 == 0o600
+
+
+# This process -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("event", "args", "passes"),
+    [
+        ("socket.connect", (None, ("192.0.2.1", 443)), False),
+        ("socket.connect", (None, ("2001:db8::1", 443, 0, 0)), False),
+        ("socket.getaddrinfo", ("huggingface.co", 443, 0, 0, 0), False),
+        ("socket.sendto", (None, ("192.0.2.1", 53)), False),
+        ("socket.connect", (None, ("127.0.0.1", 8765)), True),
+        ("socket.connect", (None, ("::1", 8765, 0, 0)), True),
+        ("socket.connect", (None, "/run/user/1000/talkies.sock"), True),
+        ("socket.getaddrinfo", ("localhost", 80, 0, 0, 0), True),
+        ("socket.getaddrinfo", (None, 0, 0, 0, 0), True),
+        ("open", ("/etc/hosts", "r", 0), True),
+    ],
+)
+def test_the_guard_refuses_what_leaves_unless_a_trip_is_open(event, args, passes) -> None:
+    if passes:
+        return outbound._watch(event, args)
+    with pytest.raises(outbound.Blocked):
+        outbound._watch(event, args)
+    with outbound.leave(SENT):
+        outbound._watch(event, args)
+        other: list[BaseException] = []
+
+        def elsewhere() -> None:
+            try:
+                outbound._watch(event, args)
+            except outbound.Blocked as exc:
+                other.append(exc)
+
+        thread = threading.Thread(target=elsewhere)
+        thread.start()
+        thread.join()
+        assert other, "another thread's connection isn't part of this trip"
+    with outbound.download("a model"):  # its library connects from threads of its own
+        thread = threading.Thread(target=lambda: outbound._watch(event, args))
+        thread.start()
+        thread.join()
+
+
+def test_every_talkies_process_refuses_an_unrecorded_connection(tmp_path: Path) -> None:
+    """In a process of its own, since a guard can't be taken off: a plain socket, urllib, and the
+    library faster-whisper asks for a missing tokenizer, all refused before a packet leaves."""
+
+    script = """
+import socket, time, urllib.request
+from talkies import outbound
+outbound.guard()
+def refused(connect):
+    try:
+        connect()
+    except Exception as exc:
+        while exc is not None:
+            if isinstance(exc, outbound.Blocked): return True
+            exc = getattr(exc, "reason", None) or exc.__cause__ or exc.__context__
+    return False
+assert refused(lambda: socket.create_connection(("192.0.2.1", 9), 2))
+assert refused(lambda: urllib.request.urlopen("http://192.0.2.1/", timeout=2))
+from huggingface_hub import constants, hf_hub_download
+time.sleep = lambda _seconds: None  # its waits between tries
+assert constants.HF_HUB_DISABLE_TELEMETRY and constants.HF_HUB_DISABLE_IMPLICIT_TOKEN
+try:
+    hf_hub_download("openai/whisper-tiny", "tokenizer.json")
+except Exception as exc:
+    print(type(exc).__name__)
+else:
+    raise SystemExit("it was downloaded")
+"""
+    env = {**os.environ, "HF_HUB_CACHE": str(tmp_path / "hub"), "PYTHONPATH": "src"}
+    for name in ("HF_HUB_OFFLINE", "HF_HUB_DISABLE_TELEMETRY", "HF_HUB_DISABLE_IMPLICIT_TOKEN"):
+        env.pop(name, None)
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        env=env, capture_output=True, text=True, timeout=60, cwd=Path(__file__).parents[1],
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert "no trip was open" in done.stderr  # refused by the guard, not by a missing network
+
+
+# Cloud programs ---------------------------------------------------------------------------------
+
+
+def test_a_cloud_programs_run_is_recorded_and_its_words_are_not(tmp_path, monkeypatch) -> None:
+    executable, record = fake_cli(tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result())
+    gate = outbound.about(None, "ask", items=[(4, "2026-12-01T10:00:00")])
+    ClaudeCLI(executable).complete("Answer.", "the Falcon budget is 42,000", timeout=30, gate=gate)
+    (trip,) = ledger.trips()
+    assert (trip["who"], trip["via"], trip["why"], trip["words"], trip["state"]) == (
+        "Anthropic", "Claude Code", "ask", 5, "done",
+    )  # fmt: skip
+    assert gate.row == trip["id"]
+    assert b"Falcon" not in ledger.path().read_bytes()
+    # One whose caller says nothing of it is recorded all the same.
+    ClaudeCLI(executable).complete("Answer.", "three more words", timeout=30)
+    assert ledger.trips()[0]["words"] == 3
+    monkeypatch.setenv("FAKE_EXIT", "1")
+    monkeypatch.setenv("FAKE_OUT", "")
+    with pytest.raises(ProviderError):
+        ClaudeCLI(executable).complete("Answer.", "three more words", timeout=30)
+    assert ledger.trips()[0]["state"] == "failed"  # it was given the prompt
+    # Its telemetry and update checks are off, which no settings file could say for the user.
+    env = __import__("talkies.llm.cli", fromlist=["child_env"]).child_env(executable)
+    assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+
+
+@pytest.mark.parametrize("why", ["switch", "record"])
+def test_a_cloud_program_is_given_nothing_when_nothing_may_go(tmp_path, monkeypatch, why) -> None:
+    executable, record = fake_cli(tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result())
+    released: list[bool] = []
+    if why == "switch":
+        never()
+    else:
+        unwritable(monkeypatch)
+    with pytest.raises(SendingOff):
+        ClaudeCLI(executable).complete(
+            "s", "secret", timeout=30, gate=lambda _kill: lambda: released.append(True)
+        )
+    assert not record.exists()  # the fake writes this once it has read its whole input
+    assert released == ([] if why == "switch" else [True])
+
+
+def test_turning_the_switch_on_stops_what_is_being_sent(tmp_path, monkeypatch) -> None:
+    executable, record = fake_cli(
+        tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result(), FAKE_SLEEP="20"
+    )
+    instance = service(tmp_path, monkeypatch)
+    provider = ClaudeCLI(executable)
+    thread = threading.Thread(target=lambda: provider.complete("s", "a question", timeout=30))
+    thread.start()
+    for _ in range(500):
+        if record.exists():
+            break
+        time.sleep(0.01)
+    assert instance.handle({"command": "set_option", "key": "never_send", "value": True})["ok"]
+    thread.join(10)
+    assert not thread.is_alive()  # killed: it would have run for 20 seconds
+    assert ledger.trips()[0]["state"] == "failed"  # it had the prompt: it says so
+
+
+@pytest.mark.parametrize("why", ["switch", "record", "damage"])
+def test_a_dictation_is_never_lost_to_the_record(tmp_path, monkeypatch, why) -> None:
+    """A rewrite that may not be sent pastes the words as spoken. With the record damaged, a new
+    one is begun and the rewrite goes."""
+
+    executable, record = fake_cli(
+        tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result("Rewritten.")
+    )
+    instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.edit_provider = "claude-cli"
+    instance.config.transforms = {"Mail": "Make it polite"}
+    monkeypatch.setattr("talkies.daemon.cloud_editor", lambda *_a, **_k: ClaudeCLI(executable))
+    _no_local_model(monkeypatch)
+    if why == "switch":
+        never()
+    elif why == "record":
+        unwritable(monkeypatch)
+    else:
+        ledger.path().parent.mkdir(parents=True, exist_ok=True)
+        ledger.path().write_bytes(b"\0garbage" * 500)
+    done = _dictate(instance, monkeypatch, "send me the file", app="Mail")
+    assert done["ok"]
+    kept = _metadata(instance, done["transcript_id"])["transform"]
+    if why == "damage":
+        assert instance.injector.value == done["text"] == "Rewritten."
+        assert ledger.trips()[0]["items"][0]["id"] == done["transcript_id"]
+    else:
+        assert instance.injector.value == done["text"] and "end me the file" in done["text"]
+        assert kept["fallback"] == (SENDING_OFF if why == "switch" else NOT_RECORDED)
+        assert not record.exists()
+
+
+def test_a_dictation_is_saved_though_its_trip_cant_be_linked(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(ledger, "link", lambda *_a, **_k: 1 / 0)
+    instance = service(tmp_path, monkeypatch)
+    done = _dictate(instance, monkeypatch, "hello there")
+    assert done["ok"] and instance.store.get(done["transcript_id"])
+    outbound.saved(1, rewrite={"left": 1}, get=instance.store.get)  # logged, never raised
+
+
+def test_a_write_up_says_nothing_was_sent_rather_than_that_it_was(tmp_path, monkeypatch) -> None:
+    pills: list[dict[str, Any]] = []
+    executable, record = fake_cli(tmp_path, monkeypatch, "claude", FAKE_OUT=claude_result())
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved(instance, "meeting", "We ship on Friday.")
+    monkeypatch.setattr("talkies.daemon.publish", pills.append)
+    monkeypatch.setattr("talkies.daemon.cli_provider", lambda *_a, **_k: ClaudeCLI(executable))
+    instance.config.behavior.notes_provider = "claude-cli"
+    never()
+    refused = instance.handle({"command": "write_up", "transcript_id": meeting})
+    assert refused["ok"] is False and "Never send anything" in refused["error"]
+    assert pills == [] and not record.exists()  # never "Transcript sent to Anthropic"
+    never(False)
+    assert instance.handle({"command": "write_up", "transcript_id": meeting})["ok"]
+    _wait_written(instance)
+    trip = ledger.trips()[0]
+    assert (trip["why"], trip["state"]) == ("write_up", "done")
+    assert trip["items"][0]["id"] == meeting
+
+
+# Sending to other tools --------------------------------------------------------------------------
+
+
+def test_a_send_is_recorded_without_its_secrets(tmp_path, monkeypatch, server: Recorder) -> None:  # noqa: F811
+    instance, meeting = _saved_meeting(tmp_path, monkeypatch)
+    url = f"{server.url}/hook/q9-secret"
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": url})
+    request = {"transcript_id": meeting, "destination": hook.id, "parts": ["transcript"]}
+    assert _send(instance, **request)["ok"]
+    (trip,) = ledger.trips()
+    assert (trip["who"], trip["via"], trip["what"], trip["state"]) == (
+        "127.0.0.1", "n8n", "transcript", "done",
+    )  # fmt: skip
+    assert trip["words"] >= 2 and trip["items"][0]["id"] == meeting
+    assert b"q9-secret" not in ledger.path().read_bytes()
+
+    never()
+    refused = _send(instance, **request)
+    assert refused["ok"] is False and "Never send anything" in refused["error"]
+    assert len(server.requests) == 1
+    never(False)
+    instance.handle({"command": "set_private", "transcript_id": meeting, "private": True})
+    assert not instance.handle({"command": "send_preview", **request})["ok"]
+    assert len(ledger.trips()) == 2  # a private item is refused before it is a trip
+
+
+def test_a_send_that_couldnt_connect_sent_nothing(server: Recorder) -> None:  # noqa: F811
+    hook = destinations.save({"kind": "webhook", "name": "n8n", "url": f"{server.url}/hook/x"})
+    server.close()
+    with pytest.raises(destinations.SendError, match="Couldn't reach"):
+        destinations.deliver(destinations.build(hook, ITEM, ["notes"]))
+    assert states() == [("127.0.0.1", "send_to", "unsent")]
+
+
+# Fetching, opening and handing over ---------------------------------------------------------------
+
+
+def test_a_calendar_address_is_recorded_by_its_host_alone(monkeypatch) -> None:
+    asked: list[str] = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc: Any) -> None:
+            return None
+
+        def read(self, _limit: int) -> bytes:
+            return b"BEGIN:VCALENDAR\nEND:VCALENDAR"
+
+    def urlopen(request: Any, **_kwargs: Any) -> Answer:
+        asked.append(request.full_url)
+        return Answer()
+
+    monkeypatch.setattr(outbound, "urlopen", urlopen)
+    address = "https://calendar.example.com/private-abc123/basic.ics"
+    for _ in range(2):
+        calendars.fetch(address)
+    (trip,) = ledger.trips()
+    assert (trip["kind"], trip["who"], trip["times"]) == ("fetched", "calendar.example.com", 2)
+    assert b"abc123" not in ledger.path().read_bytes()
+    assert outbound.summary()["left"] == 0  # nothing of the user's
+    never()
+    with pytest.raises(calendars.CalendarError, match="Never send anything"):
+        calendars.fetch(address)
+    assert len(asked) == 2
+
+
+def test_a_connection_needs_a_trip() -> None:
+    with pytest.raises(outbound.Blocked):
+        outbound.https("example.com", timeout=1)
+    with pytest.raises(outbound.Blocked):
+        outbound.urlopen("https://example.com", timeout=1)
+
+
+def test_no_model_is_downloaded_with_the_switch_on(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(speech_model, "on_disk", lambda _name: False)
+    instance = service(tmp_path, monkeypatch)
+    never()
+    refused = instance.handle({"command": "download_model"})
+    assert refused["ok"] is False and refused["error"].startswith("Not downloaded: ")
+    with pytest.raises(outbound.Blocked):
+        speech_model.fetch("small.en")
+
+
+def test_loading_a_model_uses_the_one_here_when_nothing_may_go(monkeypatch) -> None:
+    """transcription.offline off lets a model be fetched as it loads. With the switch on, or a
+    record that can't be written, the copy that is here loads, and dictation goes on."""
+
+    looked: list[bool] = []
+
+    def find(offline: bool) -> str:
+        with outbound.download("the speech model", offline=offline):
+            looked.append(offline)
+            return "/models/here"
+
+    assert outbound.or_here(find, False) == ("/models/here", False)
+    never()
+    assert outbound.or_here(find, False) == ("/models/here", True)
+    never(False)
+    unwritable(monkeypatch)
+    assert outbound.or_here(find, False) == ("/models/here", True)
+    assert looked == [False, True, True]
+
+
+def test_a_whisper_folder_without_its_tokenizer_isnt_completed_online(tmp_path) -> None:
+    with pytest.raises(transcriber.TranscriptionError, match="tokenizer.json"):
+        transcriber.whisper_tokenizer(str(tmp_path), offline=True)
+    (tmp_path / "tokenizer.json").write_text("{}")
+    transcriber.whisper_tokenizer(str(tmp_path), offline=True)
+
+
+def test_handing_a_meeting_to_an_assistant_is_recorded_and_can_be_stopped(
+    tmp_path, monkeypatch
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
+    monkeypatch.setattr("talkies.daemon.open_target", opened.append)
+    monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "Claude")
+    monkeypatch.setattr(
+        "talkies.daemon.assistant_target", lambda name, _text: (f"{name}://open", False)
+    )
+    instance = _live_meeting(tmp_path, monkeypatch)
+    before = instance.injector.value
+    never()
+    for command in ({"command": "ask", "assistant": "chatgpt"}, {"command": "paste_context"}):
+        assert "Not handed over" in instance.handle(command)["error"]
+    assert opened == [] and instance.injector.value == before
+    never(False)
+    assert instance.handle({"command": "ask", "assistant": "chatgpt"})["ok"]
+    assert instance.handle({"command": "paste_context"})["ok"]
+    assert states(limit=2) == [("Claude", "hand_over", "done"), ("ChatGPT", "hand_over", "done")]
+    assert ledger.trips()[0]["items"][0]["id"] is None  # still being recorded
+    finished = instance.handle({"command": "stop"})
+    assert ledger.trips()[0]["items"][0]["id"] == finished["transcript_id"]
+
+
+# Assistants, through MCP --------------------------------------------------------------------------
+
+HELLO = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": "claude-code"}},
+}
+
+
+def _ask(tool: str, **arguments: Any) -> dict[str, Any]:
+    params = {"name": tool, "arguments": arguments}
+    return {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params}
+
+
+@pytest.fixture(autouse=True)
+def fresh_readings(monkeypatch) -> None:
+    monkeypatch.setattr(outbound, "_readings", {})
+
+
+def test_what_an_assistant_reads_is_recorded(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved(instance, "meeting", "We ship on Friday.")
+    private = _saved(instance, "meeting", "The price is low.", private=True)
+    replies = run([HELLO, _ask("get_transcript", id=meeting)], store=instance.store)
+    assert "ship on Friday" in replies[1]["result"]["content"][0]["text"]
+    (trip,) = ledger.trips()
+    assert (trip["kind"], trip["who"], trip["via"], trip["what"]) == (
+        "read", "Claude Code", "MCP", "get_transcript",
+    )  # fmt: skip
+    assert trip["words"] >= 4 and trip["items"][0]["id"] == meeting
+    assert b"Friday" not in ledger.path().read_bytes()
+    assert run([_ask("get_transcript", id=private)], store=instance.store)[0]["result"]["isError"]
+    assert len(ledger.trips()) == 1
+
+
+@pytest.mark.parametrize("why", ["switch", "record"])
+def test_an_assistant_is_given_nothing_when_nothing_may_go(tmp_path, monkeypatch, why) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = _saved(instance, "meeting", "We ship on Friday.")
+    if why == "switch":
+        never()
+    else:
+        unwritable(monkeypatch)
+    prompt = {"jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": {"name": "catch_up"}}
+    replies = run(
+        [_ask("get_transcript", id=meeting), _ask("search_transcripts", query="ship"), prompt],
+        store=instance.store,
+        request=lambda _payload: {"ok": True, "text": "We ship on Friday."},
+    )
+    assert "Friday" not in json.dumps(replies)
+    assert replies[0]["result"]["isError"]
+    if why == "switch":
+        assert "Never send anything" in replies[0]["result"]["content"][0]["text"]
+
+
+def test_following_a_meeting_is_one_row_and_nothing_new_isnt_a_reading() -> None:
+    answers = [live(), live(), live(segments=[]), {"ok": True, "active": False}]
+    asks = [_ask("live_meeting") for _ in answers]
+    run([HELLO, *asks[:2]], request=lambda _p: answers.pop(0))
+    (trip,) = ledger.trips()
+    assert trip["times"] == 2 and trip["items"][0]["made"] == "2026-12-06T14:00:00-05:00"
+    words = trip["words"]
+    outbound.read_by("Codex", "live_meeting", 3)
+    assert words > 10 and [t["who"] for t in ledger.trips()] == ["Codex", "Claude Code"]
+
+
+def test_a_clients_own_name_is_shown_plainly() -> None:
+    assert outbound.client_name({"name": "claude-code", "version": "2"}) == "Claude Code"
+    assert outbound.client_name({"name": "x", "title": "My  <b>agent</b>"}) == "My bagent/b"
+    assert outbound.client_name(None) == outbound.client_name({"name": ""}) == "An assistant"
+
+
+# The page ----------------------------------------------------------------------------------------
+
+
+def test_the_page_names_items_as_history_has_them_now(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    first = outbound.page(instance.store.get, meeting_title)
+    assert first["trips"] == [] and first["left"] == 0 and first["since"]
+    meeting = _saved(instance, "meeting", "We ship.", title="Weekly")
+    row = instance.store.get(meeting)
+    items = (outbound.item(row), (meeting, "2020-01-01T00:00:00"), (None, "2026-12-01T09:00:00"))
+    for who in ("Slack", "Anthropic"):
+        with outbound.leave(outbound.Trip("sent", who, items=items)):
+            pass
+    page = outbound.page(instance.store.get, meeting_title)
+    assert [trip["who"] for trip in page["trips"]] == ["Anthropic", "Slack"]
+    named, gone, recording = page["trips"][0]["items"]
+    assert named["title"] == "Weekly" and named["mode"] == "meeting"
+    assert gone["gone"] is True and "title" not in gone  # its number is another meeting's now
+    assert recording["unsaved"] is True
+    only = outbound.page(instance.store.get, meeting_title, who="Slack")
+    assert [trip["who"] for trip in only["trips"]] == ["Slack"] and only["more"] is False
+    assert page["left"] == 2 and {place["who"] for place in page["places"]} == {
+        "Slack", "Anthropic",
+    }  # fmt: skip
+
+
+# The tests themselves ----------------------------------------------------------------------------
+
+
+def test_no_test_can_send_anything() -> None:
+    """conftest's guard: a socket the usual way, one under Python's own wrappers, and a real
+    program, each refused, and noted even if the code swallowed it."""
+
+    import _socket
+
+    import conftest
+
+    with pytest.raises(AssertionError):
+        _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM).connect(("192.0.2.1", 9))
+    assert conftest._left == ["('192.0.2.1', 9)"]
+    if conftest.REAL_PROGRAMS:
+        with pytest.raises(AssertionError):
+            subprocess.run([sorted(conftest.REAL_PROGRAMS)[0], "--version"], check=False)
+        assert len(conftest._left) == 2
+    conftest._left.clear()
