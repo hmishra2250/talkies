@@ -422,6 +422,16 @@ def test_a_long_dictation_is_checked_in_milliseconds() -> None:
     assert time.process_time() - started < 1.0
 
 
+def test_a_selected_table_is_compared_in_a_moment() -> None:
+    # A thousand numbers, and as many a "no" that could be a change of mind about one of them.
+    rows = [f"Item{at} , {at * 7 % 90} , no , {at % 13}.50" for at in range(500)]
+    table = "\n".join(rows)[:12000]
+    started = time.process_time()
+    assert check(table, table.replace(" , ", ", ")).ok
+    check("5 no " * 1200, "5 no " * 1200 + "x")
+    assert time.process_time() - started < 1.0
+
+
 def test_many_identifiers_are_compared_in_a_moment() -> None:
     # A thousand names that all begin with "get", each looked for among a thousand: linear, or
     # it holds up the service.

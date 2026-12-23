@@ -30,6 +30,7 @@ often: tests/test_edit_guard.py.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cached_property
@@ -382,6 +383,17 @@ class _Cue:
     end: int  # the token after it
 
 
+def _from_to(facts: list[tuple[int, str]], start: int, end: int) -> list[tuple[int, str]]:
+    """The facts from one token up to another. Looked up, not searched for: a selected table can
+    have a thousand numbers, and as many a "no"."""
+
+    return facts[bisect_left(facts, (start,)) : bisect_left(facts, (end,))]
+
+
+def _cue_at(cue: _Cue) -> int:
+    return cue.at
+
+
 class _Comparison:
     """One edit compared with what was said. ``said`` includes the words the model was given to
     work from; ``instruction`` holds words the user asked for, so they are nobody's invention."""
@@ -486,9 +498,9 @@ class _Comparison:
 
         if self.ruled_out(at, kind):
             return True
-        for cue in self.cues:
-            if not at < cue.at or cue.at - at > _REACH:
-                continue
+        for cue in self.cues[bisect_right(self.cues, at, key=_cue_at) :]:
+            if cue.at - at > _REACH:
+                break
             apart = self.sentence[cue.at] - self.sentence[at]
             if cue.kind == "scratch":
                 if apart <= 1:
@@ -553,16 +565,18 @@ class _Comparison:
         many as those, nearest first. After "Dana and Luis, no, Marco", Dana is still invited.
         With nothing of the kind after the cue, all those before it that could be meant."""
 
-        facts = self._alike.get(kind, [])
-        before = [fact for fact in facts if cue.at - _REACH <= fact[0] < cue.at]
+        before = self._between(kind, cue.at - _REACH, cue.at)
         again = {
             key
-            for place, key in facts
-            if cue.end <= place < cue.end + _REACH and not self.ruled_out(place, kind)
+            for place, key in self._between(kind, cue.end, cue.end + _REACH)
+            if not self.ruled_out(place, kind)
         }
         fresh = len(again - {key for _, key in before})
         places = [place for place, key in before if key not in again]
         return places[-fresh:] if fresh else places, fresh
+
+    def _between(self, kind: str, start: int, end: int) -> list[tuple[int, str]]:
+        return _from_to(self._alike.get(kind, []), start, end)
 
     @cached_property
     def _alike(self) -> dict[str, list[tuple[int, str]]]:
@@ -1039,20 +1053,20 @@ def _repeated_numbers(both: _Comparison) -> Verdict | None:
         return Counter(min(n.readings, key=len) for n in reading.numbers if n.sure)
 
     before, after = counted(both.said), counted(both.edit)
+    meant = Counter(f for n in both.said.numbers for f in {*n.parts, *n.readings})
+    parts = Counter(f for n in both.edit.numbers for f in set(n.parts))
     for number in both.edit.numbers:
         figure = min(number.readings, key=len)
-        meant = sum(figure in (*other.parts, *other.readings) for other in both.said.numbers)
-        if number.sure and after[figure] > before[figure] > 0 and meant < after[figure]:
+        if number.sure and after[figure] > before[figure] > 0 and meant[figure] < after[figure]:
             return _added("number", number.text)
     for number in both.said.numbers:
         if number.sure and (both.taken_back(number.at, "number") or both.said_twice(number.at)):
             before[min(number.readings, key=len)] -= 1
     for number in both.said.numbers:
         figure = min(number.readings, key=len)
-        if number.sure and before[figure] > after[figure] > 0:
-            left = sum(figure in other.parts for other in both.edit.numbers)
-            if len(number.parts) == 1 and left < before[figure]:
-                return _lost("number", number.text)
+        lost = before[figure] > after[figure] > 0 and parts[figure] < before[figure]
+        if number.sure and lost and len(number.parts) == 1:
+            return _lost("number", number.text)
     return None
 
 
@@ -1698,26 +1712,28 @@ def _half_corrected(both: _Comparison, contract: Contract) -> Verdict | None:
 
     if contract.translate or not contract.own_words:
         return None
-    for cue in both.cues:
-        if cue.kind != "strong":
-            continue
-        said = both.said
-        for facts in (
-            [(min(n.readings, key=len), n.at) for n in said.numbers if n.sure],
-            [(fact.key, fact.at) for fact in said.dates],
-            [(fact.key, fact.at) for fact in said.names],
-        ):
-            old = [key for key, at in facts if cue.at - 5 <= at < cue.at]
-            new = [key for key, at in facts if cue.end <= at < cue.end + 4]
+    cues = [cue for cue in both.cues if cue.kind == "strong"]
+    if not cues:
+        return None
+    said = both.said
+    kinds = (
+        [(n.at, min(n.readings, key=len)) for n in said.numbers if n.sure],
+        [(fact.at, fact.key) for fact in said.dates],
+        [(fact.at, fact.key) for fact in said.names],
+    )
+    times = [Counter(key for _, key in facts) for facts in kinds]
+    left = {min(n.readings, key=len) for n in both.edit.numbers}
+    left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
+    for cue in cues:
+        for facts, count in zip(kinds, times, strict=True):
+            old = [key for _, key in _from_to(facts, cue.at - 5, cue.at)]
+            new = [key for _, key in _from_to(facts, cue.end, cue.end + 4)]
             if not (old and new) or old[-1] == new[0]:
                 continue
             words = [token.key for token in said.tokens[cue.at : cue.end] if token.kind == "word"]
             if any(word in both.edit.keys for word in words):
                 continue
-            left = {min(n.readings, key=len) for n in both.edit.numbers}
-            left |= {fact.key for fact in (*both.edit.dates, *both.edit.names)}
-            others = sum(key == old[-1] for key, _ in facts)
-            if old[-1] in left and new[0] in left and others == 1:
+            if old[-1] in left and new[0] in left and count[old[-1]] == 1:
                 return Verdict(False, "correction", HALF_CORRECTED)
     return None
 
