@@ -246,9 +246,13 @@ function viewModel() {
     say(whole ? "Downloaded. Getting the speech model ready" : "Downloading the speech model");
   } else {
     const failed = model.state === "failed";
-    html = `${why}${failed ? `<p class="state err">Couldn’t download it. ${esc(model.error)}.</p>` : ""}
+    const refused = S.modelRefused.replace(/\.$/, ""); // a whole sentence: “Not downloaded: …”
+    const problem = refused || (failed ? `Couldn’t download it. ${model.error}` : "");
+    html = `${why}${problem ? `<p class="state err">${esc(problem)}.</p>` : ""}
       <div class="acts"><button type="button" class="btn pri" data-action="model-download" data-focus="download"${S.modelAsked ? " disabled" : ""}>${failed ? "Try again" : `Download ${esc(model.name)}`}</button>${model.size ? `<span class="dim">${esc(model.size)}</span>` : ""}</div>`;
-    if (failed) say(`Couldn’t download the speech model. ${model.error}`);
+    if (S.modelAsked) say(""); // so that the same answer twice is read out twice
+    else if (refused) say(refused);
+    else if (failed) say(`Couldn’t download the speech model. ${model.error}`);
   }
   paint("step-main", html);
 }

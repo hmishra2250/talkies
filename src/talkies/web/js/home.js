@@ -405,6 +405,7 @@ function sizeLabel(bytes) {
 
 async function downloadModel(body = {}) {
   S.modelAsked = true;
+  S.modelRefused = "";
   updatePage();
   try {
     const response = await sendJson("/api/model/download", "POST", body);
@@ -414,7 +415,9 @@ async function downloadModel(body = {}) {
       showToast(`${modelName(response.model_download.model)} is downloading. Try again once it’s done`);
     }
   } catch (error) {
-    showToast(error.message, "error");
+    const setup = Boolean(region("setup"));
+    if (setup) S.modelRefused = error.message;
+    if (!setup || S.step !== "model") showToast(error.message, "error");
   }
   S.modelAsked = false;
   await loadHealth();

@@ -372,6 +372,49 @@ return { missing, going, failed: part("step-main"), status: part("status-model")
     assert "The download stopped" in result["status"]
 
 
+def test_why_a_download_was_refused_stays_until_the_next_press(tmp_path: Path) -> None:
+    refusal = "Not downloaded: “Never send anything” is on (Settings, Privacy)"
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"""
+service = {{ state: "idle", model_ready: false, model_needed: "parakeet-tdt-0.6b-v3",
+  model_size: 2508532829, model_download: null }};
+const seen = [];
+let answer = {{ ok: false, error: {json.dumps(refusal)} }};
+H.routes["/api/model/download"] = () => {{
+  seen.push({{ main: part("step-main"), said: region("setup-say").textContent }});
+  return answer;
+}};
+await open();
+await click({{ action: "model-download" }});
+await H.advance(60 * 1000);
+await loadHealth();
+const later = {{ main: part("step-main"), said: region("setup-say").textContent }};
+await step("keep");
+await step("model");
+const back = part("step-main");
+const fetching = {{ state: "downloading", percent: 1, done: 25e6, total: 2508532829,
+  model: "parakeet-tdt-0.6b-v3" }};
+service = {{ ...service, model_download: fetching }};
+answer = {{ ok: true, started: true, model_download: fetching }};
+await click({{ action: "model-download" }});
+return {{ seen, later, back, going: part("step-main"),
+  toasts: H.posted.filter((m) => m.toast).map((m) => m.toast.text) }};
+""",
+        search="?shell=native",
+    )
+    assert f"{refusal}.</p>" in result["later"]["main"] and result["later"]["said"] == refusal
+    assert "Download Parakeet v3" in result["later"]["main"]  # and it can be pressed again
+    assert "Couldn’t download" not in result["later"]["main"]  # the sentence says it already
+    assert refusal in result["back"]  # after a look at another step
+    assert result["toasts"] == []  # once is enough
+    # Gone at the next press, before the answer to that one.
+    assert [refusal in seen["main"] for seen in result["seen"]] == [False, False]
+    assert result["seen"][1]["said"] == ""
+    assert "Not downloaded" not in result["going"] and "progressbar" in result["going"]
+
+
 REHEARSAL = """
 setup.access[0].state = setup.access[1].state = "allowed";
 setup.talk_key.works = true;

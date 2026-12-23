@@ -77,6 +77,7 @@ const S = {
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  modelRefused: "", // why it answered no: setup's step says so until the next press
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
