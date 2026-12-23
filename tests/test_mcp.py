@@ -367,6 +367,25 @@ def _private(store: TranscriptStore, text: str) -> int:
     )
 
 
+def test_a_private_meeting_sqlite_cannot_read_is_not_available(store: TranscriptStore) -> None:
+    clients = store.create_folder("Clients")["id"]
+    # NaN is JSON to Python and not to SQLite, which then can't look up whether it is private.
+    for private in (True, False):
+        item = store.save(
+            mode="meeting",
+            text="Budget review",
+            audio_path=None,
+            note_path=None,
+            metadata={"private": private, "level": float("nan")},
+        )
+        store.move_to_folder([item], int(clients))
+    for tool, arguments in (("list_meetings", {}), ("search_transcripts", {"query": "budget"})):
+        result = call(tool, arguments, store=mcp.ReadOnlyStore(store.database))
+        assert [found["id"] for found in result["structuredContent"]["items"]] == [item]
+    [folder] = call("list_folders", {}, store=store)["structuredContent"]["folders"]
+    assert folder["count"] == 1
+
+
 def test_private_meetings_are_not_available(store: TranscriptStore) -> None:
     shared = save(store, "meeting", "Budget review with finance")
     hidden = _private(store, "Budget talk with my doctor")
