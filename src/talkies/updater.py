@@ -21,6 +21,9 @@ A download is used only if it can be checked, and refused with the reason otherw
   app that is running (``team_requirement``), which a hijacked release couldn't do. An app signed
   ad hoc has no team, so nothing can be checked against it, and it doesn't update itself.
 
+One download runs at a time on this account, whichever Talkies was asked for it: another, in the
+window or a terminal, is refused while it lasts (``_only_download``).
+
 ``TALKIES_UPDATE_API`` points all this at a test server, on this computer only (``source``).
 """
 
@@ -48,7 +51,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import build, macos_bundle, outbound, package
-from .config import state_dir
+from .config import locked_file, state_dir
 
 REPOSITORY = "hmishra2250/talkies"
 RELEASES_PAGE = f"https://github.com/{REPOSITORY}/releases"
@@ -118,19 +121,31 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 
 
 @contextlib.contextmanager
-def _trip(where: Source, why: str) -> Iterator[None]:
-    """Around whatever GitHub is asked for one purpose: it is written in the record of what left
-    this computer, or, with "Never send anything" on, doesn't happen (outbound.py). ``why``:
-    "update" for a look (a row a day, counted), "update_download" for a download."""
+def _not_asked() -> Iterator[None]:
+    """Says so when GitHub isn't asked, and why."""
 
-    trip = outbound.Trip(outbound.FETCHED, where.name, why, daily=why == "update")
     try:
-        with outbound.leave(trip):
-            yield
+        yield
     except outbound.NotRecorded as exc:
         raise UpdateError(str(exc)) from None
     except outbound.Blocked:
         raise UpdateError(f"GitHub wasn’t asked: {outbound.switch()}") from None
+
+
+def _trip(where: Source, why: str) -> outbound.Trip:
+    """``why``: "update" for a look (a row a day in the record of what left this computer,
+    counted), "update_download" for a download."""
+
+    return outbound.Trip(outbound.FETCHED, where.name, why, daily=why == "update")
+
+
+@contextlib.contextmanager
+def _asking(where: Source, why: str) -> Iterator[None]:
+    """Around whatever GitHub is asked for one purpose: it is written in the record of what left
+    this computer, or, with "Never send anything" on, doesn't happen (outbound.py)."""
+
+    with _not_asked(), outbound.leave(_trip(where, why)):
+        yield
 
 
 @contextlib.contextmanager
@@ -365,7 +380,7 @@ def check(
 ) -> Found:
     """Ask for the list of releases and compare. ``team``: the running app's Apple team."""
 
-    with _trip(where, "update"):
+    with _asking(where, "update"):
         raw = _read(where.api, where, MAX_LIST_BYTES, "application/vnd.github+json")
     try:
         listed = json.loads(raw)
@@ -440,7 +455,7 @@ def download(
     stopped: Callable[[], bool] = lambda: False,
 ) -> Path:
     """The release's file for this install, fetched and checked. Nothing is left behind when it
-    isn't what it should be."""
+    isn't what it should be, and a file fetched before stays until this one is in its place."""
 
     held = release.asset_for(install.kind)
     reason = _by_hand(install, release, team)
@@ -455,8 +470,27 @@ def download(
             with mounted(image) as volume:
                 verify_app(volume / "Talkies.app", str(team), offered)
 
-    with _trip(where, "update_download"):
-        return _fetch(release, asset, where, folder or updates_dir(), verify, progress, stopped)
+    folder = folder or updates_dir()
+    with _not_asked():  # before the lock: with "Never send anything" on, nothing is even made
+        outbound.check(_trip(where, "update_download"))
+    # The lock is outside the trip: a refused download asked GitHub nothing, and isn't recorded.
+    with _only_download(folder), _asking(where, "update_download"):
+        return _fetch(release, asset, where, folder, verify, progress, stopped)
+
+
+@contextlib.contextmanager
+def _only_download(folder: Path) -> Iterator[None]:
+    """Held from before anything in ``folder`` is cleared until the new file has its name, by one
+    download at a time: the window's or a terminal's. Another is refused at once and touches
+    nothing. The lock goes with the process that holds it, however that ends, and its file is
+    beside the folder, so emptying the folder by hand doesn't let a second one in."""
+
+    with contextlib.ExitStack() as held:
+        try:
+            held.enter_context(locked_file(folder, wait=False))
+        except BlockingIOError:
+            raise UpdateError("Talkies is already being downloaded") from None
+        yield
 
 
 def _fetch(
@@ -468,40 +502,54 @@ def _fetch(
     progress: Callable[[int, int], None],
     stopped: Callable[[], bool],
 ) -> Path:
-    wanted = expected_checksum(release, asset, where)
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for left in folder.glob(".*.part"):  # by a Talkies that was killed: no other is downloading
+        left.unlink(missing_ok=True)
+    wanted = expected_checksum(release, asset, where)
     final = folder / asset.name
-    part = folder / f".{asset.name}.part"
     if final.is_file() and not final.is_symlink() and _sha256(final) == wanted:
         return final  # fetched and checked before (Talkies restarted since)
     if shutil.disk_usage(folder).free < asset.size + SPARE_BYTES:
         raise UpdateError(f"There isn’t room for the download ({size_label(asset.size)})")
-    clear_downloads(folder)
-    digest, done = hashlib.sha256(), 0
+    # A name nobody else has, for a file only the user can read.
+    descriptor, name = tempfile.mkstemp(prefix=f".{asset.name}.", suffix=".part", dir=folder)
+    part, done = Path(name), 0
     try:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-        with (
-            _fetching(asset.url, where) as response,
-            os.fdopen(os.open(part, flags, 0o600), "wb") as handle,
-        ):
-            while chunk := response.read(1 << 18):
-                if stopped():
-                    raise UpdateError("The download was stopped")
-                done += len(chunk)
-                if done > asset.size:
-                    break
-                digest.update(chunk)
-                handle.write(chunk)
-                progress(done, asset.size)
-        if done != asset.size:
-            raise Refused(f"The download isn’t the size GitHub gives for {asset.name}")
-        if digest.hexdigest() != wanted:
-            raise Refused(f"The download doesn’t match its checksum in {CHECKSUMS}")
-        verify(part)
-        part.replace(final)
+        with os.fdopen(descriptor, "w+b") as handle:
+            with _fetching(asset.url, where) as response:
+                while chunk := response.read(1 << 18):
+                    if stopped():
+                        raise UpdateError("The download was stopped")
+                    done += len(chunk)
+                    if done > asset.size:
+                        break
+                    handle.write(chunk)
+                    progress(done, asset.size)
+                handle.flush()
+            if done != asset.size:
+                raise Refused(f"The download isn’t the size GitHub gives for {asset.name}")
+            # What is checked is the file, read back, not what was meant to be written to it; and
+            # it stays open until it has its name, so that the name goes to that very file.
+            handle.seek(0)
+            if hashlib.file_digest(handle, "sha256").hexdigest() != wanted:
+                raise Refused(f"The download doesn’t match its checksum in {CHECKSUMS}")
+            verify(part)
+            if not _names(part, handle.fileno()):
+                raise UpdateError("The download was moved or replaced while it was checked")
+            part.replace(final)
     finally:
         part.unlink(missing_ok=True)
+    clear_downloads(folder, keep=final)
     return final
+
+
+def _names(path: Path, descriptor: int) -> bool:
+    """Whether ``path`` is the file that is open as ``descriptor``."""
+
+    try:
+        return os.path.samestat(path.lstat(), os.fstat(descriptor))
+    except FileNotFoundError:
+        return False
 
 
 def _sha256(path: Path) -> str:
@@ -509,11 +557,14 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def clear_downloads(folder: Path | None = None) -> None:
-    folder = folder or updates_dir()
-    for pattern in ("Talkies-*.dmg", "talkies_*.deb", ".*.part"):
+def clear_downloads(folder: Path, keep: Path) -> None:
+    """Remove the files fetched before ``keep``, which has taken their place."""
+
+    for pattern in ("Talkies-*.dmg", "talkies_*.deb"):
         for old in folder.glob(pattern):
-            old.unlink(missing_ok=True)
+            if old != keep:
+                with contextlib.suppress(OSError):  # the new one is there all the same
+                    old.unlink()
 
 
 def size_label(size: int) -> str:

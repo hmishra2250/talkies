@@ -957,16 +957,17 @@ def write_private_file(path: Path, text: str) -> Path:
 
 
 @contextlib.contextmanager
-def locked_file(path: Path) -> Iterator[None]:
+def locked_file(path: Path, *, wait: bool = True) -> Iterator[None]:
     """Hold a lock on ``path`` (through ``<path>.lock``) while it is read, changed and
-    written: the window and a terminal command changing it at once don't undo each other."""
+    written: the window and a terminal command changing it at once don't undo each other.
+    ``wait=False``: BlockingIOError, at once, while somebody else holds it."""
 
     import fcntl
 
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        fcntl.flock(descriptor, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
     finally:
         os.close(descriptor)  # closing it releases the lock
