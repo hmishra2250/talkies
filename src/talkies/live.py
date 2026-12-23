@@ -1164,14 +1164,17 @@ class LiveTranscript:
                 self.error = str(exc)
         return self.segments()
 
-    def cancel(self) -> None:
+    def cancel(self, *, wait: float = 60) -> None:
+        """No more is transcribed. ``wait``: how many seconds at most for what is under way,
+        which can't be broken off, and may itself be waiting for the model to load."""
+
         self._stop.set()
         if self.tries is not None:
             self.tries.give_up()
         with self._lock:
             self._preview = []
         if self._thread is not None:
-            self._thread.join(timeout=60)
+            self._thread.join(timeout=wait)
 
     # ---- reading results ----------------------------------------------------------------
 

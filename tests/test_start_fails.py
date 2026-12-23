@@ -196,6 +196,38 @@ def test_words_said_before_the_start_failed_are_in_history(talkies, monkeypatch)
     assert _start(talkies)["ok"]
 
 
+def test_the_next_press_records_while_the_model_is_still_busy_with_the_last(
+    talkies, monkeypatch
+) -> None:
+    """A start that failed waited for its live transcript, up to a minute as the model loads,
+    and every press meanwhile waited with it."""
+
+    under_way, let_go, ended = threading.Event(), threading.Event(), []
+
+    def step(_live, *, final: bool = False) -> None:
+        under_way.set()
+        let_go.wait(30)  # less than the minute a start waited: then this fails, and ends
+        ended.append(final)
+
+    def broken(_hearing) -> None:
+        assert under_way.wait(30)
+        raise RuntimeError("no pill")
+
+    others = _listening()
+    talkies.transcriber.transcribe_samples = lambda _samples: []
+    monkeypatch.setattr("talkies.live.LiveTranscript.step", step)
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr("talkies.hearing.Hearing.begin", broken)
+            assert not _start(talkies)["ok"]
+        assert _nothing_is_left(talkies) and not ended
+        assert _start(talkies)["ok"] and talkies.recorder.begun == 2 and not ended
+    finally:
+        let_go.set()
+    talkies.handle({"command": "cancel"})
+    assert eventually(lambda: _listening() <= others)
+
+
 def test_a_recorder_that_will_not_stop_is_ended(talkies, monkeypatch) -> None:
     talkies.recorder.stuck = True
     with monkeypatch.context() as patch:

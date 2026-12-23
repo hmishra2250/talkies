@@ -2104,7 +2104,8 @@ class TalkiesService:
         if recording.clock is not None:
             _or_without("its clock", recording.clock.stop)
         if recording.live is not None:
-            _or_without("its live transcript", recording.live.cancel)
+            # Not waited for: the next press would wait too (_capture_lock).
+            _or_without("its live transcript", lambda: recording.live.cancel(wait=0))
         _or_without("its voices", lambda: self._stop_speakers(recording))
         if recording.hearing is not None:
             _or_without("other sound as it was", self.speakers.restore)
