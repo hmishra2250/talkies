@@ -328,11 +328,11 @@ def test_what_a_crash_left_is_deleted_at_the_next_start(talkies) -> None:
     assert not talkies.files.folder.exists()
 
 
-def test_talkies_does_not_restart_under_a_file(talkies) -> None:
+def test_the_model_stays_and_an_update_waits_while_a_file_is_transcribed(talkies) -> None:
     talkies.files.add("a.mp4", 100)
     talkies.transcriber.loaded = True
     talkies._last_model_activity = float("-inf")
-    assert not talkies.should_recycle_model()
+    assert not talkies.should_release_model()
     held = talkies.handle({"command": "hold_for_update"})
     assert held["held"] is False
 
