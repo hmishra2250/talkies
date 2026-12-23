@@ -2015,7 +2015,7 @@ class TextInjector:
             arrived = self._arrival(current, text, into) if submit and not moved else None
 
             def press() -> None:
-                nonlocal sent
+                nonlocal sent, keep
                 self._only_there(only_in)
                 if not_into and not sent and not_into(macos.frontmost_app()[0]):
                     raise NewerBeganThere
@@ -2023,7 +2023,11 @@ class TextInjector:
                     raise CopiedMeanwhile
                 sent = True
                 macos.send_paste()
-                self._went_there(only_in)
+                try:
+                    self._went_there(only_in)
+                except InjectionError:
+                    keep = True  # either app may have had the key: said, not guessed
+                    raise
 
             try:
                 self._send(

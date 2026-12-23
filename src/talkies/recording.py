@@ -23,7 +23,7 @@ SILENCE_CHECK_SECONDS = 2.5
 MIC_SILENT = "Microphone is silent"
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, eq=False)  # one is itself, never another with the same fields
 class ActiveRecording:
     mode: str
     started_at: datetime

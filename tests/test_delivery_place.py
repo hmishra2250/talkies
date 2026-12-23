@@ -118,6 +118,25 @@ def test_a_mac_dictation_is_not_pasted_into_another_field(monkeypatch, where) ->
     assert [item.kinds for item in mac.board.items] == [RICH]  # the user's clipboard, untouched
 
 
+def test_moving_as_a_mac_paste_goes_out_leaves_the_words_on_the_clipboard(monkeypatch) -> None:
+    """As it says: "It is on the clipboard and in History", since either app may have had it."""
+
+    mac = _mac(monkeypatch)
+    paster = injector.TextInjector(restore_delay_ms=0)
+    start = paster.capture_place("42")
+    real = macos.send_paste
+
+    def moved_just_then() -> None:
+        real()
+        mac.front["app"] = ("77", "Mail")
+
+    monkeypatch.setattr(macos, "send_paste", moved_just_then)
+    with pytest.raises(injector.InjectionError) as caught:
+        paster.inject("hello", target_window_id="42", only_in=start)
+    assert str(caught.value) == injector.PASTE_UNCERTAIN and mac.sent == ["hello"]
+    assert [item.kinds for item in mac.board.items] == [{PLAIN: b"hello"}]
+
+
 def test_a_field_that_cant_be_read_is_said_to_be_unchecked(monkeypatch) -> None:
     mac = _mac(monkeypatch)
     mac.world.exposed = False

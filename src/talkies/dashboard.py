@@ -438,6 +438,8 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
         if not updated:
             raise DashboardError(HTTPStatus.NOT_FOUND, "Transcript not found")
+        if status == "cancelled" and hasattr(self.target, "drop_held"):
+            self.target.drop_held(transcript_id)
         return self.get(transcript_id)
 
     def stats(self) -> dict[str, object]:

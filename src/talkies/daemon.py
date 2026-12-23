@@ -3006,9 +3006,15 @@ class TalkiesService:
         held, self._held = self._held, None  # a second click finds nothing to paste again
         if held is None:
             return {"ok": False, "error": "Nothing is waiting to be pasted"}
+        if self._thrown_away(held):
+            publish({"kind": "quiet", "message": "Not pasted", "detail": "It was discarded"})
+            return {"ok": False, "error": "It was discarded"}
         try:
             landing.paste_held(self.injector, held, back=back)
         except NotWhereStarted as exc:
+            if self._thrown_away(held):  # meanwhile: nothing left to ask about
+                publish({"kind": "quiet", "message": "Not pasted", "detail": "It was discarded"})
+                return {"ok": False, "error": "It was discarded"}
             held.verdict = exc.verdict
             self._held = held
             # Back in the app, but not seen to be in the field: only the user can say now.
@@ -3016,11 +3022,13 @@ class TalkiesService:
             return {"ok": False, "error": str(exc), "status": "held"}
         except InjectionError as exc:
             LOG.warning("Injection failed: %s", exc)
-            self.store.set_status(held.transcript_id, "failed")
+            if not self._thrown_away(held):
+                self.store.set_status(held.transcript_id, "failed")
             publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
             notify("Couldn’t paste", f"Saved in History. {exc}", urgency="critical")
             return {"ok": False, "error": str(exc), "status": "failed"}
-        self.store.set_status(held.transcript_id, "pasted")
+        if not self._thrown_away(held):  # discarded as it was pasted: that stands
+            self.store.set_status(held.transcript_id, "pasted")
         finishing.remember_paste(self, held.text, held.transcript_id)
         into = self._last_paste.target if self._last_paste else None
         app = window_app_name(into)
@@ -3035,6 +3043,22 @@ class TalkiesService:
             }
         )
         return {"ok": True, "transcript_id": held.transcript_id, "status": "pasted"}
+
+    def _thrown_away(self, held: landing.Held) -> bool:
+        """Whether a held dictation was discarded, or deleted, in History since."""
+
+        row = self.store.get(held.transcript_id)
+        return row is None or row.get("status") == "cancelled"
+
+    def drop_held(self, transcript_id: int) -> None:
+        """An item was discarded or deleted in History: the pill doesn't ask about it any more."""
+
+        held = self._held
+        if held is None or held.transcript_id != transcript_id:
+            return
+        self._held = None
+        if pill_kind() == "held":  # else it shows something else by now
+            publish({"status": "hidden"})
 
     def leave_held(self) -> dict[str, Any]:
         """Esc on the held pill: the words stay in History, and the pill goes."""
@@ -5764,6 +5788,7 @@ class TalkiesService:
                 self._deleting.discard(transcript_id)
         if deleted is None:
             raise ValueError("It was restored meanwhile, so it wasn't deleted")
+        self.drop_held(transcript_id)
         for key in [key for key in self._compared if key[0] == transcript_id]:
             self._compared.pop(key, None)  # its id may be given to the next recording
         left = notefile.delete_meeting_assets(deleted, in_use=self.store.files_in_use())

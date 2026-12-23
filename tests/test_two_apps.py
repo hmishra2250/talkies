@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import types
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 from test_clipboard_restore import RICH
@@ -15,6 +17,7 @@ from test_overlapping import talkies as talkies
 
 from talkies import injector, landing, place
 from talkies.injector import NewerBeganThere
+from talkies.recording import ActiveRecording
 
 SCREEN_AWAY = injector._mac_screen_away  # before conftest replaces it
 HERE, THERE, THIRD = ("42", "one", "body"), ("77", "one", "body"), ("88", "one", "body")
@@ -85,6 +88,17 @@ def test_two_dictations_in_one_app_are_both_pasted_there(talkies, desk) -> None:
     talkies.transcriber.go.set()
     assert eventually(lambda: talkies.idle)
     assert desk.text == {HERE: "old words 1old words 2"} and desk.clipboard == ""
+
+
+def test_a_recording_is_told_from_one_with_the_same_fields(talkies) -> None:
+    now = datetime.now().astimezone()
+    first, second = (ActiveRecording("dictation", now, Path("a.wav")) for _ in range(2))
+    talkies._finishing[:] = [first, second]
+    try:
+        assert [one is second for one in talkies.newer(first)] == [True]
+        assert talkies.newer(second) == []
+    finally:
+        talkies._finishing.clear()
 
 
 def test_a_meeting_begun_since_is_for_no_app(talkies, desk) -> None:  # noqa: F811

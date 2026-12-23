@@ -12,6 +12,7 @@ import pytest
 from test_service import FakeInjector, service
 
 from talkies import apps, landing, place
+from talkies.dashboard import _DashboardContext
 from talkies.injector import (
     CopiedMeanwhile,
     Destination,
@@ -231,6 +232,82 @@ def test_a_held_paste_that_failed_is_never_tried_twice(tmp_path, monkeypatch, fa
     desk.fail = None
     assert not instance.handle({"command": "paste_here"})["ok"] and desk.text == {}
     assert instance.store.get(done["transcript_id"])["status"] == "failed"
+
+
+@pytest.fixture
+def held(tmp_path, monkeypatch):
+    """A dictation the pill asks about: the service, the desk, the pills, its id, the page."""
+
+    instance, desk, pills = _desk(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.pill_kind", lambda: pills[-1].get("kind", ""))
+    done = _dictate(instance, ("77", "one", "body"))
+    assert done["status"] == "held"
+    return instance, desk, pills, done["transcript_id"], _DashboardContext(instance, instance.store)
+
+
+def _status(instance, transcript_id: int) -> str | None:
+    row = instance.store.get(transcript_id)
+    return row and row["status"]
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_one_thrown_away_in_history_is_asked_about_no_more(held, deleted) -> None:
+    instance, desk, pills, number, page = held
+    page.set_status(number, "cancelled")
+    assert instance._held is None and pills[-1] == {"status": "hidden"}
+    if deleted:
+        assert instance.handle({"command": "delete_permanently", "transcript_id": number})["ok"]
+    for command in ("paste_here", "paste_back"):
+        assert not instance.handle({"command": command})["ok"]
+    assert desk.text == {} and _status(instance, number) == (None if deleted else "cancelled")
+
+
+def test_throwing_another_away_or_restoring_leaves_the_pill_asking(held) -> None:
+    instance, desk, pills, number, page = held
+    other = instance.store.save(
+        mode="dictation", text="Another", audio_path=None, note_path=None, metadata={}
+    )
+    page.set_status(other, "cancelled")
+    page.set_status(number, "saved")
+    assert instance._held.transcript_id == number and pills[-1]["kind"] == "held"
+    assert instance.handle({"command": "paste_here"})["ok"]
+
+
+def test_a_pill_that_shows_something_else_by_now_stays(held) -> None:
+    instance, _desk_, pills, number, page = held
+    pills.append({"kind": "question", "message": "Keep both?"})
+    page.set_status(number, "cancelled")
+    assert instance._held is None and pills[-1]["kind"] == "question"
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_the_row_is_looked_at_before_a_held_paste(held, deleted) -> None:
+    """Discarded some other way than on the History page, which says so."""
+
+    instance, desk, pills, number, _page = held
+    instance.store.set_status(number, "cancelled")
+    if deleted:
+        instance.store.delete_discarded(number)
+    answer = instance.handle({"command": "paste_here"})
+    assert not answer["ok"] and answer["error"] == "It was discarded"
+    assert desk.text == {} and _status(instance, number) == (None if deleted else "cancelled")
+    assert pills[-1]["detail"] == "It was discarded" and instance._held is None
+
+
+@pytest.mark.parametrize("outcome", ["pasted", "failed", "held"])
+def test_one_discarded_as_it_is_pasted_stays_discarded(held, monkeypatch, outcome) -> None:
+    instance, desk, _pills, number, page = held
+
+    def meanwhile(_injector, _held, *, back: bool) -> None:
+        page.set_status(number, "cancelled")
+        if outcome == "failed":
+            raise CopiedMeanwhile
+        if outcome == "held":
+            raise NotWhereStarted(place.MOVED)
+
+    monkeypatch.setattr(landing, "paste_held", meanwhile)
+    instance.handle({"command": "paste_back"})
+    assert _status(instance, number) == "cancelled" and instance._held is None
 
 
 # ---- going back by itself -----------------------------------------------------------------------
