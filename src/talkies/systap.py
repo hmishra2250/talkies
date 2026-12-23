@@ -14,12 +14,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import platform
+import re
 import shutil
 import subprocess
 import threading
+import weakref
 from importlib import resources
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from .config import data_dir
 from .platform import IS_MACOS
@@ -27,6 +29,7 @@ from .platform import IS_MACOS
 LOG = logging.getLogger(__name__)
 
 HELPER_NAME = "talkies-systap"
+_STARTED = re.compile(r"talkies-systap: started host_ns=(\d+)\b")
 MIN_MACOS = (14, 2)
 # System Settings > Privacy & Security > Screen & System Audio Recording
 PERMISSION_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
@@ -159,14 +162,39 @@ def permission(path: Path | None = None) -> str:
     return answer if answer in {"authorized", "denied", "undetermined"} else "unknown"
 
 
-def _read_diagnostics(stream: BinaryIO) -> None:
+class _Began:
+    """When a running helper's first sample was captured, once it has said so."""
+
+    def __init__(self) -> None:
+        self.at: float | None = None
+        self.known = threading.Event()
+
+
+_BEGAN: weakref.WeakKeyDictionary[Any, _Began] = weakref.WeakKeyDictionary()
+
+
+def began(process: subprocess.Popen[bytes], wait: float = 1.0) -> float | None:
+    """time.monotonic() of the first sample of the helper's output, to line it up with the
+    microphone. It is said just before that sample is written, so ask once there is audio."""
+
+    said = _BEGAN.get(process)
+    if said is None:
+        return None
+    said.known.wait(wait)
+    return said.at
+
+
+def _read_diagnostics(stream: BinaryIO, said: _Began | None = None) -> None:
     """Drain the helper pipe even during long recordings, retaining only capture diagnostics."""
     with stream:
         for raw in iter(lambda: stream.readline(1024), b""):
             if not raw.startswith(b"talkies-systap: "):
                 continue
             line = raw.decode("utf-8", errors="replace").strip()
-            if line.startswith("talkies-systap: health "):
+            if said is not None and (found := _STARTED.match(line)):
+                said.at = int(found.group(1)) / 1e9
+                said.known.set()
+            elif line.startswith("talkies-systap: health "):
                 LOG.info("%s", line)
             elif line.startswith("talkies-systap: capture "):
                 LOG.warning("%s", line)
@@ -181,10 +209,11 @@ def start(path: Path) -> subprocess.Popen[bytes]:
         [str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
     )
     if process.stderr is not None:
+        said = _BEGAN[process] = _Began()
         try:
             threading.Thread(
                 target=_read_diagnostics,
-                args=(process.stderr,),
+                args=(process.stderr, said),
                 name="talkies-tap-log",
                 daemon=True,
             ).start()
