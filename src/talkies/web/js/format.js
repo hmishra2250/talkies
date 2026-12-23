@@ -14,6 +14,11 @@ function fmtPct(v) {
   return `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
 }
 
+// In the set if it wasn't, out of it if it was.
+function flip(set, value) {
+  if (!set.delete(value)) set.add(value);
+}
+
 function plural(n, word) {
   return Number(n) === 1 ? word : `${word}s`;
 }

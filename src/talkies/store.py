@@ -956,6 +956,21 @@ class TranscriptStore:
         # Again as every other reader asks it: SQLite can't read all the JSON Python can.
         return [row for row in map(dict, rows) if not is_private(row)]
 
+    def said_next_to(self, day: date, *, before: bool = False) -> str | None:
+        """When the first thing kept from the start of ``day`` on was said, or the last before."""
+
+        midnight = datetime(day.year, day.month, day.day).astimezone().isoformat()
+        sign, order = ("<", "DESC") if before else (">=", "ASC")
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT created_at FROM transcripts
+                    WHERE {self._NOT_EMPTY} AND {self._NOT_DISCARDED}
+                    AND julianday(created_at) {sign} julianday(?)
+                    ORDER BY julianday(created_at) {order} LIMIT 1""",
+                (midnight,),
+            ).fetchone()
+        return str(row[0]) if row else None
+
     # Finding by meaning (meaning.py). Every read and write of the numbers asks again whether
     # Ask may read the meeting: one made private while its lines were read is never kept.
 

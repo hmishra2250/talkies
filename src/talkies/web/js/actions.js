@@ -32,7 +32,7 @@ function goBack() {
     go(S.backTo || "settings");
     return true;
   }
-  if (S.page === "todos") {
+  if (["todos", "day"].includes(S.page)) {
     go("home");
     return true;
   }

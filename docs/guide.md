@@ -77,6 +77,30 @@ Meetings you marked private are never on Home or in the list, nor are discarded 
 in **Insights**. The last line says whether anything of yours has left this computer, and links to
 the record.
 
+### Your day, and an update made of it
+
+**Your day** shows yesterday as you said it: each meeting with what it decided, each voice note, and
+your dictations by app, those close together folded into one line. The arrows go to the day before
+or after that has something on it (← and → too), and **7 days** shows a week.
+
+Beside it is an update to paste into a stand-up: the decisions of that day's meetings, the to-dos
+you ticked that day, and what is still yours to do, each with the meeting it comes from. Clear a
+box to leave a line out; the plus beside a dictation adds it. **Copy as an update** (C) copies it
+as plain lines:
+
+```text
+Yesterday
+- Launch stays on January 20 (Weekly planning)
+- Fix the export (Weekly planning)
+
+Still to do
+- Send Leo the release list (Weekly planning)
+```
+
+No model writes any of this, so nothing in it was made up. Decisions and to-dos come from write-ups,
+so a meeting without one is only named. Private items are left out, and the page says how many. A
+to-do ticked before this version counts as done, but not as done on a certain day.
+
 ### By keyboard, and with bigger text
 
 A page can be drawn again while you use it, as a dictation arrives or a recording begins. The field

@@ -1395,3 +1395,53 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
 .trip .app-n.err { color: var(--danger); }
 .limits { padding-left: 18px; }
 .limits li + li { margin-top: 4px; }
+
+/* ---------- A day (day.js) ---------- */
+
+.day-page { max-width: 1040px; }
+.day-head { display: flex; align-items: center; gap: 16px; margin: 4px 0 20px; }
+.day-head > div { flex: 1; min-width: 0; }
+.day-head h2 { margin: 0; font-family: var(--display, inherit); font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
+.day-head p { margin: 2px 0 0; color: var(--ink2); }
+.day-go { display: flex; gap: 2px; }
+.day-go .flip { transform: scaleX(-1); }
+.day-cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; align-items: start; }
+.day-cols > aside { position: sticky; top: 8px; }
+.day-list { list-style: none; margin: 0; padding: 0; }
+.day-of { margin: 20px 0 4px; font-size: 13px; line-height: 18px; font-weight: 600; }
+.day-of:first-child { margin-top: 0; }
+.day-item { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 16px; padding: 8px 0; border-top: 1px solid var(--hair); }
+.day-item:first-child { border-top: 0; }
+.day-when { color: var(--ink2); font-size: 12px; line-height: 20px; overflow: hidden; }
+.day-when > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-when > span { margin-top: -2px; color: var(--ink3); line-height: 16px; }
+.day-open { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: 20px; text-align: left; border-radius: 6px; }
+.day-open b { font-weight: 600; }
+.day-open .say, .day-open b { display: block; }
+.day-open .one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-first { display: block; color: var(--ink2); font-size: 12px; line-height: 16px; }
+.day-more { display: flex; align-items: center; gap: 4px; color: var(--ink2); font-size: 12px; line-height: 16px; }
+.day-more svg { width: 12px; height: 12px; transform: rotate(-90deg); }
+[aria-expanded="true"] > .day-more { line-height: 20px; }
+[aria-expanded="true"] > .day-more svg { transform: none; }
+.day-line { display: flex; align-items: flex-start; gap: 8px; }
+.day-lines { list-style: none; margin: 4px 0 0; padding: 0; }
+.day-lines li { padding: 4px 0; }
+.day-add { flex: none; margin-top: -4px; color: var(--ink3); }
+.day-add:hover, .day-add[aria-pressed="true"] { color: var(--accInk); }
+.day-dec { margin: 4px 0 0; padding-left: 16px; line-height: 20px; }
+.day-dec li::marker { color: var(--ink3); }
+.day-up h3 { margin: 0; font-size: 15px; line-height: 20px; font-weight: 600; }
+.day-up h4 { margin: 16px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink2); }
+.day-up ul { list-style: none; margin: 0; padding: 0; }
+.day-up label { display: flex; gap: 8px; padding: 4px 0; line-height: 20px; }
+.day-up label .check { flex: none; margin-top: 3px; }
+.day-from { margin-top: 8px; color: var(--ink2); font-size: 12px; line-height: 16px; }
+h4 + ul > .day-from:first-child { margin-top: 0; }
+.day-go .icon-btn:disabled { opacity: 0.35; }
+.day-up label.off { color: var(--ink3); }
+.day-up .acts { margin-top: 16px; }
+@media (max-width: 900px) {
+  .day-cols { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .day-cols > aside { order: -1; position: static; }
+}

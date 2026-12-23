@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief, meeting_recall, retention
+from . import brief, day, meeting_recall, retention
+from .looking import Looking
 from .platform import IS_MACOS
 
 # What the page asks for: path -> daemon command.
@@ -21,6 +23,8 @@ READS = {
     "/api/home": "home_recall",
     # Every to-do of the same meetings, done ones too: the list Home's few open (todos.js).
     "/api/todos": "home_todos",
+    # A day as it was said, and an update made of it (day.js): ?first=2026-12-23&days=1.
+    "/api/day": "home_day",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -34,6 +38,8 @@ WRITES = {
     # {"confirmed"} once told what it deletes now.
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
+    # The update of a day, as the user left it: {"text"}.
+    "/api/day/copy": ("copy_update", ("text",)),
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
 }
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
@@ -160,6 +166,33 @@ def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True, "items": items, "days": meeting_recall.RECENT_DAYS}
 
 
+def _home_day(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    days = min(31, max(1, int(request.get("days") or 1)))
+    today = datetime.now().astimezone().date()
+    try:
+        first = date.fromisoformat(str(request.get("first") or today.isoformat()))
+    except ValueError:
+        raise ValueError("That is no day Talkies can read") from None
+    period = Looking(since=first, until=first + timedelta(days=days))
+    rows = service.store.search(limit=500, looked=period, include_discarded=False)
+    since = meeting_recall.period(day.between(first, days)[1])
+    said = day.said(rows, service.store.written_since(since), first=first, days=days)
+    # The nearest day with anything on it, each way: past an empty weekend at one press.
+    near = {
+        "before": day.dated(service.store.said_next_to(first, before=True)),
+        "after": day.dated(service.store.said_next_to(first + timedelta(days=days))),
+    }
+    return {"ok": True, "today": today.isoformat(), **near, **said}
+
+
+def _copy_update(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    text = str(request.get("text") or "").strip()
+    if not text:
+        raise ValueError("There is nothing to copy")
+    service.injector.inject(text, paste=False)
+    return {"ok": True, "chars": len(text)}
+
+
 def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     meeting_id = int(request.get("meeting_id") or 0)
     text = str(request.get("text") or "").strip()
@@ -176,7 +209,13 @@ def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
         summary = brief.tick(str(metadata.get("summary") or ""), text, done)
         if summary is None:
             raise ValueError("Its write-up has changed since: open the meeting to see it")
-        service.store.update_metadata(meeting_id, {"summary": summary})
+        # When, for the update of the day it was done (day.py).
+        ticked = metadata.get("ticked")
+        ticked = {**ticked} if isinstance(ticked, dict) else {}
+        ticked.pop(text, None)
+        if done:
+            ticked[text] = datetime.now().astimezone().isoformat(timespec="seconds")
+        service.store.update_metadata(meeting_id, {"summary": summary, "ticked": ticked})
     # Outside it: this reads the newest write-up itself, under the note's own lock.
     note_error = service._sync_note(meeting_id)
     return {"ok": True, "done": done, **({"note_error": note_error} if note_error else {})}
@@ -191,6 +230,8 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "set_retention": _set_retention,
     "home_recall": _home_recall,
     "home_todos": _home_todos,
+    "home_day": _home_day,
+    "copy_update": _copy_update,
     "tick_action": _tick_action,
 }
 

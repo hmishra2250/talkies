@@ -1574,7 +1574,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
     def _handle_api_get(self, path: str, query: dict[str, list[str]]) -> None:
         context = self.server.context
         if path in window_home.READS:
-            self._send_json(context.command({"command": window_home.READS[path]}))
+            asked = {key: _first(query, key) for key in ("first", "days") if key in query}
+            self._send_json(context.command({"command": window_home.READS[path], **asked}))
             return
         if path == "/api/notes-model":
             self._send_json(self.server.context.command({"command": "notes_model"}))

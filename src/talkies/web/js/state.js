@@ -19,6 +19,9 @@ const S = {
   // All of them (todos.js): { text, done, whose, meeting_id, title, created_at, turned }, and
   // which are shown.
   todos: { items: null, days: 0, mine: true, done: false },
+  // The day shown (day.js) as the service gave it, and what the user did there: which lines are
+  // left out of the update, which dictations are added to it, which stretches are open.
+  day: { first: "", days: 1, loaded: false, out: new Set(), added: new Set(), open: new Set() },
   // Setting up (setup.js): what the service says, and which step is open. setupOpen: opened again
   // from Settings, whatever the service says.
   setup: undefined,
@@ -143,9 +146,9 @@ function go(page) {
 function route() {
   const key = window.location.hash.slice(1);
   // "live", the live panel's page, has no place in the sidebar; nor has "left", which opens
-  // from Settings and Home and goes back to whichever it was, nor "todos", which Home opens.
+  // from Settings and Home and goes back to whichever it was, nor "todos" and "day", which Home opens.
   const from = S.page;
-  S.page = NAV.some((n) => n[0] === key) || ["live", "left", "todos"].includes(key) ? key : "home";
+  S.page = NAV.some((n) => n[0] === key) || ["live", "left", "todos", "day"].includes(key) ? key : "home";
   S.editing = false;
   S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
@@ -227,6 +230,8 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "todos") {
       await loadTodos();
+    } else if (page === "day") {
+      await loadDay();
     } else if (page === "dictionary") {
       await Promise.all([fresh ? loadSettings() : null, loadMisspelled()]);
     } else if (page === "modes") {

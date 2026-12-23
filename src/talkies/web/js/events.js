@@ -66,6 +66,23 @@ async function onClick(event) {
     case "todo-state":
       showTodos({ done: target.dataset.value === "done" });
       break;
+    case "day-go":
+      await openDay(target.dataset.first, S.day.days);
+      break;
+    case "day-span":
+      await openDay("", Number(target.dataset.value));
+      break;
+    case "day-fold":
+      flip(S.day.open, target.dataset.key);
+      updateDay();
+      break;
+    case "day-add":
+      flip(S.day.added, Number(target.dataset.id));
+      updateDay();
+      break;
+    case "day-copy":
+      await copyDay();
+      break;
     case "insight-range":
       await setRange(Number(target.dataset.value));
       break;
@@ -651,6 +668,11 @@ function onChange(event) {
   if (event.target.dataset.input === "home-tick") {
     tickAction(event.target);
     return;
+  } else if (event.target.dataset.input === "day-line") {
+    const { key, id } = event.target.dataset;
+    if (id) S.day.added.delete(Number(id)); // one added by hand is simply no longer there
+    else flip(S.day.out, key);
+    updateDay();
   }
   if (event.target.dataset.input === "todo-tick") {
     tickTodo(S.todos.items?.[Number(event.target.dataset.index)], Boolean(event.target.checked));
@@ -944,6 +966,10 @@ async function onSubmit(event) {
 
 function onKey(event) {
   if (rowKey(event) || seekKey(event)) return;
+  if (S.page === "day" && !event.target.closest?.("input, textarea, select") && dayKeys(event)) {
+    event.preventDefault();
+    return;
+  }
   if (event.target.dataset.input !== "draft") return;
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

@@ -50,6 +50,7 @@ const IC = {
   down: '<path d="m6 9 6 6 6-6"/>',
   filter: '<path d="M4 6h16M7 12h10M10 18h4"/>',
   back: '<path d="m15 6-6 6 6 6"/>',
+  plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
   share: '<path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6"/>',
 };
@@ -134,4 +135,4 @@ const NAV = [
 // A page by the name its skin gives it: every text that names the settings page says
 // pageLabel("settings"), since it is Preferences in a GNOME window and Settings on a Mac.
 const pageLabel = (key) =>
-  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : key === "todos" ? "To-dos" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : key === "todos" ? "To-dos" : key === "day" ? "Your day" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";

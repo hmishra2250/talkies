@@ -137,12 +137,17 @@ def todos(
         if not summary or when is None or when < since or (until and when >= until):
             continue
         others = people(metadata)
+        ticked = metadata.get("ticked")
+        ticked = ticked if isinstance(ticked, dict) else {}
         for text, done in brief.sections(summary)["actions"]:
             if text.casefold() in seen:
                 continue
             seen.add(text.casefold())
             owner = whose(text, names, others)
-            items.append({"text": text, "done": done, "whose": owner, **_source(row, metadata)})
+            item = {"text": text, "done": done, "whose": owner, **_source(row, metadata)}
+            if done and ticked.get(text):
+                item["ticked"] = ticked[text]
+            items.append(item)
     return items
 
 
