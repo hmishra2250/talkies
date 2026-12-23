@@ -4429,6 +4429,9 @@ class TalkiesService:
         if not isinstance(record, dict) or not isinstance(record.get("original"), str):
             raise ValueError("That dictation wasn’t rewritten")
         original = record["original"]
+        # The three versions are of the sentence alone: what was copied while it was said stays
+        # under whichever is chosen, and no model is given it here either.
+        copied = while_talking.split(str(row.get("text") or ""), metadata.get("copied"))[1]
         if action == "undo":
             text, record = original, {**record, "undone": True}
         elif action == "use":
@@ -4474,6 +4477,7 @@ class TalkiesService:
                 announce=False,
                 profile=own,
                 item=_left_item(row),
+                keep=while_talking.numbers(metadata.get("copied")) if copied else (),
             )
             assert result is not None
             if problem := _changed_since(row, self.store.get(transcript_id)):
@@ -4481,13 +4485,14 @@ class TalkiesService:
             if result.held and (record.get("fallback") or record.get("undone")):
                 # Held back again: the text stays as spoken, beside the newest version.
                 self.store.update_metadata(transcript_id, {"transform": result.metadata})
-                return {"ok": True, "transcript_id": transcript_id, "text": original}
+                return {"ok": True, "transcript_id": transcript_id, "text": original + copied}
             if result.fallback:
                 # The row keeps what it had: a failed retry changes nothing.
                 return {"ok": False, "error": f"Not rewritten: {result.fallback}"}
             text, record = result.text, result.metadata
         else:
             raise ValueError(f"Not an action: {action}")
+        text = text.rstrip() + copied if copied else text
         # Every other key as the row has it when written (a name given meanwhile stays).
         updated = self.store.update_transcription(
             transcript_id,
@@ -8766,6 +8771,12 @@ class TalkiesService:
                     return self.stepback.step(1 if command == stepback.BACK else -1)
             except (ValueError, sqlite3.Error) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command == while_talking.DROP:
+            # A click on a copy's chip. Outside the lock: refused as busy while the dictation
+            # before is transcribed, what the user took out would be pasted all the same.
+            copies = getattr(self.active, "copies", None)
+            which = str(request.get("copy", ""))
+            return {"ok": copies is not None and which.isdigit() and copies.drop(int(which))}
         if command in {"pause", "resume", "toggle_pause"}:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
@@ -9111,9 +9122,6 @@ class TalkiesService:
                 return self._end()
             if command == "undo_paste":
                 return self.undo_paste()
-            if command == while_talking.DROP:
-                copies = self.active.copies if self.active is not None else None
-                return {"ok": copies is not None and copies.drop(int(request.get("copy", -1)))}
             if command in {"paste_here", "paste_back"}:
                 return self.paste_held(back=command == "paste_back")
             if command == "leave_held":

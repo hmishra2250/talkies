@@ -4,12 +4,14 @@ alone in doubt, and what is never taken from the clipboard. No real clipboard is
 from __future__ import annotations
 
 import json
+import threading
 import types
 
 import pytest
 from test_service import FakeCloudProvider, service
 
 from talkies import finishing, macos_pasteboard, transforms, while_talking
+from talkies.daemon import Daemon
 from talkies.while_talking import Copied, Said
 
 TEXT = "public.utf8-plain-text"
@@ -436,6 +438,35 @@ def dictate(tmp_path, monkeypatch, board):
     return run
 
 
+def test_a_click_on_a_chip_counts_while_the_dictation_before_is_finished(
+    dictate, board, monkeypatch
+) -> None:
+    instance = dictate.service
+    instance.handle({"command": "start", "mode": "dictation"})
+    copies = instance.active.copies
+    board.put(text="secret plan")
+    copies.look()
+    done = threading.Event()
+    handle = instance.handle
+
+    def told(request: dict) -> dict:
+        try:
+            return handle(request)
+        finally:
+            done.set()
+
+    monkeypatch.setattr(instance, "handle", told)
+    chip = while_talking.shown(copies.found)["chips"][0]
+    daemon = types.SimpleNamespace(service=instance)
+    with instance._operation_lock:  # held by whatever is still being finished
+        Daemon._pill_action(daemon, f"{while_talking.DROP}:{chip['key']}")
+        assert done.wait(5)
+        assert copies.found == []
+    assert handle({"command": while_talking.DROP, "copy": "nothing"}) == {"ok": False}
+    handle({"command": "cancel"})
+    assert handle({"command": while_talking.DROP, "copy": "0"}) == {"ok": False}
+
+
 def _row(instance, answer) -> tuple[dict, dict]:
     row = instance.store.get(answer["transcript_id"])
     return row, json.loads(row["metadata_json"])
@@ -510,6 +541,37 @@ def test_a_rewrite_never_sees_what_was_copied_and_has_to_keep_the_numbers(
     assert not any("_cache" in prompt or "cached" in prompt for prompt in given)
 
 
+def test_the_copies_stay_under_whichever_version_history_is_asked_for(dictate, monkeypatch) -> None:
+    instance = dictate.service
+    given: list[str] = []
+    answers = iter(
+        [
+            "Why does [1] return null if [2] is set?",
+            "Why is [1] null when [2] is set?",
+            "Why is it null?",
+        ]
+    )
+    monkeypatch.setattr("talkies.daemon.find_model", lambda *_a, **_k: types.SimpleNamespace(
+        model="m", server="here"))  # fmt: skip
+    monkeypatch.setattr(
+        "talkies.daemon.chat",
+        lambda _local, system, prompt, **_o: given.append(system + prompt) or next(answers),
+    )
+    instance.config.behavior.check_edits = False
+    instance.config.named_transforms = {"Shorter": "Make this shorter."}
+    copies = (1.2, "self._cache.get(key)"), (3.2, "Use cached results")
+    ident = dictate(ASKED, *copies, transform="Shorter")["transcript_id"]
+    under = WHOLE.partition("\n\n")[2]
+    text = lambda: str(instance.store.get(ident)["text"])  # noqa: E731
+    assert instance.transform_transcript(ident, "undo")["text"] == text() == WHOLE
+    instance.transform_transcript(ident, "retry")
+    assert text() == f"Why is [1] null when [2] is set?\n\n{under}"
+    # Rewritten without its numbers: nothing changes.
+    assert not instance.transform_transcript(ident, "retry")["ok"]
+    assert text() == f"Why is [1] null when [2] is set?\n\n{under}"
+    assert len(given) == 3 and not any("_cache" in prompt for prompt in given)
+
+
 def test_a_company_gets_the_sentence_and_not_the_copies(dictate, monkeypatch) -> None:
     instance = dictate.service
     cloud = FakeCloudProvider()
@@ -550,6 +612,10 @@ def test_a_spoken_edit_leaves_the_copies_alone(dictate, monkeypatch) -> None:
     answer = dictate("Change Tuesday to Wednesday")
     assert answer["status"] == "edited", answer
     assert replaced == ["Send [1] on Wednesday\n\n[1] Safari: Tuesday is a holiday"]
+    row = instance.store.recent(1)[0]
+    assert row["text"] == replaced[0]
+    back = instance.transform_transcript(row["id"], "undo_edit")
+    assert back["text"] == "Send [1] on Tuesday\n\n[1] Safari: Tuesday is a holiday"
 
 
 def test_a_fix_to_what_was_copied_is_not_learnt(dictate, monkeypatch) -> None:

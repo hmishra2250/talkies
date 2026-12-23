@@ -20,7 +20,7 @@ serve.apart(Path(sys.argv[1]))
 import av
 opened = []
 av.open = lambda *args, **kwargs: opened.append((args, kwargs))
-from talkies import capture, first_run, mic, mic_meter
+from talkies import capture, first_run, macos_pasteboard, mic, mic_meter
 from talkies.audio import AudioError
 from talkies.config import AudioConfig
 serve.quiet()
@@ -43,6 +43,12 @@ for _ in range(40):
 meter.stop()
 assert level["state"] == "listening", level
 assert not opened, opened
+try:
+    macos_pasteboard.mark()
+except RuntimeError as exc:
+    assert "clipboard" in str(exc)
+else:
+    raise AssertionError("the demo looks at the clipboard")
 print("sealed")
 """
 

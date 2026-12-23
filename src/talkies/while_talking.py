@@ -548,6 +548,13 @@ def markers(found: Iterable[Copied]) -> tuple[str, ...]:
     return tuple(marker(number) for number, one in enumerate(found, 1) if one.placed)
 
 
+def numbers(kept: object) -> tuple[str, ...]:
+    """The same from a dictation's record in History (its "copied")."""
+
+    kept = kept if isinstance(kept, list) else []
+    return tuple(marker(number) for number, one in enumerate(kept, 1) if one.get("placed"))
+
+
 def lost(wanted: Sequence[str], text: str) -> bool:
     """Whether a rewrite dropped one of the numbers, wrote one twice, or made one up."""
 

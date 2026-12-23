@@ -243,6 +243,42 @@ haven't left yet; what is being sent is stopped.
 On Linux, a text that is ready while you hold the talk key is pasted when you let go, if that key
 is a modifier such as Right Ctrl: pasting presses Ctrl+V, which the held key would change.
 
+### Copy while you talk
+
+"Why does *this* return null when *this* is set?" Whoever reads that can't see either. With
+**Settings › Speech › Adds what you copy while you talk** (`behavior.copy_while_talking`; on a Mac,
+off by default), select something and press ⌘C as you say "this", "these", "that", "those" or
+"here" (यह, ये, इस, यहाँ). Each copy becomes a number there, and what you copied follows:
+
+```
+Why does [1] return null when [2] is set?
+
+[1] client.py, Visual Studio Code: return self._cache.get(key)
+
+[2] Safari: Use cached results
+```
+
+- **Which word.** The one you said within a second and a half before the copy or two seconds after
+  it. If two are about as near, or none is, the sentence stays as you said it, and the copy is only
+  listed under it. Parakeet says when each word was spoken; with the other models that is worked
+  out from the sound, for up to 30 seconds of speech. Two copies at one word are both kept. "This
+  function" stays, with the number after it. Exact mode never changes your words: the copies are
+  listed.
+- **On the pill.** A chip appears above the pill for each copy, with the file or the app it is
+  from. Click it to leave that copy out. Up to nine copies, and the first 40 lines of each: a copy
+  that was cut says so on its chip and in the text.
+- **What is taken.** Text, and the paths of files copied in Finder. Not pictures, not what a
+  password manager copies or marks as secret, nothing from your other devices, nothing copied in
+  Talkies' own window or while a dictation is paused. The clipboard is looked at only while a
+  dictation is being recorded, and read only when something new is on it. Afterwards it holds what
+  you copied last, as ever.
+- **What is sent.** If a rewrite is on (Polished, a mode's instruction, a transform), the model gets
+  your sentence with its numbers, not what you copied. If it loses a number, your own words are
+  pasted. History keeps the text as it was pasted, copies too, and whatever you let read your
+  dictations there reads those as well. **Transcribe again** puts the numbers back.
+- It is off until you turn it on, as you may copy something for another reason while you talk, and
+  the text may be for somebody who shouldn't see that.
+
 ### The pill
 
 The pill shows what Talkies is doing: listening, working, and where the words went. On a Mac it
@@ -2050,6 +2086,7 @@ Useful defaults:
 | `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
+| `behavior.copy_while_talking` | `false` | macOS: what you copy while you dictate goes into the text, at the "this" you copied it at (see [Copy while you talk](#copy-while-you-talk)) |
 | `behavior.dictation_text` | `"whole"` | Where a long dictation gets its text. As you speak, Talkies transcribes it in pieces of about 24 seconds, or 12 on a slower computer; a dictation shorter than that is transcribed once, in one go. `"whole"` transcribes a longer one again in one go once you let go, if that is expected to add under 0.3 seconds to the wait, and joins the pieces otherwise; the log says which. `"pieces"` always joins them. `"pauses"`, on Linux only, also transcribes everything said so far (up to 25 seconds) at each pause, so that the text is ready if you let go without saying more; it sends the speech model about twice as much audio, which costs battery. In a comparison on real dictations the whole had fewer word errors than the pieces, with Whisper and with Parakeet, counted against other models' transcripts and not a person's. Whisper and Parakeet only |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
