@@ -62,6 +62,7 @@ function todoChoice(action, label, options, current) {
 }
 
 function mountTodos() {
+  S.dueOpen = "";
   nodes.page.innerHTML = '<div class="form"><div data-region="todo-head"></div><div data-region="todo-list"></div></div>';
 }
 

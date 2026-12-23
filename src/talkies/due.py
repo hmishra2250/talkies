@@ -111,9 +111,11 @@ _NOT_WHEN = re.compile(
 _NOT = re.compile(r"\b(?:not|never|don't|won't|earlier|later|sooner|from)$", re.IGNORECASE)
 # Another day beside it: "Thursday or Friday", "Monday to Wednesday", "the 12th/13th".
 _ONE_OF = re.compile(
-    rf"\s*(?:\b(?:or|and|to|through|till|until)\b|[/–—-])\s*(?:(?:by|on|the|next|this|maybe) )*"
+    r"[,(]?\s*\(?(?:\b(?:or|and|to|through|till|until)\b|[/–—-])\s*"
+    r"(?:(?:by|on|the|next|this|maybe) )*"
     rf"(?:{_WD}|{_MONTH}|(?i:tomorrow|today|later|so|two|three)\b|\d)"
 )
+_OR_LATER = re.compile(r",? (?:at (?:the )?earliest|onwards?)\b", re.IGNORECASE)
 _GOES_ON = re.compile(
     r"\s*(?:$|[.,;:!?)\]–—]|- |(?:at|by|morning|afternoon|evening|night|noon|midday|midnight|eod"
     r"|cob|latest|first thing|and|so|then|if|when|once|to|with|for|because|unless|before|after"
@@ -136,6 +138,14 @@ _SORTS_OUT = re.compile(
     re.IGNORECASE,
 )
 _NUMBER = re.compile(r" \d{1,2}(?![\d:]| ?(?:am|pm|h)\b)", re.IGNORECASE)
+_NOT_TO = re.compile(r"\b(?:do not|don't|never|must not|won't)\b(?! forget)", re.IGNORECASE)
+# "Book a table on Friday", "back on Monday": the day of the table, not of the booking.
+_OF_THE_THING = re.compile(
+    r"(?:(?:re)?book|reserve|(?:re)?schedule|arrange|organi[sz]e|set up|plan|cancel|confirm|move"
+    r"|postpone|push|shift|announce|invite|buy|block|find (?:a )?time|be|out|off|away|back)\b"
+    r"(?! (?:to|in touch|in contact)\b)",
+    re.IGNORECASE,
+)
 _EVERY = re.compile(r"\b(?:each|every)\b|\bof (?:the )?month\b", re.IGNORECASE)
 _O_CLOCK = re.compile(r" (?:at \d|(?:morning|afternoon|evening|noon)\b)", re.IGNORECASE)
 _SEND_IT = re.compile(r"\b(?:it|them|me|us|back|out|over)$", re.IGNORECASE)
@@ -158,7 +168,7 @@ def read(text: str, held: datetime, until: datetime | None = None) -> Due | None
     its words don't say so for certain."""
 
     text = _TIMES.sub("", " ".join(text.replace("’", "'").replace("\u00a0", " ").split()))
-    text = _in_english(text)
+    text = _in_english(re.sub(r"\*+|[\"“”]", "", text))
     day = held.date()
     found = _read(text, day)
     if found and held.hour < NIGHT and _read(text, day - _ONE) != found:
@@ -175,7 +185,9 @@ def _read(text: str, said: date) -> Due | None:
     for mention in _MENTION.finditer(text, begins):
         before = re.split(r"[.;!?] ", text[begins : mention.start()])[-1].rstrip()
         after = text[mention.end() :]
-        if _NOT.search(before) or _ONE_OF.match(after) or _EVERY.search(after):
+        if _NOT.search(before) or _NOT_TO.search(before):
+            return None
+        if _ONE_OF.match(after) or _OR_LATER.match(after) or _EVERY.search(after):
             return None
         if mention["weekday"] and not mention["dated"] and _NUMBER.match(after):
             return None  # "Thursday 31"
@@ -198,6 +210,9 @@ def _is_when(mention: re.Match[str], before: str, after: str) -> bool:
     if re.match(r" week\b", after):  # "Thursday week"
         return False
     at_event = bool(_AT_EVENT.match(after))
+    apart = not before or before[-1] in ",.(–—-:"
+    if re.match(r"due|deadline", mention["by"] or "", re.IGNORECASE) and not apart:
+        return False  # "the invoice due Friday"
     theirs = after.startswith("'")
     if mention["by"] or mention["before"]:
         numbered = mention["nth"] or mention["date"]  # "by the 3rd review" is no third of a month
@@ -207,17 +222,22 @@ def _is_when(mention: re.Match[str], before: str, after: str) -> bool:
         return not theirs and bool(not loose or _GOES_ON.match(after))
     if theirs or not _GOES_ON.match(after):
         return False
-    if _AFTER_EVENT.search(before) or _AFTER_PAST.search(before) or _NOT_WHEN.search(before):
+    if _LATEST.match(after) and not mention["on"]:
+        return True
+    words = before.rstrip(" ,(–—-:")
+    if (
+        _OF_THE_THING.match(before)
+        or _AFTER_EVENT.search(words)
+        or _AFTER_PAST.search(before)
+        or _NOT_WHEN.search(before)
+    ):
         return False
     if mention["on"]:
         return not mention["span"]
     if mention["end"] or mention["ended"]:
         return True
-    apart = not before or before[-1] in ",(–—-:"
     if apart and (mention["weekday"] or mention["date"] or mention["iso"] or mention["then"]):
-        return bool(before and re.match(r"\)|\.?$|,", after)) or bool(_LATEST.match(after))
-    if _LATEST.match(after):
-        return True
+        return bool(before and re.match(r"\)|\.?$|,", after))
     plain = (
         mention["date"] or mention["iso"] or mention["nth"] or mention["weekend"] == "the weekend"
     )
@@ -259,7 +279,7 @@ def _named(mention: re.Match[str], said: date) -> Due | None:
         day = _end(part["end"].lower(), said)
     elif part["rel"]:
         rel = part["rel"].lower()
-        day = said + _ONE * (2 if "after" in rel else rel == "tomorrow")
+        day = said + _ONE * (2 if "after tomorrow" in rel else rel == "tomorrow")
     elif part["count"]:
         count = part["count"].lower()
         many = 1 if count == "a" else int(count) if count.isdigit() else _NUMBERS.index(count) + 1
