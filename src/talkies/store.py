@@ -11,7 +11,7 @@ import shutil
 import sqlite3
 import threading
 import wave
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -37,7 +37,7 @@ VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
 # Talkies can still open it: it reads the columns it knows and never sees the rest.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 MAX_FOLDER_NAME = 60
 MAX_FOLDER_RULE = 100
 # What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
@@ -318,6 +318,8 @@ class TranscriptStore:
             since = connection.execute("SELECT 1 FROM meta WHERE key = 'written_over_since'")
             self.has_remains = since.fetchone() is None
             version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version < 3:  # folded without the names of those invited (_about)
+                connection.execute("DELETE FROM search_about")
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
@@ -484,6 +486,10 @@ class TranscriptStore:
         CASE WHEN json_valid(metadata_json) THEN CAST((
             SELECT group_concat(json_extract(value, '$.name'), char(10))
             FROM json_each(metadata_json, '$.voices') WHERE type = 'object') AS BLOB) END,
+        CASE WHEN json_valid(metadata_json) THEN CAST((
+            SELECT group_concat(json_extract(value, '$.name'), char(10))
+            FROM json_each(metadata_json, '$.calendar.attendees')
+            WHERE type = 'object') AS BLOB) END,
         CASE WHEN json_valid(metadata_json) THEN
             CAST(json_extract(metadata_json, '$.summary') AS BLOB) END,
         CASE WHEN json_valid(metadata_json) THEN
@@ -692,6 +698,8 @@ class TranscriptStore:
         folder: int | str | None = None,
         include_discarded: bool | None = None,
         about: bool = False,
+        ids: Sequence[int] | None = None,
+        brief: bool = False,
     ) -> list[dict[str, object]]:
         """Newest first, by when each was said. ``before_id`` (and ``before_at``, its
         ``created_at``) is the row the last page ended with. ``folder``: a folder's id, or "none"
@@ -701,12 +709,18 @@ class TranscriptStore:
         discarded is left out of it too, unless ``include_discarded`` says otherwise. History
         lists both, so a discarded item can be restored.
 
-        ``about``: look through titles, the names of voices, write-ups and the user's own notes
-        too. A store that only reads folds those not kept yet as it reads them; any other finds
-        these once they are kept (fill_about)."""
+        ``about``: look through titles, the names of voices and of those invited, write-ups and
+        the user's own notes too. A store that only reads folds those not kept yet as it reads
+        them; any other finds these once they are kept (fill_about).
+
+        ``ids``: only among these. ``brief``: all there are, whatever the limit, but only each
+        one's id: a row holds its whole transcript."""
 
         clauses: list[str] = [self._NOT_EMPTY]
         parameters: list[object] = []
+        if ids is not None:
+            clauses.append(f"id IN ({', '.join('?' * len(ids))})")
+            parameters.extend(ids)
         if recovery == "empty":
             clauses.append(
                 "status = 'failed' AND "
@@ -770,7 +784,7 @@ class TranscriptStore:
                 )
                 parameters.extend([before_id, before_id])
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        parameters.append(max(1, min(limit, 500)))
+        parameters.append(-1 if brief else max(1, min(limit, 500)))
         with self._connect() as connection:
             if recovery:
                 connection.create_function("talkies_audio_exists", 1, has_recording)
@@ -778,7 +792,7 @@ class TranscriptStore:
                 self._fold_unfolded(connection)
                 connection.create_function("talkies_fold", 2, _folded, deterministic=True)
                 if about and self.read_only:
-                    connection.create_function("talkies_about", 5, _about, deterministic=True)
+                    connection.create_function("talkies_about", 6, _about, deterministic=True)
                     if not self._has_search_about(connection):
                         none = "FROM (SELECT 0 AS transcript_id, '' AS words LIMIT 0)"
                         clauses = [clause.replace("FROM search_about", none) for clause in clauses]
@@ -802,7 +816,7 @@ class TranscriptStore:
             rows = connection.execute(
                 # By when it was said, not when it was added: an import from Wispr Flow and a
                 # recording recovered later add old items with new ids. As UTC: julianday.
-                f"{self._select(connection)}{where} "
+                f"{'SELECT id FROM transcripts' if brief else self._select(connection)}{where} "
                 "ORDER BY julianday(created_at) DESC, id DESC LIMIT ?",
                 parameters,
             ).fetchall()
@@ -2103,10 +2117,12 @@ def _about(mode: str, *parts: bytes | None) -> str:
     """What a search finds a meeting or note by beside its words, folded: the parts the window
     shows (found.py; read by _ABOUT_PARTS), each line apart so that no match spans two."""
 
-    title, names, summary, notes = (_readable(part or b"") for part in parts)
+    title, names, invited, summary, notes = (_readable(part or b"") for part in parts)
     lines = [*plain_lines(summary), *plain_lines(notes)]
     if mode == "meeting":
+        # A calendar can give an address as the name: no address is shown or looked through.
         shown = [title, *names.splitlines()]
+        shown += [name for name in invited.splitlines() if "@" not in name]
         lines = [" ".join(line.split()) for line in shown] + lines
     return SEARCH_SEPARATOR.join(fold(line) for line in lines)
 

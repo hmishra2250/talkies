@@ -249,3 +249,14 @@ def test_a_failure_while_idle_is_said_once_and_not_tried_over_and_over(monkeypat
     service.ready_search_if_idle()
     assert service._search_thread is done
     assert caplog.text.count("disk I/O error") == 1
+
+
+def test_what_an_earlier_talkies_kept_is_folded_again(store: TranscriptStore) -> None:
+    people = [{"name": "Dana Whitfield", "email": "dana@acme.example"}]
+    item = _save(store, title="Renewal", calendar={"attendees": people})
+    with sqlite3.connect(store.database) as connection:  # as 0.2.0 kept it: nobody invited
+        connection.execute("INSERT INTO search_about VALUES (?, 'renewal')", (item,))
+        connection.execute("PRAGMA user_version = 2")
+    assert _ids(store, "dana") == []
+    assert _ids(TranscriptStore(store.database), "dana") == [item]
+    assert _ids(TranscriptStore(store.database), "acme") == []  # an address isn't looked through

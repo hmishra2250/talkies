@@ -1743,6 +1743,7 @@ return {
   name: row({ where: "name", passage: ["", "Priya", " <P>"] }),
   notes: row({ where: "notes", passage: ["Ilse ", "writes", ""] }),
   mine: row({ where: "mine", passage: ["ring the ", "painter", ""] }),
+  invited: row({ where: "invited", passage: ["", "Dana", " <W>"] }),
   untitled: row(words, {}),
   failed: row(words, { ...titled, status: "failed" }),
   dictation: row(words, said),
@@ -1767,6 +1768,9 @@ return {
     assert result["notes"].endswith(f'{third}Ilse <mark class="at">writes</mark></span>')
     assert result["mine"].endswith(
         f'{third}My notes: ring the <mark class="at">painter</mark></span>'
+    )
+    assert result["invited"].endswith(
+        f'{third}Invited: <mark class="at">Dana</mark> &lt;W&gt;</span>'
     )
     assert result["untitled"].startswith(f'<span class="say">{match}{small}')
     assert "begins" not in result["untitled"]
