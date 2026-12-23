@@ -10,6 +10,7 @@ pill says that it didn't open. No microphone is held open beforehand to save the
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
@@ -103,12 +104,15 @@ class Hearing:
 
         self._opening.stop()
         self._told = self._told or self._opening.told
-        if self._told and self._active.mode != "meeting":
-            self._service.speakers.restore()  # other sound is quiet for the recording, not for this
         self._ended_before = len(self._service._input_endings())
         if kept:
             self._kept = growing_wav(self._active)
             self._kept.new(last=0.01)  # all of it counts as read
+        # Other sound is quiet for the recording, not for this. Last: the pause is to be shown,
+        # and what was said kept, whatever comes of it.
+        if self._told and self._active.mode != "meeting":
+            with contextlib.suppress(RuntimeError):  # no thread to be had: see stop_capture
+                self._service.speakers.restore()
 
     def resume(self, microphone: str) -> None:
         """Capturing goes on, and the wait for sound begins again: a headset may take seconds."""
