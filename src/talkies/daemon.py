@@ -37,6 +37,7 @@ from . import (
     edits,
     field_watch,
     finishing,
+    heard,
     importers,
     languages,
     live_speakers,
@@ -1289,8 +1290,16 @@ class TalkiesService:
             with self._warm_lock:
                 if not self._warm_again:
                     self._warming_thread = None  # the next ask starts a thread of its own
-                    return
+                    break
                 self._warm_again = False
+        # For a short, quiet dictation (heard.nothing_said). Not while one records: loading it
+        # holds up the other threads for moments, and a key could come late.
+        if (
+            self.transcriber.loaded
+            and self.active is None
+            and self.config.audio.sample_rate == heard.DETECTOR_RATE
+        ):
+            heard.get_ready()
 
     def should_release_model(self, now: float | None = None) -> bool:
         """Whether the speech model has been idle for as long as Settings keeps it, with nothing

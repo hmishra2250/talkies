@@ -122,6 +122,18 @@ def test_what_was_recorded_after_the_release_is_not_counted(tmp_path) -> None:
     assert heard.quiet_at_end(path, 0.35) == 0.0  # still speaking as the key came up
 
 
+def test_a_missing_voice_detector_is_no_failure_while_getting_ready(monkeypatch) -> None:
+    given = []
+
+    def broken(mono, rate):
+        given.append((len(mono), rate))
+        raise RuntimeError("no detector")
+
+    monkeypatch.setattr(heard, "find_speech", broken)
+    heard.get_ready()
+    assert given == [(8000, 16000)]
+
+
 # ---- through the service ---------------------------------------------------------------------
 
 
@@ -202,3 +214,32 @@ def test_how_long_after_the_last_word_the_key_was_let_go_is_kept(
     parts = sum(value for key, value in timing.items() if key not in {"total", "quiet"})
     assert timing["total"] >= parts - 0.01  # it is no part of the wait
     assert "let go 0.60 s after the last word" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("loads", "recording", "rate", "times"),
+    [
+        (True, False, 16000, 1),
+        (False, False, 16000, 0),  # no speech model: nothing to dictate with
+        (True, True, 16000, 0),  # a key is down
+        (True, False, 48000, 0),  # the detector is never asked
+    ],
+)
+def test_the_voice_detector_is_loaded_with_the_speech_model(
+    tmp_path, monkeypatch, loads, recording, rate, times
+) -> None:
+    class Cold(FakeTranscriber):
+        loaded = False
+
+        def load(self) -> None:
+            self.loaded = loads
+
+    ready = []
+    monkeypatch.setattr(heard, "get_ready", lambda: ready.append(True))
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(instance, "model_ready", lambda: True)
+    instance.transcriber = Cold()
+    instance.config.audio.sample_rate = rate
+    instance.active = object() if recording else None
+    instance._warm()
+    assert len(ready) == times

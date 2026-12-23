@@ -37,6 +37,7 @@ LOUD = 0.01
 CLICK = 0.06
 # The voice detector misses quiet words, so a recording is brought to this level for it.
 SPOKEN = 0.05
+DETECTOR_RATE = 16000  # the only one it takes; at any other nothing here asks it
 QUIET_RATIO = 0.06  # quiet, in a dictation: below this share of the loud parts of the speech
 
 
@@ -114,6 +115,18 @@ def nothing_said(path: Path) -> bool:
     if not 0 < seconds <= SHORT or longest_sound(mono, rate) >= LASTS:
         return False
     return not _spoken(mono, rate)
+
+
+def get_ready() -> None:
+    """Load the voice detector, for a thread nobody waits for. On a Linux laptop its first use in
+    a process took from a fifth of a second to over one, each later one a few milliseconds."""
+
+    import numpy as np
+
+    try:
+        find_speech(np.zeros(DETECTOR_RATE // 2, dtype=np.float32), DETECTOR_RATE)
+    except Exception:  # noqa: BLE001 - no voice detector: the rule stands alone
+        LOG.debug("Couldn't load the voice detector", exc_info=True)
 
 
 def _spoken(mono: Any, rate: int) -> bool:
