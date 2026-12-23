@@ -85,7 +85,9 @@ function privacyGroup(switches) {
   if (text) {
     rows.push(`<div class="fr"><span><b>What left ${where()}</b><span class="s">${esc(text)}</span></span><button type="button" class="link" data-page-link="left">See the record</button></div>`);
   }
-  return rows.length ? ["Privacy", rows] : null;
+  if (!rows.length) return null;
+  rows.push(`<div class="fr"><span><b>Your things</b><span class="s">Where everything is, all of it saved as a folder, and words and settings from another computer</span></span><button type="button" class="link" data-page-link="things">Open</button></div>`);
+  return ["Privacy", rows];
 }
 
 const YOURS = ["sent", "handed", "read"];

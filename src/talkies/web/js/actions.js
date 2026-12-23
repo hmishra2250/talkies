@@ -32,6 +32,10 @@ function goBack() {
     go(S.backTo || "settings");
     return true;
   }
+  if (S.page === "things") {
+    go("settings");
+    return true;
+  }
   if (["todos", "day"].includes(S.page)) {
     go("home");
     return true;

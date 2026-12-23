@@ -148,7 +148,7 @@ function route() {
   // "live", the live panel's page, has no place in the sidebar; nor has "left", which opens
   // from Settings and Home and goes back to whichever it was, nor "todos" and "day", which Home opens.
   const from = S.page;
-  S.page = NAV.some((n) => n[0] === key) || ["live", "left", "todos", "day"].includes(key) ? key : "home";
+  S.page = NAV.some((n) => n[0] === key) || ["live", "left", "things", "todos", "day"].includes(key) ? key : "home";
   S.editing = false;
   S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
@@ -228,6 +228,8 @@ async function load(page, { fresh = false } = {}) {
       await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
+    } else if (page === "things") {
+      await Promise.all([loadThings(), S.settings ? null : loadSettings()]);
     } else if (page === "todos") {
       await loadTodos();
     } else if (page === "day") {

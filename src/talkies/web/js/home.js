@@ -34,6 +34,8 @@ function mountPage() {
     mountTodos();
   } else if (S.page === "day") {
     mountDay();
+  } else if (S.page === "things") {
+    mountThings();
   } else {
     nodes.page.innerHTML = "";
   }
@@ -50,6 +52,7 @@ function updatePage() {
   else if (page === "left") draw(nodes.page, leftPage());
   else if (page === "todos") updateTodos();
   else if (page === "day") updateDay();
+  else if (page === "things") updateThings();
   else if (page === "history") updateHistory();
   else if (page === "dictionary") updateDictionary();
   else if (page === "shortcuts") updateShortcuts();

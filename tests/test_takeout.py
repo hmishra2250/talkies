@@ -4,6 +4,7 @@ import errno
 import json
 import shutil
 import stat
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_service import service
 
-from talkies import bring, companion, takeout
+from talkies import bring, companion, takeout, window_home
 from talkies.config import data_dir, state_dir
 
 SECRETS = ("hooks.slack.com/services/T0/B0/zzSECRETzz", "ntn_SECRETnotion", "ICSSECRET", "pw0rd")
@@ -283,3 +284,23 @@ def test_a_file_can_not_turn_on_what_sends_or_listens(tmp_path: Path, monkeypatc
     for nothing in ({}, None, [], {"recordings": [1]}):
         answer = daemon.handle({"command": "bring_look", "given": nothing})
         assert "nothing for Talkies in that file" in answer["error"]
+
+
+def test_talkies_ending_leaves_no_half_folder(tmp_path: Path, monkeypatch) -> None:
+    daemon, out = daemon_with_things(tmp_path, monkeypatch)
+    begun = threading.Event()
+
+    def slow(self, *_args):
+        begun.set()
+        while True:
+            self._check()
+            time.sleep(0.01)
+
+    monkeypatch.setattr(takeout._Writer, "_copy", slow)
+    assert daemon.handle({"command": "take_out", "folder": str(out)})["ok"]
+    assert begun.wait(5)
+    assert "(not finished)" in next(out.iterdir()).name
+    assert "taking everything out" in window_home.busy_with(daemon)
+    assert "already" in daemon.handle({"command": "take_out", "folder": str(out)})["error"]
+    daemon.takeout.close()
+    assert not list(out.iterdir()) and not window_home.busy_with(daemon)

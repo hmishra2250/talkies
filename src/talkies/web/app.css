@@ -1516,3 +1516,36 @@ html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
   .word-keys { display: none; }
   .words.snips .word > b { flex: 0 0 40%; }
 }
+
+/* ---------- Your things: where they are, out as a folder, and another computer's in (things.js) ---------- */
+
+[data-region^="things-"] { display: grid; gap: 12px; }
+[data-region="things-where"] { gap: 20px; }
+[data-region^="things-"] > * { margin: 0; min-width: 0; }
+[data-region="things-out"], [data-region="things-in"] { margin-top: 36px; }
+.things .acts { gap: 16px; margin: 0; }
+.out { padding: 16px; display: grid; gap: 12px; }
+.out p { margin: 0; }
+.out .acts { margin: 4px 0 0; }
+.out .s, .acts > .s { font-size: 12px; line-height: 16px; color: var(--ink2); }
+.out .warn { color: var(--danger); }
+.out .where { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 12px; }
+.out .where > * { justify-self: start; max-width: 100%; }
+.out .where > .field { width: 360px; }
+.oline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; line-height: 20px; }
+.oline .check { margin-top: 3px; }
+.oline .s { display: block; }
+.out .size { padding-top: 12px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+.out .open { line-height: 20px; color: var(--ink2); max-width: 72ch; }
+.out .open b { color: var(--ink1); font-weight: var(--ui-strong); }
+.came h3:first-child { margin-top: 0; }
+.out h3 { margin: 12px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink2); }
+.out .sh { margin-top: 0; }
+.out section + section { padding-top: 16px; border-top: 1px solid var(--hair); }
+.bring { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.bring li { padding: 4px 0; line-height: 20px; overflow-wrap: anywhere; }
+.bring b { font-weight: var(--ui-strong); }
+.bring .word-h { margin-left: 6px; }
+.bring .s { display: block; }
+.out kbd { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; }
+@media (max-width: 639px) { .out .where { grid-template-columns: minmax(0, 1fr); gap: 4px; } }

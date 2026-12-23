@@ -598,7 +598,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
-      if (!(await keepAction(action)) && !(await wordAction(action, target))) await setupAction(action, target);
+      if (!(await keepAction(action)) && !(await wordAction(action, target)) && !(await thingsAction(action, target))) await setupAction(action, target);
       break;
   }
 }
@@ -651,6 +651,8 @@ function onInput(event) {
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
+  } else if (kind === "things-folder") {
+    S.things.out.folder = event.target.value;
   } else if (wordInput(event.target)) {
     return;
   } else if (kind === "draft") {
@@ -661,6 +663,10 @@ function onInput(event) {
 
 function onChange(event) {
   if (keepChange(event.target)) return;
+  if (event.target.dataset.input?.startsWith("things-")) {
+    thingsChange(event.target);
+    return;
+  }
   if (event.target.dataset.input === "home-tick") {
     tickAction(event.target);
     return;
@@ -823,6 +829,12 @@ async function onSubmit(event) {
     await wordSubmit(words);
     return;
   }
+  const things = event.target.closest('[data-form="things-out"], [data-form="things-in"]');
+  if (things) {
+    event.preventDefault();
+    await (things.dataset.form === "things-out" ? startTakeOut() : bringIn());
+    return;
+  }
   if (event.target.closest('[data-form="home-ask"]')) {
     event.preventDefault();
     await askFromHome();
@@ -949,7 +961,7 @@ async function onSubmit(event) {
 }
 
 function onKey(event) {
-  if (rowKey(event) || seekKey(event) || wordKey(event)) return;
+  if (rowKey(event) || seekKey(event) || wordKey(event) || thingsKey(event)) return;
   if (S.page === "day" && !event.target.closest?.("input, textarea, select") && dayKeys(event)) {
     event.preventDefault();
     return;

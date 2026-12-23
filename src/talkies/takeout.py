@@ -536,7 +536,7 @@ class _Writer:
         where = "Mac" if IS_MACOS else "computer"
         left = "".join(f"  - {line}\n" for line in self._work.left)
         sound = (
-            f"The sound is beside its words, under the same name ({self._sounds:,} files). Any\n"
+            f"The sound is beside its words, under the same name ({self._sounds:,} in all). Any\n"
             "music or film player opens it.\n"
             if self._sounds
             else "No sound is in this folder.\n"

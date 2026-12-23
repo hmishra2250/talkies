@@ -100,6 +100,8 @@ MAY_CALL = {
     "deliver has the trip open around it",
     ("writeup.py", "_fetch_json"): "every address passes is_loopback first, and the port must be "
     "one this user listens on",
+    ("companion.py", "show_file"): "a folder of Talkies' own on this computer, or the one just "
+    "written: things.py knows which, and a page can only name them",
     ("gnome_window.py", "is_dashboard"): "127.0.0.1, no proxy, no redirects",
     ("macos_app.py", "_define_ui.open_url"): "System Settings, and links in the page, which has "
     "none that leave (test_the_window_reaches_only_this_computer)",
@@ -122,7 +124,8 @@ MAY_START = {
     ("cli.py", "xdg-open"): "Talkies' own window page, on this computer",
     ("cli.py", "gio"): "Talkies' own window page, on this computer",
     ("cli.py", "osascript"): "talkies doctor looks whether it is there",
-    ("companion.py", "open"): "open_target, whose callers are checked above",
+    ("companion.py", "open"): "open_target, whose callers are checked above, and show_file: "
+    "Finder at a folder of this Mac",
     ("companion.py", "xdg-open"): "open_target, whose callers are checked above",
     ("companion.py", "gio"): "open_target, whose callers are checked above",
     ("hush.py", "osascript"): "the sound output's mute, and pausing the players on this Mac",
