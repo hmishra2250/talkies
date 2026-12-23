@@ -1065,6 +1065,11 @@ dictations took 0.04 s on a Mac.
 
 ## Cancel, undo and corrections
 
+Esc by mistake after two minutes of talking? The pill says **Cancelled** with **Undo** for 4
+seconds (8 after more than 30 seconds of talking). Undo pastes the words where you began, going back
+to that app if you left it, or copies them if your dictations are only copied. If Talkies can't get
+back there, the pill asks where. After that the words are still in History.
+
 `talkies cancel` stops the active recording, transcribes it, marks the item as `cancelled`, and
 does not paste it. `talkies undo` restores the last cancelled dictation by pasting it into the
 current target.

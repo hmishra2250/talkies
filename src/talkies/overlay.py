@@ -542,6 +542,7 @@ ACTIONS = (
     "decline_question",
     "use_builtin_mic",
     "resume",
+    "bring_back",
 )
 SIDES = ("", "pause", "resume")
 LIVE_KINDS = frozenset({"live", "handsfree"})
@@ -701,6 +702,7 @@ _PILL_CONTROL_TEXT = {
     "decline_question": "Decline",
     "use_builtin_mic": "Built-in",
     "resume": "Go on",
+    "bring_back": "Undo",
 }
 _PILL_SECOND_TEXT = {**_PILL_CONTROL_TEXT, "stop": "Finish"}
 _PILL_CONTROL_NAMES = {
@@ -717,6 +719,7 @@ _PILL_CONTROL_NAMES = {
     "always_record": "Always record these calls",
     "decline_question": "Decline to answer",
     "use_builtin_mic": "Use the built-in microphone",
+    "bring_back": "Undo cancelling: paste it",
 }
 
 
@@ -1205,6 +1208,7 @@ _OSD_BUTTON_TEXT = {
     "paste_here": "Paste here",  # the one of a held pill's two that this pill has room for
     "use_builtin_mic": "Built-in",
     "always_record": "Always",
+    "bring_back": "Undo",
 }
 # Width of the level bar over one second, as in the spec's @keyframes lvl.
 _OSD_LEVEL_KEYFRAMES = ((0.0, 0.22), (0.35, 0.78), (0.6, 0.48), (0.8, 0.92), (1.0, 0.22))

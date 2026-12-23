@@ -36,6 +36,7 @@ from . import (
     modes,
     nano,
     outbound,
+    place,
     questions,
     second_try,
     shortfall,
@@ -1194,6 +1195,26 @@ def follow_up(
     recording_sidecar(capture.path).unlink(missing_ok=True)
 
 
+def _offer_back(run: Finish, words: Words, saved: Saved) -> bool:
+    """Keep a cancelled dictation at hand for the pill's Undo; whether there is one to offer."""
+
+    active, service = run.active, run.service
+    if run.mode != "dictation" or active.question is not None or saved.transcript_id is None:
+        return False
+    if service.newer(active):
+        return False  # the pill is the next one's
+    service._held = landing.Held(
+        saved.transcript_id,
+        words.text,
+        landing.started(active.place, active.target_window_id),
+        place.MOVED,
+        app=active.app_name,
+        words_missing=_some_missing(run, words),
+        cancelled=True,
+    )
+    return True
+
+
 def announce(
     run: Finish, words: Words, saved: Saved, delivery: Delivery, rewrite: Rewrite | None
 ) -> None:
@@ -1208,7 +1229,10 @@ def announce(
         publish({"kind": "quiet", "message": "Didn’t catch that"})
     elif run.cancelled:
         notify("Recording cancelled", "Saved in history", urgency="low")
-        publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
+        if _offer_back(run, words, saved):
+            publish(landing.cancelled_pill(run.active.recorded or 0.0))
+        else:
+            publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
     elif delivery.needs_accessibility:
         publish(dict(ALLOW_ACCESSIBILITY))
     elif delivery.aside:

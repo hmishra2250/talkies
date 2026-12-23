@@ -29,6 +29,9 @@ LOG = logging.getLogger(__name__)
 
 FOLLOW, ASK, RETURN = "follow", "ask", "return"
 START_SECONDS = 1.0  # what the paste waits for the start's field, if that is still being read
+CANCELLED_PILL_MS = 4_000  # how long a cancelled dictation offers Undo
+CANCELLED_LONG_PILL_MS = 8_000  # and one of more than LONG_SECONDS: there is more to regret
+LONG_SECONDS = 30.0
 HELD_PILL_MS = 60_000  # then the pill goes; the words stay in History
 FIRST_WORDS = 40  # characters of them on the pill, cut at a word
 
@@ -186,6 +189,7 @@ class Held:
     named: bool = False  # ``start`` is only the app it was said for ("Type in Slack, ...")
     copied: bool = False  # not in History, and left on the clipboard instead
     words_missing: bool = False  # some may be, which is said once it is pasted
+    cancelled: bool = False  # by Esc or the pill: only its Undo pastes it
 
     @property
     def is_kept(self) -> str:
@@ -206,6 +210,18 @@ def first_words(text: str, limit: int = FIRST_WORDS) -> str:
         return words
     cut = words[: limit + 1].rsplit(" ", 1)[0]
     return (cut if len(cut) <= limit else words[:limit]).rstrip(",;:.") + "…"
+
+
+def cancelled_pill(spoke_seconds: float) -> dict[str, Any]:
+    """The pill of a cancelled dictation, with the way back for a slip of the finger."""
+
+    long = spoke_seconds > LONG_SECONDS
+    return {
+        "kind": "quiet",
+        "message": "Cancelled",
+        "action": "bring_back",
+        "auto_hide_ms": CANCELLED_LONG_PILL_MS if long else CANCELLED_PILL_MS,
+    }
 
 
 def held_pill(held: Held, *, can_return: bool | None = None) -> dict[str, Any]:

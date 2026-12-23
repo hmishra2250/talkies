@@ -64,6 +64,7 @@ from . import (
     notefile,
     outbound,
     pauses,
+    place,
     questions,
     remains,
     retention,
@@ -3442,7 +3443,7 @@ class TalkiesService:
         """The held pill's Paste here, or with ``back`` its Go back and paste."""
 
         held, self._held = self._held, None  # a second click finds nothing to paste again
-        if held is None:
+        if held is None or held.cancelled:
             return {"ok": False, "error": "Nothing is waiting to be pasted"}
         discarded = {"kind": "quiet", "message": "Not pasted", "detail": "It was discarded"}
         if self._thrown_away(held):
@@ -3493,6 +3494,32 @@ class TalkiesService:
             }
         )
         return {"ok": True, "transcript_id": held.transcript_id, "status": "pasted"}
+
+    def bring_back(self) -> dict[str, Any]:
+        """The cancelled pill's Undo: the dictation is an ordinary one again, and is pasted in
+        the field it was begun in, or copied if that is how dictations end."""
+
+        held, self._held = self._held, None
+        if held is None or not held.cancelled or held.transcript_id is None:
+            return {"ok": False, "error": "No cancelled dictation to bring back"}
+        row = self.store.get(held.transcript_id)
+        if row is None or row["status"] != "cancelled":  # deleted or restored in History meanwhile
+            self._say_now({"kind": "quiet", "message": "Not pasted", "detail": "It was changed"})
+            return {"ok": False, "error": "It was changed in History meanwhile"}
+        if not self.config.behavior.paste:
+            done = self.undo_cancel(held.transcript_id)
+            self._say_now({"kind": "done", "message": "Copied", "detail": "Copied"})
+            return done
+        self.store.set_status(held.transcript_id, "saved")
+        # By default only the app is noted at the start, not its field: back in it is enough.
+        follows = self.config.behavior.paste_where == landing.FOLLOW
+        self._held = replace(held, cancelled=False, named=held.named or follows)
+        # Where the keyboard still is, or can't be told but for the app: pasted as it would have
+        # been. Another app, tab or field since: back to where it began.
+        here = self.injector.whereabouts(held.start)
+        app = held.start.target if held.start else None
+        moved = here == place.MOVED or bool(app and self.injector.capture_target() != app)
+        return self.paste_held(back=moved)
 
     def _thrown_away(self, held: landing.Held) -> bool:
         """Whether a held dictation was discarded, or deleted, in History since. Not one that
@@ -9079,6 +9106,8 @@ class TalkiesService:
                 return self.undo_paste()
             if command in {"paste_here", "paste_back"}:
                 return self.paste_held(back=command == "paste_back")
+            if command == "bring_back":
+                return self.bring_back()
             if command == "leave_held":
                 return self.leave_held()
             if command == "undo":

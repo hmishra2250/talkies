@@ -165,6 +165,7 @@ ACTIONS = (
     "pause",
     "resume",
     "always_record",
+    "bring_back",
 )
 
 

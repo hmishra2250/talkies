@@ -142,6 +142,83 @@ def _metadata(instance, done) -> dict:
     return json.loads(instance.store.get(done["transcript_id"])["metadata_json"])
 
 
+# ---- a slip of the finger: Esc, then Undo -------------------------------------------------------
+
+
+def _cancel(instance, move=None, seconds: float = 5.0) -> dict:
+    instance.handle({"command": "start", "mode": "dictation"})
+    if instance.active.place is not None:
+        instance.active.place.result(timeout=5)
+    done = instance.handle({"command": "cancel"})
+    if move is not None:
+        instance.injector.at = move
+    return done
+
+
+@pytest.mark.parametrize("where", ["follow", "ask"])
+@pytest.mark.parametrize("move", [None, ("77", "one", "body"), ("42", "two", "body")])
+def test_a_cancelled_dictation_is_brought_back_where_it_began(
+    tmp_path, monkeypatch, move, where
+) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch, where=where)
+    done = _cancel(instance, move)
+    assert desk.text == {}
+    assert pills[-1] == {
+        "kind": "quiet",
+        "message": "Cancelled",
+        "action": "bring_back",
+        "auto_hide_ms": landing.CANCELLED_PILL_MS,
+    }
+    assert instance.store.get(done["transcript_id"])["status"] == "cancelled"
+    assert instance.handle({"command": "bring_back"})["status"] == "pasted"
+    # By default Talkies knows the app only: another tab of it is as good as the first.
+    tab = "two" if where == "follow" and move == ("42", "two", "body") else "one"
+    assert desk.text == {("42", tab, "body"): SAID}
+    assert instance.store.get(done["transcript_id"])["status"] == "pasted"
+    assert pills[-1]["action"] == "undo_paste"
+    assert not instance.handle({"command": "bring_back"})["ok"]  # only once
+
+
+def test_undo_asks_when_it_cant_get_back_to_where_it_began(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch, stuck=("42",))
+    done = _cancel(instance, ("77", "one", "body"))
+    assert instance.handle({"command": "bring_back"})["status"] == "held"
+    assert desk.text == {} and pills[-1]["action"] == "paste_here"
+    assert instance.store.get(done["transcript_id"])["status"] == "saved"
+    assert instance.handle({"command": "paste_here"})["ok"]
+
+
+def test_a_cancelled_one_deleted_meanwhile_or_followed_by_another_stays_gone(
+    tmp_path, monkeypatch
+) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch)
+    done = _cancel(instance)
+    assert not instance.handle({"command": "paste_here"})["ok"]  # only Undo is offered for it
+    done = _cancel(instance)
+    assert instance.store.delete_discarded(done["transcript_id"])
+    assert not instance.handle({"command": "bring_back"})["ok"]
+    _cancel(instance)
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert not instance.handle({"command": "bring_back"})["ok"]
+    instance.handle({"command": "cancel"})
+    assert desk.text == {}
+
+
+def test_undo_copies_when_dictations_are_only_copied(tmp_path, monkeypatch) -> None:
+    instance, desk, pills = _desk(tmp_path, monkeypatch)
+    instance.config.behavior.paste = False
+    _cancel(instance)
+    assert instance.handle({"command": "bring_back"})["ok"]
+    assert desk.clipboard == SAID and desk.text == {} and pills[-1]["detail"] == "Copied"
+
+
+def test_nothing_said_offers_no_undo_and_a_long_one_offers_it_longer(tmp_path, monkeypatch) -> None:
+    instance, _desk_, pills = _desk(tmp_path, monkeypatch, said="")
+    _cancel(instance)
+    assert "action" not in pills[-1]
+    assert landing.cancelled_pill(31)["auto_hide_ms"] == landing.CANCELLED_LONG_PILL_MS
+
+
 # ---- only where it started ----------------------------------------------------------------------
 
 
