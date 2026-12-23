@@ -118,6 +118,7 @@ MENU_BAR_SYMBOLS: dict[str, tuple[str, str]] = {
     "transcribing": ("talkies.work", "waveform"),
     "loading": ("talkies.work", "waveform"),
     "permission": ("exclamationmark.triangle", "waveform"),
+    "call": ("record.circle", "waveform"),  # a call is on and isn't being recorded
     "starting": ("talkies.off", "waveform"),
     "stopped": ("talkies.off", "waveform"),
 }
@@ -140,6 +141,7 @@ MENU_TEXT: dict[str, tuple[str, str]] = {
     "transcribing": ("Transcribing", "Transcribing…"),
     "loading": ("Loading the speech model", "Loading the speech model…"),
     "permission": ("Talkies needs permission", "Talkies needs permission. Open the menu."),
+    "call": ("{app} call, not recorded", "{app} call, not recorded. Open the menu to record it."),
     "starting": ("Starting Talkies", "Starting Talkies…"),
     "stopped": ("Talkies isn't running", "Talkies isn't running."),
 }
@@ -190,7 +192,9 @@ def _state(
     title, tooltip = MENU_TEXT[text_key or kind]
     if app and (text_key or kind) in {"recording", "hands_free"}:
         title = f"{title} in {app}"
-    return MenuState(kind, title, tooltip=tooltip.format(key=key), **fields)
+    return MenuState(
+        kind, title.format(app=app), tooltip=tooltip.format(key=key, app=app), **fields
+    )
 
 
 def missing_permissions(status: dict[str, Any], microphone: str = "unknown") -> list[str]:
@@ -246,6 +250,9 @@ def menu_state(
         )
     if missing_permissions(status, microphone):
         return _state("permission", key=key, available=True, needs_permission=True)
+    if call := status.get("call_unrecorded"):
+        # The offer on the pill hides itself; this stays for as long as the call does.
+        return _state("call", key=key, app=str(call.get("app") or "A"), available=True)
     return _state("ready", key=key, available=True)
 
 

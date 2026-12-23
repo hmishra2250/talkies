@@ -56,6 +56,9 @@ async function onClick(event) {
       await setPrivate(target);
       if (S.chat.key) await loadChat(); // who may answer its chat changed
       break;
+    case "join-parts":
+      await joinParts(Number(target.dataset.id), Number(target.dataset.first));
+      break;
     case "mtg-start":
       await meetingCommand("start", {});
       break;

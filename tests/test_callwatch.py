@@ -1,0 +1,329 @@
+"""The service and the calls detection sees: an offer nobody saw stays in reach, "Always
+record", and a call that dropped and came back (callwatch.py). No real call or audio."""
+
+from __future__ import annotations
+
+import json
+import threading
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from test_service import FakeRecorder, service
+
+from talkies import callwatch
+from talkies.call_signs import CallSigns, View
+from talkies.meetings import MeetingWatcher, MicUser
+
+ZOOM = MicUser(1, "us.zoom.xos")
+MEET = MicUser(2, "chrome", ("Meet - Weekly sync",))
+
+
+class WavRecorder(FakeRecorder):
+    def start(self, path: Path, *, include_system_audio: bool = False) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(path), "wb") as out:
+            out.setnchannels(2)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes(b"\1\0" * 32000)
+        self.path = path
+
+
+class Desk:
+    def __init__(self, tmp_path, monkeypatch, mode="notify", **behavior) -> None:
+        self.now = 0.0
+        self.users: list[MicUser] = []
+        self.view = View(playing=False)
+        self.shown: list[dict] = []
+        self.said: list[str] = []
+        self.service = service(tmp_path, monkeypatch)
+        monkeypatch.setattr("talkies.daemon.publish", self.shown.append)
+        monkeypatch.setattr(
+            "talkies.daemon.notify", lambda title, *_a, **_k: self.said.append(title)
+        )
+        monkeypatch.setattr("talkies.audio.default_monitor_source", lambda: "speakers.monitor")
+        monkeypatch.setattr("talkies.meetings.still_recording", lambda _call: bool(self.users))
+        self.service.recorder = WavRecorder()
+        self.service.config.behavior.meeting_detection = mode
+        self.service.config.behavior.live_transcription = False
+        for key, value in behavior.items():
+            setattr(self.service.config.behavior, key, value)
+        self.watch()
+        self.calls = self.service.calls
+        self.calls.clock = lambda: self.now
+
+    def watch(self) -> None:
+        signs = CallSigns(
+            users=lambda: self.users, view=lambda _call: self.view, clock=lambda: self.now
+        )
+        self.service.meeting_watcher = MeetingWatcher.with_signs(signs, clock=lambda: self.now)
+
+    def run(self, seconds: float) -> None:
+        until = self.now + seconds
+        while self.now < until:
+            self.service.check_meetings()
+            self.now += self.service.meeting_watcher.interval
+
+    def call(self, user: MicUser = ZOOM, seconds: float = 10) -> None:
+        self.users = [user]
+        self.run(seconds)
+
+    def hang_up(self, seconds: float = 6) -> None:
+        self.users = []
+        self.run(seconds)
+
+    def ask(self, command: str, **request) -> dict:
+        return self.service.handle({"command": command, **request})
+
+    def offers(self, action: str = "record_meeting") -> list[dict]:
+        return [state for state in self.shown if state.get("action") == action]
+
+    def meetings(self) -> list[dict]:
+        return self.service.store.search(mode="meeting")
+
+    def recent(self) -> list[str]:
+        return [entry["text"].split(": ", 1)[1] for entry in self.calls.log.recent()]
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch) -> Desk:
+    return Desk(tmp_path, monkeypatch)
+
+
+def test_an_offer_nobody_took_stays_in_reach_until_the_call_ends(desk) -> None:
+    desk.call()
+    assert len(desk.offers()) == 1
+    assert desk.ask("status")["call_unrecorded"] == {"app": "Zoom"}
+    desk.run(callwatch.REMIND_AFTER)
+    assert len(desk.offers()) == 2 and desk.offers()[-1]["detail"] == "Still not recorded"
+    desk.run(1200)
+    assert len(desk.offers()) == 2  # once more, not every two minutes
+    assert desk.ask("status")["call_unrecorded"] == {"app": "Zoom"}
+    desk.hang_up()
+    assert desk.ask("status")["call_unrecorded"] is None
+    assert desk.recent() == ["offered, not recorded"]
+    assert desk.meetings() == []  # nothing is recorded that the user didn't choose
+
+
+def test_a_recording_the_user_stopped_mid_call_is_not_offered_again(desk) -> None:
+    desk.call()
+    desk.ask("record_meeting")
+    desk.run(30)
+    desk.ask("stop")
+    desk.run(600)
+    assert len(desk.offers()) == 1 and desk.ask("status")["call_unrecorded"] is None
+
+
+def test_a_call_that_starts_during_a_dictation_is_offered_when_it_ends(desk) -> None:
+    """It never was: the offer was dropped because something was recording."""
+
+    desk.ask("start", mode="dictation")
+    desk.call()
+    assert desk.offers() == []
+    desk.ask("stop")
+    desk.run(3)
+    assert len(desk.offers()) == 1
+
+
+def test_quitting_the_app_ends_the_recording_while_a_write_up_runs(desk) -> None:
+    desk.call()
+    desk.ask("record_meeting")
+    desk.service._writing_up.add(99)  # an earlier meeting's
+    desk.run(30)
+    desk.users, desk.view = [], View(alive=False)
+    desk.run(3)
+    assert desk.service.active is None and len(desk.meetings()) == 1
+
+
+def test_a_stop_that_found_talkies_busy_is_done_even_with_detection_off(desk) -> None:
+    """The call ended while an earlier recording was transcribed again, say. With detection
+    turned off meanwhile the stop was forgotten, and the recording went on without a call."""
+
+    desk.call()
+    desk.ask("record_meeting")
+    with desk.service._operation_lock:
+        desk.hang_up()
+        assert desk.service.active is not None
+        desk.service.config.behavior.meeting_detection = "off"
+    desk.run(3)
+    assert desk.service.active is None and len(desk.meetings()) == 1
+
+
+def test_a_stop_that_waited_does_not_end_the_next_recording(desk) -> None:
+    desk.call()
+    desk.ask("record_meeting")
+    with desk.service._operation_lock:
+        desk.hang_up()
+    desk.ask("stop")  # the user was quicker, and records something else at once
+    desk.ask("record_meeting")
+    desk.run(30)
+    assert desk.service.active is not None and len(desk.meetings()) == 1
+
+
+def test_the_call_is_heard_from_the_recording_itself(desk) -> None:
+    """Also with the live transcript off, which nothing measured before."""
+
+    quiet = desk.service._call_is_quiet
+    assert quiet() is None
+    desk.ask("start", mode="dictation")
+    assert quiet() is None
+    desk.ask("stop")
+    desk.ask("record_meeting")
+    active = desk.service.active
+    assert active.live is None and quiet() is False
+    active.call_lost_noticed = True  # another output carries the call: its silence says nothing
+    assert quiet() is None
+
+
+def test_always_is_offered_after_the_second_offer_taken_and_then_records(desk) -> None:
+    for taken in (1, 2):
+        desk.call()
+        assert desk.ask("record_meeting")["ok"]
+        desk.run(20)
+        desk.hang_up()
+        assert desk.service.active is None  # it stops with the call
+        desk.run(400)
+        assert len(desk.offers("always_record")) == (taken == 2)
+    assert desk.offers("always_record")[0]["message"] == "Zoom calls"
+    assert desk.said.count("Always record Zoom calls?") == 1
+    offers = len(desk.offers())
+    desk.call()  # asked, not answered: still only offered
+    assert desk.service.active is None and len(desk.offers()) == offers + 1
+    desk.hang_up()
+    assert desk.ask("always_record")["ok"]
+    assert desk.service.config.behavior.always_record == "Zoom"
+    desk.run(400)
+    desk.call()
+    assert desk.service.active and desk.service.active.mode == "meeting"
+    desk.hang_up()
+    desk.run(400)
+    assert len(desk.offers("always_record")) == 1
+    desk.call(MicUser(3, "com.tinyspeck.slackmacgap"))  # the others are still offered
+    assert desk.service.active is None
+
+
+def test_the_always_button_does_nothing_that_was_not_asked(desk) -> None:
+    assert desk.ask("always_record")["ok"] is False
+    assert desk.service.config.behavior.always_record == ""
+
+
+def test_the_always_setting_takes_the_names_people_write(desk) -> None:
+    done = desk.service._set_value("always_record", "zoom,  meet, Zoom")
+    assert done["value"] == "Zoom, Google Meet"
+    for wrong in ("FaceTime", "Zoomer"):
+        with pytest.raises(ValueError):
+            desk.service._set_value("always_record", wrong)
+    assert desk.service._set_value("always_record", "")["value"] == ""
+
+
+def test_off_is_off_whatever_is_always_recorded(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="off", always_record="Zoom")
+    desk.call(seconds=60)
+    assert desk.service.active is None and desk.shown == []
+    assert desk.ask("status")["call_unrecorded"] is None
+
+
+def test_a_browser_that_may_be_in_a_call_is_offered_and_never_recorded(
+    tmp_path, monkeypatch
+) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="auto")
+    desk.call(MicUser(2, "chrome", ("Inbox",), plays=True), seconds=60)
+    assert desk.service.active is None
+    assert [offer["message"] for offer in desk.offers()] == ["Chrome call"]
+
+
+# ---- one call, one meeting
+
+
+def _drop_and_return(desk: Desk, user: MicUser, monkeypatch) -> None:
+    desk.call(user, 30)
+    assert desk.service.active
+    desk.hang_up()
+    assert desk.service.active is None and len(desk.meetings()) == 1
+    desk.call(user, 30)
+    assert desk.service.active
+    desk.hang_up()
+
+
+def _join_only_when_told(monkeypatch) -> None:
+    """The service joins on a thread of its own, whenever it finds the time."""
+
+    idle = SimpleNamespace(start=lambda: None)
+    monkeypatch.setattr(
+        callwatch,
+        "threading",
+        SimpleNamespace(Thread=lambda **_kw: idle, Lock=threading.Lock, RLock=threading.RLock),
+    )
+
+
+def _joined(desk: Desk) -> None:
+    """As the service does on its own thread, once nothing works on either."""
+
+    desk.calls.join_waiting()
+
+
+def test_a_meet_room_left_and_entered_again_is_one_meeting(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    _drop_and_return(desk, MEET, monkeypatch)
+    assert len(desk.calls.joins) == 1
+    first, second = desk.calls.joins[0]
+    desk.service._separating.add(second)
+    _joined(desk)
+    assert len(desk.meetings()) == 2  # its voices are being told apart: not now
+    desk.service._separating.clear()
+    _joined(desk)
+    (row,) = desk.meetings()
+    assert row["id"] == first and row["text"].count("hello new line world") == 2
+    metadata = json.loads(row["metadata_json"])
+    assert metadata["pauses"][0]["why"] == "call"
+    assert metadata["call_ended"]["evidence"] == "sound"
+    note = Path(row["note_path"]).read_text()
+    assert note.count("hello") == 2
+    # One recording and one note are left.
+    assert len(list(Path(row["note_path"]).parent.glob("*.md"))) == 1
+    assert Path(row["audio_path"]).exists()
+    assert len(list(Path(row["audio_path"]).parent.glob("*.wav*"))) == 1
+    assert "Joined with the part before it dropped" in desk.recent()[0]
+
+
+def test_two_zoom_calls_in_a_row_stay_two_and_can_be_joined_by_hand(tmp_path, monkeypatch) -> None:
+    """Back-to-back meetings start seconds apart and look the same."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    _drop_and_return(desk, ZOOM, monkeypatch)
+    assert desk.calls.joins == [] and len(desk.meetings()) == 2
+    second, first = desk.meetings()
+    assert json.loads(second["metadata_json"])["follows"]["id"] == first["id"]
+    assert "follows" not in json.loads(first["metadata_json"])
+    assert desk.ask("join_parts", transcript_id=first["id"])["ok"] is False
+    kept = Path(second["note_path"])
+    done = desk.ask("join_parts", transcript_id=second["id"])
+    assert done["ok"] and done["transcript_id"] == first["id"]
+    assert len(desk.meetings()) == 1
+    assert kept.exists()  # joined by hand: they may have written in it
+
+
+def test_a_join_that_a_quit_came_before_is_done_after_the_restart(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    _drop_and_return(desk, MEET, monkeypatch)
+    again = service(tmp_path, monkeypatch)
+    assert again.calls.joins == desk.calls.joins != []
+    again.calls.join_waiting()
+    assert len(again.store.search(mode="meeting")) == 1
+
+
+def test_a_join_that_cannot_be_done_leaves_both(tmp_path, monkeypatch) -> None:
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    _join_only_when_told(monkeypatch)
+    _drop_and_return(desk, MEET, monkeypatch)
+    second = desk.meetings()[0]
+    desk.service.store.update_text(second["id"], "Corrected by hand")
+    _joined(desk)
+    assert len(desk.meetings()) == 2 and desk.calls.joins == []
+    follows = json.loads(desk.service.store.get(second["id"])["metadata_json"])["follows"]
+    assert "same" not in follows  # not tried again at every start

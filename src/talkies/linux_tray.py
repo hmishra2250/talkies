@@ -94,6 +94,7 @@ TRAY_ICONS = {
     "talkies.live": "talkies-tray-live",
     "talkies.work": "talkies-tray-work",
     "talkies.off": "talkies-tray-off",
+    "record.circle": "talkies-tray-call",
 }
 DEFAULT_ICON = "talkies-tray"
 

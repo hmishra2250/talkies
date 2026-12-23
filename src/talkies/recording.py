@@ -5,7 +5,7 @@ finishing.py takes it from the stop on."""
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,6 +69,8 @@ class ActiveRecording:
     # Settings may choose another meanwhile, for the next one. None: the service's own.
     transcriber: Any = None
     model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
+    # A meeting's call: how it ended, and the one just before it may be the rest of (callwatch.py).
+    call: dict[str, Any] = field(default_factory=dict)
 
     @property
     def capture_id(self) -> str:

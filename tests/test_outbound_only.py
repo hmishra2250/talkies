@@ -337,7 +337,7 @@ def test_what_stays_here_passes(source) -> None:
 # Programs of Talkies' own that run on the system's Python for GTK, or read another app's files:
 # they load no library that could connect by itself, and what they do is read above.
 NO_GUARD = {
-    "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py",
+    "eds_calendar.py", "gnome_window.py", "gtk_pill.py", "importers/wispr.py", "keylayout.py",
     "linux_clipboard.py", "linux_context.py", "linux_tray.py", "wayland_helper.py", "wispr.py",
 }  # fmt: skip
 

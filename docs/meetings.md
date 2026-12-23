@@ -384,9 +384,15 @@ The user's core wish: paste the live context into ChatGPT or Claude mid-call.
 
 `[behavior] meeting_detection`: `"notify"` (default) shows "Zoom call · Record this meeting?"
 with a Record button on the pill and names the call in the menu bar; `"auto"` records the call
-and saves it once the app lets go of the microphone; `"off"`. The daemon checks every 3 s; a
-call must hold the microphone for 6 s to count and be gone for 15 s to end, so mute toggles
-and device switches don't end it. While the call's app still records from the microphone the
+and saves it once the call is over (FaceTime calls, often personal, are only
+offered); `"off"`. The daemon checks every 3 s, and every second during a call; a
+call must hold the microphone for 6 s to count. It ends on the surest sign there is
+(`call_signs.py`): the app quit or Meet's page says so, at once; its meeting window closed or it
+plays nothing any more, after 2 s; only the microphone let go, after 15 s. An app that lets go
+of the microphone on mute stays in the call while the others are still heard: as long as the
+app plays and the recording's call side had sound in the last 12 s, no missing window ends it (a
+title can go while a screen is shared). Too late costs some silence, too early costs words. While
+the call's app still records from the microphone the
 call goes on, so switching a browser from the Meet tab to the inbox doesn't end it; another
 call app taking over ends the first call and starts a new one. Detected meetings are saved
 with the call app's name.
@@ -415,7 +421,16 @@ screen with the same room title and microphone use can still trigger when contro
 unavailable. Named rooms and browser calls with audio output alone require a visible
 Meet title and a recognized in-call control. Hidden tabs and translated controls can
 prevent detection. On Linux, X11 window titles belonging to the browser help when the
-audio stream only says WebRTC. On Wayland the stream title may be the only evidence.
+audio stream only says WebRTC, and a Meet room is recognised by its name as by its code; the
+lobby can't be told from the call there. On Wayland the stream title may be the only evidence:
+Firefox names its streams after the tab, Chromium doesn't, so a call in Chromium is only offered,
+as a browser that may be in a call.
+
+`callwatch.py` keeps an offer in reach (`status()["call_unrecorded"]`), asks about "Always
+record", and joins a call's two parts (`joining.py`); `call_log.py` keeps the last 30 decisions
+for 14 days in `calls.json` in the state folder, apps, times and reasons, never a title.
+What uses the microphone and isn't taken for a call is logged with why ("Not a call: Firefox uses
+the microphone (2 titles, none of a call; it plays nothing)"), and so is not being able to look.
 
 Attribute each microphone user to its *responsible* app (`responsibility_get_pid_responsible_for_pid`) before matching bundle ids:
 Chrome captures in helper processes and Safari and every web view in `com.apple.WebKit.GPU`
@@ -426,8 +441,11 @@ already has; CGWindowList titles need Screen Recording on macOS 26.
 - macOS 14+: Core Audio lists which processes use the microphone
   (`kAudioHardwarePropertyProcessObjectList`, `kAudioProcessPropertyIsRunningInput`,
   `kAudioProcessPropertyPID`). Call apps by bundle id (Zoom, Teams, Slack, Webex, Discord and
-  others; FaceTime is listed but probably not seen, see Later) and browsers with a call's tab
-  title (Meet, Teams on the web).
+  others) and browsers with a call's tab title (Meet, Teams on the web). FaceTime, and an
+  iPhone call taken on the Mac, sound through the system process
+  `/usr/libexec/avconferenced`, outside any app, so that is matched by its path. It has been
+  seen in Core Audio's list of clients under that path; the detection has not been tried on a
+  real call yet.
 - Linux: `pactl -f json list source-outputs`, Talkies' own ffmpeg excluded by parent pid.
   The speaker side is the monitor of the sink the call plays to (its `sink-inputs` stream,
   matched by process id, else by binary), else the default sink's. The sink is chosen when
@@ -791,8 +809,7 @@ address from a real calendar service.
 
 A floating companion panel answered by a local model; speaker names from the call app (voices
 are already remembered across meetings, see 1b, and invitees are offered, see 9); export to
-Obsidian, Notion and Markdown folders; FaceTime detection (its audio runs in `avconferenced`,
-which has no bundle id).
+Obsidian, Notion and Markdown folders.
 
 ## Not doing
 

@@ -720,9 +720,28 @@ every measurement are in [meetings.md](meetings.md).
   and Google Meet, ask for others** (`behavior.meeting_detection = "zoom_meet"`) to record
   those two services automatically. Detection takes a few seconds and a meeting can start
   before Talkies recognizes it. Use **Record Meeting** if the recording indicator does
-  not appear. An automatic recording stops when Talkies detects the call has ended.
-  Choose **Record all detected calls** (`"auto"`) for all services or **Do nothing** (`"off"`)
-  to disable detection.
+  not appear. An automatic recording stops when Talkies detects the call has ended: about 3
+  seconds after the app quits, its meeting window closes or its sound stops, and about 15 when
+  all there is to see is that it let go of the microphone. While you are muted and the others are
+  still heard it goes on, whatever the window shows. So if the same browser plays something else
+  as you leave a call, the recording can go on until that stops: stop it yourself then.
+  An offer you miss isn't lost: while the call lasts and isn't recorded, the menu bar or tray
+  icon changes, the window says so on every page, and the pill offers once more after two
+  minutes. When you have taken the offer twice for the same app, Talkies asks once whether to
+  record all its calls. **Always record these calls** (`behavior.always_record`, "Zoom, Google
+  Meet") is the same choice in Settings; it is empty until you make it. **Recent calls**, under
+  it, says what became of the last ones ("Zoom call at 19:31: offered, not recorded"). That
+  list has the apps' names and the times, never a title, and stays on this computer.
+  A browser that records and plays sound for 45 seconds without a title Talkies knows is offered
+  as a call too, and never recorded by itself.
+  A call that drops and comes back within 5 minutes becomes one meeting when something says it is
+  the same one: the same Meet room or calendar event, or a call window that never closed. Else
+  the second meeting's page offers **Join them**.
+  Choose **Record all calls, ask for FaceTime** (`"auto"`) for all services or **Do nothing**
+  (`"off"`) to disable detection.
+  On a Mac, FaceTime calls and iPhone calls taken on the Mac are noticed too, both named
+  FaceTime. As these are often personal, Talkies offers to record them and never starts by
+  itself, unless you chose the calendar and the call is in it.
   With the calendar on, **Record it if it’s in my calendar**
   (`"calendar"`) records the calls your calendar has a meeting for, the same way, and only
   offers the rest (a personal WhatsApp call, say); without the calendar it offers every call.
@@ -918,8 +937,6 @@ every measurement are in [meetings.md](meetings.md).
   words go back to the agent that asked and are not pasted. Talkies never starts listening by
   itself, and an answer never approves a permission prompt. See [mcp.md](mcp.md) and
   [agent-loop.md](agent-loop.md).
-
-FaceTime calls aren't detected yet; record them from the menu bar.
 
 ## Folders
 
@@ -1122,6 +1139,10 @@ The defaults match Wispr Flow:
 | **Control+Command+M** | Paste the meeting so far |
 | A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |
 
+Pasting, copying and undoing press the key that types V, C or Z in the keyboard layout in use, so
+they work in Dvorak, Colemak, AZERTY, Bépo and Turkish F as on a US keyboard, and so do the
+Control+Command shortcuts above. "Dvorak - QWERTY ⌘" keeps its QWERTY keys for them.
+
 A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation set under
 System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
 another key, choose **Right Option** or **Right Command** (with double-tap for hands-free) on the
@@ -1224,9 +1245,10 @@ Two things need you once:
   Ctrl+Super+Space starts and stops a dictation.
 
 Talkies finds the app in front through accessibility (AT-SPI) for per-app styles and terminal
-pastes. Apps that don't register there get Ctrl+V and the "other" style. Wayland support is
-new: [wayland.md](wayland.md) has the design, what was tested, and a checklist for a first
-Wayland login.
+pastes. Apps that don't register there get Ctrl+V and the "other" style. With a layout that has
+no Latin letters on (Russian, Greek), the V of Ctrl+V is the key your next layout has it on.
+Wayland support is new: [wayland.md](wayland.md) has the design, what was tested, and a checklist
+for a first Wayland login.
 
 ### The window
 
@@ -1307,7 +1329,8 @@ Useful defaults:
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
 | `behavior.max_dictation_minutes` | `10` | A dictation stops and is transcribed after this long, with a countdown in its last 30 s, so a stuck key can't record forever (`0`: no limit; notes and meetings have none) |
-| `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it, `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
+| `behavior.meeting_detection` | `"notify"` | When a call starts, `"zoom_meet"` records Zoom and Google Meet and offers the rest, `"notify"` offers to record it, `"auto"` records it (and offers FaceTime), `"calendar"` records the calls the calendar has a meeting for and offers the rest (as `"notify"` without the calendar), `"off"` |
+| `behavior.always_record` | `""` | Calls recorded by themselves whatever `meeting_detection` says, unless it is `"off"`: names with commas between, `"Zoom, Google Meet"`. FaceTime can't be one |
 | `behavior.stop_with_call` | `true` | A meeting recording that is running when its detected call ends stops and is saved then, however it was started |
 | `behavior.live_transcription` | `true` | Transcribes meetings and voice notes while they record |
 | `behavior.separate_speakers` | `true` | Tells apart the people on a call after a meeting |

@@ -142,6 +142,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("vad_filter", False),
         ("offline", False),
         ("initial_prompt", "Glossary: Talkies, Kubernetes."),
+        ("always_record", "Zoom, Google Meet"),
     ],
 )
 def test_a_setting_round_trips_through_config_toml(tmp_path: Path, monkeypatch, key, value) -> None:
