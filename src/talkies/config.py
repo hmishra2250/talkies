@@ -107,6 +107,10 @@ class BehaviorConfig:
     # "calendar" records the calls the calendar confirms (an event under way whose call link is
     # that app's) as "auto" does and offers the rest; with the calendar off, as "notify".
     meeting_detection: str = "notify"
+    # Calls recorded by themselves whatever ``meeting_detection`` says (unless it is "off"):
+    # their names, with commas ("Zoom, Google Meet"). Empty until the user names one here or
+    # says yes to "Always record Zoom calls" on the pill, offered once (callwatch.py).
+    always_record: str = ""
     # A meeting recording running when its call ends stops then, however it was started.
     stop_with_call: bool = True
     # The live panel (a small window over the call: the live transcript and the meeting's
@@ -312,6 +316,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
 }
 # A line of text, at most this long.
 TEXTS: dict[str, int] = {
+    "always_record": 200,
     "notes_model_url": 300,
     "notes_model": 200,
     "notes_provider_model": 200,
@@ -449,6 +454,8 @@ live_transcription = true
 # "calendar" records calls your calendar has a meeting for and offers the others (needs
 # calendar_names; without it, as "notify").
 meeting_detection = "notify"
+# Calls to record by themselves whatever is chosen above: "Zoom, Google Meet".
+always_record = ""
 # Stop a meeting recording when the call it records ends (when calls are detected).
 stop_with_call = true
 # Open the live panel (the live transcript and the meeting's chat, over the call) when a
