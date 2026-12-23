@@ -4,6 +4,7 @@ windows."""
 
 from __future__ import annotations
 
+import time
 import types
 from dataclasses import replace
 
@@ -187,7 +188,7 @@ def test_without_the_setting_a_dictation_follows_the_focus_as_before(monkeypatch
     assert desk.pasted == ["hello"]
 
 
-# ---- in pieces ---------------------------------------------------------------------------------
+# ---- in pieces --------------------------------------------------------------------------------
 
 
 def _pieces(count: int) -> list[str]:
@@ -311,7 +312,7 @@ def test_a_line_break_alone_is_not_pasted_into_an_unknown_terminal(monkeypatch) 
     assert [item.kinds for item in mac.board.items] == [RICH]
 
 
-# ---- Return ------------------------------------------------------------------------------------
+# ---- Return -----------------------------------------------------------------------------------
 
 
 def test_return_is_pressed_in_the_field_pasted_into(monkeypatch) -> None:
@@ -350,7 +351,7 @@ def test_with_the_strict_setting_return_needs_the_field_to_be_seen(monkeypatch) 
     assert mac.keys == []
 
 
-# ---- going back --------------------------------------------------------------------------------
+# ---- going back -------------------------------------------------------------------------------
 
 
 def _returns(monkeypatch, mac, lands) -> None:
@@ -426,3 +427,98 @@ def test_no_apps_are_offered_where_none_can_be_brought_forward(monkeypatch) -> N
     monkeypatch.setattr(apps.wayland, "is_wayland", lambda: True)
     assert apps.running() == {}
     assert not apps.bring_forward("20", lambda: "20")
+
+
+# ---- Return waits for the words ---------------------------------------------------------------
+
+
+class _Field:
+    """What around_cursor reads of a field, and the clock, which moves as Talkies waits."""
+
+    def __init__(self, monkeypatch, holds: tuple[str, str] | None, after: float, gains: str):
+        self.now, self.holds, self.after, self.gains = 0.0, holds, after, gains
+        monkeypatch.setattr(injector.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(injector.time, "sleep", self.wait)
+        monkeypatch.setattr(
+            injector.TextInjector, "around_cursor", lambda _self, _target: self.read()
+        )
+
+    def wait(self, seconds: float) -> None:
+        self.now += seconds
+
+    def read(self) -> tuple[str, str] | None:
+        if self.holds is None or self.now < self.after:
+            return self.holds
+        return self.holds[0] + self.gains, self.holds[1]
+
+
+@pytest.mark.parametrize(
+    ("holds", "after", "gains", "expected"),
+    [
+        (("", ""), 0.4, "On my way.", True),  # a slow app: later than Return used to be pressed
+        (("On my way.", ""), 0.1, "On my way.", True),  # the same words said twice
+        (("On my way.", ""), 9.0, "On my way.", False),  # there before, and nothing came
+        (("", ""), 0.1, "“On my way”", True),  # the app sets quotes of its own
+        (("", ""), 0.1, "something else", False),
+        (None, 0.0, "", None),  # a field that can't be read: the usual wait
+    ],
+)
+def test_whether_the_words_arrived(monkeypatch, holds, after, gains, expected) -> None:
+    field = _Field(monkeypatch, holds, after, gains)
+    arrived = injector.TextInjector()._arrival("42", "On my way.")
+    assert arrived() is expected
+    if expected is None:
+        assert field.now == pytest.approx(injector.SUBMIT_DELAY_SECONDS)
+    else:
+        assert field.now <= injector.ARRIVAL_SECONDS + injector.ARRIVED_SECONDS
+
+
+@pytest.mark.parametrize(("arrives", "pressed"), [(True, 1), (False, 0)])
+def test_return_waits_for_the_words_and_isnt_pressed_without_them(
+    monkeypatch, arrives, pressed
+) -> None:
+    board, seen = _mac_board(monkeypatch, RICH)
+    keys = []
+    monkeypatch.setattr(injector, "_press_mac_key", keys.append)
+    monkeypatch.setattr(injector.TextInjector, "capture_place", lambda *_a: Destination("42"))
+    _Field(monkeypatch, ("", ""), 0.2 if arrives else 9.0, "On my way.")
+    done = injector.TextInjector().inject("On my way.", target_window_id="42", submit=True)
+    assert done is arrives and len(keys) == pressed and seen["pastes"] == 1  # never written twice
+    assert [item.kinds for item in board.items] == [RICH]
+
+
+# ---- the clipboard goes back afterwards -------------------------------------------------------
+
+
+def test_the_pill_neednt_wait_for_the_clipboard_but_the_next_paste_does(monkeypatch) -> None:
+    board, _seen = _mac_board(monkeypatch, RICH)
+    instance = injector.TextInjector(restores_later=True, restore_delay_ms=200)
+    began = time.monotonic()
+    instance.inject("hello there", target_window_id="42")
+    assert time.monotonic() - began < 0.15
+    assert [item.kinds for item in board.items] != [RICH]  # the app may still be reading it
+    instance.inject("and again", target_window_id="42")
+    instance.settle()
+    # The second paste found the user's clipboard, not the first one's text.
+    assert [item.kinds for item in board.items] == [RICH]
+
+
+def test_a_copy_made_before_the_clipboard_goes_back_stays(monkeypatch) -> None:
+    board, _seen = _mac_board(monkeypatch, RICH)
+    instance = injector.TextInjector(restores_later=True, restore_delay_ms=100)
+    instance.inject("hello there", target_window_id="42")
+    board.items, board.count = [_FakeItem({PLAIN: b"mine"})], board.count + 1
+    instance.settle()
+    assert [item.kinds for item in board.items] == [{PLAIN: b"mine"}]
+
+
+def test_nothing_is_waited_for_when_no_paste_key_was_pressed(monkeypatch) -> None:
+    board, seen = _mac_board(monkeypatch, RICH)
+    monkeypatch.setattr(injector.time, "sleep", lambda seconds: pytest.fail(f"slept {seconds} s"))
+    verdicts = iter([place.SAME, place.MOVED])  # moved as the clipboard was being prepared
+    monkeypatch.setattr(injector.TextInjector, "whereabouts", lambda *_a: next(verdicts))
+    with pytest.raises(injector.NotWhereStarted):
+        injector.TextInjector(restores_later=True).inject(
+            "hello there", target_window_id="42", only_in=Destination("42")
+        )
+    assert seen["pastes"] == 0 and [item.kinds for item in board.items] == [RICH]

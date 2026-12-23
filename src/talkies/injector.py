@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import subprocess
+import threading
 import time
 import unicodedata
 from collections.abc import Callable
@@ -22,6 +23,11 @@ SETTLE_SECONDS = 0.04
 # Long enough for the app to take the paste before Return arrives (chat boxes would otherwise
 # send what was there before).
 SUBMIT_DELAY_SECONDS = 0.15
+# Where the field's text can be read, Return waits to see the words in it instead: this long at
+# most, looking this often, and a moment more for the app to act on them.
+ARRIVAL_SECONDS = 1.5
+ARRIVAL_POLL_SECONDS = 0.03
+ARRIVED_SECONDS = 0.05
 _RETURN_KEYCODE = 36  # kVK_Return
 _C_KEYCODE = 8  # kVK_ANSI_C
 _DELETE_KEYCODE = 51  # kVK_Delete (backspace)
@@ -124,6 +130,7 @@ PARTLY_PASTED = (
 PARTLY_COPIED = (
     "Only the first part was pasted, because something else was copied. All of it is in History"
 )
+COPY_KEPT = "Something was copied meanwhile: the clipboard is left as it is"  # for the log
 ONLY_LINE_BREAKS = "A line break alone could be Return in this terminal, so it was not pasted"
 
 
@@ -154,6 +161,16 @@ def _mac_focus(element: object) -> None:
     import ApplicationServices as AX
 
     AX.AXUIElementSetAttributeValue(element, "AXFocused", True)
+
+
+def _ends_with(before: str, text: str) -> bool:
+    """Whether the text before the cursor ends with ``text``'s last words, as an app may have
+    set them (curly quotes, a space or line break of its own, a full stop kept outside)."""
+
+    said = "".join(re.findall(r"\w", text.casefold()))[-40:]
+    if not said:
+        return before.rstrip().endswith(text.strip())
+    return "".join(re.findall(r"\w", before.casefold())).endswith(said)
 
 
 def _utf16_length(text: str) -> int:
@@ -334,9 +351,10 @@ def _mac_selected_text(element: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
+def _mac_focused_text(pid: str, *, empty: bool = False) -> tuple[object, str, int, int] | None:
     """The focused text control of the app: (element, its text, cursor, selection length), in
-    UTF-16 units; None when it shows no text through Accessibility."""
+    UTF-16 units; None when it shows no text through Accessibility, or holds none (unless
+    ``empty``)."""
 
     import ApplicationServices as AX
 
@@ -351,7 +369,7 @@ def _mac_focused_text(pid: str) -> tuple[object, str, int, int] | None:
         raise EditRefused("Not in a password field")
     value = _get(focused, AX.kAXValueAttribute)
     span = selected_range(focused)
-    if not isinstance(value, str) or not value or span is None:
+    if not isinstance(value, str) or not (value or empty) or span is None:
         return None
     return focused, value, span[0], span[1]
 
@@ -722,6 +740,62 @@ class TextInjector:
     # Long dictations go into a terminal in pieces short enough for a coding agent to show
     # (terminal_paste).
     readable_terminals: bool = False
+    # The user's clipboard goes back on a thread of its own, once the app has had time to take
+    # the text: the pill needn't wait for it. settle() waits.
+    restores_later: bool = False
+    _restoring: threading.Thread | None = None
+
+    def settle(self) -> None:
+        """Wait until the user's clipboard is back after the last paste: before anything else
+        uses the clipboard, and before Talkies quits."""
+
+        restoring, self._restoring = self._restoring, None
+        if restoring is not None and restoring is not threading.current_thread():
+            restoring.join()
+
+    def _put_back(self, restore: Callable[[], None], *, sent: bool) -> None:
+        """Put the user's clipboard back with ``restore``: when the paste key was ``sent``, not
+        before the app has had time to read what is there now."""
+
+        def later() -> None:
+            if sent:
+                time.sleep(self.restore_delay_ms / 1000)
+            restore()
+
+        if not (sent and self.restores_later):
+            later()
+            return
+
+        def on_its_own() -> None:
+            try:
+                later()
+            except Exception:  # noqa: BLE001 - a thread's end: said in the log, not raised
+                LOG.exception("The clipboard could not be put back")
+
+        # Not a daemon thread: Talkies doesn't exit with its own text left on the clipboard.
+        self._restoring = threading.Thread(target=on_its_own, name="talkies-clipboard")
+        self._restoring.start()
+
+    def _arrival(self, target: str | None, text: str) -> Callable[[], bool | None]:
+        """Called before the paste key: what it returns then waits to see ``text`` in the field.
+        True once it is there, False when the field was read all along and it never came, None
+        where the field can't be read (after the time a paste is usually given)."""
+
+        before = self.around_cursor(target)
+
+        def arrived() -> bool | None:
+            limit = SUBMIT_DELAY_SECONDS if before is None else ARRIVAL_SECONDS
+            until = time.monotonic() + limit
+            while True:
+                now = self.around_cursor(target)
+                if now is not None and now != before and _ends_with(now[0], text):
+                    time.sleep(ARRIVED_SECONDS)
+                    return True
+                if (left := until - time.monotonic()) <= 0:
+                    return None if before is None else False
+                time.sleep(min(ARRIVAL_POLL_SECONDS, left))
+
+        return arrived
 
     def capture_target(self) -> str | None:
         if IS_MACOS:
@@ -829,7 +903,7 @@ class TextInjector:
                 from . import linux_context
 
                 return linux_context.around_cursor(pid=self._pid(target))
-            found = _mac_focused_text(target)
+            found = _mac_focused_text(target, empty=True)
         except Exception:  # noqa: BLE001 - not read: the text goes in as it is
             LOG.debug("The text around the cursor could not be read", exc_info=True)
             return None
@@ -991,6 +1065,7 @@ class TextInjector:
             return False
         if paste:
             self._only_there(only_in)  # already elsewhere: the clipboard isn't touched
+        self.settle()
         if IS_MACOS:
             return self._inject_macos(
                 text,
@@ -1017,7 +1092,7 @@ class TextInjector:
         if previous == wayland.UNREADABLE:
             raise InjectionError(CLIPBOARD_UNREADABLE)
         clipboard_changed = False
-        pressed = False
+        pressed = sent = False
         placed: dict | None = None
         keep = False  # the result stays on the clipboard (not pasted, or pasted elsewhere)
         try:
@@ -1081,12 +1156,15 @@ class TextInjector:
                         clipboard_changed = False
                         raise
 
+                arrived = self._arrival(target, text) if submit and not moved else None
+
                 def press() -> None:
-                    nonlocal clipboard_changed
+                    nonlocal clipboard_changed, sent
                     self._only_there(only_in)
                     if _x11_state() != placed:  # copied meanwhile: Ctrl+V would paste that
                         clipboard_changed = False
                         raise CopiedMeanwhile
+                    sent = True
                     result = _run(["xdotool", "key", "--clearmodifiers", shortcut])
                     if result.returncode != 0:
                         message = result.stderr.strip() or "Could not paste into the active window"
@@ -1113,15 +1191,18 @@ class TextInjector:
                     LOG.warning("Not pressing Return: the text went to another window")
                 elif submit:
                     pressed = self.press_return(
-                        target, field=only_in or into, strict=only_in is not None
+                        target, field=only_in or into, strict=only_in is not None, arrived=arrived
                     )
         finally:
             if self.restore_clipboard and clipboard_changed and paste and not keep:
-                time.sleep(self.restore_delay_ms / 1000)
-                # Only over the text placed here, read again just before: a copy made
-                # meanwhile stays.
-                if placed is None or not _x11_restore(previous, placed):
-                    LOG.info("Something was copied meanwhile: the clipboard is left as it is")
+
+                def restore() -> None:
+                    # Only over the text placed here, read again just before: a copy made
+                    # meanwhile stays.
+                    if placed is None or not _x11_restore(previous, placed):
+                        LOG.info(COPY_KEPT)
+
+                self._put_back(restore, sent=sent)
         return pressed
 
     def press_return(
@@ -1130,8 +1211,10 @@ class TextInjector:
         *,
         field: Destination | None = None,
         strict: bool = False,
+        arrived: Callable[[], bool | None] | None = None,
     ) -> bool:
-        """Press Return in the focused app, once a paste has had time to land.
+        """Press Return in the focused app, once a paste has landed: seen in the field
+        (``arrived``, from _arrival), or where that can't be read, given time to.
 
         With a ``target`` (from capture_target), only if that window (on macOS, that app) is
         still the one in front, and with ``field`` (from capture_place, as it was pasted) only
@@ -1139,7 +1222,11 @@ class TextInjector:
         pressed. ``strict`` wants the field seen to be the same, not only not seen to differ.
         """
 
-        time.sleep(SUBMIT_DELAY_SECONDS)
+        if arrived is None:
+            time.sleep(SUBMIT_DELAY_SECONDS)
+        elif arrived() is False:
+            LOG.warning("Not pressing Return: the text was not seen in the field")
+            return False
         verdict = self.whereabouts(field) if field is not None else place.SAME
         if verdict == place.MOVED or (strict and verdict != place.SAME):
             LOG.warning("Not pressing Return: the field is %s", verdict)
@@ -1339,6 +1426,7 @@ class TextInjector:
             if destination is not None and self.confirm_destination(destination) is False:
                 raise FocusChanged(FIELD_CHANGED)
 
+        self.settle()
         if IS_MACOS:
             return self._copy_selection_macos(unmoved)
         if wayland.is_wayland():
@@ -1471,7 +1559,7 @@ class TextInjector:
             raise InjectionError(f"Could not put the text on the clipboard: {exc}") from exc
         if not paste:
             return False
-        pressed = False
+        pressed = sent = False
         placed = text
         restore = self.restore_clipboard
         try:
@@ -1507,8 +1595,12 @@ class TextInjector:
                     raise InjectionError(f"Could not update the clipboard: {exc}") from exc
                 placed = part
 
+            arrived = self._arrival(current, text) if submit and not moved else None
+
             def press() -> None:
+                nonlocal sent
                 self._only_there(only_in)
+                sent = True
                 _wayland_press("ctrl+shift+v" if terminal else "ctrl+v")
 
             try:
@@ -1534,19 +1626,22 @@ class TextInjector:
                 LOG.warning("Not pressing Return: the text went to another window")
             elif submit:
                 pressed = self.press_return(
-                    current, field=only_in or into, strict=only_in is not None
+                    current, field=only_in or into, strict=only_in is not None, arrived=arrived
                 )
         finally:
             if restore:
-                time.sleep(self.restore_delay_ms / 1000)
-                # Only over the text placed here: a copy made meanwhile stays (every type
-                # read: the same words with formatting are another copy; and the portal says
-                # whether another app owns it now).
-                now = _wayland_saved()
-                if _holds_only(now, placed) and wayland.last_owned() is not False:
-                    wayland.clipboard_restore(previous, expect=now)
-                else:
-                    LOG.info("Something was copied meanwhile: the clipboard is left as it is")
+
+                def put_back() -> None:
+                    # Only over the text placed here: a copy made meanwhile stays (every type
+                    # read: the same words with formatting are another copy; and the portal says
+                    # whether another app owns it now).
+                    now = _wayland_saved()
+                    if _holds_only(now, placed) and wayland.last_owned() is not False:
+                        wayland.clipboard_restore(previous, expect=now)
+                    else:
+                        LOG.info(COPY_KEPT)
+
+                self._put_back(put_back, sent=sent)
         return pressed
 
     def _copy_selection_wayland(self, unmoved: Callable[[], None]) -> str | None:
@@ -1640,6 +1735,7 @@ class TextInjector:
             leave()
             raise FocusChanged(FOCUS_CHANGED)
         keep = False  # the result stays on the clipboard (not pasted, or pasted elsewhere)
+        sent = False
         try:
             moved = bool(target_app_id) and current != target_app_id
             if moved:
@@ -1675,10 +1771,14 @@ class TextInjector:
                     placed = None  # another copy landed as it wrote: that one stays
                     raise CopiedMeanwhile
 
+            arrived = self._arrival(current, text) if submit and not moved else None
+
             def press() -> None:
+                nonlocal sent
                 self._only_there(only_in)
                 if placed is not None and board.changeCount() != placed:
                     raise CopiedMeanwhile
+                sent = True
                 macos.send_paste()
 
             try:
@@ -1705,14 +1805,19 @@ class TextInjector:
             # pasted into, and the keyboard not seen in another window or field of it.
             if not submit:
                 return False
-            return self.press_return(current, field=only_in or into, strict=only_in is not None)
+            return self.press_return(
+                current, field=only_in or into, strict=only_in is not None, arrived=arrived
+            )
         finally:
             if keep:
                 leave()
             # An empty clipboard is left holding the dictated text rather than wiped.
             elif previous:
-                time.sleep(self.restore_delay_ms / 1000)
-                if board.changeCount() == placed:
-                    _mac_restore_pasteboard(board, previous)
-                else:
-                    LOG.info("Something was copied meanwhile: the clipboard is left as it is")
+
+                def restore() -> None:
+                    if board.changeCount() == placed:
+                        _mac_restore_pasteboard(board, previous)
+                    else:
+                        LOG.info(COPY_KEPT)
+
+                self._put_back(restore, sent=sent)

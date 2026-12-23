@@ -772,6 +772,7 @@ class TalkiesService:
             restore_clipboard=self.config.behavior.restore_clipboard,
             restore_delay_ms=self.config.behavior.clipboard_restore_delay_ms,
             readable_terminals=self.config.behavior.readable_terminals,
+            restores_later=True,
         )
         self.store = TranscriptStore()
         self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
@@ -7504,6 +7505,7 @@ class Daemon:
                         self.running = False
         finally:
             self._finish_active_recording()
+            self.service.injector.settle()  # the user's clipboard, after a paste just made
             self._stop_companions()
             self.service.speakers.restore().result(timeout=10)
             path.unlink(missing_ok=True)

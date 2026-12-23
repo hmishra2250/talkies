@@ -667,10 +667,14 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
     try:
         pressed = _put(run, text, route)
         if route.submit and pressed is False:
-            # Focus moved away before Return: pasted, but nothing was sent.
+            # You moved before Return, or the words weren't seen to arrive: pasted, not sent.
             delivery = replace(delivery, metadata={"submitted": False})
             service.store.update_metadata(transcript_id, {"submitted": False})
-            run.notify("Return not pressed", "Focus moved to another window", urgency="low")
+            run.notify(
+                "Return not pressed",
+                "You moved, or the words weren’t seen in the field",
+                urgency="low",
+            )
         if route.paste:
             service.store.set_status(transcript_id, "pasted")
             remember_paste(service, text, transcript_id, submit=route.submit)

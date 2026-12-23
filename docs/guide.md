@@ -128,7 +128,9 @@ choose Automatic.
   "a comma splice", "the trailing comma", "ends in dot dot dot", "put a new line under each
   name" and "New Line Cinema" stay words.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
-  to send a chat message.
+  to send a chat message. Where Talkies can read the field, Return waits until your words
+  are in it (up to a second and a half) and isn't pressed if they don't appear; elsewhere it
+  follows after a short pause.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
   yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
