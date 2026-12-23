@@ -425,7 +425,7 @@ class _Transcript(LiveTranscript):
         while self.unread():
             self.step()
         self.step(final=True)
-        done = time.monotonic() - began
+        done = time.monotonic() - began - self.waited
         if self.job.seconds and done >= ESTIMATE_AFTER_SECONDS:
             self.jobs.measured(self.job.seconds / done)
 
