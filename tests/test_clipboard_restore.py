@@ -16,6 +16,34 @@ from test_injector import _FakeBoard, _FakeItem
 
 from talkies import injector, macos, wayland
 
+
+@pytest.mark.parametrize(
+    "copy", [{"UTF8_STRING": b"copied since"}, {"image/png": b"a picture"}], ids=["text", "image"]
+)
+@pytest.mark.parametrize("nth", [1, 2])  # the whole text, or the first piece of a long one
+def test_a_copy_landing_as_the_text_is_placed_is_not_written_over(monkeypatch, copy, nth) -> None:
+    """Found on a real X server: it was read back as Talkies' own, and replaced."""
+
+    from talkies import linux_clipboard
+
+    passing = _Passing(True)
+    x11 = _passes(monkeypatch, passing)
+    placed: list[str] = []
+
+    def pass_through(text: str):
+        placed.append(text)
+        x11.clipboard = {"UTF8_STRING": text.encode()} if len(placed) != nth else dict(copy)
+        return passing
+
+    monkeypatch.setattr(linux_clipboard, "pass_through", pass_through)
+    monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _window: "ctrl+shift+v")
+    paster = injector.TextInjector(marks_passing=True, restore_delay_ms=0, readable_terminals=True)
+    with pytest.raises(injector.CopiedMeanwhile):
+        paster.inject(" ".join(["word"] * 400) + ".", target_window_id="10")
+    assert len(placed) == nth and x11.keys == []
+    assert x11.clipboard == copy
+
+
 # --- the clipboard put back as it was (macOS) ---------------------------------------------------
 
 

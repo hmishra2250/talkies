@@ -1265,14 +1265,16 @@ class TextInjector:
                 # What xclip offers, with the text placed: anything else (another app's copy
                 # landing as it wrote) would be what Ctrl+V pastes.
                 nonlocal placed, clipboard_changed
-                placed = _x11_state()
-                if placed is None or placed["text"] != _lines(part):
-                    clipboard_changed = False  # that copy stays
+                now = _x11_state()
+                ours = now is not None and now["text"] == _lines(part)
+                placed = now if ours else None  # never taken for Talkies' own: that copy stays
+                if not ours:
+                    clipboard_changed = False
                     raise CopiedMeanwhile
 
             def put(part: str) -> None:
                 nonlocal clipboard_changed
-                if _x11_state() != placed:
+                if placed is None or _x11_state() != placed:
                     clipboard_changed = False
                     raise CopiedMeanwhile
                 write(part)
