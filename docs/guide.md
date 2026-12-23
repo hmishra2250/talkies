@@ -803,13 +803,18 @@ with **Learns from your fixes** on, once a day after a dictation, to tell you th
 (the notification names no word). Without the system's word list, which many Linux systems leave
 out, it finds only names it knows the spelling of, and ticks fewer forms.
 
-**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
-keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
-Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
-stay. **Restore** undoes that. A discarded item also has **Delete permanently…** (in its **More**
-menu): after you confirm, it removes the item from History together with its recording, the
-sidecar beside it, its Markdown note, its voice samples and anything else Talkies keeps with it
-under the same name. That can't be undone. A file another History item also names is kept.
+**Copy** puts saved text on the clipboard; paste it into the desired application. **Discard** keeps
+an item in History, marked discarded, but it no longer counts in your stats (Home and Insights), and
+Ask about your meetings, MCP and the dictionary's counts leave it out; its files stay. A discarded
+meeting isn't handed to Claude Code, Codex or another assistant either, nor sent to other tools
+after its write-up, even when you discard it while that is about to happen: a model on this computer
+can still write it up, and you can send it yourself. Discarding doesn't call back what Claude Code
+or Codex already has: it goes on writing its answer, though the next part of a long meeting isn't
+sent. Making the meeting private does stop it. **Restore** undoes a discard. A discarded item also
+has **Delete permanently…** (in its **More** menu): after you confirm, it removes the item from
+History together with its recording, the sidecar beside it, its Markdown note, its voice samples and
+anything else Talkies keeps with it under the same name. That can't be undone. A file another
+History item also names is kept.
 
 ## Screen context
 
@@ -1214,12 +1219,12 @@ whether it was sent.
 
 **What is kept safe.**
 - Private meetings and notes are never sent, by hand or by auto-send; dictations can't be sent.
-  Making an item private, or deleting it, while it is being sent stops the send before its next
-  request. The last check and the start of each request are made under the same lock Make
+  Making an item private, or discarding or deleting it, while it is being sent stops the send before
+  its next request. The last check and the start of each request are made under the same lock Make
   Private takes, so Make Private either finishes before a request starts (and it isn't sent) or
-  waits until that request has been handed over (for a long transcript, until it has been
-  uploaded). What a destination has already received can't be called
-  back: Talkies can't delete it there, and says so beside Send and on a private item sent before.
+  waits until that request has been handed over (for a long transcript, until it has been uploaded).
+  What a destination has already received can't be called back: Talkies can't delete it there, and
+  says so beside Send and on a private item sent before.
 - Addresses and keys are in `~/.config/talkies/destinations.json`, readable by your account only
   (0600). They are not stored in the macOS Keychain. The window is only told where each
   destination sends ("hooks.slack.com", "Notion page …abcdef"); a blank field when editing

@@ -303,6 +303,10 @@ PRIVATE_REFUSAL = (
     "This meeting is private: Talkies doesn't hand it to AI assistants. "
     "Turn Private off to share it."
 )
+DISCARDED_REFUSAL = (
+    "This meeting was discarded: Talkies doesn't hand it to AI assistants. Restore it to share it."
+)
+DISCARDED_SEND_REFUSAL = "It was discarded meanwhile, so Talkies doesn't send it"
 # An AI assistant asked to change a meeting (rename a speaker, add a note) with the setting off.
 MCP_CHANGES_OFF = (
     "Assistants can only read Talkies: turn on Settings › Advanced › "
@@ -5424,6 +5428,8 @@ class TalkiesService:
             row = self._saved_meeting(transcript_id)
             if is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
+            if row.get("status") == "cancelled":
+                raise ValueError(DISCARDED_REFUSAL)
             return self._row_context(
                 row,
                 minutes=minutes,
@@ -5499,12 +5505,13 @@ class TalkiesService:
                 minutes=minutes, preset=preset, transcript_id=transcript_id
             )
         except ValueError as exc:
-            private = str(exc) == PRIVATE_REFUSAL
+            kept = {PRIVATE_REFUSAL: "Private meeting", DISCARDED_REFUSAL: "Discarded meeting"}
+            why = kept.get(str(exc))
             self._say_now(
                 {
                     "kind": "quiet",
-                    "message": "Private meeting" if private else "No meeting yet",
-                    "detail": "Not shared with assistants" if private else "Nothing to paste",
+                    "message": why or "No meeting yet",
+                    "detail": "Not shared with assistants" if why else "Nothing to paste",
                 }
             )
             raise
@@ -5751,12 +5758,13 @@ class TalkiesService:
         self,
         meeting_ids: Collection[int],
         may_leave: Callable[[], None],
-        refusal: str = PRIVATE_REFUSAL,
+        refusal: str = "",
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
         """The gate a cloud CLI passes just before the prompt is written to it (run_cli): the
-        meetings are checked under the privacy lock, and the run's ``cancel`` kept until it
-        ends (the callable returned), so making one private stops it. So does no longer using a
-        cloud model for notes (``may_leave``: _notes_may_leave)."""
+        meetings are checked under the privacy lock (not private, not discarded), and the run's
+        ``cancel`` kept until it ends (the callable returned), so making one private stops it.
+        So does no longer using a cloud model for notes (``may_leave``: _notes_may_leave).
+        ``refusal``: what to say in place of which of the two it was."""
 
         ids = list(meeting_ids)
 
@@ -5765,8 +5773,12 @@ class TalkiesService:
                 may_leave()
                 for meeting_id in ids:
                     current = self.store.get(meeting_id)
-                    if current is None or is_private(current):
-                        raise ValueError(refusal if current else "The meeting was deleted")
+                    if current is None:
+                        raise ValueError("The meeting was deleted")
+                    if is_private(current):
+                        raise ValueError(refusal or PRIVATE_REFUSAL)
+                    if current.get("status") == "cancelled":
+                        raise ValueError(refusal or DISCARDED_REFUSAL)
                 for meeting_id in ids:
                     self._sending.setdefault(meeting_id, set()).add(cancel)
 
@@ -5849,6 +5861,8 @@ class TalkiesService:
             # A private meeting never leaves the computer, whoever is asked to write it up.
             if provider.cloud and is_private(row):
                 raise ValueError(PRIVATE_REFUSAL)
+            if provider.cloud and row.get("status") == "cancelled":
+                raise ValueError(DISCARDED_REFUSAL)
             if provider.cloud:  # before the pill says it was sent
                 outbound.check(
                     outbound.Trip(
@@ -5880,9 +5894,9 @@ class TalkiesService:
         )
 
         def write(prompt: str) -> str:
-            # Made private while it was being written up (in parts, it takes a while, and a
-            # CLI takes a moment to start): stop before the next part is sent, or the one
-            # being sent (_send_gate).
+            # Made private or discarded while it was being written up (in parts, it takes a
+            # while, and a CLI takes a moment to start): stop before the next part is sent, or,
+            # made private, the one being sent (_send_gate).
             if not provider.cloud:
                 return provider.complete(SYSTEM_PROMPT, prompt, timeout=WRITE_UP_TIMEOUT)
             gate = outbound.about(
@@ -6033,9 +6047,13 @@ class TalkiesService:
         Pressing Send carries the ``fingerprint`` of the preview the user saw: if the meeting
         or the destination changed since, nothing is sent and the window shows it again.
         Before every request (each Notion batch too) the item is read again, and the send
-        stops if it was made private or deleted meanwhile."""
+        stops if it was made private, discarded or deleted meanwhile. One discarded before is
+        sent only when the user presses Send on it."""
 
         row = self._sendable(transcript_id)
+        discarded = row.get("status") == "cancelled"
+        if auto and discarded:
+            raise ValueError(DISCARDED_SEND_REFUSAL)
         destination = destinations.get(destination_id)
         record: dict[str, Any] = {
             "name": destination.name,
@@ -6049,7 +6067,11 @@ class TalkiesService:
             # Deleted, its id may already name the next recording: same id, another item.
             if current is None or current.get("created_at") != row.get("created_at"):
                 return "It was deleted, so the rest wasn't sent"
-            return PRIVATE_SEND_REFUSAL if is_private(current) else ""
+            if is_private(current):
+                return PRIVATE_SEND_REFUSAL
+            if current.get("status") == "cancelled" and not discarded:
+                return DISCARDED_SEND_REFUSAL
+            return ""
 
         try:
             outgoing = destinations.build(destination, self._send_item(row), parts)
@@ -6102,7 +6124,7 @@ class TalkiesService:
                 result = self.send_to(
                     transcript_id, destination.id, list(destination.auto_parts), auto=True
                 )
-            except ValueError as exc:  # private, gone, or nothing to send
+            except ValueError as exc:  # private, discarded, gone, or nothing to send
                 LOG.info("Not sent to a destination: %s", exc)
                 continue
             if result.get("ok"):
@@ -6592,8 +6614,9 @@ class TalkiesService:
         thread_id: str,
         may_leave: Callable[[], None],
     ) -> Callable[[Callable[[], None]], Callable[[], None]]:
-        """As _send_gate, for a chat: the meeting is checked (still not private) as the CLI is
-        handed the prompt, and the run's kill kept, for Private and for Cancel, until it ends."""
+        """As _send_gate, for a chat: the meeting is checked (still not private or discarded) as
+        the CLI is handed the prompt, and the run's kill kept, for Private and for Cancel, until
+        it ends."""
 
         def gate(kill: Callable[[], None]) -> Callable[[], None]:
             meeting_id = None if isinstance(target, ActiveRecording) else int(target["id"])
@@ -6603,17 +6626,20 @@ class TalkiesService:
                     raise ValueError("Stopped")
                 if thread_id in self._private_chats:  # made private (live, or once saved)
                     raise ValueError(PRIVATE_REFUSAL)
-                if isinstance(target, ActiveRecording):
-                    if target.private:
-                        raise ValueError(PRIVATE_REFUSAL)
-                    self._live_sending.add(kill)
-                else:
-                    current = self.store.get(int(target["id"]))
+                if isinstance(target, ActiveRecording) and target.private:
+                    raise ValueError(PRIVATE_REFUSAL)
+                # Asked while it was recorded, the meeting may be in History by now.
+                saved = target.transcript_id if meeting_id is None else meeting_id
+                if saved is not None:
+                    current = self.store.get(saved)
                     if current is None or current.get("status") == "cancelled":
                         raise ValueError("The meeting was discarded meanwhile")
                     if is_private(current):
                         raise ValueError(PRIVATE_REFUSAL)
-                    self._sending.setdefault(int(target["id"]), set()).add(kill)
+                if meeting_id is None:
+                    self._live_sending.add(kill)
+                else:
+                    self._sending.setdefault(meeting_id, set()).add(kill)
                 self._chat_runs[thread_id] = kill
 
             def release() -> None:
