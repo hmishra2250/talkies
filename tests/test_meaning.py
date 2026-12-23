@@ -42,6 +42,7 @@ class FakeWorker:
     def __init__(self) -> None:
         self.asked: list[dict] = []
         self.closed = 0
+        self.unused = False
         self.fails: Exception | None = None
         self.on_lines: Callable[[], None] = lambda: None
 
@@ -54,6 +55,9 @@ class FakeWorker:
         texts = request.get("lines") or [request["question"]]
         assert len(texts) == count and timeout > 0
         return np.array([_vector(text) for text in texts], np.int8)
+
+    def idle(self, seconds: float) -> bool:
+        return self.unused
 
     def close(self, *, unused_for: float = 0.0) -> None:
         self.closed += not unused_for
@@ -244,6 +248,34 @@ def test_a_meeting_made_private_while_it_is_read_is_not_kept(
     index.worker.on_lines = lambda: store.update_metadata(meeting, {"private": True})
     _read_all(index)
     assert index.worker.read and not _kept(store)
+
+
+def test_the_rest_of_a_meeting_made_private_is_not_read(
+    store: TranscriptStore, index: meaning.Meaning
+) -> None:
+    said = [f"Line {number} of the talk." for number in range(2 * meaning.BATCH)]
+    after = _save(store, "Lunch was late.", days_ago=1)
+    meeting = _save(store, *said)
+    index.worker.on_lines = lambda: store.update_metadata(meeting, {"private": True})
+    _read_all(index)
+    assert index.worker.read == [*said[: meaning.BATCH], "Lunch was late."]
+    assert _kept(store) == {after}
+
+
+def test_numbers_left_of_a_private_or_discarded_meeting_are_not_searched(
+    store: TranscriptStore, index: meaning.Meaning
+) -> None:
+    private, discarded, stays = (_save(store, f"The release is on day {n}.") for n in range(3))
+    _read_all(index)
+    # As if the database hadn't deleted them: every search asks again who may be read.
+    with sqlite3.connect(store.database) as connection:
+        connection.execute("DROP TRIGGER transcripts_changed_vectors")
+    store.update_metadata(private, {"private": True})
+    store.set_status(discarded, "cancelled")
+    assert _kept(store) == {private, discarded, stays}
+    assert [meeting for meeting, _key, _vectors in store.line_vectors(meaning.MODEL)] == [stays]
+    found = ask.search(store, "are we shipping", expand=False, meaning=index.near)
+    assert {passage.meeting_id for passage in found.ranked} == {stays}
 
 
 def test_changed_words_are_read_again_and_other_changes_are_not(
@@ -491,10 +523,99 @@ def test_older_meetings_are_not_counted_at_every_look(
     for _ in range(3):
         index._looked = float("-inf")
         index.tick()
+        assert index.wait(10)
     assert counted == [90] and index.snapshot()["older"] == 4
     index.look_now()
     index.tick()
+    assert index.wait(10)
     assert counted == [90, 90]
+
+
+def test_on_a_battery_the_unread_are_counted_now_and_then(
+    store: TranscriptStore, index: meaning.Meaning, setting: Setting, monkeypatch
+) -> None:
+    _save(store, "The release is on Monday.")
+    setting.mains = False
+    without, counted = store.without_vectors, []
+    monkeypatch.setattr(
+        store, "without_vectors", lambda *a, **k: counted.append(1) or without(*a, **k)
+    )
+    for _ in range(3):
+        index._looked = float("-inf")
+        index.tick()
+        assert index.wait(10)
+    assert counted == [1] and index.snapshot()["waiting"] == 1
+    setting.mains = True  # plugged in: the next look reads it
+    index._looked = float("-inf")
+    index.tick()
+    assert index.wait(10)
+    assert len(counted) == 2 and len(_kept(store)) == 1
+
+
+@pytest.mark.parametrize("slow", ["without_vectors", "older_without_vectors", "here", "close"])
+def test_the_services_loop_waits_for_neither_the_database_nor_the_model(
+    store: TranscriptStore, index: meaning.Meaning, monkeypatch, slow: str
+) -> None:
+    # tick() runs where shortcuts' requests are taken. It has to come back while the work that
+    # it started is still held up; done on this thread, the work would be over by then.
+    _save(store, "The release is on Monday.")
+    began, go_on, threads = threading.Event(), threading.Event(), []
+
+    def holding(work: Callable) -> Callable:
+        def held(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+            threads.append(threading.current_thread())
+            began.set()
+            go_on.wait(20)
+            return work(*args, **kwargs)
+
+        return held
+
+    if slow == "here":
+        index._here = holding(index._here)
+    elif slow == "close":
+        index.worker.unused = True
+        index._looked = time.monotonic()  # not yet time to look for meetings
+        index.worker.close = holding(index.worker.close)
+    else:
+        monkeypatch.setattr(store, slow, holding(getattr(store, slow)))
+    index.tick()
+    assert began.wait(20) and index.building
+    index.tick()  # and doesn't start a second
+    go_on.set()
+    assert index.wait(20)
+    assert [thread is threading.current_thread() for thread in threads] == [False]
+
+
+def test_a_database_held_by_another_program_is_asked_again_later(
+    store: TranscriptStore, index: meaning.Meaning, monkeypatch
+) -> None:
+    def locked(*_args, **_kwargs) -> list[int]:  # noqa: ANN002, ANN003
+        raise sqlite3.OperationalError("database is locked")
+
+    meeting = _save(store, "The release is on Monday.")
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "without_vectors", locked)
+        _read_all(index)
+    assert not _kept(store) and index._rest_until > time.monotonic()
+    index._rest_until = float("-inf")
+    index._looked = float("-inf")
+    index.tick()
+    assert index.wait(10) and _kept(store) == {meeting}
+
+
+def test_with_the_setting_off_the_model_is_looked_for_once(
+    index: meaning.Meaning, setting: Setting
+) -> None:
+    looked: list[int] = []
+    index._here = lambda: bool(looked.append(1))
+    setting.on = False
+    for _ in range(3):
+        index._looked = float("-inf")
+        index.tick()
+        assert index.wait(10)
+        index.snapshot()
+        index._checked -= 2 * meaning.LOOK_SECONDS
+    assert looked == [1]
 
 
 def test_turning_it_off_deletes_the_index(
@@ -522,6 +643,7 @@ def test_a_model_that_fails_leaves_the_search_by_words(
     index._looked = float("-inf")
     index.worker.fails = None
     index.tick()  # not again at once
+    assert index.wait(10)
     assert not index.building and not index.worker.asked
     index.worker.fails = meaning.WorkerError("no memory")
     found = ask.search(store, "when is the release", meaning=index.near)
