@@ -485,6 +485,11 @@ class WhisperOnGpu:
 
         return InLanguage(self, language, self._run)
 
+    def spoken_language(self, samples: Any) -> tuple[str, float] | None:
+        """As Transcriber's; None once a model that hears it for itself has taken over."""
+
+        return self._run(lambda engine: spoken_language(engine, samples))
+
     def _words(self, samples: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         return self._run(lambda engine: engine.transcribe_words(samples, careful=careful))
 
@@ -727,6 +732,29 @@ class Transcriber:
                 for segment in heard
             ]
 
+    def spoken_language(self, samples: Any) -> tuple[str, float] | None:
+        """Which language is spoken in ``samples``, and how sure the model is of it (0 to 1): "" if
+        no speech is heard. None if that is no question: Settings name one, or it knows only one.
+
+        For a recording given to it in pieces, which each would be heard in a language of their
+        own (model_turns.one_language). Given one whole, it hears it from the first 30 seconds."""
+
+        self.load()
+        assert self._model is not None
+        if whisper_language(self.config.language) or not self._model.model.is_multilingual:
+            return None
+        with self._inference_lock:
+            if self.config.vad_filter:  # as when it transcribes: only what is speech to it
+                import numpy as np
+                from faster_whisper.vad import collect_chunks, get_speech_timestamps
+
+                speech, _where = collect_chunks(samples, get_speech_timestamps(samples))
+                samples = np.concatenate(speech) if speech else samples[:0]
+            if not len(samples):
+                return "", 0.0
+            language, sure, _all = self._model.detect_language(samples)
+        return str(language), float(sure)
+
     def _transcribe(
         self, audio_path: Path, language: str | None = None
     ) -> tuple[str, dict[str, object]]:
@@ -771,13 +799,22 @@ def in_language(engine: Any, language: str) -> Any:
     return told(language) if language and told is not None else engine
 
 
+def spoken_language(engine: Any, samples: Any) -> tuple[str, float] | None:
+    """Transcriber.spoken_language of an engine that may not have it (Parakeet: None)."""
+
+    ask = getattr(engine, "spoken_language", None)
+    return ask(samples) if ask is not None else None
+
+
 class InLanguage:
     """A Whisper with one recording's language. Everything else (loaded, config, ...) is the
     Whisper's own; ``run`` calls it as its owner would (WhisperOnGpu, which may hand over)."""
 
+    spoken_language = None  # no question any more
+
     def __init__(self, engine: Any, language: str, run: Any = None) -> None:
         self._engine = engine
-        self._language = language
+        self.language = language
         self._run = run or (lambda call: call(engine))
 
     def __getattr__(self, name: str) -> Any:
@@ -790,7 +827,7 @@ class InLanguage:
         return self._run(lambda engine: engine.transcribe_samples(samples, **self._told(engine)))
 
     def _told(self, engine: Any) -> dict[str, str]:
-        return {"language": self._language} if hasattr(engine, "in_language") else {}
+        return {"language": self.language} if hasattr(engine, "in_language") else {}
 
 
 def keep_heard(segments: list[Any]) -> tuple[list[Any], list[str]]:

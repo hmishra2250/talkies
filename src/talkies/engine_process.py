@@ -130,6 +130,12 @@ class EngineProcess:
 
         return transcriber.InLanguage(self, language)
 
+    def spoken_language(self, samples: Any) -> tuple[str, float] | None:
+        """See Transcriber.spoken_language; None too for an engine that hears it for itself."""
+
+        found = self._ask({"op": "language"}, samples)
+        return (str(found[0]), float(found[1])) if found else None
+
     @property
     def transcribe_words(self) -> Any:
         """As the engine's own: None for a Whisper, which gives no word times."""
@@ -353,6 +359,8 @@ def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
     import numpy as np
 
     samples = np.frombuffer(audio, dtype="<f4").astype(np.float32)
+    if request["op"] == "language":
+        return transcriber.spoken_language(engine, samples)
     words = getattr(engine, "transcribe_words", None)
     if request["op"] == "words" and words is not None:
         return words(samples, careful=request["careful"])

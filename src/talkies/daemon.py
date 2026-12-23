@@ -214,10 +214,12 @@ from .text import (
 )
 from .transcriber import (
     AUTO_LANGUAGE,
+    InLanguage,
     compute_type_choices,
     device_choices,
     in_language,
     resolve_model,
+    spoken_language,
 )
 from .transforms import (
     CANCELLED,
@@ -852,6 +854,17 @@ class MeetingEngine:
         current = self.current
         words = getattr(current, "transcribe_words", None)
         return words(samples, careful=careful) if words else current.transcribe_samples(samples)
+
+    def spoken_language(self, samples: Any) -> tuple[str, float] | None:
+        self.load()
+        return spoken_language(self.current, samples)
+
+    def in_language(self, language: str) -> Any:
+        def run(call: Callable[[Any], Any]) -> Any:
+            self.load()
+            return call(self.current)
+
+        return InLanguage(self, language, run)
 
     def close(self) -> threading.Thread | None:
         """Lets go of the model made for meetings, never dictation's. As the engine's own close:

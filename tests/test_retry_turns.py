@@ -17,6 +17,7 @@ from test_service import service
 
 from talkies import daemon, files, model_turns, parakeet
 from talkies.config import TranscriptionConfig
+from talkies.transcriber import InLanguage, Transcriber, in_language
 
 RATE = 16000
 
@@ -189,6 +190,40 @@ def test_a_file_no_longer_wanted_leaves_the_line(talkies, tmp_path: Path, waitin
         pass
     assert talkies.model_turns._line == []
     assert again(talkies, saved(talkies, tmp_path))["ok"]
+
+
+def test_a_file_cancelled_at_the_head_of_the_line_lets_the_retry_go_on(
+    talkies, tmp_path: Path
+) -> None:
+    file = files.Job("a", "a.mp3", 1, Path("a"))
+    line, ends = talkies.model_turns._line, []
+
+    def a_piece_of_the_file() -> None:
+        try:
+            with talkies.files.turn(file):
+                ends.append("had its turn")
+        except files._Cancelled:
+            ends.append("cancelled")
+
+    def until(there: Any) -> None:
+        end = time.monotonic() + 60
+        while not there():
+            assert time.monotonic() < end
+            time.sleep(0.01)
+
+    key, answer = saved(talkies, tmp_path), {}
+    first = threading.Thread(target=a_piece_of_the_file)
+    retry = threading.Thread(target=lambda: answer.update(again(talkies, key)))
+    with talkies._operation_lock:  # a dictation is being pasted
+        first.start()
+        until(lambda: len(line) == 1)
+        retry.start()
+        until(lambda: len(line) == 2)
+        file.cancelled.set()
+        first.join(60)
+        assert ends == ["cancelled"] and len(line) == 1 and talkies.transcriber.pieces == []
+    retry.join(60)
+    assert answer["ok"] and len(talkies.transcriber.pieces) > 2 and line == []
 
 
 def test_after_a_piece_a_meeting_has_the_model_as_long_whoever_asked(talkies) -> None:
@@ -380,3 +415,115 @@ def test_a_model_without_word_times_is_asked_in_pieces_too() -> None:
         f"Line {number}." for number in range(1, len(Whisper.lengths) + 1)
     ]
     assert [start for start, _end, _text in found] == sorted(start for start, _e, _t in found)
+
+
+class ManyLanguages:
+    """A Whisper left to hear the language: German, but for the third piece it is given, where it
+    hears English. ``hears``: what it says of the stretches it is asked about, in turn."""
+
+    backend = "fake"
+    transcribe_words = None
+
+    def __init__(self, language: str = "auto", hears: Any = (("de", 0.9),)) -> None:
+        self.config = SimpleNamespace(language=language, model="small")
+        self.hears = list(hears)
+        self.told: list[str | None] = []
+
+    def in_language(self, language: str) -> Any:
+        return InLanguage(self, language)
+
+    def spoken_language(self, _samples: Any) -> tuple[str, float] | None:
+        return self.hears.pop(0)
+
+    def transcribe_samples(self, _samples: Any, *, language: str | None = None) -> list[Any]:
+        self.told.append(language)
+        heard = language or ("en" if len(self.told) == 3 else "de")
+        return [(0.0, 1.0, f"{heard} {len(self.told)}")]
+
+
+def long_wav(tmp_path: Path, seconds: float = 90, silent: float = 0) -> Path:
+    path = tmp_path / "long.wav"
+    sound = np.random.default_rng(1).normal(0, 3000, int(seconds * RATE)).astype("<i2")
+    sound[: int(silent * RATE)] = 0
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", ""))
+        out.writeframes(sound.tobytes())
+    return path
+
+
+@pytest.mark.parametrize(
+    ("hears", "language"),
+    [
+        ([("de", 0.9)], ("de", 0.9)),
+        ([("", 0.0), ("de", 0.9)], ("de", 0.9)),  # no speech in the first stretch
+        ([("nl", 0.4), ("de", 0.45)], ("de", 0.45)),  # not sure: the next one too, and no more
+        ([("de", 0.45), ("nl", 0.4)], ("de", 0.45)),
+    ],
+)
+def test_a_recording_heard_in_pieces_has_one_language(tmp_path: Path, hears, language) -> None:
+    """As one given whole: left to itself the model would write the third piece in English."""
+
+    model = ManyLanguages(hears=hears)
+    in_turns = model_turns.InTurns(model, contextlib.nullcontext)
+    text, metadata = in_turns.transcribe(long_wav(tmp_path))
+    assert model.hears == [] and len(model.told) >= 4 and set(model.told) == {"de"}
+    assert text == " ".join(f"de {n}" for n in range(1, len(model.told) + 1))
+    assert (metadata["language"], metadata["language_probability"]) == language
+
+
+def test_silence_is_not_asked_about_for_its_language(tmp_path: Path) -> None:
+    model = ManyLanguages()
+    path = long_wav(tmp_path, silent=30)  # the first stretch is all silence
+    model_turns.InTurns(model, contextlib.nullcontext).transcribe(path)
+    assert model.hears == [] and set(model.told) == {"de"}
+
+
+def test_a_language_that_is_known_is_not_looked_for(tmp_path: Path) -> None:
+    path = long_wav(tmp_path)
+    named = ManyLanguages("fr")  # in Settings: the model has it already
+    _text, metadata = model_turns.InTurns(named, contextlib.nullcontext).transcribe(path)
+    assert len(named.hears) == 1 and set(named.told) == {None} and metadata["language"] == "fr"
+    mode = ManyLanguages()  # by the mode it was dictated in
+    told = in_language(mode, "it")
+    _text, metadata = model_turns.InTurns(told, contextlib.nullcontext).transcribe(path)
+    assert len(mode.hears) == 1 and set(mode.told) == {"it"} and metadata["language"] == "it"
+    english = ManyLanguages(hears=[None])  # it knows only one
+    _text, metadata = model_turns.InTurns(english, contextlib.nullcontext).transcribe(path)
+    assert set(english.told) == {None} and metadata["language"] == "auto"
+
+
+def test_a_model_chosen_for_meetings_has_one_language_too(tmp_path: Path) -> None:
+    """MeetingEngine says it gives word times, and passes on what the Whisper in it hears."""
+
+    model = ManyLanguages()
+    model.load = lambda: None
+    engine = daemon.MeetingEngine(model, lambda: None)
+    samples = model_turns._more_than_a_piece(long_wav(tmp_path))
+    found = model_turns.InTurns(engine, contextlib.nullcontext).transcribe_words(samples)
+    assert set(model.told) == {"de"} and {text[:2] for _s, _e, text, _w in found} == {"de"}
+
+
+def test_whisper_says_which_language_it_hears(monkeypatch) -> None:
+    from faster_whisper import vad
+
+    asked: list[int] = []
+
+    def detect(samples: Any) -> tuple[str, float, list[Any]]:
+        asked.append(len(samples))
+        return "de", 0.75, [("de", 0.75)]
+
+    def whisper(language: str, *, many: bool = True) -> Transcriber:
+        made = Transcriber(TranscriptionConfig(model="small", language=language))
+        inner = SimpleNamespace(is_multilingual=many)
+        made._model = SimpleNamespace(model=inner, detect_language=detect)
+        return made
+
+    sound = np.ones(2 * RATE, dtype=np.float32)
+    speech = [{"start": RATE, "end": RATE + 800}]
+    monkeypatch.setattr(vad, "get_speech_timestamps", lambda _samples: speech)
+    assert whisper("auto").spoken_language(sound) == ("de", 0.75) and asked == [800]
+    assert whisper("").spoken_language(sound) == ("de", 0.75)
+    assert whisper("en").spoken_language(sound) is None
+    assert whisper("auto", many=False).spoken_language(sound) is None
+    speech.clear()
+    assert whisper("auto").spoken_language(sound) == ("", 0.0) and len(asked) == 2

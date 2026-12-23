@@ -33,10 +33,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, speech_model
+from . import decode, model_turns, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments
 from .store import write_note
+from .transcriber import in_language
 
 LOG = logging.getLogger(__name__)
 
@@ -392,6 +393,7 @@ class _Transcript(LiveTranscript):
         self.jobs, self.job = jobs, job
         self.waited = 0.0
         self._began = 0.0
+        self.language: tuple[str, float] | None = None  # heard, where that is left to the model
         engine, _notice = self.engine()
         careful = getattr(engine, "transcribe_words", None) is not None
         super().__init__(
@@ -417,6 +419,9 @@ class _Transcript(LiveTranscript):
         if load is not None and not getattr(engine, "loaded", True):
             with self.jobs.turn(self.job):
                 load()  # before the clock starts: a slow start says nothing about the rest
+        self.language = model_turns.one_language(
+            engine, model_turns.stretches(self.path), lambda: self.jobs.turn(self.job)
+        )
         began = time.monotonic()
         self._began = began
         while self.unread():
@@ -445,19 +450,19 @@ class _Transcript(LiveTranscript):
         self.jobs.service._last_model_activity = time.monotonic()
         self._estimate()
 
-    def _hear(self, mono: Any) -> list[tuple[Any, ...]]:
+    def _hear(self, mono: Any, *, careful: bool = False) -> list[tuple[Any, ...]]:
         with self.jobs.turn(self.job) as waited:
             self.waited += waited
             engine, _notice = self.engine()
+            if self.language and model_turns.hears_the_language(engine):  # as Settings are now
+                return in_language(engine, self.language[0]).transcribe_samples(mono)
             words = getattr(engine, "transcribe_words", None)
-            return (words or engine.transcribe_samples)(mono)
+            if words is None:
+                return [] if careful else engine.transcribe_samples(mono)
+            return words(mono, careful=True) if careful else words(mono)
 
     def _hear_again(self, mono: Any) -> list[tuple[Any, ...]]:
-        with self.jobs.turn(self.job) as waited:
-            self.waited += waited
-            engine, _notice = self.engine()
-            words = getattr(engine, "transcribe_words", None)
-            return words(mono, careful=True) if words else []
+        return self._hear(mono, careful=True)
 
 
 # ---- the service's part ----------------------------------------------------------------------
@@ -470,6 +475,7 @@ def _keep(
     was said, with the user's dictionary applied and nothing reformatted."""
 
     engine, notice = transcript.engine()
+    spoken = transcript.language[0] if transcript.language else None
     heard = [segment.as_dict() for segment in transcript.segments()]
     segments = service._clean_segments(heard)
     raw_text = " ".join(str(segment["text"]) for segment in heard)
@@ -490,7 +496,7 @@ def _keep(
         "segments": segments,
         "model": model,
         "backend": getattr(engine, "backend", ""),
-        "language": service.config.transcription.language,
+        "language": spoken or service.config.transcription.language,
         "timing": {"transcribe": round(took, 1)},
         **({"model_notice": notice} if notice else {}),
         # Kept only until the voices are told apart: a restart meanwhile deletes it.
