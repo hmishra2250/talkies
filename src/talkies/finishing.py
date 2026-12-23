@@ -605,8 +605,7 @@ def save(run: Finish, capture: Capture, words: Words) -> Saved:
         duration_seconds=capture.recorded,
         app_name=active.app_name,
     )
-    active.history_saved = True
-    service._number_trips(active, transcript_id)
+    service._in_history(active, transcript_id, metadata)
     LOG.info(
         "Capture saved id=%s history=%d final_words=%d audio_kept=%s",
         active.capture_id,

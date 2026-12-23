@@ -709,6 +709,8 @@ class _Edit:
 
     def __init__(self) -> None:
         self.cancel = threading.Event()
+        # An edit in the cloud: whether the user still has edits made there.
+        self.allowed: Callable[[], bool] | None = None
         self._lock = threading.Lock()
         self._kills: list[Callable[[], None]] = []
         self._closed = False
@@ -717,6 +719,8 @@ class _Edit:
         with self._lock:
             if self._closed or self.cancel.is_set():
                 raise ProviderError("Cancelled before anything was sent")
+            if self.allowed is not None and not self.allowed():
+                raise ProviderError("Not sent: editing in the cloud was turned off")
             self._kills.append(kill)
 
         def release() -> None:
@@ -3110,7 +3114,11 @@ class TalkiesService:
             self._capture_lock.release()
 
     def _taking_notes(
-        self, wanted: Callable[[ActiveRecording], bool], request: dict[str, Any] | None = None
+        self,
+        wanted: Callable[[ActiveRecording], bool],
+        request: dict[str, Any] | None = None,
+        *,
+        saving: bool = False,
     ) -> ActiveRecording | None:
         """The recording under way, or one just ended whose place in History isn't written yet,
         that is ``wanted``: the one the request names (_same_recording) if it is among them.
@@ -3119,7 +3127,7 @@ class TalkiesService:
         found = [
             recording
             for recording in (self.active, *self._finishing)
-            if recording is not None and not recording.let_go and wanted(recording)
+            if recording is not None and (saving or not recording.let_go) and wanted(recording)
         ]
         named = (recording for recording in found if _same_recording(recording, request or {}))
         return next(named, found[0] if found else None)
@@ -3152,6 +3160,17 @@ class TalkiesService:
         timer = threading.Timer(PILL_BACK_SECONDS, back)
         timer.daemon = True
         timer.start()
+
+    def _in_history(
+        self, active: ActiveRecording, transcript_id: int, metadata: dict[str, Any]
+    ) -> None:
+        """Its row is written, with ``metadata``. Marked private as that was done: the row too."""
+
+        with self._privacy_lock:
+            active.history_saved, active.transcript_id = True, transcript_id
+            if active.private and not metadata.get("private"):
+                self.store.update_metadata(transcript_id, {"private": True})
+        self._number_trips(active, transcript_id)
 
     def _number_trips(self, active: ActiveRecording, transcript_id: int | None) -> None:
         """What left this computer about a recording before it was in History (its rewrite, its
@@ -3215,8 +3234,7 @@ class TalkiesService:
             duration_seconds=duration,
             app_name=active.app_name,
         )
-        active.history_saved = True
-        self._number_trips(active, key)
+        self._in_history(active, key, metadata)
         with contextlib.suppress(OSError):
             recording_sidecar(path).unlink(missing_ok=True)
         LOG.warning(
@@ -3475,7 +3493,12 @@ class TalkiesService:
             timeout = timeout_seconds(behavior.transform_timeout_seconds)
         if cloud is not None and label in {"Rewriting", "Polishing"}:
             label = f"{label} with {cloud.name}"
-        with self._editing(label, detail=app_label(app_name or app), announce=announce) as edit:
+        with self._editing(
+            label,
+            detail=app_label(app_name or app),
+            announce=announce,
+            cloud=cloud is not None,
+        ) as edit:
             result = rewrite(
                 text,
                 app,
@@ -3515,7 +3538,13 @@ class TalkiesService:
 
     @contextlib.contextmanager
     def _editing(
-        self, label: str, *, detail: str = "", announce: bool = True, edit: _Edit | None = None
+        self,
+        label: str,
+        *,
+        detail: str = "",
+        announce: bool = True,
+        edit: _Edit | None = None,
+        cloud: bool = False,
     ) -> Any:
         """While a model edits: the pill says what is happening, counts the seconds once it
         takes a while, and offers Cancel. Yields the edit: its cancel event, and the gate its
@@ -3523,6 +3552,8 @@ class TalkiesService:
 
         edit = edit or _Edit()
         cancel = edit.cancel
+        if cloud:
+            edit.allowed = lambda: self.config.behavior.edit_provider in CLI_PROVIDERS
         with self._edit_lock:
             self._edits.add(edit)
         shown = threading.Lock()
@@ -3568,6 +3599,16 @@ class TalkiesService:
             LOG.info("Edit cancelled")
         return bool(edits)
 
+    def _stop_cloud_edits(self) -> None:
+        """Editing in the cloud was turned off, and the setting says so: an edit given to a CLI
+        is stopped, and one about to be isn't sent (_Edit.gate). What was said is pasted as it
+        would be without a model."""
+
+        with self._edit_lock:
+            edits = [edit for edit in self._edits if edit.allowed is not None]
+        for edit in edits:
+            edit.stop()
+
     def _edit_text(
         self,
         system: str,
@@ -3602,7 +3643,7 @@ class TalkiesService:
                 raise ValueError("No local model is running (Ollama, LM Studio)")
             who = {"model": local.model, "server": local.server}
             work = lambda _gate: chat(local, system, prompt, timeout=timeout)  # noqa: E731
-        with self._editing(label, edit=edit) as edit:
+        with self._editing(label, edit=edit, cloud=cloud is not None) as edit:
             cancel = edit.cancel
             try:
                 reply = run_cancellable(lambda: work(edit.gate), timeout=timeout + 1, cancel=cancel)
@@ -5470,18 +5511,28 @@ class TalkiesService:
 
         if transcript_id is None:
             named = {"started_at": started_at}
-            target = self._taking_notes(lambda one: one.mode in {"meeting", "note"}, named)
+            target = self._taking_notes(
+                # Private to the last: also as it is being saved, too late for its notes.
+                lambda one: one.mode in {"meeting", "note"},
+                named,
+                saving=private and bool(started_at),
+            )
             if started_at and (target is None or not _same_recording(target, named)):
                 raise ValueError("That meeting has ended: open it from Meetings to change it")
             if target is None:
                 raise ValueError("Nothing is being recorded: name the meeting to mark")
+            if target.private and not private and target is not self.active:
+                raise ValueError("Talkies is busy")  # it lets more leave: once it is saved
             with self._privacy_lock:
                 target.private = private
+                if target.transcript_id is not None:
+                    self.store.update_metadata(target.transcript_id, {"private": private})
+                else:
+                    self._write_sidecar(target)
                 self._mark_chat_private(target.chat_thread, private)
                 # A chat's turn already handed to a CLI is stopped before this answers.
                 for cancel in list(self._live_sending) if private else ():
                     cancel()
-            self._write_sidecar(target)
             return {"ok": True, "private": private}
         row = self.store.get(transcript_id)
         if not row or row["mode"] not in {"meeting", "note"}:
@@ -6896,6 +6947,25 @@ class TalkiesService:
             ).start()
         return {"ok": True, "key": key, "value": value}
 
+    def _only_keeps_here(self, key: str, value: object) -> bool:
+        """Whether a change in Settings does nothing but stop something from leaving this
+        computer. It is made at once, never refused as busy, and holds for words already spoken
+        that haven't left. Every other change waits its turn: one that lets more leave would get
+        words said before it (_take_operation)."""
+
+        now = getattr(self.config.behavior, key, None)
+        if key == "never_send":
+            return value is True
+        if key in {"mcp_ask_by_voice", "check_for_updates", "calendar_names"}:
+            return value is False
+        if key == "calendar_ics":
+            return value == ""
+        if key in {"edit_provider", "notes_provider"}:
+            return now in CLI_PROVIDERS and value in set(PROVIDERS) - set(CLI_PROVIDERS)
+        if key == "shadow_provider":
+            return now in shadow.CLI_IDS and value in set(SHADOW_PROVIDERS) - set(shadow.CLI_IDS)
+        return False
+
     def _set_value(self, key: str, value: object) -> dict[str, Any]:
         """A setting with a value (config.CHOICES, NUMBERS, TEXTS): checked, saved, and used
         from now on."""
@@ -7149,6 +7219,8 @@ class TalkiesService:
             raise ValueError(f"{CLI_PROVIDERS[str(value)][1]} isn't installed on this computer")
         save_setting("behavior", "edit_provider", str(value))
         self.config.behavior.edit_provider = str(value)
+        if value not in CLI_PROVIDERS:
+            self._stop_cloud_edits()
         return {"ok": True, "key": "edit_provider", "value": value}
 
     def _set_shadow_provider(self, value: object) -> dict[str, Any]:
@@ -7167,6 +7239,8 @@ class TalkiesService:
             raise ValueError("llama-server isn't installed: install llama.cpp first")
         save_setting("behavior", "shadow_provider", str(value))
         self.config.behavior.shadow_provider = str(value)
+        if value not in shadow.CLI_IDS:
+            self.shadow.only_here()
         if value != "editor":
             self.shadow.stop_if_idle(now=float("inf"))  # llama-server's memory back now
         return {"ok": True, "key": "shadow_provider", "value": value}
@@ -7618,6 +7692,13 @@ class TalkiesService:
             # the context is wanted while a long meeting is still being saved.
             try:
                 return self._handle_unlocked(command, request)
+            except (ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
+        if command == "set_option" and self._only_keeps_here(
+            str(request.get("key", "")), request.get("value")
+        ):
+            try:
+                return self.set_option(str(request["key"]), request.get("value"))
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if command in questions.COMMANDS:

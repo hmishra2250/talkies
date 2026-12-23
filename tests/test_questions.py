@@ -464,3 +464,20 @@ def test_the_line_under_a_question_says_what_the_keys_do() -> None:
     linux = questions.how_to_answer("Control_R", listening=True, mac=False)
     assert linux.startswith("Hold ") and "Esc" not in linux  # Linux never takes Esc from an app
     assert questions.how_to_answer("Fn", listening=False, mac=True) == "Start a dictation to answer"
+
+
+def test_turned_off_while_the_answer_is_transcribed_the_agent_gets_no_words(talkies, pill) -> None:
+    asked = read(talkies, pill)
+
+    def transcribe(_path):
+        off = {"command": "set_option", "key": "mcp_ask_by_voice", "value": False}
+        assert talkies.handle(off)["ok"]
+        return "Keep both", {"model": "fake"}
+
+    talkies.transcriber.transcribe = transcribe
+    dictate(talkies)
+    answer = after(talkies, asked)
+    assert "Keep both" not in json.dumps(answer) and answer["state"] != "waiting"
+    row, metadata = last_row(talkies)
+    assert row["text"].startswith("Keep both")  # the user's own, in History
+    assert metadata["answered_question"]["given"] is False

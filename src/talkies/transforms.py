@@ -308,6 +308,8 @@ def rewrite(
         except SendingOff as exc:
             return spoken(SENDING_OFF if outbound.never() else NOT_RECORDED, str(exc))
         except ProviderError as exc:
+            if outbound.never():  # turned on while it ran, which stopped it
+                return spoken(SENDING_OFF, str(exc))
             slow = str(exc).startswith("No answer within")
             return spoken(TOO_SLOW if slow else FAILED, str(exc))
         return edited(answer)
