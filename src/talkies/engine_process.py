@@ -42,7 +42,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO
 
-from . import outbound, parakeet, speech_model, transcriber
+from . import chunks, outbound, parakeet, speech_model, transcriber
 from .config import TranscriptionConfig
 from .live import find_speech
 from .platform import python_command
@@ -131,6 +131,13 @@ class EngineProcess:
         if rate != 16000:
             return []
         return [tuple(span) for span in self._ask({"op": "speech"}, samples)]
+
+    def speech_chances(self, samples: Any) -> Any:
+        """chunks.speech_chances, in the child: for a long recording cut here (chunks.plan)."""
+
+        import numpy as np
+
+        return np.asarray(self._ask({"op": "chances"}, samples), dtype=np.float64)
 
     def in_language(self, language: str) -> Any:
         """See transcriber.in_language, which the child asks about its own engine: that may not
@@ -364,6 +371,8 @@ def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
     samples = np.frombuffer(audio, dtype="<f4").astype(np.float32)
     if request["op"] == "speech":
         return find_speech(samples, 16000)
+    if request["op"] == "chances":
+        return chunks.speech_chances(samples).tolist()
     words = getattr(engine, "transcribe_words", None)
     if request["op"] == "words" and words is not None:
         return words(samples, careful=request["careful"])

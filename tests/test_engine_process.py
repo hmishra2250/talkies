@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from test_heard import recorded
 
-from talkies import engine_process, heard, outbound, speech_model, transcriber
+from talkies import chunks, engine_process, heard, outbound, speech_model, transcriber
 from talkies.config import TranscriptionConfig
 from talkies.engine_process import EngineProcess
 from talkies.transcriber import ModelUnavailableError, TranscriptionError
@@ -133,6 +133,13 @@ def test_the_child_looks_for_speech_with_the_voice_detector(engine, monkeypatch,
     assert heard.nothing_said(recorded(tmp_path / "click.wav", click), one)
     assert one.speech(word, 48000) == []  # a rate it can't take
     assert transcriber.in_language(one, "de").speech(click, 16000) == []
+
+
+def test_the_child_says_how_likely_speech_is_as_it_would_be_said_here(engine) -> None:
+    sound = np.concatenate((np.zeros(8000), 0.1 * _vowels(1.0))).astype(np.float32)
+    here, there = chunks.speech_chances(sound), engine().speech_chances(sound)
+    assert len(there) == -(-len(sound) // chunks.FRAME)
+    assert there == pytest.approx(here, abs=0.001)
 
 
 def test_an_engine_without_word_times_has_none(engine) -> None:
