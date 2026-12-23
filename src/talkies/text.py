@@ -803,11 +803,18 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
 
     - Squashed matches: the same letters and digits once case, spaces and hyphens are ignored
       ("PostgresQL", "use effect", "type script" for PostgreSQL, useEffect, TypeScript). A word
-      heard all in lowercase keeps its case ("kubectl" may be the command).
+      heard all in lowercase keeps its case ("kubectl" may be the command), and lowercase words
+      heard apart are never joined into a name spelled as one plain word: "our sales force" is
+      not Salesforce, nor "the co-pilot" Copilot. "Sales Force", heard as a name, is.
     - Near spellings of a word written as a name (capitalised, not starting a sentence) when
       the dictionary word is a name too, of about the same length and at least 0.8 alike:
       "Jithub" for GitHub, "Kriya" for Priya. Ordinary lowercase words are never touched, so
-      "motion" never becomes "Notion".
+      "motion" never becomes "Notion"; nor is a word the language has ("the Motion app"), or
+      one inside somebody's longer name ("Natalie Portman" is not Postman).
+
+    The guards are Run 14's (talkies-experiments/run14-vocab): with the same 40 words, on public
+    speech they kept every identifier the rule without them got right and changed 0 everyday
+    texts in place of 5.
     """
 
     from difflib import SequenceMatcher
@@ -839,6 +846,13 @@ def apply_vocabulary(text: str, vocabulary: list[str] | set[str]) -> str:
             # "typescript" may be a command, and capitalising it would break the command.
             if target is not None and heard.casefold() == target.casefold() and heard.islower():
                 target = None
+            if (
+                target is not None
+                and (size > 1 or "-" in heard)
+                and _plain_name(target)
+                and _heard_in_lowercase(text, group[0].start(), heard)
+            ):
+                target = None
             if target is None and size == 1:
                 target = _near_name(text, group[0], words, SequenceMatcher)
             if target is not None and heard != target:
@@ -864,9 +878,43 @@ def vocabulary_terms(initial_prompt: str, replacements: dict[str, str]) -> list[
     return [t for t in terms if t and not (t.casefold() in seen or seen.add(t.casefold()))]
 
 
+def _plain_name(term: str) -> bool:
+    """One capitalised word (Dropbox, Salesforce), so that its parts in lowercase are English."""
+
+    return term.isalpha() and term[:1].isupper() and term[1:].islower()
+
+
+def _starts_sentence(text: str, start: int) -> bool:
+    return re.search(r"(?:^|[.!?:]\s+|\n)$", text[:start]) is not None
+
+
+def _heard_in_lowercase(text: str, start: int, heard: str) -> bool:
+    """Written without a capital, or with only the one that starts the sentence."""
+
+    return heard[1:].islower() and (heard[:1].islower() or _starts_sentence(text, start))
+
+
+_TITLES = frozenset({"mr", "mrs", "ms", "mx", "dr", "prof", "sir", "st"})
+
+
+def _in_longer_name(text: str, token: re.Match[str]) -> bool:
+    """A name beside it that is no ordinary word, or a title: "Natalie Portman", "Mr Dockery"."""
+
+    def name(word: str) -> bool:
+        return word[:1].isupper() and word != "I" and not common_word(word)
+
+    before = re.search(r"([^\W\d_][\w'’.-]*)\s+$", text[: token.start()])
+    if before:
+        word = before.group(1).rstrip(".")
+        if word.casefold() in _TITLES or name(word):
+            return True
+    after = re.match(r"\s+([^\W\d_][\w'’-]*)", text[token.end() :])
+    return after is not None and name(after.group(1))
+
+
 def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) -> str | None:
     heard = token.group()
-    starts_sentence = re.search(r"(?:^|[.!?:]\s+|\n)$", text[: token.start()]) is not None
+    starts_sentence = _starts_sentence(text, token.start())
     if starts_sentence or not heard[:1].isupper() or len(heard) < 5 or not heard.isalpha():
         return None
     best, score = None, 0.0
@@ -881,7 +929,9 @@ def _near_name(text: str, token: re.Match[str], words: list[str], matcher: Any) 
             best, score = word, ratio
     # 0.8 keeps "Jithub" -> GitHub and "Kriya" -> Priya; over 2,400 real dictations, 0.7 also
     # turned "Mishra" into "Aisha" and "Huyen" into "Nguyen".
-    return best if score >= 0.8 else None
+    if score < 0.8 or known_word(heard) or _in_longer_name(text, token):
+        return None
+    return best
 
 
 # ---- words on screen -----------------------------------------------------------------------------
@@ -891,6 +941,7 @@ CONTEXT_SIMILARITY = 0.8  # as the dictionary's names ("Kriya" for Priya)
 CONTEXT_MARGIN = 0.1  # and clearly nearer than the next name on screen
 _CONTEXT_WORD = re.compile(r"[^\W\d_][\w'’.+#-]*[\w+#]|[^\W\d_]", re.UNICODE)
 _COMMON: set[str] | None = None
+_LISTED_NAMES: set[str] = set()
 
 
 def common_word(word: str) -> bool:
@@ -900,14 +951,23 @@ def common_word(word: str) -> bool:
     without it (most Linux systems) nothing counts as common and the other checks still hold.
     """
 
-    global _COMMON
+    global _COMMON, _LISTED_NAMES
     if _COMMON is None:
         try:
             listed = Path("/usr/share/dict/words").read_text(encoding="utf-8", errors="ignore")
         except OSError:
             listed = ""
         _COMMON = {line for line in listed.split() if line.islower()}
+        _LISTED_NAMES = {line.casefold() for line in listed.split() if not line.islower()}
     return word.casefold() in _COMMON
+
+
+def known_word(word: str) -> bool:
+    """In the system word list in any case, names included, or its singular is."""
+
+    key = word.casefold().rstrip(".")
+    singular = key[:-1] if key.endswith("s") else key
+    return any(common_word(form) or form in _LISTED_NAMES for form in (key, singular))
 
 
 def context_terms(parts: list[str], *, limit: int = CONTEXT_TERMS) -> list[str]:

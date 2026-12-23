@@ -1190,8 +1190,11 @@ Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: th
 dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
 as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
 "use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
-all in lowercase, which may be a command. A name close to one of yours ("Jithub", "Kriya") is
-fixed only when it is written as a name mid-sentence. On a benchmark of 48 synthesized clips this
+all in lowercase, which may be a command. Lowercase words that only add up to one of your names
+stay English ("our sales force", "the co-pilot"), while "Sales Force" becomes Salesforce. A name
+close to one of yours ("Jithub", "Kriya") is fixed only when it is written as a name
+mid-sentence, is not a word itself ("the Motion app" is not Notion) and is not part of a longer
+name ("Natalie Portman" is not Postman). On a benchmark of 48 synthesized clips this
 took Parakeet v2's word errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11
 transcripts, all for the better. If Parakeet is not installed or not downloaded, Talkies uses
 Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whisper anyway.
