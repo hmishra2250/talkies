@@ -357,6 +357,19 @@ def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:
     assert instance.handle(restart)["ok"] and instance.restart_requested
 
 
+def test_a_restart_is_dropped_when_something_began_meanwhile(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(window_home, "_app_running", lambda: True)
+    assert window_home.ends_now(instance) is False  # nobody asked
+    assert instance.handle({"command": "restart_service"})["ok"]
+    assert instance.handle({"command": "start", "mode": "note"})["ok"]
+    assert window_home.ends_now(instance) is False
+    instance.handle({"command": "cancel"})
+    assert window_home.ends_now(instance) is False  # not by itself, whenever that ends
+    assert instance.handle({"command": "restart_service"})["ok"]
+    assert window_home.ends_now(instance) is True
+
+
 def test_a_restart_is_refused_where_nothing_would_start_talkies_again(
     tmp_path, monkeypatch
 ) -> None:

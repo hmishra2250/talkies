@@ -13,6 +13,7 @@ const SETUP_STATUS_MS = 2000;
 const NOTHING_HEARD_MS = 2000;
 const PASTE_WAIT_MS = 700;
 const KEY_WAIT_MS = 12000; // on the rehearsal with no key seen: long enough to have read the line
+const STILL_THERE = 19; // looks, half a second apart: a service still answering then isn’t restarting
 const WAVE_BARS = 44;
 
 // Read aloud in the rehearsal. Each shows one thing Talkies does with what it hears.
@@ -309,16 +310,22 @@ async function restartTalkies() {
     await sendJson("/api/setup/restart", "POST", {});
     // The service ends and the app starts another, which refuses this page's key: the window then
     // loads the page again by itself (keyRefused). A browser tab has to be opened again.
+    // A minute: the old one may take half of that to let go of everything, and the next waits for it.
     let back = false;
-    for (let i = 0; i < 60 && !back; i += 1) {
+    let same = false;
+    for (let i = 0; i < 120 && !back; i += 1) {
       await sleep(500);
       try {
         await getJson("/api/setup");
+        same = true;
       } catch (error) {
+        same = false;
         back = Boolean(error.body?.auth);
       }
+      if (same && i >= STILL_THERE) break;
     }
-    if (!back) showToast("Talkies hasn’t started again. Quit it from the menu bar and open it", "error");
+    if (same) showToast("Talkies was busy, so it didn’t restart. Try again when it’s done", "error");
+    else if (!back) showToast("Talkies hasn’t started again. Quit it from the menu bar and open it", "error");
     else if (!nativeHandler()) showToast("Talkies has started again. Open this page from its menu");
   } catch (error) {
     showToast(error.message, "error");

@@ -7773,7 +7773,7 @@ class Daemon:
                     self.service.first_run.recovery.check(self.service)
                 except Exception:
                     LOG.exception("Listening for the talk key again failed")
-                if self.service.restart_requested and not window_home.busy_with(self.service):
+                if window_home.ends_now(self.service):
                     LOG.info("Stopping, for the app to start Talkies again: asked for in setup")
                     break
                 self.service.questions.tick()

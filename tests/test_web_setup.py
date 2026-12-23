@@ -157,6 +157,39 @@ return { waiting, before, after: reloads(), sent: H.sent("/api/setup/restart").l
     assert result["after"] == 1 and result["sent"] == 1 and result["restarting"] is False
 
 
+@pytest.mark.parametrize(
+    ("answers", "seconds", "says"),
+    [
+        # It answers as before: something began, and it went on with that.
+        ("({ ...setup })", 11, "didn’t restart"),
+        # Nothing answers: the old one is closing, or the next one waits for it.
+        ("{ throw new TypeError('refused'); }", 45, ""),
+        ("{ throw new TypeError('refused'); }", 61, "hasn’t started again"),
+    ],
+)
+def test_a_restart_that_does_not_come_is_waited_for_and_then_said(
+    tmp_path: Path, answers: str, seconds: int, says: str
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"""
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.talk_key.needs_restart = true;
+await open();
+click({{ action: "setup-restart" }});
+await H.advance(0);
+H.routes["/api/setup"] = () => {answers};
+await H.advance({seconds} * 1000);
+return {{ toasts: H.posted.filter((m) => m.toast).map((m) => m.toast.text),
+  restarting: S.restarting }};
+""",
+        search="?shell=native",
+    )
+    assert says in "".join(result["toasts"]) and bool(result["toasts"]) is bool(says)
+    assert result["restarting"] is (not says)
+
+
 def test_any_step_can_be_done_first_and_continue_goes_to_one_still_to_do(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

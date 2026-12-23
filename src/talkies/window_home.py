@@ -95,6 +95,17 @@ def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return {"ok": True}
 
 
+def ends_now(service: Any) -> bool:
+    """Whether the service is to end for the restart setup asked for, a moment ago. Something
+    begun since is not cut short, and the restart is dropped: it would otherwise come by itself
+    when a meeting ends, long after. The page says that Talkies didn't restart."""
+
+    if not service.restart_requested:
+        return False
+    service.restart_requested = False
+    return not busy_with(service)
+
+
 def _set_retention(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     setting = str(request.get("setting") or "")
     days = request.get("days", retention.DEFAULT_DAYS)
