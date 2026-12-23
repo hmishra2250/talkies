@@ -34,6 +34,7 @@ from .companion import PRESETS
 from .config import load_config, state_dir
 from .fold import fold_find
 from .live import format_segments, speaker_label
+from .passages import meeting_lines
 from .store import TranscriptStore, is_private
 from .templates import all_templates, find
 from .writeup import TEMPLATES
@@ -91,6 +92,7 @@ CHANGES_OFF = (
     "“Lets AI assistants rename speakers and add notes”."
 )
 NOTE_CHARS = 10_000  # the most one add_note may add
+MATCHING_LINES = 3  # lines of one meeting a search shows
 
 # Prompts the user can pick in their assistant (Claude Desktop's + menu, say): the meeting so
 # far, or the latest one, with a request. Built by the daemon, which knows the live meeting.
@@ -233,6 +235,12 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "Label lines with the names the user gave the speakers "
                     "(false: You, Them, Speaker N)",
                 },
+                "lines": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Also return a meeting's lines one by one (structured "
+                    "result), each with its start and end in seconds, to cite exact moments",
+                },
             },
             "required": ["id"],
             "additionalProperties": False,
@@ -244,7 +252,9 @@ TOOLS: list[dict[str, Any]] = [
         "title": "Search transcripts",
         "description": (
             "Find saved meetings, voice notes and dictations containing a word or phrase "
-            "(case-insensitive substring), newest first, with a snippet around the match."
+            "(case-insensitive substring), newest first, with a snippet around the match, or, "
+            "for a meeting whose times were kept, the lines that match: when each was said and "
+            "by whom, so you can cite the moment."
         ),
         "inputSchema": {
             "type": "object",
@@ -778,6 +788,7 @@ class Server:
         with_write_up = _flag(arguments, "write_up")
         with_notes = _flag(arguments, "notes")
         with_names = _flag(arguments, "speaker_names")
+        with_lines = _flag(arguments, "lines", default=False)
         store = self._history()
         row = store.get(transcript_id) if store else None
         if row is None:
@@ -836,6 +847,9 @@ class Server:
             item.update(write_up=summary or None, write_up_stale=stale)
         if with_notes:
             item["notes"] = notes or None
+        if with_lines:
+            # Empty where no times were kept (or the text was corrected since).
+            item["lines"] = _timed_lines(row, {"segments": segments, "voices": voices})
         header = [_summary_line(item)]
         if item["app_name"]:
             header.append(f"App: {item['app_name']}")
@@ -880,8 +894,22 @@ class Server:
         for row in rows:
             item = _summary(row)
             item["snippet"] = _snippet(str(row["text"] or row.get("raw_text") or ""), query)
+            shown = [item["snippet"]]
+            if row["mode"] == "meeting":
+                saved = _metadata(row.get("metadata_json"))
+                voices = _named_voices(saved.get("voices"), True)
+                matching = [
+                    line
+                    for line in _timed_lines(row, {**saved, "voices": voices})
+                    if fold_find(line["text"], query)
+                ]
+                item["lines"] = matching[:MATCHING_LINES]
+                if matching:
+                    shown = [_line_text(line) for line in item["lines"]]
+                if len(matching) > MATCHING_LINES:
+                    shown.append(f"and {len(matching) - MATCHING_LINES} more lines")
             items.append(item)
-            lines.append(f"{_summary_line(item)}\n    {item['snippet']}")
+            lines.append("\n    ".join([_summary_line(item), *shown]))
         structured = {"query": query, "mode": mode, "items": items}
         if not rows:
             return f"Nothing in Talkies history mentions {query!r}.", structured
@@ -1171,6 +1199,28 @@ def _duration(seconds: Any) -> str:
     if minutes:
         return f"{minutes} min"
     return f"{secs} s"
+
+
+def _timed_lines(row: dict[str, Any], metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    """A saved meeting's lines with when each was said, as Ask cites them (passages.py); none
+    if its times weren't kept."""
+
+    return [
+        {
+            "start": line.start,
+            "end": line.end,
+            "time": _clock(line.start),
+            "speaker": line.speaker,
+            "text": line.text,
+        }
+        for line in meeting_lines(row, metadata)
+        if line.kind == "said"
+    ]
+
+
+def _line_text(line: dict[str, Any]) -> str:
+    who = f"{line['speaker']}: " if line["speaker"] else ""
+    return f"[{line['time']}] {who}{line['text']}"
 
 
 def _clock(seconds: Any) -> str:

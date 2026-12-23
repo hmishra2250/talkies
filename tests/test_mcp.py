@@ -560,3 +560,70 @@ def test_an_assistant_gets_the_calendar_event_without_addresses_or_link(
         "start": "2026-12-07T10:00:00+00:00",
         "attendees": ["Ana Lopez"],
     }
+
+
+def _timed_meeting(store: TranscriptStore) -> int:
+    segments = [
+        {"start": 0.0, "end": 3.0, "speaker": "you", "text": "What about the pricing page?"},
+        {
+            "start": 3763.5,
+            "end": 3766.0,
+            "speaker": "them",
+            "voice": "them-1",
+            "text": "The pricing page goes live",
+        },
+        {
+            "start": 3766.0,
+            "end": 3769.0,
+            "speaker": "them",
+            "voice": "them-1",
+            "text": "on Monday the tenth.",
+        },
+    ]
+    return store.save(
+        mode="meeting",
+        text=" ".join(segment["text"] for segment in segments),
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": segments, "voices": {"them-1": {"name": "Priya"}}},
+    )
+
+
+def test_a_search_gives_the_moment_a_thing_was_said(store: TranscriptStore) -> None:
+    meeting = _timed_meeting(store)
+    result = call("search_transcripts", {"query": "live on monday"}, store=store)
+    [item] = result["structuredContent"]["items"]
+    assert item["id"] == meeting
+    assert item["lines"] == [
+        {
+            "start": 3763.5,
+            "end": 3769.0,
+            "time": "1:02:43",
+            "speaker": "Priya",
+            "text": "The pricing page goes live on Monday the tenth.",
+        }
+    ]
+    assert "[1:02:43] Priya: The pricing page goes live" in inner(result["content"][0]["text"])
+    # Corrected by hand, its times are no longer those of its words: the snippet alone.
+    store.update_text(meeting, "The pricing page goes live on Tuesday.")
+    result = call("search_transcripts", {"query": "tuesday"}, store=store)
+    [item] = result["structuredContent"]["items"]
+    assert item["lines"] == [] and "Tuesday" in inner(result["content"][0]["text"])
+
+
+def test_a_transcript_gives_its_lines_when_asked(store: TranscriptStore) -> None:
+    meeting = _timed_meeting(store)
+    plain = call("get_transcript", {"id": meeting}, store=store)["structuredContent"]
+    assert "lines" not in plain
+    asked = {"id": meeting, "lines": True, "speaker_names": False}
+    lines = call("get_transcript", asked, store=store)["structuredContent"]["lines"]
+    assert [(line["time"], line["speaker"]) for line in lines] == [
+        ("00:00", "You"),
+        ("1:02:43", "Them"),
+    ]
+    store.update_metadata(meeting, {"private": True})
+    assert call("get_transcript", asked, store=store)["isError"] is True
+    assert (
+        call("search_transcripts", {"query": "pricing"}, store=store)["structuredContent"]["items"]
+        == []
+    )

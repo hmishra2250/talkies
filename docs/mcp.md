@@ -16,8 +16,8 @@ that put the meeting into the chat with a request such as "catch me up" (see [Pr
 | --- | --- |
 | `live_meeting` `{minutes?, since?, notes?, speaker_names?}` | The meeting or voice note being recorded right now, as `[mm:ss] You: …` lines labelled with who spoke, then the notes you have typed so far. It also returns a `cursor`: pass it back as `since` to get only what was said after it (see [What's new since](#whats-new-since)). `minutes` keeps only the last N minutes. The header shows when it started, how long it has run, and how many seconds of audio are not transcribed yet. When nothing is recording, it names the most recent meeting instead. |
 | `list_meetings` `{limit?, folder?}` | Recent meetings and voice notes, newest first: id, local time, duration, word count, folder and the opening words. `folder` is a folder's name, or `none` for those in no folder. The default limit is 10. |
-| `get_transcript` `{id, write_up?, notes?, speaker_names?}` | One meeting, voice note or dictation, with its metadata. A meeting reads by speaker, after its write-up and your own notes. |
-| `search_transcripts` `{query, mode?, folder?, limit?}` | Saved transcripts that contain the text, with a snippet around each match. `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
+| `get_transcript` `{id, write_up?, notes?, speaker_names?, lines?}` | One meeting, voice note or dictation, with its metadata. A meeting reads by speaker, after its write-up and your own notes. With `lines: true` the structured result also lists its lines one by one, each with its start and end in seconds, who said it and the words. |
+| `search_transcripts` `{query, mode?, folder?, limit?}` | Saved transcripts that contain the text, with a snippet around each match. A meeting shows the lines that match instead (three at most), as `[12:43] Priya: …`, so an assistant can cite the moment; the structured result has their exact start and end. `mode` is `dictation`, `note` or `meeting`; `folder` as for `list_meetings`. The default limit is 20. |
 | `list_folders` | Your folders, with how many items are in each and any title rule. |
 | `rename_speaker` `{speaker, name, id?}` | Only when changes are on. Names a speaker, given as the transcript labels them ("Speaker 2", "Them", a name) or by voice id (`them-2`). |
 | `add_note` `{text, id?}` | Only when changes are on. Adds text at the end of a meeting's typed notes. |
@@ -36,6 +36,13 @@ write-up. If you corrected the transcript after the write-up was made, the write
 To leave any of these out, set `notes`, `write_up` or `speaker_names` to `false`; all three
 default to `true`. With `speaker_names: false`, everyone is "You", "Them" or "Speaker N", and no
 invitee names are returned.
+
+### Citing a moment
+
+A line from `search_transcripts` or from `get_transcript` with `lines: true` is a sentence or two
+by one speaker. These are the same lines that Ask about your meetings cites in the window. A
+meeting has them only if its times were kept: one you corrected by hand, imported, or recorded
+before Talkies kept times gives its text and an empty list of lines, never a guessed time.
 
 ### What's new since
 
