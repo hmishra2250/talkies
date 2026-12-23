@@ -1,0 +1,163 @@
+"use strict";
+
+/* Settings, Move from another app: which apps are here (by folder name, asked for only when the
+   button is pressed), what one of them has, a switch for each kind, and taking it out again. */
+
+S.move = { apps: null, busy: "", found: null, on: {}, undoing: "", error: "", done: "" };
+
+const MOVE_ONE = { words: "word", replacements: "replacement", snippets: "snippet", styles: "style", transforms: "prompt", dictations: "dictation", notes: "file", meetings: "meeting", audio: "recording" };
+const MOVE_WHAT = {
+  words: "Spelled your way",
+  styles: "How dictations read in an app",
+  transforms: "Off until you run one by its name, under Transforms",
+  dictations: "In History and Insights, at the time you said them",
+  notes: "In Voice notes, with the file’s name",
+  meetings: "With speakers, notes and summaries. An assistant you’ve connected can read them, like any meeting",
+  audio: "Copied into Talkies, which can take a while",
+};
+
+const moveCount = (kind, n) => `${fmt(n)} ${plural(n, MOVE_ONE[kind] || kind)}`;
+const moveSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${fmt(Math.max(1, Math.round(bytes / 1e6)))} MB`);
+
+function moveGroup() {
+  const m = S.move;
+  const names = mac() ? "Superwhisper, VoiceInk, MacWhisper, Handy, Aqua Voice or Wispr Flow" : "Handy"; // the others are Mac apps
+  let rows;
+  if (!m.apps) {
+    rows = [
+      `<div class="fr"><span><b>Words, replacements and past transcripts</b><span class="s">From ${names}. Looks for their folders by name and opens nothing until you choose</span></span><button type="button" class="btn" data-action="move-look"${m.busy ? " disabled" : ""}>${m.busy ? "Looking…" : "Look for apps"}</button></div>`,
+    ];
+  } else {
+    const shown = m.apps.filter((app) => app.found || app.imported);
+    rows = shown.flatMap((app) => (m.found?.app === app.key ? movePreviewRows(m) : m.undoing === app.key ? [moveUndoRow(app, m)] : [moveAppRow(app, m)]));
+    if (!shown.length) rows.push(`<div class="fr"><span><b>None of them is on this computer</b><span class="s">Talkies looked for ${names}</span></span><button type="button" class="btn" data-action="move-look">Look again</button></div>`);
+  }
+  const state = m.error ? `<p class="form-state err" role="alert">${esc(m.error)}</p>` : m.done ? `<p class="form-state" role="status">${esc(m.done)}</p>` : "";
+  if (state) rows.push(`<div class="move-state">${state}</div>`);
+  rows[0] = rows[0].replace('<div class="fr', '<div id="move-from" class="fr');
+  return ["Move from another app", rows, "Nothing is changed in the other app, and nothing leaves this computer. For a folder from another computer, or a dictionary in a CSV or JSON file, run <code>talkies import --help</code> in a terminal."];
+}
+
+function moveAppRow(app, m) {
+  const busy = m.busy === app.key;
+  const at = app.imported ? new Date(app.imported.at) : null;
+  const when = at && !Number.isNaN(at.getTime()) ? `Imported ${at.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}` : app.imported ? "Imported" : "";
+  const here = app.found ? when || "Found on this computer" : `${when}. No longer on this computer`;
+  const look = app.found ? `<button type="button" class="btn" data-action="move-preview" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>${busy ? "Reading…" : app.imported ? "Look for more" : "See what it has"}</button>` : "";
+  const undo = app.imported ? `<button type="button" class="btn" data-action="move-undo" data-app="${esc(app.key)}"${m.busy ? " disabled" : ""}>Remove…</button>` : "";
+  return `<div class="fr"><span><b>${esc(app.name)}</b><span class="s">${esc(here)}</span></span><span class="acts" style="margin:0">${look}${undo}</span></div>`;
+}
+
+function moveUndoRow(app, m) {
+  const busy = m.busy === app.key;
+  return `<div class="fr" role="alertdialog" aria-label="Remove what was imported"><span><b>Remove what came from ${esc(app.name)}?</b><span class="s">Its words and transcripts leave Talkies, with anything you’ve added to those transcripts. Dictionary entries you’ve changed since stay, and ${esc(app.name)} isn’t touched</span></span><span class="acts" style="margin:0"><button type="button" class="btn del" data-action="move-undo-yes" data-app="${esc(app.key)}"${busy ? " disabled" : ""}>${busy ? "Removing…" : "Remove"}</button><button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>Cancel</button></span></div>`;
+}
+
+function movePreviewRows(m) {
+  const found = m.found;
+  const busy = m.busy === found.app;
+  const fresh = found.kinds.filter((kind) => kind.new);
+  const past = found.kinds.some((kind) => ["dictations", "notes", "meetings"].includes(kind.key) && m.on[kind.key]);
+  const rows = [
+    `<div class="fr"><span><b>${esc(found.name)}</b><span class="s">${fresh.length ? "Choose what to bring over" : found.kinds.length ? "Everything it has is already here" : "Nothing in it that Talkies can keep"}</span></span></div>`,
+  ];
+  for (const kind of fresh) {
+    const what = [kind.bytes ? moveSize(kind.bytes) : "", MOVE_WHAT[kind.key] || ""].filter(Boolean).join(". ");
+    const already = kind.already ? `${fmt(kind.already)} more already here` : "";
+    const lines = [what, already].filter(Boolean).join(". ");
+    // Audio goes with its transcript: with none of those coming over, there is nothing to copy.
+    const off = busy || (kind.key === "audio" && !past);
+    rows.push(
+      `<div class="fr move-kind"><span><b>${moveCount(kind.key, kind.new)}</b>${lines ? `<span class="s">${esc(lines)}</span>` : ""}${kind.samples.map((line) => `<span class="s eg">${esc(line)}</span>`).join("")}</span><button type="button" class="sw" role="switch" aria-checked="${Boolean(m.on[kind.key]) && !(kind.key === "audio" && !past)}" aria-label="Bring over ${moveCount(kind.key, kind.new)}" data-action="move-kind" data-key="${esc(kind.key)}"${off ? " disabled" : ""}><span></span></button></div>`,
+    );
+  }
+  if (found.left.length) {
+    rows.push(`<details class="move-left"${m.left ? " open" : ""}><summary data-action="move-left">What stays behind <span class="s">${fmt(found.left.length)}</span></summary><ul>${found.left.map((line) => `<li>${esc(line)}</li>`).join("")}</ul></details>`);
+  }
+  const some = fresh.some((kind) => kind.key !== "audio" && m.on[kind.key]);
+  const go = fresh.length ? `<button type="button" class="btn pri" data-action="move-apply"${busy || !some ? " disabled" : ""}>${busy ? "Importing…" : "Import"}</button>` : "";
+  rows.push(`<div class="fr"><span class="s">${fresh.length ? "You can take it all out again from here" : ""}</span><span class="acts" style="margin:0">${go}<button type="button" class="btn" data-action="move-cancel"${busy ? " disabled" : ""}>${fresh.length ? "Cancel" : "Close"}</button></span></div>`);
+  return rows;
+}
+
+/* One request at a time; ``busy`` names the app (or "look") its buttons wait for. */
+async function moveAsk(busy, ask, then) {
+  if (S.move.busy) return;
+  Object.assign(S.move, { busy, error: "", done: "" });
+  if (S.page === "settings") updatePage();
+  try {
+    then(await ask());
+  } catch (error) {
+    S.move.error = error.message;
+  }
+  S.move.busy = "";
+  if (S.page === "settings") updatePage();
+}
+
+const moveSend = (action, app, more = {}) => () => sendJson("/api/import", "POST", { action, app, ...more });
+
+async function moveLook() {
+  await moveAsk("look", () => getJson("/api/import"), (response) => Object.assign(S.move, { apps: response.apps, found: null, undoing: "" }));
+}
+
+async function moveAction(action, target) {
+  const m = S.move;
+  const key = target.dataset.app;
+  if (action === "move-open") {
+    // From the Dictionary: to the group itself, with the apps already looked for.
+    go("settings");
+    await moveLook();
+    document.getElementById("move-from")?.scrollIntoView?.({ block: "start" });
+  } else if (action === "move-look") {
+    await moveLook();
+  } else if (action === "move-preview") {
+    await moveAsk(key, moveSend("preview", key), (response) => {
+      Object.assign(m, { found: response, undoing: "", left: false, on: Object.fromEntries(response.kinds.map((kind) => [kind.key, kind.on && kind.new > 0])) });
+    });
+  } else if (action === "move-kind") {
+    m.on[target.dataset.key] = !m.on[target.dataset.key];
+    updatePage();
+  } else if (action === "move-left") {
+    m.left = !m.left; // the browser opens it; this is for the next time the page is drawn
+  } else if (action === "move-cancel") {
+    Object.assign(m, { found: null, undoing: "", error: "" });
+    updatePage();
+  } else if (action === "move-undo") {
+    Object.assign(m, { found: null, undoing: key, error: "", done: "" });
+    updatePage();
+  } else if (action === "move-apply") {
+    const kinds = m.found.kinds.filter((kind) => kind.new && m.on[kind.key]).map((kind) => kind.key);
+    await moveAsk(m.found.app, moveSend("apply", m.found.app, { kinds }), (response) => {
+      const added = Object.keys(MOVE_ONE).filter((kind) => response.added[kind]).map((kind) => moveCount(kind, response.added[kind]));
+      moved(response, `Imported from ${response.name}: ${added.join(", ") || "nothing new"}.`);
+    });
+  } else if (action === "move-undo-yes") {
+    await moveAsk(key, moveSend("undo", key), (response) => {
+      const { settings, history } = response.removed;
+      const kept = response.kept ? ` Kept ${fmt(response.kept)} you’ve changed or use.` : "";
+      moved(response, `Removed what came from ${response.name}: ${fmt(settings)} from the dictionary and settings, ${fmt(history)} from History.${kept}`);
+    });
+  }
+}
+
+/* The dictionary, History and the lists made from it are not what they were. */
+function moved(response, done) {
+  const m = S.move;
+  if (response.settings) S.settings = response.settings;
+  Object.assign(m, { found: null, undoing: "", done });
+  S.hist.stale = true;
+  S.notes = null;
+  S.meetings = null;
+  refreshAfterMove();
+}
+
+async function refreshAfterMove() {
+  try {
+    const response = await getJson("/api/import");
+    S.move.apps = response.apps;
+    await loadStats();
+  } catch {
+    // The list as it was: looked for again with the button.
+  }
+  if (S.page === "settings") updatePage();
+}

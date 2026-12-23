@@ -807,6 +807,12 @@ def save_snippets(snippets: dict[str, str], path: Path | None = None) -> None:
     _save_table("snippets", snippets, path)
 
 
+def save_styles(styles: dict[str, str], path: Path | None = None) -> None:
+    """How dictations read in each kind of app, and in apps by name."""
+
+    _save_table("styles", styles, path)
+
+
 def save_transforms(transforms: dict[str, str], path: Path | None = None) -> None:
     _save_table("transforms", transforms, path)
 

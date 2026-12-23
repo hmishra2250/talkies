@@ -1,0 +1,145 @@
+"""Settings, Move from another app (web/js/import.js): nothing is looked for until asked, what
+an app has is shown with a switch for each kind, and what was imported can be removed."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from test_web_app import run_page
+
+MOVE = """
+const app = (key, name, found, imported = null) => ({ key, name, found, imported });
+let imported = null;
+const asked = [];
+H.routes["/api/import"] = ({ method, body }) => {
+  asked.push(method === "GET" ? "look" : body);
+  if (method === "GET") return { ok: true, apps: [
+    app("superwhisper", "Superwhisper", true, imported), app("handy", "Handy", false)] };
+  if (body.action === "preview") return { ok: true, app: "superwhisper", name: "Superwhisper",
+    imported, left: ["Mode “<b>Haiku</b>”: its script"], kinds: [
+      { key: "words", name: "Words", on: true, new: 412, already: 3, samples: ["<i>x</i>"] },
+      { key: "transforms", name: "Prompts", on: false, new: 1, already: 0, samples: [] },
+      { key: "dictations", name: "Dictations", on: true, new: 6204, already: 0, samples: [] },
+      { key: "meetings", name: "Meetings", on: true, new: 0, already: 31, samples: [] },
+      { key: "audio", name: "Recordings", on: false, new: 40, already: 0, bytes: 2500000000,
+        samples: [] }] };
+  if (body.action === "apply") {
+    imported = { at: "2026-05-01T10:00:00+00:00", counts: {} };
+    return { ok: true, app: body.app, name: "Superwhisper", settings: { replacements: [] },
+      added: { dictations: 6204, words: 412, audio: 0 } };
+  }
+  imported = null;
+  return { ok: true, app: body.app, name: "Superwhisper", settings: { replacements: [] },
+    removed: { settings: 410, history: 6204 }, kept: 2 };
+};
+const click = (dataset) => onClick({
+  target: { closest: (sel) => (sel === "[data-action]" ? { dataset } : null) } });
+const page = () => nodes.page.innerHTML;
+const row = (key) => page().split('data-key="' + key + '"')[1]?.split(">")[0] || "";
+const checked = (key) => {
+  const before = page().split('data-key="' + key + '"')[0];
+  return before.lastIndexOf('aria-checked="true"') > before.lastIndexOf('aria-checked="false"');
+};
+go("settings");
+await H.advance(0);
+"""
+
+
+def test_no_app_is_looked_for_until_the_button_is_pressed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MOVE
+        + """
+const before = [...asked];
+const offered = page().includes("Move from another app") && page().includes("Look for apps");
+await click({ action: "move-look" });
+return { before, offered, asked, found: page().includes("See what it has"),
+  absent: page().includes(">Handy<") };
+""",
+    )
+    assert result == {
+        "before": [],
+        "offered": True,
+        "asked": ["look"],
+        "found": True,
+        "absent": False,
+    }
+
+
+def test_the_chosen_kinds_are_imported_and_can_be_removed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MOVE
+        + """
+await click({ action: "move-look" });
+await click({ action: "move-preview", app: "superwhisper" });
+const shown = page();
+const first = { words: checked("words"), prompts: checked("transforms"), audio: checked("audio") };
+await click({ action: "move-kind", key: "audio" });
+const withAudio = checked("audio");
+await click({ action: "move-kind", key: "dictations" });
+// No transcripts coming over: their audio has nothing to go with.
+const alone = { on: checked("audio"), disabled: row("audio").includes("disabled") };
+await click({ action: "move-kind", key: "dictations" });
+await click({ action: "move-apply" });
+await H.advance(0);
+const applied = asked.find((one) => one.action === "apply");
+const done = page();
+await click({ action: "move-undo", app: "superwhisper" });
+const sure = page().includes("Remove what came from Superwhisper?");
+const undone = asked.some((one) => one.action === "undo");
+await click({ action: "move-undo-yes", app: "superwhisper" });
+await H.advance(0);
+return { first, withAudio, alone, applied, sure, undone,
+  counts: ["412 words", "6,204 dictations", "3 more already here", "2.5 GB"]
+    .every((text) => shown.includes(text)),
+  nothingNew: shown.includes("0 meetings"),
+  escaped: !shown.includes("<i>x</i>") && !shown.includes("<b>Haiku</b>"),
+  said: done.includes("Imported from Superwhisper: 412 words, 6,204 dictations."),
+  dated: done.includes("Imported 1 May 2026") || done.includes("Imported May 1, 2026"),
+  removed: page().includes("410 from the dictionary and settings, 6,204 from History")
+    && page().includes("Kept 2"),
+  stale: S.hist.stale, looked: asked.filter((one) => one === "look").length };
+""",
+    )
+    assert result == {
+        "first": {"words": True, "prompts": False, "audio": False},
+        "withAudio": True,
+        "alone": {"on": False, "disabled": True},
+        "applied": {
+            "action": "apply",
+            "app": "superwhisper",
+            "kinds": ["words", "dictations", "audio"],
+        },
+        "sure": True,
+        "undone": False,
+        "counts": True,
+        "nothingNew": False,
+        "escaped": True,
+        "said": True,
+        "dated": True,
+        "removed": True,
+        "stale": True,
+        "looked": 3,
+    }
+
+
+def test_an_app_that_cannot_be_read_says_why(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MOVE
+        + """
+await click({ action: "move-look" });
+const look = H.routes["/api/import"];
+H.routes["/api/import"] = (request) => (request.method === "GET" ? look(request)
+  : { ok: false, error: "Superwhisper’s database couldn’t be read" });
+await click({ action: "move-preview", app: "superwhisper" });
+const said = page().includes("couldn’t be read");
+const again = !page().includes("Reading…");
+H.routes["/api/import"] = () => ({ ok: true, apps: [app("handy", "Handy", false)] });
+await click({ action: "move-look" });
+return { said, again, none: page().includes("None of them is on this computer"),
+  cleared: !page().includes("couldn’t be read") };
+""",
+    )
+    assert result == {"said": True, "again": True, "none": True, "cleared": True}

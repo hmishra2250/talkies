@@ -35,6 +35,7 @@ from . import (
     edits,
     field_watch,
     finishing,
+    importers,
     languages,
     live_speakers,
     macos_notify,
@@ -4822,6 +4823,34 @@ class TalkiesService:
             "message": f"Deleted permanently.{chat}" if kept else "Deleted permanently",
         }
 
+    def _remove_imported(self, source: str) -> int:
+        """Delete what an import from ``source`` added to History (importers.undo), as
+        delete_permanently deletes one item: not while Talkies is working on any of it."""
+
+        ids = self.store.imported_rows(source)
+        with self._writing_lock:
+            if ids & (self._writing_up | self._separating | self._retrying):
+                raise ValueError(
+                    "Talkies is still working on one of them: try again when that's done"
+                )
+            self._deleting |= ids
+        try:
+            with self._privacy_lock:
+                for transcript_id in ids & set(self._sending):
+                    for cancel in self._sending.pop(transcript_id, set()):
+                        cancel()
+                deleted = self.store.delete_imported(source)
+        finally:
+            with self._writing_lock:
+                self._deleting -= ids
+        for key in [key for key in self._compared if key[0] in ids]:
+            self._compared.pop(key, None)
+        importers.remove_files(deleted, self.store)
+        for row in deleted:
+            self._drop_meeting_chat(row)
+        LOG.info("Removed %d items imported from %s", len(deleted), source)
+        return len(deleted)
+
     def _drop_meeting_chat(self, row: dict[str, Any]) -> list[str]:
         """Delete a deleted meeting's chat; the CLIs that still have a copy of it."""
 
@@ -6539,6 +6568,8 @@ class TalkiesService:
         return {"ok": True, "binding": binding}
 
     def _handle_unlocked(self, command: str, request: dict[str, Any]) -> dict[str, Any]:
+        if command == "import":
+            return importers.handle(request, self.config, self.store, self._remove_imported)
         if command == "models":
             return self.models()
         if command == "speech_settings":
@@ -6772,6 +6803,7 @@ class TalkiesService:
             "calendar_status",
             "calendar_allow",
             "calendar_next",
+            "import",
         }:
             # Outside the operation lock: none of these touch a recording, and a write-up or
             # the context is wanted while a long meeting is still being saved.
