@@ -88,11 +88,19 @@ Choose one to open its meeting. Ticking an action item ticks it in that meeting'
 its Markdown note. Beside each is when it was said and by whom, "12:43 Priya": one press plays just
 that and shows the words (see [Hear where a line was said](#hear-where-a-line-was-said)).
 
+A to-do whose own words name a day says when it is **due**: "by Thursday", "before Friday's call",
+"tomorrow", "by the 12th", "by the end of the month", counted from the day of its meeting. What is
+due today or late comes first, here and in the whole list, and Home's big line says how many of
+yours that is. Talkies doesn't guess: "next Friday" said on a Tuesday, "by three" or "before the
+next call" name no day that is certain, so nothing is said. In the whole list the calendar beside a
+to-do (<kbd>D</kbd>) sets another day, or none; it is kept with the meeting, and the write-up stays
+as it is. Days are read in English, and in German in their plain forms ("bis Donnerstag").
+
 **Show all** opens the whole list, newest first, open or done: **You said you would**, **You're
 waiting for** (it begins with somebody else's name) and **Everybody's** (it doesn't say whose it
 is). Open ones from more than a week ago are folded under **Older, still open**. **Copy list**
 (<kbd>C</kbd>) puts the list on the clipboard. <kbd>↑</kbd> and <kbd>↓</kbd> go from one to the
-next, <kbd>Space</kbd> ticks it and <kbd>P</kbd> plays where it was said. Meetings you marked
+next, <kbd>Space</kbd> ticks it, <kbd>P</kbd> plays where it was said and <kbd>D</kbd> sets its day. Meetings you marked
 private are never on Home or in the list, nor are discarded ones.
 
 At the foot of Home are the week's words, with the rest in **Insights**, and whether anything of

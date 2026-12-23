@@ -197,6 +197,18 @@ def test_action_items_have_their_owner_and_leave_out_the_ticked(store: Transcrip
     assert "book the room" not in text_of(result)
 
 
+def test_an_open_action_item_says_the_day_it_is_due(store: TranscriptStore) -> None:
+    day = (datetime.now() + timedelta(days=20)).date().isoformat()
+    written = f"**Action items**\n- [ ] Priya: write it by {day}\n- [ ] You: call Bo\n"
+    number = save(store, summary=written)
+    result = call(store, "get_action_items")
+    ((first, second),) = [found["items"] for found in result["structuredContent"]["meetings"]]
+    assert first["due"] == day and "due" not in second
+    assert f"- Priya: write it by {day} (due {day})" in text_of(result)
+    store.update_metadata_entry(number, "due", "You: call Bo", day)
+    assert f"- You: call Bo (due {day})" in text_of(call(store, "get_action_items"))
+
+
 def test_a_time_in_the_write_up_is_used_if_the_line_there_is_about_it(
     store: TranscriptStore,
 ) -> None:

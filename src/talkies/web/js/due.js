@@ -11,8 +11,9 @@ const dueNow = (item) => ["today", "late"].includes(item.due?.when);
 // "Due Friday · " before the meeting a to-do is from; a finished one has nothing to say.
 const dueWord = (item) => (item.due && !item.done ? `<b class="due${dueNow(item) ? " now" : ""}">${esc(item.due.says)}</b> · ` : "");
 
-// The same beside the line of a meeting's own write-up.
-const dueInLine = (line) => (line.due ? ` <span class="due-in">${esc(line.due.says)}</span>` : "");
+// The same beside a line of a meeting's own write-up, or of a day's update. The wide space stays
+// behind when the day doesn't fit on the line any more.
+const dueInLine = (line) => (line.due ? `\u2002<span class="due-in">${esc(line.due.says)}</span>` : "");
 
 // Those due now, as { item, index }: yours before what you wait for, today's first, then the
 // latest that is late.

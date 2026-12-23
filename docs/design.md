@@ -117,7 +117,11 @@ shows a static waveform.
   that can be tried again), never a total. The service's state shows only when it isn't ready, above
   Settings, so that nothing moves.
 - **Home's headline**: the one most pressing thing, of a recording under way, the next meeting, how
-  many things wait, or that nothing does. When nothing waits, the space stays empty.
+  many things are due or left to do, or that nothing is. Under it, what the numbers count. When
+  nothing waits, the space stays empty.
+- **A to-do's day** (`due.js`): first in the line under its words, "Due today · Weekly sync, Tuesday",
+  in full ink and `--ui-strong` when it is due or late, medium and quiet before that. Never red,
+  and never a badge: what is late is said in words, and stands first.
 - **A box that can't work** is one line saying what it needs and one button that starts the fix, once
   per page (`needModel()` in `answerers.js`).
 - **Toolbar** (sticky, blurred): search with a `/` hint key, segmented status filter with counts

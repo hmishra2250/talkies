@@ -143,7 +143,13 @@ def _update(
         if item["kind"] == "meeting" and not item["decisions"] and not item["failed"]
     ]
     left = [
-        {"text": item["text"], "from": item["title"], "id": item["meeting_id"]} for item in still
+        {
+            "text": item["text"],
+            "from": item["title"],
+            "id": item["meeting_id"],
+            **({"due": item["due"]} if "due" in item else {}),
+        }
+        for item in still
     ]
     return {"did": did + met, "todo": left[:OPEN_LINES], "more": max(0, len(left) - OPEN_LINES)}
 

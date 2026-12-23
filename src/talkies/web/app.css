@@ -2291,7 +2291,7 @@ body:has(.it-bar) .toast { bottom: 84px; }
 
 .due { font-weight: 500; }
 .due.now { font-weight: var(--ui-strong); color: var(--ink1); }
-.due-in { margin-left: 4px; font-size: 12px; color: var(--ink2); white-space: nowrap; }
+.due-in { font-size: 12px; color: var(--ink2); white-space: nowrap; }
 /* The calendars stand in one column at the right edge, whatever the to-do has beside its words. */
 .mem > .due-b { align-self: flex-end; width: 28px; height: 28px; margin: 0 10px 7px 0; }
 .mem > .due-b svg { width: 16px; height: 16px; }

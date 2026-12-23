@@ -83,6 +83,7 @@ def test_the_update_has_what_was_decided_done_and_is_still_yours_to_do(
         ("Met: Coffee with Noor", ""),
     ]
     assert [line["text"] for line in update["todo"]] == ["Send Leo the release list"]
+    assert "due" not in update["todo"][0]
     # Ticked that day, not the next.
     after = _day(store, DAY + timedelta(days=1))["update"]
     assert after["did"] == [] and len(after["todo"]) == 1
