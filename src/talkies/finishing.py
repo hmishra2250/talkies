@@ -47,6 +47,8 @@ from .cleanup import CleanupProfile
 from .edit_guard import KEPT
 from .injector import (
     COPIED_MEANWHILE,
+    PARTLY_COPIED,
+    PARTLY_PASTED,
     PASTE_UNCERTAIN,
     AccessibilityRequired,
     Destination,
@@ -76,11 +78,26 @@ WORDS_MISSING = "Words may be missing"  # short: beside Undo there is room for l
 NOT_SENT = "Not sent: press Return"  # "press enter" was said, and the user is to look first
 
 # While something else holds History, a dictation waits this long to be saved before it is pasted,
-# and, pasted, this much longer. The operation lock is held meanwhile: the next dictation records
-# and stops as ever, but is finished after it, so both are short.
+# and, pasted, this much longer (for each of the two locks a save takes: one is usually all it
+# meets). The operation lock is held meanwhile: the next dictation records and stops as ever, but
+# is finished after it.
 SAVE_WAIT_SECONDS = 2.0
-SAVE_LATE_SECONDS = 1.0
+SAVE_LATE_SECONDS = 5.0
 CANT_SAVE = (sqlite3.Error, OSError)  # locked, a full disk, a folder that can't be written to
+
+# What became of a dictation that isn't in History, where the paste's own error says it is.
+UNSAVED = {
+    PASTE_UNCERTAIN: "Check it was pasted: you moved just then",
+    COPIED_MEANWHILE: "Not pasted: something else was copied just then",
+    PARTLY_PASTED: "Only the first part was pasted: you moved just then",
+    PARTLY_COPIED: "Only the first part was pasted: something else was copied just then",
+}
+ALLOW_ACCESSIBILITY = {
+    "kind": "error",
+    "message": "Allow Accessibility",
+    "detail": "Text is on the clipboard",
+    "action": "open_permissions",
+}
 
 Response = dict[str, Any]  # what stop() answers the CLI, the window and the pill with
 
@@ -103,6 +120,7 @@ class Finish:
     clock: float = field(default_factory=time.perf_counter)  # when the key was let go
     timing: dict[str, float] = field(default_factory=dict)  # seconds each part took
     queued: bool = False  # another recording was being finished, or a request was under way
+    history_out: bool = False  # it couldn't be written to after the paste: not waited for again
 
     def since_last(self) -> float:
         """Seconds since the key was let go that no part has yet, so the parts add up."""
@@ -202,6 +220,7 @@ class Delivery:
     held: landing.Held | None = None  # not pasted: the pill asks where it goes
     aside: bool = False  # not pasted but copied: a newer dictation is under way
     needs_accessibility: bool = False  # ... which macOS must allow first
+    last: LastPaste | None = None  # pasted: what Undo acts on
     metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
 
 
@@ -803,33 +822,42 @@ def save_late(
     # Talkies may be clearing History's file itself: that has a firm limit, and then a try as ever.
     cleared = service.store.wait_for_clearing()
     saved = save(run, capture, words, status=status, tried=tried)
+    held, last, error = delivery.held, delivery.last, delivery.error
     if saved.transcript_id is not None:
-        # What the paste left waiting for a row has one now (a later paste has its own).
-        if delivery.held is not None:
-            delivery.held.transcript_id = saved.transcript_id
-        elif (last := service._last_paste) is not None and last.transcript_id is None:
+        # What the paste left waiting for a row has one now.
+        if held is not None:
+            held.transcript_id = saved.transcript_id
+        if last is not None:
             last.transcript_id = saved.transcript_id
-        if delivery.error:
-            _tell_failed(run, delivery.error)
+            if last.unasked:  # which was known before there was a row to say it on
+                note_on_row(service.store.set_delivery, saved.transcript_id, "failed")
+        if error:
+            _tell_failed(run, error)
         return saved
-    copied = delivery.aside or delivery.error == PASTE_UNCERTAIN  # there already
-    if unplaced and not copied and delivery.error != COPIED_MEANWHILE:  # that copy is the user's
+    # There already, unless what is there is the user's own copy.
+    copied = delivery.aside or delivery.needs_accessibility
+    copied = copied or error in {PASTE_UNCERTAIN, PARTLY_PASTED}
+    if unplaced and not copied and error not in {COPIED_MEANWHILE, PARTLY_COPIED}:
         with contextlib.suppress(InjectionError):
             service.injector.inject(words.text, paste=False)
             copied = True
+    if held is not None:
+        held.copied = copied
     return replace(saved, on_clipboard=copied, clearing=not cleared)
 
 
-def note_on_row(write: Callable[..., Any], transcript_id: int | None, what: Any) -> None:
+def note_on_row(write: Callable[..., Any], transcript_id: int | None, what: Any) -> bool:
     """Add how it went to a recording's row (``write``: a method of the store), if it has one. The
-    words are where they belong by now: a History that can't be written stops nothing."""
+    words are where they belong by now: a History that can't be written stops nothing. False when
+    it couldn't."""
 
-    if transcript_id is None:
-        return
-    try:
-        write(transcript_id, what)
-    except CANT_SAVE as exc:
-        LOG.warning("Couldn't add to History item %d: %s", transcript_id, exc)
+    if transcript_id is not None:
+        try:
+            write(transcript_id, what)
+        except CANT_SAVE as exc:
+            LOG.warning("Couldn't add to History item %d: %s", transcript_id, exc)
+            return False
+    return True
 
 
 def why_unsaved(exc: Exception | None, *, clearing: bool = False) -> str:
@@ -935,8 +963,9 @@ def deliver(run: Finish, words: Words, transcript_id: int | None) -> Delivery:
                 urgency="low",
             )
         if route.paste:
-            note_on_row(service.store.set_delivery, transcript_id, "pasted")
+            run.history_out = not note_on_row(service.store.set_delivery, transcript_id, "pasted")
             paste = remember_paste(service, text, transcript_id, submit=route.submit)
+            delivery = replace(delivery, last=paste)
             # A message sent: nothing left to fix. No row: nothing to learn a fix for.
             if transcript_id is not None and not (route.submit and pressed):
                 service._watch_edits(text, transcript_id, run.active.app_name, paste.target)
@@ -1063,9 +1092,12 @@ def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> 
     # The experimental Nano's numbers for this dictation go beside its timing (counts
     # and times only, never words): see nano.Stats.
     nano_stats = {"nano": words.engine_stats} if words.engine_stats else {}
-    note_on_row(
-        run.service.store.update_metadata, saved.transcript_id, {"timing": timing, **nano_stats}
-    )
+    if not run.history_out:
+        note_on_row(
+            run.service.store.update_metadata,
+            saved.transcript_id,
+            {"timing": timing, **nano_stats},
+        )
     LOG.info(
         "%s of %.1f s ready in %.2f s (%s)",
         run.mode.capitalize(),
@@ -1122,14 +1154,7 @@ def announce(
         notify("Recording cancelled", "Saved in history", urgency="low")
         publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
     elif delivery.needs_accessibility:
-        publish(
-            {
-                "kind": "error",
-                "message": "Allow Accessibility",
-                "detail": "Text is on the clipboard",
-                "action": "open_permissions",
-            }
-        )
+        publish(dict(ALLOW_ACCESSIBILITY))
     elif delivery.aside:
         # An error's kind, which the pill shows for a moment while the next one is recorded.
         why = "You had begun another dictation"
@@ -1162,33 +1187,44 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
     """One message: what became of the words, that they aren't in History, and why."""
 
     why = why_unsaved(saved.unsaved, clearing=saved.clearing)
-    title, became = "Not in History", ""
+    why = why[:1].upper() + why[1:]
+    error, last = delivery.error or "", delivery.last
+    title, became = (
+        "Not in History",
+        "Not pasted" if saved.on_clipboard else "Not pasted, nor copied",
+    )
     if delivery.held:
-        run.publish(landing.held_pill(delivery.held))  # it can still be pasted from there
-        became = "Not pasted: say where on the pill"
-    elif delivery.error == PASTE_UNCERTAIN:
-        became = "Check it was pasted: you moved just then"
-    elif delivery.error == COPIED_MEANWHILE:
-        became = "Not pasted either: something else was copied just then"
-    elif delivery.error or delivery.aside:
-        became = "Not pasted"
-    elif delivery.route is None or delivery.route.question is None:
-        did = "Pasted" if delivery.route is None or delivery.route.paste else "Copied"
-        title = f"{did}, but not in History"
-    parts = [became, why[:1].upper() + why[1:]]
+        became += ": say where on the pill"
+    elif delivery.needs_accessibility:
+        became += ": that needs the Accessibility permission"
+    elif delivery.metadata.get("aside"):
+        became += ": you had begun another dictation"
+    elif error in UNSAVED:
+        became = UNSAVED[error]
+    elif error and "History" not in error:  # those say it is in there
+        became += f": {error}"
+    elif last is not None and last.unasked:
+        became = "Not pasted: no app took it"  # where the words are was said then
+    elif not error:
+        became = ""
+        if delivery.route is None or delivery.route.question is None:
+            did = "Pasted" if delivery.route is None or delivery.route.paste else "Copied"
+            title = f"{did}, but not in History"
+    parts = [became, why]
     if saved.on_clipboard:
         parts.append("The words are on the clipboard")
     if saved.audio is not None:
         parts.append("The sound is kept")
     run.notify(title, ". ".join(filter(None, parts)), urgency="critical")
-    if not delivery.held:
-        if delivery.error == PASTE_UNCERTAIN:
-            detail = "Check it was pasted"
-        elif saved.on_clipboard:
+    if delivery.held:
+        run.publish(landing.held_pill(delivery.held))  # it can still be pasted from there
+    elif delivery.needs_accessibility:
+        run.publish(dict(ALLOW_ACCESSIBILITY))
+    else:
+        detail = became.partition(":")[0]
+        if detail == "Not pasted" and saved.on_clipboard:
             detail = "Not pasted. It’s on the clipboard"
-        else:
-            detail = f"Not pasted. {parts[1]}" if delivery.error else parts[1]
-        run.publish({"kind": "error", "message": title, "detail": detail})
+        run.publish({"kind": "error", "message": title, "detail": detail or why})
 
 
 def _announce_dictation(

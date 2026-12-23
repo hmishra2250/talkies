@@ -218,15 +218,22 @@ History:
 - While a Mac's screen is locked, nothing is pasted and the clipboard stays as it was.
 - On Linux with X11, when no app asks for the text after the paste key, the pill says "Couldn't
   paste" and the words stay on the clipboard, unless you copied something else just then, which
-  stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one. Talkies
-  can only tell when it puts your clipboard back afterwards.
+  stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one, and may
+  show a stray character where the words should be. Talkies can only tell when it puts your
+  clipboard back afterwards.
+
+One gap remains: Talkies looks which window is in front right before it presses the paste key, but
+on X11 the key arrives about 0.02 seconds later. If another window comes to the front in that
+moment, the words can land there. Talkies looks again afterwards, and then says "Check it was
+pasted" and leaves them on the clipboard as well.
 
 If a dictation can't be saved in History (the disk is full, say, or another program holds the
-database for more than two seconds), it is pasted all the same, and saved after that if it can be
-by then. If not, Talkies says "Pasted, but not in History" and why, and keeps the sound: at its
-next start that shows in History as a recording to transcribe again. Words that couldn't be pasted
-either are left on the clipboard, unless you copied something else just then. Such a dictation
-can't be changed by a spoken edit, and Talkies learns nothing from your corrections to it.
+database for more than a few seconds), it is pasted all the same, and saved after that if it can
+be by then. If not, Talkies says "Pasted, but not in History" and why, and keeps the sound,
+whatever you chose under [What Talkies keeps](#what-talkies-keeps): at its next start that shows
+in History as a recording to transcribe again. Words that couldn't be pasted either are left on
+the clipboard, unless you copied something else just then. Such a dictation can't be changed by a
+spoken edit, and Talkies learns nothing from your corrections to it.
 
 These are off until you turn them on:
 
