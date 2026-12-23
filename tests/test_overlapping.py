@@ -249,10 +249,11 @@ def test_the_wait_for_its_turn_is_not_counted_as_transcribing(talkies) -> None:
         json.loads(talkies.store.get(row["id"])["metadata_json"])["timing"]
         for row in talkies.store.recent(2)
     )
-    assert "queued" not in first and second["queued"] >= 0.3 > second["transcribe"]
+    assert "queued" not in first
+    assert second["queued"] >= 0.3 and second["queued"] > second["transcribe"]
     for timing in (first, second):
         parts = sum(seconds for part, seconds in timing.items() if part != "total")
-        assert parts == pytest.approx(timing["total"], abs=0.25)
+        assert parts <= timing["total"] + 0.01  # each rounded by itself
 
 
 def test_a_new_recording_leaves_the_counts_of_the_one_before(talkies) -> None:

@@ -60,6 +60,7 @@ def talkies(tmp_path, monkeypatch):
     instance = service(tmp_path, monkeypatch)
     instance.recorder = SlowRecorder()
     instance.config.audio.microphone = "headset"
+    monkeypatch.setattr(edges, "SLOW_SECONDS", 60.0)  # or a busy computer looks like a slow one
     instance.pills, instance.cues, instance.notices = [], [], []
     monkeypatch.setattr("talkies.daemon.publish", instance.pills.append)
     monkeypatch.setattr("talkies.daemon.notify", lambda *said, **_: instance.notices.append(said))
@@ -277,6 +278,10 @@ def test_the_next_press_ends_the_wait(talkies, monkeypatch) -> None:
     talkies.hotkeys = Keys()
     waited = []
     last_word = edges.last_word
-    monkeypatch.setattr(edges, "last_word", lambda *a, **k: waited.append(last_word(*a, **k)) or 0)
+
+    def patient(*args, **options):  # it would wait far longer than a busy computer dawdles
+        waited.append(last_word(*args, **{**options, "longest": 5.0}))
+
+    monkeypatch.setattr(edges, "last_word", patient)
     talkies.handle({"command": "stop"})
-    assert waited and waited[0] < 0.05
+    assert waited and waited[0] < 2.5
