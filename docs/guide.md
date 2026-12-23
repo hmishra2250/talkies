@@ -963,6 +963,12 @@ The defaults match Wispr Flow:
 | **Control+Command+M** | Paste the meeting so far |
 | A transform's shortcut | Tap with text selected: rewrite it. Hold: dictate, then rewrite (see [Transforms](#transforms)) |
 
+Pasting, copying and undoing press the key that types V, C or Z in the keyboard layout in use, so
+they work in Dvorak, Colemak, AZERTY, Bépo and Turkish F as on a US keyboard, and so do the
+Control+Command shortcuts above. "Dvorak - QWERTY ⌘" keeps its QWERTY keys for them. When Talkies
+can't tell which key is Z, it presses nothing and asks you to undo yourself: a wrong key there
+could close the window.
+
 A lone fn press goes to Talkies, not to macOS, so the emoji picker or dictation set under
 System Settings → Keyboard → "Press 🌐 key to" does not open while you dictate. If you prefer
 another key, choose **Right Option** or **Right Command** (with double-tap for hands-free) on the

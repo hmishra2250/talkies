@@ -109,7 +109,8 @@ def no_real_mute(monkeypatch):
 def us_keyboard(monkeypatch):
     """Never read the keyboard layout of the machine running the tests: a US one."""
 
-    monkeypatch.setattr(keylayout, "current", keylayout.KeyLayout(read=dict))
+    us = keylayout.KeyLayout(read=lambda: dict(keylayout.US_KEYS))
+    monkeypatch.setattr(keylayout, "current", us)
 
 
 @pytest.fixture(autouse=True)

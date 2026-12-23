@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from talkies import keylayout, macos
+from talkies import injector, keylayout, macos
 from talkies.keylayout import KeyLayout, letters_by_key
 
 # What Apple's layouts type with Command held, for the keys these tests press (read once from
@@ -27,10 +27,17 @@ class Clock:
         return self.now
 
 
-def pressed(monkeypatch, layout: dict[str, int]) -> list[int]:
-    sent: list[int] = []
+@pytest.fixture
+def sent(monkeypatch) -> list[int]:
+    """The keys pressed with Command."""
+
+    keys: list[int] = []
+    monkeypatch.setattr(macos, "_send_command_key", keys.append)
+    return keys
+
+
+def pressed(monkeypatch, sent: list[int], layout: dict[str, int]) -> list[int]:
     monkeypatch.setattr(keylayout, "current", KeyLayout(read=lambda: layout))
-    monkeypatch.setattr(macos, "_send_command_key", sent.append)
     macos.send_paste()
     macos.send_copy()
     macos.send_undo()
@@ -45,11 +52,62 @@ def pressed(monkeypatch, layout: dict[str, int]) -> list[int]:
         (DVORAK_QWERTY_COMMAND, [9, 8, 6]),
         (FRENCH, [9, 8, 13]),  # key 6 is W there: an undo closed the window
         (TURKISH_F, [8, 9, 45]),
-        ({}, [9, 8, 6]),  # nothing read: a US keyboard's keys, as before
+        # No Latin letters under Command, or nothing read: a US keyboard's V and C, as before,
+        # and no undo.
+        ({}, [9, 8]),
     ],
 )
-def test_paste_copy_and_undo_press_the_layouts_own_keys(monkeypatch, layout, keys) -> None:
-    assert pressed(monkeypatch, layout) == keys
+def test_paste_copy_and_undo_press_the_layouts_own_keys(monkeypatch, sent, layout, keys) -> None:
+    assert pressed(monkeypatch, sent, layout) == keys
+
+
+def test_undo_reads_the_layout_of_that_moment(monkeypatch, sent) -> None:
+    layouts, clock = [US, FRENCH], Clock()
+    monkeypatch.setattr(keylayout, "current", KeyLayout(lambda: layouts.pop(0), clock))
+    macos.send_paste()
+    clock.now += 1  # the user switches to a French layout, where the US Z is W
+    assert macos.send_undo() is True
+    assert sent == [9, 13]
+
+
+@pytest.mark.parametrize("before", [None, US])
+def test_undo_presses_nothing_when_the_layout_cannot_be_read(monkeypatch, sent, before) -> None:
+    answers = [before] if before else []
+
+    def read() -> dict[str, int]:
+        if answers:
+            return answers.pop()
+        raise OSError("no python")
+
+    monkeypatch.setattr(keylayout, "current", KeyLayout(read))
+    if before:
+        keylayout.current.key("v")  # an earlier reading doesn't stand in for this one
+    assert macos.send_undo() is False
+    assert macos.send_undo() is False  # nor is the failure trusted, or US keys instead
+    assert sent == []
+
+
+def test_a_failed_undo_reading_is_tried_again_at_the_next_undo(monkeypatch, sent) -> None:
+    answers = [ValueError("not JSON"), FRENCH]
+
+    def read() -> dict[str, int]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(keylayout, "current", KeyLayout(read, Clock()))  # no time passes
+    assert (macos.send_undo(), macos.send_undo()) == (False, True)
+    assert sent == [13]
+
+
+def test_an_undo_not_pressed_says_to_press_it_by_hand(monkeypatch, sent) -> None:
+    monkeypatch.setattr(injector, "IS_MACOS", True)
+    monkeypatch.setattr(macos, "permissions", lambda: {"accessibility": True})
+    monkeypatch.setattr(keylayout, "current", KeyLayout(read=dict))
+    with pytest.raises(injector.UndoByHand, match="Nothing was undone.*Press ⌘Z yourself"):
+        injector.TextInjector().undo()
+    assert sent == []
 
 
 def test_letters_come_from_what_each_key_types() -> None:

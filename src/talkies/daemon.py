@@ -110,6 +110,7 @@ from .injector import (
     FocusChanged,
     InjectionError,
     TextInjector,
+    UndoByHand,
     window_app_name,
 )
 from .key_watch import KeyWatch
@@ -2609,7 +2610,12 @@ class TalkiesService:
         if last.target and current != last.target:
             # Undo in another app would undo something the person did not dictate.
             return {"ok": False, "error": "The app that received the paste is not in front"}
-        self.injector.undo()
+        try:
+            self.injector.undo()
+        except InjectionError as exc:  # nothing was pressed, and the pill's button has gone
+            by_hand = f"Press {exc.shortcut}" if isinstance(exc, UndoByHand) else ""
+            publish({"kind": "error", "message": "Couldn’t undo", "detail": by_hand})
+            return {"ok": False, "error": str(exc)}
         self._last_paste = None
         self._typed = None
         publish({"kind": "quiet", "message": "Paste undone"})
