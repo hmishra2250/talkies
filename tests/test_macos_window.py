@@ -228,6 +228,13 @@ def test_the_window_registers_the_bundled_fonts_and_draws_the_field() -> None:
     assert 'Nothing leaves this Mac")' not in source
 
 
+def test_the_windows_text_can_be_bigger() -> None:
+    source = macos_window._source().decode()
+    assert "web.pageZoom = next" in source and "UserDefaults.standard.set(next" in source
+    for key in ('"+"', '"="', '"-"', '"0"'):
+        assert f".keyboardShortcut({key}, modifiers: .command)" in source
+
+
 def test_the_pages_errors_reach_the_windows_log() -> None:
     # A page that fails in WebKit alone showed nothing anywhere; its errors now reach the log.
     source = macos_window._source().decode()

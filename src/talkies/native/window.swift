@@ -100,6 +100,38 @@ enum Typeface {
     static let strong: CGFloat = 650
 }
 
+// View, Bigger Text: the page is zoomed as a browser would, and the sidebar and the messages
+// follow. The toolbar can't grow on a Mac, so its title and search keep their size.
+enum TextSize {
+    static let steps: [Double] = [1, 1.1, 1.25, 1.5, 1.75, 2]
+    static let key = "textSize"
+
+    static func kept() -> Double {
+        let size = UserDefaults.standard.double(forKey: key)  // 0 when never set
+        return steps.contains(size) ? size : 1
+    }
+
+    static func next(after size: Double, by step: Int) -> Double {
+        let at = steps.firstIndex(of: size) ?? 0
+        return steps[min(max(at + step, 0), steps.count - 1)]
+    }
+
+    // The sidebar's width at a size, and how narrow a window it leaves room for the page in.
+    static func sidebar(_ size: Double) -> CGFloat { size > 1 ? max(214, 214 * size * 0.8) : 214 }
+    static func foldsBelow(_ size: Double) -> CGFloat { max(900, sidebar(size) + 420 * size) }
+}
+
+private struct TextSizeKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 1
+}
+
+extension EnvironmentValues {
+    var textSize: CGFloat {
+        get { self[TextSizeKey.self] }
+        set { self[TextSizeKey.self] = newValue }
+    }
+}
+
 struct Toast: Equatable {
     var text: String
     var error = false
@@ -159,6 +191,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
     @Published var gradient = "rich"
     @Published var back = false
     @Published var toast: Toast?
+    @Published private(set) var textSize = TextSize.kept()
     let web: WKWebView
     var base = URL(string: "http://127.0.0.1:8765/")!
     private var ready = false
@@ -184,6 +217,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web.navigationDelegate = self
         web.uiDelegate = self
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
+        web.pageZoom = textSize
     }
 
     // Only the page comes from a caller. The address is never taken from one: any web page can
@@ -433,6 +467,15 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         }
     }
 
+    // ⌘+ and ⌘−, a step at a time; 0 goes back to the size it came with.
+    func resizeText(by step: Int) {
+        let next = step == 0 ? 1 : TextSize.next(after: textSize, by: step)
+        UserDefaults.standard.set(next, forKey: TextSize.key)
+        textSize = next
+        web.pageZoom = next
+        show(Toast(text: "Text at \(Int((next * 100).rounded()))%"))
+    }
+
     // The sidebar folded away (a narrow window): the page takes the narrow gutters. The page
     // can't tell from its own width, which is the window's less the sidebar's when it shows.
     var folded = false {
@@ -620,6 +663,7 @@ struct Grain: View {
 // The sidebar's footer: Talkies' state, and what to do. Its last line sits on B1.
 struct StatusFooter: View {
     let status: Status
+    @Environment(\.textSize) private var size
     var colour: Color {
         switch status.state {
         case "recording": return Ink.aqua
@@ -632,13 +676,13 @@ struct StatusFooter: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Circle().fill(colour).frame(width: 7, height: 7)
-                Text(status.title).font(Typeface.font(12.5, weight: Typeface.strong))
+                Text(status.title).font(Typeface.font(12.5 * size, weight: Typeface.strong))
                     .foregroundStyle(Ink.primary)
             }
-            .frame(height: 18)
+            .frame(minHeight: 18)
             if !status.detail.isEmpty {
-                Text(status.detail).font(Typeface.font(11.5)).foregroundStyle(Ink.secondary)
-                    .lineLimit(2)
+                Text(status.detail).font(Typeface.font(11.5 * size)).foregroundStyle(Ink.secondary)
+                    .lineLimit(size > 1 ? 4 : 2)
                     .frame(minHeight: 16, alignment: .topLeading)
                     .padding(.leading, 15)
             }
@@ -659,26 +703,27 @@ struct SidebarRow: View {
     let selected: Bool
     let count: String?
     let action: () -> Void
+    @Environment(\.textSize) private var size
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 13.5, weight: .regular))
+                    .font(.system(size: 13.5 * size, weight: .regular))
                     .foregroundStyle(selected ? Ink.accent : Ink.secondary)
-                    .frame(width: 16, height: 16)
+                    .frame(width: 16 * size, height: 16 * size)
                 Text(section.title)
-                    .font(Typeface.font(13, weight: selected ? Typeface.strong : 400))
+                    .font(Typeface.font(13 * size, weight: selected ? Typeface.strong : 400))
                     .foregroundStyle(Ink.primary)
                 Spacer(minLength: 4)
                 if let count, !count.isEmpty {
                     Text(count)
-                        .font(Typeface.font(12, weight: selected ? Typeface.strong : 400).monospacedDigit())
+                        .font(Typeface.font(12 * size, weight: selected ? Typeface.strong : 400).monospacedDigit())
                         .foregroundStyle(Ink.secondary)
                 }
             }
             .padding(.horizontal, 10)
-            .frame(height: 32)
+            .frame(minHeight: 32 * size)
             .contentShape(Rectangle())
             .background(
                 selected ? Ink.selection : Color.clear,
@@ -797,6 +842,20 @@ struct RootView: View {
     @EnvironmentObject var bridge: Bridge
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var folded = false  // the sidebar folded away by a narrow window, not the user
+    @State private var width: CGFloat = 0
+
+    // At the 760 pt minimum the sidebar folds away, its button beside the window controls; with
+    // bigger text sooner, as the page needs the room.
+    func fit() {
+        let least = TextSize.foldsBelow(bridge.textSize)
+        if width < least, columns != .detailOnly {
+            columns = .detailOnly
+            folded = true
+        } else if width >= least, folded {
+            columns = .all
+            folded = false
+        }
+    }
 
     func row(_ section: Section) -> some View {
         SidebarRow(
@@ -806,9 +865,16 @@ struct RootView: View {
     }
 
     var body: some View {
+        let side = TextSize.sidebar(bridge.textSize)
         NavigationSplitView(columnVisibility: $columns) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(mainSections) { row($0) }
+                // Bigger rows may be more than a low window holds: then they scroll.
+                ViewThatFits(in: .vertical) {
+                    VStack(alignment: .leading, spacing: 2) { ForEach(mainSections) { row($0) } }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) { ForEach(mainSections) { row($0) } }
+                    }
+                }
                 Spacer(minLength: 12)
                 row(settingsSection)
                 StatusFooter(status: bridge.status)
@@ -818,7 +884,7 @@ struct RootView: View {
             .padding(.bottom, SidebarMetrics.bottom)
             .frame(maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(.container, edges: .vertical)
-            .navigationSplitViewColumnWidth(min: 214, ideal: 214, max: 280)
+            .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
                 .overlay(alignment: .bottom) { ToastView(toast: bridge.toast) }
@@ -833,16 +899,19 @@ struct RootView: View {
         .background(Field(mode: bridge.gradient).ignoresSafeArea())
         .tint(Ink.accent)
         .frame(minWidth: 760, minHeight: 520)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-            // At the 760 pt minimum the sidebar folds away, its button beside the window controls.
-            if width < 900, columns != .detailOnly {
-                columns = .detailOnly
-                folded = true
-            } else if width >= 900, folded {
-                columns = .all
-                folded = false
-            }
+        .environment(\.textSize, bridge.textSize)
+        .background {
+            // ⌘+ is ⇧⌘= on many keyboards, and is pressed without the shift.
+            Button("Bigger Text") { bridge.resizeText(by: 1) }
+                .keyboardShortcut("=", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { next in
+            width = next
+            fit()
+        }
+        .onChange(of: bridge.textSize) { fit() }
         .onChange(of: columns, initial: true) { _, next in bridge.folded = next == .detailOnly }
     }
 }
@@ -1014,6 +1083,17 @@ struct TalkiesWindowApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .toolbar) {
+                Button("Bigger Text") { bridge.resizeText(by: 1) }
+                    .keyboardShortcut("+", modifiers: .command)
+                    .disabled(bridge.textSize == TextSize.steps.last)
+                Button("Smaller Text") { bridge.resizeText(by: -1) }
+                    .keyboardShortcut("-", modifiers: .command)
+                    .disabled(bridge.textSize == TextSize.steps.first)
+                Button("Actual Size") { bridge.resizeText(by: 0) }
+                    .keyboardShortcut("0", modifiers: .command)
+                Divider()
+            }
             // This is only Talkies' window: Talkies (and a meeting it is recording) carries on in
             // the menu bar, so ⌘Q closes the window rather than claiming to quit Talkies.
             CommandGroup(replacing: .appTermination) {

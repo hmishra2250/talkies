@@ -53,6 +53,7 @@ import hmac
 import http.client
 import json
 import random
+import re
 import secrets
 import shutil
 import signal
@@ -230,6 +231,39 @@ def save_live_panel_size(width: int, height: int, path: Path | None = None) -> N
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"{width} {height}\n", encoding="ascii")
+
+
+TEXT_SIZES = (1.0, 1.1, 1.25, 1.5, 1.75, 2.0)
+
+
+def text_size_path(env: dict[str, str] | None = None) -> Path:
+    return token_path(env).with_name("text-size")
+
+
+def load_text_size(path: Path | None = None) -> float:
+    """How big the window's text was left (Ctrl and +, − or 0), 1 as it comes."""
+
+    try:
+        size = float((path or text_size_path()).read_text())
+    except (OSError, ValueError):
+        return 1.0
+    return size if size in TEXT_SIZES else 1.0
+
+
+def save_text_size(size: float, path: Path | None = None) -> None:
+    path = path or text_size_path()
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{size}\n", encoding="ascii")
+
+
+def next_text_size(size: float, step: int) -> float:
+    """The size a step bigger (1) or smaller (-1), or for 0 the one the window comes with."""
+
+    if not step:
+        return 1.0
+    at = TEXT_SIZES.index(size) + step
+    return TEXT_SIZES[min(max(at, 0), len(TEXT_SIZES) - 1)]
 
 
 def live_panel_backend(env: dict[str, str] | None = None) -> str | None:
@@ -817,11 +851,14 @@ INK = {
 }
 
 
-def window_css(dark: bool, gradient: str = "rich", grain: str | None = None) -> str:
-    """The window's stylesheet: Adwaita's structure, the spec's type, washes and field."""
+def window_css(
+    dark: bool, gradient: str = "rich", grain: str | None = None, size: float = 1.0
+) -> str:
+    """The window's stylesheet: Adwaita's structure, the spec's type, washes and field, its text
+    and icons ``size`` times as big."""
 
     k = INK[dark]
-    return f"""
+    css = f"""
 @define-color accent_bg_color #85CED1;
 @define-color accent_fg_color #0E2C2E;
 @define-color accent_color {k["acc_ink"]};
@@ -880,6 +917,11 @@ window.talkies .status.offline .dot {{ background-color: {k["error"]}; }}
 
 window.talkies toast {{ font-family: "{FONT_FAMILY}"; }}
 """
+    return re.sub(
+        r"((?:font|-gtk-icon)-size: )([\d.]+)px",
+        lambda found: f"{found[1]}{float(found[2]) * size:g}px",
+        css,
+    )
 
 
 def register_fonts(directory: Path = FONTS_DIR) -> list[str]:
@@ -1224,7 +1266,7 @@ def _application():  # noqa: C901 - the window is one piece of UI
             )
             self.styles = Adw.StyleManager.get_default()
             self.styles.connect("notify::dark", lambda *_: self.restyle())
-            self.styled: tuple[bool, str] | None = None
+            self.styled: tuple[bool, str, float] | None = None
 
             self.web = WebKit.WebView(network_session=WebKit.NetworkSession.new_ephemeral())
             clear = Gdk.RGBA()
@@ -1252,6 +1294,9 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 check=self.check_dashboard,
             )
 
+            self.size = load_text_size()
+            self.web.set_zoom_level(self.size)
+
             self.toasts = Adw.ToastOverlay()
             self.split = Adw.NavigationSplitView(
                 min_sidebar_width=250, max_sidebar_width=250, sidebar_width_fraction=0.25
@@ -1262,14 +1307,26 @@ def _application():  # noqa: C901 - the window is one piece of UI
             self.toasts.set_child(self.split)
             self.set_content(self.toasts)
 
-            narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(COLLAPSE_BELOW))
-            narrow.add_setter(self.split, "collapsed", True)
-            self.add_breakpoint(narrow)
+            self.narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(COLLAPSE_BELOW))
+            self.narrow.add_setter(self.split, "collapsed", True)
+            self.add_breakpoint(self.narrow)
+            self.make_room()
 
             self.connect("close-request", self.on_close_request)
             for name, keys, handler in (
                 ("close", ["<Control>w", "<Control>q"], lambda *_: self.close()),
                 ("open-in-browser", [], lambda *_: self.open_in_browser()),
+                (
+                    "bigger-text",
+                    ["<Control>plus", "<Control>equal", "<Control>KP_Add"],
+                    lambda *_: self.resize_text(1),
+                ),
+                (
+                    "smaller-text",
+                    ["<Control>minus", "<Control>KP_Subtract"],
+                    lambda *_: self.resize_text(-1),
+                ),
+                ("text-size", ["<Control>0", "<Control>KP_0"], lambda *_: self.resize_text(0)),
             ):
                 action = Gio.SimpleAction.new(name, None)
                 action.connect("activate", handler)
@@ -1285,6 +1342,9 @@ def _application():  # noqa: C901 - the window is one piece of UI
             name = Gtk.Label(label="Talkies", css_classes=["app-title"])
             header.pack_start(name)
             menu = Gio.Menu()
+            menu.append("Bigger Text", "win.bigger-text")
+            menu.append("Smaller Text", "win.smaller-text")
+            menu.append("Normal Text Size", "win.text-size")
             menu.append("Open in Browser", "win.open-in-browser")
             menu.append("Close Window", "win.close")
             header.pack_end(
@@ -1386,13 +1446,30 @@ def _application():  # noqa: C901 - the window is one piece of UI
                 self.toasts.add_toast(Adw.Toast(title=bridge.toasts.pop(0)))
             self.restyle()
 
+        def resize_text(self, step: int) -> None:
+            self.size = next_text_size(self.size, step)
+            save_text_size(self.size)
+            self.web.set_zoom_level(self.size)
+            self.make_room()
+            self.restyle()
+
+        def make_room(self) -> None:
+            """The sidebar as wide as its bigger text needs, and folded away sooner."""
+
+            wide = max(250, round(200 * self.size))
+            self.split.set_max_sidebar_width(max(wide, self.split.get_min_sidebar_width()))
+            self.split.set_min_sidebar_width(wide)
+            self.split.set_max_sidebar_width(wide)
+            below = f"max-width: {round(640 * self.size)}sp"
+            self.narrow.set_condition(Adw.BreakpointCondition.parse(below))
+
         def restyle(self) -> None:
             dark = self.styles.get_dark()
-            wanted = (dark, self.bridge.gradient)
+            wanted = (dark, self.bridge.gradient, self.size)
             if wanted == self.styled:
                 return
             self.styled = wanted
-            self.css.load_from_string(window_css(dark, self.bridge.gradient, self.grain))
+            self.css.load_from_string(window_css(dark, self.bridge.gradient, self.grain, self.size))
 
         # -- events
 
