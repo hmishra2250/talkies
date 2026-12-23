@@ -135,7 +135,8 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - **Install.** `install.install_app()` builds `~/Applications/Talkies.app` (skipped when the bundle's
   fingerprint is unchanged, because ad-hoc signed apps keep their permissions only while their code
   signature stays the same), writes the `dev.talkies.login` LaunchAgent, boots out and removes the
-  older `dev.talkies.daemon` agent, and opens the app.
+  older `dev.talkies.daemon` agent, and opens the app. While that agent's daemon is recording or busy
+  it is left alone, the app isn't opened, and the command fails: run it again afterwards.
 
 ## Current Linux Features
 
