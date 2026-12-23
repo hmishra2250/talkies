@@ -46,6 +46,61 @@ def test_the_pairs_it_was_built_on_are_all_told_apart(language: str) -> None:
     assert wrong == []
 
 
+# What rules about words cannot tell: "stay on 6.4" as "upgrade to 6.4" in release notes, whose
+# number is wrong, which ten percent, "every week" left out. And one good edit held back, a word
+# the speech model misheard by a letter ("exited" for "excited").
+KNOWN_WRONG = {"h036", "h057", "h059", "h117", "h064"}
+
+
+def test_pairs_written_by_somebody_else_stay_as_well_told_apart_as_they_are() -> None:
+    # Scored once before anything was fixed by them: 10 of 60 good edits held back, 8 of 60 bad
+    # ones let through. Now only a check that nothing gets worse.
+    pairs = [p for p in PAIRS if p["set"] == "seen"]
+    assert len(pairs) == 120
+    assert {p["id"] for p in pairs if _verdict(p).ok != p["good"]} == KNOWN_WRONG
+
+
+@pytest.mark.parametrize(
+    ("said", "answer", "ok", "instruction"),
+    [
+        ("teen sau rupaye dene hain", "₹300 dene hain.", True, ""),
+        ("मुझे पाँच सौ रुपये दो", "मुझे 500 रुपये दो।", True, ""),
+        ("add point five percent", "Add 0.5%.", True, ""),
+        ("add point five percent", "Add 5%.", False, ""),
+        ("train ग्यारह बजकर पाँच मिनट पर है", "Train 11:05 पर है।", True, ""),
+        ("train ग्यारह बजकर पाँच मिनट पर है", "Train 11:50 पर है।", False, ""),
+        # A "not" without its apostrophe is one.
+        ("you shouldnt take it", "You should take it.", False, ""),
+        ("she dont eat nuts", "She doesn't eat nuts.", True, ""),
+        # The word "in" is no way of saying no.
+        ("he said he isn't in today", "He said he is in today.", False, "Make it formal"),
+        ("the form is not complete", "The form is incomplete.", True, "Make it formal"),
+        # A summary may drop a "not", never turn it round.
+        ("don't retry on 409", "Add retry on 409", False, "Write a commit message for this"),
+        ("don't retry on 409", "Stop retrying on 409", True, "Write a commit message for this"),
+        # Days are compared across the languages known here.
+        ("डॉक्टर परसों मिलेंगे", "The doctor is in tomorrow.", False, "Translate to English"),
+        (
+            "डॉक्टर परसों मिलेंगे",
+            "The doctor is in the day after tomorrow.",
+            True,
+            "Translate to English",
+        ),
+        ("my friend comes on Monday", "Mon ami vient lundi.", True, "Translate to French"),
+        ("run it before lunch not after", "Run it after lunch, not before.", False, ""),
+        ("close the window please", "I've closed the window.", False, ""),
+        ("give papa the keys", "Give the keys.", False, ""),
+        ("I have wrote to them", "I have written to them.", True, ""),
+    ],
+)
+def test_faults_that_somebody_elses_pairs_found(
+    said: str, answer: str, ok: bool, instruction: str
+) -> None:
+    contract = contract_for(instruction) if instruction else TIDY
+    verdict = check(said, answer, contract, instruction=instruction)
+    assert verdict.ok is ok, verdict.reason
+
+
 @pytest.mark.parametrize(
     ("said", "answer", "code"),
     [

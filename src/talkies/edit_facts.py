@@ -36,13 +36,24 @@ _DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _SPELLINGS = str.maketrans({"’": "'", "‘": "'", "़": None, "ँ": "ं", "\u200c": None, "\u200d": None})
 
 
+# "Dont", "shouldnt": a "not" that speech models and people write without its apostrophe.
+_BARE_NOT = {
+    word.replace("'", ""): word
+    for word in (
+        "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't", "hasn't", "haven't",
+        "hadn't", "won't", "wouldn't", "can't", "couldn't", "shouldn't", "mustn't", "needn't",
+        "ain't", "mightn't",
+    )
+}  # fmt: skip
+
+
 @lru_cache(maxsize=8192)
 def fold(word: str) -> str:
     """A word as compared: no case, one apostrophe, and Hindi's spelling variants (a nukta,
     पाँच and पांच) as one."""
 
     if word.isascii():
-        return word.lower()
+        return _BARE_NOT.get(word.lower(), word.lower())
     return unicodedata.normalize("NFC", unicodedata.normalize("NFD", word).translate(
         _SPELLINGS)).casefold()  # fmt: skip
 
@@ -169,6 +180,13 @@ KIN = word_set(
 ) | _hindi("चाचा चाची मामा मामी बेटा बेटी दादा दादी नाना नानी लड़का लड़की भांजा भांजी")
 
 
+# Who is meant, though no capital says so: an edit that loses one has lost a name.
+RELATIONS = word_set(
+    "papa mummy mumma mom mum dad daddy didi bhaiya sister brother mother father son daughter wife"
+    " husband aunt uncle grandma grandpa grandmother grandfather boss manager landlord"
+) | _hindi("पापा मम्मी माँ पिताजी दीदी भैया बहन भाई पति पत्नी")
+
+
 @lru_cache(maxsize=8192)
 def roman_stem(word: str) -> str:
     """A Hindi word in Latin letters without the ending that gender and number change ("aaya"
@@ -289,7 +307,7 @@ _HALVES = {"sadhe": 0.5, "saadhe": 0.5, fold("साढ़े"): 0.5, "sava": 0.
 _PLUS_HALF = {"dedh": "1.5", fold("डेढ़"): "1.5", "dhai": "2.5", "dhaai": "2.5", fold("ढाई"): "2.5"}
 _STARTS_NUMBER = frozenset(
     (*_SMALL, *_ORDINALS, *_WHOLE, *_SCALES, *_HALVES, *_PLUS_HALF)
-) | word_set("half quarter double triple")
+) | word_set("half quarter double triple point")
 
 CURRENCY = {
     "$": "$", "dollar": "$", "dollars": "$", "usd": "$", "bucks": "$", "buck": "$",
@@ -320,6 +338,7 @@ UNITS = {
     for form in (fold(form) for form in forms.split())
 }  # fmt: skip
 
+_PAST_HOUR = word_set("bajkar bajke") | _hindi("बजकर बजके")
 _CLOCK = word_set("baje o'clock am pm") | _hindi("बजे")
 MORNING = word_set("morning am subah savere") | _hindi("सुबह सवेरे")
 LATER = word_set("afternoon evening night tonight noon pm shaam sham raat dopahar") | _hindi(
@@ -348,6 +367,13 @@ DATES = {
     for form in (fold(form) for form in forms.split())
 }  # fmt: skip
 _MAYBE_DATES = word_set("may march mar sat sun wed jan jun dec fri mon parson august")
+
+# "कल" is either; and the days beyond are phrases in English.
+SAME_DAY = {
+    "kal": {"yesterday", "tomorrow"}, "yesterday": {"kal"}, "tomorrow": {"kal"},
+    "today": {"tonight"}, "tonight": {"today"},
+}  # fmt: skip
+DAY_BEYOND = re.compile(r"(?i)\bday (?:after tomorrow|before yesterday)\b")
 
 # ---- negation, certainty, opposites -----------------------------------------------------------
 
@@ -489,7 +515,8 @@ COMMANDS = word_set(
         search look check refactor add implement review send call remind set open run continue
         finish stop start change replace act pretend cancel book order schedule update deploy
         merge rebase bump revert install move copy rename ask email text ping share read test help
-        suggest recommend compare analyse analyze format turn expand simplify
+        suggest recommend compare analyse analyze format turn expand simplify go close push pull
+        post upload download restart reset archive assign
     """
 )
 # Verbs whose carrying out leaves writing behind: a reworded order to write still says to write.
@@ -698,6 +725,8 @@ class Reading:
             return self._clock(start)
         if key in {"half", "quarter"}:
             return None, start + 1
+        if key == "point":
+            return self._decimal(start)
         groups: list[tuple[str, set[str]]] = []  # each figure said, and other ways to read it
         total, current, last = Decimal(0), None, ""
         also: set[str] = set()
@@ -738,7 +767,7 @@ class Reading:
                 continue
             if token.kind != "word":
                 break
-            if key in _ALONE and following not in _SCALES:
+            if key in _ALONE and following not in _SCALES and not (last and key in _SCALES):
                 if at == start:
                     current, at = Decimal(self._small(at) or 100), at + 1
                 break
@@ -778,6 +807,16 @@ class Reading:
             elif key in {"point", "dot"} and last and self._small(at + 1) is not None:
                 decimals = (decimals or _plain(total + (current or 0))) + "."
                 at += 1
+            elif (
+                key in _PAST_HOUR
+                and last
+                and self._small(at + 1) is not None
+                and UNITS.get(self._key(at + 2)) == "minute"
+            ):
+                # "ग्यारह बजकर बीस मिनट": 11:20, and the word "minute" is part of it.
+                minutes = f"{self._small(at + 1):02d}"
+                hour = _plain(total + (current or 0))
+                return self._made(start, at + 3, {hour + minutes}, [hour, minutes], True)
             elif key in {"oh", "o"} and last == "unit" and self._small(at + 1) is not None:
                 flush()
                 groups.append(("0", set()))
@@ -804,6 +843,16 @@ class Reading:
                 or (before == "at" and (after == "" or self.tokens[at].kind == "mark"))
             )
         return self._made(start, at, readings, parts, sure)
+
+    def _decimal(self, start: int) -> tuple[Number | None, int]:
+        """ "Point two percent" is 0.2; "point two on the agenda" is only 2."""
+
+        at, digits = start + 1, ""
+        while (small := self._small(at)) is not None and small < 10:
+            digits, at = digits + str(small), at + 1
+        if not digits or not (self._key(at) in CURRENCY or self._key(at) in UNITS):
+            return None, start + 1
+        return self._made(start, at, {f"0.{digits}", f".{digits}"}, [f"0.{digits}"], True)
 
     def _clock(self, start: int) -> tuple[Number | None, int]:
         """ "Half past three", "साढ़े तीन": both 3:30 and 3.5."""
@@ -1030,7 +1079,7 @@ class Reading:
             key = token.key
             if token.kind != "word":
                 continue
-            if key in NEGATIONS or key.endswith("n't") or key in {"dont", "cant", "wont", "didnt"}:
+            if key in NEGATIONS or key.endswith("n't"):
                 found.append(Fact(key, at, token.text))
             elif key == "no" and at + 1 < len(self.tokens):
                 following = self.tokens[at + 1]

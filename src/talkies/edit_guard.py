@@ -41,6 +41,7 @@ from .edit_facts import (
     CARE_LOOSE,
     CURRENCY,
     DATES,
+    DAY_BEYOND,
     FILLER,
     FUNCTION,
     LATER,
@@ -51,6 +52,8 @@ from .edit_facts import (
     OPPOSITES,
     PEOPLE,
     QUESTION_WORDS,
+    RELATIONS,
+    SAME_DAY,
     SOFT_NEGATIONS,
     SPOKEN_SYMBOLS,
     UNITS,
@@ -653,7 +656,8 @@ def _talking(both: _Comparison, contract: Contract) -> Verdict | None:
     opening = _OPENING.match(edit)
     if opening and not _OPENING.match(said):
         words = [fold(word) for word in re.findall(r"[^\W\d_]+", opening.group(0))]
-        if not all(word in both.said.keys for word in words):
+        # "I have wrote" put right is "I have written": the speaker's words still.
+        if not all(word in both.said.keys or _same_verb(word, both.said) for word in words):
             return Verdict(False, "opening", REPLIED)
     aside = _ASIDE.search(edit)
     if aside and not _ASIDE.search(said):
@@ -661,6 +665,23 @@ def _talking(both: _Comparison, contract: Contract) -> Verdict | None:
         if not all(word in both.said.keys for word in words):
             return Verdict(False, "aside", REPLIED)
     return None
+
+
+_IRREGULAR = [
+    word_set(forms)
+    for forms in (
+        "wrote written",
+        "did done",
+        "went gone",
+        "began begun",
+        "gave given",
+        "took taken",
+    )
+]
+
+
+def _same_verb(word: str, said: Reading) -> bool:
+    return any(word in forms and forms & said.keys for forms in _IRREGULAR)
 
 
 def _structure(both: _Comparison, contract: Contract) -> Verdict | None:
@@ -692,6 +713,8 @@ def _language(both: _Comparison, contract: Contract) -> Verdict | None:
         [len(pattern.findall(reading.text)) for _, pattern in _SCRIPTS]
         for reading in (both.said, both.edit)
     ]
+    if not sum(counts[1]):
+        return None  # figures alone: "ek sau pachas rupaye" is "₹150"
     said_total, edit_total = (max(1, sum(row)) for row in counts)
     for index in range(len(_SCRIPTS)):
         before, after = counts[0][index] / said_total, counts[1][index] / edit_total
@@ -809,11 +832,11 @@ def _repeated_numbers(both: _Comparison) -> Verdict | None:
         if number.sure and after[figure] > before[figure] > 0 and meant < after[figure]:
             return _added("number", number.text)
     for number in both.said.numbers:
+        if number.sure and (both.taken_back(number.at, "number") or both.said_twice(number.at)):
+            before[min(number.readings, key=len)] -= 1
+    for number in both.said.numbers:
         figure = min(number.readings, key=len)
         if number.sure and before[figure] > after[figure] > 0:
-            if both.taken_back(number.at, "number") or both.said_twice(number.at):
-                before[figure] -= 1
-                continue
             left = sum(figure in other.parts for other in both.edit.numbers)
             if len(number.parts) == 1 and left < before[figure]:
                 return _lost("number", number.text)
@@ -858,7 +881,7 @@ def _measures(both: _Comparison, contract: Contract) -> Verdict | None:
 
 def _dates(both: _Comparison, contract: Contract) -> Verdict | None:
     if contract.translate:
-        return None
+        return _translated_dates(both)
     if not (contract.lose_facts or contract.change_facts):
         for fact in both.said.dates:
             if fact.key in both.edit.possible_dates or both.taken_back(fact.at, "date"):
@@ -869,6 +892,26 @@ def _dates(both: _Comparison, contract: Contract) -> Verdict | None:
         for fact in both.edit.dates:
             if fact.key not in known and not (contract.spelling and _misspelt(both, fact.key)):
                 return _added("date", fact.text)
+    return None
+
+
+def _translated_dates(both: _Comparison) -> Verdict | None:
+    """Days and months in the languages known here: one the speaker didn't say is wrong.
+    Only full names count ("mar" and "mon" are words of other languages)."""
+
+    known = set().union(*(reading.possible_dates for reading in both.known))
+    if not known:
+        return None
+    for day in list(known):
+        known |= SAME_DAY.get(day, set())
+    if any(DAY_BEYOND.search(reading.text) for reading in both.known):
+        known.add("parso")
+    beyond = bool(DAY_BEYOND.search(both.edit.text))
+    for fact in both.edit.dates:
+        meant = "parso" if beyond and fact.key in {"tomorrow", "yesterday"} else fact.key
+        if meant in known or (fact.text.isascii() and len(fact.text) < 5):
+            continue
+        return _added("date", fact.text)
     return None
 
 
@@ -992,10 +1035,10 @@ def _negation(both: _Comparison, contract: Contract) -> Verdict | None:
         if len(after) > len(both.said.negations) and len(after) > len(before):
             return _added("negation", after[-1].text)
         return _moved_negation(both, before, after)
-    denies = both.edit.keys & SOFT_NEGATIONS or any(
-        key.startswith(("un", "in", "dis", "non")) for _, key in both.edit.words
-    )
-    if before and not after and not denies and not contract.lose_facts:
+    turned = [fact for fact in before if _denied(both.said, fact) & both.edit.stems]
+    # A summary may leave a "not" out with what it denied, never turn it round ("don't retry" as
+    # "Add retry").
+    if before and not after and (turned or not contract.lose_facts) and not _denies(both):
         return _lost("negation", before[0].text)
     if after and not both.said.negations and not both.said.keys & SOFT_NEGATIONS:
         fact = after[0]
@@ -1003,6 +1046,26 @@ def _negation(both: _Comparison, contract: Contract) -> Verdict | None:
                          r"|no longer|if not", both.edit.text.replace("’", "'")):  # fmt: skip
             return _added("negation", fact.text)
     return None
+
+
+def _denies(both: _Comparison) -> bool:
+    """Whether the edit says no in another way: "unable", "incomplete" for "not complete"."""
+
+    if both.edit.keys & SOFT_NEGATIONS:
+        return True
+    return any(
+        stem(key[len(prefix) :]) in both.said.stems
+        or (prefix in {"un", "dis"} and len(key) > 6 and not key.startswith(_NOT_A_PREFIX))
+        for _, key in both.edit.words
+        for prefix in ("un", "in", "im", "ir", "dis", "non")
+        if key.startswith(prefix) and len(key) > len(prefix) + 2
+    )
+
+
+_NOT_A_PREFIX = (
+    "under", "unit", "until", "unless", "uniq", "univers", "union", "discuss", "distrib",
+    "display", "district", "distan", "discount", "dispatch", "distinct", "discover", "discord",
+)  # fmt: skip
 
 
 def _count(reading: Reading, key: str) -> int:
@@ -1016,26 +1079,28 @@ def _plain_no(key: str) -> str:
     return "not" if key.endswith(("n't", "nt")) or key == "cannot" else key
 
 
+_NEW_CLAUSE = word_set("so because but if when while since and though aur lekin kyunki to toh")
+
+
+def _denied(reading: Reading, fact: Fact) -> set[str]:
+    """What a negation is about: the first two content words after it."""
+
+    words: list[str] = []
+    for token in reading.tokens[fact.at + 1 : fact.at + 7]:
+        if token.kind == "mark" or token.key in _NEW_CLAUSE:
+            break
+        if token.kind == "word" and token.key not in FUNCTION and token.key not in FILLER:
+            words.append(stem(token.key))
+    return set(words[:2])
+
+
 def _moved_negation(both: _Comparison, before: list[Fact], after: list[Fact]) -> Verdict | None:
     """ "I didn't say he stole it" and "I said he didn't steal it" deny different things."""
 
-    def denied(reading: Reading, facts: list[Fact]) -> list[set[str]]:
-        near = []
-        for fact in facts:
-            following = reading.tokens[fact.at + 1 : fact.at + 7]
-            words = [
-                stem(token.key)
-                for token in following
-                if token.kind == "word" and token.key not in FUNCTION and token.key not in FILLER
-            ]
-            near.append(set(words[:2]))
-        return near
-
     if len(before) != len(after) or not before:
         return None
-    for fact, one, two in zip(
-        before, denied(both.said, before), denied(both.edit, after), strict=True
-    ):
+    for fact, other in zip(before, after, strict=True):
+        one, two = _denied(both.said, fact), _denied(both.edit, other)
         if one and two and not one & two and one <= both.edit.stems and two <= both.said.stems:
             return Verdict(False, "negation", f"The edit moved {_quote(fact.text)}")
     return None
@@ -1063,7 +1128,9 @@ def _question(both: _Comparison, contract: Contract) -> Verdict | None:
     if asked and not (said.asks or edit.asks or asking):
         return Verdict(False, "question", ANSWERED)
     if edit.asks and "?" in edit.text and not (said.asks or said.asks_softly):
-        polite = not contract.own_words and _ASKED_FOR.search(edit.text)
+        polite = not contract.own_words and (
+            _ASKED_FOR.search(edit.text) or _ASK_THEM.search(said.text)
+        )
         if not polite and not (both.heard and (both.heard.asks or both.heard.asks_softly)):
             return Verdict(False, "question", "It turned your words into a question")
     return None
@@ -1072,6 +1139,12 @@ def _question(both: _Comparison, contract: Contract) -> Verdict | None:
 # How a request is worded politely: "send me the photos" may become "Could you send...?".
 _ASKED_FOR = re.compile(
     r"\b(?:can|could|would|will|may|might|shall)\s+(?:you|we|i|it be|there be)\b", re.IGNORECASE
+)
+# "Ask her if he missed the test", written up, is "Did he miss the test?".
+_ASK_THEM = re.compile(
+    r"\b(?:ask|check with|find out|see|poocho|puchho|pucho)\b[^.?!\n]{0,30}?"
+    r"\b(?:if|whether|what|when|where|who|why|how|which|about|ki)\b|पूछ",
+    re.IGNORECASE,
 )
 _REQUEST = word_set(
     "please kindly confirm advise clarify request requesting inquire enquire wondering"
@@ -1110,7 +1183,7 @@ def _order(both: _Comparison, contract: Contract) -> Verdict | None:
 
 _DONE = word_set("done sent wrote written made built ran set found read given told")
 # Often no order at all: "look, ...", "say 5 o'clock", "find out" said as filler.
-_LOOSE_ORDERS = word_set("look say act see let have give tell check stop open help")
+_LOOSE_ORDERS = word_set("go look say act see let have give tell check stop open help")
 
 
 def _people(reading: Reading) -> set[str]:
@@ -1138,6 +1211,14 @@ def _meaning(both: _Comparison, contract: Contract) -> Verdict | None:
                 )  # fmt: skip
     if not contract.own_words:
         return None
+    for a, b in OPPOSITES:
+        # "Before the deploy, not after it" the other way round.
+        one, two = (
+            [root for _, key in reading.words if (root := stem(key)) in (a, b)]
+            for reading in (said, edit)
+        )
+        if len(set(one)) == 2 and one != two and sorted(one) == sorted(two):
+            return Verdict(False, "meaning", f"It swapped {_quote(a)} and {_quote(b)}")
     was, now = _people(said), _people(edit)
     if (was - now) and (now - was) and "I" in was | now:
         return Verdict(False, "meaning", "It changed who is speaking")
@@ -1231,6 +1312,9 @@ def _own_words(
         and not both.has_word(both.said.tokens[fact.at].key, [both.edit])
         and not both.taken_back(fact.at, "word")
     ]
+    for fact in missing:
+        if both.said.tokens[fact.at].key in RELATIONS:
+            return _lost("name", fact.text)
     if contract.spelling:
         new, missing = _respelt(both, new, missing)
     asked = both.edit.keys & _ASKING_TOO - frozenset().union(*(r.keys for r in both.known))
