@@ -126,10 +126,15 @@ def _tagged(model: str) -> str:
     return model if ":" in model else f"{model}:latest"
 
 
+LOOK_SECONDS = 0.6  # for each server that may not be running
+LIST_SECONDS = 5.0  # for one that has answered, so it is there: worth waiting for
+
+
 def _remote_models(base: str, fetch: Fetch, timeout: float) -> set[str]:
     """The models an Ollama server lists as running elsewhere. A cloud model can be copied under
     any name (ollama cp, or FROM in a Modelfile), and then only Ollama's own list says so
-    (``remote_host``). Another kind of server has no such list."""
+    (``remote_host``). Another kind of server has no such list. One that doesn't answer in time
+    may have, so that is raised: not knowing isn't "it runs here"."""
 
     try:
         listing = fetch(Request(f"{base.removesuffix('/v1')}/api/tags"), timeout)
@@ -138,6 +143,8 @@ def _remote_models(base: str, fetch: Fetch, timeout: float) -> set[str]:
             for item in listing.get("models") or []
             if item.get("remote_host") or item.get("remote_model")
         }
+    except (TimeoutError, ForeignServerError):
+        raise
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return set()
 
@@ -222,11 +229,12 @@ def _fetch_json(request: Request, timeout: float) -> Any:
 
 
 def find_model(
-    url: str = "", model: str = "", *, fetch: Fetch = _fetch_json, timeout: float = 0.6
+    url: str = "", model: str = "", *, fetch: Fetch = _fetch_json, timeout: float | None = None
 ) -> LocalModel | None:
     """The first local model server that answers, or the configured one; None if none does.
 
-    A configured URL that is not on this computer is refused, not used.
+    A configured URL that is not on this computer is refused, not used. ``timeout`` is for each
+    request, and is given by what can't wait (a dictation about to be inserted).
     """
 
     if url and not is_loopback(url):
@@ -238,7 +246,8 @@ def find_model(
     for name, base in servers:
         try:
             listing = fetch(
-                Request(f"{base}/models", headers={"Accept": "application/json"}), timeout
+                Request(f"{base}/models", headers={"Accept": "application/json"}),
+                LOOK_SECONDS if timeout is None else timeout,
             )
         except ForeignServerError as exc:
             foreign = foreign or exc  # said only if no server of the user's own answers
@@ -250,7 +259,14 @@ def find_model(
         # choosing for the user.
         usable = [item for item in ids if "embed" not in item.lower() and not is_cloud_model(item)]
         chosen = model or (usable[0] if usable else "")
-        remote = _remote_models(base, fetch, timeout) if chosen else set()
+        wait = LIST_SECONDS if timeout is None else timeout
+        try:
+            remote = _remote_models(base, fetch, wait) if chosen else set()
+        except ForeignServerError as exc:
+            foreign = foreign or exc
+            continue
+        except TimeoutError:
+            continue
         if chosen and _tagged(chosen) in remote:
             if model:
                 raise ValueError(CLOUD_MODEL_REFUSAL.format(model=model))
