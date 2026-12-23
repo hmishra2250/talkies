@@ -163,7 +163,7 @@ class CopiedMeanwhile(InjectionError):
 
 
 class _Aside(Exception):
-    """Another window came forward just before the paste key: aim again (inject, X11)."""
+    """Another window or app came forward just before the paste key: aim again (inject)."""
 
 
 class PartlyPasted(InjectionError):
@@ -1820,8 +1820,16 @@ class TextInjector:
             def press() -> None:
                 nonlocal sent
                 self._only_there(only_in)
-                if not_into and not sent and not_into(wayland.active_target()):
-                    raise NewerBeganThere
+                if not_into and not sent:
+                    if not_into(current):
+                        raise NewerBeganThere
+                    # That waits for a recording just starting, up to seconds: the clipboard and
+                    # the app once more.
+                    _wayland_saved(every=False)
+                    if wayland.last_owned() is False:
+                        raise CopiedMeanwhile
+                    if wayland.active_target() != current:
+                        raise _Aside
                 if only_in is not None and _left_the_field():
                     raise NotWhereStarted(place.MOVED)
                 sent = True
@@ -1829,13 +1837,25 @@ class TextInjector:
                 self._went_there(only_in)
 
             try:
-                self._send(
-                    text,
-                    self._parts(text, current) if terminal else [text],
-                    put=put,
-                    still=lambda: wayland.active_target() == current,
-                    press=press,
-                )
+                for _ in range(AIMS):
+                    parts = self._parts(text, current) if terminal else [text]
+                    try:
+                        self._send(
+                            text,
+                            parts,
+                            put=put,
+                            still=lambda at=current: wayland.active_target() == at,
+                            press=press,
+                        )
+                        break
+                    except _Aside:
+                        if parts[0] != text:
+                            put(text)  # all of it, for an app that takes it in one
+                        moved = True
+                        current = wayland.active_target()
+                        terminal = _wayland_terminal(current)
+                else:
+                    raise InjectionError(FOCUS_CHANGED)
             except NotWhereStarted:
                 raise  # the caller keeps the words: the user's clipboard goes back
             except InjectionError:
@@ -2017,10 +2037,14 @@ class TextInjector:
             def press() -> None:
                 nonlocal sent, keep
                 self._only_there(only_in)
-                if not_into and not sent and not_into(macos.frontmost_app()[0]):
+                if not_into and not sent and not_into(current):
                     raise NewerBeganThere
                 if placed is not None and board.changeCount() != placed:
                     raise CopiedMeanwhile
+                # ``not_into`` waits for a recording just starting, up to seconds: the app once
+                # more, with nothing between this and the key.
+                if not_into and not sent and macos.frontmost_app()[0] != current:
+                    raise _Aside
                 sent = True
                 macos.send_paste()
                 try:
@@ -2029,17 +2053,29 @@ class TextInjector:
                     keep = True  # either app may have had the key: said, not guessed
                     raise
 
-            try:
-                self._send(
-                    text,
-                    self._parts(text, current) if name in TERMINAL_APPS else [text],
-                    put=put,
-                    still=lambda: macos.frontmost_app()[0] == current,
-                    press=press,
-                )
-            except PartlyPasted:
+            for _ in range(AIMS):
+                parts = self._parts(text, current) if name in TERMINAL_APPS else [text]
+                try:
+                    self._send(
+                        text,
+                        parts,
+                        put=put,
+                        still=lambda at=current: macos.frontmost_app()[0] == at,
+                        press=press,
+                    )
+                    break
+                except PartlyPasted:
+                    keep = True
+                    raise
+                except _Aside:
+                    if parts[0] != text:
+                        put(text)  # all of it, for an app that takes it in one
+                    moved = True
+                    current, name = macos.frontmost_app()
+                    self.pasted_into = current
+            else:
                 keep = True
-                raise
+                raise InjectionError(FOCUS_CHANGED)
             if same_target:
                 try:
                     self._landed(destination)

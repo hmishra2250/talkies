@@ -559,7 +559,9 @@ clipboard manager writing too), what is there isn't treated as the selection and
 When pasting, if something else is copied as Talkies puts its text on the clipboard, nothing is
 pasted (a paste could insert that copy instead). If the clipboard can't be read at all, nothing
 is pasted and the clipboard is left as it was (on Linux, also when the app holding it doesn't
-answer within 3 seconds). In both cases the text is in History.
+answer within 3 seconds). In both cases the text is in History. One gap remains: something you
+copy at the very moment Talkies takes the clipboard can be replaced by what was there before it.
+That happened in 2 of 340 trials on X11 that moved the keyboard and copied things at random.
 
 Talkies puts your clipboard back only when it can tell that what is there is still its own: the
 text it placed, or the text the copy keystroke left, with the same formats. Anything else stays,

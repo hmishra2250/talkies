@@ -9,9 +9,12 @@ import random
 import time
 
 import pytest
+from test_macos import ESCAPE, drain_all
+from test_overlapping import eventually
 from test_service import FakeInjector, service
 
-from talkies import apps, landing, place
+from talkies import apps, landing, macos, place
+from talkies.daemon import Daemon
 from talkies.dashboard import _DashboardContext
 from talkies.injector import (
     CopiedMeanwhile,
@@ -313,6 +316,50 @@ def test_one_discarded_as_it_is_pasted_stays_discarded(held, monkeypatch, outcom
 # ---- going back by itself -----------------------------------------------------------------------
 
 
+def test_escape_on_a_mac_leaves_a_held_dictation_in_history(held, monkeypatch) -> None:
+    """From the key to the service, with the listener that Talkies itself makes."""
+
+    instance, desk, pills, number, _page = held
+    monkeypatch.setattr("talkies.daemon.IS_MACOS", True)
+    monkeypatch.setattr(macos, "permissions", lambda **_how: {})
+    monkeypatch.setattr(macos.MacHotkeyListener, "start", lambda _self: None)
+    talkies = Daemon(service=instance)
+    talkies._hold_hotkey_changed(True)
+    # The app in front hears it too: the user may be in the middle of something there.
+    assert talkies.hotkeys._on_event(macos._KEY_DOWN, ESCAPE, 0, False) is False
+    talkies.hotkeys._on_event(macos._KEY_UP, ESCAPE, 0, False)
+    drain_all(talkies.hotkeys)
+    assert instance._held is None and pills[-1]["detail"] == "Saved in history"
+    assert desk.text == {} and _status(instance, number) == "saved"
+    # The pill has something else to say now: Esc is the app's alone.
+    monkeypatch.setattr(instance, "handle", lambda request: pytest.fail(str(request)))
+    monkeypatch.setattr(instance, "begin", lambda request: pytest.fail(str(request)))
+    talkies.hotkeys._on_event(macos._KEY_DOWN, ESCAPE, 0, False)
+    drain_all(talkies.hotkeys)
+
+
+@pytest.mark.parametrize("outcome", ["pasted", "failed", "held"])
+def test_a_recording_begun_during_a_held_paste_keeps_the_pill(held, monkeypatch, outcome) -> None:
+    instance, _desk_, pills, number, _page = held
+    monkeypatch.setattr("talkies.daemon.PILL_BACK_SECONDS", 0)
+    shown: list[dict] = []
+
+    def meanwhile(_injector, _held, *, back: bool) -> None:
+        assert instance.handle({"command": "start", "mode": "dictation"})["ok"]
+        shown.append(instance._recording_state())
+        if outcome == "failed":
+            raise CopiedMeanwhile
+        if outcome == "held":
+            raise NotWhereStarted(place.MOVED)
+
+    monkeypatch.setattr(landing, "paste_held", meanwhile)
+    done = instance.handle({"command": "paste_back"})
+    assert done["status"] == ("saved" if outcome == "held" else outcome)
+    assert _status(instance, number) == done["status"] and instance._held is None
+    assert eventually(lambda: pills[-1].get("kind") == shown[0]["kind"], 10)
+    instance.handle({"command": "cancel"})
+
+
 def test_it_goes_back_by_itself_when_the_field_can_be_seen(tmp_path, monkeypatch) -> None:
     instance, desk, _pills = _desk(tmp_path, monkeypatch, where="return")
     assert _dictate(instance, ("77", "one", "body"))["status"] == "pasted"
@@ -549,6 +596,17 @@ def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch, th
     assert pills[shown:] == [said]
     # Undo would take back something else, and a spoken edit would change it.
     assert instance._typed is None and not instance.undo_paste()["ok"]
+
+
+def test_one_discarded_before_a_paste_is_found_to_have_failed_stays_discarded(
+    tmp_path, monkeypatch
+) -> None:
+    instance, _desk_, _pills = _desk(tmp_path, monkeypatch, "follow")
+    before = time.monotonic()
+    number = _dictate(instance)["transcript_id"]
+    _DashboardContext(instance, instance.store).set_status(number, "cancelled")
+    instance._paste_unasked(before, True)
+    assert _status(instance, number) == "cancelled"
 
 
 def test_a_later_paste_no_app_asked_for_leaves_the_dictation_before_it(

@@ -9,13 +9,14 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
-from test_clipboard_restore import RICH
+from test_clipboard_restore import PLAIN, RICH
 from test_delivery_place import CLASSES, LONG, _mac, _moving
 from test_landing import Desk
 from test_overlapping import START, STOP, dictate, eventually
 from test_overlapping import talkies as talkies
+from test_wayland import FakeWayland
 
-from talkies import injector, landing, place
+from talkies import injector, landing, place, wayland
 from talkies.injector import NewerBeganThere
 from talkies.recording import ActiveRecording
 
@@ -208,6 +209,82 @@ def test_on_a_mac_the_app_in_front_is_asked_about_right_before_the_key(monkeypat
         paster.inject("and more", target_window_id="42", not_into=not_into)
     assert caught.value.verdict == place.MOVED and mac.sent == ["hello"]
     assert [item.kinds for item in mac.board.items] == [RICH]
+
+
+def _during_the_wait(move):
+    """``not_into`` for a newer dictation that began in the app "77". Finding out can take
+    seconds, while that one starts; ``move`` is what the user does meanwhile."""
+
+    def not_into(app):
+        move()
+        return app == "77"
+
+    return not_into
+
+
+def test_on_a_mac_moving_to_the_newer_ones_app_during_the_wait(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    not_into = _during_the_wait(lambda: mac.front.update(app=("77", "Mail")))
+    with pytest.raises(NewerBeganThere):
+        injector.TextInjector().inject("hello", target_window_id="42", not_into=not_into)
+    assert mac.sent == []
+    assert [item.kinds for item in mac.board.items] == [RICH]
+
+
+@pytest.mark.parametrize("text", ["ls -la", LONG], ids=["short", "long"])
+def test_on_a_mac_moving_elsewhere_during_the_wait(monkeypatch, text) -> None:
+    """From a terminal, where a long text goes in pieces, to an editor, which takes it whole."""
+
+    mac = _mac(monkeypatch, app="Terminal")
+    not_into = _during_the_wait(lambda: mac.front.update(app=("50", "TextEdit")))
+    paster = injector.TextInjector(readable_terminals=True)
+    paster.inject(text, target_window_id="42", submit=True, not_into=not_into)
+    assert mac.sent == [text] and paster.pasted_into == "50"
+    assert mac.keys == []  # and no Return in an app it wasn't said in
+
+
+def test_on_a_mac_whose_app_never_stays_the_words_are_left_to_paste(monkeypatch) -> None:
+    mac = _mac(monkeypatch)
+    apps = iter(range(100, 200))
+    not_into = _during_the_wait(lambda: mac.front.update(app=(str(next(apps)), "TextEdit")))
+    with pytest.raises(injector.InjectionError, match=injector.FOCUS_CHANGED):
+        injector.TextInjector().inject("hello", target_window_id="42", not_into=not_into)
+    assert mac.sent == [] and mac.board.items[0].kinds[PLAIN] == b"hello"
+
+
+def test_on_wayland_moving_to_the_newer_ones_app_during_the_wait(monkeypatch) -> None:
+    fake = FakeWayland(["42"]).install(monkeypatch)
+    monkeypatch.setattr(injector, "active_window_paste_shortcut", lambda _target: "ctrl+v")
+    not_into = _during_the_wait(lambda: fake.targets.__setitem__(0, "77"))
+    with pytest.raises(NewerBeganThere):
+        injector.TextInjector().inject("hello", target_window_id="42", not_into=not_into)
+    assert fake.pressed == [] and fake.sets == ["hello", ("restored", ("text", "before"))]
+
+
+def test_on_wayland_moving_to_a_terminal_during_the_wait(monkeypatch) -> None:
+    """Where Ctrl+V pastes nothing: the keys are those of the app in front by then."""
+
+    editor, terminal = "wayland:7:gnome-text-editor", "wayland:9:kgx"
+    fake = FakeWayland([editor]).install(monkeypatch)
+    not_into = _during_the_wait(lambda: fake.targets.__setitem__(0, terminal))
+    injector.TextInjector().inject("ls", target_window_id=editor, submit=True, not_into=not_into)
+    assert fake.pressed == ["ctrl+shift+v"]
+
+
+def test_on_wayland_something_copied_during_the_wait_is_not_pasted_for_the_words(
+    monkeypatch,
+) -> None:
+    fake = FakeWayland(["wayland:7:gnome-text-editor"]).install(monkeypatch)
+    owned = [True]
+    monkeypatch.setattr(wayland, "last_owned", lambda: owned[0])
+
+    def copied() -> None:
+        fake.clipboard, owned[0] = ("text", "their copy"), False
+
+    with pytest.raises(injector.CopiedMeanwhile):
+        injector.TextInjector().inject("hello", not_into=_during_the_wait(copied))
+    assert fake.pressed == [] and fake.clipboard == ("text", "their copy")
+    assert fake.sets == ["hello"]
 
 
 # ---- macOS that won't deliver the keys ---------------------------------------------------------
