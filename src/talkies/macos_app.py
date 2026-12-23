@@ -1439,7 +1439,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.mic = "unknown"
             self.live_panel = None  # macos_live_panel, made when first shown
             self.panel_meeting = None  # the meeting the last status had (meeting_started)
-            self.panel = None  # macos_panel, made when first asked for
+            self.panel = None  # macos_panel, made ready once Talkies answers
             return self
 
         def applicationDidFinishLaunching_(self, _note):  # noqa: N802
@@ -1521,8 +1521,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                     if moved:
                         macos_window.show(moved)
                 self.tickLivePanel(status)
-                if self.panel is not None:
-                    self.panel.refresh(*self.livePanelSource())
+                if self.panel is not None or status.get("panel_key"):
+                    self.findPanel().refresh(*self.livePanelSource())
             except Exception:
                 LOG.exception("Menu bar refresh failed")
 
@@ -1634,12 +1634,16 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             self.core.dispatch({"command": "panel"})
 
         def togglePanelNotification_(self, _note):  # noqa: N802
+            self.findPanel().toggle(*self.livePanelSource())
+
+        @objc.python_method
+        def findPanel(self):
             if self.panel is None:
                 from .macos_panel import panel_class
 
                 self.panel = panel_class().alloc().init()
                 self.panel.owner = self
-            self.panel.toggle(*self.livePanelSource())
+            return self.panel
 
         def openSettings_(self, _sender):  # noqa: N802
             self.showWindow("settings")

@@ -6,9 +6,11 @@ non-activating NSPanel, as the live panel is: it takes the keys while it is up, 
 underneath stays the active one, so that its field has the keyboard again the moment the panel
 goes. It goes with the same key, with Escape, and with a click anywhere else.
 
-The page is the dashboard's own, with ?panel=1 (web/js/panel.js): the palette of the window. It is
-loaded when the panel is first asked for and kept, hidden, from then on: showing it again is
-showing a window that is there. After ``RESTS_AFTER`` unused it is let go, with its memory.
+The page is the dashboard's own, with ?panel=1 (web/js/panel.js): the palette of the window. While
+the panel has a key, the page is loaded as soon as Talkies answers and kept, hidden: opening the
+panel is then showing a window that is there. Measured on an M-series Mac, making it takes up to
+0.6 s, and keeping it about 40 MB (30 of WebKit's page, 10 of the menu bar app's). Hidden, the page
+asks for nothing. Without a key it is made when the menu's item is first chosen.
 
 What the page wants of this process comes as a message: to close, to paste, to open the window.
 A paste is asked of the daemon only once the panel has gone, or its own field would get the keys.
@@ -37,7 +39,6 @@ CORNER_RADIUS = 14  # the palette's in the window (app.css .pal-box)
 DOWN = 0.18  # of the screen's height, from its top to the panel's
 MARGIN = 16  # the least there is around it, on a small screen
 GONE_SECONDS = 0.06  # from the panel's going to the paste: the app's field has the keys by then
-RESTS_AFTER = 8 * 3600.0  # seconds unused, after which its page is let go
 MESSAGES = "talkiesPanel"  # the page's window.webkit.messageHandlers
 
 Rect = tuple[float, float, float, float]  # x, y, width, height; AppKit's y is up
@@ -179,7 +180,6 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
             self.panel = None
             self.web = None
             self.loaded = None  # the address shown, "placeholder", or None to load again
-            self.used = 0.0
             return self
 
         @objc.python_method
@@ -194,7 +194,6 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
             began = time.perf_counter()
             if self.panel is None:
                 self.create()
-            self.used = time.monotonic()
             self.refresh(url, ok, token)
             screens = list(NSScreen.screens())
             pointer = NSEvent.mouseLocation()
@@ -213,7 +212,6 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
         def hide(self) -> None:
             if not self.visible():
                 return
-            self.used = time.monotonic()
             self.panel.orderOut_(None)
             self.ask("panelClosed()")  # what was typed and shown goes with it
 
@@ -230,16 +228,13 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
 
         @objc.python_method
         def refresh(self, url: str | None, ok: bool, token: str | None) -> None:
-            """Load the page, or load it again once the daemon has restarted, and let it go when
-            it hasn't been used for long. Also called twice a second by the menu bar app."""
+            """Load the page, or load it again once the daemon has restarted. Called twice a
+            second by the menu bar app, which has it ready from the moment Talkies answers."""
 
             if self.panel is None:
-                return
-            if not self.visible() and time.monotonic() - self.used > RESTS_AFTER:
-                LOG.info("Panel unused for long: its page is let go")
-                self.panel.setDelegate_(None)
-                self.panel = self.web = self.loaded = None
-                return
+                if not (ok and url):
+                    return
+                self.create()
             target = page_to_load(self.loaded, url, ok, token)
             if target is None:
                 return

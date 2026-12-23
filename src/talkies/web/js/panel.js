@@ -28,7 +28,9 @@ function toShell(message) {
   return true;
 }
 
-const panelPart = (name) => document.querySelector(`#panel [data-panel="${name}"]`);
+const panelHost = document.querySelector("#panel");
+const panelPart = (name) => panelHost.querySelector(`[data-panel="${name}"]`);
+const panelField = () => panelHost.querySelector('[data-part="field"]');
 
 /* ---------- rows ---------- */
 
@@ -370,7 +372,7 @@ function atTheEnd(field) {
 function panelKey(event, row) {
   const mod = mac() ? event.metaKey : event.ctrlKey;
   const { key } = event;
-  const field = document.querySelector('#panel [data-part="field"]');
+  const field = panelField();
   P.said = "";
   const run = (action) => {
     if (!event.repeat) panelDo(action, row);
@@ -378,7 +380,7 @@ function panelKey(event, row) {
   };
   if (mod && !event.altKey) {
     if (/^[1-9]$/.test(key)) {
-      const chosen = field.value.trim() ? null : P.view?.items[Number(key) - 1];
+      const chosen = field.value.trim() ? null : P.view?.items?.[Number(key) - 1];
       if (chosen && !event.repeat) panelTake(chosen);
       return true;
     }
@@ -417,7 +419,7 @@ function panelLit(row) {
 /* ---------- there and gone ---------- */
 
 const PANEL = panelView
-  ? makePalette(document.querySelector("#panel"), {
+  ? makePalette(panelHost, {
     now: panelNow,
     later: panelLater,
     last: panelLast,
@@ -455,7 +457,7 @@ async function loadPanel() {
 
 // It is on the screen now (macos_panel.py), with yesterday's rows for the moment this takes.
 function panelOpened() {
-  document.querySelector('#panel [data-part="field"]')?.focus();
+  panelField()?.focus();
   loadPanel();
   loadNotesModel({ fresh: !S.notesModel });
 }
@@ -471,13 +473,12 @@ function panelClosed() {
 }
 
 function bootPanel() {
-  const host = document.querySelector("#panel");
-  host.addEventListener("input", () => {
+  panelHost.addEventListener("input", () => {
     P.byKey = false;
     P.said = "";
     if (P.sheet) panelBack();
   }, true);
-  host.addEventListener("click", (event) => {
+  panelHost.addEventListener("click", (event) => {
     const action = event.target.closest("[data-panel-do]")?.dataset.panelDo;
     if (action) panelDo(action);
     // A line an answer rests on: its meeting, in the window.

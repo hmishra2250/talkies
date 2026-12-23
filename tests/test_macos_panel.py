@@ -157,12 +157,18 @@ def test_it_opens_a_recording_in_the_window(shown) -> None:
     assert shown.did[-1] == ("history", 7)
 
 
-def test_long_unused_its_page_is_let_go(shown) -> None:
-    shown.toggle(BASE, True, KEY)
-    shown.used -= macos_panel.RESTS_AFTER + 1
+def test_it_is_made_ready_once_talkies_answers_and_shown_by_nobody(shown) -> None:
+    window, web, made = shown.panel, shown.web, []
+    shown.panel = shown.web = None
+
+    def create() -> None:
+        made.append(1)
+        shown.panel, shown.web = window, web
+
+    shown.create = create
+    shown.refresh(None, False, None)
+    shown.refresh(BASE, False, KEY)
+    assert not made
     shown.refresh(BASE, True, KEY)
-    assert shown.panel is not None  # not while it is up
-    shown.hide()
-    shown.used -= macos_panel.RESTS_AFTER + 1
     shown.refresh(BASE, True, KEY)
-    assert shown.panel is None and shown.web is None and shown.loaded is None
+    assert made == [1] and shown.did == [PAGE] and not window.up
