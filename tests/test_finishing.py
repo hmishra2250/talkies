@@ -97,8 +97,8 @@ def test_a_dictation_is_saved_then_pasted_and_its_sidecar_goes_last(tmp_path, mo
     assert instance.handle({"command": "stop"})["status"] == "pasted"
     assert steps.names() == [
         "stop recorder",
-        "notify Transcribing locally…",
         "pill Transcribing",
+        "notify Transcribing locally…",
         "transcribe",
         "save saved",
         "inject submit=False",
@@ -123,8 +123,8 @@ def test_a_note_is_saved_and_never_pasted(tmp_path, monkeypatch) -> None:
     finished = instance.handle({"command": "stop"})
     assert steps.names() == [
         "stop recorder",
-        "notify Transcribing locally…",
         "pill Transcribing",
+        "notify Transcribing locally…",
         "transcribe",
         "save saved",
         "metadata timing",

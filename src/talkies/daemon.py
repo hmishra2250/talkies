@@ -144,6 +144,7 @@ from .live import (
     copy_text,
     format_segments,
     speaker_label,
+    speech_finder,
     wav_data_offset,
 )
 from .llm import (
@@ -576,6 +577,7 @@ def _transcribe_again(
                     path,
                     words or samples,
                     fill_holes=_careful(transcriber),
+                    speech=speech_finder(transcriber),
                     by_channel=by_channel,
                     parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
@@ -1410,6 +1412,7 @@ class TalkiesService:
         # holds up the other threads for moments, and a key could come late.
         if (
             self.transcriber.loaded
+            and getattr(self.transcriber, "speech", None) is None  # else its process is asked
             and self.active is None
             and self.config.audio.sample_rate == heard.DETECTOR_RATE
         ):
@@ -1698,6 +1701,7 @@ class TalkiesService:
                     destination,
                     words if meeting else transcribe_samples,
                     fill_holes=_careful(engine) if meeting else None,
+                    speech=speech_finder(engine),
                     by_channel=mode == "meeting" and self._channels_apart(),
                     preview=transcribe_samples if mode == "meeting" else None,
                     poll_seconds=PREVIEW_POLL_SECONDS if mode == "meeting" else POLL_SECONDS,
@@ -3368,7 +3372,7 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
-        if heard[2].get("words_missing") or unheard.missing(path, heard[1]):
+        if heard[2].get("words_missing") or unheard.missing(path, heard[1], active.transcriber):
             # Said after speech that gave no words: not known to be about the dictation before.
             active.failure_stage = "no_output"
             what = "Not edited: some speech gave no words"

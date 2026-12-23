@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from test_live import RATE, append, silence, tone, wav_header
 from test_service import FakeRecorder, FakeTranscriber, service
 
-from talkies import heard
+from talkies import heard, second_try, unheard
 
 rng = np.random.default_rng(7)
 
@@ -58,7 +60,7 @@ def test_a_quiet_word_the_rule_misses_is_left_to_the_voice_detector(tmp_path, mo
         given.append(mono)
         return [(0.2, 0.5)]
 
-    monkeypatch.setattr(heard, "find_speech", hears)
+    monkeypatch.setattr("talkies.live.find_speech", hears)
     word = np.concatenate((room(0.2, 0.002), tone(0.3, 0.003) + room(0.3, 0.002), room(0.2, 0.002)))
     assert heard.longest_sound(word, RATE) < heard.LASTS  # by the rule alone, nothing
     assert not heard.nothing_said(recorded(tmp_path / "a.wav", word + 0.1))
@@ -71,10 +73,36 @@ def test_without_a_voice_detector_the_rule_decides(tmp_path, monkeypatch) -> Non
     def broken(_mono, _rate):
         raise RuntimeError("no detector")
 
-    monkeypatch.setattr(heard, "find_speech", broken)
+    monkeypatch.setattr("talkies.live.find_speech", broken)
     assert heard.nothing_said(recorded(tmp_path / "tap.wav", click(room(0.6), 0.05)))
     assert heard.nothing_said(recorded(tmp_path / "none.wav", silence(0.005)))
     assert not heard.nothing_said(recorded(tmp_path / "word.wav", silence(0.2), tone(0.3)))
+
+
+def test_the_speech_models_own_process_is_asked_when_it_has_one(tmp_path, monkeypatch) -> None:
+    """For all three: a quiet word, speech that gave no words, a command after such speech."""
+
+    monkeypatch.setattr("talkies.live.find_speech", lambda *_: pytest.fail("loaded in the service"))
+    monkeypatch.setitem(sys.modules, "faster_whisper.audio", None)
+    asked = []
+
+    class Engine:
+        config = SimpleNamespace(model="parakeet-tdt-0.6b-v3")
+
+        def speech(self, mono, rate):
+            asked.append((round(len(mono) / rate, 1), rate))
+            return [(0.0, len(mono) / rate)]
+
+        def transcribe_samples(self, _mono):
+            return []
+
+    engine = Engine()
+    assert not heard.nothing_said(recorded(tmp_path / "tap.wav", room(0.6)), engine)
+    path = recorded(tmp_path / "a.wav", tone(2.0))
+    found = second_try.Tries(engine).whole_file(path)
+    assert found == ("", {"speech_without_words": True})
+    assert unheard.missing(path, "", engine)
+    assert set(asked) == {(0.6, 16000), (2.0, 16000)}
 
 
 def test_a_short_dip_does_not_end_a_word(tmp_path) -> None:
@@ -129,7 +157,7 @@ def test_a_missing_voice_detector_is_no_failure_while_getting_ready(monkeypatch)
         given.append((len(mono), rate))
         raise RuntimeError("no detector")
 
-    monkeypatch.setattr(heard, "find_speech", broken)
+    monkeypatch.setattr("talkies.live.find_speech", broken)
     heard.get_ready()
     assert given == [(8000, 16000)]
 
@@ -217,16 +245,17 @@ def test_how_long_after_the_last_word_the_key_was_let_go_is_kept(
 
 
 @pytest.mark.parametrize(
-    ("loads", "recording", "rate", "times"),
+    ("loads", "recording", "rate", "own", "times"),
     [
-        (True, False, 16000, 1),
-        (False, False, 16000, 0),  # no speech model: nothing to dictate with
-        (True, True, 16000, 0),  # a key is down
-        (True, False, 48000, 0),  # the detector is never asked
+        (True, False, 16000, False, 1),
+        (False, False, 16000, False, 0),  # no speech model: nothing to dictate with
+        (True, True, 16000, False, 0),  # a key is down
+        (True, False, 48000, False, 0),  # the detector is never asked
+        (True, False, 16000, True, 0),  # the model's own process is
     ],
 )
 def test_the_voice_detector_is_loaded_with_the_speech_model(
-    tmp_path, monkeypatch, loads, recording, rate, times
+    tmp_path, monkeypatch, loads, recording, rate, own, times
 ) -> None:
     class Cold(FakeTranscriber):
         loaded = False
@@ -239,6 +268,8 @@ def test_the_voice_detector_is_loaded_with_the_speech_model(
     instance = service(tmp_path, monkeypatch)
     monkeypatch.setattr(instance, "model_ready", lambda: True)
     instance.transcriber = Cold()
+    if own:
+        instance.transcriber.speech = lambda _mono, _rate: []
     instance.config.audio.sample_rate = rate
     instance.active = object() if recording else None
     instance._warm()

@@ -44,6 +44,7 @@ from typing import Any, BinaryIO
 
 from . import outbound, parakeet, speech_model, transcriber
 from .config import TranscriptionConfig
+from .live import find_speech
 from .platform import python_command
 from .transcriber import ModelUnavailableError, TranscriptionError
 
@@ -122,6 +123,14 @@ class EngineProcess:
     ) -> list[tuple[float, float, str]]:
         asked = {"op": "samples", "language": language}
         return [tuple(segment) for segment in self._ask(asked, samples)]
+
+    def speech(self, samples: Any, rate: int) -> list[tuple[float, float]]:
+        """live.find_speech, in the child: it loads the voice detector the first time it is asked,
+        and ending the child gives that memory back too."""
+
+        if rate != 16000:
+            return []
+        return [tuple(span) for span in self._ask({"op": "speech"}, samples)]
 
     def in_language(self, language: str) -> Any:
         """See transcriber.in_language, which the child asks about its own engine: that may not
@@ -353,6 +362,8 @@ def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
     import numpy as np
 
     samples = np.frombuffer(audio, dtype="<f4").astype(np.float32)
+    if request["op"] == "speech":
+        return find_speech(samples, 16000)
     words = getattr(engine, "transcribe_words", None)
     if request["op"] == "words" and words is not None:
         return words(samples, careful=request["careful"])

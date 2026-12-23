@@ -370,6 +370,13 @@ def find_speech(mono: Any, rate: int) -> list[tuple[float, float]]:
     return [(span["start"] / rate, span["end"] / rate) for span in spans]
 
 
+def speech_finder(engine: Any) -> Callable[[Any, int], list[tuple[float, float]]]:
+    """``find_speech`` for the service: asked of the speech model's own process where ``engine``
+    has one (engine_process.py), so that the service itself loads no voice detector."""
+
+    return getattr(engine, "speech", None) or find_speech
+
+
 def _timed_words(result: tuple[Any, ...]) -> tuple[list[str], list[float] | None]:
     """A transcriber result's words, and when each starts (None without word times)."""
 

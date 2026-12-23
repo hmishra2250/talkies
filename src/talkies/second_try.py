@@ -23,7 +23,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .live import SegmentTranscriber, find_speech
+from .heard import for_detector
+from .live import SegmentTranscriber, speech_finder
 from .parakeet import is_parakeet
 
 LOG = logging.getLogger(__name__)
@@ -47,9 +48,9 @@ WORTH_SAYING = 1.0
 Results = list[tuple[Any, ...]]
 
 
-def speech_seconds(mono: Any) -> float:
+def speech_seconds(mono: Any, engine: Any) -> float:
     try:
-        return sum(end - start for start, end in find_speech(mono, RATE))
+        return sum(end - start for start, end in speech_finder(engine)(mono, RATE))
     except Exception:  # noqa: BLE001 - no voice detector: nothing to go by
         LOG.warning("Couldn't look for speech in audio without words", exc_info=True)
         return 0.0
@@ -130,7 +131,7 @@ class Tries:
 
         if not is_parakeet(_model(self._engine)) or self._cancelled.is_set():
             return None
-        speech = speech_seconds(mono)
+        speech = speech_seconds(mono, self._engine)
         if speech < ENOUGH:
             return None
 
@@ -150,7 +151,7 @@ class Tries:
                 found = way(limited, mono)
             except _Over as over:
                 if _words(over.found) > (_words(best[1]) if best else 0):
-                    best, missed = (name, over.found), speech_seconds(over.left)
+                    best, missed = (name, over.found), speech_seconds(over.left, self._engine)
                 break
             except Exception:  # noqa: BLE001 - the next way may do
                 LOG.warning("The try %r failed for speech without words", name, exc_info=True)
@@ -177,10 +178,8 @@ class Tries:
 
         if self.unheard:
             return "", {"speech_without_words": True}
-        from faster_whisper.audio import decode_audio
-
         try:
-            mono = decode_audio(str(path), sampling_rate=RATE)
+            mono = for_detector(path)
         except Exception:  # noqa: BLE001 - not audio that can be read: nothing to try
             return None
         samples = getattr(self._engine, "transcribe_samples", None)
@@ -188,7 +187,7 @@ class Tries:
         if again is not None:
             text = " ".join(str(result[2]).strip() for result in again[1])
             return text, {"second_try": again[0], **self.noted()}
-        if self.unheard or speech_seconds(mono) >= ENOUGH:
+        if self.unheard or speech_seconds(mono, self._engine) >= ENOUGH:
             return "", {"speech_without_words": True}
         return None
 

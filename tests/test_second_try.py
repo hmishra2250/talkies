@@ -46,7 +46,7 @@ def speech(monkeypatch):
     def spans(mono, rate):
         return [(0.0, len(mono) / rate)] if np.abs(mono).max(initial=0) > 0.1 else []
 
-    monkeypatch.setattr(second_try, "find_speech", spans)
+    monkeypatch.setattr("talkies.live.find_speech", spans)
 
 
 def heard(engine: Skips, sound: np.ndarray, tries=None) -> list:
@@ -304,7 +304,7 @@ def test_three_coughs_in_a_long_dictation_say_nothing(tmp_path, monkeypatch) -> 
             self.given.append(round(loud(mono), 1))
             return [(0.6, 1.0, PLENTY)] if loud(mono) > 2 else []
 
-    monkeypatch.setattr(second_try, "find_speech", lambda mono, _rate: [(0.0, loud(mono))])
+    monkeypatch.setattr("talkies.live.find_speech", lambda mono, _rate: [(0.0, loud(mono))])
     said = np.concatenate((tone(11.6), silence(0.4)))
     cough = np.concatenate((silence(5), tone(0.6), silence(6.4)))
     engine, tries = Coughs(), []
@@ -398,7 +398,7 @@ def _ended(tmp_path, monkeypatch, first: str, last: str):
         monkeypatch.setattr("talkies.daemon.window_app_name", lambda _target: "TextEdit")
         _say(instance, "Lunch at noon")
 
-    monkeypatch.setattr(unheard, "find_speech", lambda _mono, _rate: [])  # the pieces say it
+    monkeypatch.setattr(unheard, "missing", lambda *_: False)  # the pieces say it
     sound = np.concatenate((tone(11.6), silence(0.4), tone(1.5)))
     return _dictate(
         tmp_path, monkeypatch, Ends(first, last), sound, polled=True, configure=configure

@@ -187,11 +187,11 @@ def finish(run: Finish, capture: Capture) -> Response:
         words = replace(words, submit=False).noting(submitted=False, send_held=True)
     if not words.text.strip() and not cancelled:
         if words.submit:  # only "press enter"
-            if part_unheard(capture, words):
+            if part_unheard(run, capture, words):
                 return keep_for_retry(run, words, "Return not pressed: some speech gave no words")
             return press_return_only(run, capture, words)
         if _withdrawn(run, words, profile):  # "... never mind"
-            if part_unheard(capture, words):
+            if part_unheard(run, capture, words):
                 return keep_for_retry(run, words, "Only part of what was said gave words")
             return take_back(run, capture, words)
         what = "Cleanup returned no text" if run.active.raw_words else "No speech recognized"
@@ -342,7 +342,8 @@ def recognise(run: Finish, capture: Capture) -> Words:
 
     service, active = run.service, run.active
     engine = active.transcriber
-    if active.mode == "dictation" and heard.nothing_said(capture.path):
+    run.publish({"kind": "work", "message": "Transcribing"})  # a model still loading is waited for
+    if active.mode == "dictation" and heard.nothing_said(capture.path, engine):
         # Never shown to the model, which would make a word of it ("Yeah.") now and then.
         service._stop_words(active, wait=True)
         if active.live is not None:
@@ -351,7 +352,6 @@ def recognise(run: Finish, capture: Capture) -> Words:
         run.timing["transcribe"] = run.since_last()
         return Words("", {"nothing_heard": True})
     run.notify("Transcribing locally…", service._name_of(engine), urgency="low")
-    run.publish({"kind": "work", "message": "Transcribing"})
     # The words so far never share the model with the final transcription: one under
     # way (a fraction of a second; it ran on while the recorder stopped) ends first.
     service._stop_words(active, wait=True)
@@ -511,12 +511,12 @@ def _withdrawn(run: Finish, words: Words, profile: CleanupProfile) -> bool:
     )
 
 
-def part_unheard(capture: Capture, words: Words) -> bool:
+def part_unheard(run: Finish, capture: Capture, words: Words) -> bool:
     """Whether speech without words came with the command heard, which is then not done: the
     recording holds more than the command, and doing it would throw that away."""
 
     known = bool(words.metadata.get("words_missing"))  # from the pieces, as it was spoken
-    return known or unheard.missing(capture.path, words.raw)
+    return known or unheard.missing(capture.path, words.raw, run.active.transcriber)
 
 
 def keep_for_retry(run: Finish, words: Words, message: str) -> Response:
