@@ -825,3 +825,11 @@ def test_formal_looks_at_the_last_sentence_for_its_full_stop() -> None:
 
     assert apply_style("ठीक है। வணக்கம்", "formal") == "ठीक है। வணக்கம்."
     assert apply_style("Done. कल मिलते हैं", "formal") == "Done. कल मिलते हैं।"
+
+
+def test_a_longer_phrase_of_the_dictionary_goes_before_the_one_it_begins_with() -> None:
+    # As the Dictionary page saves them: by the alphabet.
+    replacements = {"grafanna": "Grafana", "grafanna clout": "Grafana Cloud"}
+    said = "Open grafanna clout, not the grafanna page."
+    expected = "Open Grafana Cloud, not the Grafana page."
+    assert normalize_text(said, replacements=replacements) == expected
