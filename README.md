@@ -190,7 +190,7 @@ git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/
 The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
 `~/Applications/Talkies.app`, adds a login item, and opens it. A microphone icon appears in the
 menu bar and the Talkies window opens. It needs the Xcode Command Line Tools
-(`xcode-select --install`) and Homebrew for `ffmpeg`.
+(`xcode-select --install`).
 
 macOS asks for three permissions, each naming **Talkies**: **Input Monitoring** (hearing the hold
 key), **Accessibility** (pasting, and keeping fn and Esc to Talkies while you dictate) and
