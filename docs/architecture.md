@@ -190,7 +190,10 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   further: once its model is on disk it may not connect at all (`outbound.stay_here`). A line names its recording by when it started, before there
   is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
   record is its own file, not a table in History, so that neither a lock on it nor damage to it
-  can hold up saving a dictation.
+  can hold up saving a dictation. Lines go only when the user says so (`ledger.clear`, from the
+  window's own page and nothing else; `ledger.prune`, after `left_retention_days`), and the date
+  the record counts from moves forward in the same transaction, so no sentence built on it covers
+  a time whose lines are gone.
 - One service at a time (`one_service.py`): `talkies daemon` takes a lock in the state folder before
   it opens anything, and holds it until its process has ended. A second one waits. If the first still
   answers requests after 10 s, it says that Talkies is already running and exits with 0, so that

@@ -2206,7 +2206,7 @@ const trip = (id, who, extra = {}) => ({
   at: "2026-12-20T09:00:00+00:00", until: "2026-12-20T09:00:00+00:00", items: [], ...extra,
 });
 let left = {
-  since: "2026-12-01T10:00:00+00:00", set_aside: false, never: false, left: 0, places: [],
+  since: "2026-12-01T10:00:00+00:00", because: "", days: 0, never: false, left: 0, places: [],
 };
 let trips = [];
 H.routes["/api/left"] = () => ({ ok: true, ...left, trips, more: false });
@@ -2344,6 +2344,117 @@ return { sent, on, back: S.page, note: privacyNote(S.settings) };
     assert result["sent"] == [{"key": "never_send", "value": True}] and result["on"]
     assert result["back"] == "home"  # where it was opened from
     assert result["note"].startswith("Never send anything is on: nothing leaves")
+
+
+def test_since_when_is_true_of_the_whole_day_it_names(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+await refreshAll();
+const said = {};
+for (const [name, extra] of Object.entries({
+  began: {}, cleared: { because: "cleared" }, damaged: { because: "damaged" },
+  quarter: { because: "kept", days: 90 }, year: { because: "kept", days: 365 },
+  before: { because: "kept" },
+  sent: { because: "kept", days: 90, left: 2, places: [place("Slack", "sent", { count: 2 })] },
+})) {
+  left = { ...left, because: "", days: 0, left: 0, places: [], ...extra };
+  await loadLeft();
+  const line = leftSentence();
+  go("left");
+  await H.advance(0);
+  said[name] = { line, page: text() };
+}
+return { said, date: dateSince(left.since) };
+""",
+    )
+    said, date = result["said"], result["date"]
+    nothing = "Nothing of yours has left this Mac"
+    assert said["began"]["line"] == f"{nothing} since {date}"
+    assert "when Talkies began to keep this record" in said["began"]["page"]
+    # Something may have left that same morning: the date alone would deny it, on Home too.
+    assert said["cleared"]["line"] == f"{nothing} since you cleared the record on {date}"
+    assert f"has left this Mac since you cleared the record on {date}." in said["cleared"]["page"]
+    assert said["damaged"]["line"] == f"{nothing} since {date}, when a new record was begun"
+    assert "The record before it was damaged and set aside." in said["damaged"]["page"]
+    assert said["quarter"]["line"] == f"{nothing} in the last 90 days"
+    assert said["year"]["line"] == f"{nothing} in the last year"
+    assert said["before"]["line"] == f"{nothing} since {date}"
+    assert said["sent"]["line"] == "Words of yours have left this Mac twice in the last 90 days"
+    assert "have left this Mac in the last 90 days: sent twice." in said["sent"]["page"]
+    for name in ("cleared", "quarter", "before"):
+        assert "may have left, though nothing here says so" in said[name]["page"], name
+        assert "when Talkies began" not in said[name]["page"], name
+    assert f"Anything before {date}." in said["began"]["page"]
+
+
+def test_the_record_is_cleared_once_it_is_confirmed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+const settings = () => ({ ...switches(), options: { left_retention_days: 0 } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: settings() });
+let fails = false;
+H.routes["/api/left"] = ({ method, body }) => {
+  if (method === "POST") {
+    if (fails) return { ok: false, error: "The record couldn’t be cleared: disk I/O error" };
+    left = { ...left, left: 0, places: [], because: "cleared" };
+    trips = [];
+  }
+  return { ok: true, ...left, trips, more: false };
+};
+await refreshAll();
+go("left");
+await H.advance(0);
+const empty = text();
+left = { ...left, left: 1, places: [place("Slack", "sent")] };
+trips = [trip(1, "Slack")];
+await loadTrips();
+updatePage();
+const posted = (r) => r.path === "/api/left" && r.method === "POST";
+const posts = () => H.requests.filter(posted).map((r) => r.body);
+const before = text();
+await click({ action: "left-clear" });
+const asked = text();
+await click({ action: "left-clear-cancel" });
+const cancelled = { text: text(), posts: posts() };
+await click({ action: "left-clear" });
+go("home");
+await H.advance(0);
+go("left"); // left and come back: it isn't still asking
+await H.advance(0);
+const back = text();
+await click({ action: "left-clear-confirm" });
+const unasked = posts();
+fails = true;
+await click({ action: "left-clear" });
+await click({ action: "left-clear-confirm" });
+await H.advance(0);
+const failed = text();
+fails = false;
+await click({ action: "left-clear" });
+await click({ action: "left-clear-confirm" });
+await H.advance(0);
+return { empty, before, asked, cancelled, back, unasked, failed, posts: posts(), after: text() };
+""",
+    )
+    assert "Clear the record" not in result["empty"]  # there is nothing to clear
+    assert "Keeps each line for" in result["empty"] and "Always" in result["empty"]
+    assert "Clear the record…" in result["before"] and "Cancel" not in result["before"]
+    assert "doesn’t call back anything that was sent" in result["asked"]
+    assert "except for a send still under way" in result["asked"]
+    assert result["cancelled"]["posts"] == [] and "Cancel" not in result["cancelled"]["text"]
+    assert "Clear the record?" not in result["back"] and result["unasked"] == []
+    row = "To write up notes · 12 words"
+    assert row in result["before"]
+    assert row in result["failed"] and "since you cleared" not in result["failed"]
+    assert result["posts"] == [{"action": "clear"}, {"action": "clear"}]
+    assert row not in result["after"]
+    assert "since you cleared the record on" in result["after"]
 
 
 def test_a_record_that_cant_be_opened_is_said(tmp_path: Path) -> None:
