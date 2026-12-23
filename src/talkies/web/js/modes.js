@@ -93,9 +93,13 @@ function modeBrief(text) {
 function modeRewriteRow(mode) {
   const typed = modeTyped(mode, "instruction");
   const rows = Math.min(14, Math.max(2, typed.split("\n").reduce((n, line) => n + Math.ceil((line.length + 1) / 80), 0)));
-  const long = editor(S.settings || {}) ? "" : `. A long one suits Claude Code or Codex better than a small model on ${where()}, but they send your words away`;
+  const settings = S.settings || {};
+  const seconds = Number(settings.options?.transform_timeout_seconds ?? settings.transform_timeout) || 4;
+  const long = editor(settings) ? "" : ` Keep it short: a model on ${where()} may miss rules in a long one, and has ${fmt(seconds)} ${plural(seconds, "second")}.`;
+  // Said for every model: the check on an edit takes what is in the instruction for the user's own.
+  const examples = " Leave out examples with real names or numbers, which can end up in your text.";
   // No maxlength: the browser would cut a pasted instruction without a word.
-  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none${long}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
+  return `<div class="fr wide"><span><b>Rewrite</b><span class="s">What a model should do with the words. Empty for none.${long}${examples}</span></span><textarea class="field" data-input="mode-text" data-key="instruction" rows="${rows}" placeholder="Turn this into a short, friendly email" aria-label="Rewrite" spellcheck="true">${esc(typed)}</textarea></div>`;
 }
 
 // The example is what the cleanup makes of it; a model's part can't be shown without asking it.

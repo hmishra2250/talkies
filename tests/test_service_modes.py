@@ -579,7 +579,30 @@ return { first, open: nodes.page.innerHTML };
     assert "You write status updates.\n[Tone]\nPlain words only." in result["open"]
     # Pasted text is never cut by the browser: the service refuses it, and says how long it is.
     row = result["open"].split('data-key="instruction"')[1].split("</textarea>")[0]
-    assert "maxlength" not in row and "but they send your words away" in result["open"]
+    assert "maxlength" not in row
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_the_page_says_what_to_keep_out_of_an_instruction(tmp_path, talkies) -> None:
+    _set(talkies, "Updates", level="light", instruction="Write a status update")
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(talkies.handle({"command": "modes"})))
+        + """
+const row = (settings) => {
+  S.settings = settings;
+  return modeRewriteRow(findMode("Updates"));
+};
+return {
+  local: row({ options: { transform_timeout_seconds: 6 } }),
+  cloud: row({ edit_provider: "claude-cli" }),
+};
+""",
+    )
+    assert "may miss rules in a long one, and has 6 seconds." in result["local"]  # as Settings has
+    assert "Keep it short" not in result["cloud"]
+    for shown in result.values():  # the check on an edit lets these through, whoever made it
+        assert "Leave out examples with real names or numbers" in shown
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")
