@@ -113,7 +113,7 @@ function mountHome() {
     <div class="grp starts"><span class="starts-b" data-region="home-acts"></span><span class="starts-q" data-region="home-ask"></span></div>
     <div data-region="home-memory"></div>
     <div data-region="home-recent"></div>
-    <div data-region="home-words"></div>`;
+    <div class="home-foot"><div data-region="home-words"></div><div data-region="home-left"></div></div>`;
 }
 
 function updateHome() {
@@ -141,6 +141,7 @@ function updateHome() {
   paint("home-memory", homeMemory());
   paint("home-recent", homeRecent());
   paint("home-words", homeWords());
+  paint("home-left", leftLine()); // what left this computer (ledger.js)
 }
 
 // The page's one big line is how to dictate, with the key itself in it.
@@ -209,6 +210,9 @@ async function askFromHome() {
   }
 }
 
+// Settings, Move from another app (import.js), which looks for the apps once it is chosen.
+const MOVE_LINE = 'Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button>';
+
 // How Home opens the meeting something was said in: the one place to point it at a line, once
 // meetings can be opened at one.
 function meetingLink(source) {
@@ -273,10 +277,12 @@ function homeRecent() {
     <div class="grp">${S.recent.slice(0, 3).map((item) => histRow(item, { link: true })).join("")}</div>`;
 }
 
-// The numbers are Insights' own page now: one line says how the week went, and links there.
+// The numbers are Insights' own page now: one line says how the week went, and links there. With
+// nothing dictated yet there is no week, but there may be another app's words to bring.
 function homeWords() {
   const data = S.insights.get(7);
-  if (!data?.first_day) return "";
+  if (data && !data.first_day) return `<p class="home-words">${MOVE_LINE}</p>`;
+  if (!data) return "";
   const before = sum(data.daily.slice(-14, -7).map((d) => d.words));
   return `<p class="home-words">${fmt(data.words)} ${plural(data.words, "word")} this week. ${esc(compareLead(data.words, before, data.first_day))} <button type="button" class="link" data-page-link="insights">Insights</button></p>`;
 }

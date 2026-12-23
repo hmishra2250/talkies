@@ -128,6 +128,7 @@ function drawSetup() {
         return `<li><button type="button" class="step-b" data-action="setup-step" data-step="${key}" data-focus="step-${key}" aria-expanded="${open}"${open ? ' aria-controls="setup-pane"' : ""}><span data-region="tick-${key}"></span><span class="step-n"><b>${label}</b><span class="s" data-region="status-${key}"></span></span></button>${open ? `<section class="det pane" id="setup-pane" aria-labelledby="step-title">${stepFrame(key)}</section>` : ""}</li>`;
       })
       .join("")}</ol>
+    <p class="note setup-move">${MOVE_LINE}</p>
     <p class="sr-only" role="status" data-region="setup-say"></p>`;
 }
 

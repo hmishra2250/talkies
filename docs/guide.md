@@ -44,6 +44,9 @@ window and carry on later: it opens where you left off. **Settings → Setup** o
   what it tidied, lets you try another, and then ticks off your first dictation in another app.
   These are ordinary dictations: they are in History, and deleted there like any other.
 
+Coming from another dictation app? The link under the steps opens
+[Move from another app](#coming-from-another-app), which brings its words and history over.
+
 How far you got is in `~/.local/state/talkies/setup.json`.
 
 ## Home
@@ -56,7 +59,8 @@ the Meetings page first says what would be sent, and waits for its button.
 write-ups from the last 30 days. Choose one to open its meeting. Ticking an action item ticks it in
 that meeting's write-up, and in its Markdown note. Meetings you marked private are never on Home,
 nor are discarded ones. Below are your last three dictations, and the week's words, with the rest
-in **Insights**.
+in **Insights**. The last line says whether anything of yours has left this computer, and links to
+the record.
 
 ## What Talkies keeps
 

@@ -649,8 +649,11 @@ html[data-skin="gnome"] .mem .check { margin: 13px 0 0 12px; }
 .teach { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 14px 16px; }
 .teach p { margin: 0; color: var(--ink2); max-width: 62ch; flex: 1 1 300px; text-wrap: pretty; }
 html[data-skin="gnome"] .teach { padding: 12px; }
-.home-words { margin: 28px 0 0; color: var(--ink2); }
-.home-words .link { margin-left: 4px; }
+.home-foot { margin-top: 28px; }
+.home-words { margin: 0; color: var(--ink2); }
+.home-foot .note { margin-top: 4px; font-size: inherit; line-height: inherit; }
+.home-words .link, .home-foot .note .link { font-size: inherit; }
+.setup-move { margin-top: 20px; }
 
 /* ---------- Setting up ---------- */
 

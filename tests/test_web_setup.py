@@ -569,6 +569,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
         "home-memory",
         "home-recent",
         "home-words",
+        "home-left",
     ]
     assert '<kbd class="cap">fn</kbd>' in result["top"]
     assert (
@@ -583,6 +584,50 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
         "12 words this week" in result["words"] and 'data-page-link="insights"' in result["words"]
     )
     assert result["asked"]  # a private meeting could be among the last rows of any kind
+
+
+def test_home_ends_with_what_left_this_computer_when_that_is_known(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + HOME
+        + """
+await open();  // a service too old to be asked: nothing is said
+const unknown = part("home-left");
+let left = 0;
+H.routes["/api/left"] = () =>
+  ({ ok: true, since: "2026-12-20T08:00:00+00:00", left, places: [], never: false });
+await open();
+const none = part("home-left");
+left = 2;
+await open();
+return { unknown, none, some: part("home-left") };
+""",
+    )
+    assert result["unknown"] == ""
+    assert "Nothing of yours has left" in result["none"] and "How it knows" in result["none"]
+    assert "left this Mac twice" in result["some"] and 'data-page-link="left"' in result["some"]
+
+
+def test_someone_new_can_bring_another_apps_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+const setupPage = all();
+setup.state = "done";
+S.setup = undefined;
+await open();
+const unused = part("home-words");
+count = 5;
+await open();
+return { setupPage, unused, inUse: all() };
+""",
+    )
+    link = 'data-action="move-open"'
+    assert result["setupPage"].count(link) == 1 and link in result["unused"]
+    assert link not in result["inUse"]  # the Dictionary page and Settings still have it
 
 
 def test_an_action_item_is_ticked_in_its_meeting_and_goes_back_if_that_fails(
