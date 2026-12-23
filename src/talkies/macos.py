@@ -132,7 +132,7 @@ MAC_KEY_NAMES: dict[int, str] = {
 }
 
 MAC_KEY_LABELS = {
-    "Fn": "Fn / Globe (Wispr Flow default)",
+    "Fn": "Fn (the globe key)",
     "Alt_R": "Right Option",
     "Super_R": "Right Command",
     "Control_L": "Control",

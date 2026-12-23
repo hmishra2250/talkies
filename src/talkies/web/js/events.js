@@ -640,6 +640,8 @@ function onInput(event) {
   } else if (kind === "setup-try") {
     S.trial.text = event.target.value;
     grow(event.target);
+  } else if (kind === "setup-pace") {
+    typePace(event.target);
   } else if (kind === "chat-q") {
     S.chat.draft = event.target.value;
   } else if (kind === "xform-text") {

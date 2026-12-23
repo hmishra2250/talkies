@@ -181,7 +181,7 @@ function optionRows(options, keys, offered = {}) {
       let control;
       if (Array.isArray(choices)) {
         const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];
-        const extra = here(key) && named ? `${named} (not on this computer)` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
+        const extra = here(key) && named ? `${named} (not on this computer)` : key === "typing_wpm" ? `${fmt(value)} wpm` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
         const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, extra]];
         control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
           .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)

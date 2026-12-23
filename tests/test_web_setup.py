@@ -447,7 +447,7 @@ return { missing, going, failed: part("step-main"), status: part("status-model")
 """,
     )
     assert "2.5 GB to download" in result["missing"]["status"]
-    assert "Download Parakeet v3" in result["missing"]["main"]
+    assert ">Download</button>" in result["missing"]["main"]
     assert 'aria-valuenow="12"' in result["going"]["main"]
     assert '<span class="s">300 MB of 2.5 GB</span>' in result["going"]["main"]
     assert "Continue" in result["going"]["on"]  # nothing more to do here
@@ -515,7 +515,7 @@ return {{ seen, later, back, going: part("step-main"),
         search="?shell=native",
     )
     assert f"{refusal}.</p>" in result["later"]["main"] and result["later"]["said"] == refusal
-    assert "Download Parakeet v3" in result["later"]["main"]  # and it can be pressed again
+    assert ">Download</button>" in result["later"]["main"]  # and it can be pressed again
     assert "Couldn’t download" not in result["later"]["main"]  # the sentence says it already
     assert refusal in result["back"]  # after a look at another step
     assert result["toasts"] == []  # once is enough
@@ -597,6 +597,196 @@ return { line, said, landed, next: { value: field().value, line: field().placeho
     assert "Now try it in another app" in result["landed"]["main"]
     assert result["landed"]["steps"] == ["try"]
     assert result["next"]["value"] == "" and result["next"]["line"] != result["line"]
+
+
+DID = """
+let did = { left_out: ["um", "like"], change: { from: "one", to: "1:30" }, spoken_wpm: 142,
+  typing_wpm: 40 };
+H.routes["/api/setup/did"] = () => (did ? { ok: true, ...did } : { ok: false });
+const ticks = () => [...part("step-state").matchAll(/<li>(.*?)<\\/li>/g)]
+  .map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+"""
+
+
+@pytest.mark.parametrize(
+    ("did", "expected"),
+    [
+        ("", ["Left out “um” and “like”", "142 words a minute. Typing is about 40"]),
+        ("did.change = null;", ["Left out “um” and “like”", "142 words a minute."]),
+        ("did.left_out = []; did.typing_wpm = 52;", ["change your mind", "You type 52"]),
+        # Slower than typing isn’t said, and nothing at all brings no list.
+        ("did = { left_out: [], change: null, spoken_wpm: 38, typing_wpm: 40 };", []),
+        ("did = null;", []),
+    ],
+)
+def test_ticks_say_only_what_was_done_with_the_first_dictation(
+    tmp_path: Path, did: str, expected: list[str]
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + DID
+        + REHEARSAL
+        + did
+        + """
+await dictate();
+field().value = "Let's move lunch.";
+await H.advance(1000);
+return { ticks: ticks(), state: part("step-state"), title: part("step-title") };
+""",
+    )
+    shown = " | ".join(result["ticks"])
+    assert all(line in shown for line in expected), shown
+    assert ("change your mind" in shown) is (did in ("", "did.left_out = []; did.typing_wpm = 52;"))
+    assert bool(result["ticks"]) is bool(expected)
+    assert "You said:" in result["state"] and result["title"] == "What Talkies wrote"
+
+
+def test_a_change_of_mind_that_was_not_followed_is_said_and_another_line_offered(
+    tmp_path: Path,
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + DID
+        + REHEARSAL
+        + """
+did.change = null;
+heard = { status: "pasted", raw_text: "Um, lunch at one? Actually no, let’s say two.",
+  text: "Lunch at one? Actually no, let’s say two." };
+await dictate();
+field().value = heard.text;
+await H.advance(1000);
+return { ticks: ticks(), state: part("step-state") };
+""",
+    )
+    assert len(result["ticks"]) == 2
+    assert "written as you said it" in result["state"]
+    assert 'data-action="setup-again"' in result["state"]
+
+
+PACE = """
+const typeLine = async (text, seconds) => {
+  const box = { value: text.slice(0, 1), style: {} };
+  typePace(box);
+  S.pace.begun -= seconds * 1000;
+  S.pace.length = text.length - 1;
+  box.value = text;
+  typePace(box);
+  await H.advance(0);
+};
+const options = [];
+H.routes["/api/options"] = ({ body }) => { options.push(body);
+  return { ok: true, settings: { replacements: [], snippets: [], retention: kept,
+    options: { typing_wpm: body.value } } }; };
+"""
+
+
+def test_typing_and_talking_are_optional_and_set_the_typing_speed(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + DID
+        + REHEARSAL
+        + PACE
+        + """
+setup.steps = ["microphone", "key", "keep", "try", "elsewhere"];
+S.setup.steps = [...setup.steps];
+const never = nextStep("keep");
+await step("pace");
+const already = asked().length;
+await H.advance(400);
+const before = { status: part("status-pace"), lead: part("step-lead"),
+  asked: asked().slice(already) };
+await typeLine(TYPED_LINE, 24);
+const typed = { options: [...options], title: part("step-title"), steps: [...setup.steps] };
+await H.advance(400);
+const listens = asked().at(-1);
+did.spoken_wpm = 148;
+await dictate();
+await H.advance(1000);
+const state = part("step-state").replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ");
+return { never, before, typed, listens, state, status: part("status-pace"), on: part("step-on") };
+""",
+    )
+    assert result["never"] == "try"  # nobody is led there
+    assert "Optional" in result["before"]["status"] and "40 words" in result["before"]["lead"]
+    assert {"words": True} not in result["before"]["asked"]  # typing comes first
+    assert result["typed"]["options"] == [{"key": "typing_wpm", "value": 40}]
+    assert result["typed"]["title"] == "Now say it" and "pace" in result["typed"]["steps"]
+    assert result["listens"] == {"words": True}
+    assert "You type 40 words a minute. You just spoke 148 ." in result["state"]
+    assert "Go to Home" in result["on"] and "You type 40" in result["status"]
+
+
+@pytest.mark.parametrize(
+    ("typed", "why"),
+    [
+        ("await typeLine('something else, and then a seat.' + ' '.repeat(40) + 'seat.', 9);",
+         "That wasn’t the whole line"),
+        ("await typeLine(TYPED_LINE, 2);", "That can’t be right"),
+        ("await typeLine(TYPED_LINE, 900);", "That can’t be right"),
+        ("typePace({ value: TYPED_LINE, style: {} });", "counts only what you type"),
+    ],
+)  # fmt: skip
+def test_a_speed_that_was_not_typed_is_not_kept(tmp_path: Path, typed: str, why: str) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + DID
+        + REHEARSAL
+        + PACE
+        + f"""
+await step("pace");
+await H.advance(0);
+{typed}
+await H.advance(0);
+return {{ options, state: part("step-state"), steps: setup.steps }};
+""",
+    )
+    assert result["options"] == [] and "pace" not in result["steps"]
+    assert why in result["state"]
+
+
+@pytest.mark.parametrize(
+    ("said", "level", "steps", "shown"),
+    [
+        (9, "standard", [], False),
+        (10, "standard", [], True),
+        (12, "standard", ["tip"], False),
+        (400, "standard", [], False),  # knows by now
+        (10, "none", [], False),  # nothing is tidied there
+    ],
+)
+def test_one_tip_after_the_tenth_dictation_and_never_again(
+    tmp_path: Path, said: int, level: str, steps: list[str], shown: bool
+) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"""
+H.routes["/api/stats"] = () => ({{ ok: true, stats: {{ count: {said}, by_status: {{}},
+  by_mode: {{ dictation: {said} }} }} }});
+H.routes["/api/settings"] = () => ({{ ok: true, settings: {{ replacements: [], snippets: [],
+  retention: kept, cleanup_level: "{level}" }} }});
+count = {said};
+setup.state = "done";
+setup.steps = {json.dumps(steps)};
+await open();
+const first = part("home-tip");
+await H.advance(3000);
+const stays = part("home-tip");
+go("history");
+await H.advance(0);
+go("home");
+await H.advance(0);
+return {{ first, stays, again: part("home-tip"), kept: setup.steps }};
+""",
+    )
+    assert ("Say it badly" in result["first"]) is shown
+    assert result["stays"] == result["first"]
+    assert result["again"] == ""
+    assert result["kept"].count("tip") == (1 if shown or steps else 0)
 
 
 RETRY = 'data-action="setup-retry"'
@@ -951,6 +1141,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
     assert result["order"] == [
         "home-top",
         "home-fix",
+        "home-tip",
         "home-year",
         "home-memory",
         "home-recent",
