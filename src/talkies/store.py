@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import math
+import os
 import re
+import shutil
 import sqlite3
+import threading
 import wave
-from collections.abc import Collection, Iterator
-from datetime import datetime, timedelta
+from collections.abc import Callable, Collection, Iterator
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -39,6 +43,10 @@ MAX_FOLDER_RULE = 100
 # What tells whether an item's text was changed: a correction sets edited_at. When it was made too:
 # the number of an item deleted for good can be given to a new one.
 TEXT_COLUMNS = ("text", "raw_text", "edited_at", "created_at")
+SPARE_BYTES = 200_000_000  # left free on the disk when the history's file is written anew
+PROGRESS_STEPS = 10_000  # of SQLite's, between looks at whether to break it off
+# Waited at most for that to end, as the next dictation may be waiting too: 20,000 entries took 5.
+CLEARING_SECONDS = 10.0
 SEARCH_SEPARATOR = "\x1f"  # between a row's folded text and raw text in search_text
 
 
@@ -51,6 +59,16 @@ def has_recording(value: object) -> bool:
         return path.is_file() and path.stat().st_size > EMPTY_WAV_BYTES and _wav_seconds(path) != 0
     except (OSError, ValueError):
         return False
+
+
+def _sqlite_temporary_folder() -> Path:
+    """Where SQLite puts its temporary files: the first of these that it can write in."""
+
+    named = (os.environ.get(name) for name in ("SQLITE_TMPDIR", "TMPDIR"))
+    for folder in (*named, "/var/tmp", "/usr/tmp", "/tmp"):
+        if folder and os.path.isdir(folder) and os.access(folder, os.W_OK | os.X_OK):
+            return Path(folder)
+    return Path()
 
 
 class ImportedRow(NamedTuple):
@@ -82,6 +100,16 @@ class TranscriptStore:
     def __init__(self, database: Path | None = None) -> None:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        self._not_clearing = threading.Event()  # unset only while clear_remains holds the file
+        self._not_clearing.set()
+        # Talkies keeps no write-ahead log. A tool that opened the history may have turned one on:
+        # that lasts, and holds what is deleted until SQLite next empties it. Turned off again; if
+        # another program has the history open now, that is left for the next start, unwaited for.
+        with (
+            contextlib.suppress(sqlite3.OperationalError),
+            contextlib.closing(sqlite3.connect(self.database, timeout=0)) as connection,
+        ):
+            connection.execute("PRAGMA journal_mode = DELETE")
         # Only looked through first: with nothing to change, as at nearly every start, nothing is
         # written, and Talkies starts on a full disk too.
         try:
@@ -104,6 +132,8 @@ class TranscriptStore:
                 connection.execute("PRAGMA query_only = ON")
             # All of it or none of it: a crash part way leaves the database as it was.
             connection.execute("BEGIN" if look else "BEGIN IMMEDIATE")
+            known = connection.execute("SELECT 1 FROM sqlite_master WHERE name = 'transcripts'")
+            new = known.fetchone() is None
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS transcripts (
@@ -238,12 +268,99 @@ class TranscriptStore:
                 "CREATE INDEX IF NOT EXISTS transcripts_mode_status_idx "
                 "ON transcripts(mode, status)"
             )
+            # Since when everything deleted is written over (_connect): from the start, or once
+            # what an earlier Talkies had only let go of is cleared (remains.py).
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            )
+            if new:
+                connection.execute(
+                    "INSERT OR IGNORE INTO meta VALUES ('written_over_since', ?)",
+                    (date.today().isoformat(),),
+                )
+            since = connection.execute("SELECT 1 FROM meta WHERE key = 'written_over_since'")
+            self.has_remains = since.fetchone() is None
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version < SCHEMA_VERSION:
                 connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database)
+        waits = self._waits if self._not_clearing.is_set() else CLEARING_SECONDS
+        connection = sqlite3.connect(self.database, timeout=waits)
+        # What is deleted, or replaced by a correction, is written over in the file. SQLite would
+        # only let go of it: words, names and notes could be read there until something else
+        # needed the room. It holds for one connection, so each has to ask. (The journal holds
+        # them during a change and is deleted as it ends.)
+        connection.execute("PRAGMA secure_delete = ON")
+        return connection
+
+    # Whether the file still holds what an earlier Talkies deleted.
+    has_remains = False
+    # Seconds a connection waits for another's change to end; for Talkies' own clearing, which
+    # does end, CLEARING_SECONDS.
+    _waits = 5.0
+
+    def wait_for_clearing(self) -> bool:
+        """Wait until Talkies' own clearing (clear_remains) has let go of the file, if it is at
+        it; False when it still hasn't after CLEARING_SECONDS. Another program that holds the file
+        isn't waited for here."""
+
+        return self._not_clearing.wait(CLEARING_SECONDS)
+
+    def clear_remains(self, stop: Callable[[], bool]) -> str:
+        """Write the history's file anew, without what was deleted from it before. Why it didn't,
+        or "". ``stop`` is asked throughout, and ends it at once while the new file is being
+        made; the copying over the old one, the shorter part, is not broken off. Tried once a
+        day: that is written down first, so that one that ends Talkies isn't begun again. Locked
+        (sqlite3.OperationalError), as someone has the history open, it wasn't tried."""
+
+        today = date.today().isoformat()
+        with self._connect() as connection:
+            tried = connection.execute("SELECT value FROM meta WHERE key = 'remains_tried'")
+            if tried.fetchone() == (today,):
+                return "it was tried today"
+            connection.execute("INSERT OR REPLACE INTO meta VALUES ('remains_tried', ?)", (today,))
+        if not self._room_to_clear():
+            return "the disk lacks the room"
+        connection = self._connect()
+        try:
+            # Someone has it open just now: later. Not waited for, so that the file is held
+            # by this, and by nobody else, for as long as _not_clearing says so. SQLite doesn't
+            # say when the copying begins; before that, a recording ends this within milliseconds.
+            connection.execute("PRAGMA busy_timeout = 0")
+            connection.set_progress_handler(stop, PROGRESS_STEPS)
+            self._not_clearing.clear()
+            try:
+                connection.execute("VACUUM")
+            finally:
+                self._not_clearing.set()
+            connection.set_progress_handler(None, 0)
+            connection.execute(f"PRAGMA busy_timeout = {int(self._waits * 1000)}")
+            with connection:
+                connection.execute("DELETE FROM meta WHERE key = 'remains_tried'")
+                connection.execute(
+                    "INSERT OR REPLACE INTO meta VALUES ('written_over_since', ?)", (today,)
+                )
+        except sqlite3.OperationalError as exc:  # interrupted, locked, the disk full
+            if not _busy(exc):
+                return str(exc)
+            with contextlib.suppress(sqlite3.OperationalError), self._connect() as other:
+                other.execute("DELETE FROM meta WHERE key = 'remains_tried'")
+            raise
+        finally:
+            connection.close()
+        self.has_remains = False
+        return ""
+
+    def _room_to_clear(self) -> bool:
+        """SQLite makes the new file in its temporary folder, then copies it over the old one,
+        which it keeps in a journal beside it until that is done."""
+
+        size = self.database.stat().st_size + SPARE_BYTES
+        here, there = self.database.parent, _sqlite_temporary_folder()
+        if here.stat().st_dev == there.stat().st_dev:
+            return shutil.disk_usage(here).free >= 2 * size
+        return all(shutil.disk_usage(folder).free >= size for folder in (here, there))
 
     # A row as the window and assistants read it: with the name of its folder. A database not
     # brought up to date yet (opened read-only by the MCP server) has no folders to name.

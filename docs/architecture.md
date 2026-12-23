@@ -180,6 +180,18 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   transaction, so a transcript being saved never waits long); a plain-SQL trigger empties
   them whenever `text` or `raw_text` changes, so a row changed by an older Talkies is redone. A
   read-only reader (the MCP server) folds and counts unfilled rows as it reads them.
+  What is deleted or replaced is written over in the file (`PRAGMA secure_delete`, asked for by each
+  connection), since SQLite otherwise only lets go of it. There is no write-ahead log, and one that
+  another program turned on is turned off when the store opens; the journal goes as each change
+  ends. What versions before this one had let go of is cleared once (`remains.py`): SQLite writes
+  the file anew (`VACUUM`) once nothing has been recorded, transcribed or written up for ten
+  minutes, with no call on, on mains power and with room on the disk. A recording that begins breaks
+  it off, except while the new file is copied over the old one, and it is tried again another day, or
+  in an hour if another program had the history open;
+  `meta` in the database says when it was done. A dictation that ends during the copying is pasted
+  after two seconds and saved when it is over (`store.wait_for_clearing`, 10 seconds at most). When
+  Talkies ends, the copying has three seconds to be done; cut off, it is undone by SQLite's journal
+  when the history is next opened, as after a crash.
 - **Benchmarks:** dashboard corrections set `edited_at`; `talkies export-benchmark` writes corrected
   retained-audio pairs, and `talkies benchmark` compares local models with word error rate, elapsed
   time, and process peak RSS.

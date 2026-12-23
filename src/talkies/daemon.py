@@ -63,6 +63,7 @@ from . import (
     outbound,
     pauses,
     questions,
+    remains,
     retention,
     shadow,
     shortfall,
@@ -1062,6 +1063,8 @@ class TalkiesService:
             older=lambda: self.config.behavior.search_by_meaning_older,
             busy=lambda: bool(self._separating or self.files.busy) or not self._model_idle(),
         )
+        # What earlier versions deleted from History is cleared from its file, once (remains.py).
+        self.remains = remains.Remains(self.store, idle=self._nothing_under_way)
         self._model_ready: bool | None = None
         self._model_upgrade: str | None = None  # the default, offered while another stands in
         self._model_checked = float("-inf")
@@ -1300,6 +1303,13 @@ class TalkiesService:
         warming = self._warming_thread is not None and self._warming_thread.is_alive()
         busy = self.active or self._finishing or self._operation_lock.locked() or self._retrying
         return not busy and not warming
+
+    def _nothing_under_way(self) -> bool:
+        """Nothing is being recorded, transcribed, saved, pasted, edited, written up or told
+        apart, and no call is on, recorded or not."""
+
+        others = self._writing_up or self._separating or self.files.busy
+        return self.idle and self._model_idle() and not (others or self.meeting_watcher.sensing)
 
     def _close_retired(self) -> None:
         """Let go of replaced transcribers (v2 holds about 2 GB on the GPU) once they are idle:
@@ -8877,6 +8887,7 @@ class Daemon:
             ("Releasing the model compared with", service.release_alternate_if_idle),
             ("Stopping the shadow editor", service.shadow.stop_if_idle),
             ("Reading meetings to find them by meaning", service.meaning.tick),
+            ("Clearing what was deleted from History before", service.remains.tick),
             ("Looking for an update", service.updates.check_if_due),
             ("Switching to the downloaded speech model", service.switch_to_downloaded_model),
             ("Checking the recording", service.check_recording),
@@ -8966,6 +8977,7 @@ class Daemon:
         self.service.first_run.close()
         self.service.meaning.close()
         stop_overlay()
+        self.service.remains.close()  # last: it may take a moment
 
     def _pill_action(self, action: str) -> None:
         """A button on the pill. Cancel at once; anything else on its own thread, since Stop
