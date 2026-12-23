@@ -168,6 +168,21 @@ def test_decisions_in_hindi_and_about_short_names_are_matched_too(store: Transcr
     assert [item.get("at") for item in found["items"]] == ["00:40", "01:30", "01:30"]
 
 
+def test_a_name_written_as_one_word_is_matched_where_it_was_heard_as_two(
+    store: TranscriptStore,
+) -> None:
+    lines = [
+        (5, "you", "Shall we start with the billing?"),
+        (40, "them-1", "We retire the auth service once everyone has moved."),
+        (90, "them-2", "The sign up page should be simpler."),
+        (130, "you", "Let's go with node js for the worker."),
+    ]
+    items = ("Retire auth-service", "Simplify the sign-up page", "Node.js for the worker")
+    save(store, lines, summary="## Decisions\n" + "".join(f"- {item}\n" for item in items))
+    (found,) = call(store, "get_decisions")["structuredContent"]["meetings"]
+    assert [item.get("at") for item in found["items"]] == ["00:40", "01:30", "02:10"]
+
+
 def test_action_items_have_their_owner_and_leave_out_the_ticked(store: TranscriptStore) -> None:
     save(store, summary=WRITE_UP)
     result = call(store, "get_action_items")

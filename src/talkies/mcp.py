@@ -1099,7 +1099,7 @@ class Server:
                 if matching:
                     shown = [_line_text(line) for line in item["lines"]]
                 if len(matching) > MATCHING_LINES:
-                    shown.append(f"and {len(matching) - MATCHING_LINES} more lines")
+                    shown.append(f"and {_plural(len(matching) - MATCHING_LINES, 'more line')}")
             items.append(item)
             lines.append("\n    ".join([_summary_line(item), *shown]))
         structured = {"query": query, "mode": mode, "items": items}

@@ -613,6 +613,29 @@ def test_a_search_gives_the_moment_a_thing_was_said(store: TranscriptStore) -> N
     assert item["lines"] == [] and "Tuesday" in inner(result["content"][0]["text"])
 
 
+@pytest.mark.parametrize(
+    ("said", "rest"), [(3, ""), (4, "and 1 more line"), (5, "and 2 more lines")]
+)
+def test_a_search_counts_the_lines_it_leaves_out(
+    store: TranscriptStore, said: int, rest: str
+) -> None:
+    text = "The parking permits are renewed in June, as they were last year."
+    segments = [
+        {"start": at * 60.0, "end": at * 60.0 + 5, "text": text, "speaker": "them"}
+        for at in range(said)
+    ]
+    store.save(
+        mode="meeting",
+        text=" ".join([text] * said),
+        audio_path=None,
+        note_path=None,
+        metadata={"segments": segments},
+    )
+    result = call("search_transcripts", {"query": "permits"}, store=store)
+    shown = inner(result["content"][0]["text"]).strip().splitlines()
+    assert shown[-1].strip() == (rest or f"[02:00] Them: {text}")
+
+
 def test_a_transcript_gives_its_lines_when_asked(store: TranscriptStore) -> None:
     meeting = _timed_meeting(store)
     plain = call("get_transcript", {"id": meeting}, store=store)["structuredContent"]
