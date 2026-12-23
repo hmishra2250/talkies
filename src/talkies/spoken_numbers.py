@@ -70,6 +70,7 @@ _TIMES = one_of("seconds second minutes minute hours hour days day")  # after a 
 
 # Straight after a number read out in pieces: "the eighty eighty port", "a four oh four error".
 _LABELLED = one_of("port error errors response status pr prs issue ticket model series build line")
+_ANSWERS = one_of("error status response")  # of a web server: one of them, not five hundred
 _CLOCK = one_of("at by until till around before after about past from is it's its was")
 _HOURS = one_of("am pm a.m p.m o'clock")
 
@@ -275,11 +276,17 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
     # a label, and reads as well in words where it is.
     if not read_out and all(int(number.digits) < 10 for number in group):
         return False
-    if after in _UNITS:
-        return True
     before = [word.key for word in words[max(0, first - 4) : first]]
     if not words[first].joined:
         before = []
+    spoken = [word.key for word in words[first:last]]
+    if len(spoken) == 2 and spoken[0] == spoken[1] and 0 < _ones(spoken[0]) < 10:
+        # "I need one one line of code" is a stumble; "port five five" is not.
+        return bool(_label(before, kinds))
+    if after in _UNITS:
+        return True
+    if after in _ANSWERS and len(group) == 1 and spoken[-1] == "hundred" and len(spoken) == 2:
+        return _ones(spoken[0]) in range(1, 6)  # "a five hundred error"
     ends = not after or not after[0].isalpha() or after in _GOES_ON
     if label := _label(before, kinds):
         # "Line forty of the parser", but not "Python twenty times" or "version ten people use".
@@ -291,11 +298,9 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
     if len(group) == 1 and kinds == {"version"}:
         # Three parts, or "three point twelve": no decimal is said so.
         whole, *rest = group[0].digits.split(".")
-        spoken = [word.key for word in words[first:last]]
         return len(rest) > 1 or (_teen_after_point(spoken) and whole != "0")
     if len(group) > 1:
         return False
-    spoken = [word.key for word in words[first:last]]
     if kinds == {"pairs"}:
         if after in _LABELLED:
             return True

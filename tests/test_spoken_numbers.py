@@ -7,6 +7,22 @@ from talkies.text import normalize_text
 
 WRITTEN = """
 The server is on port eighty eighty. -> The server is on port 8080.
+Open port eighty eighty. -> Open port 8080.
+It listens on port three thousand. -> It listens on port 3000.
+Merge PR one zero three. -> Merge PR 103.
+Look at issue four hundred and twelve. -> Look at issue 412.
+We are on Node twenty two. -> We are on Node 22.
+Use version two point one. -> Use version 2.1.
+The request took two hundred milliseconds. -> The request took 200 milliseconds.
+It returns a four oh four. -> It returns a 404.
+Set the timeout to thirty seconds. -> Set the timeout to 30 seconds.
+Check line two hundred and forty. -> Check line 240.
+Bump it to one point zero point three. -> Bump it to 1.0.3.
+Postgres sixteen is out. -> Postgres 16 is out.
+Map port fifty four thirty two. -> Map port 5432.
+Rebase PR ninety nine and PR one hundred and one. -> Rebase PR 99 and PR 101.
+Look at port five five first. -> Look at port 55 first.
+Merge PR one one two. -> Merge PR 112.
 The API gives a five oh two after a while. -> The API gives a 502 after a while.
 We need Node eighteen or later. -> We need Node 18 or later.
 Use port three thousand for the web app. -> Use port 3000 for the web app.
@@ -159,6 +175,50 @@ We went from one to ten thousand users.
 There are two hundred and fifty tests.
 Sixty four is a power of two.
 Ask Claude forty different ways.
+I need one one line of code.
+Close the issues one by one.
+Check the ports one by one.
+Review the versions two at a time.
+Restart the pods three at a time.
+The PR one of us opened is stale.
+That PR has two reviewers and three comments.
+Is this the version one would expect?
+We have one port open and two closed.
+Port one of the services to Go.
+Port ten functions to Rust this week.
+Version two files and leave the rest.
+Model one user first, then the team.
+The model two teams rely on is slow.
+Give the ticket one more day.
+Move the issue one column to the right.
+Pull requests one after the other.
+Give each port one owner.
+Try the Python one first.
+Use the Redis one, not the Kafka one.
+The Node one is broken.
+The GPT one was better.
+Step one is done, so do step two.
+Send it to one or two people.
+Twenty or thirty files changed.
+It took five to ten seconds.
+Nine times out of ten it works.
+It is one hundred percent my fault.
+One zero is missing from that total.
+The first ten lines are fine.
+I said that a hundred times.
+Line one of them up for review.
+Line two people up for the call.
+Page one of the engineers.
+Issue two refunds today.
+Branch one more time from main.
+We tested the build ten times.
+Add a comment on the PR one minute before you merge.
+In the Docker one, two services fail.
+Tell Claude one thing at a time.
+Allow four four gigabytes.
+Give me just one one line per file.
+We saw five hundred errors overnight.
+It took two hundred responses to see it.
 We split it sixty forty.
 The line eleven or twelve people stood in.
 """
