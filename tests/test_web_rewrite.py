@@ -216,3 +216,20 @@ return { before, sent: H.sent("/api/transcripts/5/transform").map((r) => r.body)
         },
         "sent": [{"action": "use"}],
     }
+
+
+def test_history_says_a_command_that_was_held_back_was_not_pasted(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        HISTORY.replace('mode: "dictation"', 'mode: "command"').replace(
+            "metadata: { transform: record } };",
+            """metadata: { instruction: "Make it formal", selection_chars: 20, model: "qwen3",
+    guard: { code: "number", reason: "The edit lost “50”" } } };""",
+        )
+        + """
+return { list: nodes.page.innerHTML.includes("Command in Slack · not pasted")
+    || region("list").innerHTML.includes("Command in Slack · not pasted"),
+  why: page().includes("qwen3 wrote this. It wasn’t pasted: the edit lost “50”.") };
+""",
+    )
+    assert result == {"list": True, "why": True}
