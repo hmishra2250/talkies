@@ -1,0 +1,162 @@
+"""Which key types a letter with Command in the keyboard layout in use (macOS).
+
+Paste, copy and undo are key presses, and a key press names a key, not a letter: key code 9 is
+V on a US keyboard, K in Dvorak. Code 6, Z on a US keyboard, is W on an AZERTY one, where an
+"undo" would close the window. So the key is looked up: every key is translated by the layout
+in use *with Command held*, which is what the app in front does with the press. That also gives
+"Dvorak - QWERTY ⌘" its QWERTY keys, and Russian, Greek or Arabic the Latin letters Apple gives
+them under Command.
+
+The input source calls must run on a process's main thread (macOS ends a process that makes
+them elsewhere), and a process without an event loop keeps seeing the layout it started with.
+The daemon would break both rules, so a child process reads the layout: this module, run by
+name, answers in about 60 ms. A reading is taken in the background as a dictation starts, and
+used by the paste after it.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+
+from .platform import python_command
+
+LOG = logging.getLogger(__name__)
+
+# Where these letters are on a US keyboard (Carbon's kVK_ANSI_*): the answer when the layout
+# can't be read or has no such letter.
+US_KEYS = {"c": 8, "l": 37, "m": 46, "v": 9, "z": 6}
+LETTER_KEYS = range(51)  # the main block: every letter in every layout is on one of these
+FRESH_SECONDS = 60.0  # a dictation's reading serves its paste, the undo, the next few
+RECENT_SECONDS = 5.0  # don't read again in the background sooner than this
+READ_TIMEOUT_SECONDS = 1.5
+
+
+def letters_by_key(translate: Callable[[int], str | None]) -> dict[str, int]:
+    """Each letter a-z and the key that types it, ``translate`` saying what a key types. The
+    first key wins where two type the same letter."""
+
+    found: dict[str, int] = {}
+    for code in LETTER_KEYS:
+        typed = (translate(code) or "").lower()
+        if len(typed) == 1 and "a" <= typed <= "z":
+            found.setdefault(typed, code)
+    return found
+
+
+def _run_child() -> dict[str, int]:
+    done = subprocess.run(
+        python_command("talkies.keylayout"),
+        capture_output=True,
+        text=True,
+        timeout=READ_TIMEOUT_SECONDS,
+        check=True,
+    )
+    return {str(letter): int(code) for letter, code in json.loads(done.stdout).items()}
+
+
+class KeyLayout:
+    """The layout's letters, read again when the last reading has aged."""
+
+    def __init__(
+        self,
+        read: Callable[[], dict[str, int]] = _run_child,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._read, self._clock = read, clock
+        self._lock = threading.Lock()  # one reading at a time; the others wait for its answer
+        self._letters: dict[str, int] = {}
+        self._read_at: float | None = None
+
+    def _age(self) -> float:
+        return float("inf") if self._read_at is None else self._clock() - self._read_at
+
+    def _refresh(self, older_than: float) -> None:
+        with self._lock:
+            if self._age() <= older_than:
+                return
+            try:
+                self._letters = self._read()
+            except (OSError, ValueError, AttributeError, subprocess.SubprocessError) as exc:
+                # What was read before is still the best guess, and US keys without one.
+                LOG.warning("Could not read the keyboard layout: %s", exc)
+            self._read_at = self._clock()
+
+    def prepare(self) -> threading.Thread | None:
+        """Read the layout in the background, unless that was done a moment ago."""
+
+        if self._age() <= RECENT_SECONDS:
+            return None
+        thread = threading.Thread(
+            target=self._refresh, args=(RECENT_SECONDS,), name="talkies-keylayout", daemon=True
+        )
+        thread.start()
+        return thread
+
+    def key(self, letter: str) -> int:
+        """The key code that types ``letter`` with Command held, now."""
+
+        self._refresh(FRESH_SECONDS)
+        return self._letters.get(letter, US_KEYS[letter])
+
+    def letter(self, code: int) -> str | None:
+        """The letter key ``code`` types with Command, from the last reading: never waits, as
+        the key event tap asks, and macOS drops a tap that is slow."""
+
+        for letter, key in (self._letters or US_KEYS).items():
+            if key == code:
+                return letter
+        return None
+
+
+current = KeyLayout()
+
+
+def _read_layout() -> dict[str, int]:
+    """The letters of the layout in use, from Carbon's input source services. Main thread only."""
+
+    import ctypes
+
+    pointer = ctypes.c_void_p
+    carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
+    foundation = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+    # The layout behind an input method too (Pinyin and Kana type with one).
+    carbon.TISCopyCurrentKeyboardLayoutInputSource.restype = pointer
+    carbon.TISGetInputSourceProperty.restype = pointer
+    carbon.TISGetInputSourceProperty.argtypes = [pointer, pointer]
+    foundation.CFDataGetBytePtr.restype = pointer
+    foundation.CFDataGetBytePtr.argtypes = [pointer]
+    carbon.LMGetKbdType.restype = ctypes.c_uint8
+    carbon.UCKeyTranslate.argtypes = [
+        pointer, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_uint16),
+    ]  # fmt: skip
+    source = carbon.TISCopyCurrentKeyboardLayoutInputSource()
+    data = source and carbon.TISGetInputSourceProperty(
+        source, pointer.in_dll(carbon, "kTISPropertyUnicodeKeyLayoutData")
+    )
+    if not data:
+        return {}
+    layout, keyboard = foundation.CFDataGetBytePtr(data), carbon.LMGetKbdType()
+    display_action, command, no_dead_keys = 3, 1, 1  # kUCKeyActionDisplay, cmdKey >> 8, ...
+
+    def translate(code: int) -> str | None:
+        dead, length = ctypes.c_uint32(0), ctypes.c_ulong(0)
+        typed = (ctypes.c_uint16 * 8)()
+        failed = carbon.UCKeyTranslate(
+            layout, code, display_action, command, keyboard, no_dead_keys,
+            ctypes.byref(dead), len(typed), ctypes.byref(length), typed,
+        )  # fmt: skip
+        return None if failed else "".join(chr(unit) for unit in typed[: length.value])
+
+    return letters_by_key(translate)
+
+
+if __name__ == "__main__":
+    sys.stdout.write(json.dumps(_read_layout()))
