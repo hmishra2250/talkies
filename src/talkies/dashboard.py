@@ -26,6 +26,7 @@ from . import (
     earlier_text,
     exports,
     files,
+    found,
     gnome_window,
     notefile,
     outbound,
@@ -329,11 +330,20 @@ class _DashboardContext:
                 raise DashboardError(HTTPStatus.BAD_REQUEST, "Not a date: before_at") from None
             filters["before_at"] = before_at
         rows = self.store.search(
-            limit=limit + 1, query=query, status=status, before_id=before_id, **filters
+            limit=limit + 1,
+            query=query,
+            status=status,
+            before_id=before_id,
+            about=True,
+            **filters,
         )
         has_more = len(rows) > limit
         rows = rows[:limit]
         items = [_normalise_transcript(row) for row in rows]
+        if query:
+            # Only the rows sent are read for this, not all the search looked through.
+            for item in items:
+                item["found"] = found.found(item, query)
         return {
             "items": items,
             "count": len(items),
@@ -1807,8 +1817,17 @@ def _for_window(metadata: dict[str, object]) -> dict[str, object]:
     return out
 
 
+# What earlier_text.shown and notefile.summary_is_stale read of an item's metadata.
+_LOOKED_AT = ("spoken_edit", "summary", "summary_basis")
+
+
 def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
-    metadata = _for_window(_parse_metadata(row))
+    parsed = _parse_metadata(row)
+    metadata = _for_window(parsed)
+    # Only what these two look at: an hour's meeting takes milliseconds to parse each time, and
+    # a search shows forty of them.
+    looked_at = {key: parsed[key] for key in _LOOKED_AT if key in parsed}
+    small = {**row, "metadata_json": json.dumps(looked_at)}
     text = str(row.get("text") or "")
     status = str(row.get("status") or metadata.get("status") or _default_status(row))
     audio_path = row.get("audio_path")
@@ -1829,9 +1848,9 @@ def _normalise_transcript(row: dict[str, object]) -> dict[str, object]:
         "app_name": str(row["app_name"]) if row.get("app_name") else None,
         "raw_text": str(row["raw_text"]) if row.get("raw_text") else None,
         "edited": bool(row.get("edited_at")),
-        "shown": earlier_text.shown(row),  # comes back with a button that replaces the text
+        "shown": earlier_text.shown(small),  # comes back with a button that replaces the text
         # Its write-up was made from a transcript corrected since (notefile.summary_is_stale).
-        "summary_stale": notefile.summary_is_stale(row),
+        "summary_stale": notefile.summary_is_stale(small),
         "folder_id": int(row["folder_id"]) if row.get("folder_id") is not None else None,
         "folder": str(row["folder_name"]) if row.get("folder_name") else None,
     }
@@ -1869,7 +1888,7 @@ def _duration_seconds(row: dict[str, object], metadata: dict[str, object]) -> fl
 
 
 def _word_count(text: str) -> int:
-    return len([word for word in text.split() if word.strip()])
+    return len(text.split())
 
 
 def _is_local_host(value: str, port: int) -> bool:

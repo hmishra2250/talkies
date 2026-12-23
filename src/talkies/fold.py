@@ -14,8 +14,9 @@ import re
 import unicodedata
 
 # The blocks of combining accents: Combining Diacritical Marks (and its Extended and
-# Supplement), for Symbols, and Half Marks.
-_ACCENTS = re.compile("[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]")
+# Supplement), for Symbols, and Half Marks. Also half an emoji, left where a text was cut in
+# two: SQLite takes no text that holds one, nor a search for it.
+_ACCENTS = re.compile("[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯\ud800-\udfff]")
 
 
 def fold(text: str) -> str:
@@ -25,6 +26,17 @@ def fold(text: str) -> str:
         return text.lower()
     folded = unicodedata.normalize("NFKC", text).casefold()
     return unicodedata.normalize("NFC", _ACCENTS.sub("", unicodedata.normalize("NFD", folded)))
+
+
+# What the window shows of a line of Markdown is the line without these (markdown() in writeups.js).
+_MARKS = re.compile(r"^\s*(?:[-*]\s+(?:\[[ xX]\]\s*)?|#+\s+)|\*\*")
+
+
+def plain_lines(notes: object) -> list[str]:
+    """Written notes as they read in the window, line by line, for a search to look through."""
+
+    lines = (" ".join(_MARKS.sub("", raw).split()) for raw in str(notes or "").splitlines())
+    return [line for line in lines if line]
 
 
 def fold_find(text: str, query: str) -> tuple[int, int] | None:

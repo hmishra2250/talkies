@@ -1724,6 +1724,135 @@ return { past, history: items.map((item) => words(histRow(item, { selectable: tr
     ]
 
 
+def test_a_row_shows_where_a_search_found_its_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const voices = {};
+["Ana", "Ben", "Cy", "Priya <P>"].forEach((name, i) => { voices[`them-${i + 1}`] = { name }; });
+const titled = { metadata: { title: "Board", voices } };
+const row = (found, extra = titled) =>
+  histRow(meeting(1, { ...extra, found }), { selectable: true })
+  .match(/<span>(<span class="say">.*)<\\/span><span class="tm">/)[1];
+const words = { where: "words", passage: ["…ask the ", "<harbour>", " office…"] };
+const said = { mode: "dictation", app_name: "Mail" };
+return {
+  words: row(words),
+  title: row({ where: "title", passage: ["", "Bo", "ard"] }),
+  name: row({ where: "name", passage: ["", "Priya", " <P>"] }),
+  notes: row({ where: "notes", passage: ["Ilse ", "writes", ""] }),
+  mine: row({ where: "mine", passage: ["ring the ", "painter", ""] }),
+  untitled: row(words, {}),
+  failed: row(words, { ...titled, status: "failed" }),
+  dictation: row(words, said),
+  heard: row({ where: "heard", passage: ["to ", "tie oh", ""] }, said),
+};
+""",
+    )
+    small = '</span><span class="app-n">'
+    third = '</span><span class="begins found">'
+    match = '…ask the <mark class="at">&lt;harbour&gt;</mark> office…'
+    people = "1 min, with Ana, Ben, Cy and 1 more"
+    begins = '</span><span class="begins">meeting 1</span>'
+    assert result["words"] == f'<span class="say">Board{small}{people}{third}{match}</span>'
+    assert result["title"] == (
+        f'<span class="say"><mark class="at">Bo</mark>ard{small}{people}{begins}'
+    )
+    # The one looked for is named first, not among the "1 more".
+    assert result["name"] == (
+        f'<span class="say">Board{small}1 min, with <mark class="at">Priya</mark> &lt;P&gt;, Ana, '
+        f"Ben and 1 more{begins}"
+    )
+    assert result["notes"].endswith(f'{third}Ilse <mark class="at">writes</mark></span>')
+    assert result["mine"].endswith(
+        f'{third}My notes: ring the <mark class="at">painter</mark></span>'
+    )
+    assert result["untitled"].startswith(f'<span class="say">{match}{small}')
+    assert "begins" not in result["untitled"]
+    assert result["failed"].endswith(f"{third}{match}</span>")
+    assert result["dictation"] == f'<span class="say">{match}{small}Mail</span>'
+    assert result["heard"].endswith(f'{third}Heard “to <mark class="at">tie oh</mark>”</span>')
+
+
+def test_a_meetings_pane_shows_ones_own_notes(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const pane = (metadata, extra = {}) => detailCard(meeting(1, { metadata, ...extra }));
+return {
+  mine: pane({ notes: "ring <Ana>\\n- the painter" }),
+  none: pane({ notes: "  " }),
+  dictation: pane({ notes: "ring" }, { mode: "dictation" }),
+};
+""",
+    )
+    assert (
+        '<div class="sect">My notes</div><div class="summary"><p>ring &lt;Ana&gt;</p>'
+        '<ul><li>the painter</li></ul></div><div class="sect">Transcript</div>'
+    ) in result["mine"]
+    assert "My notes" not in result["none"] + result["dictation"]
+    assert "Transcript</div>" not in result["none"]
+
+
+def test_a_searched_item_opens_where_the_words_were_found(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + """
+const segments = [
+  { start: 0, end: 4, speaker: "them", text: "Good morning." },
+  { start: 1800, end: 1806, speaker: "them", text: "Ask the harbour office." },
+];
+const at = { kind: "said", start: 1800, end: 1806, speaker: "Them" };
+const items = [
+  meeting(2, { metadata: { segments } }),
+  { ...meeting(1), mode: "dictation", text: "The harbour is shut" },
+];
+const places = { 2: at, 1: { kind: "text", quote: "harbour" } };
+H.routes["/api/history"] = ({ query }) => ({
+  ok: true,
+  items: items.map((item) => (query.get("query")
+    ? { ...item, found: { where: "words", passage: ["", "harbour", ""], at: places[item.id] } }
+    : item)),
+});
+const marked = () => region("detail").innerHTML.match(/<mark class="at">[^<]*/g) || [];
+// The harness finds no marks by class: the pane's spot stands in for it.
+const seen = [];
+const spot = { focus: () => seen.push("focus"), scrollIntoView: () => seen.push("scroll") };
+const show = () => {
+  seen.length = 0;
+  showMoment({ querySelector: () => spot });
+  return [...seen];
+};
+go("history");
+await H.advance(0);
+const before = marked();
+talkiesTool("hist-query", "harbour");
+await H.advance(1000);
+const typed = { marked: marked(), moves: show(), again: show() };
+await loadHistory({ reset: true }); // a new item arrives meanwhile
+const refreshed = show();
+await click({ action: "select", id: "1" });
+const selected = { marked: marked(), moves: show() };
+talkiesTool("hist-query", "");
+await H.advance(1000);
+return { before, typed, refreshed, selected, cleared: marked(), at: S.at };
+""",
+    )
+    assert result["before"] == []
+    # The pane goes to the match, and the focus stays in the search.
+    assert result["typed"] == {
+        "marked": ['<mark class="at">Ask the harbour office.'],
+        "moves": ["scroll"],
+        "again": [],
+    }
+    assert result["refreshed"] == []  # the reader stays where they have scrolled to
+    assert result["selected"] == {"marked": ['<mark class="at">harbour'], "moves": ["scroll"]}
+    assert result["cleared"] == [] and result["at"] is None
+
+
 def test_while_a_meeting_records_it_comes_before_the_question_about_past_ones(
     tmp_path: Path,
 ) -> None:
@@ -1950,6 +2079,7 @@ return {
   note: html.includes("Invited: Ben Okafor."),
   sent: H.sent("/api/transcripts/7/voices").map((request) => request.body),
   pure: invitedNames({ attendees: [{ name: "Ana Lopez" }] }, {}),
+  cut: invitedNames({ attendees: [{ name: `${"a".repeat(59)}😀 Lopez` }] }, {}).invited,
 };
 """,
     )
@@ -1959,6 +2089,7 @@ return {
         "note": True,
         "sent": [{"voice": "them-2", "name": "Ben Okafor"}],
         "pure": {"invited": ["Ana Lopez"], "byVoice": {"them": "Ana Lopez"}},
+        "cut": ["a" * 59 + "😀"],  # an emoji whole, or not at all
     }
 
 

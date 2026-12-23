@@ -30,6 +30,16 @@ def test_fold_ignores_case_accents_and_compatibility_forms() -> None:
     assert fold("नमस्ते") == "नमस्ते"
 
 
+def test_half_an_emoji_is_left_out_of_what_is_compared(tmp_path: Path) -> None:
+    assert fold("Zoë \ud83d") == "zoe " and fold("Zoë 😀") == "zoe 😀"
+    assert fold_find("Zoë \ud83dMarsh", "marsh") == (5, 10)
+    store = TranscriptStore(tmp_path / "history.sqlite3")
+    said = {"text": "Good 😀 morning", "audio_path": None, "note_path": None, "metadata": {}}
+    store.save(mode="dictation", **said)
+    assert len(store.search(query="morning\ud83d")) == len(store.search(query="😀")) == 1
+    assert store.search(query="\ud83d") == []
+
+
 def test_fold_find_points_into_the_original_text() -> None:
     text = "Then Élodie approved the contract"
     start, end = fold_find(text, "elodie")
