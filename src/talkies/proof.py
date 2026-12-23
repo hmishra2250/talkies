@@ -24,6 +24,7 @@ from collections import OrderedDict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import pairwise
 from threading import Lock
 from typing import Any
 
@@ -50,6 +51,8 @@ ALL = 0.8
 LOOKED_AT = 0.25
 # What it has to hold where the write-up itself gives its time.
 STAMPED = 0.3
+# What two words alone have to hold of a line.
+SPARSE = 0.78
 # Two words do for "I'll write one page", said by whoever is to do it, at this share.
 PROMISED = 0.52
 # What a word is worth that is said just beside a passage, not in it.
@@ -73,6 +76,11 @@ _SENTENCE_END = re.compile(r"(?<=[.!?।])(?<!\b[A-Z]\.)(?<!\be\.g\.)(?<!\bi\.e\
 _BULLET = re.compile(r"^(\s*(?:[-*+•]|\d+[.)])\s+(?:\[[ xX]?\]\s*)?)(.*)$")
 _HEADING = re.compile(r"#{1,6} |(\*\*|__)[^*_]+\1:?$")
 _LEAD = re.compile(r"^\s*(?:\*\*|__)([^*_]{1,40}?):?(?:\*\*|__):?\s*")
+# "Thirty-four paid, and six haven't yet": the no is about the second part alone.
+_CLAUSES = re.compile(
+    rf"{_SENTENCE_END.pattern}|;\s|,\s(?=(?:and|but|so)\s)"
+    r"|\s(?=(?:and|but) (?:I|we|you|he|she|it|they|nobody)\b)"
+)
 _PARTS = re.compile(r"[,;:–—]\s|\b(?:and|but|although|while|then|so|if)\b", re.IGNORECASE)
 _STAMP = re.compile(r"\s*[\[(](\d{1,2}(?::\d{2}){1,2})[\])]")
 _OWNER = re.compile(r"^([^\W\d_][\w.'’-]*(?: [^\W\d_][\w.'’-]*){0,2}):\s+(?=\S)")
@@ -92,7 +100,7 @@ _GENERIC = frozenset(
         " member participant speaker expres rais explain clarif outlin highlight emphasiz"
         " good great nice fine big small littl lot kind way really right sur easy hard long short"
         " peopl person day part whol few first second next everyon everybod stay remain move start"
-        " try question answer number"
+        " try question answer number ask"
     )
 )
 _AGAINST = re.compile(
@@ -114,6 +122,26 @@ _SETTLED = re.compile(
     r"|do it|it is|good idea|exactly|deal|perfect|done)\b",
     re.IGNORECASE,
 )
+_WONDERS = re.compile(
+    r"\b(?:ask(?:s|ed|ing)?|wonder(?:s|ed|ing)?|wants? to know|not sure|don't know)\b.*"
+    r"\b(?:whether|if|who|what|when|how)\b",
+    re.IGNORECASE,
+)
+_YES = re.compile(
+    r"\W*(?:(?:well|oh|and|so|then|hm+|i think|i'd say),? )*"
+    r"(?:yes|yeah|yep|okay|ok|sure|fine|agreed|right|good|great|perfect|exactly|please|of course"
+    r"|absolutely|definitely|makes sense|let's|do|then|we do|we should|we will|we'll|deal|true|i'd"
+    r"|works for me|go|take|\w+ it is)\b",
+    re.IGNORECASE,
+)
+_NOT_YET = re.compile(
+    r"\b(?:don't know|not yet|not sure|let me (?:look|check|think|see|ask)|leave (?:it|them|that)"
+    r"|later|depends|rather not|no|before we|until|unless|(?:I'll|we'll|let me) ask)\b",
+    re.IGNORECASE,
+)
+_WITHOUT = re.compile(r"\b(?:without|no)\s+(?:the |an? |any )?([^\W\d_]+)", re.IGNORECASE)
+_OUT = re.compile(r"\b(?:goes|out|cut|skip\w*|leave|gone|rid|instead)\b", re.IGNORECASE)
+_HALVES = re.compile(r"[.,;:!?]\s")
 _TAKEN = re.compile(r"\b(?:I'll|I will|I can|I'm going to|I am going to|let me)\b", re.IGNORECASE)
 
 
@@ -121,6 +149,14 @@ _PROMISED = re.compile(
     r"\b(?:I'll|I will|I can|I'm going to|let me|I should|I need to|I still need|I have to"
     r"|we'll|we will|we need|we should|we have to|let's|will|please|needs? to|(?:can|could|would)"
     r" you|you (?:do|take|can|should|need|have)|will do|on it|yes|sure|okay)\b",
+    re.IGNORECASE,
+)
+# What somebody says who takes something on, or was asked to and agrees.
+_COMMITS = re.compile(
+    r"\b(?:I'll|I will|I can|I could|I'm going to|I am going to|let me|I should|I need to|I have to"
+    r"|I must|I want to|I'd|I still|I promise|we'll|we will|we need|we should|we have to|let's"
+    r"|I (?:re)?(?:do|take|get|make|send|order|write|bring|call)|leave it to me|on it|will do"
+    r"|yes|yeah|sure|okay|ok|of course|gladly|consider it)\b",
     re.IGNORECASE,
 )
 _ASKED = re.compile(r"\b(?:can|could|will|would) you\b|, you \w+|\bplease\b", re.IGNORECASE)
@@ -264,6 +300,17 @@ _SCALES = {
     **{"thousand": 1e3, "k": 1e3, "lakh": 1e5, "lakhs": 1e5, "crore": 1e7, "crores": 1e7},
     **{"million": 1e6, "m": 1e6, "mn": 1e6, "billion": 1e9, "bn": 1e9},
 }
+_OFTEN = {"once", "twice", "times", "hundred", "euros", "dollars", "days", "hours"}
+_PERIODS = {"day", "week", "month", "quarter", "year"}
+_EACH = {"a", "an", "each", "every", "per"}
+_EACH_TOO = {
+    "daily": "each day",
+    "weekly": "each week",
+    "monthly": "each month",
+    "quarterly": "each quarter",
+    "yearly": "each year",
+}
+_JOINS = {"and", "or", "to", "until", "till", "through"}
 _MONTHS = "january february march april may june july august september october november december"
 _DAYS = "monday tuesday wednesday thursday friday saturday sunday"
 _DATES = {
@@ -330,10 +377,34 @@ class _Facts:
         return not counts or not here or bool(named & here) or dated
 
 
-_COUNTS = frozenset([*_ONES, *_ORDINALS, *_TENS, *_DATES, *_SCALES, "quarter", "dozen", "hundred"])
+_COUNTS = frozenset(
+    [
+        *_ONES,
+        *_ORDINALS,
+        *_TENS,
+        *_DATES,
+        *_SCALES,
+        "quarter",
+        "dozen",
+        "hundred",
+        "each",
+        "every",
+        "once",
+        "twice",
+        "daily",
+        "weekly",
+        "monthly",
+        "quarterly",
+        "yearly",
+    ]
+)
 _LETTERS = re.compile(r"\d|[^\W\d_]+")
 
 
+_MONTH_NAMES = frozenset(_MONTHS.split())
+
+
+@lru_cache(maxsize=30_000)
 def _facts(text: str) -> _Facts:
     if not any(  # as in most of what is said
         word in _COUNTS or word.isdigit() for word in _LETTERS.findall(text.casefold())
@@ -384,6 +455,25 @@ def _facts(text: str) -> _Facts:
             found.of.add((value, _DATES[following[0]]))
         elif following and (following[0] in _UNITS or _tells(_key(following[0]), following[0])):
             found.of.add((value, _UNITS.get(following[0]) or _key(following[0])))
+    for at, word in enumerate(low):
+        if word in _EACH:
+            unit = next((one for one in low[at + 1 : at + 3] if one != "single"), "")
+            before = low[at - 1] if at else ""
+            often = before in _OFTEN or before[:1].isdigit() or _number(low, at - 1)[0] is not None
+            if unit in _PERIODS and (word not in {"a", "an"} or (at and often)):
+                found.dates.add(f"each {unit}")
+        elif word in _EACH_TOO:
+            found.dates.add(_EACH_TOO[word])
+    for (_first, after, one), (first, _after, other) in pairwise(spots):
+        # "The sixth and seventh of June": both are of June.
+        between = [word for word in low[after:first] if word != "the"]
+        if between == ["of"]:
+            found.of.add((one, f"of {other:g}"))
+        if first > after and len(between) == 1 and between[0] in _JOINS:
+            for a, b in ((one, other), (other, one)):
+                found.of |= {
+                    (b, what) for value, what in found.of if value == a and what in _MONTH_NAMES
+                }
     return found
 
 
@@ -512,6 +602,7 @@ class _Claim:
     against: bool
     pairs: set[tuple[str, str]]
     times: list[float]
+    denied: frozenset[str]  # what it says there is none of: "without fish"
     common: frozenset[str]  # those of its words that say little by themselves
     parts: bool  # says two things: "the date stays, and Ines shows the screens"
 
@@ -541,6 +632,7 @@ class _Window:
     missing: frozenset[Any] = frozenset()
     beside: bool = False  # a fact stands just beside it
     answer: int = 0  # the last sentence, or the one after it that answers it
+    wrong: bool = False  # it gives another number, or another "once a ..." than the line
     stamped: bool = False  # the write-up itself gives this moment
     promised: bool = True  # somebody takes it on there, or is asked to: for an action item
     unsure: bool = False  # a name nobody can check: the voice there has none
@@ -640,6 +732,12 @@ class Transcript:
             bool(_AGAINST.search(_plain(text))),
             set(pairs),
             times,
+            frozenset(
+                key
+                for ruled in _WITHOUT.findall(_plain(text))
+                for key in _keys(ruled)[0]
+                if key in terms and key not in common
+            ),
             common,
             bool(_PARTS.search(text)),
         )
@@ -758,6 +856,7 @@ class Transcript:
 
         credit: dict[Any, dict[int, float]] = {key: self._holding(key) for key in claim.terms}
         weight: dict[Any, float] = dict(claim.terms)
+        telling = [key for key in claim.terms if key not in claim.common]
         for number in claim.facts.numbers:
             credit[number] = {
                 at: 1.0
@@ -767,10 +866,24 @@ class Transcript:
         for date in claim.facts.dates:
             credit[date, "date"] = {at: 1.0 for at in self.counting if date in self.facts[at].dates}
         for key, plain in claim.names.items():
-            credit[key, "name"] = self._named_in(key, plain)
+            credit[key, "name"] = {
+                at: how
+                for at, how in self._named_in(key, plain).items()
+                # Said by them, but about something else, it isn't about them.
+                if how > BY_THEM
+                or any(at in credit[term] for term in telling)
+                or any(self._spoken_to(near, credit, telling) for near in (at - 1, at + 1))
+            }
         for key in credit:
             weight.setdefault(key, self.hard)
         return credit, weight
+
+    def _spoken_to(self, at: int, credit: dict[Any, dict[int, float]], telling: list[str]) -> bool:
+        """Whether a sentence of the line is said to somebody: "I'll send you the numbers"."""
+
+        if not 0 <= at < len(self.said) or not any(at in credit[term] for term in telling):
+            return False
+        return re.search(r"\byou\b", self.said[at].text, re.IGNORECASE) is not None
 
     def _beside(self, places: Iterable[int], first: int, last: int) -> bool:
         reach = range(first - NEAR_PIECES, last + NEAR_PIECES + 1)
@@ -791,9 +904,15 @@ class Transcript:
         else:
             names = set()
         against = [key for key in missing if key not in names]
-        against += self._contradicted(claim, first, last)
+        contradicted = self._contradicted(claim, first, last)
+        against += contradicted
+        window.wrong = bool(contradicted)
+        against += [("denied", key) for key in claim.denied if not self._denied(key, first, last)]
+        against += self._astray(claim, window)
         # What was asked isn't settled before it is answered: the answer is heard too.
         window.answer = self._answered(last)
+        if claim.owner:
+            window.answer = self._taken_up(claim, first, window.answer)
         if claim.owner and not self._by(claim, first, window.answer):
             if self._unnamed(first, last) and claim.owner != "you":
                 window.unsure = True
@@ -804,9 +923,45 @@ class Transcript:
                 _PROMISED.search(_plain(self.said[at].text))
                 for at in range(first, window.answer + 1)
             )
-        if kind == "decisions" and self._open(first, window.answer):
-            against.append("settled")
+        if self._open(claim, first, window.answer):
+            if kind == "decisions":
+                against.append("settled")
+            window.unsure = window.unsure or kind == ""
         window.missing = frozenset(against)
+
+    def _denied(self, key: str, first: int, last: int) -> bool:
+        """Whether something the line does without is turned down there: "no fish", "the fish
+        goes", and not "keep the lamb"."""
+
+        return any(
+            key in _keys(clause)[0] and (_AGAINST.search(clause) or _OUT.search(clause))
+            for at in range(first, last + 1)
+            for clause in _HALVES.split(_plain(self.said[at].text))
+        )
+
+    def _astray(self, claim: _Claim, window: _Window) -> list[Any]:
+        """Numbers and dates of the passage said well before or after its words, as of something
+        else: "I'll do it on Monday" and, four sentences on, "when she starts"."""
+
+        inside = range(window.first, window.last + 1)
+        words = [
+            at
+            for at in inside
+            if any(at in self._holding(key) for key in claim.terms if key not in claim.common)
+        ]
+        if not words:
+            return []
+        found = []
+        for key in window.held:
+            if key in claim.terms or (isinstance(key, tuple) and key[1] == "name"):
+                continue
+            if isinstance(key, tuple):
+                spots = [at for at in inside if key[0] in self.facts[at].dates]
+            else:
+                spots = [at for at in inside if key in self.facts[at].numbers]
+            if spots and min(abs(at - word) for at in spots for word in words) > NEAR_PIECES:
+                found.append(key)
+        return found
 
     def _settled(self, claim: _Claim, kind: str, first: int, last: int) -> float:
         """What speaks for one of two places as good: words of the line side by side, the promise
@@ -854,11 +1009,29 @@ class Transcript:
             after if any("?" in text for text in turn) and self._near(after, last, last) else last
         )
 
-    def _open(self, first: int, last: int) -> bool:
-        """Whether something was only put forward there, and nobody said yes to it."""
+    def _open(self, claim: _Claim, first: int, last: int) -> bool:
+        """Whether something was only put forward or asked there, and nobody said yes to it."""
 
-        text = " ".join(_plain(self.said[at].text) for at in range(first, last + 1))
-        return bool(_PUT_FORWARD.search(text)) and not _SETTLED.search(text)
+        said = [_plain(self.said[at].text) for at in range(first, last + 1)]
+        text = " ".join(said)
+        if _PUT_FORWARD.search(text) and not _SETTLED.search(text):
+            return True
+        telling = {key for key in claim.terms if key not in claim.common}
+        asked: set[str] = set()
+        stated: set[str] = set()
+        answered = False
+        for sentence in (one for text in said for one in _SENTENCE_END.split(text)):
+            keys = _keys(sentence)[0] & telling
+            if sentence.rstrip().endswith("?") or _WONDERS.search(sentence):
+                asked |= keys
+                answered = answered and not keys
+            else:
+                if not _NOT_YET.search(sentence):
+                    stated |= keys
+                yes = _YES.match(sentence) or claim.facts.dates & _facts(sentence).dates
+                answered = answered or bool(asked and yes and not _NOT_YET.search(sentence))
+        # Asked in most of its words, and answered with neither a yes nor any of them.
+        return len(asked - stated) * 2 >= len(asked | stated) > 0 and not answered
 
     def _long(self, first: int, last: int) -> bool:
         if sum(len(piece.text) for piece in self.said[first : last + 1]) > MAX_CHARS:
@@ -887,15 +1060,51 @@ class Transcript:
         parts = {part for part in claim.owner.split() if len(part) > 1}
         named = self._naming(claim.owner)
         theirs = False
-        for at in range(max(0, first - 1), min(len(self.said), last + 2)):
+        after = last + 1  # all that is said next, by one speaker
+        while after < min(len(self.said), last + 4) and (
+            self.said[after].speaker == self.said[min(last + 1, len(self.said) - 1)].speaker
+        ):
+            after += 1
+        for at in range(max(0, first - 1), min(len(self.said), max(after, last + 2))):
             piece, inside = self.said[at], first <= at <= last
             if piece.speaker == "You" if claim.owner == "you" else parts & self.speakers[at]:
-                about = any(key in self.keys[at] for key in claim.terms if key not in claim.common)
-                theirs = theirs or (inside and (about or bool(_TAKEN.search(_plain(piece.text)))))
+                theirs = theirs or (inside and bool(_COMMITS.search(_plain(piece.text))))
             elif at >= first and self._takes(piece, claim, parts):
                 return False
-            theirs = theirs or at in named
-        return theirs or claim.owner == "you"
+            theirs = theirs or (at in named and self._meant(piece, claim, parts))
+        return theirs or (claim.owner == "you" and self._asked_you(first, last))
+
+    def _taken_up(self, claim: _Claim, first: int, last: int) -> int:
+        """As far as the owner's "I'll ask them", where it comes right after."""
+
+        parts = {part for part in claim.owner.split() if len(part) > 1}
+        theirs = [
+            at
+            for at in range(first, min(len(self.said), last + 3))
+            if (
+                self.said[at].speaker == "You"
+                if claim.owner == "you"
+                else parts & self.speakers[at]
+            )
+            and _TAKEN.search(_plain(self.said[at].text))
+            and self._near(at, first, last)
+        ]
+        return max(last, theirs[0]) if theirs else last
+
+    def _asked_you(self, first: int, last: int) -> bool:
+        return any(
+            self.said[at].speaker != "You" and re.search(r"\byou\b", self.said[at].text, re.I)
+            for at in range(first, last + 1)
+        )
+
+    def _meant(self, piece: Piece, claim: _Claim, owner: set[str]) -> bool:
+        """Whether a sentence with their name is about the line, or said to them: not "I want to go
+        through them with Petra first"."""
+
+        keys = _keys(piece.text)[0]
+        return _calls(piece.text, owner) or any(
+            key in keys for key in claim.terms if key not in claim.common
+        )
 
     def _naming(self, owner: str) -> set[int]:
         """The sentences that say the name of whoever is to do it."""
@@ -922,7 +1131,9 @@ class Transcript:
             if not taken and not asked:
                 continue
             keys, _pairs = _keys(sentence)
-            if not any(key in keys for key in claim.terms if key not in claim.common):
+            about = any(key in keys for key in claim.terms if key not in claim.common)
+            # "I'll call them on Monday" has only the day of "call the band on Monday".
+            if not about and not (taken and claim.facts.dates & _facts(sentence).dates):
                 continue
             named = {part for part in self.people if _key(part) in keys}
             if named & owner:
@@ -950,6 +1161,15 @@ class Transcript:
         counted: dict[str, set[float]] = {}
         for number, what in spoken:
             counted.setdefault(what, set()).add(number)
+        often = {one for one in claim.facts.dates if one.startswith("each ")}
+        heard = {
+            one
+            for at in range(first, last + 1)
+            for one in self.facts[at].dates
+            if one.startswith("each ")
+        }
+        if often and heard and not often & heard:  # "once a month", said "once a quarter"
+            return [(one, "date") for one in often]
         return [
             (number, what)
             for number, what in claim.facts.of
@@ -961,11 +1181,19 @@ class Transcript:
             return True
         if len(one.held) < FEWEST or one.fit < PROBABLE:
             return False
-        turned = self._turned(one, claim)
-        if turned and one.first == one.last:  # it says the opposite, in the same words
+        if self._turned(one, claim) and (
+            one.share < ALL or self._turned(one, claim, outright=True)
+        ):
             return False
-        if one.share < ALL and (turned or not one.promised):
+        if one.share < ALL and not one.promised:
             return False
+        # "The reviewers rejected the paper" is not in "the reviewers want ...": two words of a
+        # line are what it is about, not what it says, unless somebody's promise or a number.
+        # Side by side in both they are a thing's name: "the sign-up page".
+        if len(one.held) == FEWEST and one.share < SPARSE and not claim.owner:
+            together = frozenset().union(*self.pairs[one.first : one.last + 1])
+            if one.beside or not claim.pairs & together:
+                return False
         # Names and dates alone say who and when, not what: it takes three to stand for a line.
         # Nor does one word beside a name: "Ravi" and "launch" are in half of what was said.
         what = [key for key in one.held if not (isinstance(key, tuple) and key[1] == "name")]
@@ -974,20 +1202,23 @@ class Transcript:
             return len(one.held) >= ENOUGH or one.share >= few
         return len(what) >= ENOUGH
 
-    def _turned(self, one: _Window, claim: _Claim) -> bool:
-        """Whether the passage says no to what the line says yes to, or the other way round."""
+    def _turned(self, one: _Window, claim: _Claim, *, outright: bool = False) -> bool:
+        """Whether the passage says no to what the line says yes to, or the other way round.
+        ``outright``: there is nothing of the line in it but the no."""
 
         spoken = [_plain(self.said[at].text) for at in range(one.first, one.last + 1)]
         if claim.against:
-            return not any(_AGAINST.search(text) for text in spoken)
+            return not any(
+                _AGAINST.search(text) or (claim.denied and _OUT.search(text)) for text in spoken
+            )
         no: set[str] = set()
         yes: set[str] = set()
         for text in spoken:
-            for sentence in _SENTENCE_END.split(text):
+            for sentence in _CLAUSES.split(text):
                 said = _keys(sentence)[0] & claim.terms.keys()
                 (no if _AGAINST.search(sentence) else yes).update(said)
         # "Nine use it every day. One uses it less, and two have stopped": "use" is a yes too.
-        return bool(no - yes)
+        return bool(no - yes) and not (outright and yes)
 
     def _two(self, claim: _Claim, windows: list[_Window]) -> list[_Window]:
         """Two passages that hold the line between them: a line of two parts, each with words of
@@ -1000,7 +1231,11 @@ class Transcript:
             *((date, "date") for date in claim.facts.dates),
             *((name, "name") for name in claim.names),
         }
-        usable = [one for one in windows if one.missing <= facts and len(one.held) >= FEWEST]
+        usable = [
+            one
+            for one in windows
+            if one.missing <= facts and len(one.held) >= FEWEST and not one.wrong
+        ]
         ranked = sorted(usable, key=lambda one: -one.score)[:40]
         best: list[_Window] = []
         best_score = 0.0
@@ -1088,7 +1323,7 @@ def _keys(text: str) -> tuple[frozenset[str], frozenset[tuple[str, str]]]:
         keys.add(word.key)
         keys.update(word.parts)
         parts = word.parts if len(word.parts) > 1 else (word.key,)
-        told += [part for part in parts if _tells(part, word.plain)]
+        told += [part for part in parts if _tells(part, part if len(parts) > 1 else word.plain)]
     return frozenset(keys), frozenset(zip(told, told[1:], strict=False))
 
 
