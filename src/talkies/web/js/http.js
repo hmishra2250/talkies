@@ -28,6 +28,12 @@ function showToast(text, tone = "ok", button = "") {
   if (!failed) toastTimer = window.setTimeout(endToast, button ? TOAST_BUTTON_MS : TOAST_MS);
 }
 
+// For who listens to the page instead of seeing it change: a button that says "Copied" for a moment
+// is not read out by itself.
+function tellReader(text) {
+  if (nodes.told) nodes.told.textContent = text;
+}
+
 // How far from the window's foot a message has to stand to leave the item's buttons free, or the
 // player's: 0 where there are none.
 function footHeight() {

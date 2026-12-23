@@ -69,6 +69,8 @@ function goBack() {
   leaveEditing();
   updateHistory();
   renderHeader();
+  nodes.scroller.scrollTop = S.listTop || 0; // the list as it was left, on the row it was left from
+  focusRow();
   return true;
 }
 

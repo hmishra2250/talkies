@@ -175,7 +175,13 @@ function doItem(action, data = {}) {
 }
 
 function focusRow() {
+  if (reading()) return focusItem();
   region("list")?.querySelector(`[data-action="select"][data-id="${S.sel}"]`)?.focus({ preventScroll: true });
+}
+
+// In a narrow window the item is a page of its own: opened, the keys and a screen reader are in it.
+function focusItem() {
+  region("detail")?.querySelector(".det")?.focus({ preventScroll: true });
 }
 
 // The keys of the item shown, wherever on its page the focus is but in a field. Those that press a
@@ -213,16 +219,21 @@ function itemKey(event) {
       return take();
     }
   }
+  if (event.key === "Escape" && reading()) return goBack() && take();
   const row = Boolean(at.closest?.('[data-action="select"]'));
   const free = row || !at.closest?.('button, a, summary, [role="slider"]');
   if (free && moveKey(event)) return true;
   const item = S.hist.items.find((one) => one.id === S.sel);
-  if (!item || S.multi.size > 1 || (narrow() && !S.reading)) return false;
+  // A narrow window's list has no item beside it: the keys are for the row they are pressed on, and
+  // Return and the space bar open it.
+  const alone = narrow() && !S.reading;
+  if (!item || S.multi.size > 1 || (alone && (!row || event.key === "Enter" || event.key === " "))) return false;
   let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === "Delete") key = "Backspace"; // both of a Mac's, and a PC's own
   else if (key === "Backspace" && !mac()) return false;
   const command = shapeKey(item, key) || (key === "m" ? { action: "item-more" } : itemCommands(item).find((one) => one.key === key));
   if (!command || (!free && key.length > 1) || (!free && key === " ")) return false;
+  if (alone && !event.repeat && (command.shape || ["edit", "item-more"].includes(command.action))) showItem(item.id); // where it is done
   if (!event.repeat && !command.busy) doItem(command.action, command.shape ? { shape: command.shape } : {});
   return take();
 }

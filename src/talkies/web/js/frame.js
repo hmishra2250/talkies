@@ -167,7 +167,8 @@ function toolSpec() {
 }
 
 function searchTool(spec) {
-  const input = `<span class="sr-only">Search</span><input type="search" data-input="${spec.action}" placeholder="${esc(spec.placeholder)}" autocomplete="off" spellcheck="false" value="${esc(spec.value)}">`;
+  const placeholder = window.innerWidth < 440 ? "Search" : spec.placeholder; // whole, or shorter
+  const input = `<span class="sr-only">Search</span><input type="search" data-input="${spec.action}" placeholder="${esc(placeholder)}" aria-label="${esc(spec.placeholder)}" autocomplete="off" spellcheck="false" value="${esc(spec.value)}">`;
   return mac() ? `<label class="gcap srch">${svg("search")}${input}</label>` : `<label class="search">${svg("search")}${input}</label>`;
 }
 

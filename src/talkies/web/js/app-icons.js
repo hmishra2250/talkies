@@ -10,7 +10,7 @@ function itemIcon(item) {
   if (item.mode === "meeting") return `<span class="ic sym">${svg("people")}</span>`;
   if (item.mode === "note") return `<span class="ic sym">${svg("note")}</span>`;
   const app = appLabel(item.app_name);
-  return app ? `<span class="ic" data-app="${esc(app)}">${appPicture(app)}</span>` : `<span class="ic sym">${svg("mic")}</span>`;
+  return app ? `<span class="ic" data-app="${esc(app)}" aria-hidden="true">${appPicture(app)}</span>` : `<span class="ic sym">${svg("mic")}</span>`;
 }
 
 function appPicture(app) {

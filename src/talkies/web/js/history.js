@@ -147,6 +147,8 @@ function fillPane(item, chatting = null) {
   if (item && !longOne(item)) loadPeaks(item);
 }
 
+const ROW_NAME = 140; // characters of a dictation that a screen reader says for its row
+
 /* Going from item to item. The words are in the row already, so they are shown at once: only the
    two rows that change are touched, and the pane. */
 function showItem(id, { flying = false } = {}) {
@@ -164,9 +166,11 @@ function showItem(id, { flying = false } = {}) {
   S.backTo = "";
   stopAudio();
   if (S.reading) {
+    S.listTop = nodes.scroller.scrollTop;
     nodes.scroller.scrollTop = 0;
     renderHeader();
     updateHistory(); // last, as it may scroll to where a search found the words
+    if (!document.activeElement?.matches?.(".at")) focusItem();
     return;
   }
   markRows();
@@ -220,7 +224,10 @@ function goToRow(wanted, rows = listRows()) {
   const row = rows[at];
   if (!row) return false;
   const id = Number(row.dataset.id);
-  if (!narrow() && (id !== S.sel || S.multi.size)) showItem(id, { flying: true });
+  if (narrow()) {
+    S.sel = S.anchor = id;
+    markRows();
+  } else if (id !== S.sel || S.multi.size) showItem(id, { flying: true });
   row.focus({ preventScroll: true });
   revealRow(row, at);
   if (at >= rows.length - 8) loadOlder();
@@ -374,8 +381,10 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
   const when = dated && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   if (selectable && notesOnly()) return noteRow(item, { html, line, when, stop });
   const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
+  // What a screen reader says of a long dictation is how it begins, as the row shows it.
+  const name = item.mode === "meeting" || text.length <= ROW_NAME ? "" : ` aria-label="${esc([firstWords(text, ROW_NAME), app, when].join(", "))}"`;
   const attrs = selectable
-    ? `data-action="select" data-id="${item.id}" draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
+    ? `data-action="select" data-id="${item.id}"${name} draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
     : `data-action="open-item" data-id="${item.id}"`;
   return `<button type="button" class="row it${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${itemIcon(item)}<span>${words}</span><span class="tm">${esc(when)}</span></button>`;
 }

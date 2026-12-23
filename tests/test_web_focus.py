@@ -400,3 +400,76 @@ return { refused, again: times - refused, same: page() === drawn,
         "same": True,
         "said": {"text": "Not while recording", "tone": "error"},
     }
+
+
+def test_a_narrow_window_keeps_the_place_and_the_keys_in_its_list(tmp_path: Path) -> None:
+    """Back from a dictation, the list was at its top with the keyboard nowhere, Esc did nothing,
+    and F and Backspace on a row did nothing without a word."""
+
+    result = run_page(
+        tmp_path,
+        DICTATIONS
+        + """
+H.narrow = true;
+updateHistory();
+// The page the tests have finds one element at a time, by its data: the rows and the pane are these.
+const drawnRow = (id) => {
+  const one = row(id);
+  one.closest = (what) => (what.startsWith("[data-action") ? one : null);
+  return one;
+};
+region("list").querySelectorAll = () => items.map((one) => drawnRow(one.id));
+const inside = new H.El("div");
+inside.className = "det";
+const found = pane().querySelector.bind(pane());
+pane().querySelector = (what) => (what === ".det" ? inside : found(what));
+const at = () => document.activeElement?.dataset?.id || document.activeElement?.className || "";
+const key = (key, target = document.activeElement) => {
+  const event = { key, target, preventDefault() { this.defaultPrevented = true; } };
+  itemKey(event);
+  return Boolean(event.defaultPrevented);
+};
+const out = {};
+goToRow(3);
+out.row = [S.sel, S.reading];
+nodes.scroller.scrollTop = 180;
+showItem(S.sel);
+out.opened = [S.reading, at(), nodes.scroller.scrollTop];
+key("Escape");
+out.back = [S.reading, at(), nodes.scroller.scrollTop];
+goToRow(5);
+key("f");
+out.fixing = [S.reading, S.editing, S.sel];
+stopEditing(shownItem());
+key("Escape", document.body);
+out.returnOpensIt = key("Enter", drawnRow(95)); // the row's own button does
+return out;
+""",
+    )
+    assert result == {
+        "row": [97, False],
+        "opened": [True, "det", 0],
+        "back": [False, "97", 180],
+        "fixing": [True, True, 95],
+        "returnOpensIt": False,
+    }
+
+
+def test_a_long_dictation_has_a_short_name_for_a_screen_reader(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        DICTATIONS
+        + """
+const long = { ...item(7), text: "One more word ".repeat(90), app_name: "Slack" };
+const name = (html) => (/ aria-label="([^"]*)"/.exec(html) || [])[1] || "";
+const said = name(histRow(long, { selectable: true }));
+return { short: name(histRow(item(8), { selectable: true })), begins: said.slice(0, 27),
+  whole: said.length < 200, app: said.includes("Slack") };
+""",
+    )
+    assert result == {
+        "short": "",
+        "begins": "One more word One more word",
+        "whole": True,
+        "app": True,
+    }

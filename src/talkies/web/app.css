@@ -1622,7 +1622,18 @@ html[data-skin="gnome"] .it-menu button { height: 32px; font-size: 14px; }
   .page[data-layout="split"] .list { margin: 0; padding: 0; -webkit-mask-image: none; mask-image: none; }
   .it-card { height: auto; }
   .it-bar { position: sticky; bottom: 0; background: var(--solid); border-radius: 0 0 16px 16px; }
+  .det .listen { bottom: 53px; } /* above the item's own buttons, not over them */
+  /* Nothing stands beside the list, so only the row the keys are on is marked. */
+  .row.it[aria-selected="true"]:not(:focus)::before { background: none; }
+  .row.it[aria-selected="true"]:not(:focus)::after, .row.it[aria-selected="true"]:not(:focus) + .row.it::after { background: var(--hair); }
 }
+/* Text made very large in a small window: the toolbar's button is its picture, and nothing runs out. */
+@media (max-width: 460px) {
+  #toolbarLeft + .ttl > #pageSub, [data-region="filter"] ~ [data-action="file-choose"] > span, [data-region="filter"] .gcap > svg:first-child { display: none; }
+  .tools .gcap.srch { flex: 1 1 60px; width: auto; min-width: 0; }
+}
+/* Too low a window for a list of buttons and a player to stay over the words: they scroll. */
+@media (max-width: 719px) and (max-height: 440px) { .det .listen { position: static; } }
 @media (prefers-contrast: more) { :root { --rowsel: color-mix(in srgb, var(--accInk) 30%, transparent); } }
 
 
@@ -1792,6 +1803,7 @@ html[data-aside] .toast { z-index: 60; }
    the page is wide enough the write-up and the transcript stand side by side, each scrolling by
    itself. A voice's colour is --who. */
 .page[data-layout="meeting"] { height: 100%; }
+@media (max-height: 440px) { .page[data-layout="meeting"] { height: 460px; } } /* text made very large: the page scrolls */
 .mt { container: meeting / inline-size; height: 100%; display: flex; flex-direction: column; gap: 12px; }
 .mt-bar { flex: none; display: flex; align-items: center; gap: 8px; }
 .mt-bar > [data-region="mt-tabs"] { flex: none; }

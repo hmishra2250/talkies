@@ -103,6 +103,7 @@ const S = {
   meeting: null, // the past meeting on its own page (meeting.js): { id, item, from, tab, … }
   returning: null, // where Back is taking the reader: { page, top, list, id }
   mtgShape: "",
+  listTop: 0, // and how far down the list was
   reading: false, // at phone width: History shows the selected item's page instead of the list
   arriving: "", // the page an item was opened from, on the way to History
   landing: null, // the item opened from somewhere else, until the keyboard has come to it

@@ -30,7 +30,7 @@ function dueButton(item) {
   if (item.done) return "";
   const open = S.dueOpen === todoKey(item);
   const label = item.due ? `${item.due.says}. Change the day` : "Set the day it is due";
-  return `<button type="button" class="icon-btn due-b" data-action="due-open" data-key="${esc(todoKey(item))}" data-focus="due-${esc(todoKey(item))}" aria-expanded="${open}" aria-label="${esc(label)}" title="${esc(label)} (D)">${svg("calendar")}</button>${open ? dueStrip(item) : ""}`;
+  return `<button type="button" class="icon-btn due-b" data-action="due-open" data-key="${esc(todoKey(item))}" data-focus="due-${esc(todoKey(item))}" aria-expanded="${open}" aria-label="${esc(`${label}: ${item.text}`)}" title="${esc(label)} (D)">${svg("calendar")}</button>${open ? dueStrip(item) : ""}`;
 }
 
 // Today, tomorrow, and the end and the beginning of a week where those are other days.
@@ -50,7 +50,7 @@ function dueStrip(item) {
   if (set && !days.some(([day]) => day === set)) days.push([set, dueDay(set)]);
   const chips = days.map(([day, name]) => `<button type="button" class="chip" data-action="due-set" data-day="${day}" data-focus="due-day-${day}" aria-pressed="${day === set}">${name}</button>`);
   const other = S.dueOther
-    ? `<span class="due-on"><input type="date" class="field" name="day" data-input="due-day" aria-label="Another day"><button type="submit" class="btn" disabled>Set</button></span>`
+    ? `<span class="due-on"><input type="date" class="field" name="day" min="${isoDay(new Date())}" data-input="due-day" aria-label="Another day"><button type="submit" class="btn" disabled>Set</button></span>`
     : '<button type="button" class="chip" data-action="due-other" data-focus="due-other">Another day…</button>';
   const none = item.due ? '<button type="button" class="link" data-action="due-set" data-day="" data-focus="due-none">No day</button>' : "";
   return `<form class="due-set" data-form="todo-due" aria-label="When it is due">${chips.join("")}${other}${none}</form>`;
@@ -65,8 +65,9 @@ function otherDay() {
 // The day typed or picked, read back in words on the button that sets it.
 function sayDay(field) {
   const button = field.form.querySelector('[type="submit"]');
-  button.disabled = !field.value;
-  button.textContent = field.value ? `Set ${dueDay(field.value)}` : "Set";
+  const past = Boolean(field.value) && field.value < isoDay(new Date()); // typed in another order than the box's, often
+  button.disabled = !field.value || past;
+  button.textContent = past ? `${dueDay(field.value)} has passed` : field.value ? `Set ${dueDay(field.value)}` : "Set";
 }
 
 const dueItem = () => (S.todos.items || []).find((item) => todoKey(item) === S.dueOpen);

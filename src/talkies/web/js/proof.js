@@ -100,7 +100,7 @@ function proofIcon(found, place, key) {
   return canPlay(found, place) ? svg(isPlaying(key) ? "pause" : "play") : "";
 }
 
-function proofButton(id, n, { who = false, stop = true, words = "" } = {}) {
+function proofButton(id, n, { who = false, stop = true, words = "", about = "" } = {}) {
   const found = S.proofs.get(id);
   const [place] = found.lines[n].places;
   const key = passageKey(id, n, 0);
@@ -111,7 +111,7 @@ function proofButton(id, n, { who = false, stop = true, words = "" } = {}) {
   const label = [time, speaker].filter(Boolean).join(" ") || (unheard ? "No source" : "Source");
   const name = `proof-${id}-${n}`;
   const named = words ? ` aria-labelledby="${words} ${name}"` : "";
-  return `<button type="button" class="pf-b${place ? "" : unheard ? " none" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span></button>`;
+  return `<button type="button" class="pf-b${place ? "" : unheard ? " none" : " bare"}" id="${name}" data-action="proof" data-id="${id}" data-n="${n}" data-focus="${name}" tabindex="${stop ? 0 : -1}"${place && wordsBeside(id) ? "" : ` aria-expanded="${isHeard(id, n)}"`}${named}>${proofIcon(found, place, key)}<span>${esc(label)}</span>${about ? `<span class="sr-only">, ${esc(about)}</span>` : ""}</button>`;
 }
 
 function proofCard(id, n) {
@@ -179,7 +179,7 @@ function proofOf(item) {
 function proofParts(item) {
   const n = proofOf(item);
   if (n < 0) return { button: "", card: "" };
-  return { button: proofButton(item.meeting_id, n, { who: true }), card: proofCard(item.meeting_id, n) };
+  return { button: proofButton(item.meeting_id, n, { who: true, about: item.text }), card: proofCard(item.meeting_id, n) };
 }
 
 /* ---------- pressing ---------- */

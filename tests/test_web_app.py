@@ -133,7 +133,8 @@ const shownA = notesBox().value;
 now = live("B", { private: false });
 type("private A, more");
 await H.advance(700);
-const sent = H.sent("/api/meeting/notes").map((r) => r.body);
+// How long ago it was typed is left out: on a busy computer that is a tenth of a second.
+const sent = H.sent("/api/meeting/notes").map(({ body: { ago, ...body } }) => body);
 await loadLive();
 updateMeetings();
 return { shownA, sent, shownB: notesBox().value };

@@ -407,6 +407,7 @@ async function copySaid(id) {
   }
   homeCopied = id;
   if (S.page === "home") updatePage();
+  tellReader(`Copied. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
   window.clearTimeout(copiedTimer);
   copiedTimer = window.setTimeout(() => {
     homeCopied = 0;
