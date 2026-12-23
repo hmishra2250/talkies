@@ -1006,8 +1006,8 @@ def save_named_transforms(
 
 @_one_at_a_time
 def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> None:
-    """The [modes] table, one line per mode. A mode written by hand as a table of its own
-    ([modes."Client email"]) becomes a line like the others."""
+    """The [modes] table, one line per mode, in the order the window lists them. A mode written by
+    hand as a table of its own ([modes."Client email"]) becomes a line like the others."""
 
     path = path or config_dir() / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1018,7 +1018,7 @@ def save_modes(modes: dict[str, dict[str, Any]], path: Path | None = None) -> No
         comments = re.search(_LAST_COMMENTS, plain[own.end() : end]) if after else None
         about_next = original[end - len(comments.group(0)) : end] if comments else ""
         original = original[: own.start()] + about_next + original[end:]
-    _atomic_write_toml(path, _with_table(original, "modes", modes))
+    _atomic_write_toml(path, _with_table(original, "modes", modes, in_order=True))
 
 
 def _header(name: str) -> str:
@@ -1071,14 +1071,19 @@ def _toml_key(key: str) -> str:
     return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
 
 
-def _with_table(original: str, name: str, values: dict[str, Any]) -> str:
-    """The file's text with its [name] table of strings (or inline tables) replaced or added."""
+def _with_table(original: str, name: str, values: dict[str, Any], *, in_order: bool = False) -> str:
+    """The file's text with its [name] table of strings (or inline tables) replaced or added: by
+    name, or ``in_order`` as ``values`` has them."""
 
     plain = _plain(original)
     section = re.search(_header(re.escape(name)), plain)
     lines = "".join(
         f"{json.dumps(source, ensure_ascii=False)} = {_toml(target)}\n"
-        for source, target in sorted(values.items(), key=lambda pair: pair[0].casefold())
+        for source, target in (
+            values.items()
+            if in_order
+            else sorted(values.items(), key=lambda pair: pair[0].casefold())
+        )
     )
     if section:
         next_section = re.search(_ANY_SECTION, plain[section.end() :])
