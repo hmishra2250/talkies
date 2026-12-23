@@ -99,6 +99,9 @@ CHANGES_OFF = (
     "“Lets AI assistants rename speakers and add notes”."
 )
 NOTE_CHARS = 10_000  # the most one add_note may add
+# Claude Code puts a result of over 50,000 characters, an hour's call, in a file and shows the
+# model its start, unless the tool says it means to be long. About two hours.
+TRANSCRIPT_CHARS = 100_000
 RECENT_DAYS = 7  # get_decisions, get_action_items and the week prompt, unless asked for more
 MAX_DAYS = 366
 WEEK = "week"
@@ -286,6 +289,7 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
         "annotations": {"title": "Get transcript", **READ_ONLY},
+        "_meta": {"anthropic/maxResultSizeChars": TRANSCRIPT_CHARS},
     },
     {
         "name": "search_transcripts",
