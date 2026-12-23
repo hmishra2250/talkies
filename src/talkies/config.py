@@ -53,8 +53,8 @@ class AudioConfig:
     microphone: str = "auto"
     sample_rate: int = 16000
     channels: int = 1
-    # "auto": the ffmpeg binary on Linux; in-process ("pyav") on macOS, where the ffmpeg
-    # program loses some of the sound. The TALKIES_RECORDER environment variable overrides this.
+    # "auto": the ffmpeg binary where there is one, else (macOS) PyAV in-process. "ffmpeg" or
+    # "pyav" picks one; the TALKIES_RECORDER environment variable overrides this.
     recorder: str = "auto"
 
 

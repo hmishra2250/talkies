@@ -83,7 +83,7 @@ const OPTIONS = {
   notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
   clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
   model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
-  recorder: ["Records with", "Automatic uses the ffmpeg program on Linux, and Talkies’ own recorder on a Mac, where ffmpeg loses some of the sound. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder"]]],
+  recorder: ["Records with", "Automatic uses the ffmpeg program where there is one, else the recorder built into Talkies. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
   sample_rate: ["Sample rate", "The speech models hear 16 kHz; other rates turn off live transcription. Applies at the next recording", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
   channels: ["Microphone channels", "Meetings always record two, you and the call. Applies at the next recording", [[1, "Mono"], [2, "Stereo"]]],
   device: ["Runs Whisper on", "Automatic uses the NVIDIA GPU. Reloads the speech model between recordings", [["auto", "Automatic"], ["cpu", "CPU"], ["cuda", "NVIDIA GPU (CUDA)"]]],

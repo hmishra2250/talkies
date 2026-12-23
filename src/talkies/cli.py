@@ -342,8 +342,8 @@ def _mac_checks(config: Any) -> dict[str, bool]:
 
     recorder = recorder_kind(config.audio)
     checks = {
-        # In-process unless the ffmpeg program was chosen.
-        f"recording ({'built in' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
+        # Without an ffmpeg binary (the packaged app) PyAV records in-process.
+        f"recording ({'PyAV, in-process' if recorder == 'pyav' else 'ffmpeg'})": recorder == "pyav"
         or bool(shutil.which("ffmpeg")),
         "pbcopy": bool(shutil.which("pbcopy")),
         "osascript": bool(shutil.which("osascript")),

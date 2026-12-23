@@ -211,9 +211,9 @@ $foreign"
   cp "$FFMPEG" "$APP/Contents/Helpers/ffmpeg"
   chmod 755 "$APP/Contents/Helpers/ffmpeg"
 else
-  # None needed: Talkies records in-process (talkies/capture.py), and uses an ffmpeg only
-  # when it is chosen in Settings.
-  printf 'No ffmpeg bundled: Talkies records in-process (pass --ffmpeg to bundle one).\n'
+  # None needed: without a binary, Talkies records in-process with PyAV's LGPL FFmpeg
+  # libraries (talkies/capture.py). One found on PATH at run time is still preferred.
+  printf 'No ffmpeg bundled: Talkies records with PyAV in-process (pass --ffmpeg to bundle one).\n'
 fi
 
 step "Bytecode, compiled once (the signed bundle is never written to)"

@@ -1,9 +1,8 @@
-"""Recording in-process, as a Mac does.
+"""Recording in-process with PyAV, for a Mac without an ffmpeg binary (the packaged app).
 
-The microphone comes from Core Audio there (mac_microphone.py), which loses nothing; the ffmpeg
-program and FFmpeg's avfoundation input both drop buffers. Where Core Audio can't open it, and
-on Linux when asked for, FFmpeg's libraries in PyAV's wheel do: the same device names open the
-same microphone.
+The packaged Talkies.app can't carry Homebrew's ffmpeg: it is GPL and loads its libraries from
+/opt/homebrew. PyAV, already installed for faster-whisper, ships LGPL FFmpeg libraries in its
+wheel, avfoundation input included, so the same device names open the same microphone.
 
 PyAVRecorder writes what the ffmpeg command writes (audio.recording_command): a 16-bit PCM
 WAV at the configured rate, grown as audio arrives so the level meter, the silence check and
@@ -236,25 +235,6 @@ class DeviceSource:
         self._container.close()
 
 
-def open_input(device: str, *, sample_rate: int, channels: int) -> Source:
-    """A microphone, or a loopback device: Core Audio's on a Mac, else FFmpeg's."""
-
-    if IS_MACOS:
-        from . import mac_microphone
-
-        try:
-            return mac_microphone.QueueSource(
-                device.removeprefix(":"),
-                sample_rate=sample_rate,
-                channels=channels,
-                core=mac_microphone.CoreAudio(),
-            )
-        except (AudioError, OSError) as exc:
-            # A device named by its number, say. This input loses some of what is said.
-            LOG.warning("Recording through FFmpeg, not Core Audio: %s", exc)
-    return DeviceSource(device, sample_rate=sample_rate, channels=channels)
-
-
 class LateSource:
     """A source opened on a thread of its own: a headset's microphone can take seconds to open,
     and the recording can be stopped, or given another microphone, meanwhile."""
@@ -457,7 +437,7 @@ class PyAVRecorder(AudioRecorder):
         try:
             microphone = LateSource(
                 functools.partial(
-                    open_input,
+                    DeviceSource,
                     self.config.microphone,
                     sample_rate=rate,
                     channels=1 if monitor else channels,
@@ -472,7 +452,7 @@ class PyAVRecorder(AudioRecorder):
                     raise AudioError("The system audio helper has no output")
                 sources.append(PipeSource(tap.stdout, sample_rate=rate))
             elif monitor:
-                sources.append(open_input(monitor, sample_rate=rate, channels=1))
+                sources.append(DeviceSource(monitor, sample_rate=rate, channels=1))
             writer = WavWriter(destination, sample_rate=rate, channels=channels)
         except BaseException:
             for source in sources:
