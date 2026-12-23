@@ -3,6 +3,8 @@
 
     python scripts/release_to_paste.py speech.json --tree . --rounds 10
     python scripts/release_to_paste.py speech.json --tree before=../old --tree after=. --out r.json
+    python scripts/release_to_paste.py speech.json --tree pieces=. --tree whole=. \\
+        --setting 'whole: dictation_text = "whole"' --gap 0.3 0.7
 
 Linux, X11. Each ``--tree`` (a checkout with its own .venv) runs its real daemon, on a screen
 of its own (Xvfb), with sound of its own (a private PulseAudio with one silent output, whose
@@ -15,15 +17,19 @@ which says when it arrived.
 
 Several trees take turns on every clip, in a new order each round, so that whatever else the
 computer is doing falls on all of them alike. A hot or busy computer can be several times
-slower: each dictation is kept with the load and the processor's temperature. On a shared
-computer, run it in turns: ``--minutes 2.5 --out r.json --append`` stops in time and adds to
-what the turns before measured. ``speech.json`` is what `talkies benchmark` reads: a
-list of {"audio": file, "reference": words}; the clips are grouped by length.
+slower: each dictation is kept with the load and the processor's temperature. Nothing is measured
+on battery or while the processor is hot or slowing itself down, and a run stops when that
+begins, unless ``--anyway`` is given; then the report says which numbers not to rely on. The
+table also says how much of the time recorded is in the recording: a fast stop that loses
+audio is no gain. On a shared computer, run it in turns: ``--minutes 2.5 --out r.json --append``
+stops in time and adds to what the turns before measured. ``speech.json`` is what `talkies
+benchmark` reads: a list of {"audio": file, "reference": words}; the clips are grouped by length.
 
 What it leaves out, compared with a real key press: the keyboard's own delay (a few ms, more
 over Bluetooth), the microphone's and PipeWire's buffers, a compositor drawing the text, apps
-slower than a plain text field to take a paste, and people, who don't let go exactly 0.1 s
-after the last word.
+slower than a plain text field to take a paste, and people, who let go sooner or later after
+the last word than ``--gap`` says. With "reloaded", the model's files are still in the disk
+cache, as they may not be after a real half hour.
 """
 
 from __future__ import annotations
@@ -33,12 +39,14 @@ import contextlib
 import ctypes
 import fcntl
 import functools
+import itertools
 import json
 import logging
 import os
 import platform
 import queue
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -53,7 +61,10 @@ from typing import Any
 
 KEY = "Control_R"  # behavior.hold_key's default
 SPEAK_AFTER = 0.3  # from the key going down to the first sound: past the start delay
-RELEASE_AFTER = 0.1  # from the last sound to the key coming up
+GAP = 0.1  # from the last sound to the key coming up, unless --gap says otherwise
+IDLE = 3  # seconds until the model is let go of, for "reloaded"
+LET_GO = "Released the idle speech model's memory"  # what the daemon's log says then
+HOT = 90.0  # degrees Celsius; laptop processors slow themselves down from about 95
 FIELD_TIMEOUT = 60.0
 HTML = "text/html"
 
@@ -122,11 +133,14 @@ def bucket(seconds: float) -> str:
 def summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Median, 95th percentile and each stage's share, for every tree, condition and length."""
 
-    groups: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    groups: dict[tuple[str, str, str, float], list[dict[str, Any]]] = {}
     for row in rows:
-        groups.setdefault((row["tree"], row["condition"], row["length"]), []).append(row)
+        key = (row["tree"], row["condition"], row["length"], row.get("gap", GAP))
+        groups.setdefault(key, []).append(row)
     out = []
-    for (tree, condition, length), found in sorted(groups.items()):
+    for (tree, condition, length, gap), found in sorted(groups.items()):
+        quiet = [row["quiet"] for row in found if row.get("quiet") is not None]
+        heard = [row for row in found if row.get("audio") and row.get("wall")]
         totals = [row["total"] for row in found]
         spent = sum(totals)
         slow = [row for row in found if row["total"] >= percentile(totals, 0.95)]
@@ -135,6 +149,8 @@ def summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "tree": tree,
                 "condition": condition,
                 "length": length,
+                "gap": gap,
+                "quiet": round(percentile(quiet, 0.5), 2) if quiet else None,
                 "dictations": len(found),
                 "median": round(percentile(totals, 0.5), 3),
                 "p95": round(percentile(totals, 0.95), 3),
@@ -156,38 +172,91 @@ def summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "words": sum(row["words"] for row in found),
                 "load": round(percentile([row["load"] for row in found], 0.5), 1),
                 "temperature": max((row.get("temperature") or 0 for row in found), default=0),
+                "captured": round(
+                    sum(row["audio"] for row in heard) / sum(row["wall"] for row in heard), 4
+                )
+                if heard
+                else None,
+                "unfit": sorted({why for row in found for why in row.get("unfit", [])}),
+                "unfit_dictations": sum(bool(row.get("unfit")) for row in found),
             }
         )
     return out
 
 
 def table(groups: list[dict[str, Any]]) -> str:
-    lines = [
-        "| Tree | Condition | Speech | n | Median | p95 | Worst | Free again (median, p95) "
-        "| Word errors | Load | Hottest |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+    lines = []
+    if unfit := [g for g in groups if g["unfit"]]:
+        bad, every = (sum(g[key] for g in unfit) for key in ("unfit_dictations", "dictations"))
+        why = ", ".join(sorted({why for g in unfit for why in g["unfit"]}))
+        lines += [
+            f"NOT RELIABLE, not to be quoted: {bad} of the {every} dictations in the rows marked "
+            f"* were measured with the computer {why}.",
+            "",
+        ]
+    lines += [
+        "| Tree | Condition | Speech | Let go after (measured) | n | Median | p95 | Worst "
+        "| Free again (median, p95) | Word errors | Audio captured | Load | Hottest |",
+        "|---" * 13 + "|",
     ]
     for g in groups:
         errors = f"{100 * g['word_errors'] / g['words']:.2f}%" if g["words"] else "-"
         lines.append(
-            f"| {g['tree']} | {g['condition']} | {g['length']} | {g['dictations']} "
+            f"| {g['tree']}{'*' if g['unfit'] else ''} | {g['condition']} | {g['length']} "
+            f"| {g['gap']:g} s ({'-' if g['quiet'] is None else format(g['quiet'], 'g')}) "
+            f"| {g['dictations']} "
             f"| {g['median']:.2f} s | {g['p95']:.2f} s | {g['worst']:.2f} s "
-            f"| {g['free_again']:.2f} s, {g['free_again_p95']:.2f} s | {errors} | {g['load']} "
+            f"| {g['free_again']:.2f} s, {g['free_again_p95']:.2f} s | {errors} "
+            f"| {'-' if g['captured'] is None else format(g['captured'], '.1%')} | {g['load']} "
             f"| {g['temperature']:.0f} C |"
         )
     lines += ["", "Median ms of each stage (share of all the time spent):", ""]
     lines += ["; ".join(f"{name}: {STAGE_NAMES[name]}" for name in STAGES), ""]
-    lines.append("| Tree | Condition | Speech | " + " | ".join(STAGES) + " | slowest 5% waits on |")
-    lines.append("|---" * (len(STAGES) + 4) + "|")
+    lines.append(
+        "| Tree | Condition | Speech | Let go after | "
+        + " | ".join(STAGES)
+        + " | slowest 5% waits on |"
+    )
+    lines.append("|---" * (len(STAGES) + 5) + "|")
     for g in groups:
         cells = " | ".join(
             f"{1000 * g['stage_median'][name]:.0f} ({100 * g['stage_share'][name]:.0f}%)"
             for name in STAGES
         )
         lines.append(
-            f"| {g['tree']} | {g['condition']} | {g['length']} | {cells} | {g['slowest_stage']} |"
+            f"| {g['tree']} | {g['condition']} | {g['length']} | {g['gap']:g} s | {cells} "
+            f"| {g['slowest_stage']} |"
         )
     return "\n".join(lines)
+
+
+def from_log(text: str) -> dict[str, float | None]:
+    """What the daemon's log says of one dictation: seconds from start to stop (wall), seconds
+    of audio in the file (audio), and how long after the last word it ended (quiet)."""
+
+    def found(pattern: str) -> float | None:
+        match = re.search(pattern, text)
+        return float(match[1]) if match else None
+
+    return {
+        "wall": found(r"Capture stopped .*\bwall_s=([\d.]+)"),
+        "audio": found(r"Capture stopped .*\baudio_s=([\d.]+)"),
+        "quiet": found(r"let go ([\d.]+) s after the last word"),
+    }
+
+
+def settings_for(label: str, labels: list[str], given: list[str]) -> list[str]:
+    """The [behavior] lines for one tree: "name: line" is for the tree of that name only."""
+
+    lines = []
+    for line in given:
+        name, colon, rest = line.partition(":")
+        if colon and name.strip() in labels:
+            if name.strip() == label:
+                lines.append(rest.strip())
+        else:
+            lines.append(line)
+    return lines
 
 
 # ---- inside the daemon ------------------------------------------------------------------------
@@ -331,9 +400,19 @@ class Key:
 class Desktop:
     """One tree's daemon with the screen, sound and bus made for it."""
 
-    def __init__(self, label: str, tree: Path, home: Path, options: argparse.Namespace) -> None:
+    def __init__(
+        self,
+        label: str,
+        tree: Path,
+        home: Path,
+        options: argparse.Namespace,
+        settings: list[str],
+    ) -> None:
         self.label, self.tree, self.home, self.options = label, tree.resolve(), home, options
-        self.trace = home / "trace.jsonl"
+        self.settings = settings
+        self.trace, self.log = home / "trace.jsonl", home / "daemon.log"
+        self._used = 0  # where the log was when the last dictation ended
+        self.idle = 0  # seconds after which the daemon now running lets go of the model
         self._processes: list[subprocess.Popen[Any]] = []
         self.daemon: subprocess.Popen[Any] | None = None
         self.python = str(self.tree / ".venv" / "bin" / "python")
@@ -360,7 +439,6 @@ class Desktop:
             "TALKIES_DASHBOARD_PORT": "0",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
-        self._config()
         self._screen()
         self._start(["dbus-daemon", "--session", "--nofork", f"--address=unix:path={run}/bus"])
         self._start(
@@ -395,11 +473,11 @@ class Desktop:
             "[transcription]",
             f'model = "{o.model}"',
             f'device = "{o.device}"',
-            "model_idle_timeout_seconds = 0",
+            f"model_idle_timeout_seconds = {self.idle}",
             "[behavior]",
             f'hold_key = "{KEY}"',
             'meeting_detection = "off"',
-            *o.setting,
+            *self.settings,
         ]
         (self.home / "config" / "talkies" / "config.toml").write_text("\n".join(lines) + "\n")
 
@@ -446,20 +524,45 @@ class Desktop:
             if name in found:
                 return found
 
-    def start_daemon(self, *, recycled: bool = False) -> None:
-        """Start the daemon (again). ``recycled``: as it restarts itself after half an hour
-        unused, without loading the model until the next key press."""
+    def said(self, since: int) -> str:
+        """The daemon's log from byte ``since`` on."""
 
+        with self.log.open("rb") as handle:
+            handle.seek(since)
+            return handle.read().decode("utf-8", "replace")
+
+    def let_go_of_model(self) -> None:
+        """Wait until the daemon has freed an idle model's memory, as after half an hour."""
+
+        self.start_daemon(idle=IDLE)
+
+        def freed() -> bool:
+            if self.daemon.poll() is not None:
+                raise RuntimeError(f"The daemon ended: see {self.log}")
+            return LET_GO in self.said(self._used)
+
+        try:
+            self._until(freed, 60)
+        except TimeoutError:
+            raise RuntimeError(f"{self.label} never let go of its model; see {self.log}") from None
+
+    def start_daemon(self, *, idle: int = 0) -> None:
+        """Have a daemon running that lets go of the model after ``idle`` seconds unused (0:
+        never); one that already does goes on."""
+
+        if self.daemon is not None and self.idle == idle:
+            return
+        self.idle = idle
+        self._config()
         if self.daemon is not None:
             self.daemon.send_signal(signal.SIGTERM)
             self.daemon.wait(20)
-        env = {**self.env, **({"TALKIES_RECYCLED": "1"} if recycled else {})}
-        log = (self.home / "daemon.log").open("ab")
-        start = log.tell()
+        log = self.log.open("ab")
+        start = self._used = log.tell()
         command = [self.python, __file__, "--role", "service", "--trace", str(self.trace)]
         self.daemon = subprocess.Popen(
-            [*as_a_service(env), *command],
-            env=None if shutil.which("systemd-run") else env,
+            [*as_a_service(self.env), *command],
+            env=None if shutil.which("systemd-run") else self.env,
             stdout=log,
             stderr=log,
             cwd=self.home,
@@ -468,9 +571,9 @@ class Desktop:
 
         def up() -> bool:
             if self.daemon.poll() is not None:
-                raise RuntimeError(f"The daemon ended: see {self.home / 'daemon.log'}")
-            said = (self.home / "daemon.log").read_bytes()[start:]
-            return b"Talkies listening" in said and (recycled or b" Loaded " in said)
+                raise RuntimeError(f"The daemon ended: see {self.log}")
+            said = self.said(start)
+            return "Talkies listening" in said and " Loaded " in said
 
         self._until(up, 120)
         time.sleep(1.0)  # xinput takes a moment to listen
@@ -480,9 +583,11 @@ class Desktop:
         items = [json.loads(line) for line in lines]
         return [item for item in items if item["end"] >= since]
 
-    def dictate(self, audio: Path, clipboard: str) -> dict[str, Any]:
-        """Hold the key, play ``audio`` to the microphone, let go; when everything happened."""
+    def dictate(self, audio: Path, clipboard: str, gap: float = GAP) -> dict[str, Any]:
+        """Hold the key, play ``audio`` to the microphone, let go ``gap`` seconds later; when
+        everything happened."""
 
+        start = self.log.stat().st_size
         self.window.stdin.write(clipboard + "\n")
         self.window.stdin.flush()
         self.event("ready")
@@ -491,7 +596,7 @@ class Desktop:
         subprocess.run(
             ["paplay", "--device=mic", "--latency-msec=20", str(audio)], env=self.env, check=True
         )
-        time.sleep(RELEASE_AFTER)
+        time.sleep(gap)
         load = os.getloadavg()[0]
         released = self.key.send(False)
         pasted = self.event("paste")["at"]
@@ -503,12 +608,16 @@ class Desktop:
         self._until(finished)
         trace = self.read_trace(released)
         done = next(t["end"] for t in trace if t["name"] == "finish")
+        said = self.said(start)
+        self._used = self.log.stat().st_size
         return {
             "total": round(landed["at"] - released, 4),
             "stages": stages(released, trace, pasted, landed["at"]),
             "ready": round(done - released, 4),
             "text": landed["text"],
             "load": round(load, 1),
+            "gap": gap,
+            **from_log(said),
             "trace": [
                 {
                     "name": t["name"],
@@ -586,6 +695,34 @@ def temperature() -> float | None:
     return None
 
 
+def on_mains() -> bool | None:
+    """Whether it runs from the mains; None when it has no such thing to say (a desktop)."""
+
+    mains = Path("/sys/class/power_supply").glob("A*/online")
+    found = [path.read_text().strip() == "1" for path in mains]
+    return all(found) if found else None
+
+
+def slowdowns() -> int:
+    """How often the processor has slowed itself down for its heat since it started."""
+
+    count = 0
+    for path in Path("/sys/devices/system/cpu").glob("cpu[0-9]*/thermal_throttle/*_throttle_count"):
+        with contextlib.suppress(OSError, ValueError):
+            count += int(path.read_text())
+    return count
+
+
+def unfit(mains: bool | None, hottest: float | None, slowed: int) -> list[str]:
+    """Why times measured now would say more about the computer than about Talkies."""
+
+    return [
+        *(["on battery"] if mains is False else []),
+        *(["hot"] if hottest is not None and hottest >= HOT else []),
+        *(["slowing itself down for its heat"] if slowed > 0 else []),
+    ]
+
+
 def earlier(options: argparse.Namespace) -> dict[str, Any]:
     """What --out holds from the turns before, if this run may add to it."""
 
@@ -615,14 +752,12 @@ def computer() -> dict[str, Any]:
         ),
         platform.processor(),
     )
-    supply = Path("/sys/class/power_supply")
-    mains = [p.read_text().strip() == "1" for p in supply.glob("A*/online")]
     return {
         "cpu": cpu,
         "cores": os.cpu_count(),
         "gpu": gpu,
         "system": platform.platform(),
-        "on_mains": all(mains) if mains else None,
+        "on_mains": on_mains(),
     }
 
 
@@ -650,6 +785,62 @@ def errors(reference: str, text: str) -> tuple[int, int]:
     return _edit_distance(said, _tokens(text, unit)), len(said)
 
 
+class Unfit(Exception):
+    """The computer got hot, or was unplugged, in the middle of a run."""
+
+
+def one_round(
+    desktops: list[Desktop],
+    lengths: dict[str, list[dict[str, Any]]],
+    number: int,
+    order: random.Random,
+    options: argparse.Namespace,
+) -> list[dict[str, Any]]:
+    """Every tree dictating one clip of each length, in every condition and with every gap."""
+
+    rows = []
+    asked = itertools.product(options.condition, options.gap, lengths.items())
+    for condition, gap, (length, choices) in asked:
+        clip = choices[number % len(choices)]
+        for desktop in order.sample(desktops, len(desktops)):
+            if condition == "reloaded":
+                desktop.let_go_of_model()
+            else:
+                desktop.start_daemon()
+            time.sleep(options.rest)
+            before, slowed = temperature(), slowdowns()
+            with held(options.lock), busy(os.cpu_count() * 2 if condition == "busy" else 0):
+                clipboard = "rich" if condition == "rich" else "text"
+                row = desktop.dictate(clip["audio"], clipboard, gap)
+            hottest = max(filter(None, [before, temperature()]), default=None)
+            why = unfit(on_mains(), hottest, slowdowns() - slowed)
+            if why and not options.anyway:
+                raise Unfit(", ".join(why))
+            wrong, said = errors(clip["reference"], row["text"])
+            if not options.keep_text:
+                del row["text"]
+            rows.append(
+                {
+                    "tree": desktop.label,
+                    "condition": condition,
+                    "length": length,
+                    "clip": clip["audio"].name,
+                    "errors": wrong,
+                    "words": said,
+                    "temperature": hottest,
+                    "unfit": why,
+                    **row,
+                }
+            )
+            print(
+                f"{number + 1} {desktop.label} {condition} {length} {gap:g} s: "
+                f"{row['total']:.2f} s (load {row['load']})",
+                file=sys.stderr,
+                flush=True,
+            )
+    return rows
+
+
 def run(options: argparse.Namespace) -> dict[str, Any]:
     trees = []
     for given in options.tree or ["."]:
@@ -658,6 +849,8 @@ def run(options: argparse.Namespace) -> dict[str, Any]:
     lengths = clips(options.speech, options.length)
     if not lengths:
         raise SystemExit("No clips of the lengths asked for")
+    if (why := unfit(on_mains(), temperature(), 0)) and not options.anyway:
+        raise SystemExit(f"Not measuring: the computer is {', '.join(why)} (see --anyway)")
     before = earlier(options)
     rows: list[dict[str, Any]] = list(before["dictations"])
     number = before["rounds"]
@@ -667,49 +860,22 @@ def run(options: argparse.Namespace) -> dict[str, Any]:
     desktops: list[Desktop] = []
     try:
         with held(options.lock):
+            labels = [label for label, _ in trees]
             for label, tree in trees:
-                desktops.append(Desktop(label, tree, scratch / label, options))
+                settings = settings_for(label, labels, options.setting)
+                desktops.append(Desktop(label, tree, scratch / label, options, settings))
                 desktops[-1].dictate(next(iter(lengths.values()))[0]["audio"], "text")  # warm
         idle = {desktop.label: desktop.memory() for desktop in desktops}
         for _ in range(options.rounds):
-            if time.monotonic() > ends:  # whole rounds only: every tree has had every clip
+            if time.monotonic() > ends:
                 break
-            for condition in options.condition:
-                for length, choices in lengths.items():
-                    clip = choices[number % len(choices)]
-                    turns = order.sample(desktops, len(desktops))
-                    for desktop in turns:
-                        if condition == "reloaded":
-                            desktop.start_daemon(recycled=True)
-                        time.sleep(options.rest)
-                        with (
-                            held(options.lock),
-                            busy(os.cpu_count() * 2 if condition == "busy" else 0),
-                        ):
-                            row = desktop.dictate(
-                                clip["audio"], "rich" if condition == "rich" else "text"
-                            )
-                        wrong, said = errors(clip["reference"], row["text"])
-                        if not options.keep_text:
-                            del row["text"]
-                        rows.append(
-                            {
-                                "tree": desktop.label,
-                                "condition": condition,
-                                "length": length,
-                                "clip": clip["audio"].name,
-                                "errors": wrong,
-                                "words": said,
-                                "temperature": temperature(),
-                                **row,
-                            }
-                        )
-                        print(
-                            f"{number + 1} {desktop.label} {condition} {length}: "
-                            f"{row['total']:.2f} s (load {row['load']})",
-                            file=sys.stderr,
-                            flush=True,
-                        )
+            try:
+                found = one_round(desktops, lengths, number, order, options)
+            except Unfit as exc:  # whole rounds only: every tree has had every clip
+                stopped = f"Stopped in round {number + 1}, which is left out: the computer is {exc}"
+                print(stopped, file=sys.stderr, flush=True)
+                break
+            rows += found
             number += 1
     finally:
         for desktop in desktops:
@@ -747,7 +913,23 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--model", default="auto")
     parser.add_argument("--device", default="auto")
     parser.add_argument(
-        "--setting", action="append", default=[], help="a [behavior] line, as live_words = true"
+        "--setting",
+        action="append",
+        default=[],
+        help="a [behavior] line, as live_words = true; for one tree only, as name: line",
+    )
+    parser.add_argument(
+        "--gap",
+        type=float,
+        nargs="+",
+        default=[GAP],
+        help="seconds from the end of the clip to letting go (people: see 'let go ... after the "
+        "last word' in their own log)",
+    )
+    parser.add_argument(
+        "--anyway",
+        action="store_true",
+        help="measure on battery or while hot too, and mark the numbers as not reliable",
     )
     parser.add_argument("--rest", type=float, default=2.0, help="seconds before each dictation")
     parser.add_argument("--lock", type=Path, help="a file to flock around each dictation")

@@ -194,8 +194,9 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   `"pauses"` at each pause while it is spoken. A pass under way when the key comes up has to end
   before anything else is transcribed, so a key let go in mid-sentence can wait a little longer.
 - `scripts/release_to_paste.py` measures from the key's release to the text in a field, on
-  Linux/X11, with the real daemon on a private screen, clipboard and microphone; its docstring
-  says what a real key press adds. There is no such measurement for macOS, which has one screen
+  Linux/X11, with the real daemon on a private screen, clipboard and microphone, and how much of
+  the audio the recording kept. It refuses to measure on battery or a hot processor. Its
+  docstring says what a real key press adds. There is no such measurement for macOS, which has one screen
   and one clipboard, the user's own.
 - The meeting recorder uses the default input/output devices selected when recording starts.
 - The daemon handles one recording stop/transcribe operation at a time.
