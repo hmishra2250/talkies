@@ -3200,7 +3200,9 @@ class TalkiesService:
                 sample_rate=active.sample_rate,
                 channels=channels,
             )
-            stalled = written < (elapsed - grace + SILENCE_CHECK_SECONDS) * 0.4
+            stalled = active.growth.stalled(
+                written, elapsed, part=len(active.pauses.gaps), grace=grace
+            )
             if warning is None and (peak < SILENT_PEAK or stalled):
                 warning = MIC_SILENT
             minute = int(elapsed // 60)

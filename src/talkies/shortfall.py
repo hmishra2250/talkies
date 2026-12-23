@@ -9,23 +9,39 @@ takes a moment to open, and a headset's seconds, which is no loss of this kind. 
 doesn't count, nor time asleep (time.monotonic() stands still then). A meeting whose microphone or
 call ended by itself is left alone: the user has been told of that already. Any other recording ends
 where its microphone did (``active.cut_short``), and the pill says that words may be missing.
+
+A microphone can also fail and stay open. One that delivers nothing more leaves a file that had
+stopped growing by the stop. One that delivers exact zeros leaves those at the end: a microphone in
+a quiet room is never that quiet. One muted by its switch is, and looks the same: what was said to
+it is missing just as well, and only its user knows whether that was anything, so it is said to be
+missing maybe. But a microphone that suppresses noise also makes zeros of every pause. There are
+some between the words then, and those at the end are its user's silence.
 """
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .live import wav_data_offset
 from .platform import IS_MACOS
+from .wavparts import JOIN_SECONDS
 
 LOG = logging.getLogger(__name__)
 
 SHARE = 0.02  # missing, of the time recorded, before it is worth saying
 SECONDS = 0.5  # and at the least: a buffer or two is always in flight at the stop
+# Of exact zeros at the end, before they are a microphone that failed or was muted. Longer than a
+# lost ending: somebody who mutes a headset as the last word is over lacks nothing.
+ZEROS_SECONDS = 1.0
+_GATE_SECONDS = 0.1  # of zeros between two words: this microphone makes them of silence
+_GATE_LOOK_SECONDS = 60.0  # how far back such a pause is looked for
 _HEADER_BYTES = 128  # no recorder's WAV header is longer
 
 
@@ -47,6 +63,7 @@ class CaptureClock:
         self._now = now
         self._past = 0.0  # seconds captured in the parts before a pause
         self._heard = False
+        self.idle = 0.0  # seconds the file hadn't grown for when a part ended, the longest
         self._lock = threading.Lock()
         self._part: _Part | None = None
 
@@ -61,7 +78,7 @@ class CaptureClock:
         captured before is gone with it."""
 
         self.stop()
-        self._past, self._heard = 0.0, False
+        self._past, self._heard, self.idle = 0.0, False, 0.0
         self._begin(0)
 
     def resume(self) -> None:
@@ -90,6 +107,8 @@ class CaptureClock:
                 at, held = part.seen
                 self._past += held + self._now() - at
                 self._heard = True
+                with contextlib.suppress(OSError):
+                    self.idle = max(self.idle, time.time() - self.path.stat().st_mtime)
 
     pause = stop
 
@@ -127,6 +146,34 @@ class CaptureClock:
             part.over.wait(pause)
 
 
+@dataclass(slots=True)
+class Growth:
+    """Whether a recording's file grows as it should while it records, looked at now and then.
+    All of these are seconds: ``written`` of audio, ``elapsed`` of recording."""
+
+    STILL_SECONDS = 2.5  # with nothing new in the file, and the microphone has failed
+
+    _part: int = 0  # the pauses before the part looked at
+    _from: tuple[float, float] = (0.0, 0.0)  # written and elapsed as that part was first seen
+    _grew: tuple[float, float] = (0.0, 0.0)  # written, and elapsed when that was new
+
+    def stalled(self, written: float, elapsed: float, *, part: int, grace: float) -> bool:
+        """``grace``: how long a microphone may take to open."""
+
+        if part != self._part:
+            # What a part before the pause lacked (the disk was full) isn't this one's fault.
+            self._part, self._from = part, (written, elapsed)
+        if written != self._grew[0]:
+            self._grew = (written, elapsed)
+        since = elapsed - self._from[1]
+        if since < grace:
+            return False
+        least = (since - grace + self.STILL_SECONDS) * 0.4
+        return written - self._from[0] < least or elapsed - self._grew[1] >= max(
+            grace, self.STILL_SECONDS
+        )
+
+
 class _Part:
     def __init__(self, base: int) -> None:
         self.base = base  # the file's size before it
@@ -161,6 +208,44 @@ def missing(
     }
 
 
+def zeros_at_end(path: Path, since: float = 0.0) -> float:
+    """The seconds of exact zeros a recording ends in, when sound had come and they are a fault
+    (see above), else 0.0. ``since``: where its last part begins, after a pause."""
+
+    import numpy as np
+
+    try:
+        with path.open("rb") as handle:
+            found = wav_data_offset(handle.read(4096))
+            if found is None:
+                return 0.0
+            offset, channels, rate = found
+            frame = 2 * channels
+            whole = (handle.seek(0, 2) - offset) // frame
+            first = min(whole, round(since * rate))
+
+            def samples(begin: int, end: int) -> Any:
+                handle.seek(offset + begin * frame)
+                return np.frombuffer(handle.read((end - begin) * frame), dtype="<i2").reshape(
+                    -1, channels
+                )
+
+            end, sound = whole, None  # the frames up to the last that isn't zero
+            while end > first and sound is None:
+                begin = max(first, end - 10 * rate)
+                loud = np.flatnonzero(samples(begin, end).any(axis=1))
+                end, sound = (begin + int(loud[-1]) + 1, True) if len(loud) else (begin, None)
+            if (whole - end) / rate < ZEROS_SECONDS or (sound is None and not first):
+                return 0.0
+            look = samples(max(first, end - round(_GATE_LOOK_SECONDS * rate)), end)
+    except (OSError, ValueError):
+        return 0.0
+    between = np.diff(np.flatnonzero(look.any(axis=1)))
+    if len(between) and between.max() > _GATE_SECONDS * rate:
+        return 0.0
+    return (whole - end) / rate
+
+
 def words(short: dict[str, float], *, ffmpeg_on_mac: bool) -> tuple[str, str]:
     """(title, text) of the one notification about it."""
 
@@ -190,11 +275,17 @@ def check(
     if active.clock is None:
         return None
     lost = getattr(service.recorder, "lost_seconds", 0.0)
+    zeros = 0.0
+    if active.mode != "meeting":  # whose silent side is told of as it records
+        gaps = [gap["at"] for gap in active.pauses.gaps if gap["at"]]
+        zeros = zeros_at_end(active.path, gaps[-1] + JOIN_SECONDS if gaps else 0.0)
     if audio is not None:
-        audio -= active.pauses.joins  # silence between two parts would hide as much loss
+        audio -= active.pauses.joins + zeros  # silence between two parts would hide as much loss
     stopped = active.mode != "meeting" and (
         any(ending.get("input") == "microphone" for ending in endings)
         or getattr(service.recorder, "was_full", False)
+        or active.clock.idle > SECONDS
+        or zeros > 0
     )
     short = missing(active.clock.seconds, audio, lost=lost, endings=endings, stopped=stopped)
     if short is None:

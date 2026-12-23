@@ -149,7 +149,11 @@ If the microphone delivers silence (muted, or the wrong input device) for 2.5 se
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
 arrives. If the microphone goes while you speak (a headset that drops), the pill says "Mic stopped".
 What was heard until then is pasted or saved, and the pill says **Words may be missing**, unless you
-had finished by then (it went less than half a second before the end).
+had finished by then (it went less than half a second before the end). The same goes for a microphone
+that stays connected and sends nothing more, or only digital silence for the last second or longer. A
+microphone muted by its own switch looks just like that, so if you mute it and go on recording, the
+pill says it too. One that suppresses noise sends digital silence whenever you pause; Talkies hears
+that from the pauses between your words, and says nothing.
 
 If the disk fills up while you speak, the pill says "Disk full" and nothing more is recorded. At the
 end it says how much of the sound was kept, which is in History to transcribe once there is room. If

@@ -33,11 +33,16 @@ LOW = "low"  # never shown on a Mac
 
 class Voice:
     """Speaks in real time, until its microphone is ``gone``. ``quiet``: from when on nothing is
-    said; ``muted``: digital silence."""
+    said; ``muted``: digital silence. Or until it is ``stuck``, and delivers nothing more, or
+    ``dead``, and delivers zeros. ``gated``: it makes zeros of every pause in speech."""
 
-    def __init__(self, *, gone=None, quiet=None, muted=False) -> None:
+    def __init__(
+        self, *, gone=None, quiet=None, muted=False, stuck=None, dead=None, gated=False
+    ) -> None:
         self.began = time.monotonic()
         self.gone, self.quiet, self.muted = gone or threading.Event(), quiet, muted
+        self.stuck, self.dead = stuck or threading.Event(), dead or threading.Event()
+        self.gated = gated
         self.sent = 0
 
     def read(self) -> bytes | None:
@@ -45,11 +50,15 @@ class Voice:
         if self.gone.is_set():
             return None
         count = int(now * 16000) - self.sent
-        if count < 320:
+        if count < 320 or self.stuck.is_set():
             return b""
         at = np.arange(self.sent, self.sent + count) / 16000
         self.sent += count
-        loud = 0.0 if self.muted else 0.3 if self.quiet is None or now < self.quiet else 0.002
+        loud = 0.3 if self.quiet is None or now < self.quiet else 0.002
+        if self.muted or self.dead.is_set():
+            loud = 0.0
+        elif self.gated:  # a breath of 0.2 s in every 0.6 s
+            loud = np.where(at % 0.6 < 0.4, loud, 0.0)
         return (32767 * loud * np.sin(2 * np.pi * 180 * at)).astype("<i2").tobytes()
 
     def flush(self) -> bytes:
@@ -228,6 +237,106 @@ def test_the_end_of_a_long_recording_is_missed_too() -> None:
     ended = [{"input": "microphone"}]
     assert shortfall.missing(3600.0, 3590.0, endings=ended, stopped=True)
     assert shortfall.missing(3600.0, 3599.7, endings=ended, stopped=True) is None
+
+
+# ---- the microphone stays, and its sound doesn't --------------------------------------------------
+
+
+def fails(how: str, seconds: float = 1.4):
+    """Its microphone gets ``stuck`` or goes ``dead``, and ``seconds`` of words go by."""
+
+    event = threading.Event()
+
+    def then() -> None:
+        event.set()
+        time.sleep(seconds)
+
+    return {how: event, "then": then}
+
+
+@pytest.mark.parametrize("how", ["stuck", "dead"])
+def test_a_microphone_that_fails_and_stays_open_is_one_that_stopped(talkies, how) -> None:
+    done = record(talkies, **fails(how))
+    assert done["status"] == "pasted" and talkies.injector.value == "one two three"
+    assert said(talkies) == ("3 words", "Words may be missing")
+    missing = kept(talkies, done)["audio_missing"]
+    assert missing["missing_seconds"] >= 1.2
+    assert missing["recorded_seconds"] > missing["missing_seconds"]
+
+    done = record(talkies, "note", **fails(how))
+    assert done["status"] == "saved" and said(talkies) == ("Words may be missing", "Note saved")
+
+    talkies.transcriber.said = "running late press enter"
+    record(talkies, **fails(how))
+    assert said(talkies) == ("2 words", "Not sent: press Return")
+    assert talkies.injector.submitted == 0
+
+
+@pytest.mark.parametrize("how", ["stuck", "dead"])
+def test_a_command_is_done_and_says_so_too(talkies, monkeypatch, how) -> None:
+    _command_model(monkeypatch, "An answer.")
+    assert record(talkies, "command", **fails(how))["ok"]
+    assert said(talkies) == ("Words may be missing", "Typed")
+
+
+@pytest.mark.parametrize("how", ["stuck", "dead"])
+def test_the_pill_says_so_while_it_records(talkies, how) -> None:
+    begun = []
+
+    def then() -> None:
+        # Minutes of speech before it, which must not hide the seconds without any.
+        begun.append(talkies.active.started_at.timestamp())
+        talkies.check_recording()
+        assert talkies.active.warning is None
+        Recorder.voice[how].set()
+        assert eventually(lambda: talkies.check_recording() or talkies.active.warning, 20)
+        assert talkies.active.warning == "Microphone is silent"
+
+    record(talkies, "note", seconds=5.0, then=then, **{how: threading.Event()})
+    assert ("Microphone is silent", "") in [
+        (pill["message"], pill.get("detail", "")) for pill in talkies.pills
+    ]
+    assert [title for title, _text in talkies.notices] == ["The microphone is silent"]
+
+
+def test_a_microphone_that_makes_zeros_of_silence_is_well(talkies) -> None:
+    """One with noise suppression: its user has only stopped speaking."""
+
+    done = record(talkies, seconds=1.5, gated=True, **fails("dead", 1.5))
+    assert done["ok"] and "audio_missing" not in kept(talkies, done)
+    assert said(talkies)[0] == "3 words" and "missing" not in str(talkies.pills)
+
+
+@pytest.mark.parametrize(
+    ("sound", "since", "missing"),
+    [
+        ([(1, 2.0), (0, 0.8)], 0.0, 0.0),  # muted, as the last word was over
+        ([(1, 2.0), (0, 1.5)], 0.0, 1.5),
+        ([(1, 2.0), (0, 25.0)], 0.0, 25.0),
+        ([(0, 5.0)], 0.0, 0.0),  # it never opened
+        ([(0, 2.0), (1, 2.0), (0, 1.5)], 0.0, 1.5),  # it took its time to
+        ([(1, 1.0), (0, 0.3), (1, 1.0), (0, 1.5)], 0.0, 0.0),  # noise suppressed
+        ([(1, 1.0), (0, 1.0)], 2.0, 0.0),  # stopped while paused: the second is the pause's
+        ([(1, 1.0), (0, 1.0), (1, 1.0), (0, 1.5)], 2.0, 1.5),
+        ([(1, 1.0), (0, 1.0), (0, 3.0)], 2.0, 3.0),  # it didn't open after the pause
+    ],
+)
+def test_which_zeros_are_missing_sound(tmp_path, sound, since, missing) -> None:
+    from talkies.shortfall import zeros_at_end
+
+    path = tmp_path / "a.wav"
+    pcm = b"".join(np.full(round(s * 16000), loud, "<i2").tobytes() for loud, s in sound)
+    path.write_bytes(capture.wav_header(16000, 1) + pcm)
+    assert zeros_at_end(path, since) == pytest.approx(missing, abs=0.01)
+
+
+def test_a_note_stopped_while_it_is_paused_lacks_nothing(talkies) -> None:
+    def pause() -> None:
+        assert talkies.handle({"command": "pause"})["ok"]
+        time.sleep(1.5)
+
+    done = record(talkies, "note", then=pause)  # the pause leaves a second of zeros in the file
+    assert said(talkies)[0] == "Note saved" and "audio_missing" not in kept(talkies, done)
 
 
 # ---- it never began ------------------------------------------------------------------------------
