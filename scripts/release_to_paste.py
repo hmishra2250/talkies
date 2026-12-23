@@ -14,7 +14,10 @@ xdotool all do what they do every day; the text is pasted into a window this scr
 which says when it arrived.
 
 Several trees take turns on every clip, in a new order each round, so that whatever else the
-computer is doing falls on all of them alike. ``speech.json`` is what `talkies benchmark` reads: a
+computer is doing falls on all of them alike. A hot or busy computer can be several times
+slower: each dictation is kept with the load and the processor's temperature. On a shared
+computer, run it in turns: ``--minutes 2.5 --out r.json --append`` stops in time and adds to
+what the turns before measured. ``speech.json`` is what `talkies benchmark` reads: a
 list of {"audio": file, "reference": words}; the clips are grouped by length.
 
 What it leaves out, compared with a real key press: the keyboard's own delay (a few ms, more
@@ -152,6 +155,7 @@ def summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "word_errors": sum(row["errors"] for row in found),
                 "words": sum(row["words"] for row in found),
                 "load": round(percentile([row["load"] for row in found], 0.5), 1),
+                "temperature": max((row.get("temperature") or 0 for row in found), default=0),
             }
         )
     return out
@@ -160,17 +164,19 @@ def summary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def table(groups: list[dict[str, Any]]) -> str:
     lines = [
         "| Tree | Condition | Speech | n | Median | p95 | Worst | Free again (median, p95) "
-        "| Word errors | Load |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Word errors | Load | Hottest |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for g in groups:
         errors = f"{100 * g['word_errors'] / g['words']:.2f}%" if g["words"] else "-"
         lines.append(
             f"| {g['tree']} | {g['condition']} | {g['length']} | {g['dictations']} "
             f"| {g['median']:.2f} s | {g['p95']:.2f} s | {g['worst']:.2f} s "
-            f"| {g['free_again']:.2f} s, {g['free_again_p95']:.2f} s | {errors} | {g['load']} |"
+            f"| {g['free_again']:.2f} s, {g['free_again_p95']:.2f} s | {errors} | {g['load']} "
+            f"| {g['temperature']:.0f} C |"
         )
     lines += ["", "Median ms of each stage (share of all the time spent):", ""]
+    lines += ["; ".join(f"{name}: {STAGE_NAMES[name]}" for name in STAGES), ""]
     lines.append("| Tree | Condition | Speech | " + " | ".join(STAGES) + " | slowest 5% waits on |")
     lines.append("|---" * (len(STAGES) + 4) + "|")
     for g in groups:
@@ -570,6 +576,28 @@ def busy(processes: int) -> Iterator[None]:
             process.wait()
 
 
+def temperature() -> float | None:
+    """The processor's, in degrees Celsius: near 95 a laptop slows itself down."""
+
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        with contextlib.suppress(OSError, ValueError):
+            if (zone / "type").read_text().strip() == "x86_pkg_temp":
+                return int((zone / "temp").read_text()) / 1000
+    return None
+
+
+def earlier(options: argparse.Namespace) -> dict[str, Any]:
+    """What --out holds from the turns before, if this run may add to it."""
+
+    if not (options.append and options.out and options.out.exists()):
+        return {"rounds": 0, "dictations": []}
+    report = json.loads(options.out.read_text(encoding="utf-8"))
+    asked = {"model": options.model, "device": options.device, "settings": options.setting}
+    if differs := [name for name, value in asked.items() if report[name] != value]:
+        raise SystemExit(f"{options.out} was measured with another " + " and ".join(differs))
+    return report
+
+
 def computer() -> dict[str, Any]:
     gpu = ""
     if shutil.which("nvidia-smi"):
@@ -630,8 +658,11 @@ def run(options: argparse.Namespace) -> dict[str, Any]:
     lengths = clips(options.speech, options.length)
     if not lengths:
         raise SystemExit("No clips of the lengths asked for")
-    rows: list[dict[str, Any]] = []
-    order = random.Random(options.seed)
+    before = earlier(options)
+    rows: list[dict[str, Any]] = list(before["dictations"])
+    number = before["rounds"]
+    order = random.Random(options.seed + number)
+    ends = time.monotonic() + 60 * options.minutes if options.minutes else float("inf")
     scratch = Path(tempfile.mkdtemp(prefix="release-to-paste-", dir=options.scratch))
     desktops: list[Desktop] = []
     try:
@@ -640,7 +671,9 @@ def run(options: argparse.Namespace) -> dict[str, Any]:
                 desktops.append(Desktop(label, tree, scratch / label, options))
                 desktops[-1].dictate(next(iter(lengths.values()))[0]["audio"], "text")  # warm
         idle = {desktop.label: desktop.memory() for desktop in desktops}
-        for number in range(options.rounds):
+        for _ in range(options.rounds):
+            if time.monotonic() > ends:  # whole rounds only: every tree has had every clip
+                break
             for condition in options.condition:
                 for length, choices in lengths.items():
                     clip = choices[number % len(choices)]
@@ -667,15 +700,17 @@ def run(options: argparse.Namespace) -> dict[str, Any]:
                                 "clip": clip["audio"].name,
                                 "errors": wrong,
                                 "words": said,
+                                "temperature": temperature(),
                                 **row,
                             }
                         )
                         print(
-                            f"{number + 1}/{options.rounds} {desktop.label} {condition} {length}: "
+                            f"{number + 1} {desktop.label} {condition} {length}: "
                             f"{row['total']:.2f} s (load {row['load']})",
                             file=sys.stderr,
                             flush=True,
                         )
+            number += 1
     finally:
         for desktop in desktops:
             desktop.close()
@@ -686,7 +721,7 @@ def run(options: argparse.Namespace) -> dict[str, Any]:
         "model": options.model,
         "device": options.device,
         "settings": options.setting,
-        "rounds": options.rounds,
+        "rounds": number,
         "loaded_after_one_dictation": idle,
         "groups": summary(rows),
         "dictations": rows,
@@ -721,6 +756,8 @@ def arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--keep-text", action="store_true", help="the text pasted, in --out")
     parser.add_argument("--out", type=Path, help="write everything measured, as JSON")
+    parser.add_argument("--append", action="store_true", help="add to what --out already holds")
+    parser.add_argument("--minutes", type=float, help="begin no round after this long")
     parser.add_argument("--role", choices=["window", "service"], help=argparse.SUPPRESS)
     parser.add_argument("--trace", help=argparse.SUPPRESS)
     return parser.parse_args(argv)
