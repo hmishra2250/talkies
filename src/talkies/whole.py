@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .heard import QUIET_RATIO
+from .heard import QUIET_RATIO, levels, longest_sound
 from .live import (
     CHUNK_SECONDS,
     MAX_CHUNK_SECONDS,
@@ -35,6 +35,7 @@ from .live import (
     wav_data_offset,
 )
 from .nano import is_nano
+from .platform import IS_MACOS
 from .qwen import is_qwen
 
 LOG = logging.getLogger(__name__)
@@ -58,10 +59,14 @@ SETTLE = MAX_CHUNK_SECONDS  # what was said longer ago than this is not transcri
 POLL = 0.1  # how often the recording is looked at for a pause
 FRAME = 0.02  # loudness is judged over windows this long
 PAUSE = 0.2  # quiet for this long is a pause (between words it is rarely over 0.15)
-# What follows is "as quiet as the pause" up to this many times its loudest moment: a room's
+# What follows is "as quiet as the pause" up to this many times the pause's own level: a room's
 # noise wavers, a whispered word is well above it.
 AS_QUIET = 2.0
 NOISE_FLOOR = 0.0005  # ... and never held to less than this (a muted room is nearly zeros)
+# A louder sound shorter than this is the talk key coming up, not a word: 160 short words ("it",
+# "no", "a", "up") from five synthetic voices lasted 0.07 s or more in every room and at every
+# level tried, most clicks 0.06 or less. A longer click only costs a transcription.
+CLICK = 0.06
 LEAD_IN = 0.1  # of the pause, left for the next piece to begin with
 # After a pass that took t seconds the next waits 2t: at most a third of the model's time.
 REST = 2.0
@@ -70,6 +75,13 @@ REST = 2.0
 # without a model, everything sent to one came to 1.5 to 2.3 times today's; at 1.5 here, the text
 # was ready far less often (half of the time and not four fifths, let go 0.7 s after the end).
 EXTRA = 2.5
+
+
+def choices() -> list[str]:
+    """What behavior.dictation_text may be here. At pauses only on Linux: on the Mac nearly half
+    of the developer's dictations end within 0.3 seconds of the last word, too soon for it."""
+
+    return ["pieces", "whole", *([] if IS_MACOS else ["pauses"])]
 
 
 def suits(engine: Any) -> bool:
@@ -217,8 +229,7 @@ class Heard:
     start: float  # the recording time it starts at
     count: int  # how many samples of it there were
     speech_end: int  # one past the last sample that wasn't quiet
-    level: float  # the pause's loudest moment
-    frame: int  # samples in each window loudness was judged over
+    quiet: float  # what is no louder than this is as quiet as the pause it ended in
     segments: list[Segment]
 
 
@@ -231,9 +242,10 @@ class ReadyAtPauses(WholeTranscript):
     wait for. If more is said, everything is transcribed again at the next pause or at the end;
     or, where that would add more than BUDGET, only what came after the last pause.
 
-    "Nothing more" means that all that came after is as quiet as the pause was. Any sound since,
-    however short, and it is transcribed. Past SETTLE seconds what was said up to the last pause
-    is fixed, and "everything so far" starts from there.
+    "Nothing more" means that all that came after is as quiet as the pause was, but for clicks
+    too short to be a word (the talk key coming up). Any longer sound since, however soft, and it
+    is transcribed. Past SETTLE seconds what was said up to the last pause is fixed, and
+    "everything so far" starts from there.
 
     The words put aside are never shown, logged or saved while the key is down.
     """
@@ -268,17 +280,17 @@ class ReadyAtPauses(WholeTranscript):
         pending = self._pending
         if pending is None or self._stop.is_set() or time.monotonic() < self._rest_until:
             return
-        levels = self._levels(pending)
+        found = levels(pending, self.rate, FRAME)
         tail = round(PAUSE / FRAME)
-        if len(levels) <= tail:
+        if len(found) <= tail:
             return
-        quiet = levels < max(SILENCE_RMS, QUIET_RATIO * float(np.percentile(levels, 95)))
-        loud = np.flatnonzero(~quiet)
-        if not quiet[-tail:].all() or not len(loud):
-            return  # still speaking, or nothing said yet
-        speech_end = (int(loud[-1]) + 1) * self._frame
+        limit = max(SILENCE_RMS, QUIET_RATIO * float(np.percentile(found, 95)))
+        loud = np.flatnonzero(found >= limit)
+        if not len(loud) or loud[-1] >= len(found) - tail:
+            return  # nothing said yet, or still speaking
+        speech_end = (int(loud[-1]) + 1) * round(FRAME * self.rate)
         heard = self._heard_here()
-        if heard and speech_end <= heard.count and _nothing_since(pending, heard, self._levels):
+        if heard and self._nothing_since(pending, heard):
             return
         cost = OVERHEAD + len(pending) / self.rate
         if self._spent and self._spent + cost > self._allowance():
@@ -287,14 +299,14 @@ class ReadyAtPauses(WholeTranscript):
             return
         began = time.monotonic()
         # An error ends live transcription, as it does for a piece: the file is transcribed whole.
-        found = [] if self._silent(pending) else self._mixed(pending, self._pending_start)
+        said = [] if self._silent(pending) else self._mixed(pending, self._pending_start)
         self._rest_until = time.monotonic() + REST * (time.monotonic() - began)
         self._spent += cost
         self.passes += 1
-        level = float(levels[-tail:].max())
-        self._heard_so_far = Heard(
-            self._pending_start, len(pending), speech_end, level, self._frame, found
-        )
+        # By the quieter part of the pause: a breath in it must not hide a soft word after it.
+        room = float(np.percentile(found[-tail:], 25))
+        quiet = min(limit, max(NOISE_FLOOR, AS_QUIET * room))
+        self._heard_so_far = Heard(self._pending_start, len(pending), speech_end, quiet, said)
 
     def _allowance(self) -> float:
         """What passes at pauses may have cost by now: EXTRA times what the 12 second pieces of
@@ -328,7 +340,7 @@ class ReadyAtPauses(WholeTranscript):
             heard is None
             or heard.start != start
             or len(chunk) < heard.speech_end
-            or not _nothing_since(chunk, heard, self._levels)
+            or not self._nothing_since(chunk, heard)
         ):
             super()._transcribe_chunk(chunk, start)
             return
@@ -343,7 +355,7 @@ class ReadyAtPauses(WholeTranscript):
         if heard is None:
             super()._settle()
             return
-        if _nothing_since(pending, heard, self._levels):
+        if self._nothing_since(pending, heard):
             self.way = "ready"
             LOG.info("The last %.1f s were ready before the key was up", len(pending) / self.rate)
             return  # _transcribe_chunk uses it
@@ -366,42 +378,16 @@ class ReadyAtPauses(WholeTranscript):
         elif not self._segments:
             self.way = "whole"  # as the last piece, which is all of it
 
-    # ---- quiet --------------------------------------------------------------------------
-
     def _heard_here(self) -> Heard | None:
         """What was heard of the audio now pending, if anything was."""
 
         heard = self._heard_so_far
         return heard if heard is not None and heard.start == self._pending_start else None
 
-    @property
-    def _frame(self) -> int:
-        return max(1, round(FRAME * self.rate))
+    def _nothing_since(self, samples: Any, heard: Heard) -> bool:
+        """Whether no word can have come after the audio ``heard``: only quiet, and clicks."""
 
-    def _levels(self, samples: Any) -> Any:
-        """The loudness of each whole FRAME of ``samples``, over all its channels."""
-
-        import numpy as np
-
-        count = len(samples) // self._frame
-        if not count:
-            return np.zeros(0, dtype=np.float32)
-        frames = samples[: count * self._frame].reshape(count, -1)
-        return np.sqrt((frames**2).mean(axis=1))
-
-
-def _nothing_since(samples: Any, heard: Heard, levels_of: Callable[[Any], Any]) -> bool:
-    """Whether what came after the audio ``heard`` is no louder than the pause it ended in."""
-
-    after = samples[heard.count :]
-    if not len(after):
-        return True
-    levels = levels_of(after)
-    loudest = float(levels.max()) if len(levels) else 0.0
-    # The last part-frame too: a word may have begun in it.
-    if len(rest := after[len(after) // heard.frame * heard.frame :]):
-        loudest = max(loudest, float((rest**2).mean()) ** 0.5)
-    return loudest <= max(NOISE_FLOOR, AS_QUIET * heard.level)
+        return longest_sound(samples[heard.count :], self.rate, heard.quiet) < CLICK
 
 
 def _words(segments: list[Segment]) -> int:

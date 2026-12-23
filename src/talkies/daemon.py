@@ -1751,7 +1751,8 @@ class TalkiesService:
         if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
             return LiveTranscript(path, hear)
         expected = functools.partial(self._pace.expected, engine)
-        if self.config.behavior.dictation_text == "whole":
+        way = self.config.behavior.dictation_text
+        if way == "whole" or way not in whole.choices():  # "pauses" on a Mac, set by hand
             return whole.WholeTranscript(path, hear, expected)
         return whole.ReadyAtPauses(path, hear, expected, ready=lambda: bool(engine.loaded))
 
@@ -6545,9 +6546,9 @@ class TalkiesService:
         return {"ok": True, "key": key, "value": value}
 
     def option_choices(self, key: str | None = None) -> Any:
-        """The recorders, devices and compute types this computer has, of config.CHOICES's
-        (the compute types for the device chosen); with ``key``, that one's, or None for a
-        setting whose choices are the same everywhere."""
+        """The recorders, devices, compute types and ways to transcribe a dictation this computer
+        has, of config.CHOICES's (the compute types for the device chosen); with ``key``, that
+        one's, or None for a setting whose choices are the same everywhere."""
 
         if key is not None:
             return self.option_choices().get(key)
@@ -6555,6 +6556,7 @@ class TalkiesService:
             "recorder": recorder_choices(),
             "device": device_choices(),
             "compute_type": compute_type_choices(self.config.transcription),
+            "dictation_text": whole.choices(),
         }
 
     def _set_speech(self, key: str, value: object) -> dict[str, Any]:

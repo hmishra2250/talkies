@@ -561,7 +561,7 @@ live_words = false
 # A dictation over 12 seconds: "pieces" joins what was transcribed as you spoke; "whole"
 # transcribes it again in one go once you let go, if that adds under 0.3 seconds; "pauses"
 # transcribes all of it at each pause too, so that it is ready when you let go, and uses more
-# battery. The whole makes fewer mistakes.
+# battery (Linux only; on a Mac it is "whole"). The whole makes fewer mistakes.
 dictation_text = "pieces"
 # Dictations stop and are transcribed after this many minutes (0: no limit).
 max_dictation_minutes = 10

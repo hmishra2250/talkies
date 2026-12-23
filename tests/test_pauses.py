@@ -81,33 +81,61 @@ def test_more_speech_after_the_pause_is_transcribed_with_what_came_before(record
     assert live.way != "ready"
 
 
-@pytest.mark.parametrize("seconds", [0.02, 0.005])
-@pytest.mark.parametrize("level", [0.3, 0.01])
-def test_any_sound_since_the_pause_has_the_audio_transcribed_again(
-    recording, seconds, level
-) -> None:
-    """Even one as quiet as a whisper beside the speech, or cut off by the key."""
+@pytest.mark.parametrize("before", [0.0, 0.1, 0.5])
+@pytest.mark.parametrize("after", [0.0, 0.1])  # 0: cut off by the key
+@pytest.mark.parametrize(("seconds", "level"), [(0.07, 0.3), (0.07, 0.01), (0.12, 0.007)])
+def test_a_short_last_word_is_never_lost(recording, before, after, seconds, level) -> None:
+    """ "It" or "no" after the pause, even as soft as a whisper beside the rest."""
 
     live, words = dictating(recording)
     append(recording, np.concatenate((tone(2), silence(0.3))))
     step(live)
-    append(recording, np.concatenate((silence(0.1), tone(seconds, level))))
+    append(recording, np.concatenate((silence(before), tone(seconds, level), silence(after))))
+    assert [segment.text for segment in live.finish()] == ["word", "word"]
+    assert len(words.heard) == 2 and live.way != "ready"
+
+
+def test_a_soft_last_word_after_a_breath_is_not_lost(recording) -> None:
+    """The breath makes the pause louder; twice as loud as that would hide the word."""
+
+    live, words = dictating(recording)
+    append(recording, np.concatenate((tone(2), silence(0.1), tone(0.1, 0.0085), silence(0.1))))
+    step(live)
+    assert len(words.heard) == 1
+    append(recording, np.concatenate((silence(0.1), tone(0.15, 0.014), silence(0.1))))
     live.finish()
     assert len(words.heard) == 2
-    assert live.way != "ready"
 
 
-@pytest.mark.parametrize(("level", "passes"), [(0.0, 1), (0.3, 2)])
-def test_the_key_let_go_a_few_samples_after_the_pass(recording, level, passes) -> None:
-    """Less than one window of loudness came after it."""
-
+@pytest.mark.parametrize("at", [0.0, 0.2])  # seconds before the end
+@pytest.mark.parametrize(("seconds", "level"), [(0.005, 0.5), (0.02, 0.3), (0.05, 0.05)])
+def test_the_click_of_the_key_coming_up_does_not_cost_the_early_result(
+    recording, at, seconds, level
+) -> None:
     live, words = dictating(recording)
     append(recording, np.concatenate((tone(2), silence(0.3))))
     step(live)
-    append(recording, np.full(100, level, dtype=np.float32))
-    assert [segment.text for segment in live.finish()][0] == "word"
-    assert len(words.heard) == passes
-    assert (live.way == "ready") is (passes == 1)
+    append(recording, np.concatenate((silence(0.2), tone(seconds, level), silence(at))))
+    assert [segment.text for segment in live.finish()] == ["word"]
+    assert words.heard == [2.3] and live.way == "ready"
+
+
+def test_a_click_in_a_pause_is_not_another_pause(recording) -> None:
+    live, words = dictating(recording)
+    append(recording, np.concatenate((tone(2), silence(0.3))))
+    step(live)
+    append(recording, np.concatenate((tone(0.02), silence(0.4))))
+    step(live)
+    assert words.heard == [2.3]
+
+
+def test_a_microphone_s_offset_is_not_a_sound(recording) -> None:
+    live, words = dictating(recording)
+    append(recording, np.concatenate((tone(2), silence(0.3))) + 0.02)
+    step(live)
+    append(recording, silence(0.3) + 0.02)
+    live.finish()
+    assert words.heard == [2.3] and live.way == "ready"
 
 
 def test_a_room_s_noise_is_still_a_pause(recording) -> None:
@@ -293,6 +321,27 @@ def test_the_key_let_go_as_a_pass_runs_waits_for_it_and_uses_it(recording) -> No
 
 
 # ---- through the service ---------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def linux(monkeypatch) -> None:
+    monkeypatch.setattr(whole, "IS_MACOS", False)
+
+
+def test_on_a_mac_it_is_not_offered_and_means_whole(tmp_path, monkeypatch) -> None:
+    from test_service import service
+
+    instance = service(tmp_path / "linux", monkeypatch)
+    assert "pauses" in instance.option_choices("dictation_text")
+    monkeypatch.setattr(whole, "IS_MACOS", True)
+    assert instance.option_choices("dictation_text") == ["pieces", "whole"]
+    with pytest.raises(ValueError, match="isn’t available on this computer"):
+        instance.set_option("dictation_text", "pauses")
+    instance = _started(tmp_path / "mac", monkeypatch, way="pauses")  # set by hand
+    try:
+        assert type(instance.active.live) is whole.WholeTranscript
+    finally:
+        instance.handle({"command": "cancel"})
 
 
 def test_the_setting_starts_it_for_a_dictation_only(tmp_path, monkeypatch) -> None:

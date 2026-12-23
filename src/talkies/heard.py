@@ -54,29 +54,32 @@ def tail(path: Path, seconds: float) -> tuple[Any, int, float] | None:
     return mono, rate, frames / rate
 
 
-def levels(mono: Any, rate: int, frame: float = FRAME) -> Any:
-    """The loudness of each whole ``frame`` seconds, without the microphone's offset."""
+def levels(samples: Any, rate: int, frame: float = FRAME) -> Any:
+    """The loudness of each whole ``frame`` seconds, over all channels, without the microphone's
+    offset."""
 
     import numpy as np
 
     size = max(1, round(frame * rate))
-    count = len(mono) // size
+    count = len(samples) // size
     if not count:
         return np.zeros(0, dtype=np.float32)
-    frames = np.asarray(mono[: count * size], dtype=np.float32).reshape(count, size)
-    return frames.std(axis=1)
+    frames = np.asarray(samples[: count * size], dtype=np.float32).reshape(count, size, -1)
+    return np.sqrt(frames.var(axis=1).mean(axis=1))
 
 
-def longest_sound(mono: Any, rate: int) -> float:
-    """Seconds the longest unbroken sound lasts."""
+def longest_sound(samples: Any, rate: int, above: float | None = None) -> float:
+    """Seconds the longest unbroken sound lasts: what is louder than ``above``, or than the
+    recording's own quiet moments."""
 
     import numpy as np
 
-    found = levels(mono, rate)
+    found = levels(samples, rate)
     if not len(found):
         return 0.0
-    room = float(np.percentile(found, 20))
-    loud = found >= max(FAINT, min(LOUD, ABOVE_ROOM * room))
+    if above is None:
+        above = max(FAINT, min(LOUD, ABOVE_ROOM * float(np.percentile(found, 20))))
+    loud = found >= above
     longest = run = gap = 0
     for sounds in loud:
         if sounds:
