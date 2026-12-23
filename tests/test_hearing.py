@@ -4,6 +4,7 @@ another microphone when the one chosen is slow, and the last word kept (hearing.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -41,10 +42,18 @@ class SlowRecorder:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path, self.process = path, object()
         self.opened.append(self.config.microphone)
+        self.endings: list[dict] = []
         self.writer = WavWriter(path, sample_rate=RATE, channels=2 if include_system_audio else 1)
 
     def hear(self, pcm: bytes) -> None:
         self.writer.write(pcm)
+
+    def fail(self, why: str) -> None:
+        """The microphone turns out not to open, once the recording has started."""
+
+        self.endings.append(
+            {"input": "microphone", "at": "2026-01-01T09:00:00+00:00", "error": why}
+        )
 
     def abandon(self) -> None:
         self.process = None
@@ -193,6 +202,56 @@ def test_a_built_in_microphone_that_fails_leaves_the_first_one_opening(talkies) 
     assert not answer["ok"] and "in use" in answer["error"]
     talkies.recorder.hear(sound(0.05))
     assert eventually(lambda: said(talkies)[-1] == "Listening")
+
+
+def test_a_microphone_found_missing_late_gives_way_to_the_systems(talkies) -> None:
+    talkies.handle({"command": "start", "mode": "dictation"})
+    path = talkies.active.path
+    talkies.recorder.fail("AirPods Pro isn't connected")
+    assert eventually(lambda: talkies.recorder.opened == ["headset", "default"])
+    assert eventually(lambda: said(talkies)[-1] == "Opening the microphone")
+    assert ("Using the system default microphone", "headset isn’t connected") in talkies.notices
+    talkies.recorder.hear(sound(0.05))
+    assert eventually(lambda: said(talkies)[-1] == "Listening")
+    assert talkies.active.path == path and talkies.config.audio.microphone == "headset"
+    assert talkies.handle({"command": "stop"})["text"]
+
+
+def test_a_microphone_that_is_there_and_fails_late_is_told_at_once(talkies, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.input_devices", lambda: [HEADSET, BUILT_IN])
+    talkies.handle({"command": "start", "mode": "dictation"})
+    talkies.recorder.fail("in use by another app")
+    assert eventually(lambda: said(talkies)[-1] == "Microphone didn’t open")
+    assert talkies.recorder.opened == ["headset"]
+    assert talkies.pills[-1]["action"] == "use_builtin_mic"
+    assert talkies.handle({"command": "use_builtin_mic"})["ok"]
+    talkies.recorder.hear(sound(0.05))
+    assert eventually(lambda: said(talkies)[-1] == "Listening")
+
+
+def test_no_other_microphone_is_tried_when_the_user_said_no(talkies) -> None:
+    talkies.handle({"command": "start", "mode": "dictation"})
+    talkies.recorder.refusal = "Talkies isn’t allowed to use the microphone."
+    talkies.recorder.fail("not allowed")
+    assert eventually(lambda: said(talkies)[-1] == "Microphone didn’t open")
+    assert talkies.recorder.opened == ["headset"] and not talkies.pills[-1]["action"]
+
+
+def test_a_key_let_go_as_the_microphone_fails_starts_no_other(talkies, monkeypatch) -> None:
+    looking, stopped = threading.Event(), threading.Event()
+
+    def gone(_microphone):
+        looking.set()
+        return stopped.wait(5)
+
+    monkeypatch.setattr(talkies, "_microphone_gone", gone)
+    talkies.handle({"command": "start", "mode": "dictation"})
+    talkies.recorder.fail("not connected")
+    assert looking.wait(5)
+    talkies.handle({"command": "stop"})
+    stopped.set()
+    time.sleep(0.05)
+    assert talkies.recorder.opened == ["headset"] and talkies.recorder.process is None
 
 
 def test_the_silent_microphone_warning_keeps_the_other_one_on_offer(talkies, monkeypatch) -> None:

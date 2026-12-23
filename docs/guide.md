@@ -38,6 +38,8 @@ Until then it says "Opening the microphone": a Bluetooth headset can take a seco
 what you say meanwhile isn't recorded by anything. If it takes longer than 0.3 seconds, the pill
 names the microphone and offers **Built-in**, which records this one with the computer's own
 (not in a meeting, whose other side is already being recorded). Settings stay as they are.
+If the microphone turns out not to be connected, the system's default one records instead. If it is
+connected and can't be opened, the pill says "Microphone didn't open".
 
 If you let go of the key in the middle of a word, the recording goes on until the word is over, for
 at most 0.35 seconds. If you had stopped speaking, it ends at once.
