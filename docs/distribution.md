@@ -410,7 +410,7 @@ itself up for you:
    speakers apart), showing their
    progress, then opens the window. After this, transcription runs offline.
 
-If a download fails, for example when you're offline, press Retry in the window, or run
+If a download fails, for example when you're offline, press **Try again** in the window, or run
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
 next `talkies` command (opening Talkies is one) restarts the service and the top-bar icon on the new
 version. While anything is being recorded, transcribed or written up it leaves them alone, the window

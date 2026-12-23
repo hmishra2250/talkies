@@ -242,4 +242,4 @@ async function setOption(button, key = button.dataset.key, value = button.getAtt
   }
 }
 
-const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Transcription failed" };
+const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Not written" };

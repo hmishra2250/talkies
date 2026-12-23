@@ -133,7 +133,7 @@ shows a static waveform.
   (Cancelled and Failed hide at zero), refresh.
 - **Timeline entry**: time gutter (mode label only for notes and meetings) | serif text, then a
   footer with status tag, words, duration, audio player, and icon actions (copy, edit,
-  cancel/restore). Failed rows show the reason and a primary **Retry transcription** button.
+  cancel/restore). Failed rows show the reason and a primary **Try again** button.
   Entries are grouped under Today, Yesterday, weekday or date.
 - **Editor**: inline serif textarea; Save (primary), Discard, ⌘↩ and Esc.
 - **Audio player**: round play/pause button; a progress line appears while playing.
@@ -144,6 +144,10 @@ shows a static waveform.
 - **Checkbox**: one (`.check`), 18px drawn and 24 to hit, its middle on that of the first line beside
   it: To-dos, Home, Your day, Your year, sharing, and a meeting's notes, where a to-do is ticked in
   its place.
+- **One name for one thing**, in the window, the menus, the pill and the guide: **Record a meeting**,
+  **Record a voice note**; what failed was **not written**, its **sound is kept**, and **Try again** is
+  the button; **Transcribe again** is another go at what was written, with another mode or model;
+  **Always write …** and **Leave it** answer a name that keeps coming out wrong.
 - **Shortcuts page**: the gesture vocabulary (hold to dictate, hands-free, cancel, paste last, copy
   last; Linux shows double-tap and the overlay Cancel), followed by the Talk key card (preset
   picker, raw binding with detect and clear, Save key).
@@ -304,8 +308,8 @@ Next: Design review in 11 min             ›   (within the hour; Join and Recor
                                                when the event has a call link)
 ─────────────
 Start Dictation
-Record Voice Note                             (toggles to "Stop Voice Note")
-Record Meeting                                (toggles to "Stop Meeting Recording")
+Record a Voice Note                           (toggles to "Stop Voice Note")
+Record a Meeting                              (toggles to "Stop Meeting Recording")
 ─────────────
 Paste Last Meeting                 ⌃⌘M
 Ask About Last Meeting                    ›

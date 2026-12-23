@@ -19,7 +19,7 @@ function updateMeetings() {
   if (acts) {
     const html = live.active
       ? `${pauseButton(Boolean(live.paused))}<button type="button" class="btn pri" data-action="mtg-stop">Stop and save</button>`
-      : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} call` : "Record meeting"}</button>`;
+      : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} call` : "Record a meeting"}</button>`;
     draw(acts, html);
   }
   if (live.active) {
@@ -71,7 +71,7 @@ function updateMeetings() {
           const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text.slice(0, 400)) || "No speech");
           return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span><span class="tm">${esc(timeLabel(item.created_at))}</span></button>`;
         })}${S.olderMeetings ? '<button type="button" class="btn older" data-action="mtg-older">Show older</button>' : ""}`
-      : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`);
+      : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record a Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`);
   }
   updateAskMeetings();
   updateChat();

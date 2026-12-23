@@ -1316,7 +1316,7 @@ struct TalkiesWindowApp: App {
             // The page answers these keys itself while it has the keyboard; from here they work
             // with the cursor in the toolbar's search too, and can be found by reading the menus.
             CommandGroup(replacing: .newItem) {
-                Button("New Voice Note") { bridge.command("note") }
+                Button("Record a Voice Note") { bridge.command("note") }
                     .keyboardShortcut("n")
                 Button("Record a Meeting") { bridge.command("meeting") }
                     .keyboardShortcut("m", modifiers: [.command, .shift])

@@ -91,3 +91,19 @@ return { modes: modesPage(), head: head(modesPage()), file: buttonTool(toolSpec(
     assert re.search(r'class="acts">.*btn pri.*New mode', result["head"], re.S)
     # History's own accent is Copy, for the dictation shown: beside the search it is a quiet one.
     assert "Transcribe a file…" in result["file"] and " pri" not in result["file"]
+
+
+def test_a_thing_has_one_name_wherever_it_is_said() -> None:
+    said = "\n".join(
+        path.read_text()
+        for path in (
+            *(WEB / "js").glob("*.js"),
+            WEB.parent / "native/window.swift",
+            WEB.parent / "macos_app.py",
+        )
+    )
+    for other in (
+        *(">Retry", '"Retry transcription"', "Transcription failed", "New voice note"),
+        *("New Voice Note", "Record meeting", "Record Meeting", "Not this one"),
+    ):
+        assert other not in said, other

@@ -292,7 +292,7 @@ function homeActs() {
   if (recording && ["meeting", "note"].includes(service.mode)) return ""; // said in the big line, with its Stop
   const off = S.offline || recording || service.busy ? " disabled" : "";
   const keys = noteKeys();
-  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><span class="with-keys"><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}New voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}</span>`;
+  return `<button type="button" class="btn" data-action="mtg-start"${off}>${svg("people")}Record a meeting</button><span class="with-keys"><button type="button" class="btn" data-action="note-start"${off}>${svg("note")}Record a voice note</button>${keys ? `<span class="keys">${caps(keys, !mac())}</span>` : ""}</span>`;
 }
 
 const HOME_ASK = `<form class="askq" data-form="home-ask"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="Ask your meetings a question" aria-label="Ask your meetings a question" autocomplete="off" spellcheck="true"><kbd class="k in" aria-hidden="true">/</kbd><button type="submit" class="btn">Ask</button></form>`;
@@ -541,7 +541,7 @@ function modelMissing() {
 }
 
 // The speech model's step: its size and a Download button; then a progress bar in megabytes
-// and percent; an error with Retry when the download failed.
+// and percent; an error with Try again when the download failed.
 function modelStep(service, ok) {
   // A download of the model for meetings is shown under Settings, Meetings, not here.
   const download = service.model_download_for === "meetings" ? {} : service.model_download || {};
@@ -565,7 +565,7 @@ function modelStep(service, ok) {
     extra = '<span class="meter" role="progressbar" aria-label="Speech model download" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i style="width:100%"></i></span>';
   } else if (download.state === "failed") {
     detail = `Couldn’t download it. ${String(download.error || "Something went wrong").replace(/\.$/, "")}.`;
-    action = '<button type="button" class="btn pri" data-action="model-download">Retry</button>';
+    action = '<button type="button" class="btn pri" data-action="model-download">Try again</button>';
   } else {
     action = `<button type="button" class="btn pri" data-action="model-download"${S.modelAsked ? " disabled" : ""}>Download</button>`;
   }

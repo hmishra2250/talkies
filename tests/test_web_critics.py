@@ -122,7 +122,7 @@ await retry(lost, "whisper:small.en");
 return { offered, alone, sent: H.sent("/api/transcripts/4/retry").map((r) => r.body) };
 """,
     )
-    assert 'value="whisper:small.en"' in result["offered"] and "Retry with it" in result["offered"]
+    assert 'value="whisper:small.en"' in result["offered"] and "Try with it" in result["offered"]
     assert 'data-setting="model"' in result["alone"]
     assert result["sent"] == [{"shown": "x", "model": "whisper:small.en"}]
 

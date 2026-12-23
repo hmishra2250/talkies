@@ -820,7 +820,7 @@ def add_model_item(add: Callable[..., None], status: dict[str, Any]) -> None:
         add("Loading Speech Model")
     else:
         size = size_label(download.get("total") or status.get("model_size"))
-        verb = "Retry Speech Model Download" if download.get("state") == "failed" else None
+        verb = "Try the Speech Model Download Again" if download.get("state") == "failed" else None
         noun = "Better Speech Model" if status.get("model_ready") else "Speech Model"
         title = verb or (f"Download {noun} ({size})" if size else f"Download {noun}")
         add(f"{title}…", "downloadModel:")
@@ -986,7 +986,7 @@ def menu_items(
     note = state.recording and state.mode == "note"
     meeting = state.recording and state.mode == "meeting"
     add(
-        "Stop Voice Note" if note else "Record Voice Note",
+        "Stop Voice Note" if note else "Record a Voice Note",
         "toggleNote:",
         enabled=usable and (note or not state.recording),
     )
@@ -996,7 +996,7 @@ def menu_items(
         if meeting
         else f"Record {detected} Meeting"
         if detected
-        else "Record Meeting",
+        else "Record a Meeting",
         "toggleMeeting:",
         enabled=usable and (meeting or not state.recording),
     )

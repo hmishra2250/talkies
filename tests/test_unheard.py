@@ -68,7 +68,7 @@ def dictate(tmp_path, monkeypatch):
         ("Press enter.", "Return not pressed: some speech gave no words", "Return not pressed"),
         ("Delete that.", "Not edited: some speech gave no words", "Not edited"),
         ("Change noon to one.", "Not edited: some speech gave no words", "Not edited"),
-        ("Never mind.", "Only part of what was said gave words", "Couldn’t transcribe"),
+        ("Never mind.", "Only part of what was said gave words", "Not written"),
     ],
 )
 def test_a_command_after_speech_without_words_does_nothing_and_loses_nothing(
@@ -82,7 +82,7 @@ def test_a_command_after_speech_without_words_does_nothing_and_loses_nothing(
     row = instance.store.get(done["finished"]["transcript_id"])
     assert row["status"] == "failed" and row["audio_path"] == str(done["path"])
     assert row["raw_text"] == said and json.loads(row["metadata_json"])["error"] == why
-    assert (done["pill"]["message"], done["pill"]["detail"]) == (pill, "Audio saved")
+    assert (done["pill"]["message"], done["pill"]["detail"]) == (pill, "Sound kept")
     # Neither the app nor the dictation before was touched.
     assert instance.injector.returns == 0 and instance.injector.field == field
     assert instance.store.get(before)["text"] == "Lunch at noon"

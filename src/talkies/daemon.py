@@ -581,7 +581,7 @@ class RecordingSavedError(RuntimeError):
 class StartFailedError(RuntimeError):
     """A recording ended as it began, and had words in it already."""
 
-    pill = "Audio saved"  # beside "Can’t record"
+    pill = "Sound kept"  # beside "Can’t record"
 
 
 class NoTranscriptError(RuntimeError):
@@ -3787,9 +3787,7 @@ class TalkiesService:
         )
         if cut or kept["transcript_id"] is None:
             raise RecordingSavedError(kept["error"]) from exc
-        raise RecordingSavedError(
-            f"{why}. Raw audio was kept in History. Retry transcription."
-        ) from exc
+        raise RecordingSavedError(f"{why}. Its sound is kept: try again in History.") from exc
 
     @contextlib.contextmanager
     def _operating(self) -> Any:
@@ -3999,7 +3997,7 @@ class TalkiesService:
             active.hands_free,
             health.get("truncated"),
         )
-        error = message if empty else f"{message}. Audio saved. Retry in History."
+        error = message if empty else f"{message}. Its sound is kept: try again in History."
         if empty and full:
             path.unlink(missing_ok=True)
             self._say({"kind": "error", "message": DISK_FULL, "detail": "Nothing recorded"})
@@ -4018,11 +4016,11 @@ class TalkiesService:
                 urgency="critical",
             )
         elif quietly:
-            self._say({"kind": "quiet", "message": quietly, "detail": "Audio saved"})
+            self._say({"kind": "quiet", "message": quietly, "detail": "Sound kept"})
         else:
-            what = pill or "Couldn’t transcribe"
-            self._say({"kind": "error", "message": what, "detail": "Audio saved"})
-            notify("Audio saved", "Retry transcription in History.", urgency="normal")
+            what = pill or "Not written"
+            self._say({"kind": "error", "message": what, "detail": "Sound kept"})
+            notify("Not written", "Its sound is kept: try again in History.", urgency="normal")
         return {
             "ok": False,
             "state": "idle",

@@ -16,18 +16,18 @@ return { row: histRow(item), detail: detailCard(item),
   missing: detailCard({ ...item, audio_path: null, text: "" }) };
 """,
     )
-    assert "Transcription failed" in result["row"]
-    assert "recording saved" in result["row"]
+    assert "Not written" in result["row"]
+    assert "sound kept" in result["row"]
     assert "No speech" not in result["row"]
     assert 'data-action="play"' in result["detail"]
     assert 'data-action="retry"' in result["detail"]
-    assert "Retry transcription" in result["detail"]
+    assert "Try again" in result["detail"]
     assert "Decoder &lt;failed&gt;" in result["detail"]
     assert "Only the start &lt;spoken&gt;" in result["detail"]
     assert "may be incomplete" in result["detail"]
     assert 'data-action="copy"' not in result["detail"]
     assert 'data-action="retry"' not in result["missing"]
-    assert "No recording is available" in result["missing"]
+    assert "Its sound was not kept" in result["missing"]
 
 
 def test_failed_meeting_offers_recording_instead_of_chat(tmp_path: Path) -> None:
@@ -43,10 +43,10 @@ return { page: nodes.page.innerHTML, past: region("mtg-past").innerHTML,
   chat: S.chatTarget };
 """,
     )
-    assert "Last meeting needs transcription" in result["page"]
-    assert 'data-action="open-item" data-id="7">Listen or retry' in result["page"]
-    assert "Transcription failed" in result["past"]
-    assert "recording saved" in result["past"]
+    assert "The last meeting wasn’t written" in result["page"]
+    assert 'data-action="open-item" data-id="7">Listen or try again' in result["page"]
+    assert "Not written" in result["past"]
+    assert "sound kept" in result["past"]
     assert "No speech" not in result["past"]
     assert "Chat about the last meeting" not in result["page"]
     assert result["chat"] is None

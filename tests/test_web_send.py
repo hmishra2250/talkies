@@ -1,6 +1,6 @@
 """Send to other tools in the window (web/js): Settings adds destinations and sets what each
 gets after a write-up; a meeting's pane shows exactly what will go, sends it, and says plainly
-when that failed, with Retry."""
+when that failed, with Try again."""
 
 from __future__ import annotations
 
@@ -150,7 +150,7 @@ await click({ action: "send-go" });
 await H.advance(0);
 const failed = {
   said: detail().includes("Couldn’t send: Slack answered 404 Not Found: no_service"),
-  retry: detail().includes(">Retry<"),
+  retry: detail().includes(">Try again<"),
   kept: detail().includes('data-action="send-retry" data-dest="d1" data-parts="notes"') };
 // Retry from what the pane kept: Send opens again with what will go, and goes on Send.
 S.send = null;

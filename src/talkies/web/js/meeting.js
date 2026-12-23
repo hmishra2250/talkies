@@ -284,9 +284,9 @@ function notesTab(item) {
 function failedMeeting(item) {
   const busy = S.busy.has(item.id);
   return `<p class="lead">${esc(recoveryTitle(item))}.</p>${recoveryGuidance(item)}
-    <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>${recoveryDetails(item)}
+    <p class="why">${keptSound(item)}</p>${recoveryDetails(item)}
     ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}${inputsEnded(item)}${audioMissing(item)}
-    ${item.audio_path ? `<div class="acts"><button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button></div>` : ""}`;
+    ${item.audio_path ? `<div class="acts"><button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Try again"}</button></div>` : ""}`;
 }
 
 /* ---------- Transcript ---------- */

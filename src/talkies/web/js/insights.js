@@ -96,7 +96,7 @@ function fixFirst(offer) {
     <h2 class="big">It keeps getting ${esc(offer.name)} wrong</h2>
     <p class="lead">${times === 1 ? "Once" : `${fmt(times)} times`} it was written as:</p>
     <div class="heard-row">${heard}</div>
-    <div class="acts"><button type="button" class="btn pri" data-action="insight-add" data-name="${esc(offer.name)}">Always write ${esc(offer.name)}</button><button type="button" class="btn" data-action="insight-refuse" data-name="${esc(offer.name)}">Leave it</button>${more}</div>
+    <div class="acts"><button type="button" class="btn pri" data-action="insight-add" data-name="${esc(offer.name)}">${alwaysWrite(offer.name)}</button><button type="button" class="btn" data-action="insight-refuse" data-name="${esc(offer.name)}">Leave it</button>${more}</div>
   </section>`;
 }
 

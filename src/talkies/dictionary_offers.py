@@ -256,7 +256,7 @@ class DictionaryOffers:
         self._drop(offer)
 
     def refuse(self, offered: str) -> None:
-        """ "Not this one", for good."""
+        """ "Leave it", for good."""
 
         offer = self._offer(offered)
         said = [form.written for form in offer.forms]

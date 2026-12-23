@@ -191,7 +191,7 @@ def test_words_said_before_the_start_failed_are_in_history(talkies, monkeypatch)
     assert _nothing_is_left(talkies)
     (row,) = talkies.store.recent(limit=5)
     assert row["status"] == "failed" and Path(row["audio_path"]).is_file()
-    assert talkies.shown[-1] == {**CANT, "detail": "Audio saved"}
+    assert talkies.shown[-1] == {**CANT, "detail": "Sound kept"}
     assert talkies.said[-1][1] == "no pill. What was recorded is in History."
     assert _start(talkies)["ok"]
 

@@ -264,8 +264,8 @@ def test_the_menu_at_rest_is_the_macs_without_its_permissions() -> None:
         "Hold Right Ctrl to dictate, double-tap for hands-free",
         "-",
         "Start Dictation",
-        "Record Voice Note",
-        "Record Meeting",
+        "Record a Voice Note",
+        "Record a Meeting",
         "-",
         "Paste Last Meeting",
         "Ask About Last Meeting",
@@ -300,13 +300,13 @@ def test_the_menu_while_a_meeting_records() -> None:
         "Stop and Save",
         "Pause Recording",
         "Cancel Recording",
-        "Record Voice Note",
+        "Record a Voice Note",
         "Stop Meeting Recording",
         "-",
     ]
     assert "Paste Meeting So Far" in found
     items = {label: props for label, props, _children in entries(layout(bus)[1])}
-    assert items["Record Voice Note"]["enabled"] is False
+    assert items["Record a Voice Note"]["enabled"] is False
     assert bus.get(ITEM_PATH, "IconName") == "talkies-tray-live"
 
 
@@ -372,8 +372,8 @@ def test_underscores_are_not_mnemonics() -> None:
     ("label", "expected"),
     [
         ("Start Dictation", {"command": "start", "mode": "dictation"}),
-        ("Record Voice Note", {"command": "start", "mode": "note"}),
-        ("Record Meeting", {"command": "start", "mode": "meeting"}),
+        ("Record a Voice Note", {"command": "start", "mode": "note"}),
+        ("Record a Meeting", {"command": "start", "mode": "meeting"}),
         ("Paste Last Meeting", {"command": "paste_context"}),
         ("Paste Last Transcript", {"command": "paste_last"}),
         ("Copy Last Transcript", {"command": "copy_last"}),
@@ -412,7 +412,7 @@ def test_dictation_stops_and_pastes() -> None:
 
 def test_a_disabled_item_does_nothing() -> None:
     _tray, bus, daemon, *_ = make_tray(recording("meeting"))
-    click(bus, "Record Voice Note")
+    click(bus, "Record a Voice Note")
     bus.invoke(MENU_PATH, "Event", 1, "clicked", Variant("s", ""), 0)  # the status line
     assert daemon.requests == []
 

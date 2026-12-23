@@ -135,7 +135,7 @@ def test_the_words_found_are_pasted(tmp_path, monkeypatch, live) -> None:
 def test_speech_no_way_finds_words_in_is_kept_and_reported(tmp_path, monkeypatch) -> None:
     instance, finished, states = _dictate(tmp_path, monkeypatch, Skips(), tone(4))
     assert finished["status"] == "failed" and instance.injector.value == ""
-    assert states[-1]["kind"] == "error" and states[-1]["detail"] == "Audio saved"
+    assert states[-1]["kind"] == "error" and states[-1]["detail"] == "Sound kept"
     row = instance.store.get(finished["transcript_id"])
     assert Path(row["audio_path"]).exists()
     error = json.loads(row["metadata_json"])["error"]
@@ -433,7 +433,7 @@ def test_return_is_pressed_when_every_piece_gave_words(tmp_path, monkeypatch) ->
 @pytest.mark.parametrize("command", ["Press enter.", "Delete that.", "Never mind."])
 def test_a_command_after_a_piece_without_words_is_not_done(tmp_path, monkeypatch, command) -> None:
     instance, finished, states = _ended(tmp_path, monkeypatch, "", command)
-    assert finished["status"] == "failed" and states[-1]["detail"] == "Audio saved"
+    assert finished["status"] == "failed" and states[-1]["detail"] == "Sound kept"
     [row, before] = instance.store.recent(5)
     assert row["raw_text"] == command and Path(row["audio_path"]).exists()
     assert before["text"] == instance.injector.field == "Lunch at noon"

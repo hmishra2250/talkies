@@ -326,7 +326,7 @@ def test_a_dictation_that_fails_is_told_and_does_not_stop_the_next(talkies, monk
     dictate(talkies)
     talkies.handle(START)
     talkies.transcriber.go.set()
-    assert eventually(lambda: "Couldn’t transcribe" in said(talkies))
+    assert eventually(lambda: "Not written" in said(talkies))
     assert eventually(lambda: said(talkies)[-1] == "Listening")  # it still is
     talkies.begin(STOP)
     assert eventually(lambda: talkies.idle)

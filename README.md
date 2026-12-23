@@ -245,7 +245,7 @@ Neither bundles the speech model: it downloads on first run. See
    finish. On a Mac, **Esc** cancels (`talkies cancel` anywhere); the transcript is kept in
    History.
 4. **Voice note:** **fn+N** on a Mac, **Ctrl+Super+N** on GNOME.
-5. **Meeting:** choose **Record Meeting** in the menu bar or on the Meetings page. Ask everyone's
+5. **Meeting:** choose **Record a Meeting** in the menu bar or on the Meetings page. Ask everyone's
    consent first.
 
 ## Guides
@@ -383,7 +383,7 @@ Add a destination in Settings › Connections › Send to other tools:
 
 Then press **Share** (S) on a meeting or voice note, choose what goes in and **Send to…**, and
 Talkies shows exactly what will be sent before you press Send. If it fails,
-the pane says why in plain words and offers **Retry**. Each destination can also send by itself after each
+the pane says why in plain words and offers **Try again**. Each destination can also send by itself after each
 write-up; that is off until you turn it on. Private items are never sent.
 
 The webhook and Slack formats are tested against a local test server. **The Notion requests are
@@ -529,7 +529,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   for everything or a switch and a time for each.
   If transcription fails or returns no text, Talkies keeps the recording locally for retry even
   when normal audio retention is off. Delete the item to remove the recording.
-- **Recover a recording.** Open History › Needs a look, listen, then choose Retry transcription.
+- **Recover a recording.** Open History › Needs a look, listen, then press **Try again**.
   A successful retry updates the same item without pasting. A failed retry keeps the earlier text.
   The line over the list narrows it to sound without text, quiet audio, or errors. The quiet
   label means the peak was below −40 dBFS. Sound can include background noise. A capture with

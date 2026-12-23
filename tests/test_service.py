@@ -337,7 +337,7 @@ def test_failed_transcription_reports_and_keeps_raw_audio(tmp_path: Path, monkey
     path = instance.active.path
     finished = instance.handle({"command": "stop"})
     assert finished["ok"] is False
-    assert "Raw audio was kept" in finished["error"]
+    assert "Its sound is kept" in finished["error"]
     assert path.exists()
 
 
@@ -371,7 +371,7 @@ def test_no_speech_recording_closes_listening_overlay(tmp_path: Path, monkeypatc
     assert not finished["ok"] and finished["status"] == "failed"
     assert finished["text"] == ""
     assert instance.status()["state"] == "idle"
-    assert states[-1]["detail"] == "Audio saved"
+    assert states[-1]["detail"] == "Sound kept"
     assert instance.store.get(finished["transcript_id"])["audio_path"] == str(path)
     assert path.exists()
 
@@ -680,8 +680,8 @@ def test_failed_transcription_shows_an_error_with_audio_kept(tmp_path: Path, mon
     instance.handle({"command": "stop"})
     assert states[-1] == {
         "kind": "error",
-        "message": "Couldn’t transcribe",
-        "detail": "Audio saved",
+        "message": "Not written",
+        "detail": "Sound kept",
     }
 
 
