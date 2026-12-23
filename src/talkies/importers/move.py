@@ -332,9 +332,8 @@ def preview(key: str, config: Any, store: Any, folder: Path | None = None) -> di
             shown |= {"new": len(items), "already": plan.known[kind]}
             shown["samples"] = [_sample(item) for item in reversed(items[-SAMPLES:])]
         elif kind == "modes":
-            prompts = any(mode.fields.get("instruction") for mode in plan.modes)
             shown |= {"new": len(plan.modes), "already": plan.known[kind]}
-            shown["note"] = to_modes.SENDS if prompts else to_modes.WAITS
+            shown["note"] = to_modes.note(plan.modes)
             shown["samples"] = [
                 short(f"{mode.name}: {_mode_sample(mode)}", SAMPLE_CHARS)
                 for mode in plan.modes[:SAMPLES]
@@ -621,9 +620,12 @@ def _remove_settings(
         values = without(config.named_transforms, transforms, config.transform_keys)
         save_named_transforms(values, config.transform_keys)
         config.named_transforms = values
+    default = config.behavior.default_mode.casefold()
     for mode in _added_modes(entry).values():
-        # Its whole line is compared, so one given a shortcut or an app since stays as well.
-        if (now := config.modes.get(mode["name"])) == mode.get("table"):
+        # Its whole line is compared, so one given a shortcut or an app since stays as well. So
+        # does the default: taking it away would change how every dictation comes out.
+        now = config.modes.get(mode["name"])
+        if now == mode.get("table") and mode["name"].casefold() != default:
             update_mode(mode["name"], None)
             removed += 1
         elif now is not None:

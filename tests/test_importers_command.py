@@ -203,7 +203,7 @@ def test_the_service_refuses_to_remove_what_it_is_working_on(
     assert dropped == [meeting["id"]] and instance._deleting == set()
 
 
-def test_the_service_picks_no_mode_brought_over_and_lets_go_of_one_taken_out(
+def test_the_service_picks_no_mode_brought_over_and_keeps_only_the_ones_in_use(
     home: Path, tmp_path: Path, monkeypatch
 ) -> None:
     instance = service(tmp_path, monkeypatch)
@@ -216,11 +216,35 @@ def test_the_service_picks_no_mode_brought_over_and_lets_go_of_one_taken_out(
     instance.modes.picked = "Voice to text"
     instance.set_option("default_mode", "Haiku")
     done = instance.handle({**request, "action": "undo"})
-    assert done["removed"]["settings"] == 3 and done["kept"] == 0
-    assert instance.config.modes == load_config().modes == {}
+    assert done["removed"]["settings"] == 2 and done["kept"] == 1
+    assert list(instance.config.modes) == list(load_config().modes) == ["Haiku"]
     assert instance.modes.picked == ""
-    assert instance.config.behavior.default_mode == "Everyday"
-    assert load_config().behavior.default_mode == "Everyday"
+    assert instance.config.behavior.default_mode == "Haiku"
+    assert load_config().behavior.default_mode == "Haiku"
+
+
+def test_the_service_keeps_a_mode_whose_rewrite_the_user_has_said_more_about(
+    home: Path, tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    profiles.superwhisper(home / "superwhisper")
+    request = {"command": "import", "app": "superwhisper"}
+    instance.handle({**request, "action": "apply", "kinds": ["modes"]})
+    assert "writes" not in instance.config.modes["Haiku"]  # only the user chooses that
+    instance.modes.update("Haiku", {"writes": "new"})
+    found = instance.handle({**request, "action": "preview"})
+    shown = next(kind for kind in found["kinds"] if kind["key"] == "modes")
+    assert shown["new"] == 0 and shown["already"] == 3
+    done = instance.handle({**request, "action": "undo"})
+    assert done["removed"]["settings"] == 2 and done["kept"] == 1
+
+    # Chosen and then taken back, it is as it came.
+    instance.modes.update("Haiku", None)
+    instance.handle({**request, "action": "apply", "kinds": ["modes"]})
+    instance.modes.update("Haiku", {"writes": "edit"})
+    instance.modes.update("Haiku", {"writes": ""})
+    done = instance.handle({**request, "action": "undo"})
+    assert done["removed"]["settings"] == 3 and done["kept"] == 0
 
 
 def test_the_window_asks_the_same_and_never_names_a_folder(

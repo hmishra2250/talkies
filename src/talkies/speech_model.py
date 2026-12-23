@@ -323,9 +323,19 @@ class Download:
 
     ``snapshot()`` is what the service's status reports: state ("downloading", then "loading"
     while the new model loads, "done" or "failed"), bytes done and total, the file, the error.
+
+    ``size``, ``plan`` and ``fetch`` are this module's, unless the model is not a speech model
+    (meaning.py's).
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        size: Callable[[str], int | None] | None = None,
+        plan: Callable[[str], tuple[int | None, str | None]] | None = None,
+        fetch: Callable[[str, Callable[[int], None]], object] | None = None,
+    ) -> None:
+        self._size, self._plan, self._fetch = size, plan, fetch
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self.model: str | None = None
@@ -371,7 +381,7 @@ class Download:
                 None,
                 None,
             )
-            self.total = approximate_size(name)
+            self.total = (self._size or approximate_size)(name)
             self._thread = threading.Thread(
                 target=self._run, args=(name, on_done), name="talkies-download", daemon=True
             )
@@ -390,12 +400,12 @@ class Download:
     def _run(self, name: str, on_done: Callable[[], None]) -> None:
         started = time.monotonic()
         try:
-            total, biggest = plan(name)
+            total, biggest = (self._plan or plan)(name)
             with self._lock:
                 if total:
                     self.total = total
                 self.file = biggest
-            fetch(name, self._progress)
+            (self._fetch or fetch)(name, self._progress)
             with self._lock:
                 self.done = self.total or self.done
                 self.state = "loading"
@@ -708,7 +718,7 @@ def _plain_error(exc: Exception) -> str:
     if names & {"ConnectionError", "ConnectError", "Timeout", "ReadTimeout", "ConnectTimeout"}:
         return "Couldn’t reach the model hub. Check the internet connection and try again"
     if any(isinstance(item, OSError) and item.errno == 28 for item in _chain(exc)):
-        return "There isn’t enough disk space for the speech model"
+        return "There isn’t enough disk space for the model"
     return text.splitlines()[0][:200]
 
 

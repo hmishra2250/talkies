@@ -312,22 +312,27 @@ def test_transcribed_again_it_keeps_the_names_without_a_look_at_the_project(
 
     monkeypatch.setattr(instance.project_words, "find", lambda *_: pytest.fail("looked"))
     monkeypatch.setattr(instance.project_words.names, "get", lambda *_, **__: pytest.fail("read"))
-    better = "please open auth provider dot tsx and cart totals dot py"
-    monkeypatch.setattr(instance.transcriber, "transcribe", lambda _: (better, {}))
 
-    def again() -> tuple[str, list | None]:
+    def again(said: str) -> tuple[str, list]:
+        monkeypatch.setattr(instance.transcriber, "transcribe", lambda _: (said, {}))
         request = {"command": "retry_transcript", "transcript_id": done["transcript_id"]}
         assert instance.handle(request)["ok"]
         row = instance.store.get(done["transcript_id"])
-        return row["text"], json.loads(row["metadata_json"]).get("project_words")
+        return row["text"], json.loads(row["metadata_json"])["project_words"]
 
-    provider = ["auth provider.tsx", "AuthProvider.tsx"]
-    totals = ["cart totals.py", "cart_totals.py"]
-    both = ("please open AuthProvider.tsx and cart_totals.py", [provider, totals])
-    assert again() == both and again() == both  # noted anew each time
+    noted = [["auth provider.tsx", "AuthProvider.tsx"], ["cart totals.py", "cart_totals.py"]]
+    better = f"please {said}"
+    assert again(better) == ("please open AuthProvider.tsx and cart_totals.py", noted)
+    # One of them misheard this time: the note stays, so that the next time has it again.
+    worse = better.replace("cart", "card")
+    assert again(worse) == ("please open AuthProvider.tsx and card totals.py", noted)
+    assert again(better) == ("please open AuthProvider.tsx and cart_totals.py", noted)
 
-    instance.handle({**names, "do": "leave", "heard": totals[0], "written": totals[1]})
-    assert again() == ("please open AuthProvider.tsx and cart totals.py", [provider])
+    heard, written = noted[1]
+    instance.handle({**names, "do": "leave", "heard": heard, "written": written})
+    assert again(better) == ("please open AuthProvider.tsx and cart totals.py", noted)
+    instance.handle({**names, "do": "leave", "heard": heard, "written": None})
+    assert again(better) == ("please open AuthProvider.tsx and cart_totals.py", noted)
 
     instance.handle({**names, "do": "folder", "folder": "~/Dev", "rule": "never"})
-    assert again() == ("please open auth provider.tsx and cart totals.py", None)
+    assert again(better) == ("please open auth provider.tsx and cart totals.py", noted)

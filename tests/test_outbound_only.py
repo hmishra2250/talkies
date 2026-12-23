@@ -61,6 +61,7 @@ MAY_IMPORT = {
         "urllib.request": "asks Talkies' own page, on 127.0.0.1, whether it is up",
     },
     "nano.py": {"huggingface_hub": "inside outbound.download"},
+    "meaning.py": {"huggingface_hub": "inside outbound.download"},
     "nemotron.py": {"huggingface_hub": "inside outbound.download"},
     "parakeet.py": {"huggingface_hub": "inside outbound.download"},
     "qwen.py": {"huggingface_hub": "inside outbound.download"},

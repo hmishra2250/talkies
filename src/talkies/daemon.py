@@ -49,6 +49,7 @@ from . import (
     macos_notify,
     macos_pasteboard,
     macos_window,
+    meaning,
     mic,
     modes,
     name_cues,
@@ -289,6 +290,7 @@ KEPT_ON_RETRY = (
     "summary_basis",
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
+    "project_words",  # and the names it is spelled with (ProjectWords.written_before)
     "chat_thread",  # the meeting's chat goes on with the new transcript
     "pauses",
     "file",  # the file it was made from (files.py)
@@ -974,6 +976,13 @@ class TalkiesService:
         # The speech model: downloaded or not (looked up now and then), and its download.
         self.download = speech_model.Download()
         self._download_for = "dictation"  # or "meetings": which model the download is for
+        # Ask finds lines by meaning too, once Settings has turned it on (meaning.py).
+        self.meaning = meaning.Meaning(
+            self.store,
+            wanted=lambda: self.config.behavior.search_by_meaning,
+            older=lambda: self.config.behavior.search_by_meaning_older,
+            busy=lambda: bool(self._separating or self.files.busy) or not self._model_idle(),
+        )
         self._model_ready: bool | None = None
         self._model_upgrade: str | None = None  # the default, offered while another stands in
         self._model_checked = float("-inf")
@@ -1525,6 +1534,7 @@ class TalkiesService:
             "model_upgrade": self._model_upgrade,
             "model_download": self.download.snapshot(),
             "model_download_for": self._download_for,
+            "meaning": self.meaning.snapshot(),
             "backend": self.transcriber.backend if self.transcriber.loaded else None,
             "dashboard_url": self.dashboard_url,
             "hold_key": self.config.behavior.hold_key,
@@ -4243,8 +4253,7 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        names: list[tuple[str, str]] = []
-        text = self._clean_retranscription(item, raw_text, names)
+        text = self._clean_retranscription(item, raw_text)
         if not text.strip():
             self._say({"kind": "error", "message": "No speech recognized", "detail": "Audio saved"})
             raise NoTranscriptError(
@@ -4258,39 +4267,21 @@ class TalkiesService:
             # Another model, chosen since, is asked for its own text.
             self._say({"kind": "quiet", "message": "No more words", "detail": "Text unchanged"})
             raise NoTranscriptError("No more words were found. The text is unchanged.")
-        if self._names_written(item) is not None:  # History marks them, as after a dictation
-            named = [pair for pair in dict.fromkeys(names) if pair[1] in text]
-            metadata = {**metadata, "project_words": named}
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
-    def _profile_of(self, item: dict[str, Any]) -> CleanupProfile:
-        chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
-        return modes.of_recording(chosen, self.config, item["mode"])
+    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
+        """As it was cleaned the first time: in its mode, with the settings of now, and with the
+        names of the project it was dictated into, which isn't read again."""
 
-    def _names_written(self, item: dict[str, Any]) -> WrittenBefore | None:
-        """The names of a project it was spelled with: the project isn't read again."""
-
-        if not self._profile_of(item).project_names:
-            return None
-        noted = json.loads(str(item.get("metadata_json") or "{}")).get("project_words")
-        return self.project_words.written_before(noted, str(item.get("text") or ""))
-
-    def _clean_retranscription(
-        self,
-        item: dict[str, Any],
-        raw_text: str,
-        names: list[tuple[str, str]] | None = None,
-    ) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now. The names
-        written as in the project it was dictated into are added to ``names``."""
-
-        return self._cleaned(
-            raw_text,
-            self._profile_of(item),
-            app_name=item.get("app_name"),
-            before=self._names_written(item),
-            changed=names,
-        )
+        metadata = json.loads(str(item.get("metadata_json") or "{}"))
+        chosen = modes.of_row(metadata, self.config)
+        profile = modes.of_recording(chosen, self.config, item["mode"])
+        before = None
+        if profile.project_names:
+            before = self.project_words.written_before(
+                metadata.get("project_words"), str(item.get("text") or "")
+            )
+        return self._cleaned(raw_text, profile, app_name=item.get("app_name"), before=before)
 
     def _cleaned(
         self,
@@ -4299,13 +4290,10 @@ class TalkiesService:
         *,
         app_name: str | None,
         before: WrittenBefore | None = None,
-        changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(
-            raw_text, profile, app_name=app_name, before=before, changed=changed
-        )
+        text = self._normalised(raw_text, profile, app_name=app_name, before=before)
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -4325,8 +4313,8 @@ class TalkiesService:
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off. The names written as the project in ``front`` spells them,
-        or as they were written ``before``, are added to ``changed``."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them
+        are added to ``changed``; without one, those written ``before`` are written again."""
 
         return normalize_text(
             raw_text,
@@ -6288,6 +6276,7 @@ class TalkiesService:
             ),
             timeout=ASK_TIMEOUT,
             gate=lambda ids, refusal: self._ask_gate(ids, may_leave, refusal),
+            meaning=self.meaning.near,
         )
 
     def _ask_gate(
@@ -7135,6 +7124,10 @@ class TalkiesService:
             self.speakers.prepare()
         if key == "restore_clipboard":
             self.injector.restore_clipboard = value
+        if key == "search_by_meaning":
+            self.meaning.switched(value)
+        if key == "search_by_meaning_older":
+            self.meaning.older_switched(value)
         if key == "learn_from_edits" and not value:
             self._watch_token += 1  # the watch running now reports nothing more
             self._edit_watch.set()
@@ -7800,6 +7793,10 @@ class TalkiesService:
                 return {"ok": False, "error": str(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.
+            if request.get("for") == "meaning":
+                started = self.meaning.fetch()
+                self.set_option("search_by_meaning", True)
+                return {**self.status(), "started": started}
             return self.download_model(meetings=request.get("for") == "meetings")
         if command in update_flow.COMMANDS:
             # Outside the operation lock too: each only starts the updater's own thread.
@@ -7987,6 +7984,7 @@ class TalkiesService:
                         or self._separating
                         or self.files.busy
                         or self.download.running
+                        or self.meaning.download.running
                     ):
                         return {"ok": True, "held": False}
                     self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
@@ -8379,6 +8377,7 @@ class Daemon:
             self.dashboard = None
         self.service.files.close()
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
+        self.service.meaning.close()
         stop_overlay()
 
     def _pill_action(self, action: str) -> None:
@@ -8653,6 +8652,7 @@ class Daemon:
                 self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
                 self.service.shadow.stop_if_idle()
+                self.service.meaning.tick()
                 self.service.updates.check_if_due()
                 try:
                     self.service.switch_to_downloaded_model()

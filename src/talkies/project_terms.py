@@ -408,15 +408,14 @@ def apply_written_before(
     *,
     keep: Iterable[str] = (),
     leave: Iterable[str] = (),
-    changed: list[tuple[str, str]] | None = None,
     mentions: bool = False,
 ) -> str:
     """The names of ``before`` written again where the text has the same words. The project isn't
     looked at: it may be closed, moved or no longer allowed. The rest is as in
     apply_project_terms().
 
-    Words that ``before.text`` has both ways, or that the user has since put back, are written as
-    there, one by one; and not at all when their number differs."""
+    Words that ``before.text`` has both ways ("the order total", and the function order_total) are
+    written as there, one by one; and not at all when their number differs."""
 
     kept = {word.casefold() for word in keep}
     left = {" ".join(_LETTERS.findall(phrase.casefold())) for phrase in leave}
@@ -450,7 +449,8 @@ def apply_written_before(
         written, then = names[key], was_written[key]
         nth = seen[key] = seen.get(key, -1) + 1
         said = sum(other == key for _, other in found)
-        if not all(then) and (len(then) != said or not then[nth]):
+        both_ways = True in then and False in then
+        if both_ways and (len(then) != said or not then[nth]):
             continue
         if match.group() == written:
             continue
@@ -459,8 +459,6 @@ def apply_written_before(
         own_at = written.startswith("@") and _LOOKED.search(lead) is not None
         out.append(lead + ("at " if own_at else "") + written)
         position = match.end()
-        if changed is not None:
-            changed.append((match.group(), written))
     return "".join(out) + text[position:]
 
 

@@ -1677,7 +1677,6 @@ def normalize_text(
             before,
             keep=(*(vocabulary or ()), *asked),
             leave=leave,
-            changed=changed,
             mentions=mentions,
         )
     if context:

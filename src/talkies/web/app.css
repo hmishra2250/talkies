@@ -1041,6 +1041,7 @@ html[data-skin="mac"][data-side="open"]:not([data-shell="native"]) .sidebar {
 html[data-skin="gnome"][data-side="open"] .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: 280px; z-index: 20; background: var(--flat); box-shadow: 0 0 40px rgba(0, 0, 0, 0.35); }
 /* Phone width: the list alone; a row opens its own page, with Back. */
 @media (max-width: 639px) {
+  .fr.wraps { grid-template-columns: minmax(0, 1fr); row-gap: 8px; }
   .page[data-layout="split"] { display: block; height: auto; }
   .scroller[data-fill] { overflow: auto; }
   html[data-skin="gnome"] .page[data-layout="split"] > .cols { display: block; }

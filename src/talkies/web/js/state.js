@@ -83,6 +83,7 @@ const S = {
   arriving: "", // the page an item was opened from, on the way to History
   backTo: "", // where Back goes from an item opened that way
   toolsSig: "",
+  meaningAsked: false, // finding by meaning was switched on, and waits for its download's button
   modelAsked: false, // the Download button was pressed and the service hasn't answered yet
   update: null, // Settings' Updates: this build and what the last check found (/api/update)
   updateSig: "",

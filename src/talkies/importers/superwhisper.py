@@ -141,6 +141,48 @@ def _modes(root: Path, left: Left) -> Iterator[tuple[str, dict[str, Any]]]:
             left.count("mode that can’t be read", "modes that can’t be read")
 
 
+# What Superwhisper can send with the dictation, the switch for it in a mode's file, and how a
+# prompt names it. It has no placeholders to fill in: its documentation has prompts name the parts
+# ("Selected Text", "Clipboard Context", "Application Context"), and users' published prompts do so
+# in prose, as tags ("<clipboard_context>") and by the headings they are sent under ("USER
+# CLIPBOARD CONTENT"). The last goes with the app's. "User Message" is the dictation itself, the
+# one part a mode's prompt gets here.
+_CONTEXT = (
+    (
+        "the selected text",
+        "contextFromSelection",
+        re.compile(
+            r"(?<![a-z])(?:(?:selected|highlighted)[\s_-]*text|(?:text[\s_-]*)?selection[\s_-]*context)",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "the clipboard",
+        "contextFromClipboard",
+        re.compile(r"clipboard|(?<![a-z])copied[\s_-]*text", re.IGNORECASE),
+    ),
+    (
+        "the app in front",
+        "contextFromActiveApplication",
+        re.compile(r"(?<![a-z])app(?:lication)?[\s_-]*context|focused element", re.IGNORECASE),
+    ),
+    (
+        "the date and your name",
+        "",
+        # As headings only: in lower case these are ordinary words.
+        re.compile(r"\b(?:SYSTEM CONTEXT|System Context|USER INFORMATION|User Information)\b"),
+    ),
+)
+
+
+def _unfilled(mode: dict[str, Any], prompt: str) -> tuple[str, ...]:
+    """What this mode's prompt names, or is sent without naming it, that it won't get here."""
+
+    return tuple(
+        part for part, switch, named in _CONTEXT if mode.get(switch) is True or named.search(prompt)
+    )
+
+
 def _mode(key: str, mode: dict[str, Any], out: Settings, left: Left) -> None:
     """Carry over what a mode says in words Talkies also has, and name the rest.
 
@@ -162,8 +204,10 @@ def _mode(key: str, mode: dict[str, Any], out: Settings, left: Left) -> None:
         stays.append("switching by website")
     if kind == "voice" or (kind == "custom" and prompt):
         fields: dict[str, Any] = {"level": "none"}
+        unfilled: tuple[str, ...] = ()
         if kind == "custom":
             fields = {"level": "settings", "instruction": prompt}
+            unfilled = _unfilled(mode, prompt)
             if isinstance(mode.get("promptExamples"), list) and mode["promptExamples"]:
                 stays.append("the prompt’s examples")
         if mode.get("literalPunctuation") is True:
@@ -172,7 +216,7 @@ def _mode(key: str, mode: dict[str, Any], out: Settings, left: Left) -> None:
             fields["spoken_commands"] = True
         if code := _language(mode.get("language"), stays):
             fields["language"] = code
-        out.modes.append(Draft(key, name, fields, tuple(apps), tuple(stays)))
+        out.modes.append(Draft(key, name, fields, tuple(apps), tuple(stays), unfilled))
         return
     style = _TONES.get(one_line(mode.get("tone")).casefold())
     if kind in {"message", "email", "note"} and style and apps:

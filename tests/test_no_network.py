@@ -13,9 +13,10 @@ def refuse(host, *_rest, **_options):
     asked.append(host)
     raise OSError("no network here")
 socket.getaddrinfo = refuse
-from talkies import diarize, nemotron, parakeet, speech_model, transcriber
+from talkies import diarize, meaning, nemotron, parakeet, speech_model, transcriber
 transcriber.whisper_installed("small.en")
 assert not nemotron.available()
+assert not meaning.downloaded()
 for look in (lambda: parakeet.model_path("parakeet-tdt-0.6b-v3"), diarize.model_files,
              lambda: speech_model.local_path("small.en")):
     try:

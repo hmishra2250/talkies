@@ -1,6 +1,8 @@
 """How well Ask finds the answer, on invented meetings (testset.py): run from the repository with
 ``PYTHONPATH=src python scripts/ask_eval/run.py``.
 
+``--model <folder>`` adds the search by meaning (meaning.py): the folder that holds its files.
+
 The questions of ``dev`` and ``heldout`` are asked of all the meetings of both together, those of
 ``blind`` of the meetings of all three, with small talk mixed in so that a meeting is more than
 one passage. For every way of searching it reports:
@@ -14,13 +16,14 @@ one passage. For every way of searching it reports:
 ``dev.txt`` is what the search was built against. ``heldout.txt`` was written first, by an
 author who had not seen the search, and is for scoring at the end: tuning on it would make its
 numbers mean as little as the other half's. ``blind.txt`` came later, from another author who had
-seen neither the search nor the other two.
+seen neither the search nor the other two, and was scored once, to choose between two models.
 """
 
 from __future__ import annotations
 
 import argparse
 import random
+import sys
 import tempfile
 import time
 from collections import defaultdict
@@ -28,7 +31,7 @@ from pathlib import Path
 
 import testset
 
-from talkies import ask
+from talkies import ask, meaning
 from talkies.passages import Passage
 from talkies.store import TranscriptStore
 
@@ -104,6 +107,31 @@ def save(store: TranscriptStore, meeting: testset.Meeting, *, edited: bool) -> i
     return saved
 
 
+def by_meaning(store: TranscriptStore, folder: Path) -> meaning.Meaning:
+    """The index of every meeting's lines, built as Talkies builds it."""
+
+    # This checkout's worker, which an isolated Python (-I) would look for where Talkies is
+    # installed.
+    meaning.python_command = lambda module, *args: [sys.executable, "-m", module, *args]
+    meaning.PAUSE = 0  # nobody is waiting for a cool laptop
+    index = meaning.Meaning(
+        store,
+        wanted=lambda: True,
+        busy=lambda: False,
+        older=lambda: True,
+        mains=lambda: True,
+        worker=meaning.Worker(folder=lambda: folder),
+        here=lambda: True,
+    )
+    began = time.perf_counter()
+    index.tick()
+    index.wait()
+    took = time.perf_counter() - began
+    left = len(store.without_vectors(meaning.MODEL))
+    print(f"Lines read for their meaning in {took:.0f} s; {left} meetings left out\n")
+    return index
+
+
 def answers(passage: Passage, wanted: list[tuple[int, str]]) -> bool:
     text = passage.text.replace("\n", " ")  # a corrected transcript has its own lines
     return any(passage.meeting_id == meeting and said in text for meeting, said in wanted)
@@ -125,11 +153,17 @@ def main() -> None:
                 ids[meeting.key] = save(store, meeting, edited=number % 6 == 5)
                 said_at |= {(meeting.key, second): said for second, _, said in meeting.lines}
         ways: dict[str, dict] = {"lexical": {"expand": False}, "expanded": {"expand": True}}
+        if options.model:
+            index = by_meaning(store, options.model)
+            ways["by meaning, no other words"] = {"expand": False, "meaning": index.near}
+            ways["hybrid"] = {"meaning": index.near}
         questions = sets[options.set][1]
         print(f"{options.set}: {len(questions)} questions over {len(ids)} meetings\n")
         head = f"{'':10}{'':10}{'n':>4}{'recall@5':>10}{'MRR':>7}{'line':>7}"
         for name, how in ways.items():
             report(name, store, questions, ids, said_at, how, head, options.misses)
+        if options.model:
+            index.close()
 
 
 def report(name, store, questions, ids, said_at, how, head, misses) -> None:  # noqa: ANN001
