@@ -2967,6 +2967,20 @@ class TalkiesService:
                     self._let_go(active, cancelled=cancelled)
             raise
 
+    def _finish_recording(
+        self, run: finishing.Finish, capture: finishing.Capture
+    ) -> dict[str, Any]:
+        """Transcribe, clean, save, paste and say so: stage by stage in finishing.py."""
+
+        active = run.active
+        try:
+            return finishing.finish(run, capture)
+        except Exception as exc:
+            self._keep_failed(active, exc)
+            raise
+        finally:
+            self._let_go(active, cancelled=run.cancelled)
+
     def _let_go(self, active: ActiveRecording, *, cancelled: bool) -> None:
         """Nothing more is done with a recording, however it ended."""
 
