@@ -1,4 +1,4 @@
-"""A hands-free dictation that ends when you stop talking (Settings, "Finishes when I stop
+"""A hands-free dictation that ends when you stop talking (Settings, "Finishes when you stop
 talking"; [behavior] finish_when_quiet).
 
 While it records, the voice detector the speech model comes with listens along (Silero, as

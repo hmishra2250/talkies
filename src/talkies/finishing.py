@@ -38,6 +38,7 @@ from . import (
     outbound,
     place,
     questions,
+    return_key,
     second_try,
     shortfall,
     unheard,
@@ -592,8 +593,11 @@ def expand(run: Finish, words: Words, profile: CleanupProfile) -> Words:
     """Take a closing "press enter" off, then put saved snippets in. In that order: a saved
     text that mentions "press enter" never sends a message by itself."""
 
-    if profile.press_enter_command:
-        text, submit = take_submit_command(words.text)
+    if profile.press_enter_command or run.active.send is not None:
+        text, submit = words.text, False
+        if profile.press_enter_command:
+            text, submit = take_submit_command(text)
+        submit = return_key.asked(run.active, submit, text)  # the Return key can have ended it
         submit = submit and run.pastes and not run.cancelled
         words = replace(
             words,
@@ -1442,6 +1446,8 @@ def _announce_dictation(
     else:
         detail = f"→ {app}" if app else ""
     run.publish({"kind": "done", "message": count, "detail": detail, **undo})
+    if route.paste:
+        return_key.pasted(run.service, run.active, run.publish)
 
 
 def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Response:

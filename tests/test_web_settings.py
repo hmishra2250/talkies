@@ -107,8 +107,9 @@ option meeting_audio_retention_days|option meeting_detection|option model_idle_t
 option never_send|option note_audio_retention_days|option note_key|option offline
 option open_live_panel|option other_sound|option paste|option paste_where
 option press_enter_command|option readable_terminals|option recorder|option remember_voices
-option remove_fillers|option remove_verbal_tics|option restore_clipboard|option sample_rate
-option screen_ocr|option search_by_meaning|option search_by_meaning_older|option separate_channels
+option remove_fillers|option remove_verbal_tics|option restore_clipboard|option return_finishes
+option sample_rate|option screen_ocr|option search_by_meaning|option search_by_meaning_older
+option separate_channels
 option separate_speakers|option sound_cues|option speaker_separation|option spell_vocabulary
 option spoken_code|option spoken_commands|option spoken_edits|option spoken_lists
 option spoken_numbers|option stop_with_call|option talk_button|option transform_timeout_seconds

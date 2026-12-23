@@ -176,6 +176,7 @@ ACTIONS = (
     "resume",
     "always_record",
     "bring_back",
+    "use_return",
     *second_pill.ACTIONS,
 )
 

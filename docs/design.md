@@ -165,10 +165,12 @@ under the pointer.
   speech). The waveform is an activity indicator, not a meter.
 - **At rest**: a paused recording has flat grey bars that don't move, "Paused 0:42", Go on (with
   its key) and Finish. Nothing on it is the live colour, as the microphone is closed.
-- **Ends by itself** (Settings, "Finishes when I stop talking"): an 18px ring, 1.5px thick, round the
+- **Ends by itself** (Settings, "Finishes when you stop talking"): an 18px ring, 1.5px thick, round the
   microphone, as large as Stop and as far from its own end. In the live colour over a track of the
   ink at 18%. It empties clockwise from the top, evenly, and fills in 120 ms when you speak. Under
   Reduce Motion it moves four times a second.
+- **Mentioned once**: "Return can finish and send" with a Turn on button, 9 s, two seconds after the
+  fifth hands-free dictation into a chat app was pasted. Never again, seen or not.
 - **Copies** (Settings, "Adds what you copy while you talk"): a chip for each thing copied while a
   dictation records, in a row 6px above the pill (`macos_copies.py`): `[1]` in the live colour,
   the file or the app it is from, "first 40 lines" when it was cut, and a cross. 22px tall, 460

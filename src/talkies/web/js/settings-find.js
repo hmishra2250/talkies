@@ -33,6 +33,7 @@ const SETTING_WORDS = {
   backtrack: "correction scratch that",
   shadow_provider: "shadow cleanup compare second experimental",
   press_enter_command: "return submit send",
+  return_finishes: "enter submit send hands-free shift finish key",
   spoken_edits: "command voice undo delete change scratch",
   spoken_commands: "punctuation comma full stop period new line",
   spoken_code: "camel snake case programming developer",

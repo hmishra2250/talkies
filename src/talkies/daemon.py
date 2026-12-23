@@ -70,6 +70,7 @@ from . import (
     readback,
     remains,
     retention,
+    return_key,
     roman,
     second_key,
     shadow,
@@ -2017,7 +2018,8 @@ class TalkiesService:
         # The field it starts in, for "Only paste where I started" and for a bare "press enter".
         # On Linux reading it starts a process, so only when it decides where the text goes.
         checked = self.config.behavior.paste_where != landing.FOLLOW or (
-            IS_MACOS and self.config.behavior.press_enter_command
+            IS_MACOS
+            and (self.config.behavior.press_enter_command or self.config.behavior.return_finishes)
         )
         if mode == "dictation" and checked and question is None:
             recording.place = _or_without(
@@ -9148,7 +9150,7 @@ class TalkiesService:
                     self.active.capture_id,
                     command,
                     source
-                    if source in ("hotkey", "limit", "menu", "dashboard", "auto", "quiet")
+                    if source in ("hotkey", "limit", "menu", "dashboard", "auto", "quiet", "return")
                     else "client",
                 )
             # Only for a recording it ends: Stop clicked twice, the keys may hold the next one.
@@ -9296,7 +9298,15 @@ class TalkiesService:
             if command == "panel_join":
                 return self.panel.join(str(request.get("start") or ""))
             if command == "stop":
-                return self._end(at_once=request.get("source") == "limit")
+                ending = self.active
+                if ending and request.get("source") == return_key.SOURCE:
+                    ending.send = request.get("send") is True
+                ended = self._end(at_once=request.get("source") == "limit")
+                if ending and self.active is ending:
+                    ending.send = None  # it couldn't be stopped: the next way to end it says
+                return ended
+            if command == return_key.TURN_ON:
+                return return_key.turn_on(self, lambda state: publish(state))
             if command == "use_builtin_mic":
                 return self.use_builtin_microphone()
             if command == "cancel":
@@ -9738,6 +9748,7 @@ class Daemon:
                 set_agent_key(self.service.config.behavior.agent_key or None)
             self.hotkeys.pausable = lambda: pauses.can_pause(self.service.active)
             self.hotkeys.resting = lambda: pauses.is_paused(self.service.active)
+            self.hotkeys.returns = lambda: return_key.takes(self.service)
             self.hotkeys.choice_up = lambda: pill_kind() == "choose"
             self.hotkeys.reading = lambda: self.service.reader.going
             setter = getattr(self.hotkeys, "set_correct_key", None)
@@ -9811,6 +9822,9 @@ class Daemon:
                     name="talkies-transform",
                     daemon=True,
                 ).start()
+                return None
+            if action in return_key.ACTIONS:
+                self.service.begin(return_key.request(action))
                 return None
             request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
             if action == "record_note":

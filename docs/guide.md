@@ -452,7 +452,7 @@ in Settings, Keys (`behavior.pause_key`). The same key pauses a voice note or a 
 
 ### It stops when you do
 
-With Settings, "Finishes when I stop talking" (`behavior.finish_when_quiet`; off by default), a
+With Settings, "Finishes when you stop talking" (`behavior.finish_when_quiet`; off by default), a
 hands-free dictation ends by itself. The pill's microphone has a thin ring round it. After a silence
 the ring starts to empty; any speech fills it at once; when it is empty, the text is pasted. Return
 is pressed only if you said "press enter". There are three lengths:
@@ -485,6 +485,24 @@ None of the four rooms was taken for speech in 30 seconds without a voice. So if
 quietly beside something loud, choose Long. These are computer voices and made-up noise, not a test
 with people. Listening takes 2 to 3% of one processor core while you dictate. If the voice detector
 can't run, nothing ends by itself and the ring goes away.
+
+### Return finishes and sends
+
+On a Mac, with Settings, "Return finishes and sends" (`behavior.return_finishes`; off by default),
+**Return** ends a hands-free dictation, pastes it and presses Return in the app. **Shift+Return** ends
+it and only pastes, even if you said "press enter". Return on the number pad does the same.
+
+Every check that a spoken "press enter" has holds here too. With words missing, or after a rewrite
+you haven't read, the text is pasted and the pill says **Not sent: press Return**. If you said
+nothing, Return isn't pressed.
+
+While you dictate this way Return doesn't reach the app you are in, so Talkies takes it only when
+it can't mean anything else: without a key held, not while the dictation is paused, not in a voice
+note, a meeting or an answer to an agent, and not within 2 seconds of another key you typed there.
+
+The pill mentions it once, after your fifth hands-free dictation into a chat app, with a button that
+turns it on. On Linux Talkies can hear the keys but not keep one from the app, so there is no such
+key there: say "press enter".
 
 ### When coding agents wait for you
 
@@ -2289,6 +2307,7 @@ Useful defaults:
 | `behavior.remove_fillers` | `true` | Drops um, uh, er and hmm (Whisper's own words stay in history as the raw text); also in meetings. "Um" and "er" stay where they are words: German "um drei Uhr", Portuguese "um café", Dutch and Scandinavian "er" |
 | `behavior.backtrack` | `true` | "Scratch that" and "never mind" take back the last sentence; "at 2, actually 3" keeps only the correction (not in meetings) |
 | `behavior.press_enter_command` | `true` | Ending a dictation with "press enter" pastes it and then presses Return |
+| `behavior.return_finishes` | `false` | macOS: Return ends a hands-free dictation, pastes it and presses Return; Shift+Return ends and pastes it; see [Return finishes and sends](#return-finishes-and-sends) |
 | `behavior.finish_when_quiet` | `"off"` | A hands-free dictation ends by itself once you have stopped talking for 2.5 (`"short"`), 3.5 (`"normal"`) or 6 seconds (`"long"`); see [It stops when you do](#it-stops-when-you-do) |
 | `behavior.spoken_edits` | `false` | A dictation that is only "change X to Y", "delete that", "undo that", "make that a list" and the like edits the dictation pasted just before, in the same app within 2 minutes, once Talkies has checked it is still there ([Spoken edits](#spoken-edits)) |
 | `behavior.remove_verbal_tics` | `true` | Leave out "you know", "I mean", filler "like", a stray "yeah" and words said twice, in dictations and notes (meetings keep them). Each goes only where it is plainly a filler: between pauses ("it was, like, hard"), before a pause where a sentence opens ("You know, we should wait"), or in a few patterns that mean nothing else ("it was like really slow", "and like we could wait"). In doubt it stays: "someone like you", "like 500", "she was like, no way", "let me know what you know", "she said yeah", "I mean it". So do numbers, "sorry sorry" and "dot dot dot" said twice, and what Hindi doubles on purpose ("ek ek karke", "alag alag"; "do do" where the words around it are Hindi). A word that ends one clause and begins the next stays twice ("once you find it it becomes easy"). Earlier rules, which took out more, were measured against Wispr Flow's cleanup of 2,453 dictations: 94% of the words removed were ones it removed too |

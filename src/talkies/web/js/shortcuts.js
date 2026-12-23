@@ -16,6 +16,10 @@ function updateShortcuts() {
   if (mac()) {
     rows.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
+      ...(S.settings?.switches?.return_finishes ? [
+        ["Finish and send", "Hands-free: ends it, pastes it and presses Return", caps(["↩"], true), ""],
+        ["Finish and paste", "Hands-free: ends it and only pastes it", caps(["⇧", "↩"], true), ""],
+      ] : []),
       ["Cancel", "Stops without pasting; the recording stays in History", caps(["Escape"]), ""],
       ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys()), ""]] : []),
       ...(S.service?.panel_key ? [["Find what you said", "A small panel over any app: your last dictations, search, and what is next. ↩ pastes", panelCaps(), ""]] : []),
