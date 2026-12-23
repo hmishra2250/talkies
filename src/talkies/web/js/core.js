@@ -21,6 +21,8 @@ const nodes = {
   scroller: document.querySelector("#scroller"),
   page: document.querySelector("#page"),
   toast: document.querySelector("#toast"),
+  drop: document.querySelector("#drop"),
+  filePick: document.querySelector("#filePick"),
   player: document.querySelector("#player"),
 };
 

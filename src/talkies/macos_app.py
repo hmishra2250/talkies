@@ -1195,6 +1195,7 @@ def run_app(show_window: bool = False, background: bool = False) -> int:
 def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the AppKit glue
     import objc
     from AppKit import (
+        NSAlert,
         NSAppearanceNameAqua,
         NSAppearanceNameDarkAqua,
         NSApplication,
@@ -1209,6 +1210,8 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
         NSMakeRect,
         NSMenu,
         NSMenuItem,
+        NSOpenPanel,
+        NSSavePanel,
         NSSquareStatusItemLength,
         NSStatusBar,
         NSView,
@@ -1794,6 +1797,7 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
                 )
             webview.setNavigationDelegate_(self)
             webview.setUIDelegate_(self)
+            config.userContentController().addScriptMessageHandler_name_(self, "talkiesSave")
             container.addSubview_(webview)
 
             strip = WINDOW_METRICS["drag_strip_height"]
@@ -1875,6 +1879,45 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
             if action.navigationType() == wk_link_activated and opens_outside(target):
                 open_url(target)
             return None
+
+        def webView_runOpenPanelWithParameters_initiatedByFrame_completionHandler_(  # noqa: N802
+            self, _webview, parameters, _frame, handler
+        ):
+            """The page's file field (Transcribe a file): WebKit leaves the dialog to the app."""
+
+            panel = NSOpenPanel.openPanel()
+            panel.setAllowsMultipleSelection_(parameters.allowsMultipleSelection())
+            panel.setCanChooseDirectories_(False)
+            panel.beginSheetModalForWindow_completionHandler_(
+                self.window, lambda answer: handler(panel.URLs() if answer == 1 else None)
+            )
+
+        def userContentController_didReceiveScriptMessage_(  # noqa: N802
+            self, _controller, message
+        ):
+            """A transcript to save as a file (History, Save as), where the user says."""
+
+            body = message.body()
+            name, text = str(body.get("name") or ""), str(body.get("text") or "")
+            if not name:
+                return
+            panel = NSSavePanel.savePanel()
+            panel.setNameFieldStringValue_(name)
+            panel.setCanCreateDirectories_(True)
+
+            def answered(answer: int) -> None:
+                if answer != 1:  # NSModalResponseOK
+                    return
+                try:
+                    Path(str(panel.URL().path())).write_text(text, encoding="utf-8")
+                except OSError as exc:
+                    LOG.warning("Couldn't save a transcript as a file: %s", exc)
+                    alert = NSAlert.alloc().init()
+                    alert.setMessageText_("Couldn’t save the file")
+                    alert.setInformativeText_(exc.strerror or "")
+                    alert.beginSheetModalForWindow_completionHandler_(self.window, None)
+
+            panel.beginSheetModalForWindow_completionHandler_(self.window, answered)
 
         def webView_didFinishNavigation_(self, webview, _navigation):  # noqa: N802
             url = webview.URL()

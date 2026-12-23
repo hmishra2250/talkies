@@ -41,6 +41,8 @@ const S = {
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
+  files: [], // audio and video files being transcribed (/api/files)
+  addingFiles: 0, // how many this window is sending: closing it would cut them off
   notes: null,
   dictQuery: "",
   peaks: new Map(),
@@ -157,7 +159,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "history") {
       const stale = !S.hist.loaded || fresh || S.hist.stale;
       S.hist.stale = false;
-      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), loadFiles(), stale ? loadHistory({ reset: true }) : null]);
     } else if (page === "notes") {
       if (!S.notes || fresh) await loadNotes();
     } else if (page === "meetings") {

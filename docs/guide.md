@@ -383,8 +383,37 @@ process is ended).
 
 ## Transcribe files
 
+### In the window
+
+Drop audio or video on the window, or choose **Transcribe a file…** at the top of History: MP3,
+M4A, WAV, MP4, MOV, MKV, WebM and most others. History shows how far each file has got, with a
+time left once a few seconds of it have been measured, and **Cancel**. Several files take turns.
+When one is done it is in History under its file name, with its words, its sound, a Markdown note
+and the people speaking told apart, so it can be named, searched, written up and asked about like
+a meeting. It counts as one: assistants you connected can read it unless you make it Private, and
+its sound is kept or not as **Settings → Meetings** says for meetings.
+
+- **Dictation comes first.** The speech model works on one stretch of sound at a time. A file
+  asks for at most 25 seconds of sound at once, and for none from the moment you start to dictate
+  until your words are pasted. While a meeting or voice note records, files take at most half of
+  the time.
+- **Limits.** A file can be 4 GB and six hours long. The whole file has to arrive before it is
+  read, on a disk that keeps 1 GB free; the copy is deleted once its sound has been taken out
+  (115 MB an hour). For a larger video, export only its sound first.
+- **Nothing half done is kept.** A cancelled or failed file leaves nothing behind, and neither
+  does one under way when Talkies quits: add it again.
+- The file goes from the window to the Talkies service on the same computer, and no further.
+
+**Save as…** below a meeting, voice note or file saves its transcript as text, Markdown (with the
+write-up and your notes), or SRT or WebVTT subtitles. The people speaking are named when there is
+more than one. Subtitles need the times of the words, so they aren't offered once you have edited
+the text.
+
+### In a terminal
+
 `talkies transcribe` turns audio or video files (WAV, MP3, M4A, MP4, MOV, MKV, WebM: anything
-ffmpeg reads) into text or subtitles with the same local model, without the network:
+ffmpeg reads) into text or subtitles with the same local model, without the network, and without
+adding them to History:
 
 ```bash
 talkies transcribe interview.m4a                 # text on stdout
@@ -1239,6 +1268,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | History database | `~/.local/state/talkies/history.sqlite3` |
 | What was imported, for Remove | `~/.local/state/talkies/imports.json` |
 | Dictation, note and meeting audio | `~/.local/share/talkies/` |
+| Files being transcribed, until their sound is taken out | `~/.local/share/talkies/added-files/` |
 | Voice notes (Markdown) | `~/.local/share/talkies/notes/` |
 | Meeting transcripts (Markdown) | `~/.local/share/talkies/meetings/` |
 | Speech and voice models | `~/.cache/huggingface/` |

@@ -13,6 +13,7 @@ function updateHistory() {
   const page = narrow() && S.reading && item;
   list.hidden = Boolean(page);
   detail.hidden = narrow() && !page;
+  const filesSlot = '<div data-region="files"></div>';
   if (!S.hist.loaded) {
     list.innerHTML = '<p class="empty">Loading…</p>';
     detail.innerHTML = "";
@@ -24,11 +25,12 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    list.innerHTML = `<p class="lead">${
+    list.innerHTML = `${filesSlot}<p class="lead">${
       S.hist.query || S.hist.filter !== "all"
         ? "Nothing matches."
         : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
-    }</p>`;
+    }</p><p class="lead">${chooseFileButton()}</p>`;
+    paintFiles();
     detail.innerHTML = "";
     return;
   }
@@ -39,15 +41,17 @@ function updateHistory() {
     groups[groups.length - 1][1].push(entry);
   }
   list.innerHTML =
+    filesSlot +
     groups
       .map(
-        ([label, items]) =>
-          `<div class="day">${esc(label)}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
+        ([label, items], i) =>
+          `<div class="day">${esc(label)}${i ? "" : chooseFileButton()}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
             .map((entry) => histRow(entry, { selectable: true }))
             .join("")}</div>`,
       )
       .join("") +
     (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
+  paintFiles();
   const shownId = detail.dataset.shown;
   if (S.multi.size > 1) {
     detail.innerHTML = bulkCard();
@@ -194,7 +198,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -203,7 +207,7 @@ function detailCard(item) {
     ${folderRow([item.id], item.folder_id)}
     ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
-    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
+    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>${saveAsMenu(item)}
       <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
 }
 

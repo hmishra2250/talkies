@@ -15,7 +15,7 @@ function speakerLabel(seg, voices) {
       const room = Object.keys(voices).filter((key) => key.startsWith("room-")).length;
       return room > 1 ? `Room ${voice.split("-").pop()}` : "In the room";
     }
-    const side = `${seg.speaker}-`;
+    const side = voice.slice(0, voice.lastIndexOf("-") + 1); // an added file's lines have no other
     if (Object.keys(voices).filter((key) => key.startsWith(side)).length > 1) return `Speaker ${voice.split("-").pop()}`;
   }
   if (seg.speaker === "mic") return "Mic";
@@ -114,7 +114,7 @@ function speakersCard(item) {
   return `<div class="speakers"><div class="sect">Speakers</div>
     ${rows
       .map((row) => {
-        const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
+        const label = row.key === "them" ? "Them" : speakerLabel({ speaker: meta.file ? "" : row.key.split("-")[0], voice: row.key }, voices) || `Speaker ${row.key.split("-").pop()}`;
         const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
         const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(", ");
         const offer = voiceOffer(row.key, row, hints, invitation);
@@ -196,7 +196,7 @@ function voicesNote(item) {
   const voices = item.metadata?.voices || {};
   const keys = Object.keys(voices);
   if (keys.length < 2) return "";
-  return `<p class="why">${keys.length} voices on the call, told apart on this device.</p>`;
+  return `<p class="why">${keys.length} voices${item.metadata.file ? "" : " on the call"}, told apart on this device.</p>`;
 }
 
 // "Telling 5 voices apart… 40%": how many the call had live, and how far the separation after
@@ -205,7 +205,7 @@ function tellingApart(meta) {
   const live = Object.entries(meta?.voices || {}).filter(([key, value]) => key.startsWith("them-") && value.live).length;
   const done = Number(meta?.voices_progress);
   const share = done > 0 ? ` ${Math.round(done * 100)}%` : "";
-  return `${live > 1 ? `Telling ${live} voices apart` : "Telling the voices on the call apart"}…${share}`;
+  return `${live > 1 ? `Telling ${live} voices apart` : `Telling the voices ${meta?.file ? "" : "on the call "}apart`}…${share}`;
 }
 
 // The call's voices while it records (live_speakers.py): a name can carry into the saved

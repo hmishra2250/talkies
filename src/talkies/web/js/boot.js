@@ -30,6 +30,7 @@ function boot() {
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.banner.addEventListener("click", onClick);
+  listenForFiles();
   window.addEventListener("hashchange", () => {
     if (takeKey()) {
       // A new key: everything the old one was refused is asked for again. A refusal still
