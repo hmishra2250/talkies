@@ -113,7 +113,8 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
-from .edit_guard import KEPT, UNCHECKED, Verdict, contract_for, judge
+from .edit_contract import contract_for
+from .edit_guard import KEPT, UNCHECKED, Verdict, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener

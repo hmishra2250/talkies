@@ -36,7 +36,8 @@ from http.client import HTTPException
 from typing import Any
 
 from . import outbound
-from .edit_guard import GOOD, REWORD, TIDY, UNCHECKED, check, contract_for, unmarked
+from .edit_contract import REWORD, TIDY, contract_for
+from .edit_guard import GOOD, UNCHECKED, check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, SendingOff, cli_provider
 from .llm.cli import Gate, find_cli
 from .writeup import LocalModel, command_prompt

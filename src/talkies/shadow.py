@@ -44,7 +44,8 @@ from urllib.request import Request
 
 from . import outbound
 from .config import SHADOW_PROVIDERS, dashboard_port_path, state_dir, write_private_file
-from .edit_guard import TIDY, check, unmarked
+from .edit_contract import TIDY
+from .edit_guard import check, unmarked
 from .llm import CLI_PROVIDERS, ProviderError, cli_provider
 from .llm.cli import find_cli
 from .store import TranscriptStore, is_private

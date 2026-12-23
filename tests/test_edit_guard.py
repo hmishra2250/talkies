@@ -9,18 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from talkies.edit_guard import (
-    CORRECT,
-    FREE,
-    REWORD,
-    TIDY,
-    Contract,
-    check,
-    contract_for,
-    is_code,
-    judge,
-    unmarked,
-)
+from talkies.edit_contract import CORRECT, FREE, REWORD, TIDY, Contract, contract_for
+from talkies.edit_guard import check, is_code, judge, unmarked
 
 PAIRS = [
     json.loads(line)
