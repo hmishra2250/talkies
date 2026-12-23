@@ -285,16 +285,14 @@ def test_the_meeting_model_is_downloaded_when_asked(tmp_path: Path, monkeypatch)
     assert instance.handle({"command": "download_model"})["started"] is False
 
 
-def test_a_loaded_meeting_model_is_released_with_the_idle_recycle(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_a_loaded_meeting_model_alone_is_released_when_idle(tmp_path: Path, monkeypatch) -> None:
     instance, _notices = _service(tmp_path, monkeypatch)
     _set(instance, "meeting_model", V3)
     _record(instance, "meeting")
     instance.transcriber.loaded = False  # dictation's let go; the meeting's still held
     instance._last_model_activity = 0.0
     timeout = instance.config.transcription.model_idle_timeout_seconds
-    assert instance.should_recycle_model(now=timeout + 1.0)
+    assert instance.should_release_model(now=timeout + 1.0)
 
 
 def test_a_meeting_model_that_cant_load_hands_the_meeting_to_dictations(

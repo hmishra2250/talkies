@@ -26,6 +26,7 @@ from .config import (
 )
 from .daemon import Daemon, socket_path
 from .dashboard import write_launch_page
+from .importers import command as import_command
 from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
@@ -1181,6 +1182,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="also copy your past Wispr dictations into Talkies' History and Insights",
     )
     wispr.add_argument("--dry-run", action="store_true", help="show what would change")
+    import_command.add_parsers(subparsers)
     subparsers.add_parser("doctor", help="check local dependencies")
     mcp = subparsers.add_parser(
         "mcp",
@@ -1423,6 +1425,10 @@ def main(argv: list[str] | None = None) -> int:
         return agent_waiting.run(args.event)
     if args.command == "import-wispr":
         return import_wispr(args)
+    if args.command in {"import", "export-dictionary"}:
+        return import_command.run(
+            args, ask=send_request, load_config=load_config, open_store=TranscriptStore
+        )
     if args.command == "export-benchmark":
         pairs = TranscriptStore().corrected_pairs()
         args.output.parent.mkdir(parents=True, exist_ok=True)
