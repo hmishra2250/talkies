@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import linux_pill as lp
+from .gtk_question import QuestionCard
 from .overlay import (
     _PILL_FACES,
     LIVE_KINDS,
@@ -69,6 +70,7 @@ from .overlay import (
     spot_origin,
     take_pill_updates,
 )
+from .question_card import card_content
 
 LOG = logging.getLogger("talkies.gtk_pill")
 FAMILIES = "Atkinson Hyperlegible Next,Cantarell,Sans"
@@ -363,31 +365,13 @@ class Pill:
 
     def __init__(self, gi: dict[str, Any], type_: Type, out: Any) -> None:
         self.Gtk, self.Gdk, self.GLib, self.cairo = gi["Gtk"], gi["Gdk"], gi["GLib"], gi["cairo"]
-        Gtk, Gdk = self.Gtk, self.Gdk
-        self.type = type_
+        Gtk = self.Gtk
+        self.gi, self.type = gi, type_
         self.out = out
-        window = Gtk.Window(type=Gtk.WindowType.POPUP)
+        self.card: QuestionCard | None = None  # made for the first question
+        self.composited = False
+        window = self._make_window()
         screen = window.get_screen()
-        visual = screen.get_rgba_visual()
-        self.composited = bool(visual is not None and screen.is_composited())
-        if self.composited:
-            window.set_visual(visual)
-        window.set_app_paintable(True)
-        window.set_decorated(False)
-        window.set_keep_above(True)
-        window.set_accept_focus(False)
-        window.set_focus_on_map(False)
-        window.set_skip_taskbar_hint(True)
-        window.set_skip_pager_hint(True)
-        window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
-        window.set_title("Talkies")
-        window.add_events(
-            Gdk.EventMask.BUTTON_PRESS_MASK
-            | Gdk.EventMask.BUTTON_RELEASE_MASK
-            | Gdk.EventMask.POINTER_MOTION_MASK
-            | Gdk.EventMask.ENTER_NOTIFY_MASK
-            | Gdk.EventMask.LEAVE_NOTIFY_MASK
-        )
         window.connect("draw", self._draw)
         window.connect("button-press-event", self._press)
         window.connect("button-release-event", self._release)
@@ -414,6 +398,34 @@ class Pill:
         self.size = (0, 0)
         self.clock = ""
 
+    def _make_window(self) -> Any:
+        """A popup of Talkies': above the others, never focused, see-through where it can be."""
+
+        Gtk, Gdk = self.Gtk, self.Gdk
+        window = Gtk.Window(type=Gtk.WindowType.POPUP)
+        screen = window.get_screen()
+        visual = screen.get_rgba_visual()
+        self.composited = bool(visual is not None and screen.is_composited())
+        if self.composited:
+            window.set_visual(visual)
+        window.set_app_paintable(True)
+        window.set_decorated(False)
+        window.set_keep_above(True)
+        window.set_accept_focus(False)
+        window.set_focus_on_map(False)
+        window.set_skip_taskbar_hint(True)
+        window.set_skip_pager_hint(True)
+        window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
+        window.set_title("Talkies")
+        window.add_events(
+            Gdk.EventMask.BUTTON_PRESS_MASK
+            | Gdk.EventMask.BUTTON_RELEASE_MASK
+            | Gdk.EventMask.POINTER_MOTION_MASK
+            | Gdk.EventMask.ENTER_NOTIFY_MASK
+            | Gdk.EventMask.LEAVE_NOTIFY_MASK
+        )
+        return window
+
     # ---- states ----------------------------------------------------------------------------
 
     def receive(self, item: Any) -> bool:
@@ -436,6 +448,22 @@ class Pill:
         return False  # an idle callback: once
 
     def show(self, state: dict[str, Any]) -> None:
+        question = card_content(state)
+        if question is not None:
+            self.hide()
+            if self.card is None:
+                self.card = QuestionCard(
+                    self.gi,
+                    self.type,
+                    self.place_card,
+                    self.send,
+                    make_window=self._make_window,
+                    composited=self.composited,
+                )
+            self.card.show(question)
+            return
+        if self.card is not None:
+            self.card.hide()
         self._cancel_hide()
         self._stop_frames()
         content = pill_content(state, partial=self.words["text"])
@@ -580,6 +608,15 @@ class Pill:
         x, y = spot_origin(area, spot, size) if spot else lp.default_origin(width, monitor, area)
         self.placed.update(name=name, area=area, cx=x + width / 2, y=y)
         return x, y
+
+    def place_card(self, width: int, height: int) -> tuple[int, int]:
+        """A question's card opens where the pill would, on the monitor with the pointer."""
+
+        name, monitor, area = self._monitor_at(*self._pointer())
+        spot = load_pill_spots().get(name) if name else None
+        if spot:
+            return spot_origin(area, spot, (width, height))
+        return clamp_origin(area, lp.default_origin(width, monitor, area), (width, height))
 
     def back_to_default(self) -> None:
         self.placed.clear()

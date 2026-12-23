@@ -1,0 +1,836 @@
+"""A recording from the key's release on: stopped, transcribed, cleaned, saved, pasted, said.
+
+``finish`` is the whole of it, in order, with every way it can end early. Each stage below takes
+the recording (``Finish``) and what the stages before it made, and gives back its own result; the
+service (daemon.py) keeps the machinery they use: the recorder, the models, the store, the
+injector.
+
+Two places decide what a new way of dictating changes. ``CleanupProfile`` (cleanup.py) holds
+every choice about the words, so a recording can be cleaned with others than Settings'; the
+stages never look those up themselves. ``choose_route`` alone says where the text goes.
+
+Order matters here. The text is saved before it is pasted, so a paste that fails loses nothing.
+The recording is let go (``service._finishing``) once its typed notes are read, and its sidecar
+is deleted last: a quit before then still finds what the recording was set to. An exception from
+any stage reaches ``TalkiesService.stop``, which keeps the audio in History.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from . import edits, nano, questions
+from .audio import AudioError
+from .cleanup import CleanupProfile
+from .injector import AccessibilityRequired, InjectionError
+from .recording import (
+    MIC_SILENT,
+    SILENCE_CHECK_SECONDS,
+    ActiveRecording,
+    LastPaste,
+    Typed,
+)
+from .store import EMPTY_WAV_BYTES, _wav_seconds, recording_sidecar
+from .text import apply_backtrack, apply_snippets, take_submit_command
+from .transforms import Rewrite
+
+if TYPE_CHECKING:
+    from .daemon import TalkiesService
+
+# The service's own log: a recording's lines read on from "Capture started" there.
+LOG = logging.getLogger("talkies.daemon")
+
+Response = dict[str, Any]  # what stop() answers the CLI, the window and the pill with
+
+
+@dataclass(slots=True)
+class Finish:
+    """The recording being finished, and what every stage needs of its surroundings."""
+
+    service: TalkiesService
+    active: ActiveRecording
+    cancelled: bool  # saved in History, never pasted
+    publish: Callable[[dict[str, Any]], None]  # the pill
+    notify: Callable[..., None]
+    clock: float = field(default_factory=time.perf_counter)  # when the key was let go
+    timing: dict[str, float] = field(default_factory=dict)  # seconds each part took
+
+    @property
+    def mode(self) -> str:
+        return self.active.mode
+
+    @property
+    def pastes(self) -> bool:
+        """Whether dictations are pasted, or only copied."""
+
+        return self.service.config.behavior.paste
+
+    @property
+    def keeps_audio(self) -> bool:
+        """Whether its audio stays in History. A cancelled one's does: Undo may want it."""
+
+        behavior = self.service.config.behavior
+        return (
+            self.cancelled
+            or {
+                "dictation": behavior.keep_dictation_audio,
+                "note": behavior.keep_note_audio,
+                "meeting": behavior.keep_meeting_audio,
+            }[self.mode]
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Capture:
+    """The audio, once the recorder has stopped."""
+
+    path: Path
+    recorded: float  # seconds of speaking time, without the transcription that follows
+    endings: list[dict[str, Any]]  # inputs that ended before the stop
+
+
+@dataclass(frozen=True, slots=True)
+class Words:
+    """What was said, as it goes from stage to stage."""
+
+    raw: str  # as recognised
+    metadata: dict[str, Any]  # the History row's
+    text: str = ""  # as cleaned, then as rewritten: what is saved and pasted
+    submit: bool = False  # "press enter" ended it, and Return is to follow the paste
+    edit_refused: str | None = None  # why a spoken edit was taken as ordinary words
+    engine_stats: dict[str, Any] | None = None  # the experimental Nano's counts and times
+
+    def noting(self, **metadata: Any) -> Words:
+        return replace(self, metadata={**self.metadata, **metadata})
+
+
+@dataclass(frozen=True, slots=True)
+class Saved:
+    """The recording's row in History."""
+
+    transcript_id: int
+    audio: Path | None  # None: not kept
+    note: Path | None  # a note's or meeting's Markdown file
+    separating: bool  # its voices are told apart next, which still needs the audio
+
+
+@dataclass(frozen=True, slots=True)
+class Route:
+    """Where a dictation's text goes."""
+
+    # The window or app it began in. Return goes only there; the paste itself follows the focus
+    # (TextInjector.inject's same_target and destination are what would hold it back).
+    target: str | None
+    paste: bool = True  # False: copied to the clipboard and left there
+    submit: bool = False  # Return after it
+    # A coding agent's question this answers: the text is the agent's, and goes nowhere else.
+    question: questions.Question | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Delivery:
+    """What became of the text."""
+
+    route: Route | None = None  # None: it stayed in History
+    error: str | None = None  # why it couldn't be pasted
+    needs_accessibility: bool = False  # ... which macOS must allow first
+    metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
+
+
+def finish(
+    service: TalkiesService,
+    active: ActiveRecording,
+    *,
+    cancelled: bool,
+    publish: Callable[[dict[str, Any]], None],
+    notify: Callable[..., None],
+) -> Response:
+    """Everything after the key is let go. The returns before the last are the ways a recording
+    ends without a text to save and paste."""
+
+    run = Finish(service, active, cancelled, publish, notify)
+    capture = stop_capture(run)
+    if isinstance(capture, dict):
+        return capture  # no audio at all, which History says
+    heard = recognise(run, capture)
+    profile = CleanupProfile.from_config(service.config, run.mode)
+    if active.question is not None:
+        profile = questions.answer_profile(profile)
+    words = normalise(run, heard, profile)
+    edited = edit_by_voice(run, capture, words, profile)
+    if isinstance(edited, dict):
+        return edited  # it changed the dictation before, or was kept because it couldn't safely
+    words = expand(run, edited, profile)
+    words = add_details(run, capture, words)
+    if not words.text.strip() and not cancelled:
+        if words.submit:
+            return press_return_only(run, capture, words)  # only "press enter"
+        if _withdrawn(run, words, profile):
+            return take_back(run, capture, words)  # "... never mind"
+        what = "Cleanup returned no text" if active.raw_words else "No speech recognized"
+        if active.warning == MIC_SILENT:
+            what += ". Check the microphone input"
+        return keep_for_retry(run, words, what)
+    rewrite = rewrite_for_app(run, words, profile)
+    if rewrite is not None:
+        if not rewrite.text.strip():
+            return keep_for_retry(run, words, "Rewrite returned no text")
+        words = take_rewrite(run, words, rewrite)
+    saved = save(run, capture, words)
+    delivery = deliver(run, words, saved.transcript_id)
+    words = words.noting(**delivery.metadata)
+    record_timing(run, capture, words, saved)
+    follow_up(run, capture, words, saved, delivery)
+    announce(run, words, saved, delivery, rewrite)
+    return respond(run, words, saved, delivery)
+
+
+# ---- the audio ---------------------------------------------------------------------------------
+
+
+def stop_capture(run: Finish) -> Capture | Response:
+    """Stop the recorder and look at what it wrote. A recording long enough to matter that has
+    no audio is answered with its History entry; a shorter one raises, and leaves nothing."""
+
+    service, active = run.service, run.active
+    service._stop_words(active)  # at once: no words after the key is let go
+    service.speakers.restore()  # the user's audio comes back while Talkies transcribes
+    if service.config.behavior.sound_cues and active.mode != "meeting":
+        service.speakers.play("stop")
+    # Speaking time: the recording up to now, before the transcription (and whatever
+    # follows it) takes its time.
+    recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
+    active.recorded = recorded
+    active.wall_seconds = round(recorded, 3)
+    try:
+        path = service.recorder.stop()
+        captured = _wav_seconds(path)
+        size = path.stat().st_size
+        if size <= EMPTY_WAV_BYTES or captured == 0:
+            raise AudioError("The recording was empty")
+    except Exception as exc:
+        if getattr(service.recorder, "process", None) is None:
+            service.active = None
+            if active.live is not None:
+                with contextlib.suppress(Exception):
+                    active.live.cancel()
+            size = active.path.stat().st_size if active.path.exists() else 0
+            if size <= EMPTY_WAV_BYTES or _wav_seconds(active.path) == 0:
+                service._stop_speakers(active)
+                # Keep a diagnostic entry for sustained attempts and typed meeting
+                # notes, without filling History with accidental shortcut taps.
+                if not run.cancelled and (
+                    recorded >= SILENCE_CHECK_SECONDS or active.notes.strip() or active.chat_thread
+                ):
+                    active.failure_stage = "empty_capture"
+                    return service._save_failed_recording(
+                        active,
+                        "No audio captured. Check the microphone before recording again.",
+                        error_type=type(exc).__name__,
+                    )
+                _drop_empty_capture(run, recorded, size, exc)
+        raise
+    service.active = None
+    service._finishing = active
+    # Inputs that ended before the stop (a microphone unplugged mid-call): History says so.
+    endings = service._input_endings()
+    LOG.info(
+        "Capture stopped id=%s mode=%s wall_s=%.3f audio_s=%s bytes=%d hands_free=%s "
+        "inputs_ended=%d cancelled=%s",
+        active.capture_id,
+        active.mode,
+        recorded,
+        captured,
+        size,
+        active.hands_free,
+        len(endings),
+        run.cancelled,
+    )
+    active.failure_stage = "transcription_error"
+    if endings and captured:
+        # Every input may have ended long before the stop: only what was captured counts.
+        recorded = min(recorded, captured)
+    active.recorded = recorded  # for a spoken edit kept unedited (_keep_unedited)
+    if active.speakers is not None:
+        active.speakers.hear_the_rest()  # while the last words are transcribed
+    run.timing["audio"] = time.perf_counter() - run.clock
+    return Capture(path, recorded, endings)
+
+
+def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception) -> None:
+    active = run.active
+    LOG.warning(
+        "No audio captured id=%s mode=%s reason=empty_capture wall_s=%.3f "
+        "audio_s=0 bytes=%d hands_free=%s exception=%s",
+        active.capture_id,
+        active.mode,
+        recorded,
+        size,
+        active.hands_free,
+        type(exc).__name__,
+    )
+    active.path.unlink(missing_ok=True)
+    recording_sidecar(active.path).unlink(missing_ok=True)
+    run.publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
+
+
+# ---- the words ---------------------------------------------------------------------------------
+
+
+def recognise(run: Finish, capture: Capture) -> Words:
+    """The words as the model heard them: the live transcript finished, else the whole file."""
+
+    service, active = run.service, run.active
+    engine = active.transcriber or service.transcriber
+    run.notify("Transcribing locally…", service._name_of(engine), urgency="low")
+    run.publish({"kind": "work", "message": "Transcribing"})
+    # The words so far never share the model with the final transcription: one under
+    # way (a fraction of a second; it ran on while the recorder stopped) ends first.
+    service._stop_words(active, wait=True)
+    engine_stats = None  # what the experimental Nano did for this dictation (counts, times)
+    try:
+        live_result = service._finish_live(active)
+        if live_result is not None and live_result[0]:
+            raw_text, metadata = live_result
+        else:
+            raw_text, metadata = engine.transcribe(capture.path)
+        notice = active.model_notice or getattr(engine, "notice", None)
+        if notice:
+            metadata = {**metadata, "model_notice": notice}
+            if not active.model_notice:  # it couldn't load once the meeting began
+                LOG.warning("Meeting model: %s", notice)
+                run.notify("Transcribed this meeting with dictation’s model", notice)
+        run.timing["transcribe"] = time.perf_counter() - run.clock - run.timing["audio"]
+        take_stats = getattr(engine, "take_stats", None)
+        if active.mode == "dictation" and take_stats is not None:
+            taken = take_stats()
+            engine_stats = taken if isinstance(taken, dict) else None
+    except Exception as exc:
+        missing = service._model_missing(exc)
+        if missing is not exc:
+            raise missing from exc
+        raise
+    finally:
+        service._last_model_activity = time.monotonic()
+    active.failure_stage = "processing_error"
+    active.raw_words = len(raw_text.split())
+    LOG.info("Recognition finished id=%s raw_words=%d", active.capture_id, active.raw_words)
+    return Words(raw_text, metadata, engine_stats=engine_stats)
+
+
+def normalise(run: Finish, words: Words, profile: CleanupProfile) -> Words:
+    """Fillers, corrections, punctuation, spelling and the app's style, as the profile says."""
+
+    text = run.service._normalised(
+        words.raw,
+        profile,
+        app_name=run.active.app_name,
+        context=run.service._context_terms(run.active) if profile.context_awareness else None,
+    )
+    return replace(words, text=text)
+
+
+def edit_by_voice(
+    run: Finish, capture: Capture, words: Words, profile: CleanupProfile
+) -> Words | Response:
+    """The whole dictation is "delete that", "change X to Y"...: an edit of the one before,
+    made only when it is safe (see TalkiesService._spoken_edit), else pasted as said."""
+
+    if not (profile.spoken_edits and run.pastes) or run.cancelled:
+        return words
+    spoken = edits.parse(words.raw)
+    outcome = (
+        run.service._spoken_edit(
+            run.active, spoken, capture.path, (words.text, words.raw, words.metadata)
+        )
+        if spoken
+        else None
+    )
+    if isinstance(outcome, dict):
+        return outcome
+    if outcome:
+        words = replace(words, edit_refused=outcome).noting(spoken_edit_refused=outcome)
+    return words
+
+
+def expand(run: Finish, words: Words, profile: CleanupProfile) -> Words:
+    """Take a closing "press enter" off, then put saved snippets in. In that order: a saved
+    text that mentions "press enter" never sends a message by itself."""
+
+    if profile.press_enter_command:
+        text, submit = take_submit_command(words.text)
+        words = replace(words, text=text, submit=submit and run.pastes and not run.cancelled)
+        if words.submit:
+            words = words.noting(submitted=True)
+    if profile.snippets:
+        # normalize_text's last step, here after the command is taken off.
+        words = replace(words, text=apply_snippets(words.text, profile.snippets))
+    return words
+
+
+def add_details(run: Finish, capture: Capture, words: Words) -> Words:
+    """What History keeps beside the words: the timed lines, the voices told apart live, what
+    the user typed and chose while it recorded. The recording is let go here."""
+
+    service, active, metadata = run.service, run.active, words.metadata
+    if metadata.get("segments"):
+        segments = service._kept_segments(active.mode, words.raw, metadata["segments"])
+        metadata = {**metadata, "segments": segments}
+        if not segments:
+            del metadata["segments"]
+    if active.speakers is not None:
+        metadata = service._live_voices(active, metadata)
+    service._finishing = None
+    if active.notes.strip():
+        metadata = {**metadata, "notes": active.notes.strip()}
+    if active.private:
+        metadata = {**metadata, "private": True}
+    if active.chat_thread:  # the chat goes on with the saved meeting
+        metadata = {**metadata, "chat_thread": active.chat_thread}
+    if calendar := active.calendar:  # read once: the row and the note name it alike
+        metadata = {**metadata, "calendar": calendar}
+    if metadata.get("voices"):  # told apart live: what to suggest, until told apart after
+        hints = service._voice_hints(metadata, known=active.known_voices or {})
+        metadata = {**metadata, "voice_hints": hints}
+    if capture.endings:
+        metadata = {**metadata, "inputs_ended": capture.endings}
+    LOG.info("Cleanup finished id=%s cleaned_words=%d", active.capture_id, len(words.text.split()))
+    return replace(words, metadata=metadata)
+
+
+# ---- nothing to paste --------------------------------------------------------------------------
+
+
+def _withdrawn(run: Finish, words: Words, profile: CleanupProfile) -> bool:
+    """Whether a dictation is empty because the speaker took it all back."""
+
+    return bool(
+        run.mode == "dictation"
+        and profile.backtrack
+        and words.raw.strip()
+        and not apply_backtrack(words.raw)
+    )
+
+
+def keep_for_retry(run: Finish, words: Words, message: str) -> Response:
+    """An empty recognition (or rewrite) is a failure, even with retention off: the audio stays
+    in History, to transcribe again."""
+
+    run.active.failure_stage = "no_output"
+    return run.service._save_failed_recording(run.active, message, raw_text=words.raw)
+
+
+def press_return_only(run: Finish, capture: Capture, words: Words) -> Response:
+    """Only "press enter": the user is sending what they typed themselves, in the window they
+    dictated into, never one focus moved to meanwhile. A keypress, not something to keep."""
+
+    service = run.service
+    LOG.info("Capture id=%s outcome=submit", run.active.capture_id)
+    capture.path.unlink(missing_ok=True)
+    recording_sidecar(capture.path).unlink(missing_ok=True)
+    service._typed = None  # sent: nothing there to edit
+    try:
+        if service.injector.press_return(run.active.target_window_id) is False:
+            run.publish({"kind": "quiet", "message": "Return not pressed", "detail": "Focus moved"})
+        else:
+            run.publish({"kind": "quiet", "message": "Pressed Return"})
+    except InjectionError as exc:
+        run.notify("Couldn’t press Return", str(exc), urgency="critical")
+    return _nothing_pasted(run, words)
+
+
+def take_back(run: Finish, capture: Capture, words: Words) -> Response:
+    """Words were heard and then taken back ("... never mind"). When the user keeps dictation
+    audio, it stays in History, as a cancelled dictation would."""
+
+    LOG.info("Capture id=%s outcome=withdrawn", run.active.capture_id)
+    kept = None
+    if run.keeps_audio:
+        kept = run.service.store.save(
+            mode=run.mode,
+            text="",
+            audio_path=capture.path,
+            note_path=None,
+            metadata=words.metadata,
+            status="cancelled",
+            raw_text=words.raw,
+            duration_seconds=capture.recorded,
+            app_name=run.active.app_name,
+        )
+        run.active.history_saved = True
+    else:
+        capture.path.unlink(missing_ok=True)
+    recording_sidecar(capture.path).unlink(missing_ok=True)
+    if words.edit_refused:
+        # "Delete that" alone, which backtrack takes back, when it couldn't be an edit.
+        run.publish({"kind": "quiet", "message": "Not edited", "detail": words.edit_refused})
+    else:
+        run.publish({"kind": "quiet", "message": "Taken back", "detail": "Nothing pasted"})
+    return _nothing_pasted(run, words, kept, capture.path if kept is not None else None)
+
+
+def _nothing_pasted(
+    run: Finish, words: Words, transcript_id: int | None = None, audio: Path | None = None
+) -> Response:
+    return {
+        "ok": True,
+        "state": "idle",
+        "mode": run.mode,
+        "text": "",
+        "transcript_id": transcript_id,
+        "audio_path": str(audio) if audio else None,
+        "note_path": None,
+        "metadata": words.metadata,
+        "error": None,
+        "status": "empty",
+    }
+
+
+# ---- the rewrite -------------------------------------------------------------------------------
+
+
+def rewrite_for_app(run: Finish, words: Words, profile: CleanupProfile) -> Rewrite | None:
+    """The user's instruction for this app (or the transform held, or Polished), applied by the
+    edit provider before the text is saved and pasted; as spoken if that fails (transforms.py)."""
+
+    if run.mode != "dictation" or not words.text or run.cancelled:
+        return None
+    active = run.active
+    return run.service._rewrite_for_app(
+        active.app_name, words.text, transform=active.transform, profile=profile
+    )
+
+
+def take_rewrite(run: Finish, words: Words, rewrite: Rewrite) -> Words:
+    words = replace(words, text=rewrite.text).noting(transform=rewrite.metadata)
+    run.timing["transform"] = rewrite.metadata["seconds"]
+    if words.submit and rewrite.fallback is None:
+        # "Press enter" said over a rewrite: the model's words are pasted, never
+        # sent unseen. The user reads them and presses Return themselves.
+        words = replace(words, submit=False).noting(submitted=False, send_held=True)
+    return words
+
+
+# ---- History -----------------------------------------------------------------------------------
+
+
+def save(run: Finish, capture: Capture, words: Words) -> Saved:
+    """The recording's row in History, and a note's or meeting's Markdown file."""
+
+    service, active, metadata = run.service, run.active, words.metadata
+    keep_audio = run.keeps_audio
+    audio = capture.path if keep_audio else None
+    note = None
+    if active.mode in {"note", "meeting"} and words.text:
+        note = service._write_transcript_note(
+            active.mode,
+            words.text,
+            metadata,
+            audio,
+            active.started_at,
+            voices=metadata.get("voices"),
+            notes=active.notes,
+            calendar=metadata.get("calendar"),
+        )
+    # Voices on the call are told apart after the meeting is saved; the audio stays until
+    # that is done, even when the user keeps no meeting audio. The row names that audio, so
+    # a restart meanwhile doesn't take it for a recording never saved (a second copy).
+    separating = active.mode == "meeting" and service._can_separate_voices(
+        metadata.get("segments") or []
+    )
+    temporary = {"voices_audio": str(capture.path)} if separating and not keep_audio else {}
+    transcript_id = service.store.save(
+        mode=active.mode,
+        text=words.text,
+        audio_path=audio,
+        note_path=note,
+        metadata={**metadata, **temporary},
+        status="cancelled" if run.cancelled else "saved" if words.text else "failed",
+        raw_text=words.raw,
+        duration_seconds=capture.recorded,
+        app_name=active.app_name,
+    )
+    active.history_saved = True
+    LOG.info(
+        "Capture saved id=%s history=%d final_words=%d audio_kept=%s",
+        active.capture_id,
+        transcript_id,
+        len(words.text.split()),
+        bool(audio),
+    )
+    if active.mode == "meeting":
+        service._file_meeting(transcript_id)
+    return Saved(transcript_id, audio, note, separating)
+
+
+# ---- where the text goes -----------------------------------------------------------------------
+
+
+def choose_route(run: Finish, words: Words) -> Route | None:
+    """Where the text goes: the one place that decides it. None keeps it in History only (a
+    note, a meeting, a cancelled recording, no words)."""
+
+    if run.mode != "dictation" or run.cancelled or not words.text:
+        return None
+    if run.active.question is not None:
+        return Route(None, paste=False, question=run.active.question)
+    return Route(run.active.target_window_id, paste=run.pastes, submit=words.submit)
+
+
+def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
+    """Send the text, already saved as ``transcript_id``, where ``choose_route`` says, and
+    remember the paste for Undo, spoken edits and fixes made in the app. A paste that fails is
+    reported, never raised."""
+
+    route = choose_route(run, words)
+    if route is None:
+        return Delivery()
+    service, delivery = run.service, Delivery(route)
+    if route.question is not None:
+        # The answer to ask_user_by_voice: handed to the agent waiting for it, not typed.
+        record = service.questions.answer(route.question, words.text)
+        service.store.update_metadata(transcript_id, record)
+        return replace(delivery, metadata=record)
+    try:
+        pressed = service.injector.inject(
+            words.text, paste=route.paste, target_window_id=route.target, submit=route.submit
+        )
+        if route.submit and pressed is False:
+            # Focus moved away before Return: pasted, but nothing was sent.
+            delivery = replace(delivery, metadata={"submitted": False})
+            service.store.update_metadata(transcript_id, {"submitted": False})
+            run.notify("Return not pressed", "Focus moved to another window", urgency="low")
+        if route.paste:
+            service.store.set_status(transcript_id, "pasted")
+            _remember_paste(run, words.text, transcript_id, submit=route.submit)
+            if not (route.submit and pressed):  # a message sent: nothing left to fix
+                service._watch_edits(
+                    words.text, transcript_id, run.active.app_name, service._last_paste.target
+                )
+    except InjectionError as exc:
+        service._typed = None
+        delivery = replace(
+            delivery, error=str(exc), needs_accessibility=isinstance(exc, AccessibilityRequired)
+        )
+        service.store.set_status(transcript_id, "failed")
+        LOG.warning("Injection failed: %s", delivery.error)
+        run.notify("Couldn’t paste", f"Saved in History. {delivery.error}", urgency="critical")
+    run.timing["paste"] = (
+        time.perf_counter()
+        - run.clock
+        - run.timing["audio"]
+        - run.timing["transcribe"]
+        - run.timing.get("transform", 0.0)
+    )
+    return delivery
+
+
+def _remember_paste(run: Finish, text: str, transcript_id: int, *, submit: bool) -> None:
+    service = run.service
+    service._last_paste = LastPaste(
+        at=time.monotonic(),
+        target=service.injector.capture_target(),
+        transcript_id=transcript_id,
+    )
+    # What a spoken edit may change next (not text sent with "press enter"):
+    # where the paste was sent, not what is in front after the clipboard wait.
+    into = getattr(service.injector, "pasted_into", None) or service._last_paste.target
+    focused = getattr(service.injector, "focused_field", None)
+    service._typed = (
+        Typed(
+            at=time.monotonic(),
+            target=into,
+            transcript_id=transcript_id,
+            versions=[text],
+            field=focused(into) if focused else None,
+        )
+        if into and not submit
+        else None
+    )
+
+
+# ---- after the paste ---------------------------------------------------------------------------
+
+
+def record_timing(run: Finish, capture: Capture, words: Words, saved: Saved) -> None:
+    """Where the wait went, from key release: kept with the item and in the log."""
+
+    timing = {key: round(value, 3) for key, value in run.timing.items()}
+    timing["total"] = round(time.perf_counter() - run.clock, 3)
+    # The experimental Nano's numbers for this dictation go beside its timing (counts
+    # and times only, never words): see nano.Stats.
+    nano_stats = {"nano": words.engine_stats} if words.engine_stats else {}
+    run.service.store.update_metadata(saved.transcript_id, {"timing": timing, **nano_stats})
+    LOG.info(
+        "%s of %.1f s ready in %.2f s (%s)",
+        run.mode.capitalize(),
+        capture.recorded,
+        timing["total"],
+        ", ".join(f"{key} {value:.2f} s" for key, value in timing.items() if key != "total"),
+    )
+    if words.engine_stats:
+        LOG.info("Nano (experimental): %s", nano.stats_line(words.engine_stats))
+
+
+def follow_up(
+    run: Finish, capture: Capture, words: Words, saved: Saved, delivery: Delivery
+) -> None:
+    """What goes on in the background, and the files not kept."""
+
+    service = run.service
+    route = delivery.route
+    if route is not None and route.question is None and not delivery.error:
+        # Pasted (or copied): the shadow cleanup, if on, writes its own version in the
+        # background. Queued and left; it never touches what was pasted.
+        service.shadow.submit(
+            saved.transcript_id,
+            words.raw,
+            words.text,
+            private=bool(run.active.private or words.metadata.get("private")),
+        )
+    if saved.separating:
+        service._separate_voices_later(
+            saved.transcript_id, capture.path, delete_audio=saved.audio is None
+        )
+    elif saved.audio is None:
+        capture.path.unlink(missing_ok=True)
+    # Last, so a quit before here still finds what the recording was set to.
+    recording_sidecar(capture.path).unlink(missing_ok=True)
+
+
+def announce(
+    run: Finish, words: Words, saved: Saved, delivery: Delivery, rewrite: Rewrite | None
+) -> None:
+    """How it ended, on the pill and in a notification."""
+
+    publish, notify = run.publish, run.notify
+    count = words_label(len(words.text.split()))
+    if not words.text:
+        notify("No speech detected", "Try again and speak closer to the microphone")
+        publish({"kind": "quiet", "message": "Didn’t catch that"})
+    elif run.cancelled:
+        notify("Recording cancelled", "Saved in history", urgency="low")
+        publish({"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"})
+    elif delivery.needs_accessibility:
+        publish(
+            {
+                "kind": "error",
+                "message": "Allow Accessibility",
+                "detail": "Text is on the clipboard",
+                "action": "open_permissions",
+            }
+        )
+    elif delivery.error:
+        publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
+    elif delivery.route is not None and delivery.route.question is not None:
+        publish(questions.outcome(delivery.route.question))
+    elif delivery.route is not None:
+        _announce_dictation(run, words, delivery.route, rewrite, count)
+    else:
+        notify(
+            "Transcript saved",
+            str(saved.note) if saved.note else f"History item {saved.transcript_id}",
+            urgency="low",
+        )
+        label = "Note saved" if run.mode == "note" else "Meeting saved"
+        publish({"kind": "done", "message": label, "detail": count})
+
+
+def _announce_dictation(
+    run: Finish, words: Words, route: Route, rewrite: Rewrite | None, count: str
+) -> None:
+    refused = words.edit_refused
+    fallback = rewrite.fallback if rewrite else None
+    if refused and not fallback:
+        # Said as an edit, but the text before can't be checked: pasted as said.
+        fallback = f"Not edited: {refused[:1].lower()}{refused[1:]}"
+    undo = {"action": "undo_paste"} if route.paste else {}
+    if fallback:
+        # The rewrite didn't happen: the pill says the text went in as spoken, and why.
+        verb = "Pasted as spoken" if route.paste else "Copied as spoken"
+        run.notify(verb, fallback, urgency="low")
+        run.publish({"kind": "done", "message": verb, "detail": fallback, **undo})
+        return
+    run.notify("Dictation pasted", count, urgency="low")
+    app = app_label(run.active.app_name)
+    if not route.paste:
+        detail = "Copied"
+    elif words.metadata.get("send_held"):
+        detail = "Not sent: press Return"
+    elif rewrite:
+        detail = _rewrite_label(rewrite.metadata, app)
+    else:
+        detail = f"→ {app}" if app else ""
+    run.publish({"kind": "done", "message": count, "detail": detail, **undo})
+
+
+def respond(run: Finish, words: Words, saved: Saved, delivery: Delivery) -> Response:
+    """The answer to whoever asked for the stop."""
+
+    if run.cancelled:
+        status = "cancelled"
+    elif delivery.error:
+        status = "failed"
+    elif delivery.route is not None and delivery.route.paste:
+        status = "pasted"
+    else:
+        status = "saved"
+    return {
+        "ok": not delivery.error,
+        "state": "idle",
+        "mode": run.mode,
+        "text": words.text,
+        "transcript_id": saved.transcript_id,
+        "audio_path": str(saved.audio) if saved.audio else None,
+        "note_path": str(saved.note) if saved.note else None,
+        "metadata": _without_voiceprints(words.metadata),
+        "error": delivery.error,
+        "status": status,
+    }
+
+
+# ---- wording -----------------------------------------------------------------------------------
+
+
+def words_label(count: int) -> str:
+    return "1 word" if count == 1 else f"{count} words"
+
+
+def app_label(name: str | None) -> str:
+    """A readable app name for the overlay: X11 class names are often lower case."""
+
+    if not name:
+        return ""
+    return name[:1].upper() + name[1:] if name.islower() else name
+
+
+def _rewrite_label(record: dict[str, Any], app: str) -> str:
+    """What the done pill says of a dictation the edit provider rewrote."""
+
+    if record.get("kind") == "transform":
+        return str(record.get("name") or "Transformed")
+    if record.get("kind") == "polish":
+        return "Polished"
+    return f"Rewritten for {app}" if app else "Rewritten"
+
+
+def _without_voiceprints(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Metadata to hand back to a client: voices without their voiceprints."""
+
+    voices = metadata.get("voices")
+    if not isinstance(voices, dict):
+        return metadata
+    return {
+        **metadata,
+        "voices": {
+            key: {k: v for k, v in value.items() if k != "embedding"}
+            for key, value in voices.items()
+        },
+    }

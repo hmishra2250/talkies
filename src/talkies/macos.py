@@ -462,6 +462,16 @@ class MacHotkeyListener(HotkeyListener):
                     return True
                 if (
                     not autorepeat
+                    and keycode == self._cancel_keycode
+                    and not flags & _SHORTCUT_FLAGS
+                    and self.question_up()
+                ):
+                    # A coding agent's question on the pill: Esc declines it, and only it.
+                    self._swallowed[keycode] = False
+                    self._events.put("decline_question")
+                    return True
+                if (
+                    not autorepeat
                     and (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ())
                     and _FN_KEYCODE not in self._down_modifiers
                 ):

@@ -4,7 +4,7 @@
 Talkies starts it as ``python -I nano_worker.py --model <folder>``. It loads the model with
 mlx-audio, transcribes a second of silence (so the first dictation doesn't wait for the GPU
 kernels), says it is ready, then transcribes one request at a time until its input closes
-(Talkies quit, recycled itself or let go of the model) or it is asked to quit.
+(Talkies quit or let go of the model) or it is asked to quit.
 
 The protocol is qwen_worker.py's: one JSON line per message. A request is a line such as
 ``{"op": "transcribe", "samples": 16000}`` followed by that many float32 samples (16 kHz mono,

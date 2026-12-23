@@ -18,9 +18,24 @@ The CLI remains cheap enough for the GNOME fallback shortcut. The daemon owns re
 starts the X11 hold-key listener, starts the localhost dashboard, serves a `0600` Unix socket under
 the Talkies runtime directory, and warms the speech model when recording starts.
 
+What happens once the key is let go is in `finishing.py`, one stage after another: stop the recorder,
+transcribe, clean, rewrite, save, paste, say so. `finish()` lists them in order, with every way a
+recording can end early. A `CleanupProfile` (`cleanup.py`) holds every choice about the words, and
+`choose_route()` alone decides where the text goes. `recording.py` has the state one recording
+carries; `daemon.py` starts and watches it, and keeps the recorder, models, history and injector the
+stages use.
+
 Model loading uses faster-whisper in offline mode after download. After
-`transcription.model_idle_timeout_seconds` seconds of idle time, the daemon replaces its own process
-to release model, CUDA, and VAD memory that ordinary Python cleanup may not return to the OS.
+`transcription.model_idle_timeout_seconds` seconds of idle time the model's memory is given back
+(`release_idle_model()`): a new, unloaded transcriber takes its place under the operation lock, and
+the old one is closed after it, so a key pressed meanwhile starts recording at once. The daemon never
+replaces or restarts its own process for this: it is the one listening for the talk key.
+
+Where MLX runs the model (Apple silicon), closing it returns nearly all of its memory. Elsewhere it
+runs in a child process (`engine_process.py`), which ends with it: CUDA keeps half of its memory for
+as long as the process that used it lives, and ONNX Runtime stops every Python thread, the key
+listener's included, while it loads a model. `key_watch.py` logs any stretch in which nothing
+listened for the key, or in which the whole process stood still.
 
 ## Platform Adapters
 
@@ -59,7 +74,7 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   exponential backoff (reset after 30 s of healthy uptime), and stops it on Quit. A daemon that
   already answers on the socket (the pre-app LaunchAgent, or `talkies daemon` in a terminal) is
   adopted, never duplicated; one left by a crashed app instance (recorded in `app-daemon.pid`) is
-  stopped first. The daemon's own idle `execv` recycle keeps its pid, so the supervisor sees no exit.
+  stopped first.
 - **Status.** A background thread polls `status` every 0.5 s with a 1.5 s timeout; a timeout means
   "busy" (the single-threaded socket loop is transcribing), a refused connection means "gone". Menu
   actions (start/stop/cancel) are sent on worker threads, so a seconds-long transcription never

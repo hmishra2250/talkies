@@ -106,6 +106,7 @@ function settingsPage() {
       ),
     ]);
   }
+  groups.push(moveGroup());
   groups.push([
     "History",
     [

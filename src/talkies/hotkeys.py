@@ -782,6 +782,8 @@ class HotkeyListener:
         # The daemon's: told, in words for the user, that the keys can no longer be heard.
         self.trouble: Callable[[str], None] | None = None
         self._told = ""
+        # Whether a coding agent's question is up, which Esc declines on the Mac (questions.py).
+        self.question_up: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:

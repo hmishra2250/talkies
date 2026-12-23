@@ -288,3 +288,25 @@ def test_import_wispr_history_from_the_command_line(database: Path, tmp_path, mo
     assert cli.main(["import-wispr", "--database", str(database), "--history"]) == 0
     assert len(TranscriptStore().imported_ids("wispr")) == 5
     assert str(TranscriptStore().database).startswith(str(tmp_path))
+
+
+def test_dictations_still_in_the_write_ahead_log_are_read(tmp_path: Path) -> None:
+    """Wispr Flow running: its newest rows are in ``-wal``, which ``immutable=1`` ignores."""
+
+    path = tmp_path / "flow.sqlite"
+    running = sqlite3.connect(path)
+    running.execute("PRAGMA journal_mode = WAL")
+    running.execute("PRAGMA wal_autocheckpoint = 0")
+    running.execute(HISTORY_SQL)
+    running.execute(
+        "INSERT INTO History (transcriptEntityId, formattedText, timestamp, status) "
+        "VALUES ('n-1', 'Said a moment ago.', '2026-01-09', 'formatted')"
+    )
+    running.commit()
+    files = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    assert files["flow.sqlite-wal"]
+
+    assert [past.text for past in wispr.read_history(path)] == ["Said a moment ago."]
+
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == files
+    running.close()
