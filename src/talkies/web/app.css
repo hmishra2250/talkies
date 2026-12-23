@@ -605,6 +605,24 @@ html[data-skin="gnome"] .todo .step .s { font-size: 13px; line-height: 18px; }
 }
 .keycap.lit { transform: translateY(2px); box-shadow: 0 0 0 1.5px var(--aqua), 0 2px 0 var(--hair); }
 
+[data-region="mtg-keep"] > .sh:first-child { margin-top: 28px; }
+
+/* What to keep: three radio rows. */
+.keep { display: grid; gap: 14px; }
+.p + .keep, .pane [data-region="step-main"] > .keep:first-child { margin-top: 16px; }
+.keep-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 12px; }
+.keep-row input { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; margin: 3px 0 0; border-radius: 50%; background: var(--solid); box-shadow: inset 0 0 0 1.5px var(--ink3); }
+.keep-row input:checked { box-shadow: inset 0 0 0 5.5px var(--accInk); }
+.keep-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 24px; font-weight: 500; }
+.keep-row .s { display: block; max-width: 58ch; color: var(--ink2); font-size: 12.5px; line-height: 18px; }
+html[data-skin="gnome"] .keep-row .s { font-size: 13px; }
+html[data-skin="gnome"] .keep-row:has(select) input { margin-top: 8px; } /* its name is as tall as the menu */
+.keep-ask { margin-top: 16px; padding: 12px 14px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--hair); }
+.keep-ask p { margin: 0; line-height: 20px; }
+.keep-ask .acts { margin-top: 10px; }
+.fr.keep-fr { grid-template-columns: minmax(0, 1fr); }
+.keep-fr .keep-ask { margin: 0; padding: 4px 0; box-shadow: none; }
+
 /* ---------- Insights ---------- */
 
 .two > div > .sh:first-child { margin-top: 28px; }

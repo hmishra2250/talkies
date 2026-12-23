@@ -54,9 +54,12 @@ function settingsPage() {
   ]);
   const keys = groups[groups.length - 1][1];
   keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key"] : []));
-  const recordings = [...switchRows(switches, "recordings")];
-  if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
-  if (recordings.length) groups.push(["Recordings", recordings, "Failed recordings are kept in History for retry even when normal audio retention is off. Discard or delete them when you no longer need them."]);
+  // Each kind of audio that is kept says for how long, under its own switch.
+  const recordings = switchRows(switches, "recordings").flatMap((row) => {
+    const kind = row.match(/data-key="keep_(dictation|note|meeting)_audio"/)?.[1];
+    return kind && switches[`keep_${kind}_audio`] ? [row, ...optionRows(options, [`${kind}_audio_retention_days`])] : [row];
+  });
+  if (recordings.length) groups.push(["Recordings", [...keepRow(), ...recordings], `${keepNote(settings.retention)} Discard or delete a failed recording when you no longer need it.`]);
   // Labelling the speakers during the call is part of telling them apart: shown with it.
   const meetings = [...meetingModelRows(S.speech, service), ...optionRows(options, ["meeting_detection"]), ...calendarDetectionNote(settings, options), ...switchRows(switches, "meetings", { skip: switches.separate_speakers ? null : new Set(["live_speakers"]) })];
   if (switches.separate_speakers) {

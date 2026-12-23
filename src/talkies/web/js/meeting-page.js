@@ -7,6 +7,7 @@ function updateMeetings() {
   }
   const asks = region("ask-panel");
   if (asks) asks.hidden = !S.meetings?.length;
+  paintKeep(); // what to keep, asked before the first meeting (keep.js)
   const live = S.live || {};
   const cap = region("mtg-cap");
   const acts = region("mtg-acts");

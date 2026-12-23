@@ -77,6 +77,26 @@ function region(name) {
   return nodes.page.querySelector(`[data-region="${name}"]`);
 }
 
+// Regions drawn again only when what they show has changed, so a poll never takes the focus, a
+// menu being used or a screen reader's place with it.
+const painted = new WeakMap();
+
+function paint(name, html) {
+  const el = region(name);
+  if (!el || painted.get(el) === html) return el;
+  const active = document.activeElement;
+  const had = Boolean(el.contains?.(active)) && active !== el;
+  const { focus, action, id } = (had && active.dataset) || {};
+  el.innerHTML = html;
+  painted.set(el, html);
+  if (had) {
+    const same = focus ? `[data-focus="${focus}"]` : action ? `[data-action="${action}"]${id ? `[data-id="${id}"]` : ""}` : "";
+    const next = (same && el.querySelector(same)) || el.querySelector("button, a[href], select, input, textarea") || region("step-title");
+    next?.focus();
+  }
+  return el;
+}
+
 /* Home: is this worth it? */
 
 function homePage() {

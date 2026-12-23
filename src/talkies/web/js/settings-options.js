@@ -150,7 +150,7 @@ async function setOption(button) {
     const response = await sendJson("/api/options", "POST", { key, value });
     S.settings = response.settings || S.settings;
     // These show or hide a setting of their own.
-    if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
+    if (/^keep_/.test(key) || key === "remember_voices" || key === "separate_speakers") updatePage();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
     if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {

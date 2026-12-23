@@ -440,6 +440,7 @@ async function onClick(event) {
       await saveKey(target);
       break;
     default:
+      await keepAction(action);
       break;
   }
 }
@@ -492,6 +493,7 @@ function onInput(event) {
 }
 
 function onChange(event) {
+  if (keepChange(event.target)) return;
   if (event.target.dataset.input === "hist-filter") {
     setHistFilter(event.target.value);
     return;

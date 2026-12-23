@@ -16,6 +16,7 @@ const S = {
   homeDays: 7,
   insightDays: 30,
   recent: [],
+  keep: { ask: null, days: 0, asked: false }, // what to keep: a choice waiting for its confirm
   hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
   sel: null,
   multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together

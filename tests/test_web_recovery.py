@@ -203,5 +203,4 @@ S.settings = { switches: { keep_dictation_audio: false,
 return settingsPage();
 """,
     )
-    assert "Failed recordings are kept in History for retry" in result
-    assert "even when normal audio retention is off" in result
+    assert "A recording that failed keeps its audio whatever you choose" in result
