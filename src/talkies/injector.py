@@ -1825,9 +1825,9 @@ class TextInjector:
                         raise NewerBeganThere
                     # That waits for a recording just starting, up to seconds: the clipboard and
                     # the app once more.
-                    _wayland_saved(every=False)
-                    if wayland.last_owned() is False:
-                        raise CopiedMeanwhile
+                    now = _wayland_saved(every=False)
+                    if wayland.last_owned() is False and not _holds_only(now, placed):
+                        raise CopiedMeanwhile  # a clipboard manager's copy of the words is fine
                     if wayland.active_target() != current:
                         raise _Aside
                 if only_in is not None and _left_the_field():

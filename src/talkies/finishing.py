@@ -838,7 +838,7 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
                 urgency="low",
             )
         if route.paste:
-            service.store.set_status(transcript_id, "pasted")
+            service.store.set_delivery(transcript_id, "pasted")
             paste = remember_paste(service, text, transcript_id, submit=route.submit)
             if not (route.submit and pressed):  # a message sent: nothing left to fix
                 service._watch_edits(text, transcript_id, run.active.app_name, paste.target)
@@ -865,7 +865,7 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
         delivery = replace(
             delivery, error=str(exc), needs_accessibility=isinstance(exc, AccessibilityRequired)
         )
-        service.store.set_status(transcript_id, "failed")
+        service.store.set_delivery(transcript_id, "failed")
         LOG.warning("Injection failed: %s", delivery.error)
         run.notify(
             "Check it was pasted" if delivery.error == PASTE_UNCERTAIN else "Couldn’t paste",
@@ -889,7 +889,7 @@ def _set_aside(run: Finish, words: Words, transcript_id: int, delivery: Delivery
         LOG.info("Not pasted: a newer dictation is under way. Left on the clipboard")
     except InjectionError as exc:
         delivery = replace(delivery, error=str(exc), metadata=noted)
-        service.store.set_status(transcript_id, "failed")
+        service.store.set_delivery(transcript_id, "failed")
         LOG.warning("Not pasted, nor copied: %s", exc)
     service.store.update_metadata(transcript_id, noted)
     run.timing["paste"] = run.since_last()

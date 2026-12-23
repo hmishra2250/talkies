@@ -4325,7 +4325,7 @@ class TalkiesService:
                 **({"destination": destination} if destination is not None else {}),
             )
             if paste:
-                self.store.set_status(transcript_id, "pasted")
+                self.store.set_delivery(transcript_id, "pasted")
             if paste or not self.config.behavior.paste:
                 self._say({"kind": "done", "message": "Done", "detail": name})
             else:
@@ -5650,7 +5650,7 @@ class TalkiesService:
                 **({"destination": destination} if destination is not None else {}),
             )
             if paste:
-                self.store.set_status(transcript_id, "pasted")
+                self.store.set_delivery(transcript_id, "pasted")
             if paste or not self.config.behavior.paste:
                 detail = "Replaced" if selection else "Typed"
                 self._say({"kind": "done", "message": "Done", "detail": detail})

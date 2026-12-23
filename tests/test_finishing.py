@@ -58,7 +58,7 @@ def _follow(instance, monkeypatch) -> Steps:
     wrap(instance.recorder, "stop", "stop recorder")
     wrap(instance.transcriber, "transcribe", "transcribe")
     wrap(instance.store, "save", lambda **row: f"save {row['status']}")
-    wrap(instance.store, "set_status", lambda _id, status: f"status {status}")
+    wrap(instance.store, "set_delivery", lambda _id, status: f"status {status}")
     wrap(instance.store, "update_metadata", lambda _id, new, **_: f"metadata {'+'.join(new)}")
     wrap(instance.injector, "inject", lambda _text, **how: f"inject submit={how['submit']}")
     wrap(instance.injector, "press_return", "press return")
