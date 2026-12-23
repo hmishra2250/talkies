@@ -3,6 +3,7 @@ recording never waits for anything else, nor does what the service's loop sees t
 
 from __future__ import annotations
 
+import concurrent.futures
 import datetime
 import json
 import socket
@@ -16,6 +17,7 @@ from test_overlapping import talkies  # noqa: F401 - the fixture
 
 from talkies import daemon as daemon_module
 from talkies.daemon import Daemon
+from talkies.store import read_sidecar
 
 TOGGLE = {"command": "toggle", "mode": "dictation"}
 LONG = 60  # seconds; only where nobody answers any more
@@ -268,6 +270,26 @@ def test_shutdown_gives_what_is_nearly_answered_a_moment(loop, slow, monkeypatch
     assert not loop.daemon._answering and answer(asked)["slow"]
 
 
+def test_the_users_sound_is_back_before_an_answer_is_waited_for(loop, slow, monkeypatch) -> None:
+    """The Mac's app ends a service that takes longer than five seconds to."""
+
+    done: list[str] = []
+    back: concurrent.futures.Future = concurrent.futures.Future()
+    back.set_result(None)
+    service = loop.service
+
+    def note(what: str, answer: Any = None) -> Any:
+        return lambda *_: (done.append(what), answer)[1]
+
+    monkeypatch.setattr(loop.daemon, "_finish_active_recording", note("recording"))
+    monkeypatch.setattr(service.speakers, "restore", note("sound", back))
+    monkeypatch.setattr(loop.daemon, "_let_answers_go", note("answers"))
+    monkeypatch.setattr(service.injector, "settle", note("clipboard"), raising=False)
+    monkeypatch.setattr(loop.daemon, "_stop_companions", note("companions"))
+    loop.daemon._wind_up()
+    assert done == ["recording", "sound", "answers", "clipboard", "companions"]
+
+
 def test_shutdown_is_refused_while_something_is_being_done(loop) -> None:
     """At once: words may be on their way into History. Nothing waits for it meanwhile."""
 
@@ -316,6 +338,40 @@ def test_notes_added_by_two_assistants_at_once_are_all_kept(
         notes = talkies.active.notes
     expected = sorted(f"note {who}.{number}" for who in range(4) for number in range(5))
     assert sorted(notes.split("\n\n")) == expected
+
+
+def test_a_note_added_as_a_meeting_is_made_private_does_not_undo_it(
+    talkies,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """Beside the recording, from where the meeting comes back should Talkies end before it is
+    saved: with both, whichever was written last."""
+
+    write, inside, together = daemon_module.write_sidecar, threading.Lock(), []
+
+    def slowly(path, **kept: Any) -> None:
+        if not inside.acquire(blocking=False):
+            together.append(kept)
+            return
+        try:
+            time.sleep(0.02)  # for the other to come in, if it can
+            write(path, **kept)
+        finally:
+            inside.release()
+
+    monkeypatch.setattr(daemon_module, "write_sidecar", slowly)
+    assert talkies.handle({"command": "record_meeting"})["ok"]
+    asked = (
+        {"command": "set_private", "private": True},
+        {"command": "meeting_notes", "text": "the offer"},
+    )
+    both = [threading.Thread(target=talkies.handle, args=(one,), daemon=True) for one in asked]
+    for thread in both:
+        thread.start()
+    for thread in both:
+        thread.join(LONG)
+    kept = read_sidecar(talkies.active.path)
+    assert not together and kept["private"] is True and kept["notes"] == "the offer"
 
 
 def test_the_model_compared_with_is_let_go_of_without_waiting(talkies) -> None:  # noqa: F811

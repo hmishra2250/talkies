@@ -1050,6 +1050,7 @@ class TalkiesService:
         self._alternate_used = 0.0
         self._compare_lock = threading.Lock()
         self._notes_lock = threading.Lock()  # two assistants may add to the same notes at once
+        self._sidecar_lock = threading.Lock()  # nothing else is waited for with it
         self._compared: dict[tuple[int, str], tuple[str, dict[str, Any]]] = {}
         # A meeting's voices are read, changed and saved whole by naming one and by telling
         # them apart: one at a time, or the later would save the voices the earlier replaced.
@@ -4918,21 +4919,22 @@ class TalkiesService:
             )
         return count
 
-    @staticmethod
-    def _write_sidecar(recording: ActiveRecording) -> None:
+    def _write_sidecar(self, recording: ActiveRecording) -> None:
         """Private and the typed notes beside a meeting or note being recorded, so a quit or a
-        crash before it is saved doesn't recover it without them."""
+        crash before it is saved doesn't recover it without them. One at a time, each reading what
+        the recording is set to as its turn comes: the last to write has all of it."""
 
         if recording.mode not in {"note", "meeting"}:
             return
         try:
-            write_sidecar(
-                recording.path,
-                private=recording.private,
-                notes=recording.notes,
-                chat_thread=recording.chat_thread,
-                pauses=recording.pauses.gaps,
-            )
+            with self._sidecar_lock:
+                write_sidecar(
+                    recording.path,
+                    private=recording.private,
+                    notes=recording.notes,
+                    chat_thread=recording.chat_thread,
+                    pauses=recording.pauses.gaps,
+                )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
 
@@ -9199,6 +9201,17 @@ class Daemon:
         except Exception as exc:
             return {"ok": False, "error": f"Invalid request: {exc}"}
 
+    def _wind_up(self) -> None:
+        """What has to be done before Talkies ends. The Mac's app gives it five seconds and then
+        ends it: the user's sound is put back beside the rest, whatever that waits for."""
+
+        self._finish_active_recording()
+        sound = self.service.speakers.restore()
+        self._let_answers_go()
+        self.service.injector.settle()  # the user's clipboard, after a paste just made
+        self._stop_companions()
+        sound.result(timeout=10)
+
     def _let_answers_go(self) -> None:
         """At the end, a moment for what is about to be answered. A model still at work is left:
         its client is told that Talkies has gone, and the threads end with Talkies."""
@@ -9297,11 +9310,7 @@ class Daemon:
         try:
             self._serve_requests()
         finally:
-            self._finish_active_recording()
-            self._let_answers_go()
-            self.service.injector.settle()  # the user's clipboard, after a paste just made
-            self._stop_companions()
-            self.service.speakers.restore().result(timeout=10)
+            self._wind_up()
             path.unlink(missing_ok=True)
             dashboard_token_path().unlink(missing_ok=True)
             dashboard_port_path().unlink(missing_ok=True)
