@@ -55,7 +55,7 @@ from AppKit import (
 )
 from Foundation import NSMutableAttributedString, NSObject
 
-from . import macos_fonts, second_pill
+from . import macos_fonts, reader_card, second_pill
 from .overlay import (
     _STOP,
     LIVE_KINDS,
@@ -1369,8 +1369,22 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     controller = OverlayController(action_queue)
     card: list[Any] = []  # a coding agent's question, made for the first one
+    player: list[Any] = []  # what is read aloud, the same
 
     def show(state: dict[str, Any]) -> None:
+        reads = state.get("kind") == reader_card.KIND and state.get("status") != "hidden"
+        if not reads and player:
+            player[0].hide()
+        if reads:
+            if not player:
+                from .macos_reader import ReaderCard
+
+                player.append(ReaderCard(action_queue))
+            controller.hide()
+            if card:
+                card[0].hide()
+            player[0].show(state)
+            return
         question = card_content(state)
         if question is None:
             if card:
@@ -1403,6 +1417,11 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
                 continue
             if pill_reset_update(item):  # Settings' Reset: the spots are already forgotten
                 controller.reset_position(forget=False)
+                continue
+            word = reader_card.word_update(item)
+            if word is not None:  # the word being read aloud
+                if player:
+                    player[0].follow(word)
                 continue
             words = partial_update(item)
             if words is not None:  # the words so far: the listening pill's label, nothing else

@@ -17,7 +17,7 @@ from itertools import pairwise
 from multiprocessing.process import BaseProcess
 from typing import Any
 
-from . import second_pill
+from . import reader_card, second_pill
 
 LOG = logging.getLogger(__name__)
 
@@ -150,6 +150,8 @@ def take_pill_updates(
     shown_start = clock_base
     changed = False
     for item in items:
+        if reader_card.word_update(item) is not None:
+            continue
         said = partial_update(item)
         if said is not None:
             # Only for a listening pill: none is sent after the key is let go, and a late one
@@ -220,6 +222,7 @@ class OverlayHandle:
                 level_update(state) is not None
                 or partial_update(state) is not None
                 or pill_reset_update(state)
+                or reader_card.word_update(state) is not None
             )
             item = state if passes else _normalise_state(state)
             self.state_queue.put(item, block=False)
@@ -502,7 +505,8 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   kind          live | handsfree | paused | work | done | quiet | error | info: what the pill
 #                 looks like; held: a dictation not pasted, waiting for the user to say where;
 #                 question: a coding agent's, drawn as a card in its place (question_card.py);
-#                 fixing | fixed | choose: correcting the last dictation (second_pill.py)
+#                 fixing | fixed | choose: correcting the last dictation (second_pill.py);
+#                 reading: something read aloud, a player in its place (reader_card.py)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
@@ -527,6 +531,7 @@ KINDS = (
     "held",
     "question",
     *second_pill.KINDS,
+    reader_card.KIND,
 )
 ACTIONS = (
     "",
@@ -542,6 +547,7 @@ ACTIONS = (
     "decline_question",
     "use_builtin_mic",
     *second_pill.ACTIONS,
+    *reader_card.ACTIONS,
 )
 SIDES = ("", "pause", "resume")
 LIVE_KINDS = frozenset({"live", "handsfree"})
@@ -566,6 +572,7 @@ _KIND_STATUSES = {
     "held": "ready",
     "question": "ready",
     **second_pill.STATUSES,
+    reader_card.KIND: "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -579,6 +586,7 @@ _KIND_MESSAGES = {
     "held": "Not pasted",
     "question": "An assistant asks",
     **second_pill.MESSAGES,
+    reader_card.KIND: "Reading aloud",
 }
 _KIND_ACTIONS = {
     "live": "cancel",
@@ -654,6 +662,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
         **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
         **second_pill.kept(state, kind),
+        **reader_card.kept(state, kind),
     }
 
 
@@ -771,6 +780,8 @@ def pill_content(
         return None
     if state["kind"] in second_pill.KINDS:
         return second_pill.content(state)
+    if state["kind"] == reader_card.KIND:
+        return reader_card.content(state)
     kind, message, detail = state["kind"], state["message"].strip(), state["detail"].strip()
     action = state["action"]
     text, shape, clock, words = message, "plain", False, ""

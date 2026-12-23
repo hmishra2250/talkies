@@ -111,6 +111,16 @@ MEETING_COMMANDS = {
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
 }
+# Read aloud (readback.py): {"transcript_id"} and, for a part of it, {"text"}; or {"sample": voice}.
+# Settings lists the voices.
+READ_COMMANDS = {
+    "/api/read": "read_aloud",
+    "/api/read/stop": "read_stop",
+    "/api/read/pause": "read_pause",
+    "/api/read/back": "read_back",
+    "/api/read/speed": "read_speed",
+    "/api/read/voices": "read_voices",
+}
 UPDATE_STEPS = ("check", "download", "cancel", "install", "copy", "page")  # update_flow.COMMANDS
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 # Every /api/ request carries the dashboard's key for this launch of the daemon in this header
@@ -1319,6 +1329,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 name = str(self._read_json().get("name") or "")
                 self.server.context.service_call({"command": "pick_mode", "name": name})
                 self._send_json(self.server.context.command({"command": "modes"}))
+                return
+            if parsed.path in READ_COMMANDS:
+                payload = self._read_json()
+                request = {"command": READ_COMMANDS[parsed.path], "source": "window"}
+                for key in ("transcript_id", "text", "sample"):
+                    if payload.get(key) is not None:
+                        request[key] = payload[key]
+                self._send_json(self.server.context.command(request))
                 return
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json(

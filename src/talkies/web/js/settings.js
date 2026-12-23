@@ -46,6 +46,8 @@ function settingsPage() {
   ]);
   const keys = groups[groups.length - 1][1];
   keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["correct_key", "note_key", "talk_button"] : ["correct_key", "talk_button"]));
+  const reading = readAloudGroup(options);
+  if (reading) groups.push(reading);
   // Each kind of audio that is kept says for how long, under its own switch.
   const recordings = switchRows(switches, "recordings").flatMap((row) => {
     const kind = row.match(/data-key="keep_(dictation|note|meeting)_audio"/)?.[1];

@@ -14,10 +14,12 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import wave
 import webbrowser
@@ -223,6 +225,55 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
             store.move_to_folder([ident], folders[call["folder"]])
 
 
+class SilentVoice:
+    """Read aloud without a sound: it comes to each word when a voice would."""
+
+    tells_words = True
+
+    def __init__(self, heard, *_args: object) -> None:
+        self._heard = heard
+        self._saying = threading.Event()
+        self._going = threading.Event()
+
+    def say(self, number: int, text: str, _voice: str, speed: float) -> None:
+        self.stop()
+        over, going = self._saying, self._going = threading.Event(), threading.Event()
+        going.set()
+
+        def words() -> None:
+            for word in re.finditer(r"\S+", text):
+                going.wait()
+                if over.is_set():
+                    return
+                self._heard("word", number, word.start(), len(word.group()))
+                over.wait(0.35 / speed)
+            if not over.is_set():
+                self._heard("done", number, 0, 0)
+
+        threading.Thread(target=words, daemon=True).start()
+
+    def pause(self) -> None:
+        self._going.clear()
+
+    def resume(self) -> bool:
+        self._going.set()
+        return True
+
+    def stop(self) -> None:
+        self._saying.set()
+        self._going.set()
+
+    close = stop
+
+    def voices(self) -> list[dict[str, str]]:
+        return [
+            {"id": "demo.aman", "name": "Aman", "language": "en-IN", "quality": "premium"},
+            {"id": "demo.tara", "name": "Tara", "language": "en-IN", "quality": ""},
+            {"id": "demo.samantha", "name": "Samantha", "language": "en-US", "quality": ""},
+            {"id": "demo.lekha", "name": "Lekha", "language": "hi-IN", "quality": ""},
+        ]
+
+
 class InventedMicrophone:
     """What setup's microphone step listens to here: somebody talking, made of numbers."""
 
@@ -254,12 +305,14 @@ def quiet() -> None:
         hearing,
         injector,
         mac_keys,
+        mac_voice,
         macos,
         macos_notify,
         macos_pasteboard,
         media,
         mic,
         ocr,
+        readback,
     )
     from talkies.audio import AudioError
     from talkies.first_run import FirstRun
@@ -274,6 +327,10 @@ def quiet() -> None:
     first_run.open_microphone = InventedMicrophone
     daemon.input_devices = lambda: []
     hearing.input_devices = lambda: []
+    # Nothing speaks through the speakers: the Mac's voice is in a process of Talkies' own, which
+    # the look at programs below doesn't catch.
+    readback.make_voice = readback.SpeechDispatcher = mac_voice.MacVoice = SilentVoice
+    mac_voice.run_voice = lambda *_args, **_kwargs: None
     macos_notify.IS_MACOS = False
     macos_notify._fallback = lambda *_args: None
     media._run = media._spawn = media._mac_sound = lambda *_args, **_kwargs: None

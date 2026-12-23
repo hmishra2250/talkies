@@ -64,6 +64,7 @@ from . import (
     outbound,
     pauses,
     questions,
+    readback,
     remains,
     retention,
     second_key,
@@ -1110,6 +1111,7 @@ class TalkiesService:
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self.second = second_key.SecondKey(self)  # corrections of the last dictation
+        self.reader = readback.Reader(self)
         self._learned: list[dict[str, Any]] = []
         self._learned_lock = threading.Lock()
         self._edit_watch = threading.Event()  # set: the current watch looks once more and ends
@@ -1815,6 +1817,7 @@ class TalkiesService:
                 raise ValueError("Only a dictation has a mode")
         if self.active:
             raise RuntimeError(f"Already recording a {self.active.mode}")
+        self.reader.for_recording()  # silence, before the microphone is on
         self.first_run.meter.stop()  # setup's level bar lets go of the microphone
         if self._speech_pending:
             with self._between_recordings() as between:
@@ -4561,7 +4564,40 @@ class TalkiesService:
         self.config.transform_keys = accepted
         setter = getattr(self.hotkeys, "set_shortcuts", None)
         if setter is not None:
-            setter({**accepted, **self.modes.shortcuts(accepted)})
+            setter({**self._read_shortcut(accepted), **accepted, **self.modes.shortcuts(accepted)})
+
+    def _read_shortcut(self, accepted: dict[str, str]) -> dict[str, str]:
+        """Read aloud's for the listener, unless a transform or a mode had that one before."""
+
+        key = self.config.behavior.read_key
+        if not key:
+            return {}
+        others = {**accepted, **self.modes.shortcuts(accepted)}
+        try:
+            return {readback.KEY_NAME: self._transform_key(key, others=others)}
+        except ValueError as exc:
+            LOG.warning("Read aloud: shortcut %s not used: %s", key, exc)
+            return {}
+
+    def selected_text(self) -> str | None:
+        """The text selected in the app in front; None when there is none, or it can't be read."""
+
+        if not self._operation_lock.acquire(timeout=2.0):
+            raise RuntimeError(BUSY)  # a paste is under way, and a copy must not cross it
+        try:
+            destination = self._edit_destination(self.injector.capture_target())
+            return None if _at_bare_cursor(destination) else self._copy_where(destination)
+        except InjectionError as exc:
+            LOG.info("Could not read the selection: %s", exc)
+            return None
+        finally:
+            self._operation_lock.release()
+
+    def _say_reading(self, word: dict[str, Any]) -> None:
+        """Which word is being read, for the pill while it is the player's."""
+
+        if self.active is None:
+            publish(word)
 
     def _transform_later(self, name: str, edit: _Edit) -> None:
         """transform_selection on its own thread, once the request that asked for it (which
@@ -8051,6 +8087,10 @@ class TalkiesService:
                 setter = getattr(self.hotkeys, "set_note_key", None)
                 if setter is not None:
                     setter(value or None)  # raises for a key the Mac's tap can't name
+            if key == "read_key" and value:
+                others = self.modes.keys(self.config.transform_keys)
+                others.pop("Read aloud", None)
+                value = self._transform_key(value, others=others)
         for name, setting in {key: value, **also}.items():
             save_setting(section, name, setting)
             setattr(getattr(self.config, section), name, setting)
@@ -8064,6 +8104,8 @@ class TalkiesService:
             self.injector.restore_delay_ms = value
         if key == "talk_button" and self.hotkeys:
             self.hotkeys.set_talk_button(value)
+        if key == "read_key":
+            self._apply_transform_keys()
         if key == "correct_key" and self.hotkeys:
             self.hotkeys.set_correct_key(value)
         if key == "other_sound":
@@ -8777,6 +8819,12 @@ class TalkiesService:
                 return self.set_option(str(request["key"]), request.get("value"))
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        if command in readback.COMMANDS:
+            # Outside the operation lock: Stop means now, whatever else is under way.
+            try:
+                return self.reader.handle(request)
+            except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
         if command in questions.COMMANDS:
             # Outside the operation lock, and at once: an agent asks after its question twice a
             # second, while the answer to it is being transcribed too.
@@ -9339,6 +9387,7 @@ class Daemon:
             time.sleep(CALENDAR_POLL_SECONDS)
 
     def _stop_companions(self) -> None:
+        self.service.reader.close()
         self.key_watch.stop()
         if not IS_MACOS and wayland.is_wayland():
             wayland.close_helper()  # ends the portal session with the daemon
@@ -9387,6 +9436,7 @@ class Daemon:
             self.hotkeys.question_up = self.service.questions.up
             self.hotkeys.held_up = lambda: pill_kind() == "held"
             self.hotkeys.choice_up = lambda: pill_kind() == "choose"
+            self.hotkeys.reading = lambda: self.service.reader.going
             setter = getattr(self.hotkeys, "set_correct_key", None)
             if setter is not None:
                 setter(self.service.config.behavior.correct_key)
@@ -9411,6 +9461,18 @@ class Daemon:
 
             kind, _, name = action.partition(":")
             mode_name = name.removeprefix(KEY_PREFIX) if name.startswith(KEY_PREFIX) else None
+            if name == readback.KEY_NAME or action == "read_stop":
+                # Let go of, however long it was held: the selection is copied with no key down.
+                # Off this thread, so that the talk key is heard meanwhile.
+                command = "read_stop" if action == "read_stop" else "read_toggle"
+                if kind in {"read_stop", "transform_tap", "transform_stop"}:
+                    threading.Thread(
+                        target=self.service.handle,
+                        args=({"command": command, "source": "hotkey"},),
+                        name="talkies-read",
+                        daemon=True,
+                    ).start()
+                return None
             if kind == "transform_tap" and mode_name is not None:
                 # A mode's shortcut tapped: that mode for the next dictation.
                 self.service.handle({"command": "pick_mode", "name": mode_name, "source": "hotkey"})
