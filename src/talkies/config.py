@@ -141,6 +141,9 @@ class BehaviorConfig:
     # "Camel case user id", "dash dash dry run" and "src slash index dot ts" are written as code
     # (spoken_code.py). Off by default in the user's own cleanup; the Exact cleanup has it on.
     spoken_code: bool = False
+    # "Port eighty eighty" is port 8080, "Python three point twelve" 3.12: numbers the recogniser
+    # left in words, only where they are surely read as digits (spoken_numbers.py).
+    spoken_numbers: bool = True
     # "At file auth provider" is written as @src/AuthProvider.tsx, which coding agents read as the
     # file itself. Only for projects whose names may be read.
     file_mentions: bool = False
@@ -274,6 +277,7 @@ SWITCHES = (
     "spoken_lists",
     "spoken_commands",
     "spoken_code",
+    "spoken_numbers",
     "file_mentions",
     "spell_vocabulary",
     "context_awareness",
@@ -500,6 +504,7 @@ press_enter_command = true
 # dictation you just pasted (within 2 minutes, in the same app).
 spoken_edits = false
 spoken_code = false
+spoken_numbers = true
 file_mentions = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true

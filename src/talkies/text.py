@@ -10,6 +10,7 @@ from typing import Any
 from .project_terms import Project, apply_project_terms, everyday_word, one_of
 from .spoken_code import write_code
 from .spoken_marks import keep_mentions, release
+from .spoken_numbers import write_numbers
 
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
 # and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
@@ -1467,6 +1468,7 @@ def normalize_text(
     tics: bool = False,
     context: list[str] | None = None,
     code: bool = False,
+    numbers: bool = False,
     project: Project | None = None,
     mentions: bool = False,
     directory: Path | None = None,
@@ -1474,7 +1476,8 @@ def normalize_text(
     changed: list[tuple[str, str]] | None = None,
 ) -> str:
     """What was recognised, cleaned as the switches say. ``code`` writes code said aloud
-    (spoken_code.py). Names of the ``project`` in front are spelled as it does
+    (spoken_code.py), and ``numbers`` the numbers a developer reads as digits
+    (spoken_numbers.py). Names of the ``project`` in front are spelled as it does
     (project_terms.py), but for the phrases in ``leave``, and each is added to ``changed`` as
     (heard, written); with ``mentions`` "at file ..." is written as ``@path``, from
     ``directory``."""
@@ -1517,6 +1520,8 @@ def normalize_text(
     value = value.strip()
     if vocabulary:
         value = apply_vocabulary(value, vocabulary)
+    if numbers:
+        value = write_numbers(value)
     if project is not None:  # after the user's own words, which win
         value = apply_project_terms(
             value,

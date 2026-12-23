@@ -96,6 +96,7 @@ class CleanupProfile:
 
     spoken_commands: bool = False  # "new line", "comma"
     spoken_code: bool = False  # "dash dash dry run", "snake case user id" (spoken_code.py)
+    spoken_numbers: bool = False  # "port eighty eighty" is port 8080 (spoken_numbers.py)
     # Names as the project in front spells them, for a project the user has allowed
     # (project_terms.py). On its own it reads nothing.
     project_names: bool = False
@@ -126,6 +127,7 @@ class CleanupProfile:
         return cls(
             spoken_commands=behavior.spoken_commands and own_words,
             spoken_code=behavior.spoken_code and dictation,
+            spoken_numbers=behavior.spoken_numbers and dictation,
             project_names=dictation,
             file_mentions=behavior.file_mentions and dictation,
             remove_fillers=behavior.remove_fillers,
@@ -154,6 +156,7 @@ class CleanupProfile:
 # - spoken_commands: "comma" and "new line" are commands; talked about ("the word comma") they
 #   stay words, and "literal comma" insists (spoken_marks.py);
 # - spoken_code: "dash dash dry run", "snake case user id" (spoken_code.py);
+# - spoken_numbers: "port eighty eighty" is port 8080, as the recogniser mostly writes it itself;
 # - project_names: "auth provider dot tsx", in a project the user has allowed (project_terms.py);
 # - spell_vocabulary: the user's own dictionary, which corrects the recogniser, not the speaker.
 #
@@ -162,6 +165,7 @@ class CleanupProfile:
 EXACT: dict[str, Any] = {
     "spoken_commands": True,
     "spoken_code": True,
+    "spoken_numbers": True,
     "project_names": True,
     "spell_vocabulary": True,
     "remove_fillers": False,

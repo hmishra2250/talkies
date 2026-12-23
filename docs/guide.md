@@ -104,6 +104,11 @@ Code said aloud is written as code in the Exact cleanup, and in your own cleanup
 | "backtick git status backtick" | `` `git status` `` |
 | "open brace", "a double equals b" | `{`, `a == b` |
 
+Numbers that the speech model left in words become digits where a developer reads them so, in
+every dictation (`behavior.spoken_numbers`; on by default): "port eighty eighty" is port 8080,
+"Python three point twelve" is Python 3.12, "two hundred milliseconds" is 200 milliseconds, "a
+four oh four" is a 404. "Twenty people", "a hundred times" and "half past four" stay words.
+
 A cased name ends at a pause, at a small word ("to", "in"), at a verb, or where you say "end
 case". Talked about, these words stay words ("we argued about camel case", "a slash in the
 budget"), and "literal" before one keeps it: "literal dash".
@@ -1137,6 +1142,7 @@ Useful defaults:
 | `behavior.note_key` | `"n"` | macOS: held with the talk key, records a voice note; `""` for none |
 | `behavior.spoken_commands` | `true` | "Comma", "full stop", "question mark" and "new line" are written as marks (not in meetings) |
 | `behavior.spoken_code` | `false` | "Snake case user id", "dash dash force" and "src slash index dot ts" are written as `user_id`, `--force` and `src/index.ts` in dictations ([Spoken code](#spoken-code)). The Exact cleanup always does |
+| `behavior.spoken_numbers` | `true` | "Port eighty eighty" is written as port 8080 in dictations: versions, ports, line and issue numbers, model names and sizes ([Spoken code](#spoken-code)) |
 | `behavior.restore_clipboard`, `behavior.clipboard_restore_delay_ms` | `true`, `350` | Puts back what was on the clipboard after pasting, after this many milliseconds: every format it held (text with its formatting, an image, files), and not if you copied something else meanwhile. On Linux under Xorg, several formats at once need GTK 4 for the system Python (python3-gi, as Ubuntu has); without it the text alone goes back |
 | `behavior.keep_dictation_audio` | `true` | Keeps dictation audio for correction, replay, and benchmarks |
 | `behavior.dictation_audio_retention_days` | `14` | Prunes retained dictation audio after 14 days (not a failed or untranscribed one's) |
