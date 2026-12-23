@@ -2325,3 +2325,12 @@ html[data-skin] .toast .undo kbd { min-width: 0; height: 18px; padding: 0 6px; b
 /* A decision or a to-do with no source says so without being pointed at. */
 .proofs .pf .pf-b.none { opacity: 1; background: none; box-shadow: none; color: var(--ink2); font-weight: 400; }
 .proofs .pf .pf-b.none:hover, .proofs .pf .pf-b.none[aria-expanded="true"] { background: var(--sel); }
+/* What was discarded, folded under a list. */
+.thrown { margin-top: 28px; }
+.thrown > summary { display: list-item; width: fit-content; line-height: 28px; color: var(--ink2); cursor: pointer; border-radius: 6px; }
+.thrown > .grp { margin-top: 8px; }
+/* In the dark the chosen one of a few is lighter than what it lies on, and a switch's knob shows. */
+@media (prefers-color-scheme: dark) {
+  .seg button[aria-pressed="true"], html[data-skin="gnome"] .seg button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.16); }
+  .sw:not([aria-checked="true"]) { background: rgba(160, 166, 172, 0.42); }
+}

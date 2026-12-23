@@ -1726,7 +1726,7 @@ return { past, history: items.map((item) => words(histRow(item, { selectable: tr
         'in Work, notes written</span><span class="begins">Boats: one more &lt;from&gt; January'
         "</span>",
         f'<span class="say">Weekly{small}1 min</span><span class="begins">meeting 4</span>',
-        f'<span class="say">meeting 3{small}Zoom call, 1 min</span>',
+        f'<span class="say">Zoom call{small}1 min</span><span class="begins">meeting 3</span>',
         f'<span class="say">Board{small}Transcription failed, recording saved, 1 min</span>',
     ]
 
@@ -1779,8 +1779,7 @@ return {
     assert result["invited"].endswith(
         f'{third}Invited: <mark class="at">Dana</mark> &lt;W&gt;</span>'
     )
-    assert result["untitled"].startswith(f'<span class="say">{match}{small}')
-    assert "begins" not in result["untitled"]
+    assert result["untitled"] == f'<span class="say">Meeting{small}1 min{third}{match}</span>'
     assert result["failed"].endswith(f"{third}{match}</span>")
     assert result["dictation"] == f'<span class="say">{match}{small}Mail · 1 min</span>'
     assert result["heard"].endswith(f'{third}Heard “to <mark class="at">tie oh</mark>”</span>')
@@ -2032,7 +2031,7 @@ return {
   brief: ["Before this meeting", "Ana: draft the post", "Ship on Friday"]
     .every((text) => html.includes(text)),
   past: html.includes('<span class="say">Launch sync</span><span class="app-n">1 min</span>')
-    && html.includes('<span class="app-n">Zoom call, 1 min</span>'),
+    && html.includes('<span class="say">Zoom call</span><span class="app-n">1 min</span>'),
   open: html.includes('data-action="open-item" data-id="4"'),
 };
 """,

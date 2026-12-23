@@ -80,7 +80,17 @@ async function noteCommand(path) {
 }
 
 // Items under a header per day, each day its own group, as in History.
+// What was thrown away is out of the way: folded under the rest until it is restored, or deleted.
 function dayGroups(items, row) {
+  const thrown = items.filter((item) => item.status === "cancelled");
+  const kept = thrown.length ? items.filter((item) => item.status !== "cancelled") : items;
+  const fold = thrown.length
+    ? `<details class="thrown"${S.thrownOpen ? " open" : ""}><summary data-action="thrown">Discarded, ${fmt(thrown.length)}</summary><div class="grp">${thrown.map(row).join("")}</div></details>`
+    : "";
+  return byDays(kept, row) + fold;
+}
+
+function byDays(items, row) {
   const groups = [];
   for (const item of items) {
     const label = dayLabel(item.created_at);

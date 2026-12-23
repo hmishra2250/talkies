@@ -79,8 +79,8 @@ return { shown: shown(), asked: H.requests.filter((r) => r.path === "/api/proofs
     assert (
         ">Ship &lt;on&gt; Friday</span>" in shown and "<b>In short:</b> It works.</span>" in shown
     )
-    # A line with nothing behind it isn't marked as such, nor is any card open.
-    assert "No source found" not in shown and shown.count("<span>Source</span>") == 3
+    # A sentence with nothing behind it isn't marked as such, a decision is; no card is open.
+    assert "Nothing in the transcript" not in shown and shown.count("<span>Source</span>") == 2
     assert 'class="proof"' not in shown
 
 

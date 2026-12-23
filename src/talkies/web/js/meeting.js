@@ -204,7 +204,7 @@ function moreMenu(item) {
     item.text ? formats.map(([format, label]) => entry("save-as", `Save as ${label}`, ` data-format="${format}"`)) : [],
     [
       item.status === "failed" ? "" : entry("private", about.private ? "Allow AI assistants" : "Make private", ` data-id="${item.id}" data-on="${about.private ? "1" : ""}" title="Private meetings are never handed to Claude, ChatGPT or other assistants"`),
-      item.status === "cancelled" ? entry("restore", "Restore") + entry("delete-ask", "Delete permanently…", ' class="del"') : entry("discard", "Discard", ' class="del"'),
+      item.status === "cancelled" ? entry("restore", "Restore") + entry("delete-ask", "Delete permanently…", ' class="del"') : entry("discard", "Discard", ' class="del"') + entry("delete-ask", "Delete permanently…", ' class="del"'),
     ],
   ];
   const menu = groups.map((group) => group.filter(Boolean).join("")).filter(Boolean).join("<hr>");
@@ -243,7 +243,7 @@ function meetingFacts(item) {
 
 // What there is to say or to answer about it, above whichever tab is shown.
 function meetingSaid(item) {
-  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
+  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
   const setUp = S.meeting.asked && !S.destinations.length
     ? `<div class="side-note"><p class="note">Notes and transcripts can go to Slack, Notion or any address that takes them. Nothing is sent until you have seen what goes.</p><button type="button" class="btn" data-page-link="settings" data-group="Send to">Set it up in ${esc(pageLabel("settings"))}</button></div>`
     : "";

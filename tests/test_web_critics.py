@@ -143,3 +143,55 @@ return { landed, sel: S.sel, landing: S.landing };
 """,
     )
     assert result == {"landed": [2], "sel": 2, "landing": None}
+
+
+def test_what_was_discarded_is_folded_away_and_not_counted(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SAID
+        + """
+const thrown = { mode: "note", status: "cancelled" };
+S.notes = [item(1, "Kept", { mode: "note" }), item(2, "Thrown", thrown)];
+const row = (one) => `<i>${one.text}</i>`;
+const html = dayGroups(S.notes, row);
+S.page = "notes";
+return { html, none: dayGroups([S.notes[0]], row) };
+""",
+    )
+    kept, folded = result["html"].split("<details")
+    assert "Kept" in kept and "Thrown" not in kept
+    assert "Discarded, 1" in folded and "Thrown" in folded and "open" not in folded.split(">")[0]
+    assert "<details" not in result["none"]
+
+
+def test_a_meeting_is_deleted_in_one_step_that_asks(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SAID
+        + """
+const call = item(7, "Hello", { mode: "meeting" });
+S.hist.items = [call];
+const thrown = { ...call, status: "cancelled" };
+H.routes["/api/transcripts/7/status"] = () => ({ ok: true, item: thrown });
+H.routes["/api/transcripts/7/delete"] = () => ({ ok: true });
+await deleteItem(call);
+const sent = (what) => H.sent(`/api/transcripts/7/${what}`);
+return [sent("status").map((r) => r.body), sent("delete").length];
+""",
+    )
+    assert result == [[{"status": "cancelled"}], 1]
+
+
+def test_who_would_get_the_transcript_is_said_or_nobody_is_offered(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+S.notesModel = null;
+S.settings = { switches: {} };
+const open = writeUpRow(1);
+S.settings = { switches: { never_send: true } };
+return { open, shut: writeUpRow(1) };
+""",
+    )
+    assert "Gives Anthropic the whole transcript" in result["open"]
+    assert "ChatGPT" not in result["shut"] and "Never send anything” is on" in result["shut"]

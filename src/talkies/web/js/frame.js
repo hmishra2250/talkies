@@ -96,10 +96,11 @@ function pageSubtitle() {
     const n = wordCount();
     return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
   }
-  if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";
+  const kept = (items) => (items || []).filter((item) => item.status !== "cancelled").length;
+  if (S.page === "notes") return kept(S.notes) ? `${fmt(kept(S.notes))} ${plural(kept(S.notes), "note")}` : "";
   if (S.page === "meetings") {
     if (S.live?.active) return S.live.paused ? "Paused" : "Recording";
-    return S.meetings?.length ? `${fmt(S.meetings.length)} ${plural(S.meetings.length, "meeting")}` : "";
+    return kept(S.meetings) ? `${fmt(kept(S.meetings))} ${plural(kept(S.meetings), "meeting")}` : "";
   }
   return "";
 }

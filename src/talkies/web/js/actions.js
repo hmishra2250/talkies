@@ -149,11 +149,14 @@ async function setStatus(item, status) {
     await putStatus(item.id, status);
     const [said, undone] = status === "cancelled" ? ["Discarded. It no longer counts in your stats or in Ask.", "Restored"] : ["Restored", "Discarded again"];
     did({ item: item.id, said, undone, back: () => putStatus(item.id, was), again: () => putStatus(item.id, status) });
+    // A call thrown away is out of sight: back to the list, which it has left.
+    if (status === "cancelled" && S.page === "meeting" && S.meeting?.id === item.id) leaveMeeting();
   });
 }
 
 async function deleteItem(item) {
   await withBusy(item, async () => {
+    if (item.status !== "cancelled") await putStatus(item.id, "cancelled"); // only what is discarded is deleted
     const response = await sendJson(`/api/transcripts/${item.id}/delete`, "POST", {});
     S.deleting = null;
     cannot("It was deleted permanently, which can’t be undone");

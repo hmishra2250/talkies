@@ -344,7 +344,8 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
 function meetingWords(item, said, line = "") {
   const failed = item.status === "failed";
   const meta = item.metadata || {};
-  const title = String(meta.title || meta.calendar?.title || "").trim();
+  // A call nobody named is "Zoom call": how it began is under that, and is no title.
+  const title = String(meta.title || meta.calendar?.title || "").trim() || (failed ? "" : meetingTitle(item));
   const facts = [
     title ? "" : meetingTitle(item),
     title && failed ? recoveryTitle(item) : "",

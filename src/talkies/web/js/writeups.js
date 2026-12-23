@@ -20,10 +20,13 @@ function writeUpRow(id, { live = false, privateOnly = false } = {}) {
   const local = S.notesModel && !live && !(cloud && privateOnly)
     ? `<button type="button" class="btn pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(title)}">${writing ? "Writing up…" : esc(named)}</button>`
     : "";
-  const handoff = privateOnly ? "" : [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
-    .map(([key, label]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
-    .join("");
-  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes with</span>${local}${handoff}</div>`;
+  // Nothing may be sent: neither is offered. Else it is said that they are given the transcript.
+  const shut = Boolean(S.settings?.switches?.never_send);
+  const handoff = privateOnly || shut ? "" : `<span class="note">${local ? "or, sending the transcript, with" : "with"}</span>${[["claude", "Claude", "Anthropic"], ["chatgpt", "ChatGPT", "OpenAI"]]
+    .map(([key, label, company]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at} title="Gives ${company} the whole transcript">${label}</button>`)
+    .join("")}`;
+  if (!local && !handoff) return shut && !privateOnly ? `<div class="writeup"><span class="note">Notes need a model on ${where()}, as “Never send anything” is on.</span><button type="button" class="btn" data-action="answerers-open" data-focus="answerers-open">Set it up</button></div>` : "";
+  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes${local ? " with" : ""}</span>${local}${handoff}</div>`;
 }
 
 /* Notes can be written up without the meeting leaving this computer. */

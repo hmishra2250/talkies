@@ -328,6 +328,9 @@ async function onClick(event) {
       target.closest("details")?.removeAttribute("open");
       if (item) await saveAs(item, target.dataset.format);
       break;
+    case "thrown":
+      S.thrownOpen = !target.closest("details").open; // the browser folds it; a redraw keeps it so
+      break;
     case "discard":
     case "restore":
       S.deleting = null;
