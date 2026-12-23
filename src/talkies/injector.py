@@ -492,6 +492,12 @@ def _holds_only(saved: Saved, text: str) -> bool:
     """Whether a clipboard (as read now) holds just ``text``, as Talkies placed it: the same
     text, and nothing besides (another copy of the same words with formatting is not it)."""
 
+    if saved is not None and saved[0] == "types" and isinstance(saved[1], dict):
+        from .linux_clipboard import HINT_TYPES, TEXT
+
+        # The mark of a text that only passes through (wayland.clipboard_set) is Talkies' own.
+        if TEXT in saved[1] and set(saved[1]) == {TEXT, *HINT_TYPES}:
+            saved = ("text", _saved_text(saved) or "")
     return saved is not None and saved[0] == "text" and _lines(str(saved[1])) == _lines(text)
 
 
@@ -1553,8 +1559,9 @@ class TextInjector:
         previous = _wayland_saved() if self.restore_clipboard and paste else None
         if previous == wayland.UNREADABLE:
             raise InjectionError(CLIPBOARD_UNREADABLE)
+        temporary = self.restore_clipboard and paste
         try:
-            wayland.clipboard_set(text)
+            wayland.clipboard_set(text, temporary=temporary)
         except wayland.HelperError as exc:
             raise InjectionError(f"Could not put the text on the clipboard: {exc}") from exc
         if not paste:
@@ -1590,7 +1597,7 @@ class TextInjector:
                 if not _holds_only(_wayland_saved(), placed) or wayland.last_owned() is False:
                     raise CopiedMeanwhile
                 try:
-                    wayland.clipboard_set(part)
+                    wayland.clipboard_set(part, temporary=temporary)
                 except wayland.HelperError as exc:
                     raise InjectionError(f"Could not update the clipboard: {exc}") from exc
                 placed = part
@@ -1642,6 +1649,12 @@ class TextInjector:
                         LOG.info(COPY_KEPT)
 
                 self._put_back(put_back, sent=sent)
+            elif temporary:
+                # The text stays for the user to paste: from now on a copy like any other.
+                left = _wayland_saved()
+                if _holds_only(left, placed) and wayland.last_owned() is not False:
+                    with contextlib.suppress(wayland.HelperError):
+                        wayland.clipboard_set(placed)
         return pressed
 
     def _copy_selection_wayland(self, unmoved: Callable[[], None]) -> str | None:
