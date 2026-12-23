@@ -4,9 +4,13 @@ did to the item meanwhile stays."""
 from __future__ import annotations
 
 import contextlib
+import json
+import queue
+import socket
 import threading
 import time
 import wave
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +19,17 @@ import numpy as np
 import pytest
 from test_service import service
 
-from talkies import chunks, daemon, files, model_turns, parakeet, window_home
+from talkies import (
+    chunks,
+    daemon,
+    engine_process,
+    files,
+    model_turns,
+    nano,
+    parakeet,
+    qwen,
+    window_home,
+)
 from talkies.config import TranscriptionConfig
 from talkies.live import find_speech, speech_finder
 from talkies.transcriber import InLanguage, Transcriber, in_language
@@ -132,6 +146,86 @@ def test_the_talk_key_pressed_during_a_retry_records_at_once(
 
 @pytest.mark.parametrize("meanwhile", ["", "note"])
 @pytest.mark.parametrize("spoken", ["waits its turn", "is being ended"])
+def test_a_retry_asked_over_the_socket_does_not_keep_out_the_stop(talkies, tmp_path: Path) -> None:
+    """One thread answers the socket. The retry waits for the dictation to end, and on Wayland the
+    `talkies toggle` that ends it comes in there too."""
+
+    loop = daemon.Daemon.__new__(daemon.Daemon)
+    loop.service, loop.running = talkies, True
+    asked: queue.SimpleQueue[socket.socket] = queue.SimpleQueue()
+
+    def serve() -> None:
+        for connection in iter(asked.get, None):
+            with connection:
+                loop._serve_connection(connection)
+
+    threading.Thread(target=serve, daemon=True).start()
+
+    def ask(**request: Any) -> Any:
+        client, server = socket.socketpair()
+        client.settimeout(60)  # only where nobody answers any more
+        client.sendall((json.dumps(request) + "\n").encode())
+        asked.put(server)
+        return client.makefile("r", encoding="utf-8")
+
+    key = saved(talkies, tmp_path)
+    toggle = {"command": "toggle", "mode": "dictation"}
+    assert json.loads(ask(**toggle, request_time=1.0).readline())["state"] == "recording"
+    retry = ask(command="retry_transcript", transcript_id=key)
+    stopped = json.loads(ask(**toggle, request_time=2.0).readline())
+    assert stopped["ok"] and stopped["text"] == "Said with the key."
+    answer = json.loads(retry.readline())
+    assert answer["ok"] and answer["transcript_id"] == key and "Piece" in answer["text"]
+    asked.put(None)
+
+
+@pytest.mark.parametrize("name", ["whisper", "parakeet", "qwen", "nano", "a child process"])
+def test_each_model_takes_one_piece_at_a_time(monkeypatch, name) -> None:
+    """The service only sees to it that one recording's words are waited for at a time. A piece of
+    a retry may still be with the model as a dictation ends, which the model has to put after it."""
+
+    inside, first, together = threading.Lock(), threading.Event(), []
+
+    def one_piece(*_args: Any, **_options: Any) -> Any:
+        if not inside.acquire(blocking=False):
+            together.append(name)
+            return answer
+        try:
+            first.set()
+            time.sleep(0.05)  # for the other to come in, if it can
+            return answer
+        finally:
+            inside.release()
+
+    config = TranscriptionConfig(model="small.en", language="en")
+    running = SimpleNamespace(poll=lambda: None)
+    if name == "whisper":
+        engine, answer = Transcriber(config), ([], None)
+        engine._model = SimpleNamespace(transcribe=one_piece)
+    elif name == "parakeet":
+        engine, answer = parakeet.ParakeetTranscriber(replace(config, model=parakeet.DEFAULT)), []
+        engine._model = object()
+        monkeypatch.setattr(engine, "_recognise_all", one_piece)
+        monkeypatch.setattr(parakeet, "_release_memory", lambda: None)
+    elif name == "a child process":
+        engine, answer = engine_process.EngineProcess(config), []
+        engine._process = running
+        monkeypatch.setattr(engine, "_exchange", one_piece)
+    else:
+        kind = qwen.QwenTranscriber if name == "qwen" else nano.NanoTranscriber
+        engine, answer = kind(config), {"text": ""}
+        engine._process = running
+        monkeypatch.setattr(engine, "_reply", one_piece)
+    sound = np.zeros(RATE, dtype=np.float32)
+    asking = [threading.Thread(target=engine.transcribe_samples, args=(sound,)) for _ in range(4)]
+    for thread in asking:
+        thread.start()
+    for thread in asking:
+        thread.join(60)
+        assert not thread.is_alive()
+    assert first.is_set() and together == []
+
+
 def test_no_piece_is_asked_for_while_words_already_spoken_wait(
     talkies, tmp_path: Path, waiting, spoken: str, meanwhile: str
 ) -> None:

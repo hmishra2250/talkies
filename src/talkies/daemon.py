@@ -8159,8 +8159,14 @@ class TalkiesService:
     def begin(self, request: dict[str, Any]) -> dict[str, Any] | Callable[[], dict[str, Any]]:
         """The same without that wait, for the talk key, whose next press may come any moment.
         The answer to the end of a recording is then a function, which waits for it. What goes
-        wrong is logged and told either way."""
+        wrong is logged and told either way.
 
+        So is the answer to Transcribe again, which only begins once it is called: it waits while
+        a dictation is recorded, and the request that ends the dictation may come to the thread
+        that asked for this one."""
+
+        if request.get("command") == "retry_transcript":
+            return functools.partial(self._retry_asked, request)
         turn = self._handle(request)
         if not isinstance(turn, turns.Turn):
             return turn
@@ -8178,6 +8184,23 @@ class TalkiesService:
 
         turn.add_done_callback(finished)
         return answer.result
+
+    def _retry_asked(self, request: dict[str, Any]) -> dict[str, Any]:
+        """Outside the operation lock: it can take minutes, and dictation goes on meanwhile. The
+        window that asked shows any failure; the recording and its text are unchanged."""
+
+        try:
+            return self.retry_transcript(
+                int(request["transcript_id"]),
+                str(request["model"]) if request.get("model") else None,
+                mode=str(request["mode"]) if request.get("mode") else None,
+                as_spoken=request.get("as_spoken") is True,
+                sends_to=str(request.get("sends_to") or ""),
+                replace_corrected=request.get("replace_corrected") is True,
+                shown=str(request.get("shown") or ""),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
 
     def _handle(self, request: dict[str, Any]) -> turns.Turn | dict[str, Any]:
         command = request.get("command")
@@ -8346,21 +8369,6 @@ class TalkiesService:
             try:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
-                return {"ok": False, "error": str(exc)}
-        if command == "retry_transcript":
-            # Outside the operation lock: it can take minutes, and dictation goes on meanwhile.
-            # The window that asked shows any failure; the recording and its text are unchanged.
-            try:
-                return self.retry_transcript(
-                    int(request["transcript_id"]),
-                    str(request["model"]) if request.get("model") else None,
-                    mode=str(request["mode"]) if request.get("mode") else None,
-                    as_spoken=request.get("as_spoken") is True,
-                    sends_to=str(request.get("sends_to") or ""),
-                    replace_corrected=request.get("replace_corrected") is True,
-                    shown=str(request.get("shown") or ""),
-                )
-            except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": str(exc)}
         if command == "set_option" and self._only_keeps_here(
             str(request.get("key", "")), request.get("value")
@@ -9023,8 +9031,9 @@ class Daemon:
 
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
         """Answer one request. A client that hangs up early must not take the daemon down. {}
-        when the answer has to wait for a recording to be finished: a thread sends it then, as
-        the next request may be the one that starts the next recording."""
+        when the answer has to wait for a recording to be finished, or for one under way to end
+        (Transcribe again): a thread sends it then, as the next request may be the one that ends
+        this recording or starts the next."""
 
         # The socket is 0600 in a 0700 folder, so only its owner can connect. Ask the kernel
         # as well, refusing anyone else (and anyone it can't name): a request can start the
