@@ -29,7 +29,7 @@ from . import retrieval
 from .live import _clock
 from .llm import ProviderError
 from .passages import Line, Passage, meeting_lines, note_lines, passages, row_metadata
-from .retrieval import Query, Ranking
+from .retrieval import Finder, Query
 from .store import TranscriptStore, has_recording, meeting_title
 
 # Room left in the model's window for its answer: a few sentences or short bullets.
@@ -64,7 +64,7 @@ class Found:
     ranked: list[Passage]
     rows: dict[int, dict[str, Any]]
     notes: dict[int, list[Passage]]  # each meeting's written-up notes
-    searched: int  # how many meetings held any of its words
+    searched: int  # how many meetings held any of its words, or something close to it
 
     @property
     def loose(self) -> bool:
@@ -78,11 +78,12 @@ def search(
     question: str,
     *,
     expand: bool = True,
-    meaning: Ranking | None = None,
+    meaning: Callable[[str], Finder | None] | None = None,
     read: int = MEETINGS_READ,
 ) -> Found:
     """The passages of past meetings that bear on ``question``. ``expand``: by other words for
-    the same thing too. ``meaning``: a second ranking to merge with that by words."""
+    the same thing too. ``meaning``: finds what is close to it whatever its words
+    (meaning.Meaning.near), or None when that can't be told; the two orders are merged."""
 
     query = retrieval.parse(question, expand=expand)
     if not query.terms:
@@ -93,6 +94,9 @@ def search(
         if places:
             held[meeting_id] = places
     chosen = retrieval.best_meetings(query, held, read)
+    near = meaning(question) if meaning else None
+    close = near.meetings() if near else []
+    chosen += [meeting_id for meeting_id in close if meeting_id not in set(chosen)]
     rows = {int(row["id"]): row for row in store.askable(chosen)}
     cut: list[Passage] = []
     notes: dict[int, list[Passage]] = {}
@@ -105,9 +109,15 @@ def search(
     ranked = retrieval.Lexical().rank(query, cut)
     if ranked:
         ranked = [p for p in ranked if p.score >= WORTH_SENDING * ranked[0].score]
-    if meaning:
-        ranked = retrieval.fuse([ranked, meaning.rank(query, cut)])
-    return Found(query, retrieval.distinct(ranked), rows, notes, len(held))
+    if near:
+        ranked = retrieval.fuse([ranked, near.rank(query, cut)])
+    return Found(
+        query,
+        retrieval.distinct(ranked),
+        rows,
+        notes,
+        len(held.keys() | set(close)),
+    )
 
 
 # The request ------------------------------------------------------------------------------------
@@ -390,7 +400,7 @@ def ask_meetings(
     missing: str,
     timeout: float,
     gate: Callable[[list[int], str], Any],
-    meaning: Ranking | None = None,
+    meaning: Callable[[str], Finder | None] | None = None,
 ) -> dict[str, Any]:
     """Answer ``question`` from past meetings, or with ``preview`` stop before the model: the
     lines found, and who would be sent them. Without a ``provider`` a preview still has the

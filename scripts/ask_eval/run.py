@@ -1,8 +1,9 @@
 """How well Ask finds the answer, on invented meetings (testset.py): run from the repository with
 ``PYTHONPATH=src python scripts/ask_eval/run.py``.
 
-Each half's questions are asked of all the meetings of both halves together, with small talk
-mixed in so that a meeting is more than one passage. For every way of searching it reports:
+The questions of ``dev`` and ``heldout`` are asked of all the meetings of both together, those of
+``blind`` of the meetings of all three, with small talk mixed in so that a meeting is more than
+one passage. For every way of searching it reports:
 
 - recall@5: how often a line that answers is in the first five passages;
 - MRR: one over the place of the first passage that holds one, averaged (1 is always first);
@@ -12,7 +13,8 @@ mixed in so that a meeting is more than one passage. For every way of searching 
 
 ``dev.txt`` is what the search was built against. ``heldout.txt`` was written first, by an
 author who had not seen the search, and is for scoring at the end: tuning on it would make its
-numbers mean as little as the other half's.
+numbers mean as little as the other half's. ``blind.txt`` came later, from another author who had
+seen neither the search nor the other two.
 """
 
 from __future__ import annotations
@@ -109,22 +111,22 @@ def answers(passage: Passage, wanted: list[tuple[int, str]]) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--half", choices=("dev", "heldout"), default="dev")
+    parser.add_argument("--set", choices=("dev", "heldout", "blind"), default="dev")
     parser.add_argument("--misses", action="store_true", help="show the questions not answered")
-    parser.add_argument("--model", type=Path, help="folder of the embedding model, for hybrid")
     options = parser.parse_args()
-    halves = {name: testset.load(HERE / f"{name}.txt") for name in ("dev", "heldout")}
+    names = ("dev", "heldout", "blind") if options.set == "blind" else ("dev", "heldout")
+    sets = {name: testset.load(HERE / f"{name}.txt") for name in names}
     with tempfile.TemporaryDirectory() as folder:
         store = TranscriptStore(Path(folder) / "history.sqlite3")
         ids: dict[str, int] = {}
         said_at: dict[tuple[str, int], str] = {}
-        for meetings, _ in halves.values():
+        for meetings, _ in sets.values():
             for number, meeting in enumerate(meetings):
                 ids[meeting.key] = save(store, meeting, edited=number % 6 == 5)
                 said_at |= {(meeting.key, second): said for second, _, said in meeting.lines}
         ways: dict[str, dict] = {"lexical": {"expand": False}, "expanded": {"expand": True}}
-        questions = halves[options.half][1]
-        print(f"{options.half}: {len(questions)} questions over {len(ids)} meetings\n")
+        questions = sets[options.set][1]
+        print(f"{options.set}: {len(questions)} questions over {len(ids)} meetings\n")
         head = f"{'':10}{'':10}{'n':>4}{'recall@5':>10}{'MRR':>7}{'line':>7}"
         for name, how in ways.items():
             report(name, store, questions, ids, said_at, how, head, options.misses)
@@ -157,14 +159,11 @@ def report(name, store, questions, ids, said_at, how, head, misses) -> None:  # 
         if misses and not 0 < first <= 5:
             print(f"  {name} missed ({first or 'not found'}): {question.kind} | {question.text}")
     took = (time.perf_counter() - began) / len(questions)
-    print(head)
+    print(f"{name}\n{head}")
     everything = [score for kind in scores.values() for score in kind]
     for kind, rows in [*scores.items(), ("all", everything)]:
         means = [sum(column) / len(rows) for column in zip(*rows, strict=True)]
-        print(
-            f"{name if kind == 'all' else '':10}{kind:10}{len(rows):>4}"
-            f"{means[0]:>10.2f}{means[1]:>7.2f}{means[2]:>7.2f}"
-        )
+        print(f"{'':10}{kind:10}{len(rows):>4}{means[0]:>10.2f}{means[1]:>7.2f}{means[2]:>7.2f}")
     print(
         f"{'':10}no answer: nothing found for {nothing} of {none}, loosely related for {loose};"
         f" wrongly so for {wrongly} of {len(everything)}. {took * 1000:.0f} ms a question.\n"

@@ -1565,7 +1565,7 @@ return { unsupported, lines: answerText(), asks: H.sent("/api/meetings/ask").len
     )
     assert "It is on Tuesday." in result["unsupported"]
     assert "This answer points to no line in your meetings" in result["unsupported"]
-    assert "Your meetings say little about this" in result["unsupported"]
+    assert "These lines share few of the words you used" in result["unsupported"]
     assert "The permits run out in June." in result["unsupported"]
     assert "No local model is running. Start Ollama" in result["lines"]
     assert (

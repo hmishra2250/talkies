@@ -100,7 +100,7 @@ function byRank(sources) {
 // The answer with what it rests on, and what it doesn't said plainly.
 function askDone(result, name) {
   const count = result.sources.length;
-  const loose = result.loose ? `<p class="note">Your meetings say little about this: these lines share only some of your words.</p>` : "";
+  const loose = result.loose ? `<p class="note">These lines share few of the words you used, so check that they answer you.</p>` : "";
   if (result.answer === null || result.answer === undefined) {
     // No model to ask: the lines found are still worth having.
     return `<p class="note">${esc(result.missing || "")}${result.missing ? ". " : ""}These lines are the nearest to your question.</p>${loose}${askSources(byRank(result.sources))}`;

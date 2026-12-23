@@ -240,14 +240,26 @@ def test_two_orders_are_merged_by_place() -> None:
 
 def test_a_ranking_by_meaning_adds_what_words_miss(store: TranscriptStore) -> None:
     boat = _save(store, "We sail at dawn. The regatta is on.")
+    other = _save(store, "The wind is better on Sunday.")
+    secret = _save(store, "The wind is a secret.", private=True)
 
     class ByMeaning:
         name = "meaning"
 
         def rank(self, query, cut):  # noqa: ANN001, ANN202
-            return [p for p in cut if "sail" in p.text]
+            return [p for p in cut if "wind" in p.text]
 
-    found = ask.search(store, "When is the regatta race?", meaning=ByMeaning())
+        def meetings(self) -> list[int]:
+            return [other, secret]
+
+    asked: list[str] = []
+    found = ask.search(
+        store, "When is the regatta race?", meaning=lambda q: asked.append(q) or ByMeaning()
+    )
+    assert {p.meeting_id for p in found.ranked} == {boat, other}  # what is private stays out
+    assert found.searched == 3 and asked == ["When is the regatta race?"]
+    # And when it can't be told, the words are searched as ever.
+    found = ask.search(store, "When is the regatta race?", meaning=lambda _q: None)
     assert [p.meeting_id for p in found.ranked] == [boat]
 
 
@@ -264,11 +276,12 @@ def test_the_test_set_is_well_formed_and_the_search_still_does_well_on_its_own_h
     import run
     import testset
 
-    halves = {name: testset.load(folder / f"{name}.txt") for name in ("dev", "heldout")}
-    assert sum(len(meetings) for meetings, _ in halves.values()) >= 25
-    assert sum(len(questions) for _, questions in halves.values()) >= 60
+    names = ("dev", "heldout", "blind")
+    sets = {name: testset.load(folder / f"{name}.txt") for name in names}
+    assert sum(len(meetings) for meetings, _ in sets.values()) >= 25
+    assert sum(len(questions) for _, questions in sets.values()) >= 60
     store = TranscriptStore(tmp_path / "history.sqlite3")
-    meetings, questions = halves["dev"]
+    meetings, questions = sets["dev"]
     ids = {meeting.key: run.save(store, meeting, edited=False) for meeting in meetings}
     said = {(m.key, second): text for m in meetings for second, _, text in m.lines}
     asked = [question for question in questions if question.answers]
