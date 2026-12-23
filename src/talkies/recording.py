@@ -58,6 +58,8 @@ class ActiveRecording:
     chosen: Chosen | None = None
     question: Question | None = None  # a coding agent's, which this dictation answers
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
+    # Dictation: the project the terminal or editor works in (project_folder.FrontProject | None)
+    project: Future[Any] | None = None
     calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
     brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
     chat_thread: str | None = None  # its chat (chat.py), kept with the meeting when it is saved

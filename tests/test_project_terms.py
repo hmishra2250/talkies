@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies.project_terms import Name, Project, apply_project_terms
+from talkies.project_terms import Name, Project, apply_project_terms, everyday_word
 from talkies.text import normalize_text
 
 FILES = (
@@ -340,3 +340,43 @@ def test_a_long_dictation_and_a_large_project_are_quick() -> None:
         times.append(time.perf_counter() - started)
     # Under 10 ms is the aim, met several times over; the bound allows for a busy machine.
     assert sorted(times)[4] < 0.05
+
+
+class TestChanged:
+    def test_what_was_changed_is_said(self, shop) -> None:
+        changed: list[tuple[str, str]] = []
+        written = normalize_text(
+            "Open auth provider dot tsx and at file order table",
+            code=True,
+            project=shop,
+            mentions=True,
+            changed=changed,
+        )
+        assert written == "Open AuthProvider.tsx and @src/components/OrderTable.tsx"
+        assert changed == [
+            ("at file order table", "@src/components/OrderTable.tsx"),
+            ("auth provider.tsx", "AuthProvider.tsx"),
+        ]
+
+    def test_nothing_changed(self, shop) -> None:
+        changed: list[tuple[str, str]] = []
+        apply_project_terms("Thanks, see you on Monday.", shop, changed=changed)
+        assert changed == []
+
+    def test_words_the_user_wants_left_are_left(self, shop) -> None:
+        said = "rename the user profile component"
+        assert apply_project_terms(said, shop) == "rename the UserProfile component"
+        for heard in ("user profile", "User  Profile", "user-profile"):
+            assert apply_project_terms(said, shop, leave=[heard]) == said
+        # Only those words: with its ending it was surely the file.
+        assert apply_project_terms("open user profile.tsx", shop, leave=["user profile"]) == (
+            "open UserProfile.tsx"
+        )
+
+
+def test_everyday_words_that_older_word_lists_lack(monkeypatch) -> None:
+    from talkies import text
+
+    monkeypatch.setattr(text, "_COMMON", {"the"})
+    monkeypatch.setattr(text, "_LISTED_NAMES", set())
+    assert [word for word in ("toolkit", "email", "backend") if not everyday_word(word)] == []

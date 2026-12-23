@@ -22,8 +22,9 @@ const MODE_KINDS = {
   email: "Email apps",
   code: "Terminals, code editors and coding agents",
 };
-// Three of a mode's switches aren't switches in Settings: two are lists there, one is Exact's.
-const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", hesitations: "Leaves out “um” and “uh”" };
+// Four of a mode's switches aren't switches in Settings: two are lists there, project names are
+// allowed a folder at a time in Dictionary, and one is Exact's.
+const MODE_SWITCH_LABELS = { snippets: "Writes your snippets", styles: "Follows Style by app", project_names: "Spells names as the project in front does", hesitations: "Leaves out “um” and “uh”" };
 // In a mode with Exact's cleanup, which has that switch, this one is about the other fillers.
 const EXACT_SWITCH_LABELS = { remove_fillers: "Leaves out “er” and “hmm” too" };
 

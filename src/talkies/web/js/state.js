@@ -41,6 +41,14 @@ const S = {
   appLearned: [],
   appLearnedRevision: null, // the service's learned_revision the list was loaded at
   appLearnedLoading: false,
+  // The folders whose projects' names dictation may use, and the one to ask about
+  // (/api/project-names), with the service's projects_revision they were loaded at.
+  projects: null,
+  projectsRevision: null,
+  projectsLoading: false,
+  // The names that History shows in several spellings (/api/misspelled), and the list as drawn.
+  misspelled: null,
+  misspelledLoading: false,
   models: null, // { current, installed } speech models, loaded when first comparing
   compare: null, // { id, model, busy, text, seconds, error }
   busy: new Set(),
@@ -192,7 +200,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
     } else if (page === "dictionary") {
-      if (fresh) await loadSettings();
+      await Promise.all([fresh ? loadSettings() : null, loadMisspelled()]);
     } else if (page === "modes") {
       await Promise.all([loadModes(), loadSettings()]); // the apps dictated into, and who edits
     } else if (page === "shortcuts") {

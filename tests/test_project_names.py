@@ -66,11 +66,11 @@ def shop(tmp_path: Path) -> Path:
 
 
 def texts(root: Path) -> set[str]:
-    return {name.text for name in read_project(root)}
+    return {name.text for name in read_project(root, code=True)}
 
 
 def test_files_folders_identifiers_branches_and_packages(shop: Path) -> None:
-    found = {(name.kind, name.text) for name in read_project(shop)}
+    found = {(name.kind, name.text) for name in read_project(shop, code=True)}
     assert {
         ("file", "AuthProvider.tsx"),
         ("folder", "src"),
@@ -158,7 +158,7 @@ def test_the_folder_a_directory_belongs_to(shop: Path, tmp_path: Path) -> None:
 class TestKept:
     def test_names_only_in_a_private_file(self, shop: Path, tmp_path: Path) -> None:
         names = ProjectNames(tmp_path / "state/projects")
-        assert "useSessionHook" in names.get(shop / "src").texts
+        assert "useSessionHook" in names.get(shop / "src", code=True).texts
         (kept,) = (tmp_path / "state/projects").iterdir()
         assert stat.S_IMODE(kept.stat().st_mode) == 0o600
         assert stat.S_IMODE(kept.parent.stat().st_mode) == 0o700
@@ -166,29 +166,60 @@ class TestKept:
 
     def test_from_disk_without_git(self, shop: Path, tmp_path: Path, monkeypatch) -> None:
         folder = tmp_path / "projects"
-        ProjectNames(folder).get(shop)
-        monkeypatch.setattr(project_names, "read_project", lambda *_: pytest.fail("read again"))
+        ProjectNames(folder).get(shop, code=True)
+        monkeypatch.setattr(
+            project_names, "read_project", lambda *_, **__: pytest.fail("read again")
+        )
         monkeypatch.setattr(ProjectNames, "_read_later", lambda *_: None)
-        assert "useSessionHook" in ProjectNames(folder).get(shop).texts
+        assert "useSessionHook" in ProjectNames(folder).get(shop, code=True).texts
+
+    def test_the_names_inside_files_only_where_that_was_allowed(
+        self, shop: Path, tmp_path: Path, monkeypatch
+    ) -> None:
+        folder = tmp_path / "projects"
+        opened = []
+        whole = project_names._open_inside
+        monkeypatch.setattr(
+            project_names,
+            "_open_inside",
+            lambda root, path, inside: opened.append(path) or whole(root, path, inside),
+        )
+        names = ProjectNames(folder).get(shop).texts
+        assert {"AuthProvider.tsx", "order_total.py", "react-query"} <= names
+        assert "useSessionHook" not in names
+        assert opened == ["package.json"]
+        # Allowed, and then not any more: what was read is not used again.
+        assert "useSessionHook" in ProjectNames(folder).get(shop, code=True).texts
+        assert "useSessionHook" not in ProjectNames(folder).get(shop).texts
+        assert "useSessionHook" not in "".join(kept.read_text() for kept in folder.iterdir())
+
+    def test_only_what_is_still_allowed_is_kept(self, shop: Path, tmp_path: Path) -> None:
+        names = ProjectNames(tmp_path / "projects")
+        names.get(shop)
+        names.keep(lambda root, code: root == shop.resolve() and not code)
+        assert names.count() == 1 and names._projects
+        names.keep(lambda root, code: code)
+        assert names.count() == 0
+        assert not names._projects
 
     def test_new_names_are_found_when_it_is_read_again(self, shop: Path, tmp_path: Path) -> None:
         names = ProjectNames(tmp_path / "projects")
-        names.get(shop)
+        names.get(shop, code=True)
         write(shop, {"src/order_total.py": "def parse_order_total(): shipping_cost_table"})
-        assert "shipping_cost_table" in names.read(shop.resolve()).texts
+        assert "shipping_cost_table" in names.read(shop.resolve(), code=True).texts
 
     def test_cleared(self, shop: Path, tmp_path: Path) -> None:
         names = ProjectNames(tmp_path / "projects")
-        names.get(shop)
+        names.get(shop, code=True)
         assert names.clear() == 1
         assert list((tmp_path / "projects").iterdir()) == []
 
     def test_a_damaged_file_is_read_afresh(self, shop: Path, tmp_path: Path) -> None:
         names = ProjectNames(tmp_path / "projects")
-        names.get(shop)
+        names.get(shop, code=True)
         for kept in (tmp_path / "projects").iterdir():
             kept.write_text("{broken")
-        assert "useSessionHook" in ProjectNames(tmp_path / "projects").get(shop).texts
+        assert "useSessionHook" in ProjectNames(tmp_path / "projects").get(shop, code=True).texts
 
     def test_nothing_outside_a_project(self, tmp_path: Path, monkeypatch) -> None:
         names = ProjectNames(tmp_path / "projects")

@@ -19,6 +19,7 @@ from talkies import (
     macos_notify,
     media,
     outbound,
+    project_folder,
     qwen,
     speech_model,
 )
@@ -92,6 +93,29 @@ def no_real_window(monkeypatch):
     """Never open the GNOME Talkies window (a real GTK process) from a test run on Linux."""
 
     monkeypatch.setattr(gnome_window, "wanted", lambda env=None: False)
+
+
+class _NoProcesses:
+    def children(self, pid):
+        return ()
+
+    def servers(self, name):
+        return ()
+
+    def directory(self, pid):
+        return None
+
+    def last_typed(self, terminal):
+        return 0.0
+
+
+@pytest.fixture(autouse=True)
+def no_real_project_in_front(monkeypatch):
+    """A test's made-up target ("42") may be a process here: never ask what it runs, where, or
+    what its window is called."""
+
+    monkeypatch.setattr(project_folder, "system_processes", _NoProcesses)
+    monkeypatch.setattr(project_folder, "_mac_title", lambda pid: "")
 
 
 # The real one, for the test that checks which copy of the helper a packaged app runs.

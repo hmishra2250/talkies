@@ -197,9 +197,12 @@ function detailCard(item) {
   const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? wordDiff(item.raw_text, item.text) : null;
   const body = diff && diff.pairs.length ? diff.html : esc(item.text);
   let note = "";
-  if (diff && diff.pairs.length) {
-    const [wrote, heard] = diff.pairs[0];
-    const more = diff.pairs.length > 1 ? `, and ${diff.pairs.length - 1} more` : "";
+  // The names of the project are listed by themselves (projectNote), with a way to refuse each.
+  const names = projectWords(item);
+  const words = diff ? diff.pairs.filter(([wrote]) => !names.some((pair) => wrote.includes(pair[1]))) : [];
+  if (words.length) {
+    const [wrote, heard] = words[0];
+    const more = words.length > 1 ? `, and ${words.length - 1} more` : "";
     note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
   }
   const seconds = item.duration_seconds;
@@ -233,7 +236,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}

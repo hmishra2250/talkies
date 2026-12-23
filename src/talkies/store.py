@@ -1392,6 +1392,58 @@ class TranscriptStore:
             counts[term] = len(pattern.findall(corpus))
         return counts
 
+    # Dictations and voice notes that Talkies itself heard. Not a meeting, which is mostly other
+    # people's words, nor one brought over from another app, which misspells in its own way.
+    _OWN_WORDS = (
+        "mode IN ('dictation', 'note') AND status NOT IN ('failed', 'cancelled') "
+        "AND trim(coalesce(text, '')) != '' "
+        "AND (NOT json_valid(metadata_json) OR json_extract(metadata_json, '$.source') IS NULL)"
+    )
+
+    def own_words(self, limit: int = 5000) -> list[dict[str, object]]:
+        """The latest dictations and notes, oldest first, as heard and as they read now: what
+        the dictionary's suggestions are looked for in. Never a private or discarded one."""
+
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""SELECT raw_text, text, created_at, edited_at FROM transcripts
+                    WHERE {self._OWN_WORDS} AND {self._NOT_PRIVATE}
+                    ORDER BY id DESC LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        return [
+            {"heard": raw or text, "text": text, "day": str(at)[:10], "fixed": bool(edited)}
+            for raw, text, at, edited in reversed(rows)
+        ]
+
+    def words_mark(self) -> tuple[object, ...]:
+        """Changes when own_words() does: something said, corrected, deleted, discarded or made
+        private. Reads no text."""
+
+        with self._connect() as connection:
+            return tuple(
+                connection.execute(
+                    "SELECT count(*), max(id), max(edited_at) FROM transcripts "
+                    "WHERE mode IN ('dictation', 'note') "
+                    f"AND status NOT IN ('failed', 'cancelled') AND {self._NOT_PRIVATE}"
+                ).fetchone()
+            )
+
+    def project_word_counts(self) -> dict[str, int]:
+        """How often a project's names were of use: the dictations made with a project's names at
+        hand, those with a name spelled from them, and how many names that was."""
+
+        with self._connect() as connection:
+            row = connection.execute(
+                f"""SELECT count(*), coalesce(sum(names > 0), 0), coalesce(sum(names), 0) FROM (
+                      SELECT json_array_length(metadata_json, '$.project_words') AS names
+                      FROM transcripts
+                      WHERE mode = 'dictation' AND json_valid(metadata_json)
+                        AND json_type(metadata_json, '$.project_words') = 'array'
+                        AND {self._NOT_DISCARDED})"""
+            ).fetchone()
+        return {"dictations": int(row[0]), "spelled": int(row[1]), "names": int(row[2])}
+
     def prune_audio(self, retention_days: int) -> int:
         """Delete dictation audio older than ``retention_days``, the text staying. Never the
         audio of one that failed (it can still be transcribed again; a recording recovered
