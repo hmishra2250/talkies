@@ -281,6 +281,30 @@ return { elsewhere, open: open_, heard, hidden, left: asked().slice(before) };
     assert result["hidden"] == [{}] and result["left"] == [{}]
 
 
+def test_a_microphone_that_fails_says_why_only_in_talkies_own_words(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+let meter = { state: "failed", error: "avfoundation: Input/output error -5" };
+H.routes["/api/setup/live"] = () => ({ ok: true, meter });
+await open();
+await step("microphone");
+await H.advance(500);
+const library = part("step-state");
+const says = "Run: sudo apt install ffmpeg. <b>";
+meter = { state: "failed", error: says, says };
+await click({ action: "setup-mic" });
+await H.advance(500);
+return { library, own: part("step-state") };
+""",
+    )
+    assert "This microphone won’t open" in result["library"]
+    assert "avfoundation" not in result["library"]
+    assert "Run: sudo apt install ffmpeg. &lt;b&gt;" in result["own"]
+    assert "won’t open" not in result["own"] and "Try again" in result["own"]
+
+
 def test_macos_is_not_made_to_ask_for_the_microphone_unprompted(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

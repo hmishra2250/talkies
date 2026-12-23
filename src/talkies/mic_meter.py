@@ -121,6 +121,14 @@ def peak_of(pcm: bytes) -> float:
     return max((abs(sample) for sample in samples), default=0) / 32768
 
 
+def what_failed(exc: Exception) -> dict[str, str]:
+    """Why there is no level: ``error`` for the log, and ``says`` for the page when the reason is
+    in Talkies' own words (it has a title, as for a notification), not a library's."""
+
+    error = str(exc) or type(exc).__name__
+    return {"error": error, "says": error} if hasattr(exc, "title") else {"error": error}
+
+
 class MicMeter:
     """The level of one microphone at a time, while somebody asks for it."""
 
@@ -182,7 +190,7 @@ class _Run:
         self._started = now
         self._stop = threading.Event()
         self._state = "opening"
-        self._error = ""
+        self._error: dict[str, str] = {}
         self._level = 0.0
         self._level_at = now
         self._loud = 0.0
@@ -205,7 +213,7 @@ class _Run:
             "level": round(max(0.0, self._level - (now - self._level_at) * FALL_PER_SECOND), 3),
             "heard": self._loud >= HEARD_SECONDS,
             "silent": silent,
-            **({"error": self._error} if self._error else {}),
+            **self._error,
         }
 
     def _done(self) -> bool:
@@ -236,7 +244,7 @@ class _Run:
         except Exception as exc:  # noqa: BLE001 - said on the page; the meter is a courtesy
             if not self._stop.is_set():
                 LOG.info("The microphone level can't be read: %s", exc)
-                self._state, self._error = "failed", str(exc) or type(exc).__name__
+                self._state, self._error = "failed", what_failed(exc)
         finally:
             if source is not None:
                 with contextlib.suppress(Exception):

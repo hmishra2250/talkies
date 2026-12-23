@@ -3,6 +3,7 @@ and what happened on stderr. Here that program is a few lines of Python; the hel
 tested in test_mic_helper.py, on a Mac."""
 
 import hashlib
+import re
 import sys
 import time
 import wave
@@ -494,7 +495,7 @@ def test_a_microphone_unplugged_mid_call_leaves_the_call_recording(
 @pytest.mark.parametrize(
     ("macos", "says"),
     [
-        (True, "Automatic in Settings › Advanced, or run: brew install ffmpeg"),
+        (True, "to Automatic (Settings › Advanced) or run: brew install ffmpeg"),
         (False, "Run: sudo apt install ffmpeg"),
     ],
 )
@@ -506,11 +507,12 @@ def test_a_missing_ffmpeg_program_is_said_with_how_to_get_it(
     monkeypatch.setattr(mic_meter, "recorder_kind", lambda _config: "ffmpeg")
     chosen = AudioConfig(recorder="ffmpeg")
     with pytest.raises(
-        audio.FfmpegMissing, match=says
+        audio.FfmpegMissing, match=re.escape(says)
     ):  # a recording, and scripts/check-microphone
         audio.AudioRecorder(chosen).start(tmp_path / "note.wav")
-    with pytest.raises(audio.FfmpegMissing, match=says):  # setup's level bar
+    with pytest.raises(audio.FfmpegMissing, match=re.escape(says)) as missing:  # setup's level bar
         mic_meter.open_microphone("USB", chosen)
+    assert says in str(missing.value)[:80]  # all that the menu shows
     assert not (tmp_path / "note.wav").exists()
 
 
