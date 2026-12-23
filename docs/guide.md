@@ -189,8 +189,9 @@ to Anthropic or OpenAI. The pill shows the rewrite working, with a Cancel button
 doesn't answer within `behavior.transform_timeout_seconds` (4 s, local) or
 `behavior.cloud_edit_timeout_seconds` (30 s, Claude Code or Codex), the answer is empty, the
 dictation is longer than 6,000 characters, or you press Cancel, the dictation is pasted as
-spoken and the pill says why. History shows what you said, with **Use what you said** and
-**Rewrite again**.
+spoken and the pill says why; so it is when the rewrite [doesn't hold
+up](#kept-your-words) against what you said. History shows what you said, with **Use what you
+said** and **Rewrite again**.
 
 ### Linux hotkey
 
@@ -231,7 +232,7 @@ Settings › Cleanup sets how much Talkies tidies a dictation, in one choice:
 | **None** | The words as transcribed. Spoken punctuation, "new line", snippets, your dictionary and style by app still apply |
 | **Light** | Leaves out "um" and "uh", spells your dictionary words your way, and spells names as they appear on screen |
 | **Standard** (default) | Light, and also leaves out verbal tics, keeps the words you correct to ("scratch that"), and writes spoken lists as lists |
-| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. If it fails, takes too long or you press Cancel, the Standard text is pasted |
+| **Polished** | Standard, then the model under [Edit text with](#who-edits-text) smooths each dictation: grammar, punctuation, false starts. It can only tidy: an edit that [answers you or changes a fact](#kept-your-words) isn't pasted. If it fails, takes too long or you press Cancel, the Standard text is pasted |
 | **Custom** | Shows the six switches behind the levels, to set each yourself |
 
 None, Light and Standard set those switches (`behavior.remove_fillers`, `remove_verbal_tics`,
@@ -327,6 +328,35 @@ Rewrite by app and the Polished cleanup level (`behavior.edit_provider`):
 If the chosen CLI is later uninstalled, the pill says so: dictations are pasted as spoken, and a
 selection is left as it was. Talkies never switches to another provider by itself.
 
+### Kept your words
+
+A model asked to tidy "what time does the bank open" may answer it. So the dictation is sent to
+the model marked as text to edit, and what comes back is checked against what you said before it
+is pasted (`src/talkies/edit_guard.py`: word lists and rules on this computer, no model). When it
+doesn't hold up, your own words are pasted, the pill says **Kept your words** and why ("The edit
+lost “42”"), and History shows the model's version with the words it added underlined and those
+it lost struck through, with **Use this version** and **Rewrite again**.
+
+- **Kept:** names, numbers, dates, amounts and their units, links, paths, identifiers, and words
+  such as "not", "only" and "before". The same fact may be written another way: "twenty five" as
+  25, "config dot yaml" as `config.yaml`.
+- **Stopped:** answers to a question you dictated, an instruction carried out instead of written
+  down, "Sure, here's…", refusals, notes, code fences, a change of language, and words you didn't
+  say beyond a very few.
+- **Allowed:** what you corrected yourself. "Tuesday, no, Wednesday" may become "Wednesday", never
+  "Tuesday".
+
+Polished and "fix the grammar" may only tidy. For your own instructions the check reads what they
+ask for: "make it formal" may use other words, "summarise" may leave things out, "translate" may
+change every word, and "write a reply" may write what it likes; none but the last may bring in a
+new number or name. In Command Mode and transforms of a selection, the selection is left as it is
+and the model's version is in History. Selected program code, and an instruction with nothing
+selected, are only checked for a refusal.
+
+It is a safety net, not a proof: it can hold back a good edit, and it can miss a sentence that
+means something else in the same words. Turn it off with **Checks each edit before it's pasted**
+(Settings › AI editing, `behavior.check_edits`).
+
 ## Shadow cleanup
 
 Settings › Shadow cleanup compares a second editor with the cleanup you use, on what you really
@@ -334,7 +364,8 @@ dictate, without changing anything you paste. Once a dictation is pasted, the sh
 cleans it up again in the background (from what was heard and what was pasted), and History
 shows its version under yours as "Shadow (model)", with the differing words marked and a Copy
 button, or "same as pasted". The History list marks dictations whose shadow differs, and
-Settings counts this week's: compared, and different. Private dictations, meetings and voice
+Settings counts this week's: compared, different, and those Talkies' own
+[check](#kept-your-words) would have held back. Private dictations, meetings and voice
 notes never have one.
 
 - **Talkies cleanup editor** (`"editor"`, experimental): a `.gguf` file (`behavior.shadow_model`)
@@ -348,7 +379,8 @@ One dictation is asked at a time; if more arrive than it keeps up with, at most 
 oldest beyond that is skipped. An answer cut off at its length limit, or more than three times
 the draft's length, is kept as "truncated", never as a version. `talkies shadow export [--since
 7d] [--out FILE]` writes each shadowed dictation (never a private one) as a JSON line, readable
-by you alone: `id`, `created_at`, `app`, `raw_text`, `pasted`, `shadow`, `provider`, `model`.
+by you alone: `id`, `created_at`, `app`, `raw_text`, `pasted`, `shadow`, `provider`, `model`, `guard`
+(why the check would have held it back, or empty).
 
 Measured on an Apple-silicon Mac (December 2026), from start to answer, for a one-sentence edit
 of invented text, through Talkies' own paths (transform of a selection, Command Mode, Polished):
@@ -1102,6 +1134,7 @@ Useful defaults:
 | `behavior.transform_timeout_seconds` | `4.0` | How long a local model may take to rewrite a dictation (Rewrite by app, Polished) before it is pasted as spoken |
 | `behavior.edit_provider` | `"local"` | Who edits text (Command Mode, transforms, Rewrite by app, Polished): `"local"`, `"claude-cli"` or `"codex-cli"`; the CLIs send that text to Anthropic or OpenAI. See [Who edits text](#who-edits-text) |
 | `behavior.edit_provider_model` | `""` | The Claude Code or Codex model for editing; empty uses the CLI's default |
+| `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
