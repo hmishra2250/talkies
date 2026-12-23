@@ -280,6 +280,46 @@ return { at, slider: html.match(/<span class="w"[^>]*>/)[0],
     ]
 
 
+def test_only_what_is_new_in_a_live_transcript_is_announced(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const line = (i, text = `line ${i}`) =>
+  ({ speaker: i % 2 ? "you" : "them", start: i * 8, end: i * 8 + 7, text });
+let segments = [line(0), line(1)];
+H.routes["/api/live"] = () => ({ ok: true, active: true, mode: "meeting", elapsed: 9, segments,
+  started_at: "2026-12-23T10:00:00+05:30", partial_segments: [], voices: {} });
+go("live"); await H.advance(0);
+const said = () => region("lp-said").textContent;
+const next = async () => { await loadLive(); updatePage(); };
+await next();
+const out = { opened: said() };
+segments = [...segments, line(2, "Ship on Tuesday")]; await next();
+out.one = said();
+await next();
+out.same = said();
+segments = [...segments, line(3, "Fine"), line(4, "Good")]; await next();
+out.two = said();
+let words = 0;
+for (let i = 5; i < 80; i += 1) {
+  segments = [...segments, line(i)];
+  await next();
+  words += said().split(" ").length;
+}
+out.words = words;
+out.live = nodes.page.innerHTML.match(/<[^>]*data-region="lp-(lines|said)"[^>]*>/g);
+return out;
+""",
+    )
+    # What was said before the panel opened can be read there; it isn't read out.
+    assert result["opened"] == ""
+    assert result["one"] == result["same"] == "Them: Ship on Tuesday"
+    assert result["two"] == "You: Fine Them: Good"
+    assert result["words"] == 75 * 3  # each line once, with who said it
+    lines, said = result["live"]
+    assert "aria-live" not in lines and 'aria-live="polite"' in said
+
+
 def test_a_click_reaches_its_button_before_what_waited_is_drawn(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
