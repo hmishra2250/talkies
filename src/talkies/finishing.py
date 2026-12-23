@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, hearing, modes, nano, outbound, questions, shortfall
+from . import edits, hearing, modes, nano, outbound, questions, shortfall, unheard
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
@@ -169,10 +169,14 @@ def finish(run: Finish, capture: Capture) -> Response:
     words = expand(run, edited, profile)
     words = add_details(run, capture, words)
     if not words.text.strip() and not cancelled:
-        if words.submit:
-            return press_return_only(run, capture, words)  # only "press enter"
-        if _withdrawn(run, words, profile):
-            return take_back(run, capture, words)  # "... never mind"
+        if words.submit:  # only "press enter"
+            if unheard.missing(capture.path, words.raw):
+                return keep_for_retry(run, words, "Return not pressed: some speech gave no words")
+            return press_return_only(run, capture, words)
+        if _withdrawn(run, words, profile):  # "... never mind"
+            if unheard.missing(capture.path, words.raw):
+                return keep_for_retry(run, words, "Only part of what was said gave words")
+            return take_back(run, capture, words)
         what = "Cleanup returned no text" if run.active.raw_words else "No speech recognized"
         if run.active.hearing is not None and not run.active.hearing.opened:
             what = hearing.NOT_OPEN

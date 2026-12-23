@@ -61,6 +61,7 @@ from . import (
     speech_model,
     systap,
     turns,
+    unheard,
     update_flow,
     wayland,
 )
@@ -3322,6 +3323,11 @@ class TalkiesService:
         result = edits.apply(spoken, current, previous)
         if result is None:
             return None
+        if unheard.missing(path, heard[1]):
+            # Said after speech that gave no words: not known to be about the dictation before.
+            active.failure_stage = "no_output"
+            what = "Not edited: some speech gave no words"
+            return self._save_failed_recording(active, what, raw_text=heard[1])
         response: dict[str, Any] = {
             "ok": True,
             "state": "idle",

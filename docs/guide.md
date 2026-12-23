@@ -140,6 +140,9 @@ starts, and the music too if that is within 5 minutes.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
   to send a chat message. "It closes when I press enter" and "the words press enter" are
   sentences about the key: they are written, and nothing is sent.
+- Now and then the speech model gives no words for what you said and hears only the "press enter",
+  "never mind" or "delete that" after it. Then nothing is pressed, taken back or edited: the
+  recording is kept in History, under **Needs retry**, even with "Keeps dictation audio" off.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
   yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
