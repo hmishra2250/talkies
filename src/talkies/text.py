@@ -5,6 +5,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .spoken_code import write_code
 from .spoken_marks import keep_mentions, release
 
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
@@ -154,6 +155,46 @@ def remove_fillers(text: str) -> str:
     if value != text and not re.search(r"\w", value):
         return ""
     return value.strip()
+
+
+# The sounds that are never a word, for the Exact profile: not "er" (a suffix, a diagram), nor
+# "hmm" (an answer), nor "5 um" (micrometres), nor one that is quoted or named.
+_HESITATION = re.compile(
+    r"(?P<before>,[ \t]*|(?<=[ \t])|^|(?<=\n))(?:[Uu]+[Mm]+|[Uu]+[Hh]+|[Uu]hm+|[Ee]rm+)"
+    r"(?![\w'’/(=\[-]|\.\w)(?P<after>[ \t]*(?:,|\.\.\.|…))?[ \t]*"
+)
+_NOT_HESITATION = re.compile(
+    r"(?:[\d\"'“‘`]|\b(?:the|a|an|words?|say|says|said|called|named|type|variable|every))[ \t]*$",
+    re.IGNORECASE,
+)
+# "Open the, uh, second file": no clause ends here, so both commas were the hesitation's.
+_MID_PHRASE = re.compile(
+    r"\b(?:the|an?|my|your|our|their|its|to|of|in|on|at|for|from|with|by|and|or|but|is|are|was)$",
+    re.IGNORECASE,
+)
+
+
+def remove_hesitations(text: str) -> str:
+    """Drop "um" and "uh" and nothing else. remove_fillers with every doubt settled for keeping
+    the word, and a pause that stood on both sides still marked by one comma."""
+
+    def drop(match: re.Match[str]) -> str:
+        before = text[: match.start()]
+        paused = "," in match.group("before")
+        if not paused and _NOT_HESITATION.search(before):
+            return match.group(0)
+        if _SENTENCE_START.search(before):
+            return _CAPITAL
+        clause = paused and match.group("after") and not _MID_PHRASE.search(before)
+        return ", " if clause else " "
+
+    value = _HESITATION.sub(drop, text)
+    if value == text:
+        return text
+    value = re.sub(_CAPITAL + r"(\w)?", lambda m: (m.group(1) or "").upper(), value)
+    value = re.sub(r"[ \t]{2,}", " ", _LOOSE_MARK.sub("", value))
+    value = re.sub(r",[ \t]*([.!?])", r"\1", value).strip()
+    return value if re.search(r"\w", value) else ""
 
 
 # Verbal tics: "you know", "I mean", "like", a stray "yeah", and words said twice. Measured on
@@ -1409,7 +1450,12 @@ def normalize_text(
     vocabulary: list[str] | None = None,
     tics: bool = False,
     context: list[str] | None = None,
+    code: bool = False,
+    hesitations: bool = False,
 ) -> str:
+    """What was recognised, cleaned as the switches say. ``code`` writes code said aloud
+    (spoken_code.py); ``hesitations`` drops only "um" and "uh", where ``fillers`` is off."""
+
     value = re.sub(r"[ \t]+", " ", text).strip()
     if tics and has_indic(value):
         # Its rules were learned on English: in Hindi a word said twice is often grammar
@@ -1420,14 +1466,19 @@ def normalize_text(
         value = _NEWLINE_WORD.sub("new line", value)
     if fillers:
         value = remove_fillers(value)
+    elif hesitations:
+        value = remove_hesitations(value)
     # Corrections before tics: "John, I mean Jane" needs its "I mean" to replace John.
     if backtrack:
         value = apply_backtrack(value)
     if tics:
         value = remove_verbal_tics(value)
+    if code:
+        value = write_code(value)
     if spoken_commands:
         # Which marks are only talked about is settled first, on the sentence as it was said.
-        value = release(_write_layout(_write_marks(keep_mentions(value))))
+        value = _write_layout(_write_marks(keep_mentions(value)))
+    value = release(value)
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))
     for source, target in (replacements or {}).items():
