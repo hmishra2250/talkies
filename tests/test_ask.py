@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 from test_service import service
 
 from talkies import ask, outbound
@@ -462,3 +465,67 @@ def test_the_record_of_what_left_names_the_meetings_sent_and_no_others(
     provider.cloud = False
     assert instance.ask_meetings("When is the launch?")["ok"]
     assert provider.gates[1] is None
+
+
+def test_a_dictation_is_pasted_and_kept_while_a_question_is_searched(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # A query left open while the meetings are looked in keeps every save waiting, then fails it.
+    instance = _asking(tmp_path, monkeypatch, FakeProvider())
+    for days in range(45):
+        _meeting(instance, "The launch is on Monday. " * 400, days_ago=days)
+    looking = instance.store.askable_texts()
+    newest = next(looking)[0]
+    instance.handle({"command": "start", "mode": "dictation"})
+    assert instance.handle({"command": "stop"})["ok"]
+    assert instance.injector.value == "hello\nworld"
+    assert len(instance.store.search(mode="dictation")) == 1
+    assert [newest, *(found[0] for found in looking)] == list(range(1, 46))  # newest first
+
+
+def test_a_list_of_citations_left_open_does_not_hold_talkies_up() -> None:
+    commas = ", ".join(f"L{100 + n}" for n in range(40))
+    spaces = " ".join(f"L {100 + n}" for n in range(40))
+    replies = [f"It moved [{refs}{end}" for refs in (commas, spaces) for end in ("", ", notes]")]
+    # In a process of its own, as a pattern that runs away can't be stopped from inside, and
+    # limited in the processor time it may use: a busy computer doesn't change that.
+    code = (
+        "import resource, sys\n"
+        "from talkies import ask\n"
+        "resource.setrlimit(resource.RLIMIT_CPU, (15, 15))\n"
+        "for reply in sys.argv[1:]:\n"
+        "    assert ask._CITATION.sub('', reply) == reply\n"
+    )
+    subprocess.run([sys.executable, "-c", code, *replies], check=True)
+
+
+@pytest.mark.parametrize("cloud", [True, False])
+def test_a_private_meeting_sqlite_cannot_read_stays_private(
+    tmp_path: Path, monkeypatch, cloud: bool
+) -> None:
+    provider = FakeProvider(cloud=cloud)
+    instance = _asking(tmp_path, monkeypatch, provider)
+    # NaN is JSON to Python and not to SQLite, which then can't see that it is private.
+    _meeting(instance, "The launch is a secret.", private=True, level=float("nan"))
+    for preview in (True, False):
+        answer = instance.handle(
+            {"command": "ask_meetings", "question": "When is the launch?", "preview": preview}
+        )
+        assert answer["no_match"] and "secret" not in json.dumps(answer)
+    assert provider.calls == []
+
+
+def test_a_meeting_corrected_while_it_was_searched_is_not_sent(tmp_path: Path, monkeypatch) -> None:
+    provider = FakeProvider()
+    instance = _asking(tmp_path, monkeypatch, provider)
+    meeting = _meeting(instance, "The launch is on the third.")
+    fit = ask.fit
+
+    def corrected(*given):  # noqa: ANN002, ANN202
+        instance.store.update_text(meeting, "The launch is on the fourth.")
+        return fit(*given)
+
+    monkeypatch.setattr(ask, "fit", corrected)
+    answer = instance.handle({"command": "ask_meetings", "question": "When is the launch?"})
+    assert answer["ok"] is False and answer["error"] == ask.CHANGED
+    assert provider.calls == []
