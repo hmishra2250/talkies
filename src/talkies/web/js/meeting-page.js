@@ -67,12 +67,10 @@ function updateMeetings() {
   if (pastRegion) {
     const items = S.meetings || [];
     draw(pastRegion, items.length
-      ? `<div class="grp">${items
-          .map((item) => {
-            const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text) || "No speech");
-            return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
-          })
-          .join("")}</div>`
+      ? `${dayGroups(items, (item) => {
+          const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text.slice(0, 400)) || "No speech");
+          return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span><span class="tm">${esc(timeLabel(item.created_at))}</span></button>`;
+        })}${S.olderMeetings ? '<button type="button" class="btn older" data-action="mtg-older">Show older</button>' : ""}`
       : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`);
   }
   updateAskMeetings();

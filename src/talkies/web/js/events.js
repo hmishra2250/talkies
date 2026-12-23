@@ -16,7 +16,8 @@ async function onClick(event) {
     await moveAction(action, target);
     return;
   }
-  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  const item = shownItem(); // beside History's list, or the meeting on its own page
+  if (listenAction(action, target) || (S.page === "meeting" && (await meetingAction(action, target, event)))) return;
   switch (action) {
     case "reconnect":
       await refreshAll();
@@ -137,6 +138,10 @@ async function onClick(event) {
     case "chat-copy":
       await copyChat(Number(target.dataset.index));
       break;
+    case "mtg-older":
+      await loadMeetings({ append: true }).catch((error) => showToast(error.message, "error"));
+      updatePage();
+      break;
     case "mtg-copy":
       await meetingCommand("copy", meetingId(target), "Transcript copied");
       break;
@@ -156,6 +161,15 @@ async function onClick(event) {
     case "select":
       if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
         selectMany(Number(target.dataset.id), event.shiftKey);
+        break;
+      }
+      if (S.hist.items.find((one) => one.id === Number(target.dataset.id))?.mode === "meeting") {
+        // A meeting has a page of its own; Back returns to this row, chosen.
+        const one = S.hist.items.find((candidate) => candidate.id === Number(target.dataset.id));
+        S.multi.clear();
+        S.sel = S.anchor = one.id;
+        showFound(one);
+        openMeeting(one, S.at?.id === one.id ? S.at : null);
         break;
       }
       S.multi.clear();
@@ -640,9 +654,11 @@ function onInput(event) {
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
+  } else if (kind === "mt-find") {
+    findSoon(event.target.value);
   } else if (kind === "draft") {
     // Redraws (crossing the phone width, a failed save) rebuild the textarea from this.
-    S.draft = { id: S.sel, text: event.target.value };
+    S.draft = { id: shownItem()?.id, text: event.target.value };
   }
 }
 
@@ -734,7 +750,7 @@ function onChange(event) {
     return;
   }
   if (event.target.dataset.input === "voice-name") {
-    const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+    const item = shownItem();
     if (item) nameVoice(item, event.target.dataset.voice, event.target.value);
     return;
   }
@@ -765,8 +781,8 @@ function onChange(event) {
     );
     return;
   }
-  if (event.target.dataset.input === "item-folder" && S.sel != null) {
-    chooseFolder(event.target, [S.sel]);
+  if (event.target.dataset.input === "item-folder" && shownItem()) {
+    chooseFolder(event.target, [shownItem().id]);
     return;
   }
   if (event.target.dataset.input === "bulk-folder") {
@@ -817,6 +833,7 @@ async function onSubmit(event) {
   const voiceForm = event.target.closest('[data-form="voice"], [data-form="live-voice"]');
   if (voiceForm) {
     event.preventDefault();
+    if (S.page === "meeting" && nextVoice(voiceForm)) return;
     voiceForm.querySelector("input")?.blur(); // the change event saves it
     return;
   }
@@ -945,7 +962,7 @@ async function onSubmit(event) {
 function onKey(event) {
   if (rowKey(event) || seekKey(event)) return;
   if (event.target.dataset.input !== "draft") return;
-  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  const item = shownItem();
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     if (item) saveEdit(item);

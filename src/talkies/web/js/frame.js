@@ -35,14 +35,18 @@ function navCounts() {
   return counts;
 }
 
+// The section lit in the sidebar: a meeting on its own page is one of Meetings.
+const litPage = () => (S.page === "meeting" ? "meetings" : S.page);
+const hasBack = () => Boolean(reading()) || ["left", "todos", "meeting"].includes(S.page);
+
 function nativeSync() {
   nativePost({
-    page: S.page,
+    page: litPage(),
     counts: navCounts(),
     status: S.status || {},
     title: headerTitle(),
     subtitle: pageSubtitle(),
-    back: Boolean(reading()) || S.page === "left" || S.page === "todos",
+    back: hasBack(),
     tools: (mac() && toolSpec()) || {},
     gradient: gradient(),
   });
@@ -59,7 +63,7 @@ function renderNav() {
   draw(nodes.nav, NAV.map(
     ([key, , icon]) =>
       `<button type="button" class="nav-item${key === "settings" ? " end" : ""}" data-page="${key}"${
-        key === S.page ? ' aria-current="page"' : ""
+        key === litPage() ? ' aria-current="page"' : ""
       }>${svg(icon)}<span>${esc(pageLabel(key))}</span>${
         counts[key] ? `<span class="count">${counts[key]}</span>` : ""
       }</button>`,
@@ -76,12 +80,13 @@ function reading() {
 
 function headerTitle() {
   const item = reading();
-  return item ? appName(item) : pageLabel(S.page);
+  return item ? appName(item) : pageLabel(litPage());
 }
 
 function pageSubtitle() {
   const item = reading();
   if (item) return whenLong(item.created_at);
+  if (S.page === "meeting") return titleAway && S.meeting?.item ? appName(S.meeting.item) : "";
   if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
   if (S.page === "history") return S.count ? `${fmt(S.count)} ${plural(S.count, "transcript")}` : "";
   if (S.page === "insights") {
@@ -178,8 +183,9 @@ function renderHeader() {
   nodes.pageSub.textContent = pageSubtitle();
   nodes.pageSub.hidden = !nodes.pageSub.textContent;
   const item = reading();
-  draw(nodes.toolbarLeft, item || S.page === "left" || S.page === "todos"
-    ? `<button type="button" class="icon-btn" data-action="reading-back" aria-label="Back" title="Back">${svg("back")}</button>`
+  const to = S.page === "meeting" ? `Back to ${pageLabel(S.meeting?.from?.page || "meetings")}` : "Back";
+  draw(nodes.toolbarLeft, hasBack()
+    ? `<button type="button" class="icon-btn tb-back" data-action="reading-back" aria-label="${esc(to)}" title="${esc(to)}${S.page === "meeting" ? " (esc)" : ""}">${svg("back")}</button>`
     : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`);
   renderTools();
   nativeSync();

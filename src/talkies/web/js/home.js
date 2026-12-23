@@ -5,9 +5,9 @@
 function mountPage() {
   // Pages with inputs keep a fixed skeleton so typing never loses focus; the rest redraw whole.
   const split = S.page === "history";
-  if (split) {
+  if (split || S.page === "meeting") {
     nodes.scroller.dataset.fill = "1";
-    nodes.page.dataset.layout = "split";
+    nodes.page.dataset.layout = split ? "split" : "meeting";
   } else {
     delete nodes.scroller.dataset.fill;
     delete nodes.page.dataset.layout;
@@ -48,6 +48,8 @@ function mountPage() {
   } else if (S.page === "meetings") {
     mountMeetings();
     return;
+  } else if (S.page === "meeting") {
+    mountMeeting();
   } else if (S.page === "live") {
     mountLive();
     return;
@@ -70,7 +72,7 @@ function updatePage() {
   else if (page === "modes") draw(nodes.page, modesPage());
   else if (page === "left") draw(nodes.page, leftPage());
   else if (page === "todos") updateTodos();
-  else if (page === "history") updateHistory();
+  else if (page === "history" || page === "meeting") updateHistory();
   else if (page === "dictionary") {
     updateDictionary();
     updateSnippets();

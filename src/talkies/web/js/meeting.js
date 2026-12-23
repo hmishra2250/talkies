@@ -1,0 +1,642 @@
+"use strict";
+
+/* One past meeting on a page of its own: its notes, what was said and what you wrote, with its
+   player at the foot. "Meetings" stays lit; Back returns to where it was opened, as it was left.
+   Everything drawn here goes through regions, so what a poll or an answer changes is all that is
+   drawn again. The item shown is S.meeting.item; updateHistory() draws this page while it is open,
+   as every action on an item calls it. */
+
+const MEETING_TABS = [["notes", "Notes", "1"], ["words", "Transcript", "2"], ["mine", "My notes", "3"]];
+const TWO_COLUMNS = 960; // points of page: the window's sidebar takes 222 more
+const find = { query: "", hits: [], at: -1 };
+let titleAway = false; // scrolled out of view
+
+/* ---------- which item an action is about ---------- */
+
+// The meeting on its own page, or the item beside History's list.
+function shownItem() {
+  if (S.page === "meeting") return S.meeting?.item || null;
+  return S.hist.items.find((candidate) => candidate.id === S.sel) || null;
+}
+
+const showsItem = () => S.page === "history" || S.page === "meeting";
+
+function knownItem(id) {
+  const lists = [S.meeting?.item ? [S.meeting.item] : [], S.hist.items, S.meetings || [], S.notes || []];
+  for (const list of lists) {
+    const found = list.find((item) => item.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+
+/* ---------- coming and going ---------- */
+
+// Where the reader is, to come back to: the page, how far it is scrolled, and the row pressed.
+function placeNow(id) {
+  return { page: S.page === "meeting" ? "meetings" : S.page, top: nodes.scroller.scrollTop, list: region("list")?.scrollTop || 0, id };
+}
+
+function openMeeting(item, at = null) {
+  const from = S.page === "meeting" ? S.meeting.from : placeNow(item.id);
+  const other = S.meeting?.id !== item.id;
+  S.meeting = { id: item.id, item, from, tab: at ? tabOf(item, at) : "", allLanes: false, asked: false, naming: null };
+  if (other) forgetFind();
+  if (S.hist.items.some((one) => one.id === item.id)) S.sel = S.anchor = item.id; // chosen in History too
+  S.at = at && { ...at, id: item.id, fresh: true };
+  Object.assign(S, { send: null, titleEdit: null, newFolder: null, deleting: null });
+  go(`meeting-${item.id}`);
+}
+
+const tabOf = (item, at) => (at.kind !== "notes" ? "words" : compact(item.metadata?.summary).includes(compact(at.quote)) || !item.metadata?.notes ? "notes" : "mine");
+
+// The page's address was opened by itself (the window was loaded again): the meeting it names.
+function meetingAt(id) {
+  if (S.meeting?.id === id) return;
+  S.meeting = { id, item: knownItem(id), from: { page: "meetings" }, tab: "", allLanes: false, asked: false, naming: null };
+  forgetFind();
+}
+
+function leaveMeeting() {
+  const { item, from } = S.meeting;
+  if (S.editing && S.draft?.id === item?.id && S.draft.text !== item.text) {
+    showToast("Save or cancel the correction first");
+    return;
+  }
+  S.returning = from;
+  go(from.page);
+}
+
+// Back on the page it was opened from: scrolled as it was, the row pressed under the focus.
+function returnToPlace({ last = false } = {}) {
+  const back = S.returning;
+  if (!back || back.page !== S.page) {
+    S.returning = null;
+    return;
+  }
+  if (back.top) nodes.scroller.scrollTop = back.top;
+  const list = region("list");
+  if (list && back.list) list.scrollTop = back.list;
+  if (back.id != null) nodes.page.querySelector(`[data-id="${back.id}"]`)?.focus({ preventScroll: true });
+  if (last) S.returning = null;
+}
+
+async function loadMeeting() {
+  const { id } = S.meeting;
+  const [answer] = await Promise.all([getJson(`/api/transcripts/${id}`), loadNotesModel(), loadFolders(), loadDestinations()]);
+  if (S.meeting?.id !== id) return;
+  const { found } = knownItem(id) || {};
+  replaceItem(found ? { ...answer.item, found } : answer.item); // a search's row stays as it was found
+  loadWordTimes(S.meeting.item);
+}
+
+/* ---------- the page ---------- */
+
+function twoColumns(item) {
+  const about = item?.metadata || {};
+  return nodes.scroller.clientWidth >= TWO_COLUMNS && Boolean(about.summary || String(about.notes || "").trim());
+}
+
+const hasMine = (item) => Boolean(String(item.metadata?.notes || "").trim());
+
+// The tab shown: the one chosen here, else the one last used, else what this meeting has.
+function meetingTab(item) {
+  const wanted = S.meeting.tab || (item.metadata?.summary || S.writing.includes(item.id) ? keptChoice("meeting-tab", "notes") : "words");
+  return wanted === "mine" && !hasMine(item) ? "notes" : wanted;
+}
+
+function showTab(tab, { focus = false } = {}) {
+  const item = shownItem();
+  if (!item || (tab === "mine" && !hasMine(item))) return;
+  S.meeting.tab = tab;
+  keepChoice("meeting-tab", tab);
+  updateMeeting();
+  if (!twoColumns(item)) region("mt-sheet").scrollTop = 0;
+  if (focus) nodes.page.querySelector(`[data-action="mt-tab"][data-value="${tab}"]`)?.focus();
+}
+
+function mountMeeting() {
+  titleAway = false;
+  nodes.page.innerHTML = `<div class="mt" data-region="mt">
+    <div class="mt-bar"><span data-region="mt-tabs"></span><span class="mt-find" data-region="mt-find"><label class="mt-q">${svg("search")}<input type="search" data-input="mt-find" placeholder="Find in this meeting" aria-label="Find in this meeting" autocomplete="off" spellcheck="false" value="${esc(find.query)}"><span data-region="mt-hits"></span></label></span><span class="mt-acts" data-region="mt-acts"></span></div>
+    <div class="mt-sheet" data-region="mt-sheet">
+      <div class="mt-left" data-region="mt-left"><header><div data-region="mt-title"></div><div data-region="mt-facts"></div></header><div data-region="mt-said"></div><div data-region="mt-text"></div><div class="mt-chat" data-region="mt-chat"></div></div>
+      <section class="mt-words" data-region="mt-words" aria-label="Transcript"><div data-region="mt-names"></div><div data-region="mt-lanes"></div><div class="mt-lines lit-in" data-region="mt-lines"></div><div data-region="mt-foot"></div></section>
+    </div>
+    <div class="mt-foot"><button type="button" class="btn mt-back" data-action="listen-back" hidden></button><div data-region="mt-player"></div></div>
+  </div>`;
+}
+
+function updateMeeting() {
+  const item = shownItem();
+  const page = region("mt");
+  if (!page) return;
+  if (!item) {
+    paint("mt-title", S.meeting?.error ? `<p class="lead">${esc(S.meeting.error)}</p>` : '<p class="note">Loading…</p>');
+    return;
+  }
+  const failed = item.status === "failed";
+  const wide = twoColumns(item) && !failed && !S.editing;
+  const tab = failed || S.editing ? "words" : meetingTab(item);
+  const reading = document.activeElement?.matches?.(".at");
+  page.dataset.wide = wide ? "1" : "";
+  page.dataset.tab = tab;
+  region("mt-words").hidden = !wide && tab !== "words";
+  region("mt-find").hidden = failed || S.editing || !item.text;
+  paint("mt-tabs", failed || S.editing ? "" : tabsHtml(item, tab, wide));
+  paint("mt-acts", failed ? moreMenu(item) : S.editing ? "" : actsHtml(item, tab, wide));
+  paint("mt-title", meetingHead(item));
+  paint("mt-facts", meetingFacts(item));
+  paint("mt-said", failed ? "" : meetingSaid(item));
+  const left = wide && tab === "words" ? "notes" : tab;
+  const chatting = chatFocus();
+  S.chatTarget = null;
+  paint("mt-text", failed ? failedMeeting(item) : left === "notes" ? notesTab(item) : left === "mine" ? `<div class="summary read">${readable(item.metadata.notes)}</div>` : "");
+  const chat = left === "notes" && !failed && item.text && item.status !== "cancelled" ? chatPanel({ transcript_id: item.id }) : "";
+  setHtml(region("mt-chat"), chat);
+  if (!region("mt-words").hidden && !failed) wordsTab(item);
+  paint("mt-player", listenPlayer(item));
+  paintListening();
+  paintHits();
+  updateChat(chatting);
+  if (item.metadata?.voices_status === "working") watchVoices(item.id);
+  if (S.at?.id === item.id) showMoment(page, reading);
+}
+
+function tabsHtml(item, tab, wide) {
+  const tabs = MEETING_TABS.filter(([key]) => (key !== "words" || !wide) && (key !== "mine" || hasMine(item)));
+  if (tabs.length < 2) return "";
+  const on = wide && tab === "words" ? "notes" : tab;
+  return `<span class="seg flat" role="tablist" aria-label="Show">${tabs
+    .map(([key, label, press]) => `<button type="button" role="tab" data-action="mt-tab" data-value="${key}" data-focus="tab-${key}" aria-selected="${key === on}" aria-pressed="${key === on}" title="${label} (${press})">${label}<kbd aria-hidden="true">${press}</kbd></button>`)
+    .join("")}</span>`;
+}
+
+function actsHtml(item, tab, wide) {
+  const busy = S.busy.has(item.id) ? " disabled" : "";
+  const left = wide && tab === "words" ? "notes" : tab;
+  const what = left === "notes" && item.metadata?.summary ? ["copy-notes", " notes"] : left === "mine" ? ["copy-mine", " my notes"] : ["copy", " transcript"];
+  const copy = item.text ? `<button type="button" class="btn pri" data-action="${what[0]}" data-focus="copy" aria-label="Copy${what[1]}"${busy}>${svg("copy")}<span>Copy<span class="what">${what[1]}</span></span></button>` : "";
+  const send = item.metadata?.private || item.status === "cancelled" ? "" : `<button type="button" class="btn" data-action="mt-send" aria-expanded="${S.send?.id === item.id || S.meeting.asked}">${svg("share")}Send</button>`;
+  return `${copy}${send}${moreMenu(item)}`;
+}
+
+function moreMenu(item) {
+  const about = item.metadata || {};
+  const entry = (action, label, more = "") => `<button type="button" role="menuitem" data-action="${action}"${more}>${label}</button>`;
+  const timed = !item.edited && about.segments?.length;
+  const formats = [["txt", "Text"], ["md", "Markdown"], ...(timed ? [["srt", "Subtitles, SRT"], ["vtt", "Subtitles, WebVTT"]] : [])];
+  const groups = [
+    [
+      wantsNames(item, { all: true }) ? entry("mt-names", "Name the speakers…") : "",
+      timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
+      item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
+      item.audio_path && item.status !== "failed" ? entry("compare-open", "Compare speech models…") : "",
+    ],
+    item.text ? formats.map(([format, label]) => entry("save-as", `Save as ${label}`, ` data-format="${format}"`)) : [],
+    [
+      item.status === "failed" ? "" : entry("private", about.private ? "Allow AI assistants" : "Make private", ` data-id="${item.id}" data-on="${about.private ? "1" : ""}" title="Private meetings are never handed to Claude, ChatGPT or other assistants"`),
+      item.status === "cancelled" ? entry("restore", "Restore") + entry("delete-ask", "Delete permanently…", ' class="del"') : entry("discard", "Discard", ' class="del"'),
+    ],
+  ];
+  const menu = groups.map((group) => group.filter(Boolean).join("")).filter(Boolean).join("<hr>");
+  return `<details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details>`;
+}
+
+/* ---------- its title and its facts ---------- */
+
+function meetingHead(item) {
+  if (S.titleEdit?.id === item.id) {
+    return `<form class="mt-rename" data-form="title"><input name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"></form>`;
+  }
+  return `<h2 class="mt-title"><button type="button" data-action="title-edit" title="Rename">${esc(appName(item))}</button></h2>`;
+}
+
+// "Priya, Leo and 2 more"; "3 voices" while nobody has a name.
+function whoWasThere(item) {
+  const names = tookPart(item.metadata?.voices).replace(/^with /, "");
+  const voices = Object.keys(item.metadata?.voices || {}).length;
+  return names || (voices > 1 ? `${voices} voices` : "");
+}
+
+function meetingFacts(item) {
+  const seconds = item.duration_seconds;
+  const folder = item.folder || "";
+  const facts = [
+    esc(whenLong(item.created_at)),
+    seconds ? (seconds >= 600 ? fmtMin(seconds / 60) : fmtSeconds(seconds)) : "",
+    whoWasThere(item),
+    `<label class="mt-folder" title="Folder">${folder ? esc(folder) : "Add to a folder"}${svg("down")}<select data-input="item-folder" aria-label="Folder">${folderOptions(item.folder_id ?? null)}</select></label>`,
+    item.metadata?.private ? '<span title="Kept away from AI assistants">Private</span>' : "",
+    item.status === "cancelled" ? "Discarded" : "",
+  ];
+  return `<p class="mt-facts">${facts.filter(Boolean).map((fact) => `<span>${fact}</span>`).join("")}</p>${newFolderForm([item.id])}`;
+}
+
+// What there is to say or to answer about it, above whichever tab is shown.
+function meetingSaid(item) {
+  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
+  const setUp = S.meeting.asked && !S.destinations.length
+    ? `<div class="side-note"><p class="note">Notes and transcripts can go to Slack, Notion or any address that takes them. Nothing is sent until you have seen what goes.</p><button type="button" class="btn" data-page-link="settings" data-group="Send to">Set it up in ${esc(pageLabel("settings"))}</button></div>`
+    : "";
+  const send = S.send?.id === item.id ? sendPanel(item) : "";
+  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${send}${setUp}`;
+}
+
+/* ---------- Notes ---------- */
+
+// A line that is all bold is a heading: models write both.
+const readable = (text) => markdown(text).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
+
+function notesTab(item) {
+  const about = item.metadata || {};
+  const kept = Boolean(about.private) || item.status === "cancelled";
+  const canWrite = !kept || localNotes();
+  const writing = S.writing.includes(item.id);
+  if (!about.summary) {
+    return `<div class="mt-none"><p class="lead">${writing ? "Writing up the notes. They appear here when they are ready." : "Not written up yet."}</p>${canWrite && !writing ? writeUpRow(item.id, { privateOnly: kept }) : ""}</div>`;
+  }
+  const rewrite = S.notesModel && !(S.notesModel.cloud && kept) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
+  const stale = item.summary_stale ? `<p class="why stale">Written before the transcript was corrected.${rewrite}</p>` : "";
+  const template = templateLabel(about.summary_template);
+  return `${stale}<div class="summary read">${readable(about.summary)}</div>
+    <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}.</p>${canWrite ? writeUpRow(item.id, { privateOnly: kept }) : ""}`;
+}
+
+function failedMeeting(item) {
+  const busy = S.busy.has(item.id);
+  return `<p class="lead">${esc(recoveryTitle(item))}.</p>${recoveryGuidance(item)}
+    <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>${recoveryDetails(item)}
+    ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}${inputsEnded(item)}${audioMissing(item)}
+    ${item.audio_path ? `<div class="acts"><button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button></div>` : ""}`;
+}
+
+/* ---------- Transcript ---------- */
+
+function wordsTab(item) {
+  const segments = item.edited ? [] : item.metadata?.segments || [];
+  if (S.editing) {
+    const busy = S.busy.has(item.id) ? " disabled" : "";
+    paint("mt-names", "");
+    paint("mt-lanes", "");
+    paint("mt-foot", "");
+    paint("mt-lines", `<textarea class="field mt-edit" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>
+      <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div>`);
+    drawn = null; // the transcript is drawn afresh after it
+    region("mt-lines").shownHtml = null;
+    return;
+  }
+  const telling = ["working", "failed"].includes(item.metadata?.voices_status) ? voicesNote(item) : "";
+  paint("mt-names", `${telling}${compareCard(item)}${learnedCard(item)}${whoAreThese(item)}`);
+  paint("mt-lanes", segments.length ? lanesHtml(item) : "");
+  drawLines(item, segments);
+  const model = item.metadata?.model;
+  const facts = [`${fmt(item.words)} ${plural(item.words, "word")}`, model ? esc(modelName(model)) : ""].filter(Boolean).join(" · ");
+  const notice = item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : "";
+  paint("mt-foot", `${telling ? "" : segments.length ? voicesNote(item) : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${projectNote(item)}${notice}<p class="why">${facts}${item.audio_path && item.metadata?.segments?.length ? ". Click a word to play from it." : ""}</p>`);
+}
+
+/* One person speaking is one turn: their name, then what they said in paragraphs, each with its
+   time. A long silence begins a paragraph; a pause in the recording begins a turn. */
+function turnsOf(segments, voices) {
+  const turns = [];
+  segments.forEach((seg, index) => {
+    const who = speakerLabel(seg, voices);
+    let turn = turns[turns.length - 1];
+    if (!turn || turn.who !== who || seg.after_pause) {
+      turn = { who, key: segmentVoice(seg), tint: seg.voice ? voiceTint(seg.voice) : seg.speaker || "", gap: seg.after_pause ? pauseGap(seg) : "", paras: [] };
+      turns.push(turn);
+    }
+    const para = turn.paras[turn.paras.length - 1];
+    if (para && seg.start - para.end <= 8 && para.length < 500) {
+      para.lines.push(index);
+      para.length += seg.text.length + 1;
+      para.end = seg.end;
+    } else turn.paras.push({ start: seg.start, end: seg.end, lines: [index], length: seg.text.length });
+  });
+  return turns;
+}
+
+// The transcript as drawn: kept, so that it is made again only when something in it changed.
+let drawn = null;
+
+function drawLines(item, segments) {
+  const at = S.at?.id === item.id ? S.at : null;
+  const { voices } = item.metadata || {};
+  const same = drawn && drawn.box === region("mt-lines") && drawn.segments === segments && drawn.voices === voices && drawn.at === at && drawn.text === item.text && drawn.audio === item.audio_path;
+  if (!same) {
+    const box = region("mt-lines");
+    drawn = { box, segments, voices, at, text: item.text, audio: item.audio_path, paras: [] };
+    if (segments.length) {
+      const turns = turnsOf(segments, voices);
+      const cited = at?.kind === "said" ? (seg) => speakerLabel(seg, voices) === at.speaker && seg.start >= at.start && seg.end <= at.end : () => false;
+      const html = turns.map((turn) => {
+        const paras = turn.paras.map((para, i) => {
+          const entry = { index: drawn.paras.length, lines: para.lines.map((n) => ({ n, text: segments[n].text, cited: cited(segments[n]) })) };
+          drawn.paras.push(entry);
+          const time = clock(para.start);
+          const when = item.audio_path ? `<button type="button" class="when" data-action="play-at" data-start="${para.start}" tabindex="-1" aria-label="Play from ${time}">${time}</button>` : `<span class="when">${time}</span>`;
+          return `${when}${i ? "" : `<b class="who">${esc(turn.who) || "Somebody"}</b>`}<p data-para="${entry.index}">${paraHtml(entry)}</p>`;
+        });
+        return `${turn.gap}<div class="turn ${turn.tint}" data-voice="${esc(turn.key)}">${paras.join("")}</div>`;
+      });
+      setHtml(box, html.join(""));
+    } else setHtml(box, `<div class="txt" data-said="${item.id}">${at?.kind === "text" ? markQuote(item.text, at.quote) : esc(item.text) || '<span class="dim">No speech</span>'}</div>`);
+    if (find.query) lookInMeeting(find.query, { stay: true });
+  }
+  if (drawn.only !== listening.only) {
+    drawn.only = listening.only;
+    for (const turn of region("mt-lines").querySelectorAll(".turn")) turn.classList.toggle("pale", Boolean(listening.only) && turn.dataset.voice !== listening.only);
+  }
+}
+
+// A paragraph's lines, each in an element of its own; ``hits``: [from, to, index] in its text.
+function paraHtml(para, hits = []) {
+  let base = 0;
+  return para.lines.map((line, i) => {
+    let html = "";
+    let from = 0;
+    for (const [start, end, index] of hits) {
+      const a = Math.max(0, start - base);
+      const b = Math.min(line.text.length, end - base);
+      if (a >= b) continue;
+      html += `${esc(line.text.slice(from, a))}<mark class="hit" data-hit="${index}">${esc(line.text.slice(a, b))}</mark>`;
+      from = b;
+    }
+    html += esc(line.text.slice(from));
+    base += line.text.length + 1;
+    // Two lines cited are one mark, the space between them in it.
+    const next = para.lines[i + 1];
+    const joined = line.cited && next?.cited;
+    return `<span data-line="${line.n}">${line.cited ? `<mark class="at">${html}${joined ? " " : ""}</mark>` : html}</span>${next && !joined ? " " : ""}`;
+  }).join("");
+}
+
+// Brings a line of the transcript into view.
+function showLine(index) {
+  const line = nodes.page.querySelector(`[data-line="${index}"]`);
+  const view = scrollerOf(line);
+  if (!view) return;
+  scrollTo(view, view.scrollTop + line.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight * 0.3);
+  listening.follow = true;
+}
+
+/* ---------- finding words in it ---------- */
+
+function forgetFind() {
+  Object.assign(find, { query: "", hits: [], at: -1 });
+}
+
+function lookInMeeting(query, { stay = false } = {}) {
+  const before = new Set(find.hits.map((hit) => hit.para));
+  const words = query.trim();
+  Object.assign(find, { query, hits: [], at: stay ? find.at : -1 });
+  if (words && drawn) {
+    const pattern = new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]").replace(/\s+/g, "\\s+"), "giu");
+    for (const para of drawn.paras) {
+      const text = para.lines.map((line) => line.text).join(" ");
+      for (const found of text.matchAll(pattern)) find.hits.push({ para: para.index, from: found.index, to: found.index + found[0].length });
+    }
+    if (!drawn.paras.length) findInText(pattern);
+  }
+  const inPara = new Map();
+  find.hits.forEach((hit, i) => {
+    if (hit.para === undefined) return;
+    if (!inPara.has(hit.para)) inPara.set(hit.para, []);
+    inPara.get(hit.para).push([hit.from, hit.to, i]);
+  });
+  for (const index of new Set([...before, ...inPara.keys()])) {
+    const para = drawn?.paras[index];
+    const el = para && nodes.page.querySelector(`[data-para="${index}"]`);
+    if (el) el.innerHTML = paraHtml(para, inPara.get(index));
+  }
+  if (find.hits.length) {
+    if (find.at < 0) {
+      // The first one from where the reader is, not from the top.
+      const top = region("mt-words")?.getBoundingClientRect?.() ? scrollerOf(region("mt-lines"))?.getBoundingClientRect().top || 0 : 0;
+      const next = [...nodes.page.querySelectorAll("mark.hit")].find((mark) => mark.getBoundingClientRect().bottom > top);
+      find.at = next ? Number(next.dataset.hit) : 0;
+      showHit();
+    } else find.at = Math.min(find.at, find.hits.length - 1);
+  } else find.at = -1;
+  paintHits();
+}
+
+// A meeting corrected by hand is one text.
+function findInText(pattern) {
+  const box = nodes.page.querySelector("[data-said]");
+  const item = shownItem();
+  if (!box || !item) return;
+  let html = "";
+  let from = 0;
+  for (const found of String(item.text).matchAll(pattern)) {
+    html += `${esc(item.text.slice(from, found.index))}<mark class="hit" data-hit="${find.hits.length}">${esc(found[0])}</mark>`;
+    from = found.index + found[0].length;
+    find.hits.push({});
+  }
+  box.innerHTML = html + esc(item.text.slice(from));
+}
+
+function showHit() {
+  for (const mark of nodes.page.querySelectorAll("mark.hit.now")) mark.classList.remove("now");
+  const marks = nodes.page.querySelectorAll(`mark.hit[data-hit="${find.at}"]`);
+  for (const mark of marks) mark.classList.add("now");
+  const view = scrollerOf(marks[0]);
+  if (!view) return;
+  const around = view.getBoundingClientRect();
+  const rect = marks[0].getBoundingClientRect();
+  Object.assign(listening, { follow: false, scrolled: performance.now() });
+  if (rect.top < around.top + 40 || rect.bottom > around.bottom - 60) scrollTo(view, view.scrollTop + rect.top - around.top - around.height * 0.35);
+}
+
+const findSoon = debounce((query) => lookInMeeting(query), 80); // not at every letter, in hours of words
+
+function stepHit(by) {
+  if (!find.hits.length) return;
+  find.at = (find.at + by + find.hits.length) % find.hits.length;
+  showHit();
+  paintHits();
+}
+
+function paintHits() {
+  const count = find.hits.length;
+  paint("mt-hits", find.query.trim()
+    ? `<span class="n" role="status">${count ? `${fmt(find.at + 1)} of ${fmt(count)}` : "None"}</span><button type="button" class="icon-btn" data-action="mt-hit" data-by="-1" aria-label="Previous" title="Previous (${mac() ? "⇧↩" : "Shift+Enter"})"${count ? "" : " disabled"}>${svg("up")}</button><button type="button" class="icon-btn" data-action="mt-hit" data-by="1" aria-label="Next" title="Next (${mac() ? "↩" : "Enter"})"${count ? "" : " disabled"}>${svg("down")}</button>`
+    : `<kbd aria-hidden="true">/</kbd>`);
+}
+
+function openFind() {
+  const item = shownItem();
+  if (!item || S.editing) return;
+  if (!twoColumns(item) && meetingTab(item) !== "words") showTab("words");
+  const field = nodes.page.querySelector('[data-input="mt-find"]');
+  field?.focus();
+  field?.select?.();
+}
+
+function closeFind() {
+  const field = nodes.page.querySelector('[data-input="mt-find"]');
+  if (field) {
+    field.value = "";
+    field.blur();
+  }
+  lookInMeeting("");
+}
+
+/* ---------- what is pressed ---------- */
+
+// True when the action was one of this page's.
+async function meetingAction(action, target, event) {
+  if (action === "edit" || action === "compare-open") {
+    if (meetingTab(shownItem()) !== "words") S.meeting.tab = "words"; // both are about the transcript
+    if (action === "compare-open") return false;
+    Object.assign(S, { editing: true, draft: null });
+    updateMeeting();
+    nodes.page.querySelector('[data-input="draft"]')?.focus();
+  } else if (action === "title-edit") {
+    S.titleEdit = { id: shownItem().id, text: String(shownItem().metadata?.title || "") };
+    updateMeeting();
+    const field = nodes.page.querySelector('[data-input="title-text"]');
+    field?.focus();
+    field?.select?.();
+  } else if (action.startsWith("lane")) laneAction(action, target, event);
+  else if (action === "mt-tab") showTab(target.dataset.value);
+  else if (action === "mt-hit") stepHit(Number(target.dataset.by));
+  else if (action === "copy-mine") await copyItem(shownItem(), "mine");
+  else if (action === "mt-names") {
+    S.meeting.naming = "all";
+    showTab("words");
+    nodes.page.querySelector('[data-region="mt-names"] input')?.focus();
+  } else if (action === "mt-names-done") {
+    S.meeting.naming = "none";
+    updateMeeting();
+  } else if (action === "voice-hear") await hearVoice(target.dataset.voice);
+  else if (action === "mt-send") {
+    if (S.send || S.meeting.asked) {
+      S.send = null;
+      S.meeting.asked = false;
+    } else if (S.destinations.length) openSend(shownItem());
+    else S.meeting.asked = true;
+    updateMeeting();
+    region("mt-sheet").scrollTop = 0;
+  } else return false;
+  return true;
+}
+
+const typing = (el) => Boolean(el?.matches?.('input:not([type="checkbox"]):not([type="radio"]), textarea, select'));
+
+/* The page's keys: space, the arrows, 1 to 3, / and Escape, wherever the focus is but in a field.
+   A button reached with Tab keeps the space bar; one pressed with the mouse doesn't. */
+function meetingKey(event) {
+  if (S.page !== "meeting" || event.defaultPrevented) return;
+  const item = shownItem();
+  if (!item) return;
+  const on = document.activeElement;
+  const key = event.key;
+  const done = () => event.preventDefault();
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && key.toLowerCase() === "f") {
+    done();
+    openFind();
+    return;
+  }
+  if (on?.dataset?.input === "mt-find") {
+    if (key === "Enter") {
+      done();
+      stepHit(event.shiftKey ? -1 : 1);
+    } else if (key === "Escape") {
+      done();
+      closeFind();
+    }
+    return;
+  }
+  if (key === "Escape") {
+    done();
+    escapeMeeting(on);
+    return;
+  }
+  if (key === "Enter" && on?.dataset?.input === "title-text") {
+    done();
+    on.blur(); // leaving the field saves it
+    return;
+  }
+  if (typing(on) || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (key === " " && !event.shiftKey) {
+    if (on?.matches?.("button, summary, a") && on.matches(":focus-visible") && !on.closest("[data-listen]")) return;
+    if (!item.audio_path) return; // it scrolls, as on any page
+    done();
+    togglePlay(item);
+  } else if (key === "ArrowLeft" || key === "ArrowRight") {
+    if (!item.audio_path) return;
+    done();
+    seekTo(item, SEEK_KEYS[key]);
+  } else if (key === "/") {
+    done();
+    openFind();
+  } else {
+    const tab = MEETING_TABS.find(([, , press]) => press === key);
+    if (tab && !(twoColumns(item) && tab[0] === "words")) {
+      done();
+      showTab(tab[0]);
+    }
+  }
+}
+
+// Escape closes what is open, the topmost first; with nothing open it goes back.
+function escapeMeeting(on) {
+  const open = nodes.page.querySelector("details.more[open]");
+  if (open) {
+    open.removeAttribute("open");
+    open.querySelector("summary")?.focus();
+  } else if (S.editing) {
+    S.editing = false;
+    updateMeeting();
+  } else if (S.titleEdit) {
+    S.titleEdit = null;
+    updateMeeting();
+    nodes.page.querySelector('[data-action="title-edit"]')?.focus();
+  } else if (typing(on)) on.blur();
+  else if (find.query) closeFind();
+  else if (S.send || S.meeting.asked) {
+    S.send = null;
+    S.meeting.asked = false;
+    updateMeeting();
+  } else leaveMeeting();
+}
+document.addEventListener("keydown", meetingKey);
+
+// A menu closes when something else is pressed, or one of its own choices was.
+document.addEventListener("click", (event) => {
+  if (S.page !== "meeting") return;
+  for (const menu of nodes.page.querySelectorAll("details.more[open]")) {
+    if (!menu.contains(event.target) || event.target.closest('[role="menuitem"]')) menu.removeAttribute("open");
+  }
+});
+
+// The title is saved when the field is left, as a file's name is in the Finder.
+nodes.page.addEventListener("focusout", (event) => {
+  if (S.page !== "meeting" || event.target.dataset?.input !== "title-text" || !S.titleEdit || S.titleEdit.saving) return;
+  const { id, text } = S.titleEdit;
+  if (text.trim() !== String(shownItem()?.metadata?.title || "").trim()) {
+    S.titleEdit.saving = true;
+    saveTitle(id, text).then(() => document.activeElement === document.body && nodes.page.querySelector('[data-action="title-edit"]')?.focus());
+  } else {
+    S.titleEdit = null;
+    window.setTimeout(updateMeeting);
+  }
+});
+
+// Once its title has scrolled out of view, the toolbar says which meeting this is.
+nodes.page.addEventListener("scroll", () => {
+  if (S.page !== "meeting") return;
+  const title = region("mt-title");
+  const sheet = region("mt-sheet");
+  if (!title?.getBoundingClientRect || !sheet) return;
+  const away = title.getBoundingClientRect().bottom < sheet.getBoundingClientRect().top;
+  if (away === titleAway) return;
+  titleAway = away;
+  renderHeader();
+}, { capture: true, passive: true });
+
+window.addEventListener("resize", () => {
+  if (S.page === "meeting") updateMeeting();
+});

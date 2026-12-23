@@ -83,7 +83,7 @@ async function sendPreview() {
     if (S.send === x) x.problem = error.message;
   }
   if (S.send === x) x.loading = false;
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 async function sendNow(id) {
@@ -113,7 +113,7 @@ async function sendNow(id) {
       /* deleted meanwhile */
     }
   }
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 function openSend(item, destination = "", parts = null) {

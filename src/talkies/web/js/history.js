@@ -3,6 +3,10 @@
 /* History: fix and reuse */
 
 function updateHistory() {
+  if (S.page === "meeting") {
+    updateMeeting(); // the item an action changed is on its own page
+    return;
+  }
   const list = region("list");
   const detail = region("detail");
   if (!list) return;
@@ -109,7 +113,7 @@ let noteMarked = null; // a line of the notes is marked by hand, not in the pane
 function showMoment(detail, reading = false) {
   noteMarked?.classList.remove("at");
   noteMarked = null;
-  if (!S.at || S.at.id !== S.sel) return;
+  if (!S.at || S.at.id !== shownItem()?.id) return;
   let spot = detail.querySelector("mark.at");
   if (!spot && S.at.kind === "notes") {
     spot = [...detail.querySelectorAll(".summary li, .summary p, .summary h4")].find((line) => compact(line.textContent).includes(compact(S.at.quote))) || null;
@@ -300,7 +304,7 @@ function detailCard(item) {
   const renaming = titled && S.titleEdit?.id === item.id;
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
-    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}${item.mode === "meeting" ? ` <button type="button" class="link" data-action="open-item" data-id="${item.id}">Open</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
@@ -360,7 +364,7 @@ function detailCard(item) {
   const at = S.at?.id === item.id ? S.at : null;
   const text = segments.length
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices, { at: at?.kind === "said" ? at : null, play: Boolean(item.audio_path) })}</div>`
-    : `<div class="txt">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
+    : `<div class="txt lit-in" data-said="${item.id}">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
   const menu = [
     item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
@@ -570,7 +574,7 @@ async function loadAppLearned(revision) {
     S.appLearnedLoading = false;
   }
   if (S.page === "dictionary") updateDictionary();
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 function suggestionText(pair) {
@@ -601,7 +605,7 @@ async function answerAppLearned(index, add) {
   }
   if (add) showToast(`Added ${pair.written} to your dictionary`);
   if (S.page === "dictionary") updateDictionary();
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 function learnedCard(item) {
@@ -634,6 +638,7 @@ function deleteCard(item) {
 
 function player(item) {
   if (!item.audio_path) return "";
+  if (item.mode === "note" || item.mode === "meeting") return listenPlayer(item); // long ones: listen.js
   const peaks = S.peaks.get(item.id);
   const bars = (peaks || Array.from({ length: 56 }, () => 0.18))
     .map((v) => `<i style="height:${Math.max(8, Math.round(v * 100))}%"></i>`)

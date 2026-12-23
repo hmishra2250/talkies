@@ -103,6 +103,7 @@ function updateChat(focus = null) {
     loadChat(); // made private (or not) elsewhere, or a local model started: who answers now
   }
   const html = chatHtml();
+  box.dataset.nobody = S.chat.loaded && S.chat.unavailable && !S.chat.thread?.messages?.length ? "1" : "";
   const same = box.dataset.html === html && box.dataset.key === key;
   if (same && !focus) return;
   const typing = focus || chatFocus();

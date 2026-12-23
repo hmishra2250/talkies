@@ -82,7 +82,7 @@ const before = detailCard(second);
 H.routes["/api/meeting/join"] = () => ({ ok: true, transcript_id: 7 });
 H.routes["/api/transcripts/7"] = () => ({ ok: true, item: first });
 await joinParts(8, 7);
-return { before, plain: detailCard(first), same: detailCard(same), selected: S.sel,
+return { before, plain: detailCard(first), same: detailCard(same), selected: shownItem()?.id,
   sent: H.sent("/api/meeting/join").map((r) => r.body), toast: nodes.toast.textContent };
 """,
     )

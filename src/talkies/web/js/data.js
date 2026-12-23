@@ -190,9 +190,13 @@ function loadLive() {
   return liveRequest;
 }
 
-async function loadMeetings() {
-  const response = await getJson("/api/history?mode=meeting&limit=30");
-  S.meetings = response.items || [];
+async function loadMeetings({ append = false } = {}) {
+  const after = append ? S.olderMeetings : null;
+  const response = await getJson(`/api/history?${new URLSearchParams({ mode: "meeting", limit: "30", ...(after || {}) })}`);
+  S.meetings = [...(after ? S.meetings || [] : []), ...(response.items || [])];
+  S.olderMeetings = response.has_more && response.next_before_id
+    ? { before_id: String(response.next_before_id), ...(response.next_before_at ? { before_at: response.next_before_at } : {}) }
+    : null;
 }
 
 async function loadNotesModel({ fresh = false } = {}) {
@@ -210,6 +214,7 @@ async function refreshWritten(ids) {
   for (const id of ids) {
     try {
       const { item } = await getJson(`/api/transcripts/${id}`);
+      if (S.meeting?.id === id) S.meeting.item = item;
       for (const list of [S.hist.items, S.meetings || [], S.notes || []]) {
         const at = list.findIndex((candidate) => candidate.id === id);
         if (at >= 0) list[at] = item;
@@ -220,7 +225,7 @@ async function refreshWritten(ids) {
   }
   if (S.page === "home" && ids.length) await loadRecall(); // its decisions and action items
   if (S.page === "todos" && ids.length) await loadTodos().catch(() => {}); // the list stays as it was
-  if (["history", "meetings", "home", "todos"].includes(S.page)) updatePage();
+  if (["history", "meetings", "meeting", "home", "todos"].includes(S.page)) updatePage();
 }
 
 async function loadNotes() {

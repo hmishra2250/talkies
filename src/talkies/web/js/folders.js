@@ -57,7 +57,7 @@ async function moveToFolder(ids, folderId, name = "") {
     const response = await sendJson("/api/folders/move", "POST", { ids, folder_id: folderId });
     S.folders = response.folders || S.folders;
     const folder = S.folders.find((f) => f.id === folderId);
-    for (const item of S.hist.items) {
+    for (const item of new Set([...S.hist.items, ...(S.meetings || []), ...(S.meeting?.item ? [S.meeting.item] : [])])) {
       if (ids.includes(item.id)) {
         item.folder_id = folderId;
         item.folder = folder?.name || null;
@@ -71,7 +71,7 @@ async function moveToFolder(ids, folderId, name = "") {
     showToast(error.message, "error");
   }
   S.newFolder = null;
-  if (S.page === "history") updateHistory();
+  if (showsItem()) updateHistory();
 }
 
 async function chooseFolder(select, ids) {
@@ -107,7 +107,7 @@ async function makeFolder(name) {
 async function saveTitle(id, title) {
   try {
     const response = await sendJson(`/api/transcripts/${id}/title`, "POST", { title });
-    const before = S.hist.items.find((item) => item.id === id)?.folder_id;
+    const before = knownItem(id)?.folder_id;
     replaceItem(response.item);
     for (const list of [S.meetings || [], S.notes || []]) {
       const at = list.findIndex((candidate) => candidate.id === id);
