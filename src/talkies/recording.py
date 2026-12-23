@@ -40,6 +40,7 @@ class ActiveRecording:
     remote_silent: bool = False  # sustained digital silence after call playback
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
+    hearing: Any = None  # its wait for the microphone's first sound (hearing.Hearing)
     failure_stage: str = "capture_error"
     wall_seconds: float | None = None
     raw_words: int | None = None

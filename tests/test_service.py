@@ -21,7 +21,7 @@ class FakeRecorder:
 
     def start(self, path: Path, *, include_system_audio: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"RIFF" + b"0" * 100)
+        path.write_bytes(b"RIFF" + b"0" * 32 + b"data" + b"0" * 64)  # some sound, at once
         self.path = path
         self.system_audio = include_system_audio
 

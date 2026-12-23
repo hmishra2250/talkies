@@ -36,6 +36,7 @@ from . import (
     edits,
     field_watch,
     finishing,
+    hearing,
     importers,
     languages,
     live_speakers,
@@ -1383,8 +1384,10 @@ class TalkiesService:
         hands_free: bool = False,
         transform: str | None = None,
         event: calendars.Match | None = None,
+        asked: float | None = None,
     ) -> dict[str, Any]:
-        """Start recording. ``event``: the calendar event a meeting is (Join's), named at once."""
+        """Start recording. ``event``: the calendar event a meeting is (Join's), named at once.
+        ``asked``: when the key was pressed (time.monotonic()), for the log."""
 
         if mode not in VALID_MODES:
             raise ValueError(f"Unknown mode: {mode}")
@@ -1409,6 +1412,7 @@ class TalkiesService:
         started_at = datetime.now().astimezone()
         stamp = started_at.strftime("%Y-%m-%d_%H-%M-%S-%f")
         destination = data_dir() / "recordings" / f"{stamp}-{mode}.wav"
+        began = time.monotonic()
         microphone = self._recording_microphone()
         try:
             self._start_recorder(destination, mode, microphone)
@@ -1416,6 +1420,7 @@ class TalkiesService:
             if not self._microphone_gone(microphone):
                 raise
             self._record_with_default_microphone(destination, mode, microphone)
+            microphone = DEFAULT_MICROPHONE
         if mode == "meeting" and getattr(self.recorder, "system_source", None) == "tap":
             self._check_system_audio_permission()
         live = None
@@ -1546,12 +1551,6 @@ class TalkiesService:
         self._last_paste = None
         self._last_model_activity = time.monotonic()
         self.warm_model_in_background()
-        if mode != "meeting":
-            # In order on one thread: the cue is heard before the speakers go quiet.
-            if self.config.behavior.sound_cues:
-                self.speakers.play("start")
-            if self.config.behavior.mute_while_dictating:
-                self.speakers.mute()
         labels = {
             "dictation": (
                 f"Listening for {held[0]}…" if held else "Listening…",
@@ -1564,9 +1563,29 @@ class TalkiesService:
                 "With the selected text" if self.active.selection else "Nothing selected",
             ),
         }
-        notify(*labels[mode], urgency="low")
-        publish(self._recording_state())
+        # "Listening", its sound and the muted speakers come with the microphone's first sound.
+        self.active.hearing = hearing.Hearing(
+            self,
+            self.active,
+            microphone,
+            labels[mode],
+            began=began,
+            asked=asked,
+            publish=lambda state: publish(state),
+            notify=lambda *said, **how: notify(*said, **how),
+        )
+        self.active.hearing.begin()
         return self.status()
+
+    def use_builtin_microphone(self) -> dict[str, Any]:
+        """The pill's button while the microphone chosen is slow to open (hearing.py)."""
+
+        active = self.active
+        if active is None or active.hearing is None:
+            return {"ok": False, "error": "Nothing is being recorded"}
+        if active.hearing.opened:
+            return {"ok": False, "error": "The microphone has opened"}
+        return active.hearing.use_builtin()
 
     def _recording_microphone(self) -> str:
         """The device a recording opens: the one chosen in Settings, or Automatic's pick."""
@@ -2371,6 +2390,8 @@ class TalkiesService:
     def _recording_state(self) -> dict[str, Any]:
         active = self.active
         assert active is not None
+        if active.hearing is not None and active.hearing.waiting:
+            return active.hearing.pill(active.warning)
         kind = "handsfree" if active.hands_free else "live"
         meeting = (active.calendar or {}).get("title") or "Meeting"
         message = (
@@ -2621,14 +2642,17 @@ class TalkiesService:
         if reset:
             reset()
 
-    def stop(self, *, cancelled: bool = False) -> dict[str, Any]:
+    def stop(self, *, cancelled: bool = False, at_once: bool = False) -> dict[str, Any]:
+        """End the recording and do what it was for. ``at_once``: a time limit did, not the
+        user, so there is no last word to wait for."""
+
         if not self.active:
             raise RuntimeError("Nothing is being recorded")
         active = self.active
         if active.mode == "command":
             return self._finish_command(active, cancelled=cancelled)
         try:
-            return self._finish_recording(active, cancelled=cancelled)
+            return self._finish_recording(active, cancelled=cancelled, at_once=at_once)
         except Exception as exc:
             # Capture, decoding and post-processing can all fail. Once the writer has
             # stopped, make surviving audio visible immediately, without waiting for
@@ -2746,10 +2770,14 @@ class TalkiesService:
             "status": "failed",
         }
 
-    def _finish_recording(self, active: ActiveRecording, *, cancelled: bool) -> dict[str, Any]:
+    def _finish_recording(
+        self, active: ActiveRecording, *, cancelled: bool, at_once: bool
+    ) -> dict[str, Any]:
         """Stop, transcribe, clean, save, paste and say so: stage by stage in finishing.py."""
 
-        return finishing.finish(self, active, cancelled=cancelled, publish=publish, notify=notify)
+        return finishing.finish(
+            self, active, cancelled=cancelled, publish=publish, notify=notify, at_once=at_once
+        )
 
     def _spoken_edit(
         self,
@@ -4286,10 +4314,14 @@ class TalkiesService:
         chose one. The recording is not kept; history keeps the instruction and the result.
         """
 
+        clock = time.perf_counter()
+        if not cancelled:
+            hearing.last_word(self, active)
+        if active.hearing is not None:
+            active.hearing.stop()
         self.speakers.restore()
         if self.config.behavior.sound_cues:
             self.speakers.play("stop")
-        clock = time.perf_counter()
         try:
             path = self.recorder.stop()
         finally:
@@ -6988,6 +7020,7 @@ class TalkiesService:
                     str(request.get("mode", "dictation")),
                     hands_free=bool(request.get("hands_free")),
                     transform=str(request["transform"]) if request.get("transform") else None,
+                    asked=request.get("asked"),
                 )
             if command == "transform":
                 name = str(request.get("name") or "")
@@ -7027,7 +7060,9 @@ class TalkiesService:
             if command == "join_meeting":
                 return self.join_meeting()
             if command == "stop":
-                return self.stop()
+                return self.stop(at_once=request.get("source") == "limit")
+            if command == "use_builtin_mic":
+                return self.use_builtin_microphone()
             if command == "cancel":
                 return self.stop(cancelled=True)
             if command == "hands_free":
@@ -7375,6 +7410,8 @@ class Daemon:
                 # keys were then, whatever they have done while this waited its turn.
                 said = getattr(listener[0], "current", None)
                 request["hands_free"] = said.hands_free if said else listener[0].machine.locked
+                if said:
+                    request["asked"] = said.when
             response = self.service.handle(request)
             if action not in {"start", "record_note"} or not isinstance(response, dict):
                 return None

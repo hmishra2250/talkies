@@ -18,6 +18,11 @@ The CLI remains cheap enough for the GNOME fallback shortcut. The daemon owns re
 starts the X11 hold-key listener, starts the localhost dashboard, serves a `0600` Unix socket under
 the Talkies runtime directory, and warms the speech model when recording starts.
 
+Between the recorder's start and the microphone's first sound, `hearing.py` says what is true: the
+pill reads "Listening", and the start sound plays, only when a sample that isn't zero is in the file.
+`edges.py` watches the file for that, and for the end of the last word once the key is let go. No
+microphone is opened before a recording asks for it.
+
 What happens once the key is let go is in `finishing.py`, one stage after another: stop the recorder,
 transcribe, clean, rewrite, save, paste, say so. `finish()` lists them in order, with every way a
 recording can end early. A `CleanupProfile` (`cleanup.py`) holds every choice about the words, and

@@ -1,0 +1,197 @@
+"""What the user is told between a recording's start and its first sound, and the last word.
+
+A recorder that has started isn't hearing yet: a Bluetooth headset can take seconds to switch its
+microphone on. Until sound arrives (edges.Opening) the pill says that the microphone is being
+opened. "Listening", the start sound and the muted speakers come with the first sound. When that
+takes long, the pill names the microphone and offers the computer's own, for this recording only.
+No microphone is held open beforehand to save the wait.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from . import edges
+from .audio import DEFAULT_MICROPHONE, AudioError, builtin_microphone, input_devices
+
+if TYPE_CHECKING:
+    from .daemon import TalkiesService
+    from .recording import ActiveRecording
+
+LOG = logging.getLogger(__name__)
+
+NOT_OPEN = "The microphone hadn’t opened yet"
+
+
+def growing_wav(active: ActiveRecording) -> edges.GrowingWav:
+    """The recording's file, to read what is new in it."""
+
+    channels = 2 if active.mode == "meeting" else active.channels
+    return edges.GrowingWav(active.path, sample_rate=active.sample_rate, channels=channels)
+
+
+class Hearing:
+    """One recording's wait for its microphone. ``began`` is when its recorder was asked to
+    start, and ``asked`` when the key was pressed (time.monotonic(), like all of these)."""
+
+    def __init__(
+        self,
+        service: TalkiesService,
+        active: ActiveRecording,
+        microphone: str,
+        said: tuple[str, str],
+        *,
+        began: float,
+        asked: float | None,
+        publish: Callable[[dict[str, Any]], None],
+        notify: Callable[..., None],
+    ) -> None:
+        self._service, self._active = service, active
+        self._microphone = microphone
+        self._said = said  # the notification once it listens
+        self._publish, self._notify = publish, notify
+        self._asked = began if asked is None else asked
+        self._ready = time.monotonic()  # when the recorder had started
+        self._began = began
+        self._name = ""  # the microphone's, once it is slow
+        self._instead: dict[str, Any] | None = None  # the one offered in its place
+        self._opening = self._watch(began)
+
+    def _watch(self, began: float) -> edges.Opening:
+        return edges.Opening(
+            growing_wav(self._active), heard=self._heard, slow=self._slow, began=began
+        )
+
+    @property
+    def opened(self) -> bool:
+        """Whether anything has been heard, looking once more if not."""
+
+        return self._opening.sounding()
+
+    @property
+    def waiting(self) -> bool:
+        return self._opening.took is None
+
+    def begin(self) -> None:
+        if not self._opening.sounding():
+            self._publish(self.pill())
+        self._opening.start()
+
+    def stop(self) -> None:
+        """The recording ends: nothing more is said or played from here."""
+
+        self._opening.stop()
+
+    def pill(self, warning: str | None = None) -> dict[str, Any]:
+        return {
+            "kind": "work",
+            "message": warning or f"Opening {self._name or 'the microphone'}",
+            "action": "use_builtin_mic" if self._instead else "",
+        }
+
+    def _heard(self, took: float) -> None:
+        service, active = self._service, self._active
+        now = time.monotonic()
+        # Where the wait went, when somebody says Talkies was slow to start: a busy computer
+        # takes long over the first two, a headset over the last.
+        LOG.info(
+            "First sound id=%s %.2f s after it was asked for (%.2f s until it was begun, "
+            "%.2f s to start the recorder, %.2f s for the microphone)",
+            active.capture_id,
+            now - self._asked,
+            self._began - self._asked,
+            self._ready - self._began,
+            max(0.0, now - self._ready),
+        )
+        behavior = service.config.behavior
+        if active.mode != "meeting":
+            # In order on one thread: the cue is heard before the speakers go quiet.
+            if behavior.sound_cues:
+                service.speakers.play("start")
+            if behavior.mute_while_dictating:
+                service.speakers.mute()
+        self._publish(service._recording_state())
+        self._notify(*self._said, urgency="low")
+
+    def _slow(self) -> None:
+        # Listing the microphones takes a moment, and the first sound mustn't wait for it.
+        threading.Thread(target=self._name_it, name="talkies-slow-microphone", daemon=True).start()
+
+    def _name_it(self) -> None:
+        try:
+            devices = input_devices()
+        except Exception:  # noqa: BLE001 - without a list it is "the microphone"
+            LOG.debug("Listing the microphones failed", exc_info=True)
+            return
+        # Not for a meeting: its recorder also has the call, which mustn't be cut.
+        other = builtin_microphone(devices) if self._active.mode != "meeting" else None
+
+        def say() -> None:
+            self._name = _label(devices, self._microphone)
+            if other is not None and other["value"] != self._microphone:
+                self._instead = other
+            LOG.info("The microphone is slow to open id=%s", self._active.capture_id)
+            self._publish(self.pill(self._active.warning))
+
+        self._opening.unless_heard(say)
+
+    def use_builtin(self) -> dict[str, Any]:
+        """Leave the microphone that hasn't opened for the computer's own: the same recording, in
+        the same file, which has nothing in it yet. The one chosen in Settings stays chosen."""
+
+        service, active = self._service, self._active
+        if active.mode == "meeting":
+            return {"ok": False, "error": "A meeting's microphone can't be changed"}
+        other = self._instead or builtin_microphone(input_devices())
+        if other is None or other["value"] == self._microphone:
+            return {"ok": False, "error": "There is no other microphone to use"}
+        self._opening.stop()
+        if self._opening.sounding():  # it opened as the button was pressed
+            if not self._opening.told:
+                self._heard(self._opening.took or 0.0)
+            return {"ok": False, "error": "The microphone has opened"}
+        LOG.info("Recording id=%s with the built-in microphone instead", active.capture_id)
+        service.recorder.abandon()
+        if growing_wav(active).new():
+            # Silence was written, and what reads along has read it. The file begins again, and
+            # they would miss its first words: the whole of it is transcribed at the end.
+            service._stop_words(active)
+            if active.live is not None:
+                active.live.cancel()
+                active.live = None
+        self._began = time.monotonic()
+        self._instead = None
+        try:
+            service._start_recorder(active.path, active.mode, other["value"])
+            self._microphone, self._name = other["value"], other["label"]
+        except AudioError:
+            service._start_recorder(active.path, active.mode, self._microphone)
+            raise
+        finally:
+            self._ready = time.monotonic()
+            self._opening = self._watch(self._began)
+            self.begin()
+        return service.status()
+
+
+def _label(devices: list[dict[str, Any]], microphone: str) -> str:
+    if microphone == DEFAULT_MICROPHONE:
+        return ""
+    return next((device["label"] for device in devices if device["value"] == microphone), "")
+
+
+def last_word(service: TalkiesService, active: ActiveRecording) -> float:
+    """Go on recording until the word being said is over; the seconds that took (edges). A key
+    pressed again wants the next recording, and isn't kept waiting."""
+
+    if active.hearing is not None and not active.hearing.opened:
+        return 0.0
+    keys = service.hotkeys
+    took = edges.last_word(
+        growing_wav(active), hurry=lambda: getattr(keys, "waiting", False) is True
+    )
+    return took or 0.0

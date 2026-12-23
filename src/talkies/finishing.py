@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, nano, questions
+from . import edits, hearing, nano, questions
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .injector import AccessibilityRequired, InjectionError
@@ -151,11 +151,17 @@ def finish(
     cancelled: bool,
     publish: Callable[[dict[str, Any]], None],
     notify: Callable[..., None],
+    at_once: bool = False,
 ) -> Response:
-    """Everything after the key is let go. The returns before the last are the ways a recording
+    """Everything after the key is let go (``at_once``: or after a time limit, which waits for
+    no last word). The returns before the last are the ways a recording
     ends without a text to save and paste."""
 
     run = Finish(service, active, cancelled, publish, notify)
+    if not (at_once or cancelled or run.mode == "meeting"):
+        waited = hearing.last_word(service, active)
+        if waited:
+            run.timing["last_word"] = waited
     capture = stop_capture(run)
     if isinstance(capture, dict):
         return capture  # no audio at all, which History says
@@ -175,7 +181,9 @@ def finish(
         if _withdrawn(run, words, profile):
             return take_back(run, capture, words)  # "... never mind"
         what = "Cleanup returned no text" if active.raw_words else "No speech recognized"
-        if active.warning == MIC_SILENT:
+        if active.hearing is not None and not active.hearing.opened:
+            what = hearing.NOT_OPEN
+        elif active.warning == MIC_SILENT:
             what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
     rewrite = rewrite_for_app(run, words, profile)
@@ -201,6 +209,8 @@ def stop_capture(run: Finish) -> Capture | Response:
 
     service, active = run.service, run.active
     service._stop_words(active)  # at once: no words after the key is let go
+    if active.hearing is not None:
+        active.hearing.stop()  # or the start sound could follow the stop
     service.speakers.restore()  # the user's audio comes back while Talkies transcribes
     if service.config.behavior.sound_cues and active.mode != "meeting":
         service.speakers.play("stop")
@@ -278,6 +288,9 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     )
     active.path.unlink(missing_ok=True)
     recording_sidecar(active.path).unlink(missing_ok=True)
+    if active.hearing is not None and not active.hearing.opened:
+        run.publish({"kind": "quiet", "message": hearing.NOT_OPEN})
+        return
     run.publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
 
 

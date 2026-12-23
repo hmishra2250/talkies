@@ -25,7 +25,7 @@ SLOW_SECONDS = 0.3
 # (cjpais/Handy issue 1983) lost the end of 1 in 20 dictations with 350 ms and most with none.
 TAIL_SECONDS = 0.35
 QUIET_SECONDS = 0.1  # this long without speech, and the last word is over
-RESTED_SECONDS = 0.25  # quiet for this long when the key is let go: nothing to wait for
+RESTED_SECONDS = 0.15  # quiet for this long when the key is let go: nothing to wait for
 _BLOCK_SECONDS = 0.02
 _LOOK_BACK_SECONDS = 5.0  # how much of the recording says what speech and quiet sound like here
 
@@ -73,8 +73,9 @@ class Opening:
     """Waits for a recording's first sound, on a thread of its own.
 
     ``heard`` is called once, with the seconds it took; ``slow`` once if that is over
-    SLOW_SECONDS. Neither after stop(). Sound is a sample that isn't zero: a microphone being
-    switched on, or muted by a switch, delivers exact zeros, and any other is never that quiet.
+    SLOW_SECONDS. Neither after stop(), which waits for one under way. Sound is a sample that
+    isn't zero: a microphone being switched on, or muted by a switch, delivers exact zeros, and
+    any other is never that quiet.
     """
 
     POLL_SECONDS = 0.01
@@ -91,15 +92,38 @@ class Opening:
         self._on_heard, self._on_slow = heard, slow
         self.began = time.monotonic() if began is None else began
         self.took: float | None = None  # seconds to the first sound, once it has come
+        self.told = False  # heard() has been called
         self._stopped = threading.Event()
+        self._telling = threading.RLock()  # held while something is said about the opening
         self._thread = threading.Thread(target=self._run, name="talkies-opening", daemon=True)
 
     def start(self) -> None:
-        self._thread.start()
+        """Begin to wait. If sound has come already, ``heard`` is called before this returns."""
+
+        if self.sounding():
+            self._tell_heard()
+        else:
+            self._thread.start()
 
     def stop(self) -> None:
-        """No more calls; one under way may still finish."""
+        """No more calls once this returns."""
+
         self._stopped.set()
+        with self._telling:
+            pass
+
+    def unless_heard(self, say: Callable[[], None]) -> None:
+        """Say something that is only true while nothing has been heard yet."""
+
+        with self._telling:
+            if self.took is None and not self._stopped.is_set():
+                say()
+
+    def _tell_heard(self) -> None:
+        with self._telling:
+            if not self._stopped.is_set():
+                self.told = True
+                self._on_heard(self.took or 0.0)
 
     def sounding(self) -> bool:
         """Whether sound has come, looking once more if it hadn't."""
@@ -112,13 +136,12 @@ class Opening:
         told = False
         while not self._stopped.is_set():
             if self.sounding():
-                if not self._stopped.is_set():
-                    self._on_heard(self.took or 0.0)
+                self._tell_heard()
                 return
             waited = time.monotonic() - self.began
             if not told and waited >= SLOW_SECONDS:
                 told = True
-                self._on_slow()
+                self.unless_heard(self._on_slow)
             # A muted microphone may never sound: don't look 100 times a second for an hour.
             self._stopped.wait(self.POLL_SECONDS if waited < 3 else 0.1)
 
