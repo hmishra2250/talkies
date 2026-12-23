@@ -33,6 +33,7 @@ from urllib.parse import urlparse
 from . import macos_window
 from .companion import PRESETS
 from .config import runtime_dir, state_dir
+from .overlay import clock_text
 from .platform import python_command
 
 LOG = logging.getLogger("talkies.app")
@@ -90,8 +91,9 @@ def hold_hint(binding: str | None) -> str:
     return f"Hold {key} to dictate, double-tap for hands-free"
 
 
-def elapsed_label(started_at: str | None, now: datetime | None = None) -> str:
-    """``m:ss`` since an ISO timestamp from the daemon, or "" when unknown."""
+def elapsed_label(started_at: str | None, now: datetime | None = None, *, away: float = 0.0) -> str:
+    """``m:ss`` since an ISO timestamp from the daemon, less ``away`` seconds paused, or ""
+    when unknown."""
 
     if not started_at:
         return ""
@@ -100,8 +102,7 @@ def elapsed_label(started_at: str | None, now: datetime | None = None) -> str:
     except ValueError:
         return ""
     current = now or datetime.now(start.tzinfo)
-    seconds = max(0, int((current - start).total_seconds()))
-    return f"{seconds // 60}:{seconds % 60:02d}"
+    return clock_text((current - start).total_seconds() - away)
 
 
 # The shell's look, kept as data so the design system can swap values without touching logic.
@@ -114,6 +115,7 @@ MENU_BAR_SYMBOLS: dict[str, tuple[str, str]] = {
     "ready": ("talkies", "waveform"),
     "recording": ("talkies.live", "mic.fill"),
     "hands_free": ("talkies.live", "mic.fill"),
+    "paused": ("pause.circle", "waveform"),  # the microphone is off: nothing is the live colour
     "transcribing": ("talkies.work", "waveform"),
     "loading": ("talkies.work", "waveform"),
     "permission": ("exclamationmark.triangle", "waveform"),
@@ -136,6 +138,8 @@ MENU_TEXT: dict[str, tuple[str, str]] = {
     "hands_free": ("Listening hands-free", "Listening hands-free. Press {key} to finish."),
     "note": ("Recording a voice note", "Recording a voice note…"),
     "meeting": ("Recording a meeting", "Recording a meeting…"),
+    "paused_note": ("Voice note paused", "Voice note paused. Nothing is being recorded."),
+    "paused_meeting": ("Meeting paused", "Meeting paused. Nothing is being recorded."),
     "transcribing": ("Transcribing", "Transcribing…"),
     "loading": ("Loading the speech model", "Loading the speech model…"),
     "permission": ("Talkies needs permission", "Talkies needs permission. Open the menu."),
@@ -172,7 +176,8 @@ class MenuState:
     available: bool = False  # the daemon answers requests
     mode: str | None = None
     needs_permission: bool = False
-    elapsed: str = ""  # m:ss since the recording began, shown after the title
+    elapsed: str = ""  # m:ss recorded so far, shown after the title
+    paused: bool = False  # recording, but capturing nothing until it is resumed
 
     @property
     def icon(self) -> str:
@@ -233,13 +238,19 @@ def menu_state(
         mode = status.get("mode") or "dictation"
         kind = "hands_free" if status.get("hands_free") else "recording"
         text = mode if mode in {"note", "meeting"} else kind
+        paused = bool(status.get("paused"))
+        if paused:
+            kind, text = "paused", f"paused_{mode}"
         return _state(
             kind,
             text,
             key=key,
             app=str(status.get("app") or status.get("app_name") or ""),
-            elapsed=elapsed_label(status.get("started_at"), now),
+            elapsed=clock_text(float(status.get("recorded") or 0.0))
+            if paused
+            else elapsed_label(status.get("started_at"), now, away=float(status.get("away") or 0)),
             recording=True,
+            paused=paused,
             available=True,
             mode=mode,
         )
@@ -332,6 +343,10 @@ def mode_request(state: MenuState, mode: str) -> dict[str, str]:
     if state.recording and state.mode == mode:
         return {"command": "stop"}
     return {"command": "start", "mode": mode}
+
+
+def pause_request(state: MenuState) -> dict[str, str]:
+    return {"command": "resume" if state.paused else "pause"}
 
 
 def is_local_url(url: str | None) -> bool:
@@ -839,6 +854,12 @@ def menu_items(
     if state.recording:
         verb = "Stop and Paste" if state.mode == "dictation" else "Stop and Save"
         add(verb, "primary:", enabled=usable)
+        if state.mode in {"note", "meeting"}:
+            add(
+                "Resume Recording" if state.paused else "Pause Recording",
+                "togglePause:",
+                enabled=usable,
+            )
         add("Cancel Recording", "cancelRecording:", key="\x1b", modifiers="none", enabled=usable)
     else:
         add("Start Dictation", "primary:", enabled=usable)
@@ -1525,6 +1546,9 @@ def _define_ui() -> Callable[..., int]:  # noqa: C901 - one place for all the Ap
 
         def cancelRecording_(self, _sender):  # noqa: N802
             self.core.dispatch({"command": "cancel"})
+
+        def togglePause_(self, _sender):  # noqa: N802
+            self.core.dispatch(pause_request(self.core.state()))
 
         def toggleNote_(self, _sender):  # noqa: N802
             self.core.dispatch(mode_request(self.core.state(), "note"))

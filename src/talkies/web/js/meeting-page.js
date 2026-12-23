@@ -16,19 +16,20 @@ function updateMeetings() {
       : `Talkies ${live.detected ? "noticed a call" : "watches for Zoom, Teams, Meet and other calls"}, and keeps the transcript on ${where()}.`;
   }
   if (acts) {
-    acts.innerHTML = live.active
-      ? `<button type="button" class="btn pri" data-action="mtg-stop">Stop and save</button>`
+    const html = live.active
+      ? `${pauseButton(Boolean(live.paused))}<button type="button" class="btn pri" data-action="mtg-stop">Stop and save</button>`
       : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} call` : "Record meeting"}</button>`;
+    if (acts.dataset.html !== html) acts.innerHTML = acts.dataset.html = html; // a poll keeps the focus
   }
   if (live.active) {
     const title = region("mtg-title");
-    if (title) title.innerHTML = `<span class="live-dot"></span>${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`;
+    if (title) title.innerHTML = `${recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`;
     const brief = region("mtg-brief");
     if (brief) brief.innerHTML = live.brief ? briefCard(live.brief, "Before this meeting") : "";
     const clock = region("mtg-clock");
     if (clock) {
       const pending = Number(live.pending_seconds || 0);
-      clock.textContent = `${fmtDur(live.elapsed)}${pending >= 4 ? `, catching up ${Math.round(pending)} s` : ""}`;
+      clock.textContent = `${live.paused ? "Paused at " : ""}${fmtDur(live.elapsed)}${pending >= 4 ? `, catching up ${Math.round(pending)} s` : ""}`;
     }
     const lines = region("mtg-lines");
     if (lines) {

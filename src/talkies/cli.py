@@ -40,6 +40,7 @@ from .install import (
     user_setup_needed,
 )
 from .mcp_install import CLIENTS as MCP_CLIENTS
+from .overlay import clock_text
 from .platform import IS_MACOS, python_command
 from .store import TranscriptStore
 from .writeup import DEFAULT_TEMPLATE
@@ -984,6 +985,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--mode", choices=["dictation", "note", "meeting", "command"], default="dictation"
     )
     subparsers.add_parser("stop", help="stop, transcribe, and deliver the active recording")
+    subparsers.add_parser(
+        "pause", help="pause the meeting or voice note being recorded: nothing is captured"
+    )
+    subparsers.add_parser("resume", help="go on recording the paused meeting or voice note")
     context = subparsers.add_parser(
         "context",
         help="the meeting so far, for an AI assistant: paste, copy or print it",
@@ -1522,6 +1527,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": "toggle", "mode": args.command}
     elif args.command == "start":
         request = {"command": "start", "mode": args.mode}
+    elif args.command in {"pause", "resume"}:
+        return _pause(args.command)
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
     elif args.command == "context":
@@ -1597,6 +1604,21 @@ def main(argv: list[str] | None = None) -> int:
         print(_context_summary(response))
         return 0
     return print_response(response, quiet=False)
+
+
+def _pause(command: str) -> int:
+    """`talkies pause` and `talkies resume`. Neither starts Talkies: there would be nothing
+    to pause."""
+
+    response = send_request({"command": command}, autostart=False)
+    if not response.get("ok"):
+        return print_response(response, quiet=False)
+    recorded = clock_text(float(response.get("recorded") or 0.0))
+    if response.get("paused"):
+        print(f"Paused at {recorded}. Nothing is captured until `talkies resume`.")
+    else:
+        print(f"Recording again, from {recorded}.")
+    return 0
 
 
 def _print_chat(thread: dict[str, Any] | None) -> None:

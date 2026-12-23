@@ -56,6 +56,7 @@ const S = {
   askMtg: { question: "", phase: "", result: null, error: "" },
   askWith: "claude",
   // A meeting's chat: the one on screen (chatPanel), its thread, and what is being asked.
+  pausing: false, // Pause or Resume was pressed and hasn't answered yet
   chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
   chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
   notesModel: undefined, // the model that writes up meetings: null when none is running
