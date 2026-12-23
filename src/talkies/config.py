@@ -138,6 +138,9 @@ class BehaviorConfig:
     # per meeting each, and never recorded without a click.
     meeting_reminder: bool = True
     spoken_commands: bool = True
+    # "Camel case user id", "dash dash dry run" and "src slash index dot ts" are written as code
+    # (spoken_code.py). Off by default in the user's own cleanup; the Exact cleanup has it on.
+    spoken_code: bool = False
     # Drop hesitation sounds (um, uh, er, hmm) from transcripts.
     remove_fillers: bool = True
     # "Scratch that", "never mind" and "2, actually 3" take back what was just said (not in
@@ -267,6 +270,7 @@ SWITCHES = (
     "spoken_edits",
     "spoken_lists",
     "spoken_commands",
+    "spoken_code",
     "spell_vocabulary",
     "context_awareness",
     "learn_from_edits",
@@ -484,6 +488,7 @@ press_enter_command = true
 # Say only "change Tuesday to Wednesday", "delete that" or "make that a list" to edit the
 # dictation you just pasted (within 2 minutes, in the same app).
 spoken_edits = false
+spoken_code = false
 # Spoken lists ("First, ... Second, ...", "bullet point ...") are written as lists.
 spoken_lists = true
 # Leave out "you know", "I mean", filler "like" and words said twice (not in meetings).

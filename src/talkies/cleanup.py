@@ -95,6 +95,10 @@ class CleanupProfile:
     """
 
     spoken_commands: bool = False  # "new line", "comma"
+    spoken_code: bool = False  # "dash dash dry run", "snake case user id" (spoken_code.py)
+    # Names as the project in front spells them, for a project the user has allowed
+    # (project_terms.py). On its own it reads nothing.
+    project_names: bool = False
     remove_fillers: bool = False
     remove_verbal_tics: bool = False
     backtrack: bool = False
@@ -120,6 +124,8 @@ class CleanupProfile:
         dictation, own_words = mode == "dictation", mode != "meeting"
         return cls(
             spoken_commands=behavior.spoken_commands and own_words,
+            spoken_code=behavior.spoken_code and dictation,
+            project_names=dictation,
             remove_fillers=behavior.remove_fillers,
             remove_verbal_tics=behavior.remove_verbal_tics and own_words,
             backtrack=behavior.backtrack and own_words,
@@ -133,3 +139,37 @@ class CleanupProfile:
             styles=config.styles if dictation else None,
             transforms=config.transforms if dictation else {},
         )
+
+
+# Exact: the words as spoken. ``replace(profile, **EXACT)`` makes any profile exact.
+#
+# Every other level trades a little risk for smoother prose, and in an instruction to a coding
+# agent that is the wrong trade: "like" may be the operator, "delete that" the task, "um" the
+# unit, and "first ... second ..." an order of work that must not come out as a list. So nothing
+# here guesses which words were meant, and no model sees them. What stays are the things that
+# write what was said the way it is written:
+#
+# - spoken_commands: "comma" and "new line" are commands; talked about ("the word comma") they
+#   stay words, and "literal comma" insists (spoken_marks.py);
+# - spoken_code: "dash dash dry run", "snake case user id" (spoken_code.py);
+# - project_names: "auth provider dot tsx", in a project the user has allowed (project_terms.py);
+# - spell_vocabulary: the user's own dictionary, which corrects the recogniser, not the speaker.
+#
+# Not named here, so as the user has them: replacements (their dictionary too), and "press enter"
+# at the end, which is a key press and not cleanup.
+EXACT: dict[str, Any] = {
+    "spoken_commands": True,
+    "spoken_code": True,
+    "project_names": True,
+    "spell_vocabulary": True,
+    "remove_fillers": False,
+    "remove_verbal_tics": False,
+    "backtrack": False,
+    "spoken_lists": False,
+    "context_awareness": False,
+    "spoken_edits": False,
+    "polish": False,
+    "snippets": {},
+    "styles": None,
+    "transforms": {},
+}
