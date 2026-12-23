@@ -393,12 +393,12 @@ def test_without_a_pill_the_question_is_a_notification(talkies, pill, notices) -
     assert after(talkies, asked)["answer"] == "keep both"
 
 
-def test_talkies_does_not_restart_itself_under_a_question(talkies, pill) -> None:
+def test_the_speech_model_stays_loaded_while_a_question_waits(talkies, pill) -> None:
     talkies.config.transcription.model_idle_timeout_seconds = 1
     talkies._last_model_activity = 0.0
-    assert talkies.should_recycle_model(now=1e9) is True
+    assert talkies.should_release_model(now=1e9) is True
     read(talkies, pill)
-    assert talkies.should_recycle_model(now=1e9) is False
+    assert talkies.should_release_model(now=1e9) is False
 
 
 def test_a_paste_that_would_fail_does_not_matter_to_an_answer(talkies, pill, monkeypatch) -> None:
