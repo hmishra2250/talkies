@@ -171,8 +171,15 @@ async function onClick(event) {
       updateHistory(); // last, as it may scroll to where a search found the words
       break;
     case "hist-more":
-      await loadHistory({ append: true });
-      updateHistory();
+      {
+        const shown = S.hist.items.length;
+        const byKey = document.activeElement === target;
+        await loadHistory({ append: true });
+        updateHistory();
+        // By keyboard: on at the first of those that came, not after the last of them.
+        const next = byKey && S.hist.items[shown];
+        if (next) region("list").querySelector(`[data-action="select"][data-id="${next.id}"]`)?.focus({ preventScroll: true });
+      }
       break;
     case "copy":
       if (item) await copyItem(item);
@@ -618,6 +625,8 @@ function onInput(event) {
     S.tpl[kind.slice(4)] = event.target.value;
   } else if (kind === "mode-text") {
     S.modeDraft[event.target.dataset.key] = event.target.value;
+  } else if (kind === "calendar-ics") {
+    S.calAddress = event.target.value;
   } else if (kind === "option-text") {
     S.optDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "dict-query") {
@@ -883,7 +892,7 @@ async function onSubmit(event) {
   if (calendarForm) {
     event.preventDefault();
     const address = String(new FormData(calendarForm).get("address") || "").trim();
-    if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
+    if (address) await setCalendar("calendar_ics", address);
     return;
   }
   const misspelled = event.target.closest('[data-form="misspelled"]');
@@ -922,6 +931,7 @@ async function onSubmit(event) {
 }
 
 function onKey(event) {
+  if (rowKey(event)) return;
   if (event.target.dataset.input !== "draft") return;
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {

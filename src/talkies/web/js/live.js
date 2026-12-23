@@ -89,7 +89,7 @@ function updateLive() {
     if (clock) clock.textContent = `${live.paused ? "Paused at " : ""}${fmtDur(live.elapsed)}`;
     for (const [name, html] of [["lp-dot", recordingDot(live.paused)], ["lp-pause", pauseButton(Boolean(live.paused), { small: true })]]) {
       const place = region(name);
-      if (place && place.dataset.html !== html) place.innerHTML = place.dataset.html = html;
+      draw(place, html);
     }
     const lines = region("lp-lines");
     if (lines) {

@@ -125,6 +125,7 @@ const S = {
   replacing: null, // { id, action }: a corrected text, and what would replace it once agreed to
   again: null, // { id, offered, modes, mode }: Transcribe again for the item shown (again.js)
   spoken: null, // { id, mode, why }: its rewrite didn't come, and the words as spoken are offered
+  calAddress: "", // Settings' calendar address as typed, before saving
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
 

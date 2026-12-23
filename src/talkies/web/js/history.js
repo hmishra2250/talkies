@@ -7,7 +7,7 @@ function updateHistory() {
   const detail = region("detail");
   if (!list) return;
   const filterSlot = region("filter");
-  if (filterSlot) filterSlot.innerHTML = filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: S.hist.filter });
+  if (filterSlot) draw(filterSlot, filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: S.hist.filter }));
   renderTools();
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   const page = narrow() && S.reading && item;
@@ -15,46 +15,49 @@ function updateHistory() {
   detail.hidden = narrow() && !page;
   const filesSlot = '<div data-region="files"></div>';
   if (!S.hist.loaded) {
-    list.innerHTML = '<p class="empty">Loading…</p>';
-    detail.innerHTML = "";
+    draw(list, '<p class="empty">Loading…</p>');
+    draw(detail, "", { now: true });
     return;
   }
   if (S.hist.error) {
-    list.innerHTML = `<p class="empty">Couldn’t load history: ${esc(S.hist.error)}</p>`;
-    detail.innerHTML = "";
+    draw(list, `<p class="empty">Couldn’t load history: ${esc(S.hist.error)}</p>`);
+    draw(detail, "", { now: true });
     return;
   }
   if (!S.hist.items.length) {
-    list.innerHTML = `${filesSlot}<p class="lead">${
+    draw(list, `${filesSlot}<p class="lead">${
       S.hist.query || S.hist.filter !== "all"
         ? "Nothing matches."
         : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
-    }</p><p class="lead">${chooseFileButton()}</p>`;
+    }</p><p class="lead">${chooseFileButton()}</p>`);
     paintFiles();
-    detail.innerHTML = "";
+    draw(detail, "", { now: true });
     return;
   }
+  const stop = (item || S.hist.items[0]).id; // the row that Tab comes to
   const groups = [];
   for (const entry of S.hist.items) {
     const label = dayLabel(entry.created_at);
     if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
     groups[groups.length - 1][1].push(entry);
   }
-  list.innerHTML =
+  draw(
+    list,
     filesSlot +
     groups
       .map(
         ([label, items], i) =>
           `<div class="day">${esc(label)}${i ? "" : chooseFileButton()}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
-            .map((entry) => histRow(entry, { selectable: true }))
+            .map((entry) => histRow(entry, { selectable: true, stop: entry.id === stop }))
             .join("")}</div>`,
       )
       .join("") +
-    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
+    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : ""),
+  );
   paintFiles();
   const shownId = detail.dataset.shown;
   if (S.multi.size > 1) {
-    detail.innerHTML = bulkCard();
+    draw(detail, bulkCard(), { now: shownId !== "" }); // "": it is there already, a folder's name perhaps being typed
     detail.dataset.shown = "";
     return;
   }
@@ -63,7 +66,7 @@ function updateHistory() {
   const same = String(item?.id) === shownId;
   const top = same ? detail.querySelector(".det")?.scrollTop : 0;
   const reading = same && document.activeElement?.matches?.(".at");
-  detail.innerHTML = item ? detailCard(item) : "";
+  draw(detail, item ? detailCard(item) : "", { now: !same });
   updateChat(chatting);
   loadAgain(item);
   // The pane fades in when it shows another item; a redraw of the same one leaves it as it was,
@@ -79,6 +82,20 @@ function updateHistory() {
   if (item) showMoment(detail, reading);
 }
 
+// The list is one stop for Tab, which goes on to the item shown beside it: the arrow keys, Home
+// and End move among its rows, and Enter opens one.
+function rowKey(event) {
+  const row = event.target.closest?.('[data-action="select"]');
+  if (!row || event.metaKey || event.ctrlKey || event.altKey) return false;
+  const rows = [...region("list").querySelectorAll('[data-action="select"]')];
+  const at = rows.indexOf(row);
+  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  if (next === undefined) return false;
+  event.preventDefault();
+  rows[Math.max(0, Math.min(rows.length - 1, next))]?.focus();
+  return true;
+}
+
 // A transcript with no times, with the words a citation quotes marked where they are.
 function markQuote(text, quote) {
   const found = quote && text.match(new RegExp(quote.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")));
@@ -87,14 +104,19 @@ function markQuote(text, quote) {
   return `${esc(text.slice(0, found.index))}<mark class="at">${esc(found[0])}</mark>${esc(text.slice(end))}`;
 }
 
+let noteMarked = null; // a line of the notes is marked by hand, not in the pane's HTML
+
 // The line a citation opened the item at, brought into view once: later redraws leave the
 // reader where they have scrolled to. ``reading``: it had the focus when the pane was redrawn.
 function showMoment(detail, reading = false) {
+  noteMarked?.classList.remove("at");
+  noteMarked = null;
   if (!S.at || S.at.id !== S.sel) return;
   let spot = detail.querySelector("mark.at");
   if (!spot && S.at.kind === "notes") {
     spot = [...detail.querySelectorAll(".summary li, .summary p, .summary h4")].find((line) => compact(line.textContent).includes(compact(S.at.quote))) || null;
     spot?.classList.add("at");
+    noteMarked = spot;
   }
   if (!spot || !(S.at.fresh || reading)) return;
   // Beside the list, a search's match leaves the focus where it is: in the search or on the row.
@@ -124,7 +146,7 @@ function markFound([before, match, after]) {
   return `${esc(before)}<mark class="at">${esc(match)}</mark>${esc(after)}`;
 }
 
-function histRow(item, { selectable = false, link = false } = {}) {
+function histRow(item, { selectable = false, stop = false, link = false } = {}) {
   const failed = item.status === "failed";
   const text = failed ? recoveryTitle(item) : compact(item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
@@ -143,7 +165,7 @@ function histRow(item, { selectable = false, link = false } = {}) {
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
   const attrs = selectable
-    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
+    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
     : `data-action="open-item" data-id="${item.id}"`;
   return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span>${words}</span><span class="tm">${esc(when)}</span></button>`;
 }

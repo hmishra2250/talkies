@@ -20,13 +20,13 @@ function updateMeetings() {
     const html = live.active
       ? `${pauseButton(Boolean(live.paused))}<button type="button" class="btn pri" data-action="mtg-stop">Stop and save</button>`
       : `<button type="button" class="btn pri" data-action="mtg-start">${live.detected ? `Record ${esc(live.detected)} call` : "Record meeting"}</button>`;
-    if (acts.dataset.html !== html) acts.innerHTML = acts.dataset.html = html; // a poll keeps the focus
+    draw(acts, html);
   }
   if (live.active) {
     const title = region("mtg-title");
-    if (title) title.innerHTML = `${recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`;
+    if (title) draw(title, `${recordingDot(live.paused)}${esc(live.mode === "note" ? "Voice note" : meetingTitle(live))}`);
     const brief = region("mtg-brief");
-    if (brief) brief.innerHTML = live.brief ? briefCard(live.brief, "Before this meeting") : "";
+    if (brief) draw(brief, live.brief ? briefCard(live.brief, "Before this meeting") : "");
     const clock = region("mtg-clock");
     if (clock) {
       const pending = Number(live.pending_seconds || 0);
@@ -55,23 +55,25 @@ function updateMeetings() {
   } else {
     const idle = region("mtg-idle");
     if (idle) {
-      idle.innerHTML =
+      draw(
+        idle,
         (live.detected
           ? `<div class="sh"><h2>${esc(live.detected)} call in progress</h2></div><div class="grp pad"><p class="dim" style="margin:0">Record it to get a live transcript you can hand to Claude or ChatGPT mid-call.</p></div>`
-          : "") + upcomingCard(live.upcoming);
+          : "") + upcomingCard(live.upcoming),
+      );
     }
   }
   const pastRegion = region("mtg-past");
   if (pastRegion) {
     const items = S.meetings || [];
-    pastRegion.innerHTML = items.length
+    draw(pastRegion, items.length
       ? `<div class="grp">${items
           .map((item) => {
             const said = esc(item.status === "failed" ? recoveryTitle(item) : compact(item.text) || "No speech");
             return `<button type="button" class="row" data-action="open-item" data-id="${item.id}"><span>${meetingWords(item, said)}</span><span class="tm">${esc(shortWhen(item.created_at))}</span></button>`;
           })
           .join("")}</div>`
-      : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`;
+      : `<p class="note" style="margin:0">No meetings yet. ${mac() ? "Choose Record Meeting in the menu bar, or press the button above." : "Run <code>talkies meeting</code>, or press the button above."}</p>`);
   }
   updateAskMeetings();
   updateChat();

@@ -36,7 +36,7 @@ function paintUpdates() {
   const shown = S.page === "settings" && region("updates");
   if (!shown) return;
   const scrolled = region("update-notes")?.scrollTop || 0;
-  shown.innerHTML = updateRows();
+  draw(shown, updateRows());
   if (scrolled && region("update-notes")) region("update-notes").scrollTop = scrolled;
   showUpdates();
 }

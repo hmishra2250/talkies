@@ -5,8 +5,9 @@
    Usage: node web_harness.js index.html scenario.js. The scenario is the body of an async function
    that gets H (this harness) and sees the scripts' top-level names (S, go, load, ...); whatever it
    returns is printed as JSON. Only what they touch is modelled: elements keep their HTML as
-   a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
-   it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
+   a string, and querySelector finds an element by its data attributes (and name) by looking for
+   its tag in it, with the value a field is drawn with. As in a browser, an element whose HTML is
+   replaced takes the focus with it when the focused one was inside. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
 
    HARNESS_HASH is the address's fragment at load (the windows pass the dashboard key there:
    "#t=<key>&page=<page>"); H.storage is the tab's sessionStorage, and each request records its
@@ -46,24 +47,43 @@ class El {
     return this._html;
   }
   set innerHTML(html) {
+    if (this.contains(document.activeElement) && document.activeElement !== this) document.activeElement = document.body;
     this._html = String(html);
     this.children.clear();
   }
+  contains(node) {
+    return node === this || [...this.children.values()].some((child) => child.contains(node));
+  }
   querySelector(selector) {
-    const match = selector.match(/^\[data-(region|input)="([^"]+)"\]$/);
-    if (!match) return null;
-    if (this._html.includes(`data-${match[1]}="${match[2]}"`)) {
-      if (!this.children.has(selector)) {
-        const tag = match[1] === "input" && /<textarea[^>]*data-input/.test(this._html) ? "textarea" : "div";
-        this.children.set(selector, new El(tag));
-      }
-      return this.children.get(selector);
+    // One element by its attributes, or by those of the form it is in and its own.
+    const own = selector.split("] ").at(-1);
+    if (!/^(\[(data-[a-z-]+|name)="[^"]*"\])+$/.test(own)) return null;
+    const attributes = [...own.matchAll(/\[([^\]]+)\]/g)].map((match) => match[1]);
+    const open = [...this._html.matchAll(/<([a-z0-9]+)\b(?:[^>"]|"[^"]*")*>/g)].find((tag) => attributes.every((one) => tag[0].includes(` ${one}`)));
+    if (open) {
+      const key = open.index;
+      if (!this.children.has(key)) this.children.set(key, this.element(open));
+      return this.children.get(key);
     }
     for (const child of this.children.values()) {
       const found = child.querySelector(selector);
       if (found) return found;
     }
     return null;
+  }
+  element(open) {
+    const child = new El(open[1]);
+    const plain = (text) => text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+    for (const [, name, value] of open[0].matchAll(/ data-([a-z-]+)="([^"]*)"/g)) {
+      child.dataset[name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = plain(value);
+    }
+    child.disabled = / disabled[ >]/.test(open[0]);
+    child.name = open[0].match(/ name="([^"]*)"/)?.[1] || "";
+    const drawn = open[1] === "textarea"
+      ? this._html.slice(open.index + open[0].length).split("</textarea>")[0]
+      : open[0].match(/ value="([^"]*)"/)?.[1] || "";
+    if (["textarea", "input"].includes(open[1])) child.value = child.defaultValue = plain(drawn);
+    return child;
   }
   querySelectorAll() {
     return this.fields;
@@ -145,6 +165,11 @@ const document = {
     return byId.get(selector);
   },
   addEventListener() {},
+  createElement(tag) {
+    const made = new El(tag);
+    made.content = made; // a template's
+    return made;
+  },
 };
 
 const windowListeners = {};

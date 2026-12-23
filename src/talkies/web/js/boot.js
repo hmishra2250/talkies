@@ -26,11 +26,11 @@ function boot() {
   });
   nodes.page.addEventListener("click", onClick);
   nodes.page.addEventListener("input", onInput);
-  nodes.page.addEventListener("submit", onSubmit);
   nodes.page.addEventListener("keydown", onKey);
   nodes.page.addEventListener("change", onChange);
   nodes.banner.addEventListener("click", onClick);
   listenForFiles();
+  watchTyping();
   window.addEventListener("hashchange", () => {
     if (takeKey()) {
       // A new key: everything the old one was refused is asked for again. A refusal still

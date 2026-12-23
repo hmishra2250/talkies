@@ -58,7 +58,7 @@ function hasUnsavedWork() {
   if (S.tpl.open && (S.tpl.name.trim() || S.tpl.instructions.trim() || S.tpl.sections.trim())) return true;
   if (S.tpl.editing) return true;
   if ((S.fold.open || S.fold.editing != null) && S.fold.name.trim()) return true;
-  if (S.newFolder?.name.trim() || S.titleEdit) return true;
+  if (S.newFolder?.name.trim() || S.titleEdit || S.calAddress.trim()) return true;
   if ((S.dest.open || S.dest.editing) && (S.dest.name.trim() || S.dest.url || S.dest.token)) return true;
   // A question about past meetings is not work: asking it again costs nothing.
   const fields = nodes.page.querySelectorAll('form[data-form]:not([data-form="ask-meetings"]):not([data-form="chat"]) input, form[data-form] textarea');

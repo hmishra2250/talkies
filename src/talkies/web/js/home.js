@@ -62,11 +62,11 @@ function mountPage() {
 function updatePage() {
   const page = S.page;
   if (page === "home") updateHome();
-  else if (page === "insights") nodes.page.innerHTML = insightsPage();
-  else if (page === "notes") nodes.page.innerHTML = notesPage();
-  else if (page === "settings") nodes.page.innerHTML = settingsPage();
-  else if (page === "modes") nodes.page.innerHTML = modesPage();
-  else if (page === "left") nodes.page.innerHTML = leftPage();
+  else if (page === "insights") draw(nodes.page, insightsPage());
+  else if (page === "notes") draw(nodes.page, notesPage());
+  else if (page === "settings") draw(nodes.page, settingsPage());
+  else if (page === "modes") draw(nodes.page, modesPage());
+  else if (page === "left") draw(nodes.page, leftPage());
   else if (page === "history") updateHistory();
   else if (page === "dictionary") {
     updateDictionary();
@@ -75,30 +75,6 @@ function updatePage() {
   else if (page === "shortcuts") updateShortcuts();
   else if (page === "meetings") updateMeetings();
   else if (page === "live") updateLive();
-}
-
-function region(name) {
-  return nodes.page.querySelector(`[data-region="${name}"]`);
-}
-
-// Regions drawn again only when what they show has changed, so a poll never takes the focus, a
-// menu being used or a screen reader's place with it.
-const painted = new WeakMap();
-
-function paint(name, html) {
-  const el = region(name);
-  if (!el || painted.get(el) === html) return el;
-  const active = document.activeElement;
-  const had = Boolean(el.contains?.(active)) && active !== el;
-  const { focus, action, id } = (had && active.dataset) || {};
-  el.innerHTML = html;
-  painted.set(el, html);
-  if (had) {
-    const same = focus ? `[data-focus="${focus}"]` : action ? `[data-action="${action}"]${id ? `[data-id="${id}"]` : ""}` : "";
-    const next = (same && el.querySelector(same)) || el.querySelector("button, a[href], select, input, textarea") || region("step-title");
-    next?.focus();
-  }
-  return el;
 }
 
 /* Home: start something, then what your meetings left you with, then what you said. A new
