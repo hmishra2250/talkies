@@ -26,6 +26,7 @@ from functools import lru_cache
 
 from .project_terms import everyday_word, one_of
 from .text import (
+    _letters,
     _squash,
     apply_vocabulary,
     common_word,
@@ -93,7 +94,7 @@ def find(
     already = _already_right(replacements, vocabulary)
     forms: dict[str, dict[str, _Use]] = {name: {} for name, _ in names}
     taken = {squashed(name) for name, _ in names} | refused
-    _single_words(words, names, forms, taken)
+    _single_words(words, names, forms, taken, pause)
     pause()
     _phrases(items, words, names, forms, refused, pause)
     offers = []
@@ -101,7 +102,7 @@ def find(
         uses = [use for use in forms[name].values() if not already(use.written, name)]
         if offer := _offer(name, source, uses, words):
             offers.append(offer)
-    offers += _guesses(words, taken | _keys(forms))
+    offers += _guesses(words, taken | _keys(forms), pause)
     offers.sort(key=lambda offer: (-offer.repairs, -sum(form.count for form in offer.forms)))
     return offers[:limit]
 
@@ -344,42 +345,63 @@ def _single_words(
     names: list[tuple[str, str]],
     forms: dict[str, dict[str, _Use]],
     taken: set[str],
+    pause: Callable[[], object],
 ) -> None:
     """The single words that are likely one of the names: the nearest name, if one is."""
 
-    keys = [(squashed(name), name) for name, _ in names]
-    by_length: dict[int, list[tuple[str, str]]] = defaultdict(list)
-    for key, name in keys:
-        by_length[len(key)].append((key, name))
-    for heard, use in words.uses.items():
+    by_sound: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    by_length: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
+    for name, _ in names:
+        key = squashed(name)
+        by_sound[_sound(key)].append((key, name))
+        by_length[len(key)].append((key, name, _letters(key)))
+    for index, (heard, use) in enumerate(words.uses.items()):
+        if not index % 50:
+            pause()
         letters = squashed(heard)
         if letters in taken or len(letters) < 4 or not _LATIN.fullmatch(heard):
             continue
-        odd = _odd(heard)
-        if not odd and use.count < WRONG:
+        same = by_sound.get(_sound(letters), ())
+        if _odd(heard):
+            near = [(key, name) for key, name in same if _same_name(letters, key)]
+            near += _nearly(letters, by_length)
+        elif use.count >= WRONG:
+            # An ordinary word has to sound the same and look it: "reddish" for Redis, not "open"
+            # for OpenAI.
+            near = [
+                (key, name)
+                for key, name in same
+                if not key.startswith(letters) and _alike(letters, key) >= 0.8
+            ]
+        else:
             continue
-        best, score = "", 0.0
-        for length in range(len(letters) - 3, len(letters) + 4):
-            for key, name in by_length.get(length, ()):
-                if not set(letters[:3]) & set(key[:3]) and _sound(letters) != _sound(key):
-                    continue
-                if key.startswith(letters) and _inflected(letters, key):
-                    pass  # "Kubernete": the name itself ends so
-                elif _inflected(letters, key):
-                    continue
-                fits = (
-                    _same_name(letters, key)
-                    if odd
-                    # An ordinary word has to sound the same and look it: "reddish" for Redis,
-                    # not "open" for OpenAI.
-                    else _sound(letters) == _sound(key)
-                    and not key.startswith(letters)
-                    and _alike(letters, key) >= 0.8
-                )
-                if fits and (alike := _alike(letters, key)) > score:
-                    best, score = name, alike
-        if best:
-            forms[best][heard] = use
+        # "Kubernete" is Kubernetes, which itself ends so; "Vercels" is no misspelling of Vercel.
+        near = [
+            (key, name)
+            for key, name in near
+            if key.startswith(letters) or not _inflected(letters, key)
+        ]
+        if near:
+            best = max(near, key=lambda pair: _alike(letters, pair[0]))
+            forms[best[1]][heard] = use
+
+
+def _nearly(
+    letters: str, by_length: Mapping[int, list[tuple[str, str, int]]]
+) -> list[tuple[str, str]]:
+    """The names all but the same, whatever they sound like: "Kriya" for Priya."""
+
+    mine = _letters(letters)
+    found = []
+    for length in range(len(letters) - 2, len(letters) + 3):
+        for key, name, theirs in by_length.get(length, ()):
+            # 0.8 alike is 0.4 of the letters of both; comparing them costs far more than this.
+            most = min(
+                len(letters) - (mine & ~theirs).bit_count(), length - (theirs & ~mine).bit_count()
+            )
+            if most >= 0.4 * (len(letters) + length) - 1e-9 and _same_name(letters, key):
+                found.append((key, name))
+    return found
 
 
 # "Is to" says nothing about Istio.
@@ -487,7 +509,7 @@ def _shown(forms: list[Form]) -> tuple[Form, ...]:
 # ---- names nobody has spelled yet ----------------------------------------------------------------
 
 
-def _guesses(words: _Words, taken: set[str]) -> list[Offer]:
+def _guesses(words: _Words, taken: set[str], pause: Callable[[], object]) -> list[Offer]:
     """Words that are no word and come back in several spellings that sound the same."""
 
     odd = [
@@ -501,7 +523,9 @@ def _guesses(words: _Words, taken: set[str]) -> list[Offer]:
         by_sound[_sound(key)].append(key)
     used: set[str] = set()
     offers = []
-    for seed in odd:
+    for index, seed in enumerate(odd):
+        if not index % 50:
+            pause()
         if seed in used or words.uses[seed].count < WRONG:
             continue
         near = by_sound[_sound(seed)]

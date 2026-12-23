@@ -564,6 +564,22 @@ offered, never the words. On a Mac it needs Accessibility (as
 pasting does); on Linux, AT-SPI (see [Screen context](#screen-context)). Suggestions wait in
 memory until answered and are gone after a restart.
 
+Some names come out differently every time: Tomasz as "Tomash", "Tomaz" and "to mash". Those need
+their misspellings in the dictionary too, not only the name. The Dictionary page looks for them
+under **Talkies keeps misspelling these**: at most ten names, each with the forms Talkies wrote, how
+often, and a tick for each. Correct the spelling where it is only a guess, press **Add**, or **Not
+this one**, which is remembered. It starts from your dictionary, your own fixes and a list of
+well-known developer tools, and then from words that are no English word and come back in several
+spellings. A name is offered once it came up in three dictations on two days. A form made of
+ordinary words ("read is" for Redis) is not ticked: added, it changes those words everywhere. A name
+that is always heard as the same ordinary word can't be found this way, nor can ticket numbers.
+
+This reads your dictations and voice notes in History, on this computer: never meetings, private or
+discarded items, or what was brought over from another app. It looks when you open the page and,
+with **Learns from your fixes** on, once a day after a dictation, to tell you that there is a list
+(the notification names no word). Without the system's word list, which many Linux systems leave
+out, it finds only names it knows the spelling of, and ticks fewer forms.
+
 **Copy** puts saved text on the clipboard; paste it into the desired application. **Discard**
 keeps an item in History, marked discarded, but it no longer counts in your stats (Home and
 Insights), and Ask about your meetings, MCP and the dictionary's counts leave it out; its files
@@ -1290,6 +1306,7 @@ Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whispe
 | Calendar address copy (when you use one) | `~/.local/state/talkies/calendar/` |
 | Meeting chats; the empty folder each chat's CLI runs in | `~/.local/state/talkies/chats/`; `~/.local/state/talkies/chat-sessions/` |
 | Names from the projects you allow (0600); the folders asked about | `~/.local/state/talkies/projects/`; `~/.local/state/talkies/project-folders.json` |
+| Misspelled names you turned down (0600) | `~/.local/state/talkies/dictionary-offers.json` |
 | Where you dragged the pill, per screen | `~/.local/state/talkies/pill-position` |
 | Logs (macOS) | `~/Library/Logs/talkies/` |
 
