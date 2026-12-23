@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# For release.yml: make a draft release of TAG on GitHub with every file in FOLDER, or bring the
+# draft that is there up to date (the workflow run again). A release already published is never
+# touched, and nothing is published here.
+#
+#   scripts/release-draft.sh TAG FOLDER NOTES
+set -euo pipefail
+
+TAG="${1:?}" FOLDER="${2:?}" NOTES="${3:?}"
+[[ -s "$FOLDER/SHA256SUMS.txt" ]] || { echo "no SHA256SUMS.txt in $FOLDER" >&2; exit 1; }
+preview=()
+title="Talkies ${TAG#v}"
+if [[ "$TAG" == *-* ]]; then
+  preview=(--prerelease)
+  title="Talkies ${TAG%%-*}"
+  title="${title/ v/ } ${TAG#*-}"
+  title="${title/preview./preview }"
+fi
+if state="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+  [[ "$state" == true ]] || { echo "$TAG is published already: its files stay as they are" >&2; exit 1; }
+  # Only the files: the owner may have edited the notes.
+  gh release upload "$TAG" --clobber "$FOLDER"/*
+  echo "Updated the draft's files for $TAG"
+else
+  gh release create "$TAG" --draft --verify-tag ${preview[@]+"${preview[@]}"} \
+    --title "$title" --notes-file "$NOTES" "$FOLDER"/*
+  echo "Drafted $title. Read it, then publish it on GitHub."
+fi
