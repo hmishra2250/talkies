@@ -58,6 +58,19 @@ def test_a_stumble_is_still_said_once(said: str, written: str) -> None:
     assert remove_verbal_tics(said) == written
 
 
+def test_a_sign_said_twice_is_no_stumble() -> None:
+    signs = "dash hyphen minus slash backslash dot equals star colon plus underscore ampersand pipe"
+    for sign in signs.split():
+        said = f"I I think the the line needs {sign} {sign} here"
+        assert remove_verbal_tics(said) == f"I think the line needs {sign} {sign} here"
+
+
+def test_a_flag_said_aloud_survives_the_tics() -> None:
+    said = "Run npm test dash dash dry run"
+    assert normalize_text(said, tics=True) == said
+    assert normalize_text(said, tics=True, code=True) == "Run npm test --dry-run"
+
+
 # ---- lists ---------------------------------------------------------------------------------------
 
 

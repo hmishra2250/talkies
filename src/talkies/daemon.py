@@ -171,6 +171,7 @@ from .overlay import (
 )
 from .platform import IS_MACOS
 from .project_folder import FrontProject
+from .project_terms import WrittenBefore
 from .project_words import ProjectWords
 from .recording import (
     MIC_SILENT,
@@ -3890,25 +3891,61 @@ class TalkiesService:
             finally:
                 self._last_model_activity = time.monotonic()
         metadata = {key: value for key, value in metadata.items() if key != "_loaded_now"}
-        text = self._clean_retranscription(item, raw_text)
+        names: list[tuple[str, str]] = []
+        text = self._clean_retranscription(item, raw_text, names)
         if not text.strip():
             publish({"kind": "error", "message": "No speech recognized", "detail": "Audio saved"})
             raise NoTranscriptError(
                 "No speech recognized. The recording and previous text are unchanged."
             )
+        if self._names_written(item) is not None:  # History marks them, as after a dictation
+            named = [pair for pair in dict.fromkeys(names) if pair[1] in text]
+            metadata = {**metadata, "project_words": named}
         return self._save_retranscription(item, path, raw_text, text, metadata)
 
-    def _clean_retranscription(self, item: dict[str, Any], raw_text: str) -> str:
-        """As it was cleaned the first time: in its mode, with the settings of now."""
-
+    def _profile_of(self, item: dict[str, Any]) -> CleanupProfile:
         chosen = modes.of_row(json.loads(str(item.get("metadata_json") or "{}")), self.config)
-        profile = modes.of_recording(chosen, self.config, item["mode"])
-        return self._cleaned(raw_text, profile, app_name=item.get("app_name"))
+        return modes.of_recording(chosen, self.config, item["mode"])
 
-    def _cleaned(self, raw_text: str, profile: CleanupProfile, *, app_name: str | None) -> str:
+    def _names_written(self, item: dict[str, Any]) -> WrittenBefore | None:
+        """The names of a project it was spelled with: the project isn't read again."""
+
+        if not self._profile_of(item).project_names:
+            return None
+        noted = json.loads(str(item.get("metadata_json") or "{}")).get("project_words")
+        return self.project_words.written_before(noted, str(item.get("text") or ""))
+
+    def _clean_retranscription(
+        self,
+        item: dict[str, Any],
+        raw_text: str,
+        names: list[tuple[str, str]] | None = None,
+    ) -> str:
+        """As it was cleaned the first time: in its mode, with the settings of now. The names
+        written as in the project it was dictated into are added to ``names``."""
+
+        return self._cleaned(
+            raw_text,
+            self._profile_of(item),
+            app_name=item.get("app_name"),
+            before=self._names_written(item),
+            changed=names,
+        )
+
+    def _cleaned(
+        self,
+        raw_text: str,
+        profile: CleanupProfile,
+        *,
+        app_name: str | None,
+        before: WrittenBefore | None = None,
+        changed: list[tuple[str, str]] | None = None,
+    ) -> str:
         """All of ``profile``'s cleanup but the model's, for text that isn't being dictated."""
 
-        text = self._normalised(raw_text, profile, app_name=app_name)
+        text = self._normalised(
+            raw_text, profile, app_name=app_name, before=before, changed=changed
+        )
         if profile.press_enter_command:
             text, _submit = take_submit_command(text)  # never presses keys
         if profile.snippets:
@@ -3924,11 +3961,12 @@ class TalkiesService:
         app_name: str | None,
         context: list[str] | None = None,
         front: FrontProject | None = None,
+        before: WrittenBefore | None = None,
         changed: list[tuple[str, str]] | None = None,
     ) -> str:
         """What was recognised, cleaned as ``profile`` says; its snippets come later, once a
-        closing "press enter" is off. The names written as the project in ``front`` spells them
-        are added to ``changed``."""
+        closing "press enter" is off. The names written as the project in ``front`` spells them,
+        or as they were written ``before``, are added to ``changed``."""
 
         return normalize_text(
             raw_text,
@@ -3955,6 +3993,7 @@ class TalkiesService:
             mentions=profile.file_mentions,
             leave=self.config.project_words_off,
             changed=changed,
+            before=before,
         )
 
     @staticmethod
