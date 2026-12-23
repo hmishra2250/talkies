@@ -7,6 +7,7 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -179,6 +180,36 @@ def test_the_licence_list_names_each_package_and_library_and_reports_the_unknown
     assert "beta 2.0: BSD License" in text and "gamma 3.0: not stated" in text
     assert "libavcodec-1a2b3c4d.so.62.28.103: FFmpeg, LGPL" in text and "dav1d, BSD-2" in text
     assert "talkies-local" not in text
+
+
+def test_an_install_from_source_gets_the_library_versions_in_uv_lock(tmp_path) -> None:
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("needs uv")
+    said = tmp_path / "said"
+    # The real uv reads the lock; the install itself is only written down, with its constraints.
+    fake = tmp_path / "bin/uv"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/bash\n[[ "$1" == tool ]] || exec "{uv}" --offline "$@"\n'
+        f'echo "$*" > "{said}"\n'
+        'while [[ $# -gt 0 ]]; do [[ "$1" != --constraints ]] || '
+        f'cat "$2" >> "{said}"; shift; done\n'
+    )
+    fake.chmod(0o755)
+    path = f"{fake.parent}:{os.environ['PATH']}"
+    done = _script("install-tool.sh", "--managed-python", PATH=path)
+    assert done.returncode == 0, done.stderr
+    command, *constraints = said.read_text().splitlines()
+    assert command.startswith("tool install --force --managed-python --python 3.12")
+    held = {
+        p["name"]: p["version"] for p in tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    }
+    assert f"huggingface-hub=={held['huggingface-hub']}" in {c.split(" ;")[0] for c in constraints}
+    assert not any(c.startswith(("talkies", "-e", ".")) for c in constraints)
+    for script in ("install.sh", "install-macos.sh"):
+        text = (ROOT / "scripts" / script).read_text()
+        assert "\nscripts/install-tool.sh" in text and "uv tool install" not in text
 
 
 def test_the_test_runner_gives_every_file_to_exactly_one_share() -> None:
