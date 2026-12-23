@@ -430,8 +430,7 @@ with its own cleanup, shortcut and, if you like, a rewrite by a model. More:
 - **Edit text with** (Settings › AI editing): who does Command Mode, transforms, a mode's rewrite,
   Rewrite by app and Polished. A model on your computer (Ollama or LM Studio) by default, or Claude
   Code or Codex on the plan you already pay for. Choosing one shows exactly what it sends and waits
-  for you to confirm. Measured on a Mac for a short edit: Claude Code about 2.5–3 seconds, Codex
-  about 7 seconds. The pill shows the edit working, with a Cancel button.
+  for you to confirm. The pill shows the edit working, with a Cancel button.
 
 </details>
 
@@ -544,56 +543,53 @@ Where everything lives: [Files and folders](docs/guide.md#files-and-folders).
 
 ## Speech models
 
-The defaults were chosen from the measurements below: **36 dictations by one speaker, the author**
-(20 minutes, median 24 s), and synthesized clips of 5, 15 and 60 seconds. The references are
-**Wispr Flow's own transcripts** of those dictations, not human corrections, so the word errors
-measure agreement with Wispr. They are counted after fillers ("um", "uh") are taken out, as
-Talkies does by default. Each model ran in a fresh process. One speaker and 36 clips is a small
-sample: treat differences of a point or two as unsettled.
+Dictation uses **Parakeet TDT 0.6B v3**: on a Mac on the GPU (MLX), on Linux on the processor in
+8-bit weights (ONNX Runtime). On Linux with an NVIDIA GPU, English uses **Whisper small.en** on
+that instead. Parakeet v3 on public recordings, against human transcripts:
 
-On an Apple Silicon Mac (M5, 16 GB):
+| | Mac (M5, 16 GB) | Linux laptop, on the processor |
+| --- | --- | --- |
+| Word errors, 373 clips of technical sentences and dictation | 8.9% | 11.1% |
+| Word errors, 500 clips of ordinary speech, 100 of them Indian English | 4.2% | 5.5% |
+| Word errors, four AMI meetings (1.7 hours), where people talk over each other | 33.8% | 41.7% |
+| Time for a clip under 15 s, median of 76 timings | 0.13 s | 0.41 s |
+| 95 of 100 of them took at most | 0.15 s | 0.49 s |
 
-| Model | Word errors | Time, dictation under 15 s | Median dictation | Load |
-| --- | --- | --- | --- | --- |
-| Parakeet TDT 0.6B v3, GPU (MLX): **default** | **7.1%** | 0.16 s | 0.36 s | 1.2 s |
-| Parakeet TDT 0.6B v2, GPU (MLX): the default before | 9.3% | 0.14 s | 0.31 s | 0.7 s |
-| Whisper small.en, CPU (int8) | 9.8% | 0.98 s | 1.33 s | 0.6 s |
-
-On a Linux laptop (RTX 4070 Laptop GPU, 28 threads), times for the 5, 15 and 60 s clips:
-
-| Model | Word errors | 5 s | 15 s | 60 s |
-| --- | --- | --- | --- | --- |
-| Whisper small.en, GPU (CUDA): **default for English with a GPU** | 9.8% | 0.17 s | 0.31 s | 1.06 s |
-| Whisper large-v3-turbo, GPU (CUDA) | 9.0% | 0.36 s | 0.45 s | 1.46 s |
-| Parakeet TDT 0.6B v3, CPU (ONNX int8): **default without a GPU** | 9.9% | 0.34 s | 0.83 s | 3.53 s |
-| Whisper small.en, CPU (int8) | 10.5% | 1.22 s | 1.43 s | 3.53 s |
+The times are the model's alone: 19 clips, each timed four times. The Linux ones used eight threads,
+where Talkies uses four unless you choose more. The sets, the rules and other models are in the
+[speech recognizer research record](docs/research/on-device-asr/README.md).
 
 <details>
 <summary>Notes on these numbers, memory, and other languages</summary>
 
-- On the Mac, v3 disagreed least with the references, 7.05% against v2's 9.34%, but v2 was a
-  little faster. Much of that gap is one 23-second clip that v2 truncated to 8 of its 53 words;
-  without it, v3 is at 7.15% and v2 at 7.89%. v2 also writes numbers in words ("forty-eight")
-  where v3 writes digits.
-- On Linux with a GPU, `small.en` is the fastest, but `large-v3-turbo` made fewer errors.
-- The same v3 made 7.1% word errors on the Mac and 9.9% on Linux. What causes the gap was not
-  measured: the runtime (MLX against ONNX Runtime), the platform and the precision of the weights
-  all differ.
+- Linux makes more mistakes than the Mac because of the 8-bit weights: with the full ones, on the
+  same clips, it was level (8.7% and 3.9%). Those are 2.6 GB on disk, not 0.7, and took 2.7 GB of
+  memory, not 1.
+- With an NVIDIA GPU, English goes to `small.en` because it was faster in the one comparison made,
+  on a laptop with an RTX 4070: 0.17 s against v3's 0.34 s on the processor for 5 s of speech, and
+  1.1 s against 3.5 s for a minute. On 36 dictations by one speaker, the author, it differed as
+  often from Wispr Flow's text of them (9.8% of the words against 9.9%).
+- On a Mac, v3 replaced v2 after the same 36 dictations: it differed from Wispr Flow's text in
+  7.1% of the words, v2 in 9.3% and `small.en` in 9.8%, and v2 had cut one dictation to 8 of its 53
+  words. That is agreement with another app, not a count of mistakes. On the public clips above, v2
+  made fewer mistakes than v3 on the 373 (9.5% against 10.8%), about as many on the 500 (4.1%
+  against 4.2%), and more on the Indian English among them (12.1% against 10.5%). That was before a
+  fix to recordings over 25 s, which the table includes.
 - v3 knows 25 European languages; v2 only English. Other European languages use v3 with or
   without a GPU, and other languages (or `language = ""`, any language) use Whisper `small`.
-- For Hindi and Hinglish, Settings suggests Qwen3-ASR 0.6B. On the MUCS Hindi-English test set
-  Whisper `small` made 98% word errors (80 clips) and Qwen3-ASR 54.5% (200 clips); on
+- For Hindi and Hinglish, Settings suggests Qwen3-ASR 0.6B. On a Mac, Whisper `small` made 98%
+  word errors on the MUCS Hindi-English test set (80 clips) and Qwen3-ASR 54.5% (200 clips); on
   conversational Hinglish (CoSHE), 87% (10 clips) against 19.8% (40 clips). It is a download you
   choose: a Hindi setup from before keeps Whisper until you pick Qwen3-ASR.
-- Whisper on the CPU keeps about eight cores busy while it transcribes; Parakeet on the CPU about
-  two. Parakeet on the Mac holds about 1.3 GB idle and 2 GB at its peak; on the CPU (ONNX int8)
-  about 1 GB. Parakeet on the Mac runs in the Talkies process; on Linux the speech model has a
-  process of its own, which ends when the model has been idle for a while. None uses the CPU while
-  idle.
+- Over 48 short clips on a 10-core Mac, Whisper on the processor kept about eight cores busy and
+  Parakeet v2 about two. Over 934 clips one after another, Parakeet v3 took at most 2.6 GB of memory
+  on the Mac and 1 GB on Linux, and held 2 GB and 0.8 GB at the end. On the Mac it runs in the
+  Talkies process; on Linux the speech model has a process of its own, which ends when the model
+  has been idle for a while. None uses the CPU while idle.
 - Meetings can use another model than dictation (Settings › Meetings › **Transcribe meetings
   with**): on Linux with a GPU, Whisper `small.en` for quick dictation and Parakeet v3 for
-  meetings. On three of the author's calls (52 minutes), Whisper `small.en` as recorded on Linux
-  got 22.7% of the words wrong, and Parakeet v3 on the Mac 9.9%; these are scored against a
+  meetings. On three of the author's calls (52 minutes in all), Whisper `small.en` as recorded on
+  Linux got 22.7% of the words wrong, and Parakeet v3 on the Mac 9.9%; these are scored against a
   consensus of recognizers, not human references, and v3 on Linux (ONNX) was not scored.
 - An install from before v3 keeps dictating with v2 until v3 is downloaded; Home and the menu bar
   offer **Download the better speech model**, and Talkies moves to it between dictations without
@@ -605,14 +601,14 @@ Other measured results, each with its scope:
 
 | What | Result | Measured on |
 | --- | --- | --- |
-| Dictionary spelling for Parakeet | word errors 6.8% → 5.8% (Parakeet v2) | 48 synthesized clips; over 2,453 real dictations it changed 11 transcripts, all for the better |
+| Dictionary spelling for Parakeet | word errors 6.8% → 5.8% (Parakeet v2) | 48 synthesized clips with 15 names and terms as the dictionary; over the author's 2,453 dictations in Wispr Flow it changed 11, each read and found right |
 | Names as shown on screen | restored 40 of 42 names, one wrong change | a synthetic test with one letter of a shown name changed; over 2,423 Wispr Flow dictations it changed one, of unclear benefit |
 | Verbal-tic removal | 94% of the words removed were ones Wispr Flow removed too | Wispr Flow's cleanup of 2,453 dictations |
 | Speaker separation, Nemotron (`speaker_separation = "auto"`) against the classic way, before Silero filled its gaps | diarization error 8.82% → 5.36% | six AMI meetings it was developed on (ES2004a–c, IS1009a–c); its settings were chosen on them |
 | The same, on meetings not used for any choice | 10.93% → 9.01% | four other AMI meetings (TS3003a–d) |
 | Silero listening in the gaps between Nemotron's turns (on) | missed speech 9.96% → 8.87%, diarization error 12.32% → 11.59%; 5.36% → 5.24% on the six above | four AMI meetings kept back for this check (EN2002a–d), run once; on them the classic way scores 23.35% |
-| Transcribing your mic and the call separately (`behavior.separate_channels`, off) | words said over each other kept: 36% → 60%, at 1.58× the time | AMI excerpts against human transcripts; over its 1.5× limit, so it stays off |
-| File transcription | 30 minutes of speech in 32 s, at most 2.9 GB | Parakeet on a 10-core Apple Silicon Mac |
+| Transcribing your mic and the call separately (`behavior.separate_channels`, off) | words said over each other kept: 36% → 60%, at 1.58× the time | three excerpts of AMI meetings against human transcripts; over its 1.5× limit, so it stays off |
+| File transcription | 30 minutes of speech in 32 s, at most 2.9 GB | one 30-minute M4A file, with Parakeet v2 on a 10-core Apple Silicon Mac |
 
 Nemotron was trained on AMI's training and development sets, so AMI recordings may flatter it.
 Measure speech models on your own voice:
@@ -623,7 +619,7 @@ Measure speech models on your own voice:
 | | macOS | Linux |
 | --- | --- | --- |
 | System | macOS 14+ on Apple silicon (meetings' built-in system audio needs 14.2+). An Intel Mac can install from source, with libraries Talkies hasn't been tested with | Ubuntu or Debian with GNOME, on Xorg or Wayland (GNOME 46+; Wayland needs the `input` group for the hold key); PulseAudio or PipeWire |
-| Memory and disk | About 1.5 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk |
+| Memory and disk | About 2.6 GB free memory; 3 GB of disk for Parakeet v3 (2.5 GB) and Whisper `small.en` | About 1.5 GB free memory; 2 GB of disk |
 | Speaker separation | Voice models about 30 MB, plus Nemotron about 400 MB (optional; skipped with `speaker_separation = "classic"`) | Same |
 | GPU | Apple GPU through MLX | Optional NVIDIA GPU with cuBLAS for CUDA 12; falls back to the CPU without it |
 
@@ -669,9 +665,9 @@ of it.
 <details>
 <summary><b>Do I need a GPU?</b></summary>
 
-No. Apple Silicon Macs use their GPU through MLX. On Linux, Parakeet runs on the CPU (about two
-cores while it works); an NVIDIA GPU with CUDA 12's cuBLAS is used for English with Whisper
-`small.en` when present.
+No. Apple Silicon Macs use their GPU through MLX. On Linux, Parakeet runs on the CPU (on four
+threads unless you choose more); an NVIDIA GPU with CUDA 12's cuBLAS is used for English with
+Whisper `small.en` when present.
 
 </details>
 
