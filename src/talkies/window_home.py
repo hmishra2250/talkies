@@ -120,16 +120,20 @@ def _tick_action(service: Any, request: dict[str, Any]) -> dict[str, Any]:
     meeting_id = int(request.get("meeting_id") or 0)
     text = str(request.get("text") or "").strip()
     done = request.get("done", True) is not False
-    row = service.store.get(meeting_id)
-    if row is None or row.get("mode") != "meeting":
-        raise ValueError("That meeting is no longer in History")
-    if meeting_id in service._writing_up:
-        raise ValueError("Talkies is writing this meeting up: try again when that’s done")
-    metadata = json.loads(str(row.get("metadata_json") or "{}"))
-    summary = brief.tick(str(metadata.get("summary") or ""), text, done)
-    if summary is None:
-        raise ValueError("Its write-up has changed since: open the meeting to see it")
-    service.store.update_metadata(meeting_id, {"summary": summary})
+    # From the look to the save under the lock a write-up begins with: one that began in between
+    # would lose the tick, or be lost to it.
+    with service._writing_lock:
+        row = service.store.get(meeting_id)
+        if row is None or row.get("mode") != "meeting":
+            raise ValueError("That meeting is no longer in History")
+        if meeting_id in service._writing_up:
+            raise ValueError("Talkies is writing this meeting up: try again when that’s done")
+        metadata = json.loads(str(row.get("metadata_json") or "{}"))
+        summary = brief.tick(str(metadata.get("summary") or ""), text, done)
+        if summary is None:
+            raise ValueError("Its write-up has changed since: open the meeting to see it")
+        service.store.update_metadata(meeting_id, {"summary": summary})
+    # Outside it: this reads the newest write-up itself, under the note's own lock.
     note_error = service._sync_note(meeting_id)
     return {"ok": True, "done": done, **({"note_error": note_error} if note_error else {})}
 

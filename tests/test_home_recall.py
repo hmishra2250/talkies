@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import threading
 from datetime import datetime, timedelta
 
 from test_service import service
@@ -124,3 +126,41 @@ def test_ticking_on_home_reaches_the_meeting_and_its_note(tmp_path, monkeypatch)
     assert instance.handle({**tick, "meeting_id": 999})["ok"] is False
     instance._writing_up.add(item)
     assert "writing this meeting up" in instance.handle(tick)["error"]
+
+
+def test_a_write_up_begins_before_or_after_a_tick_never_during_it(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    meeting = instance.store.save(
+        mode="meeting", text="We talked.", audio_path=None, note_path=None,
+        metadata={"summary": SUMMARY}, status="saved",
+    )  # fmt: skip
+    order: list[str] = []
+    begun: list[threading.Thread] = []
+
+    def write_up() -> None:
+        with contextlib.suppress(ValueError):  # no model here: it had claimed the meeting by then
+            instance.write_up_meeting(transcript_id=meeting)
+
+    def tick(summary: str, text: str, done: bool) -> str | None:
+        begun.append(threading.Thread(target=write_up))
+        begun[0].start()
+        begun[0].join(0.3)  # all the time it needs, were nothing in its way
+        return real_tick(summary, text, done)
+
+    def save(*args, **kwargs):
+        order.append("ticked")
+        return real_save(*args, **kwargs)
+
+    real_tick, real_save = brief.tick, instance.store.update_metadata
+    monkeypatch.setattr(brief, "tick", tick)
+    monkeypatch.setattr(instance.store, "update_metadata", save)
+    monkeypatch.setattr(instance, "_notes_provider", lambda: order.append("writing up"))
+    request = {
+        "command": "tick_action",
+        "meeting_id": meeting,
+        "text": "Ana: send the pricing draft",
+    }
+    assert instance.handle({**request, "done": True})["ok"]
+    begun[0].join(5)
+    assert order == ["ticked", "writing up"]
+    assert "- [x] Ana" in json.loads(instance.store.get(meeting)["metadata_json"])["summary"]
