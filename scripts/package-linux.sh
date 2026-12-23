@@ -19,7 +19,8 @@
 # Offline by default (uv --offline): everything comes from uv's cache and an installed
 # uv-managed Python. TALKIES_PACKAGE_ONLINE=1 lets uv download what is missing.
 #   TALKIES_PYTHON_VERSION  the uv-managed CPython to bundle (default: 3.12, else 3.13)
-#   TALKIES_MAINTAINER      the control file's Maintainer (default: the last commit's author)
+#   TALKIES_MAINTAINER      the control file's Maintainer (default: Talkies, at its GitHub address;
+#                           never the name and email in git, which everybody could then read)
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -43,8 +44,7 @@ OFFLINE=(--offline)
 [[ "${TALKIES_PACKAGE_ONLINE:-0}" == 1 ]] && OFFLINE=()
 
 VERSION="$(scripts/build-id.sh)"
-MAINTAINER="${TALKIES_MAINTAINER:-$(git log -1 --format='%an <%ae>' 2>/dev/null || true)}"
-MAINTAINER="${MAINTAINER:-Talkies <talkies@localhost>}"
+MAINTAINER="${TALKIES_MAINTAINER:-Talkies <hmishra2250@users.noreply.github.com>}"
 
 # -- the Python: uv's python-build-standalone, which finds its own files wherever it is copied
 # (--system: never the checkout's .venv, which uv would otherwise find first)
