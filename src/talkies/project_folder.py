@@ -25,7 +25,7 @@ import os
 import re
 import subprocess
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from functools import cached_property
@@ -34,7 +34,7 @@ from typing import Protocol
 from urllib.parse import unquote, urlparse
 
 from .platform import IS_MACOS
-from .project_names import ProjectNames, git_root
+from .project_names import git_root
 from .project_terms import Project
 
 LOG = logging.getLogger(__name__)
@@ -139,18 +139,16 @@ class FrontProject:
 
 
 def capture(
-    names: ProjectNames,
+    find: Callable[[Path], Project | None],
     app: str | None,
     pid: int | str | None,
     window: str | None = None,
-    *,
-    guarded: bool = False,
 ) -> Future[FrontProject | None]:
     """Start finding the project in front as a dictation starts, in the background. The future
     holds None when there is none; a caller that finds it not done yet goes on without.
 
-    ``window`` is the X11 window dictated into. ``guarded`` allows folders that macOS asks the
-    user about (see ``asks_first``).
+    ``find`` gives a folder's names, or None where they may not be read (project_words.py).
+    ``window`` is the X11 window dictated into.
     """
 
     future: Future[FrontProject | None] = Future()
@@ -159,8 +157,8 @@ def capture(
         found = None
         try:
             directory = working_directory(app, pid, window_title(pid, window))
-            if directory is not None and (guarded or not asks_first(directory)):
-                project = names.get(directory)
+            if directory is not None:
+                project = find(directory)
                 found = FrontProject(project, directory) if project else None
         except Exception as exc:  # noqa: BLE001 - the names are optional
             LOG.debug("No project in front: %s", type(exc).__name__)
@@ -207,8 +205,8 @@ def _mac_title(pid: int) -> str:
 
 
 def asks_first(directory: Path, home: Path | None = None) -> bool:
-    """Whether macOS would ask the user before Talkies may read there. Reading a project then
-    puts up a question in the middle of a dictation, so the caller decides."""
+    """Whether macOS asks the user before Talkies may read there. Unless they have allowed it,
+    reading would put that question up in the middle of a dictation."""
 
     if not IS_MACOS:
         return False
