@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import build, client, gnome_window
+from . import build, client, gnome_window, outbound
 from .companion import ASSISTANTS, PRESETS
 from .config import (
     ensure_user_dirs,
@@ -615,6 +615,17 @@ def _clock(seconds: float) -> str:
     )
 
 
+def _fetch_model(model: str) -> int:
+    """``_download_model``, saying so when "Never send anything" (or an unwritable record of
+    what left this computer) stops it."""
+
+    try:
+        return _download_model(model)
+    except outbound.Blocked as exc:
+        print(f"talkies: {exc}", file=sys.stderr)
+        return 1
+
+
 def _download_model(model: str) -> int:
     """Download a model for offline use. "auto" fetches the default for the configured
     language (Parakeet v3 where it runs) and the Whisper model that stands in for it if
@@ -824,7 +835,7 @@ def setup(*, open_window: bool = False, hotkey: str = HOTKEY, models: bool = Tru
     if models:
         print(f"1. The speech models ({MODELS_SIZE}). They stay on this computer.")
         try:
-            downloaded = _download_model("auto")
+            downloaded = _fetch_model("auto")
         except Exception as exc:  # the network, the disk, the model hub: say so and go on
             print(f"   Couldn't download them: {exc}")
             downloaded = 1
@@ -1289,6 +1300,7 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    outbound.guard()  # nothing connects off this computer unrecorded, from here on
     stop = _first_run(args.command)
     if stop is not None:
         return stop
@@ -1358,7 +1370,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "doctor":
         return doctor()
     if args.command == "download-model":
-        return _download_model(args.model or load_config().transcription.model)
+        return _fetch_model(args.model or load_config().transcription.model)
     if args.command == "dashboard":
         if IS_MACOS and args.live_panel and not args.no_open:
             # The menu bar app holds the panel (macos_live_panel.py): ask it, as ⌃⌘L does.

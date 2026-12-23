@@ -167,6 +167,27 @@ def test_ollama_cloud_models_never_count_as_on_this_computer() -> None:
     assert sent == []
 
 
+def test_an_ollama_cloud_model_under_another_name_is_still_a_cloud_model() -> None:
+    """``ollama cp gpt-oss:120b-cloud notes``: only Ollama's own list says where it runs."""
+
+    tags = {
+        "models": [
+            {"name": "notes:latest", "remote_host": "https://ollama.com:443"},
+            {"name": "llama3.2:latest"},
+        ]
+    }
+
+    def fetch(request: Request, _timeout: float):
+        if request.full_url.endswith("/api/tags"):
+            return tags
+        return {"data": [{"id": "notes"}, {"id": "llama3.2:latest"}]}
+
+    with pytest.raises(ValueError, match="Ollama cloud model"):
+        find_model("", "notes", fetch=fetch)
+    assert find_model(fetch=fetch).model == "llama3.2:latest"
+    assert find_model("", "llama3.2", fetch=fetch).model == "llama3.2"
+
+
 def test_a_write_up_leaves_a_summary_heading_in_my_notes_alone(tmp_path) -> None:
     note = tmp_path / "m.md"
     note.write_text(

@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from .base import Provider, ProviderError, SessionMissing, ToolUseAttempted
+from .base import Provider, ProviderError, SendingOff, SessionMissing, ToolUseAttempted
 from .cli import ClaudeCLI, CodexCLI, find_cli
 from .local import LocalProvider
 
@@ -18,6 +18,7 @@ __all__ = [
     "LocalProvider",
     "Provider",
     "ProviderError",
+    "SendingOff",
     "SessionMissing",
     "ToolUseAttempted",
     "cli_provider",
