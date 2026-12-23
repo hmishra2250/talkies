@@ -791,7 +791,10 @@ every measurement are in [meetings.md](meetings.md).
   zones, recurring events): [meetings.md](meetings.md#9-calendar-names-and-briefs-done).
 - **AI assistants (MCP).** `talkies mcp` lets Claude Code, Codex, Claude Desktop and other MCP
   clients read the live meeting (and only what is new since they last looked) and your history,
-  with speaker names, your notes and write-ups, and offers prompts such as "Catch me up". Meeting
+  with speaker names, your notes and write-ups, and offers prompts such as "Catch me up" and "This
+  week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
+  connects one. It can list the decisions and action items of many meetings, each with its time
+  and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Advanced › "Lets
   AI assistants rename speakers and add notes" on (off by default), an assistant can also
   rename a speaker or add to a meeting's notes, never in a private or discarded one. See
@@ -1261,6 +1264,8 @@ talkies import          # another dictation app's words and transcripts (--apply
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
+talkies mcp install claude-code   # connect it (or claude-desktop, codex, cursor; --print, --remove)
+talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name
 talkies export-benchmark / benchmark   # see Compare models and benchmark your voice

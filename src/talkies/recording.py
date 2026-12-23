@@ -1,0 +1,85 @@
+"""One recording's state, from its start to its place in History, and what a paste leaves
+behind for Undo and spoken edits. The service (daemon.py) starts and watches a recording;
+finishing.py takes it from the stop on."""
+
+from __future__ import annotations
+
+from concurrent.futures import Future
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from . import live_speakers
+from .live import LiveTranscript, LiveWords
+
+# A recording this long is worth a word when it heard nothing: a silent microphone's warning
+# while it records, and an entry in History when no audio was captured at all.
+SILENCE_CHECK_SECONDS = 2.5
+MIC_SILENT = "Microphone is silent"
+
+
+@dataclass(slots=True)
+class ActiveRecording:
+    mode: str
+    started_at: datetime
+    path: Path
+    target_window_id: str | None = None
+    app_name: str | None = None
+    hands_free: bool = False
+    live: LiveTranscript | None = None  # transcribes meetings and notes while they record
+    # Tells the people on the call apart while a meeting records (live_speakers.py).
+    speakers: live_speakers.LiveSpeakers | None = None
+    known_voices: dict[str, Any] | None = None  # people remembered by voice, read at the start
+    words: LiveWords | None = None  # a dictation's words so far, for the pill (live_words)
+    notes: str = ""  # what the user typed on the Meeting page while it recorded
+    private: bool = False  # never handed to an AI assistant (Ask, paste, MCP, write-up handoff)
+    warning: str | None = None  # shown on the pill instead of "Listening" (silent microphone)
+    silent_noticed: bool = False  # the silent-microphone notification was shown
+    remote_silent: bool = False  # sustained digital silence after call playback
+    call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
+    endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
+    failure_stage: str = "capture_error"
+    wall_seconds: float | None = None
+    raw_words: int | None = None
+    progress_minute: int = 0
+    history_saved: bool = False  # never register a second row after a late error
+    recorded: float | None = None  # seconds recorded, measured when the recording stopped
+    selection: str | None = None  # Command Mode: the text selected when it started
+    destination: Any = None  # Command Mode: the field it started in (injector.Destination)
+    transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
+    context: Future[list[str]] | None = None  # dictation: what the window showed at the start
+    calendar: dict[str, Any] | None = None  # the calendar event this meeting is (calendars.py)
+    brief: dict[str, Any] | None = None  # what earlier meetings like it said (brief.py)
+    chat_thread: str | None = None  # its chat (chat.py), kept with the meeting when it is saved
+    # The [audio] rate and channels it records with: Settings may change them meanwhile, for the
+    # next recording.
+    sample_rate: int = 16000
+    channels: int = 1
+    # The transcriber it was started with: a meeting's may be the model chosen for meetings.
+    # Settings may choose another meanwhile, for the next one. None: the service's own.
+    transcriber: Any = None
+    model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
+
+    @property
+    def capture_id(self) -> str:
+        return self.started_at.strftime("%H%M%S%f")
+
+
+@dataclass(slots=True)
+class LastPaste:
+    at: float
+    target: str | None
+    transcript_id: int
+
+
+@dataclass(slots=True)
+class Typed:
+    """The dictation pasted last, which a spoken edit may change: when (monotonic), into which
+    app or window, its History row, and what it has been in the app, the last is there now."""
+
+    at: float
+    target: str
+    transcript_id: int
+    versions: list[str]
+    field: object | None = None  # macOS: the control pasted into (an Accessibility element)
