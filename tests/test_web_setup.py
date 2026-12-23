@@ -456,6 +456,32 @@ return { missing, going, failed: part("step-main"), status: part("status-model")
     assert "The download stopped" in result["status"]
 
 
+def test_the_sidebar_names_no_key_that_cannot_be_heard_yet(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+await open();
+const at = async () => {
+  S.setupAt = 0;
+  await H.advance(3000);
+  await loadHealth();
+  return { ...S.status };
+};
+const needed = await at();
+setup.access.forEach((item) => { item.state = "allowed"; });
+setup.talk_key = { on: true, works: false, needs_restart: true };
+const restart = await at();
+setup.talk_key = { on: true, works: true, needs_restart: false };
+return { needed, restart, allowed: await at() };
+""",
+    )
+    needed = {"state": "busy", "title": "Almost ready", "detail": "Permissions still needed"}
+    assert result["needed"] == needed
+    assert result["restart"] == {**needed, "detail": "Talkies needs a restart"}
+    assert result["allowed"]["title"] == "Ready" and "Hold" in result["allowed"]["detail"]
+
+
 def test_why_a_download_was_refused_stays_until_the_next_press(tmp_path: Path) -> None:
     refusal = "Not downloaded: “Never send anything” is on (Settings, Privacy)"
     result = run_page(
