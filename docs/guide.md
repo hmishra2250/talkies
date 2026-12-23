@@ -18,6 +18,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Configuration](#configuration)
 - [How dictionary spelling works](#how-dictionary-spelling-works)
 - [Files and folders](#files-and-folders)
+- [Updates](#updates)
 - [Uninstall](#uninstall)
 - [CLI reference](#cli-reference)
 
@@ -850,7 +851,8 @@ app adds a menu bar icon and a window that shows the pages, so nothing opens in 
 git clone https://github.com/hmishra2250/talkies.git && cd talkies && ./scripts/install-macos.sh
 ```
 
-The installer installs Talkies as an isolated `uv tool`, downloads the speech models, builds
+The installer installs Talkies as an isolated `uv tool`, with the library versions in `uv.lock`
+(`scripts/install-tool.sh`), downloads the speech models, builds
 `~/Applications/Talkies.app`, adds a login item that opens it when you log in, and opens it. A
 microphone icon appears in the menu bar, and the Talkies window opens. Run `talkies build-app` to
 rebuild only the app (it prints the path), and `talkies install` to rebuild it and re-register the
@@ -914,7 +916,7 @@ ChatGPT, with a request), **Paste Last Transcript** (⌃⌘V), **Copy Last Trans
 window that floats over the call, where macOS allows it over a full-screen Zoom; its Copy takes
 the meeting so far or its last 5 minutes, and each line and answer has its own; checked while
 it is open, and opened by itself as a meeting starts when Settings, Meetings says so), the
-permission status, **Open at Login**, and **Quit Talkies**, which also stops the background
+permission status, **Check for Updates…**, **Open at Login**, and **Quit Talkies**, which also stops the background
 service. `talkies dashboard` opens the same window from a terminal.
 
 ### Meetings on macOS
@@ -970,7 +972,7 @@ The installer:
    `apt`: the audio and desktop tools, and GTK 4, libadwaita 1.5 or newer, WebKitGTK 6 and
    bubblewrap for the window (the same packages the `.deb` depends on).
 2. Installs `uv` when it is missing.
-3. Installs Talkies as an isolated `uv tool`.
+3. Installs Talkies as an isolated `uv tool`, with the library versions in `uv.lock`.
 4. Downloads the speech models once (Parakeet, and Whisper `small.en` as the fallback).
 5. Installs and starts the `talkies.service` systemd user service.
 6. Registers the GNOME fallback shortcut, then runs `talkies doctor`.
@@ -1104,6 +1106,7 @@ Useful defaults:
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
 | `behavior.cleanup_level` | `""` | `"none"`, `"light"`, `"standard"` or `"polished"` set the six cleanup switches; `"custom"` or empty follows them. See [Cleanup levels](#cleanup-levels) |
+| `behavior.check_for_updates` | `false` | Asks GitHub once a day whether there is a newer Talkies. See [Updates](#updates) |
 | `transcription.model` | `"auto"` | Parakeet TDT 0.6B v3 for English and 24 other European languages where it is installed (an install that still has v2 keeps it for English until v3 is downloaded), Whisper `small.en` for English with a working NVIDIA GPU, otherwise Whisper; or any faster-whisper model (`"whisper:small.en"`, `"large-v3-turbo"`), `"parakeet-tdt-0.6b-v2"`, or `"qwen3-asr-0.6b"` for Hindi and Hinglish ([Hindi and Hinglish](#hindi-and-hinglish)) |
 | `transcription.offline` | `true` | Transcribing never contacts the network; the model downloads only when you ask |
 | `transcription.device` | `"auto"` | Where Whisper runs: `"auto"` (CUDA where there is an NVIDIA driver), `"cpu"` or `"cuda"` |
@@ -1164,20 +1167,44 @@ Talkies' folders are private to your account (0700, files 0600). The window's da
 `127.0.0.1` only, and each request needs a key made at each launch (see
 [architecture.md](architecture.md)).
 
+## Updates
+
+**Settings → Updates → Check for updates** (also **Check for Updates…** in the menu, and
+`talkies update` in a terminal) asks GitHub which releases there are and shows what changed.
+Nothing asks by itself unless you turn on **Checks for updates once a day**, which is off. GitHub
+then sees this computer's network address, as any website does; nothing about you or your
+recordings is sent.
+
+When there is a newer Talkies, what comes next depends on how you installed it:
+
+| Installed from | What Talkies does |
+| --- | --- |
+| The disk image (Mac) | Downloads the new one when you click, checks its checksum and that the same developer signed it, then installs it when you click again: Talkies quits and opens on the new version |
+| The `.deb` (Ubuntu) | Downloads and checks it, then gives you the `sudo apt install` command to run |
+| Source or `uv tool` | Gives you the command to run |
+
+A download that can't be checked is refused, and Talkies says why. A disk image that isn't signed by
+a registered developer can't update itself: download the new one from the release's page. In a
+terminal, `talkies update --check` only says whether there is one, and `--previews` counts
+preview releases too.
+
 ## Uninstall
 
-**macOS (from source):** quit Talkies, then delete `~/Applications/Talkies.app` and
-`~/Library/LaunchAgents/dev.talkies.login.plist`, and run `uv tool uninstall talkies-local`.
+`talkies uninstall` takes Talkies out of your account: the background service or login item, the
+keyboard shortcuts it added to GNOME, the app a source install built, and the helpers it made for
+itself. `talkies uninstall --dry-run` only lists what would go and stay. It refuses while something
+is being recorded or saved, and ends by naming the last step, which it can't do itself:
 
-**Linux (from source):** `systemctl --user disable --now talkies.service`, then
-`uv tool uninstall talkies-local`, and remove the GNOME shortcuts under Settings › Keyboard ›
-Custom Shortcuts.
+| Installed from | Last step |
+| --- | --- |
+| The disk image (Mac) | Drag Talkies from Applications to the Bin ([the command to run first](distribution.md#uninstalling-the-mac-app)) |
+| The `.deb` (Ubuntu) | `sudo apt purge talkies` |
+| Source or `uv tool` | `uv tool uninstall talkies-local` |
 
-**Packages:** see [distribution.md](distribution.md#uninstalling) for the `.deb`; for the disk
-image, quit Talkies and drag it from Applications to the Bin.
-
-Your own files stay until you delete them: `~/.local/share/talkies`, `~/.config/talkies`,
-`~/.local/state/talkies`, and the models in `~/.cache/huggingface/hub`.
+**Your own files stay**, and it lists them with their sizes: recordings, meetings and notes
+(`~/.local/share/talkies`), history (`~/.local/state/talkies`), settings (`~/.config/talkies`), logs
+on a Mac, and the speech models in `~/.cache/huggingface/hub`. To delete those as well, run
+`talkies uninstall --delete-data` and type "delete my recordings" when it asks. It can't be undone.
 
 ## CLI reference
 
@@ -1213,4 +1240,6 @@ talkies status
 talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
 talkies doctor
 talkies restart
+talkies update          # ask GitHub for a newer Talkies, and get it (--check, --yes, --previews)
+talkies uninstall       # take Talkies out of this account; recordings stay (--dry-run, --delete-data)
 ```
