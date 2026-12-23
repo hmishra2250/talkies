@@ -394,7 +394,7 @@ a meeting. It counts as one: assistants you connected can read it unless you mak
 its sound is kept or not as **Settings → Meetings** says for meetings.
 
 - **Dictation comes first.** The speech model works on one stretch of sound at a time. A file
-  asks for at most 25 seconds of sound at once, and for none from the moment you start to dictate
+  asks for at most 25 seconds of sound at once (12 where the model is slow), and for none from the moment you start to dictate
   until your words are pasted. While a meeting or voice note records, files take at most half of
   the time.
 - **Limits.** A file can be 4 GB and six hours long. The whole file has to arrive before it is
