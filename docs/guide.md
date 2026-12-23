@@ -1857,7 +1857,7 @@ while transcribing. The menu begins with what goes on:
   **Settings › Calendar › Names meetings from your calendar** is on.
 
 A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
-Hide my words in the menu**: it then says how many words each has.
+Hides my words in the menu**: it then says how many words each has.
 
 Below them are **Start Dictation**, **Record Voice Note**, **Record Meeting** (named after a call
 Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or

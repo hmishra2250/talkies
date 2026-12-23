@@ -5,7 +5,7 @@ true}``); nobody else who asks how Talkies is doing gets the user's words. The a
 second and draws the menu from its last answer, so the menu opens at once. History is read again
 only when its file has changed.
 
-With "Hide my words in the menu" on, or for a private one, the words don't leave the service.
+With "Hides my words in the menu" on, or for a private one, the words don't leave the service.
 """
 
 from __future__ import annotations

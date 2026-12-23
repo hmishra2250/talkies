@@ -265,7 +265,7 @@ Quit Talkies                       ⌘Q
 ```
 
 Texts and titles are cut after a word at about 30 characters. A private one is "Private dictation", and
-with **Hide my words in the menu** on, each is "42 words": the words then never reach the menu
+with **Hides my words in the menu** on, each is "42 words": the words then never reach the menu
 (`menu_rows.py`). The service gives the rows only to a menu that asks, and the menu draws its last
 answer, so it opens at once.
 
