@@ -111,6 +111,44 @@ return { skipped, reopened, after: Boolean(region("setup")) };
     assert result["after"] is False
 
 
+@pytest.mark.parametrize("provider", ["claude-cli", "codex-cli"])
+def test_setup_opened_again_does_not_say_nothing_leaves_when_edits_go_to_the_cloud(
+    tmp_path: Path, provider: str
+) -> None:
+    """Only the recording never leaves: a rewrite's words go to the provider chosen in Settings."""
+
+    result = run_page(
+        tmp_path,
+        SETUP
+        + f"""
+const settings = H.routes["/api/settings"];
+H.routes["/api/settings"] = () => {{
+  const answer = settings();
+  Object.assign(answer.settings, {{ edit_provider: "{provider}" }});
+  return answer;
+}};
+count = 1;
+setup.state = "done";
+await open();
+await click({{ action: "setup-open" }});
+await H.advance(0);
+const pages = {{}};
+for (const [key] of setupSteps()) {{
+  await step(key);
+  await H.advance(0);
+  pages[key] = all();
+}}
+return {{ provider: S.settings.edit_provider, pages }};
+""",
+    )
+    assert result["provider"] == provider
+    assert "keep" in result["pages"] and "try" in result["pages"]
+    for step, page in result["pages"].items():
+        assert "Talkies never uploads the recording" in page, step
+        claim = re.search(r"(?i)nothing\b[^.<]*\b(upload|leave|sent|send)", page)
+        assert claim is None, (step, claim)
+
+
 def test_a_permission_for_some_apps_only_is_still_to_do(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

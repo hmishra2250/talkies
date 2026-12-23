@@ -125,7 +125,7 @@ const setupShape = () => JSON.stringify([setupSteps(), S.step, Boolean(S.setupOp
 function drawSetup() {
   S.setupShape = setupShape();
   nodes.page.innerHTML = `<div class="head"><div><h2 class="big">Welcome to Talkies</h2>
-      <p class="lead">Hold a key, talk, and your words are typed wherever your cursor is. Speech becomes text on ${where()}: no account, and nothing is uploaded.</p></div>
+      <p class="lead">Hold a key, talk, and your words are typed wherever your cursor is. Speech becomes text on ${where()}, with no account, and Talkies never uploads the recording.</p></div>
       <button type="button" class="link leave" data-action="setup-leave">${S.setupOpen ? "Close setup" : "Skip setup"}</button></div>
     <ol class="setup" data-region="setup">${setupSteps()
       .map(([key, label]) => {
