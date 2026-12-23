@@ -40,7 +40,7 @@
     <input type="file" id="filePick" accept="audio/*,video/*,.mkv,.flac,.opus,.ogg,.m4b,.caf,.amr,.wma,.ts" multiple hidden aria-label="Audio or video files to transcribe" />
     <audio id="player" preload="none"></audio>
     <!-- Plain scripts sharing one scope, in this order: helpers that tables use as they load come first, boot.js last. -->
-    <dialog class="sheet share" id="share" aria-labelledby="share-t"></dialog>
+    <dialog class="sheet share" id="share" tabindex="-1" aria-labelledby="share-t"></dialog>
     <dialog class="sheet" id="answerers" aria-label="Choose what answers"></dialog>
     <script src="js/core.js"></script>
     <script src="js/format.js"></script>

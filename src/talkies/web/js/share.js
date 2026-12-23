@@ -18,6 +18,7 @@ function openShare(item) {
   sharing = { id: item.id, stale: Boolean(item.summary_stale), parts: item.metadata?.summary ? ["notes"] : [], out: new Set(), name: null, to: null, view: null, busy: "", error: "", asked: 0, line: "" };
   drawShare();
   shareSheet.showModal();
+  shareSheet.focus(); // not Close: Return, pressed before the notes are there, would shut it
   return loadShare().then(() => (shareSheet.querySelector('[data-share="copy"]:not(:disabled)') || shareSheet.querySelector("[data-share-name]") || shareSheet.querySelector(".chip"))?.focus());
 }
 
@@ -152,8 +153,9 @@ function drawShare() {
     field?.setSelectionRange?.(...typed);
   } else if (focus) {
     const { share, id } = focus.dataset || {};
-    const line = share === "line" && !focus.matches("button") ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`) : null;
-    (line || sameControl(shareSheet, focus) || shareSheet.querySelector('[data-share="close"]'))?.focus({ preventScroll: true });
+    const line = share === "line" ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`) : null;
+    const same = line && !focus.matches("button") ? line : sameControl(shareSheet, focus);
+    (same || line || shareSheet).focus({ preventScroll: true });
   }
 }
 
@@ -262,7 +264,9 @@ shareSheet.addEventListener("click", (event) => {
   if (event.target === shareSheet) return closeShare(); // beside the sheet
   if (String(window.getSelection?.() || "")) return; // words being chosen, not a line pressed
   const on = event.target.closest?.("[data-share]");
-  if (on && !on.disabled) SHARE_DOES[on.dataset.share](on.dataset.id);
+  if (!on || on.disabled) return;
+  on.focus?.({ preventScroll: true }); // the Mac's window doesn't by itself, and the next key is for this
+  SHARE_DOES[on.dataset.share](on.dataset.id);
 });
 shareSheet.addEventListener("input", (event) => {
   if (!event.target.matches?.("[data-share-name]")) return;

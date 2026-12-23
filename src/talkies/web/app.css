@@ -2291,6 +2291,7 @@ body:has(.it-bar) .toast { bottom: 84px; }
 
 /* What is on the paper is given; what is beside it is said to the user alone. */
 .sheet.share { width: min(780px, calc(100vw - 32px)); padding: 0; overflow: hidden; }
+.sheet.share:focus { outline: none; } /* it holds the keys until the notes are there */
 .sheet.share[open] { display: flex; flex-direction: column; }
 .share > .note { margin: 0; padding: 0 24px 24px; }
 .sh-top { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 0 24px; }
