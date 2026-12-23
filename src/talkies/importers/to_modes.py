@@ -7,8 +7,8 @@ since half of one can say something else.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -35,6 +35,7 @@ class Draft:
     fields: dict[str, Any]
     apps: tuple[str, ...] = ()
     stays: tuple[str, ...] = ()  # what of it Talkies has nothing for
+    unfilled: tuple[str, ...] = ()  # what its prompt uses beside the dictation, all it gets here
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ class Ready:
     name: str
     fields: dict[str, Any]
     table: dict[str, Any] = field(default_factory=dict)
+    unfilled: tuple[str, ...] = ()
 
     @property
     def apps(self) -> list[str]:
@@ -54,7 +56,7 @@ class Ready:
         def rest(values: dict[str, Any]) -> dict[str, Any]:
             return {key: value for key, value in values.items() if key != "apps"}
 
-        return Ready(self.id, self.name, rest(self.fields), rest(self.table))
+        return replace(self, fields=rest(self.fields), table=rest(self.table))
 
 
 def fit(
@@ -81,7 +83,7 @@ def fit(
             why = str(exc)
             left.name(f"Mode “{short(draft.name, 60)}”: {why[:1].lower()}{why[1:]}")
             continue
-        out.append(Ready(draft.id, mode.name, fields, saved[mode.name]))
+        out.append(Ready(draft.id, mode.name, fields, saved[mode.name], draft.unfilled))
         stays = list(draft.stays)
         if len(apps) < len(draft.apps):
             theirs = [one for one in draft.apps if one not in apps]
@@ -90,7 +92,32 @@ def fit(
             stays.append(f"switching on in {listed}, which {have} a mode already")
         if stays:
             left.name(f"Mode “{short(draft.name, 60)}”: {', '.join(stays)}")
+        if draft.unfilled:
+            uses = _listed(draft.unfilled, "and")
+            left.name(
+                f"Mode “{short(draft.name, 60)}” can come over as it is, but its prompt uses "
+                f"{uses}, which Talkies doesn’t fill in"
+            )
     return out
+
+
+def note(ready: Sequence[Ready]) -> str:
+    """What the preview says beside these modes."""
+
+    if not any(mode.fields.get("instruction") for mode in ready):
+        return WAITS
+    lacking = [mode for mode in ready if mode.unfilled]
+    if not lacking:
+        return SENDS
+    parts = _listed(list(dict.fromkeys(part for mode in lacking for part in mode.unfilled)), "or")
+    who = (
+        f"{len(lacking)} prompts use" if lacking[1:] else f"The prompt of “{lacking[0].name}” uses"
+    )
+    return f"{SENDS}. {who} {parts}, which Talkies doesn’t fill in"
+
+
+def _listed(parts: Sequence[str], last: str) -> str:
+    return f" {last} ".join(filter(None, (", ".join(parts[:-1]), parts[-1])))
 
 
 def _free_name(name: str, saved: Collection[str], app: str) -> str:

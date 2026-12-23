@@ -332,9 +332,8 @@ def preview(key: str, config: Any, store: Any, folder: Path | None = None) -> di
             shown |= {"new": len(items), "already": plan.known[kind]}
             shown["samples"] = [_sample(item) for item in reversed(items[-SAMPLES:])]
         elif kind == "modes":
-            prompts = any(mode.fields.get("instruction") for mode in plan.modes)
             shown |= {"new": len(plan.modes), "already": plan.known[kind]}
-            shown["note"] = to_modes.SENDS if prompts else to_modes.WAITS
+            shown["note"] = to_modes.note(plan.modes)
             shown["samples"] = [
                 short(f"{mode.name}: {_mode_sample(mode)}", SAMPLE_CHARS)
                 for mode in plan.modes[:SAMPLES]

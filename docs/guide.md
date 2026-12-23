@@ -652,9 +652,12 @@ as nothing, or the import says what it couldn't read; look at the examples befor
   Claude Code or Codex that means your words leave the computer. The apps a mode switches on in
   are a second choice, made with the modes (`--also modes,apps`): an app that has a mode here
   keeps it, and apps aren't added later to a mode already brought over. A prompt of more than
-  4,000 characters is listed as staying behind, not cut. Superwhisper's own kinds, such as Message
-  and Email, bring only a formal or casual tone: their prompts aren't in its files. Scripts, API
-  keys, a prompt's examples, translating to English and switching by website never come over.
+  4,000 characters is listed as staying behind, not cut. Superwhisper can also send a prompt the
+  selected text, the clipboard and the app in front. Talkies gives it only what you said, so the
+  preview names the prompts that use them; they come over unchanged. Superwhisper's own kinds,
+  such as Message and Email, bring only a formal or casual tone: their prompts aren't in its
+  files. Scripts, API keys, a prompt's examples, translating to English and switching by website
+  never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,
   Recordings, so a dictation's audio older than Talkies would keep isn't copied. Choose them with
   the transcripts: audio isn't added later to a transcript already here.

@@ -301,6 +301,80 @@ def test_a_modes_name_and_prompt_are_only_text(tmp_path: Path, store: Transcript
     )
 
 
+@pytest.mark.parametrize(
+    ("prompt", "switches", "expected"),
+    [
+        ("Turn the User Message into Spanish.", [], ()),
+        ("Copy the tone of the selection committee.", [], ()),
+        ("Reply to the Selected Text.", [], ("the selected text",)),
+        ("<rules>Use <user_selected_text>.</rules>", [], ("the selected text",)),
+        ("Prefer selection_context when there is one.", [], ("the selected text",)),
+        ("Match the style of Clipboard Context.", [], ("the clipboard",)),
+        ("Read USER CLIPBOARD CONTENT first.", [], ("the clipboard",)),
+        ("If Application Context shows an editor, write code.", [], ("the app in front",)),
+        ("Sign off as in USER INFORMATION.", [], ("the date and your name",)),
+        ("Leave out any user information.", [], ()),
+        # Sent with it, though the prompt never says so.
+        ("Fix the grammar.", ["contextFromClipboard"], ("the clipboard",)),
+        (
+            "Selected Text, then <clipboard-context>.",
+            ["contextFromSelection", "contextFromActiveApplication"],
+            ("the selected text", "the clipboard", "the app in front"),
+        ),
+    ],
+)
+def test_what_a_prompt_would_not_get_here_is_found(
+    prompt: str, switches: list[str], expected: tuple[str, ...]
+) -> None:
+    mode = dict.fromkeys(switches, True) | {"contextTemplate": "Copied text: "}
+    assert superwhisper._unfilled(mode, prompt) == expected
+
+
+def test_the_preview_says_what_talkies_does_not_fill_in_and_the_prompt_stays_as_it_is(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root = profiles.superwhisper(tmp_path / "superwhisper")
+    prompt = "<task>\nAnswer the Selected Text, as in <clipboard_context>.\n</task>"
+    put(root / "modes" / "reply.json", {"name": "Reply", "type": "custom", "prompt": prompt})
+    config = load_config()
+    found = importers.preview("superwhisper", config, store, root)
+    assert shown(found, "modes")["note"].endswith(
+        "The prompt of “Reply” uses the selected text or the clipboard, which Talkies doesn’t "
+        "fill in"
+    )
+    assert (
+        "Mode “Reply” can come over as it is, but its prompt uses the selected text and the "
+        "clipboard, which Talkies doesn’t fill in"
+    ) in found["left"]
+    put(
+        root / "modes" / "tidy.json",
+        {"name": "Tidy", "type": "custom", "prompt": "Tidy.", "contextFromActiveApplication": True},
+    )
+    said = shown(importers.preview("superwhisper", config, store, root), "modes")["note"]
+    assert "2 prompts use the selected text, the clipboard or the app in front, which" in said
+
+    importers.carry("superwhisper", ["modes"], config, store, root)
+    assert load_config().modes["Reply"] == {"level": "settings", "instruction": prompt}
+
+
+def test_a_mode_given_a_choice_of_what_it_writes_stays(
+    tmp_path: Path, store: TranscriptStore
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    importers.carry("superwhisper", ["modes"], config, store, root)
+    # Brought over without one, so Talkies goes by the instruction until the user chooses.
+    assert "writes" not in config.modes["Haiku"]
+    config.modes["Haiku"]["writes"] = "new"
+    to_modes.save_modes(config.modes)
+    config = load_config()
+    found = importers.preview("superwhisper", config, store, root)
+    assert shown(found, "modes")["new"] == 0 and shown(found, "modes")["already"] == 3
+    out = importers.undo("superwhisper", config, store)
+    assert out["removed"]["settings"] == 2 and out["kept"] == 1
+    assert load_config().modes["Haiku"]["writes"] == "new"
+
+
 def test_a_mode_changed_since_stays_and_the_default_goes_back(
     tmp_path: Path, store: TranscriptStore
 ) -> None:
