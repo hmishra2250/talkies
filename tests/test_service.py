@@ -77,6 +77,9 @@ class FakeInjector:
     def capture_target(self) -> str:
         return "42"
 
+    def copy_selection(self) -> str | None:
+        return None  # nothing is selected
+
     submitted = 0
     returns = 0
     focus_moved = False
