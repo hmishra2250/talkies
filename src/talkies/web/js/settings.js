@@ -24,18 +24,8 @@ function settingsPage() {
   const underCleanup = new Set(cleanupGroup ? settings.cleanup_switches || [] : []);
   const dictating = [...switchRows(switches, "dictate", { skip: underCleanup }), ...optionRows(options, ["other_sound", "max_dictation_minutes", "typing_wpm"])];
   if (dictating.length) groups.push(["While you dictate", dictating]);
-  const styles = settings.styles || {};
-  if (Object.keys(styles).length) {
-    groups.push([
-      "Style by app",
-      STYLE_KINDS.map(([kind, label, detail]) => {
-        const options = STYLE_CHOICES.map(
-          ([value, name]) => `<option value="${value}"${styles[kind] === value ? " selected" : ""}>${name}</option>`,
-        ).join("");
-        return `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${options}</select></div>`;
-      }),
-    ]);
-  }
+  const styling = styleGroup(settings);
+  if (styling) groups.push(styling);
   const rewrites = rewriteGroup(settings);
   if (rewrites) groups.push(rewrites);
   const transforms = transformsGroup(settings);

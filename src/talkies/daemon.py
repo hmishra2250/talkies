@@ -107,6 +107,7 @@ from .config import (
     save_replacements,
     save_setting,
     save_snippets,
+    save_styles,
     save_transforms,
     section_of,
     secure_user_dirs,
@@ -6586,6 +6587,27 @@ class TalkiesService:
         self.config.styles = {**self.config.styles, category: style}
         return {"ok": True, "styles": self.config.styles}
 
+    def set_app_style(self, app: str, style: str | None) -> dict[str, Any]:
+        """Give one app a style of its own (the same app in any case), or with None take it
+        away, so that it reads like its kind again."""
+
+        app = " ".join(app.split())
+        if not app or len(app) > 100:
+            raise ValueError("The app's name must be 1–100 characters")
+        if style is not None and style not in STYLES:
+            raise ValueError(f"Not a style: {style}")
+        values = {
+            name: saved
+            for name, saved in self.config.styles.items()
+            if name in CATEGORIES or name.casefold() != app.casefold()
+        }
+        if style is not None:
+            # Some Linux apps are called what a kind is: VS Code's window is "code".
+            values[app.capitalize() if app in CATEGORIES else app] = style
+        save_styles(values)
+        self.config.styles = values
+        return {"ok": True, "styles": values}
+
     def set_option(self, key: str, value: object) -> dict[str, Any]:
         """Turn one of the behaviour switches on or off, now and in config.toml."""
 
@@ -7539,6 +7561,11 @@ class TalkiesService:
                 )
             if command == "remove_replacement":
                 return self.update_replacement(str(request.get("phrase", "")), None)
+            if command == "set_app_style":
+                style = request.get("style")
+                return self.set_app_style(
+                    str(request.get("app", "")), None if style is None else str(style)
+                )
             if command == "set_style":
                 return self.set_style(
                     str(request.get("category", "")), str(request.get("style", ""))

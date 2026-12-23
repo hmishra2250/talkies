@@ -274,7 +274,9 @@ Dictations take a style from the app they go into (Settings › Style by app, or
 messages (Slack, WhatsApp, Messages, Discord, Teams) are casual by default, without a final full
 stop, as people write in chat; email, code (terminals and editors) and everything else are
 written as said. The styles are "as-said", "formal" (capitalised, ending in a full stop),
-"casual" and "lowercase". An app can have its own: `"Slack" = "lowercase"` under `[styles]`.
+"casual" and "lowercase". An app can have its own, whatever its kind has: add it below the kinds,
+or write `"Slack" = "lowercase"` under `[styles]`. Styles brought over from another app are listed
+there too.
 Browsers count as "everything else", whatever the page. Snippets keep their own case.
 
 ### Rewrite by app

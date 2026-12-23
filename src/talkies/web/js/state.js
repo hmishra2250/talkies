@@ -91,6 +91,7 @@ const S = {
   group: "", // the group of Settings a link asked for, until Settings has loaded
   speech: null, // Settings' language, speech model and microphone choices (/api/speech)
   speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
+  ownStyle: { app: "", style: "" }, // Style by app: the app and style chosen in its form
   // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
   // editing names the app whose saved instruction is being changed.
   xform: { app: "", text: "", editing: "" },

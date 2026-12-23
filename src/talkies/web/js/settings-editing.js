@@ -333,11 +333,59 @@ function paintTxState() {
   if (state) state.textContent = S.txState;
 }
 
+/* Style by app: one for each kind of app, then the apps that have their own. */
+function styleGroup(settings) {
+  const styles = settings.styles || {};
+  if (!Object.keys(styles).length) return null;
+  const choices = (chosen) => STYLE_CHOICES.map(([value, name]) => `<option value="${value}"${chosen === value ? " selected" : ""}>${name}</option>`).join("");
+  const kinds = STYLE_KINDS.map(([kind]) => kind);
+  const rows = STYLE_KINDS.map(
+    ([kind, label, detail]) =>
+      `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}</span></span><select class="pop" data-input="style" data-kind="${kind}" aria-label="Style in ${esc(label)}">${choices(styles[kind])}</select></div>`,
+  );
+  const own = Object.keys(styles).filter((name) => !kinds.includes(name));
+  rows.push(
+    ...own.map(
+      (app) =>
+        `<div class="fr"><span><b>${esc(app)}</b><span class="s">This app’s own style</span></span><span class="acts" style="margin:0"><select class="pop" data-input="style" data-app="${esc(app)}" aria-label="Style in ${esc(app)}">${choices(styles[app])}</select><button type="button" class="icon-btn" data-action="style-remove" data-app="${esc(app)}" aria-label="Remove ${esc(app)}’s own style" title="Remove">${svg("x")}</button></span></div>`,
+    ),
+  );
+  const taken = new Set(own.map((app) => app.toLowerCase()));
+  const apps = (settings.apps || []).filter((app) => !taken.has(app.toLowerCase()));
+  if (apps.length) {
+    const chosen = apps.includes(S.ownStyle.app) ? S.ownStyle.app : apps[0];
+    const options = apps.map((app) => `<option value="${esc(app)}"${app === chosen ? " selected" : ""}>${esc(app)}</option>`).join("");
+    rows.push(`<form class="addform" data-form="style">
+      <label>For dictations into<select class="pop" name="app" data-input="style-app">${options}</select></label>
+      <label>Style<select class="pop" name="style" data-input="style-new">${choices(S.ownStyle.style)}</select></label>
+      <button type="submit" class="btn pri">Add</button>
+    </form>`);
+  }
+  return ["Style by app", rows];
+}
+
 async function setStyle(select) {
+  if (select.dataset.app) {
+    await saveAppStyle(select.dataset.app, select.value);
+    return;
+  }
   try {
     const response = await sendJson("/api/styles", "POST", { category: select.dataset.kind, style: select.value });
     S.settings = response.settings || S.settings;
   } catch (error) {
     showToast(error.message, "error");
   }
+}
+
+// style null: the app reads like the others of its kind again.
+async function saveAppStyle(app, style, said = "") {
+  try {
+    const response = await sendJson("/api/styles", "POST", { app, style });
+    S.settings = response.settings || S.settings;
+    S.ownStyle = { app: "", style: "" };
+    if (said) showToast(said);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
 }
