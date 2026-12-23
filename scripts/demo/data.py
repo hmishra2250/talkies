@@ -579,6 +579,19 @@ def when(now: datetime, days: float, hour: int, minute: int) -> datetime:
     return min(day, now - timedelta(minutes=3))
 
 
+CUED = """## Goal
+The checkout should keep a basket when somebody signs in.
+
+## What I see
+It is emptied after the second page, only in Safari.
+
+## Leave alone
+The payment form and its tests.
+
+## Done when
+The basket is still there after signing in, and there is a test for it."""
+
+
 def dictations(now: datetime, weeks: int = 9, seed: int = 7) -> list[dict]:
     """Dictations over the last weeks: more on weekdays, few at the weekend, more lately."""
 
@@ -608,6 +621,15 @@ def dictations(now: datetime, weeks: int = 9, seed: int = 7) -> list[dict]:
                     "fixed": pick.random() < 0.06,
                 }
             )
+    made.append(  # through cue words (cues.py)
+        {
+            "text": CUED,
+            "app": "Ghostty",
+            "at": now - timedelta(minutes=55),
+            "seconds": 31.0,
+            "fixed": False,
+        }
+    )
     for number, (app, text) in enumerate(MISHEARD):
         at = when(now, 1 + number * 2, 9 + number, 12 + number)
         seconds = round(len(text.split()) / 2.5, 1)

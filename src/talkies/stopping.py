@@ -157,6 +157,11 @@ class Stopping:
     def start(self) -> None:
         threading.Thread(target=self._run, name="talkies-stopping", daemon=True).start()
 
+    def afresh(self) -> None:
+        """The user is about to speak, having just done something else: START seconds again."""
+
+        self._since = None
+
     # ---- one look ----------------------------------------------------------------------------
 
     def look(self) -> bool:

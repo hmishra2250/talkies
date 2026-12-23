@@ -141,7 +141,9 @@ def _row(row: dict[str, Any], words: tuple[str, ...], started: bool = False) -> 
         where = found.found_all(whole, words)
     if started:
         where = found.to_word_ends(where)
-    begins = " ".join(text[: BEGINS_CHARS * 2].split())
+    # A heading, as cue words are pasted (cues.py), reads "Goal: ..." in a line.
+    begins = re.sub(r"(?m)^#{1,6} +(.+)$", r"\1:", text[: BEGINS_CHARS * 2])
+    begins = " ".join(begins.split())
     if len(begins) > BEGINS_CHARS:
         begins = begins[:BEGINS_CHARS].rsplit(" ", 1)[0] + "…"
     return {

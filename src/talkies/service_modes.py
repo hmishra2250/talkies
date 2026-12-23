@@ -186,6 +186,8 @@ class ServiceModes:
             "languages": told,
             "language_note": heard,
             "example": EXAMPLE,
+            # Lists of cue words to begin from (cues.py).
+            "cue_lists": [{"name": k, "cues": list(v)} for k, v in modes.CUE_LISTS.items()],
             "modes": [self._shown(mode, config) for mode in self.all().values()],
         }
 
@@ -208,6 +210,7 @@ class ServiceModes:
             "apps": list(mode.apps),
             "kinds": list(mode.kinds),
             "key": mode.key,
+            "cues": list(mode.cues),
             "trouble": modes.trouble(mode.name, config.modes.get(mode.name, {})),
             # What the cleanup makes of the example, before any model has it.
             "after": self._service._cleaned(EXAMPLE, profile, app_name=None),

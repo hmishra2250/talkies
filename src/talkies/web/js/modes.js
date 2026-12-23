@@ -49,7 +49,7 @@ function modesPage() {
     </div>
     <div class="sh"><h2>Your modes</h2><button type="button" class="link" data-action="mode-new">New mode</button></div>
     ${view.modes.map((mode) => modeCard(mode, view)).join("")}
-    <p class="note">Copy a mode to change it. ${esc(view.with_a_transform)}</p>
+    <p class="note">Copy a mode to change it, or to give it cue words: a short list to speak through. ${esc(view.with_a_transform)}</p>
     <p class="note">${modeKeysNote()} In a terminal, <code>talkies mode</code> lists these and <code>talkies mode Exact</code> picks one for the next dictation.</p></div>`;
 }
 
@@ -80,7 +80,7 @@ function modeAbout(mode) {
   if (MODE_ABOUT[mode.name] && mode.built_in) return MODE_ABOUT[mode.name];
   const level = MODE_LEVELS.find(([value]) => value === mode.level)?.[1] || "";
   const how = mode.level === "settings" ? `The cleanup in ${pageLabel("settings")}` : `${mode.level === "none" ? "No" : level} cleanup`;
-  return [how, mode.instruction ? `then “${modeBrief(mode.instruction)}”` : "", mode.language_name ? `in ${mode.language_name}` : ""].filter(Boolean).join(", ");
+  return [how, mode.instruction ? `then “${modeBrief(mode.instruction)}”` : "", mode.language_name ? `in ${mode.language_name}` : "", mode.cues?.length ? `with cues for ${listed(mode.cues)}` : ""].filter(Boolean).join(", ");
 }
 
 // A long instruction by how it starts: all of it is in the card, once open.
@@ -153,7 +153,8 @@ function listed(words) {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
-const modeTyped = (mode, key) => (S.modeOpen === mode.name && key in S.modeDraft ? S.modeDraft[key] : mode[key] || "");
+const modeSaved = (mode, key) => (Array.isArray(mode[key]) ? mode[key].join(", ") : mode[key] || "");
+const modeTyped = (mode, key) => (S.modeOpen === mode.name && key in S.modeDraft ? S.modeDraft[key] : modeSaved(mode, key));
 
 function modeRows(mode, view) {
   const name = esc(mode.name);
@@ -203,6 +204,7 @@ function modeOwnRows(mode, view) {
     `<details class="mode-sw"${S.modeSwitches ? " open" : ""}><summary data-action="mode-switches">What it cleans up</summary>${switches.join("")}</details>`,
     modeRewriteRow(mode),
     modeWritesRow(mode),
+    modeCuesRow(mode, view),
     modeLookRow(mode),
   ];
   if (view.languages.length) {
@@ -219,6 +221,20 @@ function modeLookRow(mode) {
   const on = mode.switches.look_over;
   if (on === undefined) return ""; // an older service
   return `<div class="fr"><span><b>Look it over before it’s pasted</b><span class="s">Hands-free, from a minute on</span></span><button type="button" class="sw" role="switch" aria-checked="${Boolean(on)}" data-action="mode-switch" data-name="${esc(mode.name)}" data-key="look_over" aria-label="Look it over before it’s pasted"><span></span></button></div>`;
+}
+
+// Cue words (cues.py): a short list to speak through, one at a time on the pill.
+function modeCuesRow(mode, view) {
+  if (!view.cue_lists) return ""; // an older service
+  const now = modeSaved(mode, "cues");
+  const lists = view.cue_lists.map((list) => {
+    const words = list.cues.join(", ");
+    return `<option value="${esc(words)}"${words === now ? " selected" : ""}>${esc(list.name)}</option>`;
+  });
+  const own = now && !view.cue_lists.some((list) => list.cues.join(", ") === now);
+  const how = mac() ? "⇥ goes on, as does “next” said after a pause, and ⇧⇥ goes back" : "Say “next” after a pause to go on";
+  return `<div class="fr wide"><span><b>Cue words</b><span class="s">Hands-free, the pill shows them one at a time, and what you say is pasted under each. ${how}. Any you skip are left out.</span></span>
+    <span class="mode-cues"><input class="field" data-input="mode-text" data-key="cues" value="${esc(modeTyped(mode, "cues"))}" placeholder="Goal, What I see, Done when" aria-label="Cue words, between commas" autocomplete="off" spellcheck="true"><select class="pop" data-input="mode-field" data-key="cues" aria-label="A list of cue words"><option value=""${now ? "" : " selected"}>None</option>${own ? `<option value="${esc(now)}" selected>Your own</option>` : ""}${lists.join("")}</select></span></div>`;
 }
 
 const findMode = (name) => (S.modes?.modes || []).find((mode) => mode.name === name);
@@ -260,7 +276,7 @@ async function changeMode(body, done = "") {
 
 async function setModeText(key, value) {
   const mode = findMode(S.modeOpen);
-  if (!mode || value === (mode[key] || "")) {
+  if (!mode || value === modeSaved(mode, key)) {
     delete S.modeDraft[key];
     return;
   }
@@ -311,7 +327,7 @@ async function copyMode(name) {
   let copy = `${base} copy`;
   for (let n = 2; taken.has(copy.toLowerCase()); n += 1) copy = `${base} copy ${n}`;
   // How it cleans, not where it applies: an app and a shortcut belong to one mode.
-  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, ...mode.own };
+  const fields = { level: mode.level, instruction: mode.instruction, language: mode.language, writes: mode.writes || null, cues: mode.cues || [], ...mode.own };
   if (await changeMode({ name: copy, fields, adding: true }, `Made ${copy}`)) nameMode(copy);
 }
 

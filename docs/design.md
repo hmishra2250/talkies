@@ -184,6 +184,10 @@ under the pointer.
   VoiceOver reads. Faint, at 50%, with a few quiet words beside it when the words may not get there:
   "No text field", "Will ask". A thin shadow round its shape keeps a white icon's edge on a light
   pill. An app without an icon shows none.
+- **Cue words** (`cues.py`; a hands-free dictation in a mode that has them): the present cue as the
+  title, in ink at 600, and after it `⇥` and the next cue at 500 and 65%. They take the clock's place;
+  the bars, the ring, the app's icon, Pause and Stop stay as they are. No numbers, dots or boxes. The
+  last cue stands alone. On a move both words come up in 150 ms; at once under Reduce Motion.
 - **Mentioned once**: "Return can finish and send" with a Turn on button, 9 s, two seconds after the
   fifth hands-free dictation into a chat app was pasted. Never again, seen or not.
 - **Copies** (Settings, "Adds what you copy while you talk"): a chip for each thing copied while a

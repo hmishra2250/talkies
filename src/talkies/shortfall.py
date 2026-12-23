@@ -120,6 +120,18 @@ class CaptureClock:
 
     pause = stop
 
+    def place(self) -> float:
+        """Where in the file what is said now goes, in seconds. The file itself is a buffer or two
+        behind."""
+
+        with self._lock:
+            part = self._part
+            if part is None or not self._look(part) or part.seen is None:
+                return max(0, self._size() - _HEADER_BYTES) / self._rate
+            at, held = part.seen
+            before = max(part.base, _HEADER_BYTES) - _HEADER_BYTES
+            return before / self._rate + held + self._now() - at
+
     @property
     def seconds(self) -> float | None:
         """The seconds of audio there should be, once stopped; None when none ever came."""

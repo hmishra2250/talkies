@@ -2548,3 +2548,10 @@ html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
   .sh-b:is(.item, .step) .sh-m { padding-left: 16px; }
   .sh-more { margin-left: 0; }
 }
+
+
+/* ---- Modes: cue words, typed or chosen from a list ------------------------------------------- */
+
+.mode-cues { display: flex; gap: 8px; align-items: center; }
+.mode-cues .field { flex: 1; min-width: 0; }
+.mode-cues .pop { flex: none; }

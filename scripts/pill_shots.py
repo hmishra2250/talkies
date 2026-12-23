@@ -62,6 +62,13 @@ STATES: dict[str, dict[str, Any]] = {
         **{"kind": "live", "message": "Exact", "started_at": time.time() - 5},
         "target": TARGET,
     },
+    "cue-first": {**HANDS_FREE, "message": "Goal", "next": "⇥ What I see", "target": TARGET},
+    "cue-second": {**HANDS_FREE, "message": "What I see", "next": "⇥ Leave alone"},
+    "cue-last": {**HANDS_FREE, "message": "Done when", "next": ""},
+    "cue-long": {
+        **{**HANDS_FREE, "ring": True, "left": 0.7, "target": TARGET},
+        **{"message": "What the customer said", "next": "⇥ What we promised them"},
+    },
     "return-offer": {
         **{"kind": "info", "message": "Return can finish and send"},
         **{"action": "use_return", "auto_hide_ms": 9000},
