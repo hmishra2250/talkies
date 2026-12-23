@@ -6,9 +6,11 @@ import itertools
 import re
 
 import pytest
+from test_dashboard import TOKEN, _read_json
 from test_service import service
 
 from talkies import did
+from talkies.dashboard import start_dashboard
 from talkies.text import normalize_text
 
 LINE = "Um, can we, like, move lunch to one? Actually no, let's say one thirty."
@@ -130,7 +132,11 @@ def test_the_page_asks_for_one_dictation(tmp_path, monkeypatch) -> None:
         metadata={},
     )
     instance.config.behavior.typing_wpm = 52
-    answer = instance.handle({"command": "setup_did", "id": str(number)})
+    window = start_dashboard(instance, port=0, token=TOKEN)
+    try:  # by its address, as the page does: the number has to get through
+        answer = _read_json(f"{window.url}api/setup/did?id={number}")
+    finally:
+        window.shutdown()
     assert answer["ok"] and answer["left_out"] == ["um", "like"]
     assert (answer["spoken_wpm"], answer["typing_wpm"]) == (140, 52)
     assert instance.handle({"command": "setup_did", "id": "999"})["ok"] is False

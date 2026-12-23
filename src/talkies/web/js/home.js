@@ -453,7 +453,8 @@ const TIP_UNTIL = 40;
 function homeTip() {
   const said = Number(S.stats?.by_mode?.dictation || 0);
   const due = said >= TIP_AFTER && said <= TIP_UNTIL && S.setup?.steps && !S.setup.steps.includes("tip");
-  if (due && !document.hidden && ["standard", "polished"].includes(S.settings?.cleanup_level)) {
+  // Something that went wrong comes first: the tip waits until it is seen to.
+  if (due && !document.hidden && !homeFix() && ["standard", "polished"].includes(S.settings?.cleanup_level)) {
     markStep("tip");
     S.tip = "shown";
   }

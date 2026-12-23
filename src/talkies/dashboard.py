@@ -1646,7 +1646,7 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
         if path in window_home.READS:
             asked = {
                 key: _first(query, key)
-                for key in ("first", "days", "year", "query")
+                for key in ("first", "days", "year", "query", "id")
                 if key in query
             }
             self._send_json(context.command({"command": window_home.READS[path], **asked}))

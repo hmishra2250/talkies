@@ -772,6 +772,10 @@ H.routes["/api/settings"] = () => ({{ ok: true, settings: {{ replacements: [], s
 count = {said};
 setup.state = "done";
 setup.steps = {json.dumps(steps)};
+await open(); // two permissions are missing: that comes first
+const waits = part("home-tip");
+setup.access = [];
+S.setup = undefined;
 await open();
 const first = part("home-tip");
 await H.advance(3000);
@@ -780,10 +784,10 @@ go("history");
 await H.advance(0);
 go("home");
 await H.advance(0);
-return {{ first, stays, again: part("home-tip"), kept: setup.steps }};
+return {{ waits, first, stays, again: part("home-tip"), kept: setup.steps }};
 """,
     )
-    assert ("Say it badly" in result["first"]) is shown
+    assert result["waits"] == "" and ("Say it badly" in result["first"]) is shown
     assert result["stays"] == result["first"]
     assert result["again"] == ""
     assert result["kept"].count("tip") == (1 if shown or steps else 0)

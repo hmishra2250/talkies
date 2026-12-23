@@ -42,10 +42,11 @@ function didList(did) {
   return `<ul class="did">${rows.map((row) => `<li>${svg("check")}<span>${row}</span></li>`).join("")}</ul>`;
 }
 
-// The line had a change of mind in it, and the text still has both.
+// The line to read had a change of mind in it, and the text still has both.
 function mindKept(trial) {
   const took = /\b(?:actually,? no|no,? actually|, no,)/i;
-  return Boolean(trial.did) && !trial.did.change && took.test(trial.item?.raw_text || "") && took.test(trial.item?.text || "");
+  const asked = speaksEnglish() && trial.line % LINES.length < LINES_THAT_TURN;
+  return asked && Boolean(trial.did) && !trial.did.change && took.test(trial.item?.raw_text || "") && took.test(trial.item?.text || "");
 }
 
 /* ---------- your two numbers ---------- */
@@ -101,7 +102,7 @@ function paceState(pace) {
 
 function paceSaved(pace) {
   if (!pace.saved) return "";
-  return `<p class="p">Insights now counts with ${fmt(pace.typed)}. Change it there or in <button type="button" class="link" data-page-link="settings" data-setting="typing_wpm">${pageLabel("settings")}</button>.</p>`;
+  return `<p class="p"><button type="button" class="link" data-page-link="insights">Insights</button> now counts with ${fmt(pace.typed)}. Change it there or in <button type="button" class="link" data-page-link="settings" data-setting="typing_wpm">${pageLabel("settings")}</button>.</p>`;
 }
 
 // Each change of the field: the clock runs from the first letter to the last.

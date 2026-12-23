@@ -17,6 +17,7 @@ const STILL_THERE = 19; // looks, half a second apart: a service still answering
 const WAVE_BARS = 44;
 
 // Read aloud in the rehearsal. Each shows one thing Talkies does with what it hears.
+const LINES_THAT_TURN = 2; // the first of them, which have a change of mind
 const LINES = [
   "Um, can we, like, move lunch to one? Actually no, let’s say one thirty.",
   "Um, let’s meet on Tuesday, no, Wednesday at four.",
@@ -183,9 +184,9 @@ function updateSetup() {
 function stepOn() {
   // Aqua once the step has what it needs; until then going on is there, but quieter. A model
   // being downloaded needs nothing more from anyone.
-  const done = stepDone(S.step) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
+  const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
   const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button><span class="dim">Optional, 40 seconds</span>' : ""}`;
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
 
 function say(text) {
@@ -284,7 +285,7 @@ function viewAccess() {
       const [label, detail, pane] = ACCESS[item.key] || [item.key, "", ""];
       if (item.state === "allowed") return row(label, esc(detail), allowed);
       if (item.state === "limited") return row(label, `<span class="err">${esc(item.detail || "Allowed for some apps only")}</span>`, `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`, true);
-      if (item.state === "unasked") return row(label, "macOS asks the first time Talkies listens", '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
+      if (item.state === "unasked") return row(label, `${esc(detail)}. macOS asks the first time`, '<button type="button" class="btn" data-action="setup-step" data-step="microphone">Test it</button>');
       return row(label, esc(detail), `<a class="btn" href="${PRIVACY}${pane}" data-focus="access-${item.key}" aria-label="Open ${esc(label)} settings">Open Settings</a>`);
     });
     const listening = access.find((item) => item.key === "input_monitoring");
