@@ -4,6 +4,7 @@ package the .deb depends on."""
 from __future__ import annotations
 
 import ast
+import os
 import plistlib
 import re
 import shutil
@@ -15,6 +16,7 @@ import pytest
 
 import talkies
 from talkies import install
+from talkies.updater import REPOSITORY
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"
@@ -112,6 +114,28 @@ def test_the_packages_carry_the_build_identity() -> None:
     assert '"$REPO_ROOT/scripts/build-id.sh"' in mac
     assert '> "$site/site-packages/talkies/BUILD"' in mac
     assert '"$BUILD_ID" "$BUILD_NUMBER"' in mac
+
+
+def test_the_ubuntu_package_never_names_whoever_committed_last() -> None:
+    script = (SCRIPTS / "package-linux.sh").read_text()
+    assert "\nMaintainer: $MAINTAINER\n" in script and "git log" not in script
+    lines = re.findall(r"^MAINTAINER=.*$", script, re.MULTILINE)
+    assert len(lines) == 1
+
+    def maintainer(**environment: str) -> str:
+        done = subprocess.run(
+            ["bash", "-c", f'{lines[0]}\nprintf %s "$MAINTAINER"'],
+            env={"PATH": os.environ["PATH"], **environment},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout
+
+    owner = REPOSITORY.partition("/")[0]
+    neutral = f"Talkies <{owner}@users.noreply.github.com>"
+    assert maintainer() == maintainer(TALKIES_MAINTAINER="") == neutral
+    assert maintainer(TALKIES_MAINTAINER="A B <a@b.invalid>") == "A B <a@b.invalid>"
 
 
 def test_the_build_is_read_from_the_package(tmp_path: Path, monkeypatch) -> None:
