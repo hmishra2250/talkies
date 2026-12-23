@@ -5,17 +5,21 @@ Transcribed, that became a word now and then, mostly "Yeah.", and was pasted. A 
 as short, so length can't tell them apart. How long the sound lasts can: a click is over in a few
 hundredths of a second, and the shortest spoken word goes on for more than a tenth.
 
-The rule is careful in one direction. A recording is called empty only when nothing in it lasts;
-a rustle, a fan or anything loud and steady goes to the speech model as before. Recordings longer
-than SHORT are never judged here.
+The rule is careful in one direction. A recording is called empty only when nothing in it lasts,
+and the voice detector hears no speech in it either: a quiet word in a noisy room hardly stands
+out from it. A rustle, a fan or anything loud and steady goes to the speech model as before.
+Recordings longer than SHORT are never judged here.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
-from .live import SILENCE_RMS, wav_data_offset
+from .live import SILENCE_RMS, find_speech, wav_data_offset
+
+LOG = logging.getLogger(__name__)
 
 SHORT = 1.5  # seconds: a longer recording is always given to the model
 LASTS = 0.1  # seconds of sound, without a break, that may be a word
@@ -31,6 +35,9 @@ LOUD = 0.01
 # "no", "a", "up") from five synthetic voices lasted 0.07 s or more in every room and at every
 # level tried, most clicks 0.06 or less. A longer click only costs a transcription.
 CLICK = 0.06
+SPOKEN = (
+    0.05  # the level a recording is brought to for the voice detector, which misses quiet words
+)
 QUIET_RATIO = 0.06  # quiet, in a dictation: below this share of the loud parts of the speech
 
 
@@ -105,7 +112,28 @@ def nothing_said(path: Path) -> bool:
     if found is None:
         return False
     mono, rate, seconds = found
-    return 0 < seconds <= SHORT and longest_sound(mono, rate) < LASTS
+    if not 0 < seconds <= SHORT or longest_sound(mono, rate) >= LASTS:
+        return False
+    return not _spoken(mono, rate)
+
+
+def _spoken(mono: Any, rate: int) -> bool:
+    """Whether the voice detector hears speech in ``mono`` made as loud as speech usually is.
+    False when it can't say."""
+
+    import numpy as np
+
+    found = levels(mono, rate)
+    if not len(found):
+        return False
+    gain = SPOKEN / max(1e-6, float(np.percentile(found, 95)))
+    # Without the microphone's offset, which made louder would drown everything else.
+    louder = np.clip((mono - mono.mean()) * gain, -1, 1).astype(np.float32)
+    try:
+        return bool(find_speech(louder, rate))
+    except Exception:  # noqa: BLE001 - no voice detector: the rule stands alone
+        LOG.warning("Couldn't look for speech in a short recording", exc_info=True)
+        return False
 
 
 def quiet_after(mono: Any, rate: int) -> float | None:

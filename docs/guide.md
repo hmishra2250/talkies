@@ -33,9 +33,10 @@ whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (S
 words as you speak"; off by default) the pill shows the last few words heard, about once a
 second; what is pasted is still the final transcription.
 
-A recording of under 1.5 seconds in which no sound lasts as long as a word (the talk key touched
-and let go) is not transcribed: nothing is pasted, and the pill says **Didn’t hear anything**. It
-stays in History, where **Transcribe again** takes it to the speech model all the same.
+A recording of under 1.5 seconds in which no sound lasts as long as a word, and the voice detector
+hears no speech either (the talk key touched and let go), is not transcribed: nothing is pasted,
+and the pill says **Didn’t hear anything**. It stays in History, where **Transcribe again** takes
+it to the speech model all the same.
 
 Now and then Parakeet returns no words at all for ordinary speech. Where the voice detector hears
 speech in a dictation, Talkies then gives it the audio again a little differently, for up to about

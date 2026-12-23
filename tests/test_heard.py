@@ -49,6 +49,34 @@ def test_a_word_however_short_or_quiet_is_heard(tmp_path, level) -> None:
     assert not heard.nothing_said(recorded(path, tone(0.3, max(level, 0.02))))
 
 
+def test_a_quiet_word_the_rule_misses_is_left_to_the_voice_detector(tmp_path, monkeypatch) -> None:
+    """The detector is given it as loud as speech usually is, without the microphone's offset."""
+
+    given: list[np.ndarray] = []
+
+    def hears(mono: np.ndarray, rate: int) -> list[tuple[float, float]]:
+        given.append(mono)
+        return [(0.2, 0.5)]
+
+    monkeypatch.setattr(heard, "find_speech", hears)
+    word = np.concatenate((room(0.2, 0.002), tone(0.3, 0.003) + room(0.3, 0.002), room(0.2, 0.002)))
+    assert heard.longest_sound(word, RATE) < heard.LASTS  # by the rule alone, nothing
+    assert not heard.nothing_said(recorded(tmp_path / "a.wav", word + 0.1))
+    loud = heard.levels(given[0], RATE)
+    assert np.percentile(loud, 95) == pytest.approx(heard.SPOKEN, rel=0.05)
+    assert abs(float(given[0].mean())) < 0.001
+
+
+def test_without_a_voice_detector_the_rule_decides(tmp_path, monkeypatch) -> None:
+    def broken(_mono, _rate):
+        raise RuntimeError("no detector")
+
+    monkeypatch.setattr(heard, "find_speech", broken)
+    assert heard.nothing_said(recorded(tmp_path / "tap.wav", click(room(0.6), 0.05)))
+    assert heard.nothing_said(recorded(tmp_path / "none.wav", silence(0.005)))
+    assert not heard.nothing_said(recorded(tmp_path / "word.wav", silence(0.2), tone(0.3)))
+
+
 def test_a_short_dip_does_not_end_a_word(tmp_path) -> None:
     halves = (tone(0.06), silence(0.02), tone(0.06))
     assert not heard.nothing_said(recorded(tmp_path / "it.wav", silence(0.2), *halves))
