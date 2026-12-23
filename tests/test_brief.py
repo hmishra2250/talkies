@@ -504,3 +504,17 @@ def test_from_an_ics_the_user_is_not_someone_two_meetings_share() -> None:
     )
     # Sam is on every invitation, so Sam is the user: Ana's meeting is found, Ben's aren't.
     assert [m["id"] for m in brief.build(with_ana, rows)["meetings"]] == [8]
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ("**You:** move `__init__.py`", "You: move `__init__.py`"),
+        ("__You:__ rename user__id to id", "You: rename user__id to id"),
+        ("__Ben__: call Ana", "Ben: call Ana"),
+        ("__call ana back__ today", "call ana back today"),
+    ],
+)
+def test_bold_goes_and_the_underscores_of_code_stay(written: str, read: str) -> None:
+    summary = f"## Action items\n- [ ] {written}\n"
+    assert brief.sections(summary)["actions"] == [(read, False)]

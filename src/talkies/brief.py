@@ -106,6 +106,8 @@ _TO_THE_READER = re.compile(
 _BULLET = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+(.*)$")
 _CHECKBOX = re.compile(r"^\[( ?|x|X)\]\s*(.*)$")
 _BOLD_LINE = re.compile(r"(\*\*|__)(?:(?!\1).)+\1\s*(?:\([^)]*\))?\s*:?")
+# What makes words bold, but not the "__" of a name in code: "__init__", "user__id".
+_BOLD_MARKS = re.compile(r"\*\*|((?<!\w)__[a-z][a-z0-9_]*__(?!\w)|\w__\w)|__")
 _TABLE_RULE = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*")
 _CELLS = re.compile(r"(?<!\\)\|")
 _OWNER_COLUMN = re.compile(
@@ -172,7 +174,7 @@ def is_name(text: str) -> bool:
 
 
 def _clean(item: str) -> str:
-    item = re.sub(r"(\*\*|__)", "", item).strip()
+    item = _BOLD_MARKS.sub(lambda found: found.group(1) or "", item)
     return " ".join(item.split())
 
 
