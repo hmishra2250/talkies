@@ -372,6 +372,40 @@ function listKeys() {
   return itemCommands(any).filter((one) => one.key).map((one) => [one.name, caps([keyName(one.key)], true)]);
 }
 
+// The keys of the page one is on, as its own listeners have them.
+function pageKeys() {
+  const flat = (...keys) => caps(keys, true);
+  const hear = ["Hear where a line was said, on it", flat("space")];
+  const pages = {
+    home: [
+      ...(homeSaid().length ? [["Copy one of the last dictations", flat("1", "–", String(homeSaid().length))]] : []),
+      ["Up and down in a list", flat("↑", "↓")],
+      ["Hear where a to-do was said, on it", flat("P")],
+    ],
+    meeting: [
+      ["Notes, transcript, my notes", flat("1", "2", "3")],
+      ["Play or pause", flat("space")],
+      ["Back or on a few seconds", flat("←", "→")],
+      ["Find in this meeting", flat("/")],
+      ["From line to line of the notes", flat("↑", "↓")],
+      hear,
+      ["Open the transcript there, on it", flat("O")],
+      ...(canShare(openThing()) ? [["Share the notes", flat("S")]] : []),
+    ],
+    todos: [
+      ["Up and down", flat("↑", "↓")],
+      ["Tick it off, on its box", flat("space")],
+      ["Set the day it is due", flat("D")],
+      ["Hear where it was said", flat("P")],
+      ["Copy the list", flat("C")],
+    ],
+    day: [["The day before, the day after", flat("←", "→")], ["Copy as an update", flat("C")]],
+  };
+  const item = S.page === "history" ? shownItem() : null;
+  if (item && canShape(item)) pages.history = [["As said, tidy, list, message, prompt", flat("1", "–", "5")]];
+  return pages[S.page] || [];
+}
+
 // The keys of the table, in the order they are learnt, and those that only the service or one
 // list listens for.
 function sheetGroups() {
@@ -379,20 +413,28 @@ function sheetGroups() {
   const all = allCommands().filter(can);
   const named = (id) => COMMANDS.find((command) => command.id === id);
   const anywhere = (...ids) => ids.map(named).filter((command) => command.anywhere()).map((command) => [commandName(command), command.anywhere()]);
-  const here = COMMANDS.filter((command) => usableKeys(command).length);
+  // One of a single letter is a page's own: pageKeys has it, where it works.
+  const here = COMMANDS.filter((command) => usableKeys(command).some((key) => key.includes("+") || !/^[a-z]$/.test(key)));
+  const service = (name, letter) => (mac() && letter ? [[name, caps(["⌃", "⌘", letter.toUpperCase()], true)]] : []);
   const first = ["palette", "find", "back"].map(named).filter((command) => here.includes(command));
   const row = (command) => [commandName(command), commandCaps(command)];
+  const lists = S.page === "history"; // the one place with what these two are about
   return [
+    ["On this page", pageKeys()],
     ["In any app", [
       ["Hold to dictate, let go to paste", caps(talk)],
       ...anywhere("dictate", "note"),
       ...(mac() ? [["Cancel a dictation", caps(["Escape"])], ["Paste the last dictation", caps(["⌃", "⌘", "V"], true)]] : []),
-      ...anywhere("correct", "panel", "copy-last", "live-panel"),
+      ...anywhere("correct", "panel", "copy-last"),
+      ...service("Pause what is recording", S.hotkey?.pause_key),
+      ...service("Go to the coding agent that waits", S.hotkey?.agent_key),
+      ...anywhere("live-panel"),
+      ...service("Paste the meeting so far", "m"),
     ]],
     ["In this window", [...first, ...here.filter((command) => !first.includes(command))].map(row)],
     ["Pages", all.filter((command) => command.page && usableKeys(command).length).map(row)],
-    ["In a list", [["Up and down", caps(["↑", "↓"], true)], ...listKeys()]],
-    ["While you fix a word", [["Save", caps([mac() ? "⌘" : "Ctrl", "↩"], true)], ["Leave it as it was", caps(["Escape"])]]],
+    ["In a list", !lists ? [] : [["Up and down", caps(["↑", "↓"], true)], ...listKeys()]],
+    ["While you fix a word", !lists ? [] : [["Save", caps([mac() ? "⌘" : "Ctrl", "↩"], true)], ["Leave it as it was", caps(["Escape"])]]],
   ].filter(([, rows]) => rows.length);
 }
 

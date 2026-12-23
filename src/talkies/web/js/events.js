@@ -342,7 +342,8 @@ async function onClick(event) {
     case "discard":
     case "restore":
       S.deleting = null;
-      if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
+      // One without words comes back as what it was: a recording to try again.
+      if (item) await setStatus(item, action === "discard" ? "cancelled" : item.text?.trim() || !item.audio_path ? "saved" : "failed");
       break;
     case "delete-ask":
       if (item) S.deleting = item.id;

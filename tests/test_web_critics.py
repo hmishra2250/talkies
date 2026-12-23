@@ -210,3 +210,42 @@ return { keys, unknown: [S.page, S.set.pane] };
 """,
     )
     assert result == {"keys": ["settings", "keys"], "unknown": ["settings", "keys"]}
+
+
+def test_the_sheet_of_keys_begins_with_the_pages_own(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const named = ([group, rows]) => [group, rows.map(([name]) => name)];
+const names = () => Object.fromEntries(sheetGroups().map(named));
+S.page = "todos";
+const todos = names();
+S.page = "settings";
+return { first: Object.keys(todos)[0], todos: todos["On this page"],
+  everywhere: todos["In this window"], settings: Object.keys(names()) };
+""",
+    )
+    assert result["first"] == "On this page"
+    assert {"Set the day it is due", "Copy the list"} <= set(result["todos"])
+    assert not {"Copy as an update", "Share the notes"} & set(result["everywhere"])
+    assert "On this page" not in result["settings"] and "In a list" not in result["settings"]
+
+
+def test_a_failed_recording_restored_can_be_tried_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+const one = { id: 3, mode: "dictation", status: "cancelled", text: "", audio_path: "/a.wav",
+  metadata: {}, created_at: "2026-12-23T10:00:00+00:00", words: 0 };
+S.hist.items = [one, { ...one, id: 4, text: "hello" }];
+S.page = "history";
+for (const id of [3, 4]) {
+  H.routes[`/api/transcripts/${id}/status`] = ({ body }) => (
+    { ok: true, item: { ...one, id, ...body } });
+  S.sel = id;
+  await Promise.all([doItem("restore"), H.advance(0)]);
+}
+return [3, 4].map((id) => H.sent(`/api/transcripts/${id}/status`).map((r) => r.body.status));
+""",
+    )
+    assert result == [["failed"], ["saved"]]

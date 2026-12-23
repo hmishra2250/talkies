@@ -2206,7 +2206,7 @@ html[data-skin="gnome"] .summary.proofs { margin-right: -8px; }
 .mem-w { position: relative; flex: 1 1 0; min-width: 0; display: flex; border-radius: inherit; }
 .mem .check + .mem-w .mem-b { padding-left: 9px; }
 .mem-w.timed .app-n { padding-right: 116px; }
-.mem-w > .pf-b { position: absolute; right: 12px; bottom: 9px; max-width: 128px; }
+.mem-w > .pf-b { position: absolute; right: 12px; bottom: 6px; max-width: 128px; }
 .mem-w > .pf-b span { overflow: hidden; text-overflow: ellipsis; }
 .mem > .proof { margin: 0 12px 12px; flex-basis: calc(100% - 24px); }
 .mem > .check ~ .proof { margin-left: 46px; flex-basis: calc(100% - 58px); }
