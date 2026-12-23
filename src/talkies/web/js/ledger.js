@@ -99,6 +99,7 @@ const WHY = {
   shape: "To write a voice note another way",
   shadow: "To clean up a dictation a second time",
   send_to: "Send to",
+  share: "To give notes to somebody",
   model: "A download",
   calendar: "To read your calendar",
   join: "You joined a call",

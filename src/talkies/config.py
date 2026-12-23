@@ -117,6 +117,8 @@ class BehaviorConfig:
     voice_routing_return: bool = False
     # What you call your apps: "editor = Visual Studio Code, chat = Slack".
     app_aliases: str = ""
+    # What others call you: "You" in a write-up is this in notes given to them (share.py).
+    your_name: str = ""
     restore_clipboard: bool = True
     clipboard_restore_delay_ms: int = 350
     keep_dictation_audio: bool = True
@@ -636,6 +638,8 @@ fit_cursor = false
 voice_routing = false
 voice_routing_return = false
 app_aliases = ""
+# What others call you: "You" in a write-up reads so in the notes you share.
+your_name = ""
 restore_clipboard = true
 clipboard_restore_delay_ms = 350
 keep_dictation_audio = true

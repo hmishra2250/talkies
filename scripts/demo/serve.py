@@ -298,6 +298,7 @@ def fill(store, recordings: Path, *, big: int = 0) -> None:
                 else {}
             ),
             **({"voice_hints": call["hints"]} if call.get("hints") else {}),
+            **({"calendar": call["calendar"]} if call.get("calendar") else {}),
             **(
                 {
                     "summary": call["summary"],
@@ -401,6 +402,7 @@ def quiet() -> None:
         answerers,
         apps,
         capture,
+        companion,
         daemon,
         first_run,
         hearing,
@@ -414,6 +416,7 @@ def quiet() -> None:
         mic,
         ocr,
         readback,
+        share,
         takeout,
         terminals,
         while_talking,
@@ -458,6 +461,24 @@ def quiet() -> None:
 
     injector.TextInjector.inject = inject
     macos_pasteboard.copy_this_mac_only = macos_pasteboard.put_temporary = copied
+
+    def copied_rich(html: str, text: str, **_how) -> bool:
+        clipboard.with_suffix(".html").write_text(html)
+        return copied(text)
+
+    macos_pasteboard.copy_rich = copied_rich
+
+    # A new email goes to a file beside it, never to a mail program; and the account's own name
+    # isn't offered as the user's.
+    opened = companion.open_target
+
+    def no_mail(target: str, **how) -> None:
+        if not target.startswith("mailto:"):
+            return opened(target, **how)
+        clipboard.with_name("mail.txt").write_text(target)
+
+    companion.open_target = no_mail
+    share.account_name = lambda: "Sam Rivera"
 
     # Nor is it looked at, for what is copied while talking.
     def no_clipboard():

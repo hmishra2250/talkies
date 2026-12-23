@@ -40,7 +40,7 @@ function placeNow(id) {
 function openMeeting(item, at = null) {
   const from = S.page === "meeting" ? S.meeting.from : placeNow(item.id);
   const other = S.meeting?.id !== item.id;
-  S.meeting = { id: item.id, item, from, tab: at ? tabOf(item, at) : "", allLanes: false, asked: false, naming: null };
+  S.meeting = { id: item.id, item, from, tab: at ? tabOf(item, at) : "", allLanes: false, naming: null };
   if (other) forgetFind();
   if (S.hist.items.some((one) => one.id === item.id)) S.sel = S.anchor = item.id; // chosen in History too
   S.at = at && { ...at, id: item.id, fresh: true };
@@ -59,7 +59,7 @@ function tabOf(item, at) {
 // The page's address was opened by itself (the window was loaded again): the meeting it names.
 function meetingAt(id) {
   if (S.meeting?.id === id) return;
-  S.meeting = { id, item: knownItem(id), from: { page: "meetings" }, tab: "", allLanes: false, asked: false, naming: null };
+  S.meeting = { id, item: knownItem(id), from: { page: "meetings" }, tab: "", allLanes: false, naming: null };
   forgetFind();
 }
 
@@ -183,8 +183,8 @@ function actsHtml(item, tab, wide) {
   const left = wide && tab === "words" ? "notes" : tab;
   const what = left === "notes" && item.metadata?.summary ? ["copy-notes", " notes"] : left === "mine" ? ["copy-mine", " my notes"] : ["copy", " transcript"];
   const copy = item.text ? `<button type="button" class="btn pri" data-action="${what[0]}" data-focus="copy" aria-label="Copy${what[1]}"${busy}>${svg("copy")}<span>Copy<span class="what">${what[1]}</span></span></button>` : "";
-  const send = item.metadata?.private || item.status === "cancelled" ? "" : `<button type="button" class="btn" data-action="mt-send" aria-expanded="${S.send?.id === item.id || S.meeting.asked}">${svg("share")}Send</button>`;
-  return `${copy}${send}${moreMenu(item)}`;
+  const share = canShare(item) ? `<button type="button" class="btn" data-action="share-open" data-focus="share-open" aria-haspopup="dialog">${svg("share")}<span>Share</span><kbd aria-hidden="true">S</kbd></button>` : "";
+  return `${copy}${share}${moreMenu(item)}`;
 }
 
 function moreMenu(item) {
@@ -244,11 +244,8 @@ function meetingFacts(item) {
 // What there is to say or to answer about it, above whichever tab is shown.
 function meetingSaid(item) {
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : deleteCard(item);
-  const setUp = S.meeting.asked && !S.destinations.length
-    ? `<div class="side-note"><p class="note">Notes and transcripts can go to Slack, Notion or any address that takes them. Nothing is sent until you have seen what goes.</p><button type="button" class="btn" data-page-link="settings" data-group="Send to">Set it up in ${esc(pageLabel("settings"))}</button></div>`
-    : "";
   const send = S.send?.id === item.id ? sendPanel(item) : "";
-  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${send}${setUp}`;
+  return `${discarded}${fileNote(item)}${callParts(item)}${sendRecords(item)}${send}`;
 }
 
 /* ---------- Notes ---------- */
@@ -525,15 +522,7 @@ async function meetingAction(action, target, event) {
     region("mt-chat").scrollIntoView({ block: "center" });
     region("mt-chat").querySelector("input, textarea, a, button")?.focus({ preventScroll: true });
   } else if (action === "voice-hear") await hearVoice(target.dataset.voice);
-  else if (action === "mt-send") {
-    if (S.send || S.meeting.asked) {
-      S.send = null;
-      S.meeting.asked = false;
-    } else if (S.destinations.length) openSend(shownItem());
-    else S.meeting.asked = true;
-    updateMeeting();
-    region("mt-sheet").scrollTop = 0;
-  } else return false;
+  else return false;
   return true;
 }
 
@@ -610,9 +599,8 @@ function escapeMeeting(on) {
     nodes.page.querySelector('[data-action="title-edit"]')?.focus();
   } else if (typing(on)) on.blur();
   else if (find.query) closeFind();
-  else if (S.send || S.meeting.asked) {
+  else if (S.send) {
     S.send = null;
-    S.meeting.asked = false;
     updateMeeting();
   } else leaveMeeting();
 }

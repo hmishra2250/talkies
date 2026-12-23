@@ -75,6 +75,7 @@ from . import (
     second_key,
     shadow,
     shapes,
+    share,
     shortfall,
     speech_model,
     stepback,
@@ -7149,10 +7150,14 @@ class TalkiesService:
 
     # Send to other tools ------------------------------------------------------------------------
 
-    def _send_item(self, row: dict[str, Any]) -> destinations.Item:
+    def _send_item(
+        self, row: dict[str, Any], paper: dict[str, Any] | None = None
+    ) -> destinations.Item:
+        """``paper``: what of it, as others read it, when Share showed it so (share.py)."""
+
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         meeting = row.get("mode") == "meeting"
-        return destinations.Item(
+        item = destinations.Item(
             id=int(row["id"]),
             kind="meeting" if meeting else "note",
             title=meeting_title(row),
@@ -7163,6 +7168,9 @@ class TalkiesService:
             my_notes=str(metadata.get("notes") or ""),
             transcript=self._labelled_transcript(row) if meeting else str(row.get("text") or ""),
         )
+        if paper is None:
+            return item
+        return replace(item, notes=share.to_send(self, row, paper), my_notes="", transcript="")
 
     def _sendable(self, transcript_id: int) -> dict[str, Any]:
         row = self.store.get(transcript_id)
@@ -7175,14 +7183,19 @@ class TalkiesService:
         return row
 
     def send_preview(
-        self, transcript_id: int, destination_id: str, parts: list[str]
+        self,
+        transcript_id: int,
+        destination_id: str,
+        parts: list[str],
+        *,
+        paper: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Exactly what Send would send, its secrets masked: nothing leaves the computer."""
 
         row = self._sendable(transcript_id)
         destination = destinations.get(destination_id)
         try:
-            outgoing = destinations.build(destination, self._send_item(row), parts)
+            outgoing = destinations.build(destination, self._send_item(row, paper), parts)
         except destinations.SendError as exc:
             raise ValueError(str(exc)) from None
         return {"ok": True, "preview": outgoing.preview()}
@@ -7195,6 +7208,7 @@ class TalkiesService:
         *,
         fingerprint: str = "",
         auto: bool = False,
+        paper: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Send a meeting's or note's notes and/or transcript to a destination the user set
         up: only when they press Send, or after a write-up if they turned that on. The result,
@@ -7216,6 +7230,7 @@ class TalkiesService:
             "at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "parts": [part for part in destinations.PARTS if part in parts],
             "auto": auto,
+            **({"paper": paper} if paper else {}),  # for Retry
         }
 
         def proceed() -> str:
@@ -7230,7 +7245,7 @@ class TalkiesService:
             return ""
 
         try:
-            outgoing = destinations.build(destination, self._send_item(row), parts)
+            outgoing = destinations.build(destination, self._send_item(row, paper), parts)
         except destinations.SendError as exc:
             raise ValueError(str(exc)) from None
         if not auto and fingerprint != outgoing.fingerprint():
@@ -8877,10 +8892,13 @@ class TalkiesService:
             destination_id = str(request.get("destination") or "")
             parts = request.get("parts")
             parts = [str(part) for part in parts] if isinstance(parts, list) else []
+            paper = share.paper_asked(request.get("paper"))
             if command == "send_preview":
-                return self.send_preview(transcript_id, destination_id, parts)
+                return self.send_preview(transcript_id, destination_id, parts, paper=paper)
             fingerprint = str(request.get("fingerprint") or "")
-            return self.send_to(transcript_id, destination_id, parts, fingerprint=fingerprint)
+            return self.send_to(
+                transcript_id, destination_id, parts, fingerprint=fingerprint, paper=paper
+            )
         if command == "delete_permanently":
             return self.delete_permanently(int(request.get("transcript_id") or 0))
         if command == "again_choices":

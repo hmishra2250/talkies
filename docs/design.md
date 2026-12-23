@@ -144,6 +144,9 @@ shows a static waveform.
   search shows the rows themselves, working, and knows other words for them (`SETTING_WORDS`). A
   row says what it does in one line; what is rarely needed is behind its "i". A change is saved at
   once. A switch that is on is `--on`, at least 4.5:1 against its row in light mode.
+- **Share** (`share.js`): a sheet with the notes on paper, as somebody else will read them. What is on
+  the paper is given; what stands beside it (no source found, left out) is said to the user alone.
+  Each line can be pressed to leave it out, and is one stop for the arrow keys.
 - **Toast**: a dark pill (the same object as the native overlay) for copy and key changes. After
   something that can be taken back it has one button, Undo with its key, and stays 6 seconds instead
   of 2.4, longer under the pointer. It stands clear of a row of buttons at the window's foot.

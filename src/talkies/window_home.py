@@ -24,6 +24,7 @@ from . import (
     meeting_recall,
     panel,
     retention,
+    share,
     things,
     window_proof,
     words,
@@ -392,7 +393,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     **panel.COMMANDS,
 }
 # The pages with a module of their own.
-for _page in (words, things, look_over):
+for _page in (words, things, look_over, share):
     READS |= _page.READS
     WRITES |= _page.WRITES
     COMMANDS |= _page.COMMANDS

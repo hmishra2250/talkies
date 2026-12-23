@@ -513,8 +513,8 @@ async function onClick(event) {
     case "project-clear":
       await changeProjects({ do: "clear" }, "Deleted. They are read again when you next dictate there");
       break;
-    case "send-open":
-      if (item) openSend(item);
+    case "share-open":
+      if (item) await openShare(item);
       break;
     case "send-close":
       S.send = null;
@@ -532,7 +532,7 @@ async function onClick(event) {
       break;
     case "send-retry":
       // Opens Send with what failed, showing what will go again before it goes.
-      if (item) openSend(item, target.dataset.dest, String(target.dataset.parts || "").split(",").filter(Boolean));
+      if (item) openSend(item, target.dataset.dest, String(target.dataset.parts || "").split(",").filter(Boolean), item.metadata?.sends?.[target.dataset.dest]?.paper);
       break;
     case "dest-new":
       S.dest = destDraft(null);
