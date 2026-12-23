@@ -38,7 +38,7 @@ const SWITCHES = [
   ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat in a small window, kept above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
   ["never_send", "Never send anything", "Stops every way out: write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, calendar addresses, and downloads. Dictation works as before", "privacy"],
-  ["hide_words_in_menu", "Hide my words in the menu", "The menu says how long each of your last dictations is, not what you said. For when others see your screen", "privacy"],
+  ["hide_words_in_menu", "Hide my words in the menu", "For when others see your screen: it says how many words you said, not which", "privacy"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
   ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
   ["check_for_updates", "Checks for updates once a day", "Asks GitHub which releases there are, and tells you when there is a newer Talkies. GitHub sees this computer’s network address, as any website does; nothing about you or your recordings is sent. Nothing is downloaded until you click", "updates"],

@@ -359,6 +359,21 @@ def test_a_dictation_left_paused_says_that_its_words_are_safe_and_keeps_them(dic
     assert dictation._recording_state()["message"] == "Paused"  # the next pause starts anew
 
 
+@pytest.mark.parametrize(
+    ("went_on", "seconds"), [(False, 2 + JOIN_SECONDS), (True, 2 + JOIN_SECONDS + 2)]
+)
+def test_a_dictation_cut_off_while_paused_or_after_it_is_kept(dictation, went_on, seconds) -> None:
+    dictation.handle({"command": "pause"})
+    if went_on:
+        dictation.handle({"command": "resume"})
+    path = dictation.active.path
+    # The service is gone; the next one finds the file as the recorder left it, to transcribe.
+    [key] = dictation.store.recover_orphaned_audio(path.parent)
+    row = dictation.store.get(key)
+    assert (row["mode"], row["status"]) == ("dictation", "failed")
+    assert row["duration_seconds"] == pytest.approx(seconds, abs=0.01)
+
+
 def _parts(*texts: str, at: float = 10.0) -> list[Segment]:
     first, second = texts
     after = at + JOIN_SECONDS
