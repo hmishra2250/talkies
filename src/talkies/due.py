@@ -42,7 +42,8 @@ _MONTH = (
 )
 _NTH = r"\d{1,2}(?i:st|nd|rd|th)"
 _DATE = (
-    rf"(?:{_MONTH} (?:the )?\d{{1,2}}(?i:st|nd|rd|th)?\b|(?:the )?\d{{1,2}}(?i:st|nd|rd|th)?(?: of)? {_MONTH})"
+    rf"(?:{_MONTH} (?:the )?\d{{1,2}}(?i:st|nd|rd|th)?\b"
+    rf"|(?:the )?\d{{1,2}}(?i:st|nd|rd|th)?(?: of)? {_MONTH})"
     r"(?:,? \d{4}\b)?"
 )
 _END = r"(?i:(?:the )?(?:very )?end of)"
@@ -57,10 +58,11 @@ _DAY = "|".join(
         rf"(?P<nth>the {_NTH})",
         rf"{_END} (?P<ended>{_MONTH})(?: (?P<ended_year>\d{{4}})\b)?",
         rf"(?P<end>{_END} (?i:the |this |next )?(?i:week|month|year)|EOW|EOM"
-        r"|(?i:(?:the )?last day of (?:the |this |next )?month)|(?i:(?:the )?(?:month|year)[- ]end))\b",
+        r"|(?i:(?:the )?last day of (?:the |this |next )?month)"
+        r"|(?i:(?:the )?(?:month|year)[- ]end))\b",
         r"(?P<rel>(?i:(?:the )?day after tomorrow|tomorrow|today|tonight"
-        r"|this (?:morning|afternoon|evening)|(?:the )?(?:end|close) of (?:the |this )?(?:day|business)"
-        r"|EOD|COB))\b",
+        r"|this (?:morning|afternoon|evening)|EOD|COB"
+        r"|(?:the )?(?:end|close) of (?:the |this )?(?:day|business)))\b",
         r"(?i:in|within) (?P<count>\d{1,2}|(?i:a|" + "|".join(_NUMBERS) + r"))"
         r" (?P<unit>(?i:day|week)s?)(?:'s?)?(?i: time)?\b",
         r"(?P<weekend>(?i:(?:this|the) weekend))\b",
@@ -122,7 +124,8 @@ _LATEST = re.compile(r",? (?:at (?:the )?latest|the latest|latest)\b", re.IGNORE
 # Before the day, a part of the line with somebody else's doing in it: the day may be of that.
 _THEIRS = re.compile(
     r"\b(?:that|which|who|whom|whose|what|where|how|we|they|he|she|you|i|is|are|was|were|will"
-    r"|would|has|(?<!to )have|had|can|could|if|whether|when|once|after|because|until|why)(?:'\w+)?\b"
+    r"|would|has|(?<!to )have|had|can|could|if|whether|when|once|after|because|until|why)"
+    r"(?:'\w+)?\b"
     r"|\bit (?!across|as|plus|this|less)\w+s\b"  # "it expires"
     r"|\b(?:ask|tell|remind|invite|nudge|request|expect|allow|want|warn)\b.*\bto\b",
     re.IGNORECASE,

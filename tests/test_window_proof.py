@@ -100,3 +100,55 @@ def test_the_window_gets_the_places_of_the_meetings_it_asks_for(tmp_path, monkey
     assert place["from"] == metadata["segments"][10]["start"] < place["start"]
     assert place["to"] == metadata["segments"][10]["end"] == place["end"]
     assert instance.handle({"command": "proofs"}) == {"ok": True, "meetings": []}
+
+
+def test_what_is_due_leads_the_copied_list_and_says_when() -> None:
+    today = {"day": "2026-12-24", "when": "today", "says": "Due today"}
+    late = {"day": "2026-12-22", "when": "late", "says": "Was due Tuesday"}
+    later = {"day": "2026-12-25", "when": "later", "says": "Due tomorrow"}
+    found = window_proof.grouped(
+        [
+            {**item("Ana: send the draft", "others"), "due": today},
+            {**item("You: call the venue", "you"), "due": later},
+            {**item("You: water it", "you", 20), "due": late},
+            {**item("You: pay the bill", "you"), "due": today},
+        ],
+        now=NOW,
+    )
+    assert window_proof.as_text(found) == (
+        "Due now\n- Pay the bill (Sync, due today)\n- Water it (Sync, was due Tuesday)\n"
+        "- Ana: send the draft (Sync, due today)\n\n"
+        "You said you would\n- Call the venue (Sync, due tomorrow)"
+    )
+
+
+def test_a_day_is_kept_with_the_meeting_and_the_write_up_stays(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    now = datetime.now().astimezone()
+    summary = "**Action items**\n- [ ] You: send it by tomorrow\n- [x] Bo: book the room\n"
+    meeting = instance.store.save(
+        mode="meeting", text="Bye.", audio_path=None, note_path=None, status="saved",
+        created_at=now.replace(hour=12), metadata={"summary": summary},
+    )  # fmt: skip
+
+    def set_to(day: str, text: str = "You: send it by tomorrow", number: int = meeting) -> dict:
+        return instance.handle(
+            {"command": "set_due", "meeting_id": number, "text": text, "day": day}
+        )
+
+    def shown() -> dict | None:
+        return instance.handle({"command": "home_todos"})["items"][0].get("due")
+
+    assert shown()["says"] == "Due tomorrow"
+    today = now.date().isoformat()
+    assert set_to(today)["due"] == shown() == {"day": today, "when": "today", "says": "Due today"}
+    assert instance.handle({"command": "home_recall"})["due"] == {"today": 1, "late": 0}
+    lines = instance.handle({"command": "proofs", "ids": [meeting]})["meetings"][0]["lines"]
+    assert [line["due"]["says"] for line in lines if "due" in line] == ["Due today"]
+    # Taken away: its own words don't bring it back.
+    assert set_to("") == {"ok": True, "due": None} and shown() is None
+    assert json.loads(instance.store.get(meeting)["metadata_json"])["summary"] == summary
+    for refused in (set_to("soon"), set_to("0026-12-24"), set_to(today, "You: other"),
+                    set_to(today, number=meeting + 1)):  # fmt: skip
+        assert not refused["ok"] and refused["error"]
+    assert shown() is None

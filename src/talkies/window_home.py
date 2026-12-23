@@ -61,6 +61,8 @@ WRITES = {
     "/api/day/copy": ("copy_update", ("text",)),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
+    # The day one is due, {"day": "2026-12-31"}, or "" for none: {"meeting_id", "text", "day"}.
+    "/api/todos/due": ("set_due", ("meeting_id", "text", "day")),
     # The next meeting on Home, recorded and, with "join", its call opened: {"uid", "start"}.
     "/api/home/next": ("home_next", ("uid", "start", "join")),
     # Start one of the programs /api/answerers lists, or with "get" open its maker's page: {"id"}.
@@ -358,6 +360,7 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "copy_update": _copy_update,
     "home_next": _start_next,
     "tick_action": _tick_action,
+    "set_due": window_proof.set_due,
     "answerers": _answerers,
     "answerer_open": _open_answerer,
     "proofs": window_proof.proofs,

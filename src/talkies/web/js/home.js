@@ -135,9 +135,7 @@ function homeTop() {
   if (!learned()) return `${talkBig()}${S.recall?.next ? `<div class="grp pad next">${nextMeeting(S.recall.next, "h3")}</div>` : ""}`;
   if (S.recall?.next) return homeHead(nextMeeting(S.recall.next));
   if (!S.recall) return homeHead(""); // not known yet, so nothing is claimed
-  const waiting = yoursOpen() + Number(S.recall.to_retry?.count || 0);
-  if (!waiting) return homeHead('<h2 class="big">Nothing waiting</h2>');
-  return homeHead(`<h2 class="big">${SPELLED[waiting] || fmt(waiting)} ${plural(waiting, "thing")} waiting</h2>`);
+  return homeHead(waitingHead()); // due.js
 }
 
 // What leads, with the talk key small beside it.
@@ -343,7 +341,7 @@ function homeMemory() {
     .map((item, i) => (mine && item.whose !== "you" ? "" : todoItem(item, i, "home-tick", item.say)))
     .filter(Boolean)
     .slice(0, HOME_TODOS);
-  const more = `<button type="button" class="link" data-page-link="todos">${data.open_actions > rows.length ? `Show all ${fmt(data.open_actions)}` : "Show all"}</button>`;
+  const more = `<button type="button" class="link" data-page-link="todos">${openTodos().all > rows.length ? `Show all ${fmt(openTodos().all)}` : "Show all"}</button>`;
   return `<div class="sh"><h2>${mine ? "Still to do" : "Still open, whoever does it"}</h2>${more}</div><div class="memory"><ul class="grp">${rows.join("")}</ul></div>`;
 }
 

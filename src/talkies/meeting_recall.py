@@ -16,10 +16,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import brief
+from . import brief, due
 
 # Older than this, a decision is history rather than news, and an item nobody ticked is noise.
 RECENT_DAYS = 30
@@ -186,15 +186,21 @@ def _source(row: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
 
 
 def todos(
-    rows: Iterable[dict[str, Any]], *, since: datetime, until: datetime | None = None
+    rows: Iterable[dict[str, Any]],
+    *,
+    since: datetime,
+    until: datetime | None = None,
+    today: date | None = None,
 ) -> list[dict[str, Any]]:
     """Every action item of the meetings in ``rows`` (history rows, newest first) from ``since``
     on, in that order: {"text", "say", "done", "whose", "meeting_id", "title", "created_at"}.
     ``say`` is the text for a list that is the user's own: without the "You:". One that several
-    meetings have is the newest's: done there, it isn't still open from an older one."""
+    meetings have is the newest's: done there, it isn't still open from an older one. An open one
+    with a day it is due has ``due`` (due.shown): from its words, or as the user set it."""
 
     meetings = _shareable(rows)
     names = your_names(metadata for _row, metadata in meetings)
+    today = today or datetime.now().astimezone().date()
     items: list[dict[str, Any]] = []
     seen: set[str] = set()
     for row, metadata in meetings:
@@ -220,13 +226,16 @@ def todos(
             }
             if done and ticked.get(text):
                 item["ticked"] = ticked[text]
+            if not done and (when_due := due.of(text, row, metadata)[0]):
+                item["due"] = due.shown(when_due, today)
             items.append(item)
     return items
 
 
 def recall(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> dict[str, Any]:
     """Decisions and open action items of the meetings in ``rows`` (history rows, newest first):
-    the user's own items first, then the others, each newest first.
+    the user's own items first, then the others, each with what is due today or late first and
+    then the newest. ``due``: how many of the user's own are due today, and how many are late.
 
     ``meetings`` and ``written`` say what there was to read, so an empty Home can tell "no
     meetings yet" from "none written up" from "nothing decided". They count shareable meetings
@@ -249,8 +258,11 @@ def recall(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> di
             if text.casefold() not in seen and len(decisions) < MAX_DECISIONS:
                 decisions.append({"text": text, **_source(row, metadata)})
             seen.add(text.casefold())
-    actions = [item for item in todos(rows, since=since) if not item["done"]]
-    actions.sort(key=lambda item: item["whose"] != YOU)  # stable: each still newest first
+    today = (now or datetime.now()).astimezone().date()
+    actions = [item for item in todos(rows, since=since, today=today) if not item["done"]]
+    # Stable: what isn't due yet stays newest first.
+    actions.sort(key=lambda item: (item["whose"] != YOU, *due.first(item)))
+    pressing = [item["due"]["when"] for item in actions if item["whose"] == YOU and "due" in item]
     latest = None
     if meetings:
         row, metadata = meetings[0]
@@ -260,6 +272,7 @@ def recall(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> di
         "actions": actions[:MAX_ACTIONS],
         "open_actions": len(actions),
         "yours": sum(item["whose"] == YOU for item in actions),
+        "due": {when: pressing.count(when) for when in ("today", "late")},
         "meetings": len(meetings),
         "written": written,
         "latest": latest,

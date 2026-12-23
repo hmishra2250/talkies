@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import brief, meeting_recall, outcomes
+from . import brief, due, meeting_recall, outcomes
 from .apart import Subject
 from .ask import QUESTION_CHARS, evidence, source
 from .passages import Line, meeting_lines, row_metadata
@@ -127,7 +127,9 @@ def answer(
     rows = store.written_since(wanted.since)
     items = [
         item
-        for item in meeting_recall.todos(rows, since=wanted.since, until=wanted.until)
+        for item in meeting_recall.todos(
+            rows, since=wanted.since, until=wanted.until, today=now.astimezone().date()
+        )
         if item["whose"] == meeting_recall.YOU
     ]
     full = {int(row["id"]): row for row in _whole(store, items)}
@@ -151,6 +153,7 @@ def answer(
         subject = Subject.among(wanted.subject, texts)
         theirs = [one for one, about in zip(theirs, texts, strict=True) if subject.fits(*about)]
     fits = [one for one in theirs if not one[0]["done"]]
+    fits.sort(key=lambda one: due.first(one[0]))  # due today or late first, then the newest
     done = len(theirs) - len(fits)
     if not fits:
         return None
@@ -168,7 +171,9 @@ def answer(
             number = item["meeting_id"]
             citations.append(evidence(refs[-1], line, meetings[number], number))
         cites = " ".join(f"[{ref}]" for ref in refs)
-        said.append(f"- {_plain(item['text'])} ({_uncited(item['title'])}) {cites}")
+        says = str((item.get("due") or {}).get("says") or "")
+        when = f", {says[0].lower()}{says[1:]}" if says else ""
+        said.append(f"- {_plain(item['text'])} ({_uncited(item['title'])}{when}) {cites}")
     return {
         "ok": True,
         "question": question,
@@ -197,7 +202,7 @@ def _leads(wanted: Asked, count: int, shown: int, done: int) -> str:
     about = f" about {wanted.subject}" if wanted.subject else ""
     what = "One to-do" if count == 1 else f"{count} to-dos"
     text = f"{what} of yours{about} still open, from the write-ups of {wanted.period}"
-    text += f". The newest {shown}:" if shown < count else ":"
+    text += f". The first {shown}:" if shown < count else ":"
     return text if not done else f"{text[:-1]} ({done} more ticked as done):"
 
 
