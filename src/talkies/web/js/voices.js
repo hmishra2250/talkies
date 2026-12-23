@@ -173,9 +173,14 @@ function whoAreThese(item) {
     return `<form class="who-row ${row.key === "them" ? "them" : voiceTint(row.key)}" data-form="voice" data-voice="${esc(row.key)}">${hear}<span class="who-said"><b class="who">${esc(label)}</b>${line ? `<q class="lit-in" data-quote="${esc(row.key)}">${esc(line.text)}</q>` : ""}</span><span class="who-name"><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</span></form>`;
   });
   const several = rows.length > 1;
+  const foot = [
+    several && item.audio_path ? `<kbd>${mac() ? "↩" : "Enter"}</kbd> goes to the next and plays it.` : "",
+    Object.keys(voices).length > 1 ? "The same name twice makes them one person." : "",
+    invitation.invited.length ? `Invited: ${esc(invitation.invited.join(", "))}.` : "",
+  ].filter(Boolean).join(" ");
   return `<section class="who-card" aria-label="Who are these?"><header><h3>${how === "all" ? "Speakers" : several ? "Who are these?" : "Who is this?"}</h3><button type="button" class="link" data-action="mt-names-done">${how === "all" ? "Done" : "Not now"}</button></header>${said.join("")}
     <datalist id="voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
-    <p class="note">${item.audio_path ? `<kbd>${mac() ? "↩" : "Enter"}</kbd> goes to the next and plays it. ` : ""}The same name twice makes them one person.${invitation.invited.length ? ` Invited: ${esc(invitation.invited.join(", "))}.` : ""}</p></section>`;
+    ${foot ? `<p class="note">${foot}</p>` : ""}</section>`;
 }
 
 const SAMPLE_SECONDS = 6; // long enough to know somebody by, short enough to hear them all

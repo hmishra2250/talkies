@@ -149,6 +149,21 @@ return { first, second, again, mine: html("mt-text"), copies: html("mt-acts") };
     assert 'data-action="copy-mine"' in result["copies"]
 
 
+def test_a_line_searched_for_opens_the_tab_it_is_in(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const item = talk({ summary: "**In short:** Ship on _Monday_.", notes: "- call Ana" });
+return ["In short: Ship on Monday.", "call Ana", "gone since"]
+  .map((quote) => tabOf(item, { kind: "notes", quote }))
+  .concat(tabOf(item, { kind: "said", quote: "Lovely." }));
+""",
+    )
+    assert result == ["notes", "mine", "notes", "words"]
+
+
 def test_finding_counts_goes_round_and_marks_across_lines(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

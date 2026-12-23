@@ -1403,7 +1403,7 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
    itself. A voice's colour is --who. */
 .page[data-layout="meeting"] { height: 100%; }
 html[data-skin="gnome"] .page[data-layout="meeting"] { max-width: 1600px; }
-.mt { height: 100%; display: flex; flex-direction: column; gap: 12px; }
+.mt { container: meeting / inline-size; height: 100%; display: flex; flex-direction: column; gap: 12px; }
 .mt-bar { flex: none; display: flex; align-items: center; gap: 8px; }
 .mt-bar > [data-region="mt-tabs"] { flex: none; }
 .mt-bar > [data-region="mt-tabs"]:empty { display: none; }
@@ -1461,6 +1461,7 @@ html[data-skin] .mt-title button { cursor: text; }
 .summary.read ul { margin: 0; }
 .summary.read li { margin-top: 4px; margin-bottom: 4px; line-height: inherit; }
 .read > :first-child { margin-top: 0; }
+.summary.read .at { box-shadow: 0 0 0 4px var(--sel); }
 .read li::marker { color: var(--ink3); }
 .mt-by { margin: 20px 0 0; }
 .mt-by + .writeup { margin-top: 8px; }
@@ -1574,11 +1575,12 @@ body:has(.mt .listen) .toast { bottom: 96px; }
 /* Beside History's list it stays at the foot of the pane while a long note scrolls by. */
 .det .listen { position: sticky; z-index: 2; bottom: -12px; margin: 0 -12px 12px; padding: 8px 12px; gap: 8px; border-radius: 14px; background: var(--solid); box-shadow: inset 0 0 0 1px var(--hair); }
 
-@media (max-width: 900px) {
+/* By the page's own width: the two skins and the folding sidebar leave it different ones. */
+@container meeting (max-width: 800px) {
   .mt-find { flex-basis: 170px; }
   .mt-acts .what { display: none; }
 }
-@media (max-width: 720px) {
+@container meeting (max-width: 600px) {
   .mt-sheet { padding: 20px 18px 24px; }
   .mt-bar { flex-wrap: wrap; }
   .mt-acts { margin-left: auto; }

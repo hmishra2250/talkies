@@ -48,7 +48,13 @@ function openMeeting(item, at = null) {
   go(`meeting-${item.id}`);
 }
 
-const tabOf = (item, at) => (at.kind !== "notes" ? "words" : compact(item.metadata?.summary).includes(compact(at.quote)) || !item.metadata?.notes ? "notes" : "mine");
+// Where a line that was cited or searched for is to be read.
+function tabOf(item, at) {
+  if (at.kind !== "notes") return "words";
+  const plain = (text) => compact(String(text || "").replace(/[*_#`]/g, "")); // quoted without its marks
+  const has = (text) => plain(text).includes(plain(at.quote));
+  return has(item.metadata?.notes) && !has(item.metadata?.summary) ? "mine" : "notes";
+}
 
 // The page's address was opened by itself (the window was loaded again): the meeting it names.
 function meetingAt(id) {
