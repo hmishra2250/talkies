@@ -892,7 +892,8 @@ The menu bar menu lists each permission with a check mark; choose a missing one 
 pane of System Settings → Privacy & Security. After granting Input Monitoring or Accessibility,
 run `talkies restart` (or quit and reopen Talkies). `talkies doctor` reports what the running app
 has. **System Audio Recording** is asked for the first time a meeting records what your speakers
-play; Talkies checks for it when a meeting starts and says so if it is missing. **Screen
+play; Talkies checks for it when a meeting starts and says so if it is missing. Without
+**Microphone** a recording doesn't start, and Talkies names the setting to turn on. **Screen
 Recording** is asked only if you turn on **Reads the screen when an app shows no text** (see
 [Screen context](#screen-context)).
 

@@ -22,6 +22,9 @@
 // needs. The callback allocates nothing, takes no lock and calls nothing that might.
 //
 // What it says on stderr, one line each, all starting "talkies-mic: ":
+//   asking                           the device was found; macOS asks the user whether Talkies
+//                                    may use the microphone, and nothing is opened until then
+//   refused reason=R                 it may not: denied | restricted (exit status 3)
 //   opening                          the device was found and is being started
 //   started host_ns=N rate=R channels=C
 //                                    N is the moment of the first sample written, on the clock
@@ -429,6 +432,36 @@ protocol Input: AnyObject {
 
 let control = DispatchQueue(label: "talkies.mic.control", qos: .userInitiated)
 
+/// Go on once the user lets Talkies use the microphone, asking if they never have been. Without
+/// this macOS hands a device over all the same, and it delivers nothing but zeros. Whom macOS
+/// asks about is the app that launched this: Talkies.
+func ifAllowed(_ go: @escaping () -> Void) {
+    func refused(_ reason: String) -> Never {
+        log("refused reason=\(reason)")
+        exit(3)
+    }
+    func answered(_ yes: Bool) { control.async { if yes { go() } else { refused("denied") } } }
+    if options["test"] != nil {  // no question is put: --permission says what the answer is
+        switch options["permission"] ?? "granted" {
+        case "granted": return go()
+        case "asked", "asked-denied":
+            log("asking")
+            let yes = options["permission"] == "asked"
+            control.asyncAfter(deadline: .now() + 0.5) { answered(yes) }
+        case let reason: refused(reason)
+        }
+        return
+    }
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: go()
+    case .denied: refused("denied")
+    case .restricted: refused("restricted")
+    default:
+        log("asking")
+        AVCaptureDevice.requestAccess(for: .audio, completionHandler: answered)
+    }
+}
+
 /// It stops by itself: what was captured is still written, then the process exits.
 func end(_ reason: String) {
     log("ended reason=\(reason)")
@@ -536,6 +569,11 @@ final class Microphone: Input {
         guard let found = find(wanted) else {
             fail(followsDefault ? "there is no microphone" : "the microphone isn't connected")
         }
+        ifAllowed { [self] in begin(found) }
+    }
+
+    private func begin(_ found: Device) {
+        guard !stopped else { return }
         log("opening")
         if let problem = open(found) { fail(problem) }
         let timer = DispatchSource.makeTimerSource(queue: control)
@@ -647,10 +685,7 @@ final class Microphone: Input {
             fruitless = 0
             return
         }
-        // While macOS asks whether Talkies may use the microphone, nothing comes: wait for it.
-        guard now() - seenAt >= 2,
-            AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined
-        else { return }
+        guard now() - seenAt >= 2 else { return }
         fruitless += 1
         guard fruitless <= 5 else {
             stop()
@@ -707,6 +742,7 @@ final class Microphone: Input {
 ///                           with no gap, the same one at another rate
 ///   --pause AT:SECONDS      no callbacks for SECONDS; the device's count stands still
 ///   --unplug AT             it is unplugged
+///   --permission P          granted (default) | denied | restricted | asked | asked-denied
 final class TestInput: Input {
     private let options: [String: String]
     private var done = false
@@ -722,10 +758,12 @@ final class TestInput: Input {
     }
 
     func start() {
-        log("opening")
-        let thread = Thread { [self] in run() }
-        thread.qualityOfService = .userInteractive
-        thread.start()
+        ifAllowed { [self] in
+            log("opening")
+            let thread = Thread { [self] in run() }
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
     }
 
     func stop() {

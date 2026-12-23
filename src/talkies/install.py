@@ -481,7 +481,7 @@ def install(binding: str) -> tuple[Path, str | None]:
 
         macos_window.available(retry=True)
         service_path = install_service()
-        systap.available(retry=True)
+        systap.prepare(retry=True)
         mic.available(retry=True)
         macos_notify.available(retry=True)
         if load_config().behavior.calendar_names:

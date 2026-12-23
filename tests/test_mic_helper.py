@@ -5,6 +5,7 @@ opened and nothing the Mac plays is captured.
 The generated samples count up, 1 to 32767 and again: a lost one, a doubled one and one written
 as silence (0) each show. ``--pace`` runs an input's clock faster than real time."""
 
+import re
 import subprocess
 import sys
 import time
@@ -44,14 +45,14 @@ class Read:
             [str(part) for part in command], stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         time.sleep(late)
-        data, stalled, stopped = bytearray(), False, False
+        data, stalled, self.stopped = bytearray(), False, None
         while chunk := process.stdout.read1(65536):
             data += chunk
             if not stalled and len(data) >= stall[0] * 32000:
                 stalled = True
                 time.sleep(stall[1])
-            if stop_after is not None and not stopped and len(data) >= stop_after * 32000:
-                stopped = True
+            if stop_after is not None and not self.stopped and len(data) >= stop_after * 32000:
+                self.stopped = time.monotonic()
                 process.terminate()
         self.said = process.stderr.read().decode()
         self.code = process.wait()
@@ -195,5 +196,24 @@ def test_the_calls_helper_is_not_held_up_by_its_reader(built) -> None:
 def test_the_calls_helper_writes_what_it_has_before_it_stops(built) -> None:
     helper = built("talkies-systap", systap._source())
     heard = Read([helper, "--test", 60], late=3.0, stop_after=0.1)
-    assert len(heard.samples) >= 2.9 * 16000  # all of the time nobody was reading
-    assert np.array_equal(heard.samples, np.arange(len(heard.samples)) % 32767 + 1)
+    # What it captured, by its own count: how long it took to launch isn't its loss.
+    captured = int(re.search(r"done written=(\d+)", heard.said)[1])
+    assert len(heard.samples) == captured
+    assert np.array_equal(heard.samples, np.arange(captured) % 32767 + 1)
+    # And that is all the time from its start until it was stopped, but for a block or two.
+    began = int(re.search(r"started host_ns=(\d+)", heard.said)[1]) / 1e9
+    assert captured / 16000 == pytest.approx(heard.stopped - began, abs=0.1)
+
+
+def test_nothing_is_opened_until_the_user_has_said_yes(record) -> None:
+    heard = record("--seconds", 0.5, "--permission", "asked")
+    said = [line.split()[1] for line in heard.said.splitlines()]
+    assert said[:3] == ["asking", "opening", "started"]
+    assert len(heard.samples) == 8000 and heard.heard.refusal is None
+
+
+@pytest.mark.parametrize("answer", ["denied", "restricted", "asked-denied"])
+def test_a_microphone_talkies_may_not_use_is_never_opened(record, answer: str) -> None:
+    heard = record("--seconds", 0.5, "--permission", answer)
+    assert heard.code == 3 and len(heard.samples) == 0
+    assert "opening" not in heard.said and "Privacy & Security" in heard.heard.refusal

@@ -180,6 +180,43 @@ def test_a_device_nothing_can_start_says_why(helper, tmp_path: Path, monkeypatch
         recorder.stop()
 
 
+@pytest.mark.parametrize("reason", ["denied", "restricted"])
+def test_a_microphone_talkies_may_not_use_is_a_failed_start(
+    helper, tmp_path: Path, monkeypatch, reason: str
+) -> None:
+    # Neither PyAV nor the call alone: PyAV would record nothing but zeros.
+    monkeypatch.setattr(capture, "DeviceSource", lambda *_a, **_k: pytest.fail("opened"))
+    refuses = f'say("refused reason={reason}"); sys.exit(3)'
+    recorder = _meeting(tmp_path, monkeypatch, helper, refuses, _counting())
+    taps = []
+    stop = systap.stop
+    monkeypatch.setattr(systap, "stop", lambda tap: (taps.append(tap), stop(tap)))
+    with pytest.raises(mic.MicrophoneRefused, match="Privacy & Security › Microphone"):
+        recorder.start(tmp_path / "call.wav", include_system_audio=True)
+    assert recorder.process is None and not (tmp_path / "call.wav").exists()
+    assert taps and all(tap.poll() is not None for tap in taps)  # the call isn't captured either
+
+
+def test_the_user_says_no_while_it_records(helper, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(capture, "DeviceSource", lambda *_a, **_k: pytest.fail("opened"))
+    recorder = helper('say("asking"); time.sleep(0.4); say("refused reason=denied"); sys.exit(3)')
+    recorder.start(tmp_path / "voice.wav")  # the question is on screen: not a failure yet
+    assert recorder.refusal is None
+    _until(lambda: recorder.endings)
+    assert "Turn it on in System Settings" in recorder.refusal
+    with pytest.raises(AudioError, match="allowed to use the microphone"):
+        recorder.stop()
+
+
+def test_a_yes_that_takes_its_time_starts_the_recording(helper, tmp_path: Path) -> None:
+    recorder = helper('say("asking"); time.sleep(0.4)\n' + _counting())
+    recorder.start(tmp_path / "voice.wav")
+    _held(tmp_path / "voice.wav", 0.2)
+    samples = _samples(recorder.stop())[:, 0].astype(int)
+    assert np.array_equal(samples, np.arange(len(samples)) % 32767 + 1)
+    assert recorder.refusal is None and recorder.endings == []
+
+
 def test_a_stop_while_the_microphone_is_opening_does_not_wait_for_it(helper, tmp_path) -> None:
     recorder = helper('say("opening"); stop.wait(30); say("done written=0 seconds_lost=0 gaps=0")')
     recorder.start(tmp_path / "voice.wav")
@@ -255,7 +292,20 @@ def test_only_a_helper_built_from_this_source_is_used(tmp_path: Path, monkeypatc
     path.with_suffix(".sha256").write_text("an older one\n")
     assert mic.ready() is None
     path.with_suffix(".sha256").write_text(hashlib.sha256(mic._source()).hexdigest() + "\n")
-    assert mic.ready() == path
+    assert mic.ready() is None  # never launched: its first launch can take seconds
+    launches = tmp_path / "launches"
+    path.write_text(f'#!/bin/sh\necho "$@" >> "{launches}"\n')
+    path.chmod(0o755)
+    monkeypatch.setattr(systap, "supported", lambda: True)
+    assert mic.available() == path and mic.ready() == path
+    assert mic.available() == path and launches.read_text() == "--list\n"  # once
+    newer = path.with_name("newer")
+    newer.write_text(path.read_text() + "# built again\n")
+    newer.chmod(0o755)
+    newer.replace(path)
+    assert mic.ready() is None  # another file, so another first launch
+    path.write_text("#!/bin/sh\nexit 1\n")
+    assert mic.available() is None and mic.ready() is None  # it doesn't run here
 
 
 def test_the_helper_is_not_built_where_it_cannot_run(monkeypatch) -> None:

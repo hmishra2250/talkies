@@ -315,7 +315,7 @@ if let testSeconds {
             time.mHostTime = UInt64(at) * UInt64(timebase.denom) / UInt64(timebase.numer)
             queue.sync { receive(&list, time) }
         }
-        queue.sync {}
+        queue.sync { log("done written=\(written)") }
         writing.sync {}
         exit(0)
     }
@@ -331,7 +331,10 @@ for stopSignal in [SIGINT, SIGTERM] {
     source.setEventHandler {
         // The private tap and device go with the process: stopping them can block. What was
         // captured until now is written first, for as long as someone reads it.
-        queue.async { writing.async { exit(0) } }
+        queue.async {
+            log("done written=\(written)")
+            writing.async { exit(0) }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
     }
     source.resume()

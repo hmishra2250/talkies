@@ -231,7 +231,8 @@ def stop_capture(run: Finish) -> Capture | Response:
                     active.failure_stage = "empty_capture"
                     return service._save_failed_recording(
                         active,
-                        "No audio captured. Check the microphone before recording again.",
+                        getattr(service.recorder, "refusal", None)
+                        or "No audio captured. Check the microphone before recording again.",
                         error_type=type(exc).__name__,
                     )
                 _drop_empty_capture(run, recorded, size, exc)
@@ -280,6 +281,9 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     )
     active.path.unlink(missing_ok=True)
     recording_sidecar(active.path).unlink(missing_ok=True)
+    if refusal := getattr(run.service.recorder, "refusal", None):  # asked just now: no
+        run.publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
+        return
     run.publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
 
 

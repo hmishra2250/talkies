@@ -37,6 +37,7 @@ def build(folder: Path, *, generated: bool) -> Path:
     if built.returncode != 0:
         sys.exit(f"Could not build the helper:\n{built.stderr}")
     if not generated:
+        systap.launch_once(helper, "--list")  # opens nothing; a first launch can take seconds
         return helper
     wrapper = folder / "generated"
     wrapper.write_text(f'#!/bin/sh\nexec "{helper}" --test tone\n')
@@ -74,10 +75,14 @@ def main() -> int:
         clock.start()
         print(f"Recording for {args.seconds:g} seconds...", flush=True)
         try:
-            time.sleep(args.seconds)
-        finally:
-            clock.stop()
-            path = recorder.stop()
+            try:
+                time.sleep(args.seconds)
+            finally:
+                clock.stop()
+                path = recorder.stop()
+        except AudioError as exc:  # such as a no to macOS's question
+            print(f"Nothing was recorded: {exc}", file=sys.stderr)
+            return 1
         with wave.open(str(path)) as wav:
             captured = wav.getnframes() / wav.getframerate()
         lost = getattr(recorder, "lost_seconds", 0.0)

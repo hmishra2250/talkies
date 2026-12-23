@@ -1362,6 +1362,8 @@ class TalkiesService:
         microphone = self._recording_microphone()
         try:
             self._start_recorder(destination, mode, microphone)
+        except mic.MicrophoneRefused:
+            raise  # no other microphone would be allowed either
         except AudioError:
             if not self._microphone_gone(microphone):
                 raise
@@ -2452,9 +2454,20 @@ class TalkiesService:
         for ending in endings[active.endings_noticed :]:
             # An input that ended by itself (unplugged, failed); the recording goes on.
             active.endings_noticed += 1
-            if active.mode == "meeting" and ending.get("input") == "microphone":
+            if ending.get("input") != "microphone":
+                continue
+            call_gone = any(other.get("input") == "call" for other in endings)
+            if refusal := getattr(self.recorder, "refusal", None):
+                # macOS asked as this recording began, and the answer was no.
+                active.silent_noticed = True
+                going_on = active.mode == "meeting" and not call_gone
+                notify(
+                    mic.MicrophoneRefused.title,
+                    refusal + (" The call is still being recorded." if going_on else ""),
+                    urgency="critical",
+                )
+            elif active.mode == "meeting":
                 active.silent_noticed = True  # this says more than "the microphone is silent"
-                call_gone = any(other.get("input") == "call" for other in endings)
                 notify(
                     "Your microphone stopped",
                     f"Your microphone stopped at {_clock(ending.get('at'))}"
@@ -7013,7 +7026,8 @@ class TalkiesService:
             if isinstance(exc, RecordingSavedError) or command == "retry_transcript":
                 return {"ok": False, "error": str(exc)}
             LOG.exception("Request failed: %s", command)
-            notify("Something went wrong", str(exc), urgency="critical")
+            title = getattr(exc, "title", "Something went wrong")  # mic.MicrophoneRefused has one
+            notify(title, str(exc), urgency="critical")
             return {"ok": False, "error": str(exc)}
         finally:
             self._operation_lock.release()
@@ -7341,7 +7355,7 @@ class Daemon:
             # After an update changes the helper's source, rebuild it now rather than inside the
             # first meeting's start (which holds every other request while swiftc runs).
             threading.Thread(
-                target=systap.available, name="talkies-systap-build", daemon=True
+                target=systap.prepare, name="talkies-systap-build", daemon=True
             ).start()
             threading.Thread(target=mic.available, name="talkies-mic-build", daemon=True).start()
             if self.service.config.behavior.screen_ocr:  # rebuilt after an update changed it

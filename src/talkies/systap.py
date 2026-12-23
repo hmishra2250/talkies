@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 import weakref
 from importlib import resources
 from pathlib import Path
@@ -144,6 +145,62 @@ def available(*, retry: bool = False) -> Path | None:
     except (OSError, subprocess.SubprocessError):
         LOG.exception("Could not prepare %s", HELPER_NAME)
         return None
+
+
+# The helpers that have been launched since this process started: (path, inode, time changed).
+_LAUNCHED: set[tuple[str, int, int]] = set()
+
+
+def _identity(path: Path) -> tuple[str, int, int]:
+    about = path.stat()
+    return str(path), about.st_ino, about.st_mtime_ns
+
+
+def launched(path: Path) -> bool:
+    """Whether this very file has been launched before (see launch_once)."""
+
+    try:
+        return _identity(path) in _LAUNCHED
+    except OSError:
+        return False
+
+
+def launch_once(path: Path, argument: str) -> bool:
+    """Launch a helper with an ``argument`` that opens nothing, so that a recording isn't its
+    first launch: macOS checks a program it hasn't run before, which took 0.5 to 3 s against
+    0.01 s afterwards. Done once for each file; whether it ran."""
+
+    if launched(path):
+        return True
+    began = time.monotonic()
+    try:
+        identity = _identity(path)
+        ran = subprocess.run(
+            [str(path), argument],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOG.warning("%s did not run: %s", path.name, exc)
+        return False
+    LOG.info("First launch of %s took %.2f s", path.name, time.monotonic() - began)
+    if ran.returncode != 0:
+        LOG.warning("%s ended with status %d", path.name, ran.returncode)
+        return False
+    _LAUNCHED.add(identity)
+    return True
+
+
+def prepare(*, retry: bool = False) -> Path | None:
+    """available(), and launched once: for the start of the service, and after an install."""
+
+    path = available(retry=retry)
+    if path is not None:
+        launch_once(path, "--preflight")  # reads the permission; no tap, no question
+    return path
 
 
 def permission(path: Path | None = None) -> str:
