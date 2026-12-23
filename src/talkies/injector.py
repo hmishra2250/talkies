@@ -1057,6 +1057,13 @@ class TextInjector:
                 with contextlib.suppress(InjectionError):
                     put(text)
                 raise PartlyPasted(PARTLY_PASTED) from exc
+        if len(parts) > 1 and not self.restore_clipboard:
+
+            def whole() -> None:  # what stays there is the dictation, not its last piece
+                with contextlib.suppress(InjectionError):  # copied meanwhile: that stays
+                    put(text)
+
+            self._put_back(whole, sent=True)
 
     def _only_there(self, start: Destination | None) -> None:
         """The last look before the paste key with "Only paste where I started"."""

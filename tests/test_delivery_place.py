@@ -205,6 +205,22 @@ def test_a_long_dictation_reaches_an_x11_terminal_in_readable_pieces(monkeypatch
     assert desk.x11.text() == b"older copy"
 
 
+@pytest.mark.parametrize("desktop", [_x11, _mac])
+def test_with_the_clipboard_not_put_back_all_of_a_long_dictation_stays(
+    monkeypatch, desktop
+) -> None:
+    mac = desktop is _mac
+    desk = desktop(monkeypatch, **({"app": "Ghostty"} if mac else {"window_class": "xterm"}))
+    injector.TextInjector(
+        restore_clipboard=False, restore_delay_ms=0, readable_terminals=True
+    ).inject(LONG, target_window_id="42" if mac else "10")
+    if mac:
+        assert desk.sent == _pieces(5)
+        assert [item.kinds for item in desk.board.items] == [{PLAIN: LONG.encode()}]
+    else:
+        assert desk.pasted == _pieces(5) and desk.x11.text() == LONG.encode()
+
+
 def test_a_long_dictation_is_one_paste_elsewhere_or_with_the_setting_off(monkeypatch) -> None:
     desk = _x11(monkeypatch)
     injector.TextInjector(restore_delay_ms=0, readable_terminals=True).inject(LONG)
