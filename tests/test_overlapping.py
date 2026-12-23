@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import queue
 import socket
 import threading
 import time
@@ -584,6 +585,137 @@ def test_a_toggle_waiting_for_its_words_does_not_hold_up_the_next(talkies) -> No
     talkies.begin(STOP)
     for client in (first, waiting, third):
         client.close()
+
+
+class Loop:
+    """The part of the service's loop that takes requests: one after another, on one thread."""
+
+    def __init__(self, service) -> None:
+        self.daemon = Daemon.__new__(Daemon)
+        self.daemon.service, self.daemon.running = service, True
+        self.come: queue.SimpleQueue[socket.socket | None] = queue.SimpleQueue()
+        self.clients: list[socket.socket] = []
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        for server in iter(self.come.get, None):
+            with server:
+                self.daemon._serve_connection(server)
+
+    def connect(self, **request) -> socket.socket:
+        client, server = socket.socketpair()
+        client.settimeout(60)  # only where nobody answers any more
+        self.clients.append(client)
+        if request:
+            client.sendall((json.dumps(request) + "\n").encode())
+        self.come.put(server)
+        return client
+
+
+def answer(client: socket.socket) -> dict:
+    with client.makefile("r", encoding="utf-8") as lines:
+        return json.loads(lines.readline())
+
+
+@pytest.fixture
+def loop(talkies):
+    loop = Loop(talkies)
+    yield loop
+    talkies.transcriber.go.set()
+    loop.come.put(None)
+    for client in loop.clients:
+        client.close()
+
+
+@pytest.mark.parametrize(
+    ("command", "method"),
+    [
+        ("chat_turn", "chat_turn"),  # `talkies chat`: until the model has answered
+        ("ask_meetings", "ask_meetings"),
+        ("send_to", "send_to"),
+        ("transform_transcript", "transform_transcript"),
+        ("compare_transcript", "compare_transcript"),
+        ("people", "_handle_unlocked"),  # any that isn't about a recording: there is no list
+    ],
+)
+def test_a_recording_can_be_ended_while_a_model_is_asked(
+    talkies, loop, monkeypatch, command: str, method: str
+) -> None:
+    began, go = threading.Event(), threading.Event()
+
+    def slow(*_args, **_options) -> dict:
+        began.set()
+        go.wait(60)
+        return {"ok": True, "slow": True}
+
+    monkeypatch.setattr(talkies, method, slow)
+    toggle = {"command": "toggle", "mode": "dictation"}
+    assert answer(loop.connect(**toggle, request_time=1.0))["state"] == "recording"
+    asked = loop.connect(command=command, transcript_id=1)
+    assert began.wait(60)
+    ended = loop.connect(**toggle, request_time=2.0)
+    assert eventually(lambda: talkies.active is None, 30)
+    assert not go.is_set()
+    talkies.transcriber.go.set()
+    assert answer(ended)["text"] == "old words 1"
+    go.set()
+    assert answer(asked)["slow"]
+
+
+def test_a_client_that_says_nothing_does_not_keep_the_next_waiting(loop, monkeypatch) -> None:
+    monkeypatch.setattr("talkies.daemon.REQUEST_SECONDS", 0.2)
+    silent = loop.connect()
+    assert answer(loop.connect(command="status"))["ok"]
+    assert silent.recv(1) == b""  # let go of, unanswered
+
+
+def test_a_client_that_does_not_read_its_answer_keeps_only_that(talkies, loop, monkeypatch) -> None:
+    long = "x" * 4_000_000  # more than a socket holds for it
+    monkeypatch.setattr(talkies, "live_transcript", lambda *_a, **_k: {"ok": True, "text": long})
+    later = loop.connect(command="live_transcript")
+    assert answer(loop.connect(command="status"))["ok"]
+    assert answer(later)["text"] == long  # whole, once it does
+
+
+def test_a_request_is_answered_when_no_thread_can_be(talkies, loop, monkeypatch) -> None:
+    start = threading.Thread.start
+
+    def full(thread: threading.Thread) -> None:
+        if thread.name == "talkies-reply":
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", full)
+    assert answer(loop.connect(command="status"))["ok"]
+    talkies.transcriber.go.set()
+    toggle = {"command": "toggle", "mode": "dictation"}
+    assert answer(loop.connect(**toggle, request_time=1.0))["state"] == "recording"
+    assert answer(loop.connect(**toggle, request_time=2.0))["text"] == "old words 1"
+
+
+def test_the_loop_is_told_of_the_end_of_talkies(talkies) -> None:
+    daemon = Daemon.__new__(Daemon)
+    daemon.service, daemon.running = talkies, True
+    client, server = socket.socketpair()
+    with client, server:
+        client.sendall(b'{"command": "shutdown"}\n')
+        assert daemon._serve_connection(server) == {"ok": True, "shutdown": True}
+        assert answer(client)["shutdown"]
+
+
+def test_the_model_compared_with_is_let_go_of_without_waiting(talkies) -> None:
+    """A comparison may begin at the moment the loop looks whether the last one was long ago."""
+
+    talkies._alternate = ("small.en", talkies.transcriber)
+    with talkies._compare_lock:
+        looking = threading.Thread(
+            target=talkies.release_alternate_if_idle, args=(1e12,), daemon=True
+        )
+        looking.start()
+        looking.join(60)
+        assert not looking.is_alive() and talkies._alternate is not None
+    talkies.release_alternate_if_idle(1e12)
+    assert talkies._alternate is None and talkies.transcriber.closed
 
 
 def test_a_paste_waits_until_the_talk_key_is_up(talkies) -> None:

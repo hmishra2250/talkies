@@ -714,6 +714,14 @@ CAPTURE_COMMANDS = frozenset(
         "use_builtin_mic",
     }
 )
+# What the one thread that takes requests from the socket sees to itself, in the order they come:
+# what begins, ends or pauses a recording, and the end of Talkies. None of them waits for a model.
+# Anything else may (a chat's answer, a recording transcribed again), and is answered from a thread
+# of its own: `talkies toggle`, the menu's Stop and the look at how long a recording runs all wait
+# for this one.
+ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "shutdown"}
+# How long that thread waits for a client to send its request, or to take an answer from it.
+REQUEST_SECONDS = 5.0
 UPDATE_HOLD_SECONDS = 60.0  # how long an installer's hold refuses new recordings, at most
 # The pill's level meter: the peak of the last tenth of a second, sent about 12 times a second.
 LEVEL_WINDOW_SECONDS = 0.1
@@ -5745,12 +5753,14 @@ class TalkiesService:
             LOG.info("Released %s", alternate[0])
 
     def release_alternate_if_idle(self, now: float | None = None) -> None:
-        if self._alternate is None or self._compare_lock.locked():
-            return
-        current = now if now is not None else time.monotonic()
-        if current - self._alternate_used >= self.ALTERNATE_IDLE_SECONDS:
-            with self._compare_lock:
+        if self._alternate is None or not self._compare_lock.acquire(blocking=False):
+            return  # never waits: the service's loop asks, and a comparison may take minutes
+        try:
+            current = now if now is not None else time.monotonic()
+            if current - self._alternate_used >= self.ALTERNATE_IDLE_SECONDS:
                 self._release_alternate()
+        finally:
+            self._compare_lock.release()
 
     def models(self) -> dict[str, Any]:
         from .transcriber import installed_models
@@ -8159,14 +8169,8 @@ class TalkiesService:
     def begin(self, request: dict[str, Any]) -> dict[str, Any] | Callable[[], dict[str, Any]]:
         """The same without that wait, for the talk key, whose next press may come any moment.
         The answer to the end of a recording is then a function, which waits for it. What goes
-        wrong is logged and told either way.
+        wrong is logged and told either way."""
 
-        So is the answer to Transcribe again, which only begins once it is called: it waits while
-        a dictation is recorded, and the request that ends the dictation may come to the thread
-        that asked for this one."""
-
-        if request.get("command") == "retry_transcript":
-            return functools.partial(self._retry_asked, request)
         turn = self._handle(request)
         if not isinstance(turn, turns.Turn):
             return turn
@@ -8184,23 +8188,6 @@ class TalkiesService:
 
         turn.add_done_callback(finished)
         return answer.result
-
-    def _retry_asked(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Outside the operation lock: it can take minutes, and dictation goes on meanwhile. The
-        window that asked shows any failure; the recording and its text are unchanged."""
-
-        try:
-            return self.retry_transcript(
-                int(request["transcript_id"]),
-                str(request["model"]) if request.get("model") else None,
-                mode=str(request["mode"]) if request.get("mode") else None,
-                as_spoken=request.get("as_spoken") is True,
-                sends_to=str(request.get("sends_to") or ""),
-                replace_corrected=request.get("replace_corrected") is True,
-                shown=str(request.get("shown") or ""),
-            )
-        except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "error": str(exc)}
 
     def _handle(self, request: dict[str, Any]) -> turns.Turn | dict[str, Any]:
         command = request.get("command")
@@ -8369,6 +8356,21 @@ class TalkiesService:
             try:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
+                return {"ok": False, "error": str(exc)}
+        if command == "retry_transcript":
+            # Outside the operation lock: it can take minutes, and dictation goes on meanwhile.
+            # The window that asked shows any failure; the recording and its text are unchanged.
+            try:
+                return self.retry_transcript(
+                    int(request["transcript_id"]),
+                    str(request["model"]) if request.get("model") else None,
+                    mode=str(request["mode"]) if request.get("mode") else None,
+                    as_spoken=request.get("as_spoken") is True,
+                    sends_to=str(request.get("sends_to") or ""),
+                    replace_corrected=request.get("replace_corrected") is True,
+                    shown=str(request.get("shown") or ""),
+                )
+            except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": str(exc)}
         if command == "set_option" and self._only_keeps_here(
             str(request.get("key", "")), request.get("value")
@@ -9030,10 +9032,9 @@ class Daemon:
         return None
 
     def _serve_connection(self, connection: socket.socket) -> dict[str, Any]:
-        """Answer one request. A client that hangs up early must not take the daemon down. {}
-        when the answer has to wait for a recording to be finished, or for one under way to end
-        (Transcribe again): a thread sends it then, as the next request may be the one that ends
-        this recording or starts the next."""
+        """Answer one request. A client that hangs up early must not take the daemon down, nor one
+        that says nothing keep the next waiting. {} when a thread answers it: all but what is
+        ANSWERED_IN_TURN, and of that the end of a recording, whose text is waited for."""
 
         # The socket is 0600 in a 0700 folder, so only its owner can connect. Ask the kernel
         # as well, refusing anyone else (and anyone it can't name): a request can start the
@@ -9045,8 +9046,9 @@ class Daemon:
                 connection.sendall(b'{"ok": false, "error": "Not Talkies\' owner"}\n')
             return {}
         try:
-            payload = b""
+            payload, until = b"", time.monotonic() + REQUEST_SECONDS
             while not payload.endswith(b"\n") and len(payload) < 1_048_576:
+                connection.settimeout(max(0.01, until - time.monotonic()))
                 chunk = connection.recv(65536)
                 if not chunk:
                     break
@@ -9054,22 +9056,54 @@ class Daemon:
         except OSError as exc:
             LOG.warning("Client disconnected before sending a request: %s", exc)
             return {}
+        answer: Any
         try:
             request = json.loads(payload.decode("utf-8"))
-            response = self.service.begin(request)
+            answer = functools.partial(self.service.begin, request)
+            if request.get("command") in ANSWERED_IN_TURN:
+                answer = answer()
         except Exception as exc:
-            response = {"ok": False, "error": f"Invalid request: {exc}"}
-        if not callable(response):
-            self._reply(connection, response)
-            return response
-        waiting, answer = connection.dup(), response  # the caller closes its own
+            answer = {"ok": False, "error": f"Invalid request: {exc}"}
+        if callable(answer) and self._answer_apart(connection, answer):
+            return {}
+        response = self._waited_for(answer)
+        connection.settimeout(REQUEST_SECONDS)
+        self._reply(connection, response)
+        return response
+
+    def _answer_apart(self, connection: socket.socket, answer: Callable[[], Any]) -> bool:
+        """Have a thread wait for ``answer`` and send it, for as long as either takes. False if
+        there can be no thread: it is then waited for here, rather than not given."""
+
+        try:
+            waiting = connection.dup()  # the caller closes its own
+        except OSError as exc:
+            LOG.warning("Answering a request without a thread: %s", exc)
+            return False
+        waiting.settimeout(None)
 
         def later() -> None:
             with waiting:
-                self._reply(waiting, answer())
+                self._reply(waiting, self._waited_for(answer))
 
-        threading.Thread(target=later, name="talkies-reply", daemon=True).start()
-        return {}
+        try:
+            threading.Thread(target=later, name="talkies-reply", daemon=True).start()
+        except RuntimeError as exc:
+            waiting.close()
+            LOG.warning("Answering a request without a thread: %s", exc)
+            return False
+        return True
+
+    @staticmethod
+    def _waited_for(answer: Any) -> dict[str, Any]:
+        """The answer itself, from one that has still to be asked or waited for."""
+
+        try:
+            while callable(answer):
+                answer = answer()
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid request: {exc}"}
+        return answer
 
     @staticmethod
     def _reply(connection: socket.socket, response: dict[str, Any]) -> None:
