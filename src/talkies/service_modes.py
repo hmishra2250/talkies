@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from . import languages, modes, speech_model
@@ -50,18 +51,21 @@ class ServiceModes:
 
     def choose(self, app: str | None, held: str | None) -> Chosen:
         """The mode of the dictation starting now, into ``app``, with the shortcut of the mode
-        ``held`` if one is. A pick is used up by the dictation that has it."""
+        ``held`` if one is."""
 
-        chosen = modes.choose(
+        return modes.choose(
             self.all(),
             held=held or "",
             picked=self.picked,
             app=app,
             default=self._service.config.behavior.default_mode,
         )
-        if chosen.why == "picked":
+
+    def used(self, chosen: Chosen | None) -> None:
+        """A dictation in this mode is being recorded: a pick was for this one."""
+
+        if chosen is not None and chosen.why == "picked":
             self.picked = ""
-        return chosen
 
     def give_back(self, chosen: Chosen | None) -> None:
         """The dictation a mode was picked for came to nothing (cancelled, let go at once,
@@ -112,7 +116,8 @@ class ServiceModes:
         tables, mode = modes.changed(config.modes, name, fields, previous=previous, adding=adding)
         old = " ".join((previous or name).split()).casefold()
         if mode is not None and fields and fields.get("key"):
-            key = self._service._transform_key(mode.key, others=self._keys(but=old))
+            taken = self.keys(config.transform_keys, but=old)
+            key = self._service._transform_key(mode.key, others=taken)
             tables[mode.name]["key"] = key
         save_modes(tables)
         config.modes = tables
@@ -126,10 +131,10 @@ class ServiceModes:
 
     # ---- shortcuts ---------------------------------------------------------------------------
 
-    def _keys(self, *, but: str = "") -> dict[str, str]:
-        """What has each shortcut besides the mode ``but``: the transforms and other modes."""
+    def keys(self, transforms: dict[str, str], *, but: str = "") -> dict[str, str]:
+        """What has each shortcut besides the mode ``but``: ``transforms`` and the modes."""
 
-        taken = dict(self._service.config.transform_keys)
+        taken = dict(transforms)
         for mode in self.all().values():
             if mode.key and mode.name.casefold() != but:
                 taken[mode.name if mode.name not in taken else f"{mode.name} (mode)"] = mode.key
@@ -182,6 +187,9 @@ class ServiceModes:
             "built_in": mode.built_in,
             "level": mode.level,
             "switches": mode.parts(config),
+            # As its level has them, and those the mode says for itself.
+            "base": replace(mode, switches={}).parts(config),
+            "own": dict(mode.switches),
             "instruction": mode.instruction,
             "language": mode.language,
             "language_name": languages.name(mode.language) if mode.language else "",

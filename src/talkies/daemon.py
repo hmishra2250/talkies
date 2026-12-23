@@ -1464,6 +1464,7 @@ class TalkiesService:
             transcriber=engine if pinned else None,
             model_notice=notice,
         )
+        self.modes.used(chosen)
         LOG.info(
             "Capture started id=%s mode=%s hands_free=%s recorder=%s",
             self.active.capture_id,
@@ -3175,13 +3176,15 @@ class TalkiesService:
             instruction = " ".join(str(instruction).split())
             if not instruction or len(instruction) > MAX_INSTRUCTION_CHARS:
                 raise ValueError(f"The instruction must be 1–{MAX_INSTRUCTION_CHARS} characters")
+            if name.startswith(KEY_PREFIX):
+                raise ValueError(f"A transform’s name can’t start with {KEY_PREFIX}")
             if any(k.casefold() == name.casefold() for k in values):
                 raise ValueError(f"There is already a transform called {name}")
             if len(values) >= MAX_TRANSFORMS:
                 raise ValueError(f"Talkies keeps up to {MAX_TRANSFORMS} transforms")
             values[name] = instruction
             if key:
-                keys[name] = self._transform_key(key, others=keys)
+                keys[name] = self._transform_key(key, others=self.modes.keys(keys))
         elif len(values) == len(self.config.named_transforms):
             raise ValueError(f"No transform called {name}")
         save_named_transforms(values, keys)
@@ -3212,7 +3215,7 @@ class TalkiesService:
 
         accepted: dict[str, str] = {}
         for name, key in self.config.transform_keys.items():
-            if name not in self.config.named_transforms:
+            if name not in self.config.named_transforms or name.startswith(KEY_PREFIX):
                 continue
             try:
                 accepted[name] = self._transform_key(key, others=accepted)
@@ -6578,7 +6581,7 @@ class TalkiesService:
         with self._operation_lock:
             if self.active:
                 raise RuntimeError("Finish the current recording before changing the hotkey")
-            for name, key in self.config.transform_keys.items():
+            for name, key in self.modes.keys(self.config.transform_keys).items():
                 try:
                     check_shortcut(key, hold_key=binding)
                 except ValueError as exc:

@@ -63,6 +63,7 @@ function updatePage() {
   else if (page === "insights") nodes.page.innerHTML = insightsPage();
   else if (page === "notes") nodes.page.innerHTML = notesPage();
   else if (page === "settings") nodes.page.innerHTML = settingsPage();
+  else if (page === "modes") nodes.page.innerHTML = modesPage();
   else if (page === "history") updateHistory();
   else if (page === "dictionary") {
     updateDictionary();
@@ -96,7 +97,7 @@ function homePage() {
   return `
     <div class="head"><div><h2 class="big">${fmt(words)} ${plural(words, "word")} ${week ? "this week" : "this month"}</h2>
       <p class="lead">${esc(lead)}</p></div>${mac() ? "" : rangeTool(toolSpec())}</div>
-    ${modelMissing() ? setupPanel() : ""}
+    ${modelMissing() ? setupPanel() : exactOffer()}
     <div class="sh"><h2>Words per day</h2>${legend}</div>
     ${chart(shown, week ? 7 : 0)}
     <div class="sh"><h2>Recent</h2><button type="button" class="link" data-page-link="history">Show all</button></div>

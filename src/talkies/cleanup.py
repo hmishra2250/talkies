@@ -136,5 +136,18 @@ class CleanupProfile:
         )
 
 
-# As spoken: the profile of the Exact mode (modes.py), before the user's dictionary is added.
-EXACT = CleanupProfile(context_awareness=False)
+# What the Exact mode (modes.py) changes of a profile: ``replace(profile, **EXACT)``. Spoken marks
+# and the user's dictionary stay; nothing guesses at the words, and no model sees them.
+EXACT: dict[str, Any] = {
+    "spoken_commands": True,
+    "spell_vocabulary": True,
+    "remove_fillers": False,
+    "remove_verbal_tics": False,
+    "backtrack": False,
+    "spoken_lists": False,
+    "context_awareness": False,
+    "spoken_edits": False,
+    "polish": False,
+    "styles": None,
+    "transforms": {},
+}

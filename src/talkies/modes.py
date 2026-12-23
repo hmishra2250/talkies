@@ -4,8 +4,9 @@ Superwhisper's modes are its best-liked idea and setting them up its most dislik
 come ready here, and nobody has to open this page of the window:
 
 - **Everyday** is the cleanup, styles and rewrites chosen in Settings, exactly as before modes.
-- **Exact** writes what was said: no filler taken out, no command obeyed, no style, snippet,
-  rewrite or model. Only the user's own dictionary still corrects what was misheard.
+- **Exact** writes the words as spoken: no filler taken out, no correction applied, no style,
+  snippet, rewrite or model. A spoken mark ("comma") is still written as the mark, and the
+  user's own dictionary still corrects what was misheard.
 - **Polished** is the Polished cleanup level for one dictation.
 
 The user can copy one and change the copy. A mode is one line of ``[modes]`` in config.toml and
@@ -21,11 +22,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from . import languages
-from .cleanup import EXACT as EXACT_PROFILE
+from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
 from .config import MODE_CHOICES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
 from .injector import TERMINAL_APPS, TERMINAL_WINDOW_CLASSES
@@ -94,11 +95,7 @@ class Mode:
 
         settings = CleanupProfile.from_config(config, "dictation")
         if self.level == "exact":
-            profile = replace(
-                EXACT_PROFILE,
-                replacements=settings.replacements,
-                spell_vocabulary=settings.spell_vocabulary,
-            )
+            profile = replace(settings, **_exactly(settings))
         elif self.level in LEVEL_SWITCHES:
             level = LEVEL_SWITCHES[self.level]
             profile = replace(settings, **level, polish=self.level == "polished")
@@ -140,6 +137,19 @@ class Mode:
             # A built-in mode's empty list is an answer: the user wants it in no kind of app.
             said["kinds"] = list(self.kinds)
         return said
+
+
+def _exactly(settings: CleanupProfile) -> dict[str, Any]:
+    """What Exact changes of Settings' profile: cleanup.EXACT, with every filler left in and no
+    snippets. Spoken marks and the dictionary's spelling stay off for a user who has them off."""
+
+    names = {f.name for f in fields(CleanupProfile)}
+    changes = {key: value for key, value in EXACT_FIELDS.items() if key in names}
+    for key in ("spoken_commands", "spell_vocabulary"):
+        changes[key] = changes[key] and getattr(settings, key)
+    if "hesitations" in names:
+        changes["hesitations"] = False
+    return {**changes, "snippets": {}}
 
 
 BUILT_IN: dict[str, Mode] = {
