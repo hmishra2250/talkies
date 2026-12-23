@@ -96,6 +96,9 @@ kept for 14 days, and note and meeting audio until you delete it.
   for it, and voices already remembered stay until you forget them.
 - A recording that failed, or has no text yet, keeps its audio whatever you choose, so you can try
   it again.
+- What you delete, correct or empty is also written over in the history's database, so its words
+  don't stay behind in that file; copies in backups, in snapshots of the file system and in a disk's
+  own spare blocks are beyond Talkies.
 - It covers this computer. It can't reach copies that have left Talkies: text pasted into an app, a
   meeting sent to a [destination](#send-to-other-tools) or an assistant, or a file you copied.
 
