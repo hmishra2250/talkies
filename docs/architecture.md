@@ -250,7 +250,7 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 
 ## Verified Limits
 
-- The implementation is verified on Linux/X11 and macOS 13+. GNOME Wayland is new: pasting was
+- The implementation is verified on Linux/X11 and macOS 14+. GNOME Wayland is new: pasting was
   tested in a headless GNOME 46 session; see [wayland.md](wayland.md). iOS and Android are not
   supported.
 - On X11 the hold-key listener depends on `xinput` and `xmodmap`; on Wayland it reads
