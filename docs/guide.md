@@ -110,8 +110,9 @@ History:
 - On a Mac without the Accessibility permission they are left on the clipboard as well.
 - While a Mac's screen is locked, nothing is pasted and the clipboard stays as it was.
 - On Linux with X11, when no app asks for the text after the paste key, the pill says "Couldn't
-  paste" and the words stay on the clipboard. Plain xterm does this: it has no Ctrl+Shift+V unless
-  you give it one. Talkies can only tell when it puts your clipboard back afterwards.
+  paste" and the words stay on the clipboard, unless you copied something else just then, which
+  stays instead. Plain xterm does this: it has no Ctrl+Shift+V unless you give it one. Talkies
+  can only tell when it puts your clipboard back afterwards.
 
 These are off until you turn them on:
 

@@ -806,9 +806,9 @@ class TextInjector:
     # X11: a dictation passing through is marked for clipboard managers, and the helper that
     # holds it says when an app has taken it (linux_clipboard.Passing).
     marks_passing: bool = False
-    # Called when no app asked for the text of a paste, with the time (monotonic) of its key: it
-    # wasn't pasted, and is still on the clipboard.
-    on_unasked: Callable[[float], None] | None = None
+    # Called when no app asked for the text of a paste, which then wasn't pasted: with the time
+    # (monotonic) of its key, and whether the text is on the clipboard (nothing newer was copied).
+    on_unasked: Callable[[float, bool], None] | None = None
     # The daemon's, on Linux: returns once a modifier held as the talk key is up, as a simulated
     # key would be pressed together with it. The Mac's simulated keys carry their own modifiers.
     wait_for_keys: Callable[[], None] = lambda: None
@@ -828,12 +828,13 @@ class TextInjector:
         *,
         sent: bool,
         unasked: Callable[[float], bool] | None = None,
-        leave: Callable[[], None] = lambda: None,
+        leave: Callable[[], bool] = lambda: False,
     ) -> None:
         """Put the user's clipboard back with ``restore``: when the paste key was ``sent``, not
         before the app has had time to read what is there now. Where it is known whether any app
         has (``unasked``), a slow one gets longer: it would paste the old clipboard instead. When
-        none has, the text wasn't pasted: ``leave`` it there, and say so (``on_unasked``)."""
+        none has, the text wasn't pasted: ``leave`` it there, unless something else has been
+        copied, and say so (``on_unasked``, told whether it is there)."""
 
         at = time.monotonic()
 
@@ -841,10 +842,10 @@ class TextInjector:
             if sent:
                 time.sleep(self.restore_delay_ms / 1000)
                 if unasked is not None and unasked(TAKEN_SECONDS):
-                    LOG.info("No app asked for the text pasted: it stays on the clipboard")
-                    leave()
+                    there = leave()
+                    LOG.info("No app asked for the text pasted (still on the clipboard: %s)", there)
                     if self.on_unasked is not None:
-                        self.on_unasked(at)
+                        self.on_unasked(at, there)
                     return
             restore()
 
@@ -1397,10 +1398,10 @@ class TextInjector:
                     )
         finally:
 
-            def leave() -> None:
+            def leave() -> bool:
                 # The text stays for the user to paste: from now on a copy like any other.
-                if passing is not None and placed is not None and _x11_state() == placed:
-                    _run([*_X11_CLIPBOARD, "-in"], input_text=text)
+                there = passing is not None and placed is not None and _x11_state() == placed
+                return there and not _run([*_X11_CLIPBOARD, "-in"], input_text=text).returncode
 
             if self.restore_clipboard and clipboard_changed and paste and not keep:
 

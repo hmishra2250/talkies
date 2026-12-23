@@ -448,7 +448,11 @@ def test_moving_about_at_random_never_misplaces_sends_or_loses_a_dictation(
 # ---- words no app took (X11 says so) ------------------------------------------------------------
 
 
-def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("there", "why"),
+    [(True, "The words are on the clipboard"), (False, "Something else was copied just then")],
+)
+def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch, there, why) -> None:
     instance, _desk_, pills = _desk(tmp_path, monkeypatch, "follow")
     notes: list[tuple] = []
     monkeypatch.setattr("talkies.daemon.notify", lambda *text, **_how: notes.append(text))
@@ -457,13 +461,13 @@ def test_a_paste_no_app_asked_for_is_not_called_pasted(tmp_path, monkeypatch) ->
     assert done["status"] == "pasted"
     monkeypatch.setattr(instance, "_say", pills.append)  # which knows when to show it
     shown = len(pills)
-    instance._paste_unasked(before)
+    instance._paste_unasked(before, there)
     assert instance.store.get(done["transcript_id"])["status"] == "failed"
-    assert notes[-1] == ("Couldn’t paste", "No app took them. The words are on the clipboard")
+    assert notes[-1] == ("Couldn’t paste", f"Saved in History. {why}")
     said = {
         "kind": "error",
         "message": "Couldn’t paste",
-        "detail": "The words are on the clipboard",
+        "detail": why,
     }
     assert pills[shown:] == [said]
     # Undo would take back something else, and a spoken edit would change it.
@@ -475,6 +479,6 @@ def test_a_later_paste_no_app_asked_for_leaves_the_dictation_before_it(
 ) -> None:
     instance, _desk_, _pills = _desk(tmp_path, monkeypatch, "follow")
     done = _dictate(instance)
-    instance._paste_unasked(time.monotonic())  # an AI edit's, say
+    instance._paste_unasked(time.monotonic(), True)  # an AI edit's, say
     assert instance.store.get(done["transcript_id"])["status"] == "pasted"
     assert instance._last_paste is not None

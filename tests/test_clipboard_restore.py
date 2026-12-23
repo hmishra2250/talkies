@@ -609,16 +609,16 @@ def test_words_no_app_asked_for_stay_on_the_clipboard_and_it_is_said(
     monkeypatch, takes, read_early, said
 ) -> None:
     x11 = _passes(monkeypatch, _Passing(takes, read_early=read_early))
-    told: list[float] = []
+    told: list[bool] = []
     paster = injector.TextInjector(
         marks_passing=True,
         restores_later=True,
         restore_delay_ms=0,
-        on_unasked=told.append,
+        on_unasked=lambda _at, there: told.append(there),
     )
     paster.inject("On my way.", target_window_id="10")
     paster.settle()
-    assert len(told) == said and x11.keys == ["ctrl+v"]
+    assert told == [True] * said and x11.keys == ["ctrl+v"]
     # What read it early may have pasted that, so then the user's copy goes back.
     assert x11.clipboard == {"UTF8_STRING": b"On my way." if said else b"mine"}
 
@@ -632,7 +632,9 @@ def test_a_copy_made_while_no_app_asked_is_not_written_over(monkeypatch) -> None
         return True
 
     passing.unasked = copied_meanwhile
-    injector.TextInjector(marks_passing=True, restore_delay_ms=0).inject(
-        "On my way.", target_window_id="10"
-    )
+    told: list[bool] = []
+    injector.TextInjector(
+        marks_passing=True, restore_delay_ms=0, on_unasked=lambda _at, there: told.append(there)
+    ).inject("On my way.", target_window_id="10")
     assert x11.clipboard == {"UTF8_STRING": b"copied since"}
+    assert told == [False]  # never "the words are on the clipboard"

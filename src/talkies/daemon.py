@@ -2966,9 +2966,10 @@ class TalkiesService:
         self._say_now({"kind": "quiet", "message": "Paste undone"})
         return {"ok": True, "transcript_id": last.transcript_id}
 
-    def _paste_unasked(self, sent: float) -> None:
-        """No app asked for the text of the paste made at ``sent`` (monotonic), which is still
-        on the clipboard: nothing had the keyboard that takes text. (X11 can tell.)"""
+    def _paste_unasked(self, sent: float, on_clipboard: bool) -> None:
+        """No app asked for the text of the paste made at ``sent`` (monotonic): nothing had the
+        keyboard that takes text, or something else was copied before the app looked, and was
+        pasted instead (the text isn't ``on_clipboard`` then). (X11 can tell.)"""
 
         last = self._last_paste
         if last is not None and last.at >= sent:
@@ -2977,7 +2978,9 @@ class TalkiesService:
             if last.transcript_id is not None:
                 self.store.set_status(last.transcript_id, "failed")
         detail = "The words are on the clipboard"
-        notify("Couldn’t paste", f"No app took them. {detail}", urgency="critical")
+        if not on_clipboard:
+            detail = "Something else was copied just then"
+        notify("Couldn’t paste", f"Saved in History. {detail}", urgency="critical")
         self._say({"kind": "error", "message": "Couldn’t paste", "detail": detail})
 
     def paste_held(self, *, back: bool = False) -> dict[str, Any]:
