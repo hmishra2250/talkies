@@ -234,7 +234,7 @@ def _stop_capturing(service: Any, active: Any) -> float:
 
 def _pausable(service: Any) -> Any:
     active = service.active
-    if active is None or service._finishing is not None:
+    if active is None:  # what was stopped before it may still be transcribed: no matter
         raise ValueError("Nothing is being recorded")
     if active.mode not in PAUSABLE:
         raise ValueError("Only a meeting or a voice note can be paused")
