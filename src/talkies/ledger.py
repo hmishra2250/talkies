@@ -246,10 +246,15 @@ def about() -> dict[str, Any]:
     return {"since": meta.get("since", ""), "set_aside": "set_aside" in meta, "places": places}
 
 
-def trips(*, who: str = "", before: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+def trips(
+    *, who: str = "", kinds: tuple[str, ...] = (), before: int = 0, limit: int = 100
+) -> list[dict[str, Any]]:
     """Newest first; ``before`` a row, for the next page."""
 
     where, values = [], []
+    if kinds:
+        where.append(f"kind IN ({', '.join('?' * len(kinds))})")
+        values.extend(kinds)
     if who:
         where.append("who = ?")
         values.append(who)

@@ -128,4 +128,4 @@ const NAV = [
   ["settings", "Settings", "gear"],
 ];
 const pageLabel = (key) =>
-  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : NAV.find((n) => n[0] === key)?.[1] || "Talkies";
+  key === "settings" && !mac() ? "Preferences" : key === "live" ? "Live" : key === "left" ? `What left ${where()}` : NAV.find((n) => n[0] === key)?.[1] || "Talkies";

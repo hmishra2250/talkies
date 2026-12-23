@@ -15,7 +15,8 @@ reach the network or hand your words to something that does, goes through here.
 3. It writes down how the trip ended.
 
 Two things keep the record whole. ``guard`` makes a Talkies process refuse any connection off this
-computer while no trip is open, whichever library makes it. And tests/test_outbound_only.py
+computer while no trip is open, whichever Python library makes it (compiled code that opens a
+socket itself is out of its sight). And tests/test_outbound_only.py
 reads the source: a module that connects, opens a link or starts a cloud program outside
 ``leave`` fails the build.
 
@@ -405,7 +406,8 @@ def or_here(find: Callable[[bool], T], offline: bool) -> tuple[T, bool]:
 
 # This process ------------------------------------------------------------------------------------
 
-_CONNECTING = frozenset({"socket.connect", "socket.getaddrinfo", "socket.sendto", "socket.sendmsg"})
+_LOOKUPS = frozenset({"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"})
+_CONNECTING = frozenset({"socket.connect", "socket.sendto", "socket.sendmsg"}) | _LOOKUPS
 _guarding = False
 
 
@@ -415,7 +417,7 @@ def here(host: object) -> bool:
     if host is None or not isinstance(host, (str, bytes)):
         return True
     name = host.decode("ascii", "replace") if isinstance(host, bytes) else host
-    if name in {"", "localhost", "0.0.0.0", "::"}:
+    if name in {"", "localhost", "0.0.0.0", "::", os.uname().nodename}:
         return True
     try:
         return ipaddress.ip_address(name.split("%")[0]).is_loopback
@@ -426,7 +428,7 @@ def here(host: object) -> bool:
 def _watch(event: str, args: tuple[Any, ...]) -> None:
     if event not in _CONNECTING:
         return
-    if event == "socket.getaddrinfo":
+    if event in _LOOKUPS:
         host = args[0]
     else:
         address = args[1]
@@ -510,10 +512,12 @@ def summary() -> dict[str, Any]:
 def page(
     get: Callable[[int], Any], title: Callable[[Any], str], *, who: str = "", before: int = 0
 ) -> dict[str, Any]:
-    """A page of the record, each item with its title as History has it now."""
+    """A page of the record, each item with its title as History has it now: what carried your
+    words, or with ``who`` everything that went to one place, downloads and links too."""
 
     limit = 100
-    rows = ledger.trips(who=who, before=before, limit=limit + 1)
+    kinds = () if who else YOURS
+    rows = ledger.trips(who=who, kinds=kinds, before=before, limit=limit + 1)
     more, rows = len(rows) > limit, rows[:limit]
     known: dict[tuple[Any, str], dict[str, Any]] = {}
     for entry in (entry for row in rows for entry in row["items"]):

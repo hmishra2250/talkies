@@ -28,6 +28,7 @@ const SWITCHES = [
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat in a small window, kept above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
+  ["never_send", "Never send anything", "Stops every way out: write-ups, edits and answers by Claude or Codex, Slack, Notion and webhooks, assistants reading from Talkies, handing a meeting to an app, calendar addresses, and downloads. Dictation works as before", "privacy"],
   ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
   ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
   ["mcp_ask_by_voice", "Lets AI assistants ask you a question by voice", "Through the same server. The pill shows the question and who asks: hold the talk key to answer, or decline. Your answer goes to that assistant and is not pasted. Talkies never starts listening by itself", "advanced"],
@@ -149,6 +150,7 @@ async function setOption(button) {
     S.settings = response.settings || S.settings;
     // These show or hide a setting of their own.
     if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
+    if (key === "never_send") await neverSendChanged();
     if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
     if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
   } catch (error) {

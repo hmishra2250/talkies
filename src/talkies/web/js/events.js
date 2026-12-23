@@ -255,6 +255,13 @@ async function onClick(event) {
     case "option":
       await setOption(target);
       break;
+    case "left-who":
+      await showTrips(target.dataset.who);
+      break;
+    case "left-more":
+      await loadTrips({ append: true });
+      updatePage();
+      break;
     case "calendar-option":
       await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
       break;
@@ -498,6 +505,10 @@ function onInput(event) {
 function onChange(event) {
   if (event.target.dataset.input === "hist-filter") {
     setHistFilter(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "left-who") {
+    showTrips(event.target.value);
     return;
   }
   if (event.target.dataset.input === "background") {

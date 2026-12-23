@@ -170,6 +170,8 @@ def test_the_record_is_the_owners_alone() -> None:
         ("socket.connect", (None, ("2001:db8::1", 443, 0, 0)), False),
         ("socket.getaddrinfo", ("huggingface.co", 443, 0, 0, 0), False),
         ("socket.sendto", (None, ("192.0.2.1", 53)), False),
+        ("socket.gethostbyname", ("huggingface.co",), False),
+        ("socket.gethostbyaddr", (os.uname().nodename,), True),
         ("socket.connect", (None, ("127.0.0.1", 8765)), True),
         ("socket.connect", (None, ("::1", 8765, 0, 0)), True),
         ("socket.connect", (None, "/run/user/1000/talkies.sock"), True),
@@ -201,6 +203,32 @@ def test_the_guard_refuses_what_leaves_unless_a_trip_is_open(event, args, passes
         thread = threading.Thread(target=lambda: outbound._watch(event, args))
         thread.start()
         thread.join()
+
+
+@pytest.mark.parametrize("name", ["nano_worker", "qwen_worker"])
+def test_a_speech_models_own_process_has_no_network(name) -> None:
+    script = f"""
+import socket, sys
+from talkies import {name} as worker
+worker.stay_here()
+a, b = socket.socketpair()
+server = socket.create_server(("127.0.0.1", 0))
+socket.create_connection(server.getsockname(), 2).close()
+for connect in (
+    lambda: socket.create_connection(("192.0.2.1", 9), 2),
+    lambda: socket.getaddrinfo("huggingface.co", 443),
+):
+    try:
+        connect()
+    except ConnectionError as exc:
+        print(exc)
+"""
+    done = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "PYTHONPATH": "src"}, capture_output=True, text=True, timeout=60,
+        cwd=Path(__file__).parents[1],
+    )  # fmt: skip
+    assert done.stdout.count("may not use the network") == 2, done.stderr
 
 
 def test_every_talkies_process_refuses_an_unrecorded_connection(tmp_path: Path) -> None:
@@ -596,6 +624,38 @@ def test_the_page_names_items_as_history_has_them_now(tmp_path, monkeypatch) -> 
     assert page["left"] == 2 and {place["who"] for place in page["places"]} == {
         "Slack", "Anthropic",
     }  # fmt: skip
+
+
+def test_the_window_asks_for_the_record(tmp_path, monkeypatch) -> None:
+    from urllib.request import Request, urlopen
+
+    from talkies.dashboard import start_dashboard
+
+    instance = service(tmp_path, monkeypatch)
+    dictated = _saved(instance, "dictation", "Thanks for the draft.")
+    with outbound.leave(
+        outbound.Trip("sent", "Slack", items=(outbound.item(instance.store.get(dictated)),))
+    ):
+        pass
+    with outbound.download("the speech model"):
+        pass
+    handle = start_dashboard(instance, port=0, token="k" * 43)
+
+    def ask(query: str) -> dict[str, Any]:
+        request = Request(f"{handle.url}api/left?{query}", headers={"X-Talkies-Token": "k" * 43})
+        with urlopen(request, timeout=5) as response:
+            return json.loads(response.read())
+
+    try:
+        assert "trips" not in ask("summary=1") and ask("summary=1")["left"] == 1
+        (trip,) = ask("")["trips"]  # your words; a download is under its own heading
+        assert trip["who"] == "Slack" and trip["items"][0]["title"] == "Dictation"
+        assert [t["what"] for t in ask("who=Hugging%20Face")["trips"]] == ["the speech model"]
+        ledger.path().unlink()
+        ledger.path().mkdir()
+        assert ask("")["unreadable"] and ask("")["ok"]
+    finally:
+        handle.shutdown()
 
 
 # The tests themselves ----------------------------------------------------------------------------
