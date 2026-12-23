@@ -80,9 +80,9 @@ NOT_SENT = "Not sent: press Return"  # "press enter" was said, and the user is t
 # While something else holds History, a dictation waits this long to be saved before it is pasted,
 # and, pasted, this much longer (for each of the two locks a save takes: one is usually all it
 # meets). The operation lock is held meanwhile: the next dictation records and stops as ever, but
-# is finished after it.
+# is finished after it, so both are short.
 SAVE_WAIT_SECONDS = 2.0
-SAVE_LATE_SECONDS = 5.0
+SAVE_LATE_SECONDS = 1.0
 CANT_SAVE = (sqlite3.Error, OSError)  # locked, a full disk, a folder that can't be written to
 
 # What became of a dictation that isn't in History, where the paste's own error says it is.
@@ -221,6 +221,12 @@ class Delivery:
     needs_accessibility: bool = False  # ... which macOS must allow first
     last: LastPaste | None = None  # pasted: what Undo acts on
     metadata: dict[str, Any] = field(default_factory=dict)  # added to the row by the delivery
+
+    @property
+    def ungiven(self) -> bool:
+        """An answer to an agent that had stopped waiting for it: no app has it either."""
+
+        return self.metadata.get("answered_question", {}).get("given") is False
 
 
 def finish(run: Finish, capture: Capture) -> Response:
@@ -815,7 +821,7 @@ def save_late(
     clipboard."""
 
     service, route = run.service, delivery.route
-    unplaced = bool(delivery.error or delivery.held or delivery.aside)
+    unplaced = bool(delivery.error or delivery.held or delivery.aside or delivery.ungiven)
     pasted = route is not None and route.paste and route.question is None and not unplaced
     status = "failed" if delivery.error else "pasted" if pasted else "saved"
     saved = save(run, capture, words, status=status, tried=tried)
@@ -1203,10 +1209,12 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
     elif last is not None and last.unasked:
         became = "Not pasted: no app took it"  # where the words are was said then
     elif not error:
-        became = ""
-        if delivery.route is None or delivery.route.question is None:
-            did = "Pasted" if delivery.route is None or delivery.route.paste else "Copied"
-            title = f"{did}, but not in History"
+        route = delivery.route
+        if route is not None and route.question is not None:
+            became = questions.outcome(route.question)["message"]  # whether the agent got it
+        else:
+            did = "Pasted" if route is None or route.paste else "Copied"
+            title, became = f"{did}, but not in History", ""
     parts = [became, why]
     if saved.on_clipboard:
         parts.append("The words are on the clipboard")

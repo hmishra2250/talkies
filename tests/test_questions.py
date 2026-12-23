@@ -4,6 +4,7 @@ answers it, every way it can end without an answer, and that an answer is never 
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 from test_service import EmptyRecorder, SilentTranscriber, service
@@ -283,6 +284,38 @@ def test_an_answer_that_cannot_be_saved_ends_the_question(talkies, pill, monkeyp
     monkeypatch.setattr(talkies.store, "save", lambda **_row: 1 / 0)
     dictate(talkies)
     assert after(talkies, asked)["state"] == "no_answer"
+
+
+@pytest.mark.parametrize("given", [True, False], ids=["given", "the agent had stopped waiting"])
+def test_an_answer_not_in_history_says_whether_the_agent_got_it(
+    talkies, pill, notices, monkeypatch, given
+) -> None:
+    def full(**_row):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    copied: list[str] = []
+    monkeypatch.setattr(
+        talkies.injector, "inject", lambda text, *, paste=True, **_how: copied.append((text, paste))
+    )
+    asked = read(talkies, pill)
+
+    def said(_path):
+        talkies.config.behavior.mcp_ask_by_voice = given  # or turned off as it was said
+        return "keep both", {"model": "fake"}
+
+    talkies.transcriber.transcribe = said
+    monkeypatch.setattr(talkies.store, "save", full)
+    talkies.handle({"command": "start", "mode": "dictation"})
+    talkies.handle({"command": "stop"})
+    if given:
+        assert after(talkies, asked)["answer"] == "keep both" and copied == []
+        what = "Answered Claude Code. The disk is full"
+    else:  # nothing else has the words
+        assert copied == [("keep both", False)]
+        what = "Claude Code stopped waiting. The disk is full. The words are on the clipboard"
+    title, text, *_rest = notices[-1]
+    assert title == "Not in History" and text.startswith(what)
+    assert pill.states[-1]["detail"] == what.partition(".")[0]
 
 
 def test_time_up_takes_the_question_down(talkies, pill) -> None:

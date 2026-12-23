@@ -572,6 +572,23 @@ def test_talkies_starts_when_history_refuses_what_a_start_does(tmp_path, monkeyp
     assert len(TranscriptStore().search(limit=9)) == 3
 
 
+def test_nothing_is_touched_when_history_cant_say_what_it_has(tmp_path, monkeypatch) -> None:
+    """Each kept sound would look like one never saved."""
+
+    service(tmp_path, monkeypatch)
+    left, store = _left_over(tmp_path), TranscriptStore()
+    folder = left["meeting"].parent
+    before = sorted(folder.iterdir())
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "_connect", lambda: sqlite3.connect(store.database, timeout=0.02))
+        lock = sqlite3.connect(store.database, isolation_level=None)
+        lock.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError):
+            store.recover_orphaned_audio(folder)
+        lock.close()
+    assert sorted(folder.iterdir()) == before and store.search(limit=9) == []
+
+
 def test_a_sound_with_a_damaged_header_is_recovered_as_it_is(tmp_path, monkeypatch) -> None:
     """A part that says it is longer than the whole: Python's reader fell over that."""
 
