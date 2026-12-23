@@ -37,6 +37,7 @@ from . import (
     field_watch,
     finishing,
     importers,
+    hush,
     languages,
     live_speakers,
     macos_notify,
@@ -1551,8 +1552,8 @@ class TalkiesService:
             # In order on one thread: the cue is heard before the speakers go quiet.
             if self.config.behavior.sound_cues:
                 self.speakers.play("start")
-            if self.config.behavior.mute_while_dictating:
-                self.speakers.mute()
+            if self.config.behavior.other_sound != hush.LEAVE:
+                self.speakers.hush(self.config.behavior.other_sound)
         labels = {
             "dictation": (
                 f"Listening for {held[0]}…" if held else "Listening…",
@@ -6224,8 +6225,6 @@ class TalkiesService:
             self._save_cleanup_switches()
             save_setting("behavior", "cleanup_level", cleanup.CUSTOM)
             self.config.behavior.cleanup_level = cleanup.CUSTOM
-        if key == "mute_while_dictating" and not value:
-            self.speakers.restore()
         if key == "sound_cues" and value:
             self.speakers.prepare()
         if key == "restore_clipboard":
@@ -6306,6 +6305,8 @@ class TalkiesService:
             return {"ok": True, "key": key, "value": value, "pending": self.active is not None}
         if key == "clipboard_restore_delay_ms":
             self.injector.restore_delay_ms = value
+        if key == "other_sound":
+            self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key == "dictation_audio_retention_days":
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
         if key == "meeting_detection" and value != "auto":

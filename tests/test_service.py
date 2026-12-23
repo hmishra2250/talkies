@@ -1437,10 +1437,10 @@ def test_snippets_expand_in_dictation_but_not_meetings(tmp_path: Path, monkeypat
 
 def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    assert instance.config.behavior.mute_while_dictating is False  # off unless chosen
-    instance.config.behavior.mute_while_dictating = True
+    assert instance.config.behavior.other_sound == "leave"  # nothing unless chosen
+    instance.config.behavior.other_sound = "mute"
     calls: list[str] = []
-    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.hush = calls.append
     instance.speakers.restore = lambda: calls.append("restore")
     instance.handle({"command": "start", "mode": "dictation"})
     assert calls == ["mute"]
@@ -1449,17 +1449,17 @@ def test_speakers_are_muted_for_dictation_but_not_meetings(tmp_path: Path, monke
     instance.handle({"command": "start", "mode": "meeting"})
     instance.handle({"command": "stop"})
     assert calls == ["mute", "restore", "restore"]
-    instance.config.behavior.mute_while_dictating = False
+    instance.config.behavior.other_sound = "leave"
     instance.handle({"command": "start", "mode": "note"})
     assert calls.count("mute") == 1
 
 
 def test_cues_frame_the_mute_and_skip_meetings(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    instance.config.behavior.mute_while_dictating = True
+    instance.config.behavior.other_sound = "mute"
     calls: list[str] = []
     instance.speakers.play = lambda cue: calls.append(cue)
-    instance.speakers.mute = lambda: calls.append("mute")
+    instance.speakers.hush = calls.append
     instance.speakers.restore = lambda: calls.append("restore")
     instance.config.behavior.sound_cues = True
     instance.handle({"command": "start", "mode": "dictation"})
@@ -1485,6 +1485,25 @@ def test_switches_apply_now_and_are_saved(tmp_path: Path, monkeypatch) -> None:
     assert saved.remove_fillers is False and saved.sound_cues is True
     assert not instance.handle({"command": "set_option", "key": "hold_key", "value": True})["ok"]
     assert not instance.handle({"command": "set_option", "key": "paste", "value": "yes"})["ok"]
+
+
+def test_other_sound_is_chosen_in_settings_and_put_back_when_it_changes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    calls: list[str] = []
+    instance.speakers.hush = calls.append
+    instance.speakers.restore = lambda: calls.append("restore")
+    for value in ("pause", "lower"):
+        assert instance.handle({"command": "set_option", "key": "other_sound", "value": value})[
+            "ok"
+        ]
+        assert load_config(config_dir() / "config.toml").behavior.other_sound == value
+        instance.handle({"command": "start", "mode": "dictation"})
+        instance.handle({"command": "cancel"})
+    assert calls[:2] == ["restore", "pause"] and "lower" in calls and calls[-1] == "restore"
+    wrong = instance.handle({"command": "set_option", "key": "other_sound", "value": "louder"})
+    assert not wrong["ok"] and "leave, lower, mute, pause" in wrong["error"]
 
 
 def _write_mono(path: Path, seconds: float, amplitude: int) -> None:

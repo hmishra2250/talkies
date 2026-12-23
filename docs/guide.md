@@ -74,6 +74,23 @@ while it is unplugged, recordings use the system default, and it is used again o
 An install made before Automatic keeps `microphone = "default"` (System default) until you
 choose Automatic.
 
+### Other sound
+
+**Settings → While you dictate → Other sound while you dictate** says what happens to music, videos
+and calls while you dictate or record a voice note. It never applies to a meeting recording.
+
+- **Leave it** (the default).
+- **Turn it down**, to a quarter of its volume.
+- **Mute it**.
+- **Pause music, mute the rest.** On a Mac this pauses Music, TV and Spotify; macOS asks once
+  whether Talkies may control each. On Linux it pauses every player the desktop knows, browsers
+  included. A video in a Mac browser can't be paused reliably, so it is muted instead.
+
+Afterwards everything is as it was: the same volume on the same output, unmuted only if Talkies
+muted it, and only the players Talkies paused play again. If you change the volume yourself
+meanwhile, yours stays. After a crash the volume and the mute are put back when Talkies next
+starts, and the music too if that is within 5 minutes.
+
 ### Spoken commands
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
@@ -1146,7 +1163,7 @@ Useful defaults:
 | `behavior.learn_from_edits` | `true` | A dictation fixed where it was pasted suggests dictionary entries (see [Cancel, undo and corrections](#cancel-undo-and-corrections)) |
 | `behavior.screen_ocr` | `false` | macOS: read an app's window with Vision when Accessibility shows no text; needs Screen Recording (see [Screen context](#screen-context)) |
 | `behavior.spoken_lists` | `true` | "First, milk. Second, eggs." (or "number one…", "one, … two, …") becomes a numbered list, and "bullet point …" a bulleted one |
-| `behavior.mute_while_dictating` | `false` | Mutes the speakers while you dictate or record a note (not meetings), and unmutes them after, unless they were already muted |
+| `behavior.other_sound` | `"leave"` | What happens to other sound while you dictate or record a note (not meetings): `"leave"`, `"lower"` (to a quarter of its volume), `"mute"`, or `"pause"` (pauses music, mutes the rest). See [Other sound](#other-sound). Replaces `mute_while_dictating`, which is still read when this isn't set |
 | `behavior.sound_cues` | `false` | A short tone when a dictation or note starts (before the speakers are muted) and stops |
 | `behavior.live_words` | `false` | The pill shows the words heard so far while you dictate; never logged or saved |
 | `behavior.typing_wpm` | `40` | Your typing speed in words a minute (10 to 200; Settings or Insights). Insights' time saved is, for each dictation with a measured length, the time to type its words at this speed less the time it took to say, never below zero. Voice notes and meetings are not counted |
