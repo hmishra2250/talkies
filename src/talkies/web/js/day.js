@@ -93,7 +93,7 @@ function dayItems(day) {
     else if (!shown) out.push('<ol class="day-list">');
     shown = on;
     const into = item.kind === "said" ? item.app : item.kind === "note" ? "Voice note" : "Meeting";
-    out.push(`<li class="day-item" data-kind="${item.kind}"><span class="day-when"><time datetime="${esc(item.at)}">${esc(clock(item.at))}</time><span>${esc(into)}</span></span>${dayItem(item, day)}</li>`);
+    out.push(`<li class="day-item" data-kind="${item.kind}"><span class="day-when">${into === item.app ? itemIcon({ mode: "dictation", app_name: item.app }) : itemIcon({ mode: item.kind === "note" ? "note" : "meeting" })}<time datetime="${esc(item.at)}">${esc(clock(item.at))}</time><span>${esc(into)}</span></span>${dayItem(item, day)}</li>`);
   }
   const hidden = day.private ? `<p class="note">${fmt(day.private)} private ${plural(day.private, "item")} left out.</p>` : "";
   return `${out.join("")}</ol>${hidden}`;

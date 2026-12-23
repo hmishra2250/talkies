@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import (
+    app_icons,
     cleanup,
     earlier_text,
     exports,
@@ -1691,6 +1692,14 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/files":
             self._send_json(context.files().listing())
+            return
+        if path == "/api/app-icon":
+            picture = app_icons.icon(_first(query, "name") or "")
+            if picture is None:  # nothing went wrong: the window draws a letter
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self.end_headers()
+            else:
+                self._serve_audio(picture)  # a file as it is, of the type its name says
             return
         if path.startswith("/api/transcripts/") and path.endswith("/export"):
             # As a file to save: {"name", "text"}, not the file itself, as a link the browser

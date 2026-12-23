@@ -73,7 +73,7 @@ def found_all(item: dict[str, Any], words: Sequence[str]) -> dict[str, Any] | No
         if held > (best[0] if best else 0):
             passage = around_all(text, words)
             if at is None:  # a text without times: opened at its first word found
-                at = {"kind": "text", "quote": passage[1]} if where == "words" else {}
+                at = {"kind": "text", "quote": passage[1::2]} if where == "words" else {}
             best = (held, {"where": where, "passage": passage, **({"at": at} if at else {})})
             if held == len(needles):
                 break

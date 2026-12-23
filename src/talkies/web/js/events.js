@@ -185,23 +185,13 @@ async function onClick(event) {
         selectMany(Number(target.dataset.id), event.shiftKey);
         break;
       }
-      S.multi.clear();
-      S.newFolder = null;
-      S.titleEdit = null;
-      S.send = null;
-      S.sel = Number(target.dataset.id);
-      S.at = null;
-      showFound(S.hist.items.find((item) => item.id === S.sel));
-      S.anchor = S.sel;
-      S.editing = false;
-      S.reading = narrow();
-      S.backTo = "";
-      stopAudio();
-      if (S.reading) {
-        nodes.scroller.scrollTop = 0;
-        renderHeader();
-      }
-      updateHistory(); // last, as it may scroll to where a search found the words
+      showItem(Number(target.dataset.id));
+      break;
+    case "item-more":
+      showMore(!S.more);
+      break;
+    case "hist-kind":
+      await setHistFilter(target.dataset.value);
       break;
     case "hist-look":
       return lookFor(target.dataset.query);
@@ -234,6 +224,7 @@ async function onClick(event) {
     case "edit-cancel":
       S.editing = false;
       updateHistory();
+      focusRow();
       break;
     case "edit-save":
       if (item) await saveEdit(item);
@@ -992,5 +983,6 @@ function onKey(event) {
     event.preventDefault();
     S.editing = false;
     updateHistory();
+    focusRow(); // and the keys go on from the item
   }
 }

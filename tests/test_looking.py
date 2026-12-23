@@ -119,7 +119,7 @@ def test_scattered_words_show_the_line_with_most_of_them() -> None:
     match = found_all(item, ("launch", "priya"))
     assert match["passage"][1::2] == ["Priya", "launch"]
     assert "".join(match["passage"]).endswith("Tell Priya the launch is on.")
-    assert match["at"] == {"kind": "text", "quote": "Priya"}
+    assert match["at"] == {"kind": "text", "quote": ["Priya", "launch"]}
     assert found_all(item, ("the", "launch"))["passage"][1] == "the launch"  # together
     assert found_all(item, ("absent",)) is None
 

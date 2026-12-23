@@ -65,3 +65,18 @@ return { nothing, plain, query: S.hist.query };
     assert "<span>&lt;b&gt; x</span>" in result["nothing"].replace("<b>", "").replace("</b>", "")
     assert "Nothing matches." in result["plain"]
     assert result["query"] == "priya"
+
+
+def test_the_item_opened_marks_every_word_found_not_only_the_first(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        """
+return { apart: markQuote("The beta build is <up>.", ["The", "build"]),
+  one: markQuote("The beta build is up.", "beta build"),
+  gone: markQuote("The beta build.", ["The", "nothing"]) };
+""",
+    )
+    mark = '<mark class="at">'
+    assert result["apart"] == f"{mark}The</mark> beta {mark}build</mark> is &lt;up&gt;."
+    assert result["one"] == f"The {mark}beta build</mark> is up."
+    assert result["gone"] == f"{mark}The</mark> beta build."

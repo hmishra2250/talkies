@@ -380,9 +380,9 @@ Add a destination in Settings › Send to other tools:
 - **Slack**: an incoming-webhook address; Talkies posts one message to that channel.
 - **Notion**: an integration key and the page (or database) to add pages under.
 
-Then press **Send to…** on a meeting or voice note in History, choose the notes, the transcript
-or both, and Talkies shows exactly what will be sent before you press Send. If it fails, the pane
-says why in plain words and offers **Retry**. Each destination can also send by itself after each
+Then choose **More**, **Send to…** on a meeting or voice note in History, choose the notes, the
+transcript or both, and Talkies shows exactly what will be sent before you press Send. If it fails,
+the pane says why in plain words and offers **Retry**. Each destination can also send by itself after each
 write-up; that is off until you turn it on. Private items are never sent.
 
 The webhook and Slack formats are tested against a local test server. **The Notion requests are
@@ -527,9 +527,9 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
   for everything or a switch and a time for each.
   If transcription fails or returns no text, Talkies keeps the recording locally for retry even
   when normal audio retention is off. Delete the item to remove the recording.
-- **Recover a recording.** Open History › Needs retry, listen, then choose Retry transcription.
+- **Recover a recording.** Open History › Needs a look, listen, then choose Retry transcription.
   A successful retry updates the same item without pasting. A failed retry keeps the earlier text.
-  Filter by sound recorded, quiet or silent audio, or recording and processing errors. The quiet
+  The line over the list narrows it to sound without text, quiet audio, or errors. The quiet
   label means the peak was below −40 dBFS. Sound can include background noise. A capture with
   no audio frames has nothing to replay and is logged as `empty_capture`. History › No audio
   captured lists these attempts after 2.5 seconds, or sooner if they have typed notes or chat.

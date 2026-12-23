@@ -102,24 +102,38 @@ function pageSubtitle() {
 
 const INSIGHT_RANGES = [[7, "Week"], [30, "Month"], [0, "All time"]];
 
+const FAILED = "failed";
+const isFailure = (filter) => filter === FAILED || filter === "status:failed" || filter.startsWith("recovery:");
+// The pull-down has one entry for them all; which of them is a line of choices over the list.
+const shownFilter = () => (isFailure(S.hist.filter) ? FAILED : S.hist.filter);
+
 function histFilters() {
-  const counts = S.hist.recoveryCounts;
-  const countLabel = (label, key) => Number.isInteger(counts?.[key]) ? `${label} (${fmt(counts[key])})` : label;
+  const waiting = S.hist.recoveryCounts?.all;
   return [
     ["all", "All"],
     ["dictation", "Dictations"],
     ["note", "Voice notes"],
     ["meeting", "Meetings"],
-    ["failed", countLabel("Needs retry", "all")],
-    ["recovery:signal", countLabel("Sound recorded, no text", "signal")],
-    ["recovery:quiet", countLabel("Quiet or silent, no text", "quiet")],
-    ["recovery:error", countLabel("Recording or processing error", "error")],
-    ["recovery:empty", "No audio captured"],
-    ["status:failed", "All failures"],
+    [FAILED, waiting ? `Needs a look (${fmt(waiting)})` : "Needs a look"],
     // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
     ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
     ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
   ];
+}
+
+const FAILURE_KINDS = [
+  [FAILED, "Can be tried again", "all"],
+  ["recovery:signal", "Sound, but no text", "signal"],
+  ["recovery:quiet", "Quiet or silent", "quiet"],
+  ["recovery:error", "Stopped by an error", "error"],
+  ["recovery:empty", "No audio"],
+  ["status:failed", "All"],
+];
+
+function failureKinds() {
+  if (!isFailure(S.hist.filter)) return "";
+  const counts = S.hist.recoveryCounts;
+  return `<div class="kinds" role="group" aria-label="What went wrong">${FAILURE_KINDS.filter(([key, , count]) => counts?.[count] !== 0 || key === FAILED || key === S.hist.filter).map(([key, label, count]) => `<button type="button" class="chip" data-action="hist-kind" data-value="${key}" aria-pressed="${key === S.hist.filter}">${label}${Number.isInteger(counts?.[count]) ? ` <span class="num">${fmt(counts[count])}</span>` : ""}</button>`).join("")}</div>`;
 }
 
 function toolSpec() {
@@ -131,7 +145,7 @@ function toolSpec() {
       action: "hist-query",
       placeholder: "Search what you said",
       value: S.hist.query,
-      filter: { action: "hist-filter", options: histFilters(), value: S.hist.filter },
+      filter: { action: "hist-filter", options: histFilters(), value: shownFilter() },
     };
   }
   if (S.page === "dictionary") return { kind: "search", action: "dict-query", placeholder: "Search dictionary", value: S.dictQuery };

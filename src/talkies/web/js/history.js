@@ -7,15 +7,15 @@ function updateHistory() {
   const detail = region("detail");
   if (!list) return;
   const filterSlot = region("filter");
-  if (filterSlot) draw(filterSlot, filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: S.hist.filter }));
+  if (filterSlot) draw(filterSlot, filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: shownFilter() }));
   renderTools();
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   const page = narrow() && S.reading && item;
   list.hidden = Boolean(page);
   detail.hidden = narrow() && !page;
-  const filesSlot = '<div data-region="files"></div>';
+  const above = `<div data-region="files"></div>${failureKinds()}`;
   if (!S.hist.loaded) {
-    draw(list, '<p class="empty">Loading…</p>');
+    draw(list, `${above}<p class="empty">Loading…</p>`);
     draw(detail, "", { now: true });
     return;
   }
@@ -25,34 +25,50 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    draw(list, `${filesSlot}${nothingHere()}<p class="lead">${chooseFileButton()}</p>`);
+    draw(list, `${above}${nothingHere()}<p class="lead">${chooseFileButton()}</p>`);
     paintFiles();
     draw(detail, "", { now: true });
     return;
   }
   const stop = (item || S.hist.items[0]).id; // the row that Tab comes to
+  // What a search found is one list, each row with its day: a heading for every one of them
+  // would leave room for half as many.
+  const found = Boolean(S.hist.query);
   const groups = [];
   for (const entry of S.hist.items) {
-    const label = dayLabel(entry.created_at);
+    const label = found ? "Found" : dayLabel(entry.created_at);
     if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
     groups[groups.length - 1][1].push(entry);
   }
   draw(
     list,
-    filesSlot +
-    (S.hist.query && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}</p>` : "") +
+    above +
+    (found && S.hist.total ? `<p class="count" role="status">${fmt(S.hist.total)} ${plural(S.hist.total, "result")}</p>` : "") +
     groups
       .map(
         ([label, items], i) =>
-          `<div class="day">${esc(label)}${i ? "" : chooseFileButton()}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
-            .map((entry) => histRow(entry, { selectable: true, stop: entry.id === stop }))
+          `${found ? "" : `<div class="day">${esc(label)}${i ? "" : chooseFileButton()}</div>`}<div class="grp" role="listbox" aria-label="${esc(label)}">${items
+            .map((entry) => histRow(entry, { selectable: true, stop: entry.id === stop, dated: found }))
             .join("")}</div>`,
       )
       .join("") +
     (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : ""),
   );
+  markRows();
   paintFiles();
+  updatePane();
+}
+
+// The item shown, beside the list or on its own page. ``flying``: a key is held down, or pressed
+// again and again, and what has to be fetched waits for the row one stops at.
+const REST_MS = 80;
+let restTimer = null;
+
+function updatePane({ flying = false } = {}) {
+  const detail = region("detail");
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   const shownId = detail.dataset.shown;
+  window.clearTimeout(restTimer);
   if (S.multi.size > 1) {
     draw(detail, bulkCard(), { now: shownId !== "" }); // "": it is there already, a folder's name perhaps being typed
     detail.dataset.shown = "";
@@ -64,42 +80,132 @@ function updateHistory() {
   const top = same ? detail.querySelector(".det")?.scrollTop : 0;
   const reading = same && document.activeElement?.matches?.(".at");
   draw(detail, item ? detailCard(item) : "", { now: !same });
-  updateChat(chatting);
-  loadAgain(item);
-  // The pane fades in when it shows another item; a redraw of the same one leaves it as it was,
-  // scrolled to where it was being read.
-  const pane = same ? detail.querySelector(".det") : null;
-  if (pane) {
-    pane.style.setProperty("animation", "none");
-    if (top) pane.scrollTop = top;
-  }
+  // A redraw of the same item leaves it scrolled to where it was being read.
+  const pane = top ? detail.querySelector(".det") : null;
+  if (pane) pane.scrollTop = top;
   detail.dataset.shown = String(item?.id ?? "");
-  if (item?.metadata?.voices_status === "working") watchVoices(item.id);
-  if (item) loadPeaks(item);
   if (item && S.playerFor === item.id) paintProgress({ moved: true }); // where it was left
   if (item) showMoment(detail, reading);
+  if (flying) restTimer = window.setTimeout(() => fillPane(item), REST_MS);
+  else fillPane(item, chatting);
 }
 
-// The list is one stop for Tab, which goes on to the item shown beside it: the arrow keys, Home
-// and End move among its rows, and Enter opens one.
-function rowKey(event) {
+// What the row doesn't hold: its chat, what the service can do with it, the shape of its sound.
+function fillPane(item, chatting = null) {
+  updateChat(chatting);
+  loadAgain(item);
+  if (item?.metadata?.voices_status === "working") watchVoices(item.id);
+  if (item) loadPeaks(item);
+}
+
+/* Going from item to item. The words are in the row already, so they are shown at once: only the
+   two rows that change are touched, and the pane. */
+function showItem(id, { flying = false } = {}) {
+  S.multi.clear();
+  S.newFolder = null;
+  S.titleEdit = null;
+  S.send = null;
+  S.more = false;
+  S.sel = id;
+  S.at = null;
+  showFound(S.hist.items.find((item) => item.id === id));
+  S.anchor = id;
+  S.editing = false;
+  S.reading = narrow();
+  S.backTo = "";
+  stopAudio();
+  if (S.reading) {
+    nodes.scroller.scrollTop = 0;
+    renderHeader();
+    updateHistory(); // last, as it may scroll to where a search found the words
+    return;
+  }
+  markRows();
+  updatePane({ flying });
+}
+
+const listRows = () => [...region("list").querySelectorAll('[data-action="select"]')];
+
+function markRows() {
+  const rows = listRows();
+  if (!rows.some((row) => Number(row.dataset.id) === S.sel)) return; // the first is the stop, as drawn
+  for (const row of rows) {
+    const id = Number(row.dataset.id);
+    const chosen = String(S.multi.size ? S.multi.has(id) : id === S.sel);
+    if (row.getAttribute("aria-selected") !== chosen) row.setAttribute("aria-selected", chosen);
+    const stop = id === S.sel ? 0 : -1;
+    if (row.tabIndex !== stop) row.tabIndex = stop;
+  }
+}
+
+// The list is one stop for Tab, which goes on to the item shown beside it: the arrow keys (and J
+// and K), Home and End go from row to row, showing each.
+function moveKey(event) {
   const row = event.target.closest?.('[data-action="select"]');
-  if (!row || event.metaKey || event.ctrlKey || event.altKey) return false;
-  const rows = [...region("list").querySelectorAll('[data-action="select"]')];
-  const at = rows.indexOf(row);
-  const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: rows.length - 1 }[event.key];
-  if (next === undefined) return false;
+  const rows = listRows();
+  const at = rows.findIndex((one) => (row ? one === row : Number(one.dataset.id) === S.sel));
+  const next = { ArrowDown: at + 1, j: at + 1, ArrowUp: at - 1, k: at - 1, Home: 0, End: rows.length - 1 }[event.key];
+  if (next === undefined || !rows.length) return false;
   event.preventDefault();
-  rows[Math.max(0, Math.min(rows.length - 1, next))]?.focus();
+  goToRow(next, rows);
   return true;
 }
 
-// A transcript with no times, with the words a citation quotes marked where they are.
-function markQuote(text, quote) {
-  const found = quote && text.match(new RegExp(quote.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")));
-  if (!found) return esc(text);
-  const end = found.index + found[0].length;
-  return `${esc(text.slice(0, found.index))}<mark class="at">${esc(found[0])}</mark>${esc(text.slice(end))}`;
+function rowKey(event) {
+  const row = event.target.closest?.('[data-action="select"]');
+  return Boolean(row) && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && moveKey(event);
+}
+
+function goToRow(wanted, rows = listRows()) {
+  const at = Math.max(0, Math.min(rows.length - 1, wanted));
+  const row = rows[at];
+  if (!row) return false;
+  const id = Number(row.dataset.id);
+  if (!narrow() && (id !== S.sel || S.multi.size)) showItem(id, { flying: true });
+  row.focus({ preventScroll: true });
+  revealRow(row, at);
+  if (at >= rows.length - 8) loadOlder();
+  return true;
+}
+
+// In view with a row's edge to spare, and under its day where it is the first.
+function revealRow(row, at) {
+  const list = region("list");
+  if (narrow() || !list.getBoundingClientRect) {
+    row.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  const box = list.getBoundingClientRect();
+  const { top, bottom } = row.getBoundingClientRect();
+  if (at === 0) list.scrollTop = 0;
+  else if (top < box.top + 48) list.scrollTop -= box.top + 48 - top;
+  else if (bottom > box.bottom - 48) list.scrollTop += bottom - (box.bottom - 48);
+}
+
+// Older ones come before one runs into the end of the list.
+let olderAsked = false;
+async function loadOlder() {
+  if (!S.hist.hasMore || olderAsked) return;
+  olderAsked = true;
+  try {
+    await loadHistory({ append: true });
+    if (S.page === "history") updateHistory();
+  } finally {
+    olderAsked = false;
+  }
+}
+
+// A transcript with no times, with the words a citation quotes marked where they are; or several,
+// one after the other, where a search found its words apart.
+function markQuote(text, quotes) {
+  let html = "";
+  for (const quote of [quotes].flat()) {
+    const found = quote && text.match(new RegExp(quote.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")));
+    if (!found) break;
+    html += `${esc(text.slice(0, found.index))}<mark class="at">${esc(found[0])}</mark>`;
+    text = text.slice(found.index + found[0].length);
+  }
+  return html + esc(text);
 }
 
 let noteMarked = null; // a line of the notes is marked by hand, not in the pane's HTML
@@ -168,7 +274,7 @@ function lookFor(query) {
   return searchHistory();
 }
 
-function histRow(item, { selectable = false, stop = false, link = false } = {}) {
+function histRow(item, { selectable = false, stop = false, dated = !selectable } = {}) {
   const failed = item.status === "failed";
   const text = failed ? recoveryTitle(item) : compact(item.text) || "No speech";
   // A word the dictionary corrected is underlined here as in the pane.
@@ -183,13 +289,14 @@ function histRow(item, { selectable = false, stop = false, link = false } = {}) 
   else if (where === "mine") line = `My notes: ${markFound(item.found.passage)}`;
   else if (where === "invited") line = `Invited: ${markFound(item.found.passage)}`;
   else if (where === "notes" || (where === "words" && failed)) line = markFound(item.found.passage);
-  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}`;
-  const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
+  const length = item.duration_seconds ? ` · ${fmtSeconds(item.duration_seconds)}` : "";
+  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}${length}`;
+  const when = dated && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
   const attrs = selectable
-    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
+    ? `data-action="select" data-id="${item.id}" draggable="true" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}" tabindex="${stop ? 0 : -1}"`
     : `data-action="open-item" data-id="${item.id}"`;
-  return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span>${words}</span><span class="tm">${esc(when)}</span></button>`;
+  return `<button type="button" class="row it${where ? " hit" : ""}${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}>${itemIcon(item)}<span>${words}</span><span class="tm">${esc(when)}</span></button>`;
 }
 
 /* A meeting in a list, alike in History, on Home and under Past meetings. Its title comes first,
@@ -300,22 +407,20 @@ function detailCard(item) {
   const renaming = titled && S.titleEdit?.id === item.id;
   const head = renaming
     ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
-    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+    : `<div class="dh">${itemIcon(item)}<b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+  const card = (html) => `<div class="it-card"><div class="det">${head}${html}</div>${itemBar(item)}</div>`;
   const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
   const busy = S.busy.has(item.id);
   if (S.editing) {
-    return `<div class="det">${head}
-      <textarea class="field" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>
-      <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div></div>`;
+    return card(`<textarea class="field" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>`);
   }
   if (failed) {
-    return `<div class="det">${head}<div class="txt">${esc(recoveryTitle(item))}.</div>
+    return card(`<div class="txt">${esc(recoveryTitle(item))}.</div>
       ${recoveryGuidance(item)}
       <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
       ${recoveryDetails(item)}
       ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
-      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}
-      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
+      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}`);
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
   // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
@@ -330,9 +435,6 @@ function detailCard(item) {
     const more = words.length > 1 ? `, and ${words.length - 1} more` : "";
     note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
   }
-  const seconds = item.duration_seconds;
-  const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
-  const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
   const long = item.mode === "meeting" || item.mode === "note";
   // Written up from a transcript corrected since: said here as in the Markdown note.
   // A private or discarded one is written up on this computer or not at all.
@@ -362,23 +464,27 @@ function detailCard(item) {
     ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices, { at: at?.kind === "said" ? at : null, play: Boolean(item.audio_path) })}</div>`
     : `<div class="txt">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
-  const menu = [
-    item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
-    item.status === "cancelled"
-      ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
-      : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
-  ].join("");
-  return `<div class="det">${head}${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${shadowCard(item)}${learnedCard(item)}
-    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${kept ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
+  return card(`${fileNote(item)}${summary}${mine}${summary || mine ? '<div class="sect">Transcript</div>' : ""}${text}${segments.length ? "" : pausesNote(item)}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${projectNote(item)}${learnedCard(item)}
+    ${player(item)}${factsLine(item)}${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}${compareCard(item)}${shadowCard(item)}
+    ${long ? sendShown(item) : ""}
     ${long && (!kept || localNotes()) ? writeUpRow(item.id, { privateOnly: kept }) : ""}
-    ${long ? sendRow(item) : ""}
-    ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
-    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${againRow(item, busy)}${compareCard(item)}
-    ${folderRow([item.id], item.folder_id)}
-    ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
-    <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
-    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
-      <span class="acts end">${saveAsMenu(item)}<details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></span></div></div>`;
+    ${long && item.status !== "cancelled" && item.text ? chatPanel({ transcript_id: item.id }) : ""}`);
+}
+
+// "10 words, 143 a minute, 4 s, Parakeet v3": what there is to know of how it was made.
+function factsLine(item) {
+  const seconds = item.duration_seconds;
+  const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : 0;
+  const model = item.metadata?.model || S.service?.model || S.settings?.model || "";
+  const facts = [
+    `${fmt(item.words)} ${plural(item.words, "word")}`,
+    pace && pace < 400 ? `${pace} a minute` : "",
+    seconds ? fmtSeconds(seconds) : "",
+    model ? `<span title="${esc(model)}">${esc(modelName(model))}</span>` : "",
+    item.folder ? `in ${esc(item.folder)}` : "",
+    item.metadata?.private ? "private" : "",
+  ];
+  return `<p class="facts">${facts.filter(Boolean).map((fact) => `<span>${fact}</span>`).join(", ")}</p>`;
 }
 
 // A call that began just after another in the same app: Talkies joins the two by itself when
@@ -616,12 +722,6 @@ function learnedCard(item) {
     })
     .join("");
   return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>${fromApps}`;
-}
-
-function statusButton(item) {
-  return item.status === "cancelled"
-    ? '<button type="button" class="btn" data-action="restore">Restore</button><button type="button" class="btn del" data-action="delete-ask">Delete permanently…</button>'
-    : '<button type="button" class="btn del" data-action="discard">Discard</button>';
 }
 
 // Delete permanently, asked once more: Discard can be undone, this can't.

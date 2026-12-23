@@ -90,12 +90,14 @@ async function withBusy(item, work) {
 }
 
 async function copyItem(item, what = "text") {
-  await withBusy(item, async () => {
+  try {
     // The service puts the text on the system clipboard, which works in every shell.
     await sendJson(`/api/transcripts/${item.id}/paste`, "POST", what === "text" ? {} : { what });
     const copied = { notes: "Notes copied", shadow: "Shadow version copied" }[what] || "Copied";
     showToast(`${copied}. Paste anywhere with ${mac() ? "⌘V" : "Ctrl+V"}.`);
-  });
+  } catch (error) {
+    showToast(error.message, "error");
+  }
 }
 
 async function saveEdit(item) {
@@ -116,6 +118,7 @@ async function saveEdit(item) {
     if (response.item.note_error) showToast(response.item.note_error, "error");
     else showToast("Saved");
   });
+  if (!S.editing) focusRow();
 }
 
 async function setStatus(item, status) {

@@ -116,8 +116,12 @@ A page can be drawn again while you use it, as a dictation arrives or a recordin
 you are typing or dictating in stays as it is until you leave it, and elsewhere the keyboard stays
 where it was.
 
-- **History's list** is one stop for Tab. The arrow keys, Home and End move among its rows, Enter
-  opens one, and Tab goes on to the item shown.
+- **History's list** is one stop for Tab. The arrow keys (or J and K), Home and End move among its
+  rows, each shown as you come to it, and Tab goes on to the item shown. The bar under it has what
+  can be done and its keys: Return copies, F fixes a word, space plays, ⌫ discards (Delete on
+  Linux), R restores what was discarded, and M opens **More**. They do nothing while you type.
+- **A right-click on a row**, or Shift+F10, has the same in a menu, and Esc closes it. A row can be
+  dragged into another app as plain text.
 - **A recording's bars** are a slider: the arrow keys move 5 seconds, Page Up and Page Down 30,
   Home and End to either end. A screen reader says the time.
 - **While a meeting is transcribed live**, the live panel's page gives a screen reader each new line
@@ -400,7 +404,7 @@ starts, and the music too if that is within 5 minutes.
   has asked for the text.
 - Now and then the speech model gives no words for what you said and hears only the "press enter",
   "never mind" or "delete that" after it. Then nothing is pressed, taken back or edited: the
-  recording is kept in History, under **Needs retry**, even with "Keeps dictation audio" off.
+  recording is kept in History, under **Needs a look**, even with "Keeps dictation audio" off.
 - Say "scratch that" (or "never mind" by itself) to take back the sentence you just said, or
   correct yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at
   2, actually 3" keeps only the correction. Not in meetings, where someone else may say it.
@@ -930,10 +934,10 @@ its sound is kept or not as **Settings → Meetings** says for meetings.
   does one under way when Talkies quits: add it again.
 - The file goes from the window to the Talkies service on the same computer, and no further.
 
-**Save as…** below a meeting, voice note or file saves its transcript as text, Markdown (with the
-write-up and your notes), or SRT or WebVTT subtitles. The people speaking are named when there is
-more than one. Subtitles need the times of the words, so they aren't offered once you have edited
-the text.
+**Save as**, in the **More** menu of a meeting, voice note or file, saves its transcript as text,
+Markdown (with the write-up and your notes), or SRT or WebVTT subtitles. The people speaking are
+named when there is more than one. Subtitles need the times of the words, so they aren't offered
+once you have edited the text.
 
 ### In a terminal
 
@@ -1619,7 +1623,7 @@ Connections and add it. For a database, say which column is its title (usually "
 database with several data sources needs the data source's id: choose **A data source of a
 database** and paste it.
 
-**Send.** In History, open a meeting or voice note and press **Send to…**. Choose where, and
+**Send.** In History, open a meeting or voice note and choose **More**, **Send to…**. Choose where, and
 **Notes**, **Transcript** or both; the pane shows exactly what will be sent (the method, address,
 headers and body of every request, with the secret parts masked) before you press **Send**.
 What goes is exactly what was shown: if the meeting or the destination changed since, nothing is
