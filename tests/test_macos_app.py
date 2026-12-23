@@ -290,8 +290,8 @@ def test_menu_at_rest_is_the_shipping_menu_in_the_spec_order() -> None:
         "Hold fn to dictate, fn + Space for hands-free",
         "—",
         "Start Dictation",
-        "Record Voice Note",
-        "Record Meeting",
+        "Record a Voice Note",
+        "Record a Meeting",
         "—",
         "Paste Last Meeting",
         "Ask About Last Meeting",
@@ -370,8 +370,8 @@ def test_menu_while_dictating_matches_the_spec() -> None:
         "—",
         "Stop and Paste",
         "Cancel Recording",
-        "Record Voice Note",
-        "Record Meeting",
+        "Record a Voice Note",
+        "Record a Meeting",
         "—",
         "Paste Last Transcript",
         "Copy Last Transcript",
@@ -390,7 +390,7 @@ def test_menu_while_dictating_matches_the_spec() -> None:
     assert by_title["Stop and Paste"].enabled and by_title["Stop and Paste"].action == "primary:"
     cancel = by_title["Cancel Recording"]
     assert (cancel.key, cancel.modifiers, cancel.enabled) == ("\x1b", "none", True)
-    for title in ("Record Voice Note", "Record Meeting", "Paste Last Transcript"):
+    for title in ("Record a Voice Note", "Record a Meeting", "Paste Last Transcript"):
         assert not by_title[title].enabled
     assert by_title["Open at Login"].checked is False
 
@@ -1028,7 +1028,7 @@ def test_menu_shows_the_speech_model_download_and_a_retry() -> None:
     assert item.title == "Loading Speech Model" and not item.enabled
     failed = {"state": "failed", "error": "Couldn’t reach the model hub"}
     (item,) = _model_menu({"model_ready": False, "model_download": failed})
-    assert item.title == "Retry Speech Model Download…" and item.action == "downloadModel:"
+    assert item.title == "Try the Speech Model Download Again…" and item.action == "downloadModel:"
 
 
 def test_menu_offers_the_better_model_while_v2_dictates() -> None:

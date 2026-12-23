@@ -2,8 +2,8 @@
 
 /* ---------- building blocks ---------- */
 
-function seg(action, options, current) {
-  return `<span class="seg" role="group">${options
+function seg(action, options, current, look = "") {
+  return `<span class="seg${look ? ` ${look}` : ""}" role="group">${options
     .map(
       ([value, label]) =>
         `<button type="button" data-action="${action}" data-value="${value}" aria-pressed="${value === current}">${label}</button>`,

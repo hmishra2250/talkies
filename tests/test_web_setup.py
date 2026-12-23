@@ -797,21 +797,22 @@ count = {said};
 setup.state = "done";
 setup.steps = {json.dumps(steps)};
 await open(); // two permissions are missing: that comes first
-const waits = part("home-tip");
+const waits = part("home-fix");
 setup.access = [];
 S.setup = undefined;
 await open();
-const first = part("home-tip");
+const first = part("home-fix");
 await H.advance(3000);
-const stays = part("home-tip");
+const stays = part("home-fix");
 go("history");
 await H.advance(0);
 go("home");
 await H.advance(0);
-return {{ waits, first, stays, again: part("home-tip"), kept: setup.steps }};
+return {{ waits, first, stays, again: part("home-fix"), kept: setup.steps }};
 """,
     )
-    assert result["waits"] == "" and ("Say it badly" in result["first"]) is shown
+    assert "Say it badly" not in result["waits"]
+    assert ("Say it badly" in result["first"]) is shown
     assert result["stays"] == result["first"]
     assert result["again"] == ""
     assert result["kept"].count("tip") == (1 if shown or steps else 0)
@@ -1162,20 +1163,19 @@ await open();
 const order = [...nodes.page.innerHTML.matchAll(/data-region="(home-[a-z]+)"/g)].map((m) => m[1]);
 return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-ask"),
   memory: part("home-memory"), recent: part("home-recent"), words: part("home-words"),
-  decided: part("home-decided"),
+  decided: decidedLately(),
   asked: H.requests.some((r) => r.query === "mode=dictation&limit=8") };
 """,
     )
     assert result["order"] == [
         "home-top",
+        "home-talk",
+        "home-acts",
+        "home-next",
         "home-fix",
-        "home-tip",
-        "home-year",
         "home-memory",
         "home-recent",
         "home-ask",
-        "home-acts",
-        "home-decided",
         "home-words",
         "home-left",
     ]
@@ -1183,8 +1183,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
     assert (
         'data-action="mtg-start"' in result["acts"] and 'data-action="note-start"' in result["acts"]
     )
-    # Nobody can answer (the harness has no model): one line and its button, never a dead box.
-    assert "Asking needs a model on this Mac" in result["ask"] and "<input" not in result["ask"]
+    assert result["ask"] == ""  # nobody can answer (the harness has no model): never a dead box
     assert "Ship &lt;on&gt; Friday" in result["decided"]
     assert 'data-action="open-item" data-id="9"' in result["decided"]
     assert 'data-action="open-item" data-id="9"' in result["memory"]
@@ -1405,7 +1404,7 @@ return {{ memory: part("home-memory"), ask: part("home-ask") }};
 """,
     )
     assert expected in result["memory"] and bool(result["memory"]) is bool(expected)
-    assert bool(result["ask"]) is bool(recall["latest"])  # nothing to ask without a meeting
+    assert result["ask"] == ""  # with no model there is nobody to ask
 
 
 @pytest.mark.parametrize("cloud", [False, True])

@@ -283,7 +283,7 @@ async function load(page, { fresh = false } = {}) {
     } else if (page === "things") {
       await Promise.all([loadThings(), S.settings ? null : loadSettings()]);
     } else if (page === "todos") {
-      await loadTodos();
+      await Promise.all([loadTodos(), S.recall ? null : loadRecall()]); // what was decided, below them
     } else if (page === "day") {
       await loadDay();
     } else if (page === "year") {

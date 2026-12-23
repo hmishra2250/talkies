@@ -549,7 +549,7 @@ def test_a_shortcut_taken_in_config_toml_is_left_out(talkies) -> None:
 @pytest.mark.parametrize(
     ("letter", "left", "does"),
     [
-        ("j", "agent_letter", "Go to the agent that waits"),
+        ("j", "agent_letter", "Go to a waiting agent"),
         ("p", "pause_letter", "Pause or go on"),
     ],
 )

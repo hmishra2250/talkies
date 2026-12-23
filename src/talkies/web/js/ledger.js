@@ -218,7 +218,7 @@ function leftPage() {
   const on = switchRows(S.settings?.switches || {}, "privacy");
   const control = on.length ? `<div class="grp never">${on.join("")}</div>` : "";
   if (left.unreadable) {
-    return `<div class="form"><div class="head"><div><h2 class="big">The record can’t be opened</h2><p class="lead">Until it can, Talkies sends nothing: ${esc(left.unreadable)}.</p></div></div>${control}</div>`;
+    return `<div><div class="head"><div><h2 class="big">The record can’t be opened</h2><p class="lead">Until it can, Talkies sends nothing: ${esc(left.unreadable)}.</p></div></div>${control}</div>`;
   }
   const since = leftSince(left);
   const head = left.left
@@ -241,7 +241,7 @@ function leftPage() {
   const list = items.length
     ? `<div class="grp">${items.map(tripRow).join("")}</div>${more ? '<p class="note"><button type="button" class="link" data-action="left-more">Show older</button></p>' : ""}`
     : `<div class="grp"><p class="empty">${loaded ? "Nothing yet." : "Loading…"}</p></div>`;
-  return `<div class="form">
+  return `<div>
     <div class="head"><div><h2 class="big">${esc(head[0])}</h2><p class="lead">${esc(head[1])}${why}</p></div></div>
     ${control}
     ${places.length || items.length ? `<div class="sh tall"><h2>${who && items.length && !items.some((trip) => YOURS.includes(trip.kind)) ? "What Talkies asked for" : "What left"}</h2>${filter}</div>${list}` : ""}

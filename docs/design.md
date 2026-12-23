@@ -84,8 +84,13 @@ all-caps labels.
 
 ## 4. Space, shape, elevation
 
-- **Spacing**: 4-pt scale `4 8 12 16 24 32 48 64`. Content column max 720px + 48px gutters; at the
-  ~960×680 native size that leaves about 650px of text, roughly 66 characters of serif.
+- **Spacing**: 4-pt scale `4 8 12 16 24 32 48 64`.
+- **One frame**: every page runs from the same left edge to the same right edge, and none has a width
+  of its own. A wide window gives columns (`.cols-2`, `.flow-2`), not longer lines: running text
+  keeps its measure (up to 88 characters). On GNOME one clamp, 1264px, holds every page.
+- **The page's main action** is at the top right, in the accent, and there is one accent on a page.
+  Where what is chosen has its own main action (Copy, in History), the page's is a quiet button,
+  last in the toolbar.
 - **Radii** reflect hierarchy: key caps 6, controls and nav 8, segmented thumb 7 inside a 9 track,
   grouped lists, entries and banners 12, the pill and toast fully round.
 - **Elevation**: flat by default. `shadow-1` (1px) for controls and grouped lists, `shadow-2` for
@@ -119,21 +124,41 @@ shows a static waveform.
 - **Home's headline**: the one most pressing thing, of a recording under way, the next meeting, how
   many things are due or left to do, or that nothing is. Under it, what the numbers count. When
   nothing waits, the space stays empty.
+- **Home is one headline and two lists**: what is still to do, and the last dictations. The two
+  recordings to start stand beside the headline with the talk key. What needs a look or is offered
+  is one card of quiet lines, their marks in one column and their words in the next (`homeRows()`).
+  A dictation's number is always there and copies it; the word "Copy" comes with the pointer or the
+  keyboard. The question box is there only with a model to ask. What was decided is in To-dos.
+- **How to dictate** is Home's headline for the first 20 dictations, with the whole of it in order:
+  click where the words should go, hold, talk, let go; and, once there is one, what to do about a
+  word that came out wrong.
+- **A day is said in words** ("Sat, Jan 16"), on the button that sets it too: the system's date box
+  only takes a day further off. A search field's × is drawn in the window's ink.
+- **Headings** of 20px and more are in `--f-disp`, all of them.
 - **A to-do's day** (`due.js`): first in the line under its words, "Due today · Weekly sync, Tuesday",
   in full ink and `--ui-strong` when it is due or late, medium and quiet before that. Never red,
   and never a badge: what is late is said in words, and stands first.
-- **A box that can't work** is one line saying what it needs and one button that starts the fix, once
-  per page (`needModel()` in `answerers.js`).
+- **A box that can't work** is one line saying what it needs and one button that starts the fix, on
+  the page it belongs to and never on Home, once per page (`needModel()` in `answerers.js`).
 - **Toolbar** (sticky, blurred): search with a `/` hint key, segmented status filter with counts
   (Cancelled and Failed hide at zero), refresh.
 - **Timeline entry**: time gutter (mode label only for notes and meetings) | serif text, then a
   footer with status tag, words, duration, audio player, and icon actions (copy, edit,
-  cancel/restore). Failed rows show the reason and a primary **Retry transcription** button.
+  cancel/restore). Failed rows show the reason and a primary **Try again** button.
   Entries are grouped under Today, Yesterday, weekday or date.
 - **Editor**: inline serif textarea; Save (primary), Discard, ⌘↩ and Esc.
 - **Audio player**: round play/pause button; a progress line appears while playing.
-- **Key caps**: `.cap` (inline) and `.cap-lg` (shortcut list). macOS glyphs: fn, ⌃, ⌥, ⌘, ⇧,
-  "right ⌥" and so on. Linux names: Right Ctrl, Super.
+- **Key caps**: one, an outline in the ink of what it stands in, 18px high, for a key in a button, a
+  field or a row. Raised only where the key itself is the subject: Shortcuts, setup, "Hold fn to
+  talk", the `?` sheet. macOS glyphs: fn, ⌃, ⌥, ⌘, ⇧, "right ⌥" and so on. Linux names: Right Ctrl,
+  Super.
+- **Checkbox**: one (`.check`), 18px drawn and 24 to hit, its middle on that of the first line beside
+  it: To-dos, Home, Your day, Your year, sharing, and a meeting's notes, where a to-do is ticked in
+  its place.
+- **One name for one thing**, in the window, the menus, the pill and the guide: **Record a meeting**,
+  **Record a voice note**; what failed was **not written**, its **sound is kept**, and **Try again** is
+  the button; **Transcribe again** is another go at what was written, with another mode or model;
+  **Always write …** and **Leave it** answer a name that keeps coming out wrong.
 - **Shortcuts page**: the gesture vocabulary (hold to dictate, hands-free, cancel, paste last, copy
   last; Linux shows double-tap and the overlay Cancel), followed by the Talk key card (preset
   picker, raw binding with detect and clear, Save key).
@@ -298,8 +323,8 @@ Next: Design review in 11 min             ›   (within the hour; Join and Recor
                                                when the event has a call link)
 ─────────────
 Start Dictation
-Record Voice Note                             (toggles to "Stop Voice Note")
-Record Meeting                                (toggles to "Stop Meeting Recording")
+Record a Voice Note                           (toggles to "Stop Voice Note")
+Record a Meeting                              (toggles to "Stop Meeting Recording")
 ─────────────
 Paste Last Meeting                 ⌃⌘M
 Ask About Last Meeting                    ›

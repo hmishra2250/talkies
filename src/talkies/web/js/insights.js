@@ -25,7 +25,7 @@ function insightsPage() {
     ${data.words ? wordsChart(data) : ""}
     <div class="two">
       <div><div class="sh"><h2>Where you dictate</h2></div>${appRows(data)}</div>
-      <div><div class="sh"><h2>Was it written?</h2></div>${writtenRows(data)}${sinceRows()}</div>
+      <div><div class="sh"><h2>Written or not</h2></div>${writtenRows(data)}${sinceRows()}</div>
     </div>
     ${data.words ? `<div class="grp ins-speed">${optionRows(S.settings?.options || {}, ["typing_wpm"]).join("")}</div>` : ""}
     <p class="note">Counted on ${where()} from your dictations and voice notes. Meetings aren’t counted.${data.words ? ' <button type="button" class="link" data-page-link="year">Your year as a picture</button>' : ""}</p>`;
@@ -97,7 +97,7 @@ function fixFirst(offer) {
     <h2 class="big">It keeps getting ${esc(offer.name)} wrong</h2>
     <p class="lead">${times === 1 ? "Once" : `${fmt(times)} times`} it was written as:</p>
     <div class="heard-row">${heard}</div>
-    <div class="acts"><button type="button" class="btn pri" data-action="insight-add" data-name="${esc(offer.name)}">Always write ${esc(offer.name)}</button><button type="button" class="btn" data-action="insight-refuse" data-name="${esc(offer.name)}">Leave it</button>${more}</div>
+    <div class="acts"><button type="button" class="btn pri" data-action="insight-add" data-name="${esc(offer.name)}">${alwaysWrite(offer.name)}</button><button type="button" class="btn" data-action="insight-refuse" data-name="${esc(offer.name)}">Leave it</button>${more}</div>
   </section>`;
 }
 

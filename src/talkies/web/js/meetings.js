@@ -93,7 +93,7 @@ function mountMeetings() {
     }
   } else {
     const last = S.meetings?.[0];
-    nodes.page.innerHTML = `${top}${askMeetingsPanel()}<div data-region="mtg-idle"></div><div data-region="mtg-keep"></div>${shape === "failed" ? `<div class="grp pad"><h2>Last meeting needs transcription</h2><p>${last.audio_path ? "The recording is saved. Open it to listen or retry transcription." : "No recording is available to retry."}</p><button type="button" class="btn pri" data-action="open-item" data-id="${last.id}">${last.audio_path ? "Listen or retry" : "View error"}</button></div>` : ""}${shape === "after" ? afterCall(last) : ""}${past}`;
+    nodes.page.innerHTML = `${top}${askMeetingsPanel()}<div data-region="mtg-idle"></div><div data-region="mtg-keep"></div>${shape === "failed" ? `<div class="grp pad"><h2>The last meeting wasn’t written</h2><p>${keptSound(last)}</p><button type="button" class="btn pri" data-action="open-item" data-id="${last.id}">${last.audio_path ? "Listen or try again" : "See why"}</button></div>` : ""}${shape === "after" ? afterCall(last) : ""}${past}`;
   }
   // The question being typed survives the page being drawn again (a meeting starting, say).
   const question = nodes.page.querySelector('[data-input="ask-meetings"]');

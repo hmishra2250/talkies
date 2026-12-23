@@ -406,7 +406,7 @@ def test_a_dictation_that_cannot_be_saved_is_not_pasted(tmp_path, monkeypatch) -
 
     monkeypatch.setattr(instance.store, "save", once)
     finished = instance.handle({"command": "stop"})
-    assert not finished["ok"] and "Raw audio was kept" in finished["error"]
+    assert not finished["ok"] and "Its sound is kept" in finished["error"]
     assert instance.injector.value == ""
     (row,) = instance.store.search()
     assert row["status"] == "failed" and row["audio_path"] == str(path) and path.exists()

@@ -116,7 +116,7 @@ needs to install Talkies.
 With the Settings switch "Transcribes your mic and the call separately" on
 (`behavior.separate_channels`, off by default) each chunk's two channels are
 transcribed and hole-filled by themselves and labelled by channel. So is a meeting transcribed
-again: with **Retry transcription** where its transcription failed, or, once it is saved, by
+again: with **Try again** where its transcription failed, or, once it is saved, by
 `retry_transcript` over the socket, for which the window has no button. Before removing repeated
 words on the quieter side, Talkies checks for a
 correlated waveform within 300 ms on the other track. A side is transcribed wherever it is above silence and not much quieter than

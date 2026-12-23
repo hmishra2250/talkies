@@ -112,7 +112,7 @@ const OPTIONS = {
   typing_wpm: ["Your typing speed", "Time saved is worked out from this", [[20, "20 words a minute"], [30, "30 words a minute"], [40, "40, about average"], [50, "50 words a minute"], [60, "60 words a minute"], [80, "80 words a minute"], [100, "100 words a minute"]]],
   dictation_text: ["How dictations are transcribed", "In one go, fewer words are misheard", [["whole", "In one go when you let go"], ["pieces", "Joined from parts transcribed as you speak"], ["pauses", "In one go at each pause, ready when you let go; uses more battery"]], "For dictations over 12 seconds. When one go would take over 0.3 seconds longer, the text is joined from parts all the same."],
   // Drawn by the Modes page, with the modes there are.
-  default_mode: ["Default mode", "For every dictation nothing else chose a mode for", ""],
+  default_mode: ["Default mode", "Used when no other mode is", ""],
   max_dictation_minutes: ["Stops a dictation after", "So a stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
   finish_when_quiet: ["Finishes when you stop talking", "Hands-free only. It counts down on the pill first, and goes on if you speak", [["off", "No, I finish it myself"], ["short", "After 2.5 seconds, short"], ["normal", "After 3.5 seconds, normal"], ["long", "After 6 seconds, long"]], "It listens for a voice, so a fan or a keyboard doesn’t keep it on. Nothing is sent unless you say “press enter”. Voice notes, meetings and answers to an agent go on until you end them."],
   other_sound: ["Other sound while you dictate", "Put back afterwards. For voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
@@ -120,7 +120,7 @@ const OPTIONS = {
   pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
   // Without the letters that Talkies or macOS has with these keys (panel.py TAKEN).
   panel_key: ["Find what you said, from any app", "Pressed with ⌃⌘, opens a small panel over the app you’re in", [["", "None"], ..."abeghijknoprstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
-  agent_key: ["Key to the agent that waits", "With Control and Command, goes to the coding agent waiting longest, then the next", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])], "Your agent tells Talkies through a hook you add to it once: “Hear that it waits” in the guide to coding agents (docs/agent-loop.md). While none waits, the key is left to the app you’re in."],
+  agent_key: ["Key to a waiting agent", "With Control and Command, goes to the coding agent waiting longest, then the next", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])], "Your agent tells Talkies through a hook you add to it once: “Hear that it waits” in the guide to coding agents (docs/agent-loop.md). While none waits, the key is left to the app you’re in."],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
   correct_key: ["Correct the last dictation", "Held with the talk key: say the right word, and only that is changed", [["shift", "Shift"], ["control", "Control"], ["alt", "Alt"], ["super", "Super"], ["off", "Off"]]],
   read_key: ["Shortcut", "Reads the text you selected, or your last dictation. Press it again to stop", ""],
@@ -242,4 +242,4 @@ async function setOption(button, key = button.dataset.key, value = button.getAtt
   }
 }
 
-const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Transcription failed" };
+const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Not written" };

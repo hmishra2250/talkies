@@ -17,7 +17,7 @@ function itemCommands(item) {
   const canPlay = Boolean(item.audio_path);
   return [
     !failed && { action: "copy", name: "Copy", key: "Enter", main: true, icon: "copy", busy },
-    failed && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Retry transcription", key: "Enter", main: true, busy },
+    failed && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Try again", key: "Enter", main: true, busy },
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
     canShare(item) && { action: "share-open", name: "Share…", key: "s", menu: true },
     canRead(item) && { action: "read-out", name: "Read aloud", menu: true },

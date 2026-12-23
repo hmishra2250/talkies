@@ -57,8 +57,7 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    const file = S.hist.query || S.hist.filter !== "all" ? "" : `<p class="lead">${chooseFileButton()}</p>`;
-    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : file + discardedEnd()}`);
+    draw(list, `${above}${nothingHere()}${notes ? noteFoot() : discardedEnd()}`);
     paintFiles();
     draw(detail, "", { now: true });
     return;
@@ -325,7 +324,10 @@ function nothingHere() {
   if (notesOnly() && !S.hist.query) return '<p class="lead">No voice notes yet. Record one, and it is here to read, copy or hand on.</p>';
   if (!S.hist.query && S.hist.filter === "all") return `<p class="lead">Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.</p>`;
   const held = (S.hist.query && S.hist.held) || [];
-  if (!held.length) return '<p class="lead">Nothing matches.</p>';
+  if (!held.length) {
+    const said = S.hist.query ? `Nothing has “${esc(S.hist.query)}”${S.hist.filter === "all" ? "" : " among these"}.` : "Nothing of this kind.";
+    return `<p class="lead">${said}</p><button type="button" class="btn show-all" data-action="hist-all">Show everything</button>`;
+  }
   const several = held.length > 2 || held.some((part) => part.anywhere) ? "all of that" : "both words";
   const quoted = (word) => (/\s/.test(word) ? `"${word}"` : word);
   const rows = held.map(({ words, count, anywhere }) => {
@@ -334,6 +336,14 @@ function nothingHere() {
     return `<li>${count ? `<button type="button" class="link" data-action="hist-look" data-query="${esc(query)}">${said}</button>` : `<span>${said}</span>`}<span class="num">${count ? `${fmt(count)} ${plural(count, "result")}` : "nothing"}</span></li>`;
   });
   return `<p class="lead">Nothing has ${several}.</p><ul class="held">${rows.join("")}</ul>`;
+}
+
+// Out of a search or a filter that found nothing.
+function showEverything() {
+  S.hist.query = "";
+  const field = document.querySelector('[data-input="hist-query"]');
+  if (field) field.value = "";
+  return setHistFilter("all");
 }
 
 function lookFor(query) {
@@ -360,7 +370,7 @@ function histRow(item, { selectable = false, stop = false, dated = !selectable }
   else if (where === "invited") line = `Invited: ${markFound(item.found.passage)}`;
   else if (where === "notes" || (where === "words" && failed)) line = markFound(item.found.passage);
   const length = item.duration_seconds ? ` · ${fmtSeconds(item.duration_seconds)}` : "";
-  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" && S.hist.filter !== DISCARDED ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}${length}`;
+  const app = `${appName(item)}${failed && item.audio_path ? " · sound kept" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" && S.hist.filter !== DISCARDED ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}${length}`;
   const when = dated && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   if (selectable && notesOnly()) return noteRow(item, { html, line, when, stop });
   const words = item.mode === "meeting" ? meetingWords(item, html, line) : `<span class="say">${html}</span><span class="app-n">${esc(app)}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;
@@ -382,7 +392,7 @@ function meetingWords(item, said, line = "") {
   const facts = [
     title ? "" : meetingTitle(item),
     title && failed ? recoveryTitle(item) : "",
-    failed && item.audio_path ? "recording saved" : "",
+    failed && item.audio_path ? "sound kept" : "",
     failed && meta.recovery?.reason === "no_output" ? recoverySignal(item) : "",
     item.status === "cancelled" ? "discarded" : "",
     item.duration_seconds ? fmtSeconds(item.duration_seconds) : "",
@@ -425,11 +435,11 @@ function recoveryTitle(item) {
     empty_capture: "No audio captured",
     no_output: "No text returned",
     capture_error: "Recording interrupted",
-    transcription_error: "Transcription failed",
-    processing_error: "Processing failed",
-    interrupted: "Transcription interrupted",
-  })[item.metadata?.recovery?.reason] || "Transcription failed";
+    interrupted: "Interrupted before it was written",
+  })[item.metadata?.recovery?.reason] || "Not written";
 }
+
+const keptSound = (item) => (item.audio_path ? "Its sound is kept: listen to it, or try again." : "Its sound was not kept, so it can’t be tried again.");
 
 function recoverySignal(item) {
   return ({ empty: "no audio frames", silent: "silent recording", quiet: "very quiet recording", present: "sound detected" })[item.metadata?.recovery?.signal] || "audio level unknown";
@@ -443,11 +453,11 @@ function recoveryGuidance(item) {
     message = "Recognition returned words, but cleanup left no text. The original recording is available for review.";
   } else if (recovery.reason === "no_output") {
     message = ({
-      present: "Sound was detected, but the model returned no text. Listen to check what was recorded before retrying.",
-      quiet: "The recording is very quiet. Listen before retrying, and check the selected microphone for future recordings.",
+      present: "Sound was detected, but the model returned no text. Listen to what was recorded before you try again.",
+      quiet: "The recording is very quiet. Listen before you try again, and check the selected microphone for future recordings.",
       silent: "The recording is silent. Listen to confirm, and check the selected microphone for future recordings.",
-      unknown: "The model returned no text. Listen to check what was recorded before retrying.",
-    })[recovery.signal] || "The model returned no text. Listen to check what was recorded before retrying.";
+      unknown: "The model returned no text. Listen to what was recorded before you try again.",
+    })[recovery.signal] || "The model returned no text. Listen to what was recorded before you try again.";
   } else if (recovery.reason === "capture_error") {
     message = "The recording stopped unexpectedly. Any saved audio may end before you finished speaking.";
   }
@@ -489,7 +499,7 @@ function detailCard(item) {
   if (failed) {
     return card(`<div class="txt">${esc(recoveryTitle(item))}.</div>
       ${recoveryGuidance(item)}
-      <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
+      <p class="why">${keptSound(item)}</p>
       ${recoveryDetails(item)}
       ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
       ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}${otherModelRow(item, busy)}`);
@@ -718,10 +728,10 @@ function otherModelRow(item, busy) {
   const bare = (name) => String(name || "").replace(/^whisper:/, "");
   const others = (S.models.installed || []).filter((name) => bare(name) !== bare(S.models.current));
   if (!others.length) {
-    return `<p class="why">Another speech model may hear it: <button type="button" class="link" data-page-link="settings" data-setting="model">choose one in ${pageLabel("settings")}</button>, then retry.</p>`;
+    return `<p class="why">Another speech model may hear it: <button type="button" class="link" data-page-link="settings" data-setting="model">choose one in ${pageLabel("settings")}</button>, then try again.</p>`;
   }
   const options = others.map((name) => `<option value="${esc(name)}">${esc(modelName(name))}</option>`).join("");
-  return `<div class="acts other-m"><label class="again-in">Or with <select class="field sel" data-input="other-model" aria-label="Another speech model">${options}</select></label><button type="button" class="btn" data-action="retry-other"${busy ? " disabled" : ""}>Retry with it</button></div>`;
+  return `<div class="acts other-m"><label class="again-in">Or with <select class="field sel" data-input="other-model" aria-label="Another speech model">${options}</select></label><button type="button" class="btn" data-action="retry-other"${busy ? " disabled" : ""}>Try with it</button></div>`;
 }
 
 let modelsAsked = false;

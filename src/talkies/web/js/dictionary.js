@@ -688,22 +688,23 @@ function updateMisspelled() {
   // Drawn again only when the list has changed, so that what is typed or ticked in it stays.
   paint("misspelled", offers.length
     ? `<div class="sh"><h2>Talkies keeps misspelling these</h2></div><div class="grp">${offers.map(misspelledForm).join("")}</div>
-      <p class="note">Found in your History, on this computer. Correct the spelling if it is wrong, and leave ticked what should be written so from now on. Nothing is added until you press Add.</p>`
+      <p class="note">Found in your History, on this computer. Correct the spelling if it is wrong, and leave ticked what should be written so from now on. Nothing changes until you say so.</p>`
     : "");
 }
 
 const FORMS_SHOWN = 8;
+const alwaysWrite = (name) => `Always write ${esc(firstWords(name.trim(), 32)) || "it"}`;
 
 function misspelledForm(offer) {
-  // The rest are folded, and said to be there: Add takes the ticks among them too.
+  // The rest are folded, and said to be there: the button takes the ticks among them too.
   const rest = offer.forms.slice(FORMS_SHOWN);
   const ticked = rest.filter((form) => !form.ordinary).length;
   const more = rest.length ? `<details><summary>${fmt(rest.length)} more, ${fmt(ticked)} of them ticked to begin with</summary>${misspelledTicks(rest)}</details>` : "";
   const label = offer.source === "guess" ? "Is it spelled so?" : "Write";
   return `<form class="addform missp" data-form="misspelled" data-offered="${esc(offer.name)}">
-    <label>${label}<input class="field" name="name" maxlength="100" required value="${esc(offer.name)}" autocomplete="off" spellcheck="false"></label>
+    <label>${label}<input class="field" name="name" data-input="misspelled-name" maxlength="100" required value="${esc(offer.name)}" autocomplete="off" spellcheck="false"></label>
     <fieldset><legend>When it hears</legend>${misspelledTicks(offer.forms.slice(0, FORMS_SHOWN))}${more}</fieldset>
-    <div class="acts"><button type="submit" class="btn pri">Add</button><button type="button" class="btn" data-action="misspelled-refuse" data-offered="${esc(offer.name)}">Not this one</button></div>
+    <div class="acts"><button type="submit" class="btn pri">${alwaysWrite(offer.name)}</button><button type="button" class="btn" data-action="misspelled-refuse" data-offered="${esc(offer.name)}">Leave it</button></div>
   </form>`;
 }
 

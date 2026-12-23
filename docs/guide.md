@@ -57,25 +57,26 @@ How far you got is in `~/.local/state/talkies/setup.json`.
 Home leads with what is waiting for you. A meeting in your calendar within the hour comes first (if
 Talkies may read your calendar): when it is, with whom, one line worth knowing, such as "You owe
 Priya the runbook", and **Join and record** or **Record it** (`J`). Otherwise it says how many things
-wait, or that nothing does. Your talk key is beside it; for your first 20 dictations, how to use it
-is the headline instead. While a meeting or a voice note records, that leads, with **Stop and save**.
+wait, or that nothing does. Beside it are your talk key, **Record a meeting** and **Record a voice
+note**; for your first 20 dictations, how to use the key is the headline instead, with what to do
+when a word came out wrong. While a meeting or a voice note records, that leads, with **Stop and save**.
 
-A recording from the last week that wasn't written, though its sound is kept, has a row of its own
-with **Try again**. The number beside History in the sidebar counts the same ones, and is the only
+What needs a look or is offered is one card, a line each. A recording from the last week that wasn't
+written, though its sound is kept, is one of them, with **Try again**. The number beside History in the sidebar counts the same ones, and is the only
 number there.
 
-Below are your last four dictations. **Copy**, or the row's number on the keyboard, puts one on the
-clipboard. Then a box to ask your meetings a question (`/`), **Record a meeting** and **New voice
-note**. A local model answers at once; with a cloud one, the Meetings page first says what would be
-sent, and waits for its button. When nothing on your computer can answer, one line says so, and
-**Set it up** lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is now, and
-which of them send words out, and to whom.
+Below are your last four dictations, each with its number: pressing it, on the page or on the
+keyboard, copies that one. If a model can answer, a box to ask your meetings a question follows
+(`/`). A local model answers at once; with a cloud one, the Meetings page first says what would be
+sent, and waits for its button. When nothing on your computer can answer, the Meetings page says so,
+and **Set it up** there lists what Talkies found (Ollama, LM Studio, Claude Code, Codex), how each is
+now, and which of them send words out, and to whom.
 
-**Still to do** and **Decided lately** are the open action items and the decisions in your meetings'
-write-ups from the last 30 days. Your own come first: those that begin with "You", as write-ups call
+**Still to do** is the open action items in your meetings' write-ups from the last 30 days; the
+decisions are below the whole list, under **Decided lately**. Your own come first: those that begin with "You", as write-ups call
 whoever records, or with your name, if your calendar said which of the people invited you are.
 Choose one to open its meeting. Ticking an action item ticks it in that meeting's write-up, and in
-its Markdown note. Beside each is when it was said and by whom, "12:43 Priya": one press plays just
+its Markdown note; so does ticking it in the meeting's notes. Beside each is when it was said and by whom, "12:43 Priya": one press plays just
 that and shows the words (see [Hear where a line was said](#hear-where-a-line-was-said)).
 
 A to-do whose own words name a day says when it is **due**: "by Thursday", "before Friday's call",
@@ -253,7 +254,7 @@ at most 0.35 seconds. If you had stopped speaking, it ends at once.
 
 A recording of under 1.5 seconds in which no sound lasts as long as a word, and the voice detector
 hears no speech either (the talk key touched and let go), is not transcribed: nothing is pasted,
-and the pill says **Didn’t hear anything**. It stays in History, where **Retry transcription**
+and the pill says **Didn’t hear anything**. It stays in History, where **Try again**
 takes it to the speech model all the same.
 
 Now and then Parakeet returns no words at all for ordinary speech. Where the voice detector hears
@@ -521,8 +522,8 @@ is pressed only if you said "press enter". There are three lengths:
 | Long | 2.5 seconds | 6 seconds |
 
 If you say nothing for the first 6 seconds, the microphone closes, the pill says **Didn’t hear
-anything**, and nothing is transcribed. The recording is in History all the same, where **Retry
-transcription** takes it to the speech model. After a pause, or once you lock a held key, you also
+anything**, and nothing is transcribed. The recording is in History all the same, where **Try
+again** takes it to the speech model. After a pause, or once you lock a held key, you also
 have 6 seconds to begin.
 
 It is only for dictations without a key held. A voice note is for thinking aloud, a meeting has
@@ -1465,15 +1466,16 @@ restart.
 
 Some names come out differently every time: Tomasz as "Tomash", "Tomaz" and "to mash". The
 Dictionary page lists them under **Talkies keeps misspelling these**, from your dictations and voice
-notes on this computer, never from meetings or private items; tick what is wrong and press **Add**.
+notes on this computer, never from meetings or private items; tick what is wrong and press **Always
+write …**.
 
 <details>
 <summary>What is offered, and what is ticked</summary>
 
 At most ten names, each with the forms Talkies wrote, how often, and a tick for each (those after
 the eighth are folded under the others, with their ticks). The forms go in the dictionary too, not
-only the name. Correct the spelling where it is only a guess, press **Add**, or **Not this one**,
-which is remembered.
+only the name. Correct the spelling where it is only a guess, then **Always write …**, or
+**Leave it**, which is remembered.
 
 The list starts from your dictionary, your own fixes and a list of well-known developer tools, and
 then from words that are no English word and come back in several spellings. A name is offered once
@@ -1628,7 +1630,7 @@ pressed and no app is touched. Private and discarded items don't have the button
   speak. What is transcribed while you speak can change language as you do, so a long recording in
   two languages may have been better the first time.
 
-A recording that failed has **Retry transcription** instead. Meetings don't have **Transcribe
+A recording that failed has **Try again** instead. Meetings don't have **Transcribe
 again**: to hear one with another speech model, use
 [**Compare models**](#compare-models-and-benchmark-your-voice). An answer you gave to a coding agent
 can be transcribed again too, without a choice of mode and never rewritten; what the agent was
@@ -1667,14 +1669,14 @@ Talkies records meetings without a bot joining the call, and transcribes them on
 while they happen. Ask everyone's consent before you record them. The design, the pipeline and
 every measurement are in [meetings.md](meetings.md).
 
-- **Recording.** Choose **Record Meeting** in the menu bar or on the Meetings page, or run
+- **Recording.** Choose **Record a Meeting** in the menu bar or on the Meetings page, or run
   `talkies meeting`. Your microphone is the left channel and the other side the right, so the
   transcript says who spoke: "You" or "Them". When Zoom, Teams, Meet in a browser or another
   call app starts using the microphone, Talkies offers to record it
   by default. Under **Settings → Meetings → When a call starts**, choose **Record Zoom
   and Google Meet, ask for others** (`behavior.meeting_detection = "zoom_meet"`) to record
   those two services automatically. Detection takes a few seconds and a meeting can start
-  before Talkies recognizes it. Use **Record Meeting** if the recording indicator does
+  before Talkies recognizes it. Use **Record a Meeting** if the recording indicator does
   not appear. An automatic recording stops when Talkies detects the call has ended: about 3
   seconds after the app quits, its meeting window closes or its sound stops, and about 15 when
   all there is to see is that it let go of the microphone. While you are muted and the others are
@@ -1722,7 +1724,7 @@ every measurement are in [meetings.md](meetings.md).
 - **The model for meetings.** Settings › Meetings › **Transcribe meetings with** chooses the speech
   model for meetings apart from dictation's (`transcription.meeting_model`; empty, the default, is
   **Same as dictation**). It transcribes the meeting while it records, when it is saved and, if that
-  failed, on **Retry transcription**; voice notes stay on dictation's model. A choice made during a
+  failed, on **Try again**; voice notes stay on dictation's model. A choice made during a
   meeting applies from the next one. On a Linux computer with an NVIDIA GPU, say, dictation can stay
   on Whisper on the GPU, which is faster, while meetings use Parakeet v3 on the CPU, which made far
   fewer mistakes than Whisper `small.en` on three recorded calls (there on a Mac; see the README's
@@ -2000,7 +2002,7 @@ headers and body of every request, with the secret parts masked) before you pres
 What goes is exactly what was shown: if the meeting or the destination changed since, nothing is
 sent and the pane shows what would go now. The pane then says when it was sent, or why it
 wasn't ("Slack answered 404 Not Found: no_service", "Couldn't reach hooks.example.com: …") with
-**Retry**, which shows what will go again before you send it. For a webhook, Talkies gives the
+**Try again**, which shows what will go before you send it. For a webhook, Talkies gives the
 status only, not the server's own words, which could repeat the address's secret.
 
 **Auto-send.** Each destination has a menu: "Only when you press Send" (the default), "The
@@ -2028,7 +2030,7 @@ whether it was sent.
 The Notion requests follow Notion's public API reference (`POST /v1/pages` with
 `Notion-Version: 2026-03-11`, then `PATCH /v1/blocks/{id}/children`) and are unit-tested against
 a local server only; they have not been tried against Notion itself. If a later request fails,
-Notion has a page with only the first part; the pane says so, and Retry makes a new page, so
+Notion has a page with only the first part; the pane says so, and **Try again** makes a new page, so
 delete the partial one first.
 
 ## What left this computer
@@ -2243,7 +2245,7 @@ while transcribing. The menu begins with what goes on:
 A private one never shows its words. When others see your screen, turn on **Settings → Privacy →
 Hides my words in the menu**: it then says how many words each has.
 
-Below them are **Start Dictation**, **Record Voice Note**, **Record Meeting** (named after a call
+Below them are **Start Dictation**, **Record a Voice Note**, **Record a Meeting** (named after a call
 Talkies noticed, such as **Record Zoom Meeting**), **Paste Meeting So Far** (⌃⌘M), **Ask About This Meeting** (Claude or
 ChatGPT, with a request), **Copy Last Transcript** (⌃⌘C),
 **Transform Selection** (each transform; **Cancel Editing** while one works), **Open Talkies…** (the window: history, meetings, corrections, dictionary, hotkey settings), **Find What You Said…** (⌃⌘K), **Show Live Panel** (⌃⌘L, from any app: the live transcript and the meeting's chat in a small

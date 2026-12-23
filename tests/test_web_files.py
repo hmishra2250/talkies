@@ -41,7 +41,7 @@ def test_a_file_is_followed_from_adding_to_history(tmp_path: Path) -> None:
         """
 go("history");
 await H.advance(0);
-const idle = region("list").innerHTML;
+const idle = buttonTool(toolSpec().button);
 states.push({ state: "reading", progress: 0.4 },
   { state: "transcribing", progress: 0.1, seconds: 3900 },
   { state: "transcribing", progress: 0.5, seconds: 3900, eta: 190 },

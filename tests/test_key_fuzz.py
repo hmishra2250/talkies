@@ -57,7 +57,7 @@ class Service:
         self.refuses = False
         self.slow = 0.0  # how long a stop takes: the last word, and closing the microphone
         self.busy_until = 0.0
-        self.history: list[float] = []  # seconds of each recording saved
+        self.history: list[float] = []  # seconds of each sound kept
         self.recorded = 0.0  # seconds recorded in all
         self.refusals: list[float] = []  # when the user was told no
 

@@ -427,7 +427,7 @@ def test_other_results_are_a_check_and_their_words() -> None:
 
 
 def test_misses_and_errors_are_a_coral_dot() -> None:
-    miss = _content({"kind": "quiet", "message": "Didn’t catch that", "detail": "Audio saved"})
+    miss = _content({"kind": "quiet", "message": "Didn’t catch that", "detail": "Sound kept"})
     silent = _content({"kind": "quiet", "message": "Microphone is silent", "detail": "Check"})
     error = _content(
         {

@@ -99,7 +99,7 @@ function drawAnswerers() {
     : '<h2>Choose what answers</h2><p class="lead">A model reads the lines your question is about, and answers from them.</p>';
   const html = `${head}${body}${
     found && answering.error ? `<p class="note err" role="alert">${esc(answering.error)}</p>` : ""
-  }<div class="acts sheet-end"><button type="button" class="btn" data-do="close">Close<kbd class="k">esc</kbd></button></div>`;
+  }<div class="acts sheet-end"><button type="button" class="btn" data-do="close">Close<kbd>esc</kbd></button></div>`;
   if (answering.html === html) return;
   answering.html = html;
   answererSheet.innerHTML = html;

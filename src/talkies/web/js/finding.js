@@ -449,7 +449,7 @@ function sheetGroups() {
       ...(mac() ? [["Cancel a dictation", caps(["Escape"])], ["Paste the last dictation", caps(["⌃", "⌘", "V"], true)]] : []),
       ...anywhere("correct", "panel", "copy-last"),
       ...service("Pause what is recording", S.hotkey?.pause_key),
-      ...service("Go to the coding agent that waits", S.hotkey?.agent_key),
+      ...service("Go to a waiting agent", S.hotkey?.agent_key),
       ...anywhere("live-panel"),
       ...service("Paste the meeting so far", "m"),
     ]],

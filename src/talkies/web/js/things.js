@@ -28,7 +28,7 @@ async function loadThings() {
 }
 
 function mountThings() {
-  nodes.page.innerHTML = '<div class="form"><div data-region="things-where"></div><div data-region="things-out"></div><div data-region="things-in"></div></div>';
+  nodes.page.innerHTML = '<div data-region="things-where"></div><div data-region="things-out"></div><div data-region="things-in"></div>';
 }
 
 function updateThings() {
@@ -52,7 +52,7 @@ function thingsWhere() {
   const said = counted.length > 1 ? `${counted.slice(0, -1).join(", ")} and ${counted.at(-1)}` : counted[0];
   const row = (what, name, detail, bytes) =>
     `<div class="fr"><span><b>${name}</b><span class="s">${esc(detail)}</span></span><span class="acts"><span class="v">${sizeOf(bytes)}</span>${bytes ? `<button type="button" class="btn" data-action="things-show" data-what="${what}" aria-label="Show ${name.toLowerCase()} in ${finder()}">Show in ${finder()}</button>` : ""}</span></div>`;
-  return `<div class="head"><div><h2 class="big">Everything is on ${where()}</h2><p class="lead">What you said, its sound and the models that write it down. <button type="button" class="link" data-page-link="left">See what left it</button></p></div></div>
+  return `<div class="head"><div><h2 class="big">Everything is on ${where()}</h2><p class="lead">What you said, its sound and the models that write it down. <button type="button" class="link" data-page-link="left">See what left it</button></p></div>${takeOutButton()}</div>
     <div class="grp things">${[
       row("words", "Words", said ? `${said}${since(words.since)}` : "None yet", words.bytes),
       row("sound", "Sound", sound.count ? `${fmt(sound.count)} ${plural(sound.count, "recording")}${since(sound.since)}` : "None is kept", sound.bytes),
@@ -63,6 +63,14 @@ function thingsWhere() {
 const sizeOf = (bytes) => (bytes ? (bytes < 1e6 ? "Under 1 MB" : sizeLabel(bytes)) : "");
 
 /* ---- all of them out ---- */
+
+// The page's main action, at its head until it is pressed: from then on what it does is below.
+function takeOutButton() {
+  const { out, work, all } = S.things;
+  if (out || (work && work.state !== "stopped")) return "";
+  const none = !all.takeout.items && !all.takeout.private.items;
+  return `<span class="acts"><button type="button" class="btn pri" data-action="things-out"${none ? " disabled" : ""}>Take everything out…</button></span>`;
+}
 
 function thingsOut() {
   const { out, work, problem } = S.things;
@@ -81,9 +89,8 @@ function thingsOut() {
   } else if (work?.state === "stopped") {
     last = '<p class="note" role="status">Stopped. Nothing of it was left behind.</p>';
   }
-  if (last && work.state !== "stopped") return `${head}${about}${last}`;
   const none = !S.things.all.takeout.items && !S.things.all.takeout.private.items;
-  return `${head}${about}${last}<div class="acts"><button type="button" class="btn pri" data-action="things-out"${none ? " disabled" : ""}>Take everything out…</button>${none ? '<span class="s">Nothing to take out yet</span>' : ""}</div>`;
+  return `${head}${about}${last}${none ? '<p class="note">Nothing to take out yet.</p>' : ""}`;
 }
 
 function outBytes(out) {
@@ -296,7 +303,7 @@ function closeThings(what = "out") {
   S.things[what] = null;
   S.things.problem = "";
   updateThings();
-  region(what === "out" ? "things-out" : "things-in")?.querySelector(`[data-action="${what === "out" ? "things-out" : "things-pick"}"]`)?.focus();
+  nodes.page.querySelector(`[data-action="${what === "out" ? "things-out" : "things-pick"}"]`)?.focus();
 }
 
 async function thingsChange(target) {

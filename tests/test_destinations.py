@@ -771,7 +771,7 @@ def test_a_send_never_goes_on_for_the_next_recording_that_takes_a_deleted_id(
     plain = destinations.deliver
 
     def deliver(outgoing, **kwargs):
-        # Deleted permanently as the send starts, and a new recording saved: SQLite gives it
+        # Deleted permanently as the send starts, and a new sound kept: SQLite gives it
         # the same id.
         instance.store.set_status(meeting, "cancelled")
         assert instance.handle({"command": "delete_permanently", "transcript_id": meeting})["ok"]

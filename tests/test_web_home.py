@@ -38,11 +38,12 @@ def test_nothing_waiting_is_said_and_the_talk_key_stays_small(tmp_path: Path) ->
         USED
         + """
 await open();
-return { top: part("home-top"), fix: part("home-fix"), memory: part("home-memory") };
+return { top: part("home-top"), talk: part("home-talk"), fix: part("home-fix"),
+  memory: part("home-memory") };
 """,
     )
     assert '<h2 class="big">Nothing waiting</h2>' in result["top"]
-    assert '<p class="hold">Hold' in result["top"] and "to talk" in result["top"]
+    assert '<p class="hold">Hold' in result["talk"] and "to talk" in result["talk"]
     assert result["fix"] == "" and result["memory"] == ""  # nothing is filled in to look busy
 
 
@@ -63,7 +64,7 @@ return { top: part("home-top"), memory: part("home-memory") };
     )
     assert "Two things to do" in result["top"]
     # Every number says what it counts, and is found again where it leads.
-    assert "With everybody’s there are 3." in result["top"]
+    assert "3 are open with everybody’s." in result["top"]
     assert "Send Priya the runbook" in result["memory"] and ">You:" not in result["memory"]
     assert "Ana" not in result["memory"] and "Show all 3" in result["memory"]
 
@@ -98,13 +99,13 @@ return { top, memory, ticked,
 """,
     )
     assert "One thing due today, two late" in result["top"]
-    assert "You have 4 open to-dos. With everybody’s there are 7." in result["top"]
+    assert "You have 4 open to-dos, 7 with everybody’s." in result["top"]
     assert '<b class="due now">Due today</b> · ' in result["memory"]
     assert '<b class="due">Due Friday</b> · ' in result["memory"]
     assert "due-b" not in result["memory"]  # a day is set in To-dos
     # One ticked here no longer counts, at once.
     assert "Two things are late" in result["ticked"]
-    assert "You have 3 open to-dos. With everybody’s there are 6." in result["ticked"]
+    assert "You have 3 open to-dos, 6 with everybody’s." in result["ticked"]
     assert "One thing is late" in result["late"] and "everybody" not in result["late"]
     assert "One thing waiting" in result["lost"]
 
@@ -185,7 +186,9 @@ return { recent, typing, pressed, copied, later: part("home-recent"),
 """,
     )
     assert "Third" in result["recent"] and "First" in result["recent"]
-    assert result["recent"].count("Copy<kbd") == 2  # the one that failed has no words to copy
+    assert (
+        result["recent"].count("<span>Copy</span><kbd") == 2
+    )  # the one that failed has no words to copy
     assert not result["typing"] and result["pressed"] and not result["none"]
     assert result["first"] == 1 and result["third"] == 0
     assert "Copied" in result["copied"] and "Copied" not in result["later"]
@@ -203,11 +206,11 @@ H.routes["/api/health"] = () =>
   ({ ok: true, service: { state: "recording", mode: "meeting" }, build: "b1" });
 await loadHealth();
 await open();
-return { top: part("home-top"), acts: part("home-acts") };
+return { top: part("home-top"), talk: part("home-talk"), acts: part("home-acts") };
 """,
     )
     assert "Recording Weekly planning" in result["top"]
-    assert "to talk" not in result["top"]  # the key does nothing during a meeting
+    assert "to talk" not in result["talk"]  # the key does nothing during a meeting
     assert 'data-action="mtg-stop"' in result["top"]
     assert result["acts"] == ""  # nothing else can be started now, so nothing is offered
 
@@ -225,7 +228,7 @@ await open();
 return { without, withOne: part("home-ask") };
 """,
     )
-    assert "Set it up" in result["without"] and "<input" not in result["without"]
+    assert result["without"] == ""  # no strip that only says what is missing: Meetings says that
     assert "<input" in result["withOne"] and "Set it up" not in result["withOne"]
 
 

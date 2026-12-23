@@ -222,6 +222,9 @@ async function onClick(event) {
     case "hist-kind":
       await setHistFilter(target.dataset.value);
       break;
+    case "hist-all":
+      await showEverything();
+      break;
     case "hist-look":
       return lookFor(target.dataset.query);
     case "hist-more":
@@ -723,6 +726,10 @@ function onInput(event) {
   } else if (kind === "dict-query") {
     S.dictQuery = event.target.value;
     updateDictionary();
+  } else if (kind === "due-day") {
+    sayDay(event.target);
+  } else if (kind === "misspelled-name") {
+    event.target.form.querySelector('[type="submit"]').innerHTML = alwaysWrite(event.target.value);
   } else if (kind === "mt-find") {
     findSoon(event.target.value);
   } else if (kind === "things-folder") {
@@ -743,6 +750,9 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "home-tick") {
     tickAction(event.target);
+    return;
+  } else if (event.target.dataset.input === "note-tick") {
+    tickNote(event.target);
     return;
   } else if (event.target.dataset.input === "day-line") {
     const { key, id } = event.target.dataset;

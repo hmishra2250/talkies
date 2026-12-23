@@ -23,7 +23,7 @@ function sendRecords(item) {
       const name = esc(dest?.name || record.name || "a destination");
       const when = esc(timeLabel(record.at));
       if (record.ok) return `<p class="why">${record.auto ? "Sent by itself" : "Sent"} to <b>${name}</b> at ${when}.</p>`;
-      const retry = dest ? ` <button type="button" class="link" data-action="send-retry" data-dest="${esc(id)}" data-parts="${esc((record.parts || []).join(","))}">Retry</button>` : "";
+      const retry = dest ? ` <button type="button" class="link" data-action="send-retry" data-dest="${esc(id)}" data-parts="${esc((record.parts || []).join(","))}">Try again</button>` : "";
       return `<p class="why err">Couldn’t send to <b>${name}</b> at ${when}: ${esc(record.error || "it failed")}.${retry}</p>`;
     })
     .join("");
@@ -67,7 +67,7 @@ function sendPanel(item) {
   return `<div class="side-note send"><div class="acts"><span class="note">Send${x.paper ? " what Share showed" : ""}</span>${parts && `<span class="acts">${parts}</span>`}<span class="note">to</span><select class="field sel" data-input="send-dest" aria-label="Send to">${options}</select></div>
     ${shown}${error}
     <p class="note">Once sent, Talkies can’t take it back. Making it private or deleting it stops only what hasn’t gone yet.</p>
-    <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Retry" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
+    <div class="acts"><button type="button" class="btn pri" data-action="send-go"${ready ? "" : " disabled"}>${x.busy ? "Sending…" : x.error ? "Try again" : `Send to ${esc(dest?.name || "")}`}</button><button type="button" class="btn" data-action="send-close">Cancel</button></div></div>`;
 }
 
 async function sendPreview() {

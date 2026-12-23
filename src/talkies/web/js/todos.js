@@ -48,8 +48,10 @@ async function tickTodo(item, done) {
     const put = (to, when) => () => putTick(item, to, when).then((response) => response.note_error || "");
     did({ said, undone, back: put(!done, at), again: put(done) }, { quiet: Boolean(problem) });
     if (problem) showToast(problem, "error");
+    return true;
   } catch (error) {
     showToast(error.message, "error");
+    return false;
   }
 }
 
@@ -66,6 +68,7 @@ async function putTick(item, done, at = "") {
   try {
     const response = await sendJson("/api/home/action", "POST", { meeting_id: item.meeting_id, text: item.text, done, ...(at ? { at } : {}) });
     staleLists(); // the meeting's write-up changed with it
+    if (S.page === "meeting" && S.meeting?.id === item.meeting_id) await refreshWritten([item.meeting_id]);
     return response;
   } catch (error) {
     mark(!done);
@@ -81,7 +84,8 @@ function todoChoice(action, label, options, current) {
 
 function mountTodos() {
   S.dueOpen = "";
-  nodes.page.innerHTML = '<div class="form"><div data-region="todo-head"></div><div data-region="todo-list"></div></div>';
+  S.dueOther = false;
+  nodes.page.innerHTML = '<div data-region="todo-head"></div><div data-region="todo-list"></div><div data-region="todo-decided"></div>';
 }
 
 // Whose they are (window_proof.py): only a to-do whose write-up names somebody is one's own.
@@ -97,12 +101,12 @@ function updateTodos() {
   const state = todoChoice("todo-state", "Open or done", [["open", `Open (${count(false)})`], ["done", `Done (${count(true)})`]], done ? "done" : "open");
   const shown = items.map((item, index) => ({ item, index })).filter(({ item }) => Boolean(item.done) === done || item.turned);
   const now = done ? [] : dueFirst(shown);
-  const copy = shown.length ? `<button type="button" class="btn" data-action="todo-copy">${svg("copy")}Copy list ${caps(["C"], true)}</button>` : "";
-  paint("todo-head", `<div class="aside-row todo-show">${state}${copy}</div><p class="note">From the write-ups of your meetings in ${inDays(days)}${now.length ? ": what is due, then the newest" : ", newest first"}.</p>`);
+  const copy = shown.length ? `<span class="acts"><button type="button" class="btn pri" data-action="todo-copy">Copy list${caps(["C"], true)}</button></span>` : "";
+  paint("todo-head", `<div class="head todo-show">${state}${copy}</div><p class="note">From the write-ups of your meetings in ${inDays(days)}${now.length ? ": what is due, then the newest" : ", newest first"}.</p>`);
   const recent = shown.some(({ item }) => !item.older);
   const rows = (some) => some.map(({ item, index }) => todoItem(item, index, "todo-tick", item.say)).join("");
-  const due = now.length ? `<div class="sh"><h2>Due now</h2></div><ul class="grp">${rows(now)}</ul>` : "";
-  const groups = due + TODO_GROUPS.map(([group, title, why]) => {
+  const due = now.length ? `<section class="todo-due"><div class="sh"><h2>Due now</h2></div><ul class="grp">${rows(now)}</ul></section>` : "";
+  const groups = TODO_GROUPS.map(([group, title, why]) => {
     const own = shown.filter((one) => (one.item.group ?? one.item.whose) === group && !now.includes(one));
     if (!own.length) return "";
     const older = done ? [] : own.filter(({ item }) => item.older);
@@ -110,13 +114,15 @@ function updateTodos() {
     const fold = older.length
       ? `<li class="mem-more"><button type="button" data-action="todo-older" data-group="${group}" data-focus="older-${group}" aria-expanded="${open}">${svg("down")}Older, still open<span>${fmt(older.length)}</span></button></li>`
       : "";
-    return `<div class="sh"><h2>${title}</h2>${why ? `<span class="aside">${why}</span>` : ""}</div><ul class="grp">${rows(own.filter((one) => !older.includes(one)))}${fold}${open ? rows(older) : ""}</ul>`;
-  }).join("");
+    return `<section><div class="sh"><h2>${title}</h2>${why ? `<span class="aside">${why}</span>` : ""}</div><ul class="grp">${rows(own.filter((one) => !older.includes(one)))}${fold}${open ? rows(older) : ""}</ul></section>`;
+  }).filter(Boolean);
   const keys = shown.length
     ? `<p class="note todo-keys"><span>${caps(["↑", "↓"], true)} move</span><span>${caps(["space"])} ticks</span><span>${caps(["P"], true)} plays where it was said</span>${done ? "" : `<span>${caps(["D"], true)} sets the day</span>`}</p>`
     : "";
   const none = `<div class="grp"><p class="empty">${done ? "Nothing ticked as done" : "Nothing left open"}.</p></div>`;
-  paint("todo-list", groups ? `<div class="memory">${groups}</div>${keys}` : none);
+  // Yours beside what you wait for; one group alone takes the width.
+  paint("todo-list", due || groups.length ? `<div class="memory${groups.length > 1 ? " cols-2" : ""}">${due}${groups.join("")}</div>${keys}` : none);
+  paint("todo-decided", done ? "" : decidedLately());
 }
 
 // Another part of the list: what was ticked in the last one goes to where it now belongs.

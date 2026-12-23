@@ -37,7 +37,7 @@ function noteRow(item, { html, line, when, stop }) {
   const { where, passage } = item.found || {};
   const title = String(meta.title || "").trim();
   const said = line || html;
-  const facts = [title && failed ? recoveryTitle(item) : "", failed && item.audio_path ? "recording saved" : "", item.folder ? `in ${item.folder}` : "", meta.private ? "private" : "", meta.summary ? "notes written" : ""].filter(Boolean).join(", ");
+  const facts = [title && failed ? recoveryTitle(item) : "", failed && item.audio_path ? "sound kept" : "", item.folder ? `in ${item.folder}` : "", meta.private ? "private" : "", meta.summary ? "notes written" : ""].filter(Boolean).join(", ");
   const words = title
     ? `<span class="say">${where === "title" ? markFound(passage) : esc(title)}</span>${failed ? "" : `<span class="begins found">${said}</span>`}`
     : `<span class="say untitled">${html}</span>${line ? `<span class="begins found">${line}</span>` : ""}`;

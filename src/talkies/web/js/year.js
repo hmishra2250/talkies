@@ -64,7 +64,7 @@ function yearWords(data) {
 /* The page */
 
 function yearPage() {
-  return `<div class="year"><div class="year-pic" data-region="year-pic"></div>
+  return `<div data-region="year-head"></div><div class="year"><div class="year-pic" data-region="year-pic"></div>
     <div data-region="year-side"></div></div>`;
 }
 
@@ -79,29 +79,31 @@ function updateYear() {
   if (!data) return paint("year-side", `<p class="dim">Counting…</p>`);
   if (!data.words) {
     paint("year-pic", "");
-    return paint("year-side", `<h2 class="big">Your ${data.year}</h2><p class="lead">Nothing said yet. This fills up as you dictate.</p>`);
+    paint("year-side", "");
+    return paint("year-head", `<h2 class="big">Your ${data.year}</h2><p class="lead">Nothing said yet. This fills up as you dictate.</p>`);
   }
   if (!region("year-pic").firstElementChild) region("year-pic").innerHTML = `<canvas width="${YEAR_W * YEAR_FINE}" height="${YEAR_H * YEAR_FINE}" role="img"></canvas>`;
   const canvas = region("year-pic").firstElementChild;
   canvas.setAttribute("aria-label", yearWords(data));
   drawYear(canvas.getContext("2d"), data, S.year.look || (darkNow() ? "dark" : "light"));
+  paint("year-head", yearHead(data));
   paint("year-side", yearSide(data));
 }
 
 const darkNow = () => window.matchMedia("(prefers-color-scheme: dark)").matches;
 
-function yearSide(data) {
+function yearHead(data) {
   const look = S.year.look || (darkNow() ? "dark" : "light");
   const span = data.first ? `${yearDay(data.first)} to ${data.over ? yearDay(data.last) : "today"}` : "";
+  const years = data.years.length > 1 && data.years.length < 5
+    ? seg("year-which", data.years.map((year) => [year, String(year)]), data.year, "flat") : "";
+  return `<div class="day-head"><div><h2>${esc(yearTitle(data))}</h2><p>${esc(span)}</p></div>${years}${seg("year-look", [["light", "Light"], ["dark", "Dark"]], look, "flat")}<button type="button" class="btn pri" data-action="year-save" data-focus="year-save">Save picture</button></div>`;
+}
+
+function yearSide(data) {
   const facts = yearFacts(data).map(([key, number, words, on]) =>
     `<li><label><input type="checkbox" class="check" data-input="year-fact" data-key="${key}" data-focus="year-${key}" ${S.year.facts[key] ?? on ? "checked" : ""}><span><b>${esc(number)}</b> ${esc(words)}</span></label></li>`);
-  const years = data.years.length > 1 && data.years.length < 5
-    ? seg("year-which", data.years.map((year) => [year, String(year)]), data.year) : "";
-  return `<h2 class="big">${esc(yearTitle(data))}</h2>
-    <p class="lead">${esc(span)}</p>${years}
-    <div class="day-up year-up"><h4>On the picture</h4><ul>${facts.join("")}</ul></div>
-    <div class="acts">${seg("year-look", [["light", "Light"], ["dark", "Dark"]], look)}
-    <button type="button" class="btn pri" data-action="year-save" data-focus="year-save">Save picture</button></div>
+  return `<div class="day-up year-up"><h4>On the picture</h4><ul>${facts.join("")}</ul></div>
     <p class="note">Counted and drawn on ${esc(where())}. ${S.left?.since ? `<button type="button" class="link" data-page-link="left">${esc(leftSentence())}</button>` : ""}</p>`;
 }
 

@@ -180,7 +180,7 @@ function speechDownloadRow(download, retry = "model-download") {
   const name = modelName(download.model);
   if (download.state === "failed") {
     const why = String(download.error || "Something went wrong").replace(/\.$/, "");
-    return `<div class="fr"><span><b>Couldn’t download ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="${retry}">Retry</button></div>`;
+    return `<div class="fr"><span><b>Couldn’t download ${esc(name)}</b><span class="s err">${esc(why)}.</span></span><button type="button" class="btn pri" data-action="${retry}">Try again</button></div>`;
   }
   const percent = download.state === "loading" ? 100 : Math.max(0, Math.min(100, Number(download.percent) || 0));
   const detail =

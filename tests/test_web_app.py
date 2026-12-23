@@ -743,7 +743,7 @@ return { notes, shortcuts, home: region("home-acts").innerHTML };
     assert "<kbd>fn</kbd><kbd>N</kbd>" in mac["shortcuts"]
     assert "fn saves it" in mac["shortcuts"]
     # Beside Home's button for one.
-    assert "New voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
+    assert "Record a voice note" in mac["home"] and "<kbd>fn</kbd><kbd>N</kbd>" in mac["home"]
     assert "<kbd>Ctrl</kbd><kbd>Super</kbd><kbd>N</kbd>" in linux["home"]
 
 
@@ -790,7 +790,7 @@ await H.advance(0);
 const html = nodes.page.innerHTML;
 return {
   step: step(),
-  first: html.indexOf("home-fix") < html.indexOf("home-acts"),
+  first: html.indexOf("home-fix") < html.indexOf("home-memory"),
   status: S.status,
 };
 """,
@@ -798,7 +798,7 @@ return {
     assert "Download the speech model" in result["step"]
     assert "Parakeet v3, 2.5 GB. It stays on this Mac" in result["step"]
     assert 'data-action="model-download"' in result["step"] and ">Download<" in result["step"]
-    assert result["first"]  # above everything there is to start: nothing is transcribed without it
+    assert result["first"]  # above both lists: nothing is transcribed without it
     assert result["status"] == {
         "state": "busy",
         "title": "Almost ready",
@@ -857,7 +857,7 @@ return { failed, posted: H.sent("/api/model/download").length };
         "and try again." in result["failed"]
     )
     assert 'class="s err"' in result["failed"]
-    assert ">Retry<" in result["failed"]
+    assert ">Try again<" in result["failed"]
     assert result["posted"] == 1
 
 
@@ -1773,7 +1773,7 @@ return { past, history: items.map((item) => words(histRow(item, { selectable: tr
         "</span>",
         f'<span class="say">Weekly{small}1 min</span><span class="begins">meeting 4</span>',
         f'<span class="say">Zoom call{small}1 min</span><span class="begins">meeting 3</span>',
-        f'<span class="say">Board{small}Transcription failed, recording saved, 1 min</span>',
+        f'<span class="say">Board{small}Not written, sound kept, 1 min</span>',
     ]
 
 

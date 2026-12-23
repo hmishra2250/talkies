@@ -249,6 +249,19 @@ function meetingSaid(item) {
 // A line that is all bold is a heading: models write both.
 const readable = (...drawn) => markdown(...drawn).replace(/<p><b>([^<]*)<\/b><\/p>/g, "<h4>$1</h4>");
 
+// A to-do's box in the notes, the one To-dos and Home have. The proof of a line knows what its
+// to-do is called there: a topic or a person over it can be part of that.
+const noteTick = (item) => (at, words, done) => {
+  const text = S.proofs.get(item.id)?.lines.find((one) => one.line === at && one.item)?.item || words.trim();
+  return `<input type="checkbox" class="check" data-input="note-tick" data-id="${item.id}" data-text="${esc(text)}" data-focus="note-tick-${at}"${done ? " checked" : ""} aria-label="Done: ${esc(text.replaceAll("**", ""))}">`;
+};
+
+async function tickNote(box) {
+  const { id, text } = box.dataset;
+  const done = box.checked;
+  if (!(await tickTodo({ meeting_id: Number(id), text, done: !done }, done))) box.checked = !done;
+}
+
 function notesTab(item) {
   const about = item.metadata || {};
   const kept = Boolean(about.private) || item.status === "cancelled";
@@ -260,16 +273,16 @@ function notesTab(item) {
   const rewrite = S.notesModel && !(S.notesModel.cloud && kept) ? ` <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${writing ? " disabled" : ""}>Rewrite</button>` : "";
   const stale = item.summary_stale ? `<p class="why stale">Written before the transcript was corrected.${rewrite}</p>` : "";
   const template = templateLabel(about.summary_template);
-  return `${stale}${proofSummary(item, readable, " read")}
+  return `${stale}${proofSummary(item, (text, unit, group) => readable(text, unit, group, noteTick(item)), " read")}
     <p class="why mt-by">Written up by ${esc(about.summary_model || "a local model")}${template ? ` with the ${esc(template)} template` : ""}.</p>${canWrite ? writeUpRow(item.id, { privateOnly: kept }) : ""}`;
 }
 
 function failedMeeting(item) {
   const busy = S.busy.has(item.id);
   return `<p class="lead">${esc(recoveryTitle(item))}.</p>${recoveryGuidance(item)}
-    <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>${recoveryDetails(item)}
+    <p class="why">${keptSound(item)}</p>${recoveryDetails(item)}
     ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}${inputsEnded(item)}${audioMissing(item)}
-    ${item.audio_path ? `<div class="acts"><button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button></div>` : ""}`;
+    ${item.audio_path ? `<div class="acts"><button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Try again"}</button></div>` : ""}`;
 }
 
 /* ---------- Transcript ---------- */

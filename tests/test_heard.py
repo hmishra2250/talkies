@@ -203,7 +203,7 @@ def test_a_tapped_key_pastes_nothing_and_says_so_quietly(tmp_path, monkeypatch) 
     assert states[-1] == {
         "kind": "quiet",
         "message": "Didn’t hear anything",
-        "detail": "Audio saved",
+        "detail": "Sound kept",
     }
     assert told == []  # nothing went wrong: no notification
     row = instance.store.get(finished["transcript_id"])  # kept, in case it was a word after all

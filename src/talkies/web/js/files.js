@@ -57,7 +57,9 @@ function filesList() {
   return S.files.length ? `<div class="grp files" aria-label="Files being transcribed">${S.files.map(fileRow).join("")}</div>` : "";
 }
 
+// In the page only where its tools don't have it (toolSpec in frame.js).
 function chooseFileButton() {
+  if (toolSpec()?.button) return "";
   return '<button type="button" class="link" data-action="file-choose" title="Or drop audio or video on this window">Transcribe a file…</button>';
 }
 
