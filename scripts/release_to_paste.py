@@ -56,6 +56,11 @@ HTML = "text/html"
 
 # From the key's release to the text in the field, in order; each ends where the next begins.
 STAGES = ("key", "stop", "transcribe", "words", "save", "clipboard", "app")
+# finishing.py's own stages, timed inside the daemon.
+FINISHING = (
+    *("stop_capture", "recognise", "normalise", "edit_by_voice", "expand", "add_details"),
+    *("rewrite_for_app", "save", "deliver", "record_timing", "follow_up", "announce"),
+)
 STAGE_NAMES = {
     "key": "key release noticed",
     "stop": "recorder stopped",
@@ -212,10 +217,7 @@ def service_role(trace_path: str) -> None:
 
         setattr(owner, attribute, wrapper)
 
-    for stage in (
-        "stop_capture recognise normalise edit_by_voice expand add_details rewrite_for_app save "
-        "deliver record_timing follow_up announce"
-    ).split():
+    for stage in FINISHING:
         timed(finishing, stage, stage)
     timed(live.LiveTranscript, "finish", "live_finish")
     timed(live.LiveTranscript, "_transcribe_chunk", "live_chunk")
@@ -350,6 +352,12 @@ class Desktop:
             + ["-L", "module-null-sink sink_name=mic rate=48000 channels=1"]
         )
         self._until(lambda: (run / "pulse.sock").exists() and (run / "bus").exists())
+        # A microphone never stops: silence at a low latency, under the speech and after it. A
+        # silent output left alone hands its monitor two seconds at a time.
+        self._start(
+            ["pacat", "--playback", "--device=mic", "--latency-msec=20", "--format=s16le"]
+            + ["--rate=48000", "--channels=1", "/dev/zero"]
+        )
         self.window = self._start(
             [sys.executable, __file__, "--role", "window"],
             stdin=subprocess.PIPE,
@@ -718,7 +726,7 @@ def main() -> int:
         raise SystemExit("Give a manifest of speech to dictate (see --help)")
     if not sys.platform.startswith("linux"):
         raise SystemExit("Linux only: macOS has one screen and one clipboard, the user's own")
-    needed = [options.xvfb, "xdotool", "xclip", "xprop", "xinput", "pulseaudio", "paplay"]
+    needed = [options.xvfb, "xdotool", "xclip", "xprop", "xinput", "pulseaudio", "paplay", "pacat"]
     if missing := [name for name in needed if not shutil.which(name)]:
         raise SystemExit("Install first: " + ", ".join(missing))
     report = run(options)
