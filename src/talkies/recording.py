@@ -5,14 +5,16 @@ finishing.py takes it from the stop on."""
 from __future__ import annotations
 
 from concurrent.futures import Future
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from . import live_speakers
 from .live import LiveTranscript, LiveWords
+from .modes import Chosen
 from .questions import Question
+from .shortfall import CaptureClock
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
 # while it records, and an entry in History when no audio was captured at all.
@@ -40,15 +42,25 @@ class ActiveRecording:
     remote_silent: bool = False  # sustained digital silence after call playback
     call_lost_noticed: bool = False  # the "not hearing the call" notification was shown
     endings_noticed: int = 0  # how many of the recorder's ended inputs were told about
+    hearing: Any = None  # its wait for the microphone's first sound (hearing.Hearing)
     failure_stage: str = "capture_error"
     wall_seconds: float | None = None
     raw_words: int | None = None
     progress_minute: int = 0
     history_saved: bool = False  # never register a second row after a late error
+    let_go: bool = False  # its typed notes have been read: it is being saved and takes no more
+    overlapped: bool = False  # recorded while another was being finished, or the other way round
+    # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
+    endings: list[dict[str, Any]] = field(default_factory=list)
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
+    # How long it has been capturing, to compare with the audio's length (shortfall.py).
+    clock: CaptureClock | None = None
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held
+    # A dictation's mode, chosen as its key went down (modes.choose): another app in front, or a
+    # change to the modes, doesn't change it. None: a note, a meeting or Command Mode.
+    chosen: Chosen | None = None
     question: Question | None = None  # a coding agent's, which this dictation answers
     context: Future[list[str]] | None = None  # dictation: what the window showed at the start
     # A dictation: the field it started in (an injector.Destination), read as it started.

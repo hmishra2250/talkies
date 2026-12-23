@@ -1,5 +1,8 @@
 import ipaddress
+import os
+import shutil
 import socket
+import sys
 
 import pytest
 
@@ -14,6 +17,7 @@ from talkies import (
     macos,
     macos_notify,
     media,
+    outbound,
     qwen,
     speech_model,
 )
@@ -169,3 +173,42 @@ def speech_model_downloaded(monkeypatch):
     say otherwise for themselves."""
 
     monkeypatch.setattr(speech_model, "on_disk", lambda name: True)
+
+
+# Programs that reach the network, or open something on this screen. A test runs fakes of them
+# (in its own folder); these are the real ones on this computer.
+OUTSIDE = ("claude", "codex", "curl", "gh", "gio", "open", "uv", "uvx", "wget", "xdg-open")
+REAL_PROGRAMS = {os.path.realpath(path) for name in OUTSIDE if (path := shutil.which(name))}
+_left: list[str] = []
+
+
+def _nothing_leaves(event: str, args: tuple) -> None:
+    """Every connection and program start in the tests' process, however it is made: what
+    no_network patches can be reached another way, and a test must not send anything."""
+
+    if event in {"socket.connect", "socket.sendto", "socket.sendmsg"}:
+        address = args[1]
+        left = "" if outbound.here(address[0] if isinstance(address, tuple) else None) else address
+    elif event == "socket.getaddrinfo":
+        left = "" if outbound.here(args[0]) else args[0]
+    elif event == "subprocess.Popen":
+        command = args[1] if isinstance(args[1], (list, tuple)) else [args[0]]
+        program = shutil.which(os.fspath(args[0] or command[0])) if command else None
+        left = program if program and os.path.realpath(program) in REAL_PROGRAMS else ""
+    else:
+        return
+    if left:
+        _left.append(str(left))
+        raise AssertionError(f"tests must not reach past this computer ({left})")
+
+
+sys.addaudithook(_nothing_leaves)
+
+
+@pytest.fixture(autouse=True)
+def nothing_left_this_computer():
+    """Fails the test even where the code under it swallowed the refusal."""
+
+    _left.clear()
+    yield
+    assert _left == [], f"this test tried to reach past this computer: {_left}"

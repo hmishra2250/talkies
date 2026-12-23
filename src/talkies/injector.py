@@ -761,6 +761,9 @@ class TextInjector:
     # Called when no app asked for the text of a paste, with the time (monotonic) of its key: it
     # wasn't pasted, and is still on the clipboard.
     on_unasked: Callable[[float], None] | None = None
+    # The daemon's, on Linux: returns once a modifier held as the talk key is up, as a simulated
+    # key would be pressed together with it. The Mac's simulated keys carry their own modifiers.
+    wait_for_keys: Callable[[], None] = lambda: None
     _restoring: threading.Thread | None = None
 
     def settle(self) -> None:
@@ -1146,6 +1149,8 @@ class TextInjector:
                 destination=destination,
                 only_in=only_in,
             )
+        if paste:
+            self.wait_for_keys()  # before the clipboard is taken, which can be a long sentence
         if wayland.is_wayland():
             return self._inject_wayland(
                 text,
@@ -1240,6 +1245,7 @@ class TextInjector:
 
                 def press() -> None:
                     nonlocal clipboard_changed, sent, keep
+                    self.wait_for_keys()  # pressed again meanwhile
                     self._only_there(only_in)
                     if _x11_state() != placed:  # copied meanwhile: Ctrl+V would paste that
                         clipboard_changed = False
@@ -1342,6 +1348,8 @@ class TextInjector:
         elif arrived() is False:
             LOG.warning("Not pressing Return: the text was not seen in the field")
             return False
+        if not IS_MACOS:
+            self.wait_for_keys()
         verdict = self.whereabouts(field) if field is not None else place.SAME
         if verdict == place.MOVED or (strict and verdict != place.SAME):
             LOG.warning("Not pressing Return: the field is %s", verdict)
@@ -1427,6 +1435,8 @@ class TextInjector:
 
         if not old:
             raise EditRefused("Nothing to edit")
+        if not IS_MACOS:
+            self.wait_for_keys()
         current = self.capture_target()
         if not target or current != target:
             raise EditRefused("Another app is in front")
@@ -1691,6 +1701,7 @@ class TextInjector:
                     "Focus changed during transcription; pasting into the new active window instead"
                 )
             terminal = _wayland_terminal(current)
+            self.wait_for_keys()  # pressed again meanwhile
             into = self.capture_place(current) if submit and not moved else None
             if same_target:
                 try:  # the last look before the key

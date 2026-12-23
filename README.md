@@ -462,21 +462,30 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 
 | Stays on your computer | Leaves only when you choose it |
 | --- | --- |
-| Audio of dictations, notes and meetings | The speech model download (from Hugging Face), only when you ask: **Download the speech model** on Home or in the Mac menu bar, `talkies download-model`, or `talkies setup` |
+| Audio of dictations, notes and meetings | **Downloads**, only when you ask: the speech models and the ones that tell voices apart, from Hugging Face, and for Qwen3-ASR or Nano what they need to run, from PyPI (**Download the speech model** on Home or in the Mac menu bar, a model chosen in Settings, `talkies download-model`, or `talkies setup`). Nothing of yours is sent, not even a Hugging Face sign-in |
 | Transcripts, history, notes, write-ups | **Ask Claude / ChatGPT:** opens the assistant with the meeting; nothing is sent until you press Return |
 | Voiceprints of the people you name | **Claude Code or Codex for meeting notes** (Settings): **Write up** sends the meeting's transcript, **Ask about your meetings** sends the matching excerpts, and a meeting's **chat** sends its transcript, your notes and your questions, through that CLI to Anthropic or OpenAI. Talkies asks you to confirm when you choose it, and again before the first chat with each CLI. Claude Code (in `~/.claude/projects`) and Codex (in `~/.codex/sessions` and its session list) keep each chat in their own history on this computer until you clear it |
-| What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation |
+| What Talkies reads on screen for spelling names, and the field it re-reads to learn from your fixes (used once, never stored) | **MCP:** what an assistant reads through it becomes part of that conversation, and so does what you say when one asks you a question by voice (off by default) |
 | Command Mode, transforms, Rewrite by app and Polished, with a local model (on `localhost`) | **Claude Code or Codex for editing text** (Settings › AI editing): the text you ask it to edit (the selection and your spoken instruction in Command Mode, the selection or dictation for a transform, dictations into apps you set a rewrite for, and every dictation at the Polished level), with its instruction, goes through that CLI to Anthropic or OpenAI, as does what you said when you press Rewrite again in History. No audio, meetings or other history. Off by default; Talkies asks you to confirm |
+| The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Shadow cleanup, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
+| | **Join** on a meeting's reminder opens its call link in your browser or its app |
 
+- **See what left.** Settings › Privacy lists every time your words were sent, handed to another
+  app or read by an assistant: where, why, how many words and which meeting or dictation. Talkies
+  writes the line first, and if it can't, it doesn't send. It can't see what an assistant does
+  next. See the [guide](docs/guide.md#what-left-this-computer).
+- **Never send anything**, in the same place, is one switch that stops all of the right-hand
+  column, downloads too. Dictation works as before.
 - **Private meetings and notes are never sent**, by any of the routes above.
 - **Send-to addresses and keys** (a Slack webhook address and a Notion key let anyone holding
   them post) are kept in `~/.config/talkies/destinations.json`, readable by your account only
   (0600), not in the macOS Keychain. The window is told only where each one sends, and they are
   taken out of logs and error messages.
 - **No telemetry, no account.** Transcribing never contacts the network
-  (`transcription.offline`, on by default).
+  (`transcription.offline`, on by default). When Talkies runs Claude Code or Codex, it turns off
+  their usage reports and update checks.
 - **The window's data is behind a key.** The dashboard binds to `127.0.0.1` only, and every API
   request needs a key made at each launch and stored readable by your account only. Other user
   accounts can't read your transcripts through it.
@@ -619,7 +628,9 @@ Known limits:
 
 Not unless you send it. Transcription is local. The exceptions are the ones you choose, listed in
 [Privacy](#privacy): handing a meeting to Claude or ChatGPT, choosing Claude Code or Codex for
-meeting notes, and MCP.
+meeting notes, for editing text or for the shadow cleanup, sending notes to Slack, Notion or a
+webhook, and MCP. Settings › Privacy shows each time it happened, and has one switch to stop all
+of it.
 
 </details>
 

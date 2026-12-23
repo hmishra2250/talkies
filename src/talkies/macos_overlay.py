@@ -157,6 +157,7 @@ ACTIONS = (
     "join_meeting",
     "paste_here",
     "paste_back",
+    "use_builtin_mic",
 )
 
 

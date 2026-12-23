@@ -55,7 +55,7 @@ function settingsPage() {
     ],
   ]);
   const keys = groups[groups.length - 1][1];
-  keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key"] : []));
+  keys.push(...switchRows(switches, "keys"), ...optionRows(options, mac() ? ["note_key", "talk_button"] : ["talk_button"]));
   const recordings = [...switchRows(switches, "recordings")];
   if (switches.keep_dictation_audio) recordings.splice(1, 0, ...optionRows(options, ["dictation_audio_retention_days"]));
   if (recordings.length) groups.push(["Recordings", recordings, "Failed recordings are kept in History for retry even when normal audio retention is off. Discard or delete them when you no longer need them."]);
@@ -74,6 +74,8 @@ function settingsPage() {
   groups.push(destinationGroup());
   const calendar = calendarGroup(settings);
   if (calendar) groups.push(calendar);
+  const privacy = privacyGroup(switches);
+  if (privacy) groups.push(privacy);
   groups.push([
     "Pill",
     [

@@ -12,8 +12,10 @@ import queue
 import subprocess
 import threading
 import time
+from typing import Any
 
-from . import macos_pasteboard
+from . import mac_keys, macos_pasteboard
+from .held_keys import HoldWatch
 from .hotkeys import (
     DEFAULT_CAPTURE_MODIFIER_DEBOUNCE_SECONDS,
     GENERIC_MODIFIERS,
@@ -26,6 +28,9 @@ from .hotkeys import (
     _shortcut_parts,
     parse_binding,
 )
+from .mac_keys import can_post_keys as can_post_keys
+from .mac_keys import permission_state as permission_state
+from .mac_keys import request_permission as request_permission
 
 LOG = logging.getLogger(__name__)
 
@@ -149,6 +154,10 @@ _MODIFIER_FLAG_BITS = {
 _KEY_DOWN = 10  # kCGEventKeyDown
 _KEY_UP = 11  # kCGEventKeyUp
 _FLAGS_CHANGED = 12  # kCGEventFlagsChanged
+_BUTTON_DOWN = 25  # kCGEventOtherMouseDown: any button but the left and the right
+_BUTTON_UP = 26  # kCGEventOtherMouseUp
+# kCGMouseEventButtonNumber of a mouse's side buttons.
+_BUTTON_NUMBERS = {"Mouse_Back": 3, "Mouse_Forward": 4}
 _TAP_DISABLED_BY_TIMEOUT = 0xFFFFFFFE
 _TAP_DISABLED_BY_USER_INPUT = 0xFFFFFFFF
 _V_KEYCODE = 9
@@ -266,7 +275,15 @@ class MacHotkeyListener(HotkeyListener):
     tap it falls back to listen-only. The callback decides synchronously from state it keeps itself
     and only queues events, so a slow transcription never stalls keyboard input and macOS never
     disables the tap for timing out.
+
+    The tap thread also looks after the tap twice a second: it makes it once a permission arrives
+    (or again, a better one, when more is allowed), turns it back on, notices one that hears
+    nothing, and asks macOS whether a held key is still down (HoldWatch), since a release
+    can happen while the tap is off.
     """
+
+    LOOK_SECONDS = 0.5  # how often the tap thread looks after the tap
+    RETRY_SECONDS = 2.0  # and tries again for one macOS refused, or asks if a better is allowed
 
     def __init__(
         self,
@@ -279,6 +296,7 @@ class MacHotkeyListener(HotkeyListener):
         cancel_key: str | None = DEFAULT_MAC_CANCEL_KEY,
         note_key: str | None = DEFAULT_MAC_NOTE_KEY,
         shortcuts: dict[int, str] | None = None,
+        talk_button: str | None = None,
     ) -> None:
         # A note key the tap cannot name would reach the app as well as start a note: none then.
         note_keycode = _key_keycode(note_key) if note_key else None
@@ -292,14 +310,23 @@ class MacHotkeyListener(HotkeyListener):
             lock_key=lock_key,
             cancel_key=cancel_key,
             note_key=note_key if note_keycode is not None else None,
+            talk_button=talk_button,
         )
-        self._events: queue.Queue[KeyEvent | str] = queue.Queue()
+        self._events: queue.Queue[KeyEvent | str | None] = queue.Queue()
         self._tap_thread: threading.Thread | None = None
         self._tap_run_loop = None
         self._tap_ready = threading.Event()
         self._tap_error: str | None = None
         self._tap_listen_only = False
+        self._tap: Any = None  # the live tap; None while macOS allows none
+        self._tap_deaf = False
+        self._allowed = ""  # mac_keys.control_access() when the tap was made
+        self._weakest = 0  # _TAPS to skip: those macOS made and then told nothing
+        self._remake = False  # tap thread: make the tap again at the next look
         self._own_pid = os.getpid()
+        self._keys: mac_keys.RealKeys | None = None
+        self._watch: HoldWatch | None = None
+        self._silence: mac_keys.SilentTap | None = None
         self._down_modifiers: set[int] = set()
         # Tap-thread state, used to decide synchronously whether to swallow an event.
         self._hold_tokens = _binding_tokens(hold_key)
@@ -313,6 +340,10 @@ class MacHotkeyListener(HotkeyListener):
         self._transform_keys: dict[int, set[int]] = {}
         # keycode -> whether its key-down was queued, for swallowed keys awaiting key-up.
         self._swallowed: dict[int, bool] = {}
+        self._button_held = ""  # the talk button while it is down (Mouse_Back)
+        self._moved: float | None = None  # when the key being read moved
+        self._latest = 0.0  # the last such moment
+        self._known_on = 0.0  # when the tap was last seen to be on
 
     @property
     def tap_error(self) -> str | None:
@@ -322,6 +353,30 @@ class MacHotkeyListener(HotkeyListener):
     def tap_listen_only(self) -> bool:
         """True when macOS refused an active tap, so Space and shortcuts reach the app too."""
         return self._tap_listen_only
+
+    @property
+    def tap_state(self) -> str:
+        """working | partly (heard, not kept from the app) | off | unknown (not started)."""
+
+        if self._tap_thread is None:
+            return "unknown"
+        if self._tap is None or self._tap_deaf or not self._tap_thread.is_alive():
+            return "off"
+        return "partly" if self._tap_listen_only else "working"
+
+    @property
+    def running(self) -> bool:
+        """The keys are heard. The listener itself lives on without: it is waiting for macOS to
+        allow it."""
+        return super().running and self.tap_state in {"working", "partly"}
+
+    @property
+    def talk_button_reaches_apps(self) -> bool:
+        return self._tap_listen_only
+
+    def set_talk_button(self, button: str | None) -> None:
+        super().set_talk_button(button)
+        self._remake = True  # the tap asks macOS for mouse buttons only when one talks
 
     def recommendation(self) -> str:
         with self._lock:
@@ -350,27 +405,44 @@ class MacHotkeyListener(HotkeyListener):
             import Quartz
 
             Quartz.CFRunLoopStop(self._tap_run_loop)
+        self._events.put(None)
 
     def run_forever(self) -> None:
+        self._tap_ready.clear()
         self._tap_thread = threading.Thread(target=self._run_tap, daemon=True)
         self._tap_thread.start()
         self._tap_ready.wait(timeout=5)
         if self._tap_error:
-            LOG.warning("Hold hotkey listener is disabled: %s", self._tap_error)
-            return
+            LOG.warning("The talk key is off for now: %s", self._tap_error)
         while not self._stop.is_set():
             try:
-                event = self._events.get(timeout=self.poll_seconds)
+                event = self._events.get(timeout=self._until_tick())
             except queue.Empty:
                 event = None
-            if isinstance(event, str):
-                self._emit([HotkeyAction(event, time.monotonic())])
-            elif event is not None:
-                self._handle_event(event)
+            self._take(event)
             if self._tap_thread and not self._tap_thread.is_alive():
                 LOG.warning("Hold hotkey event tap stopped")
                 return
             self._tick()
+
+    def _take(self, event: KeyEvent | str | None) -> None:
+        """What the tap thread queued: a key's move, or a command by its name."""
+
+        if event == _RELEASE_UNKNOWN:
+            with self._lock:
+                actions = self.machine.release_unknown(time.monotonic())
+            self._emit(actions)
+        elif isinstance(event, str):
+            self._emit([HotkeyAction(event, time.monotonic())])
+        elif event is not None:
+            late = time.monotonic() - event.when
+            if late >= LATE_SECONDS and event.kind == KEY_PRESS and self._talks(event):
+                LOG.warning("The talk key was heard %.1f s late: this Mac is very busy", late)
+            self._handle_event(event)
+
+    def _talks(self, event: KeyEvent) -> bool:
+        names = {event.key, f"keycode:{event.keycode}"}
+        return bool(names & (self._hold_tokens | {self.machine.talk_button}))
 
     def _on_event(self, event_type: int, keycode: int, flags: int, autorepeat: bool) -> bool:
         """Queue a tap event; return True when the event must be swallowed.
@@ -408,6 +480,15 @@ class MacHotkeyListener(HotkeyListener):
                     self._swallowed[keycode] = False
                     self._events.put("decline_question")
                     return True
+                if (
+                    not autorepeat
+                    and keycode == self._cancel_keycode
+                    and not flags & _SHORTCUT_FLAGS
+                    and self.held_up()
+                ):
+                    # A dictation the pill asks where to paste: Esc leaves it in History. The app
+                    # gets the Esc too, since the user may be in the middle of something there.
+                    self._events.put("leave_held")
                 if (
                     not autorepeat
                     and (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ())
@@ -468,6 +549,8 @@ class MacHotkeyListener(HotkeyListener):
         modifier is released here instead.
         """
 
+        if self._button_held:
+            return True
         if not self._hold_tokens <= self._down_tokens:
             return False
         stale = [
@@ -488,12 +571,128 @@ class MacHotkeyListener(HotkeyListener):
             self._down_tokens.update((name, f"keycode:{keycode}"))
         else:
             self._down_tokens.difference_update((name, f"keycode:{keycode}"))
-        self._events.put(KeyEvent(kind, name, time.monotonic(), keycode))
+        self._events.put(KeyEvent(kind, name, self._moment(), keycode))
+
+    def _moment(self) -> float:
+        """When the key moved that is being read, or now for what no event told."""
+        return time.monotonic() if self._moved is None else self._moved
+
+    def _reading(self, stamp: int) -> None:
+        """The event about to be read moved a key at ``stamp``. On a busy Mac that can be a while
+        ago, and a hold read in one go with its release would pass for a tap."""
+
+        now = time.monotonic()
+        moved = mac_keys.moment(stamp, now)
+        # Never before what was already queued (a release found by asking has the time it was
+        # found), or a press could seem to come before the one it follows.
+        self._moved = self._latest = max(moved, min(self._latest, now))
+
+    def _on_button(self, event_type: int, number: int) -> bool:
+        """Queue the talk button's press or release; True when the app must not see it (a
+        browser would go back). Every other button is the app's alone."""
+
+        name = self.machine.talk_button
+        if event_type == _BUTTON_UP and self._button_held:
+            if number != _BUTTON_NUMBERS[self._button_held]:
+                return False
+            name, self._button_held = self._button_held, ""
+            self._events.put(KeyEvent(KEY_RELEASE, name, self._moment()))
+            return True
+        if event_type != _BUTTON_DOWN or name is None or number != _BUTTON_NUMBERS[name]:
+            return False
+        if self._capture_state == "waiting":
+            return False
+        self._button_held = name
+        self._events.put(KeyEvent(KEY_PRESS, name, self._moment()))
+        return True
+
+    # ---- keys let go unheard ------------------------------------------------------------
+
+    def _held(self) -> set[int]:
+        """The keys whose release Talkies is waiting for, as keycodes (tap thread)."""
+
+        held = {
+            code
+            for token in self._hold_tokens & self._down_tokens
+            if (code := _token_keycode(token)) is not None
+        }
+        held.update(code for code, queued in self._swallowed.items() if queued)
+        if self.shortcuts.active:
+            held.update(self._down_modifiers)
+        if self._button_held:
+            held.add(_BUTTON_CODE + _BUTTON_NUMBERS[self._button_held])
+        return held
+
+    def _is_down(self, code: int) -> bool | None:
+        assert self._keys is not None
+        if code >= _BUTTON_CODE:
+            return self._keys.button(code - _BUTTON_CODE)
+        return self._keys.down(code)
+
+    def _let_go(self, codes: set[int]) -> None:
+        for code in codes:
+            LOG.warning("A key was let go without the event tap hearing of it: released now")
+            if code >= _BUTTON_CODE:
+                name, self._button_held = self._button_held, ""
+                self._events.put(KeyEvent(KEY_RELEASE, name, time.monotonic()))
+                continue
+            self._down_modifiers.discard(code)
+            self._swallowed.pop(code, None)
+            self._queue(KEY_RELEASE, code)
+
+    def _after_gap(self) -> None:
+        """The tap was off for a moment, and whatever moved then went unheard."""
+
+        if self._watch is None or self._keys is None:
+            return
+        held = self._held()
+        for code in self._down_modifiers - held:  # nothing hangs on these: just keep them true
+            if self._keys.down(code) is False:
+                self._down_modifiers.discard(code)
+                self._queue(KEY_RELEASE, code)
+        if not held:
+            self._press_unheard()
+            return
+        gone, unsure = self._watch.after_gap(held)
+        self._let_go(gone)
+        if unsure:
+            # Nobody can say whether it is still held. Forget it here too, so the next press is a
+            # press; its recording goes on hands-free (HoldKeyStateMachine.release_unknown).
+            LOG.warning("The event tap was off while a key was held: going on hands-free")
+            self._events.put(_RELEASE_UNKNOWN)
+            for code in unsure:
+                self._down_modifiers.discard(code)
+                if code >= _BUTTON_CODE:
+                    self._button_held = ""
+                else:
+                    self._down_tokens -= {mac_key_name(code), f"keycode:{code}"}
+
+    def _press_unheard(self) -> None:
+        """The talk key went down while the tap was off and is still held: it is pressed now. Not
+        with another modifier down beside it, which makes it a shortcut's."""
+
+        assert self._keys is not None
+        codes = {_token_keycode(token) for token in self._hold_tokens}
+        others = set(_MODIFIER_GENERIC_FLAGS) - codes
+        if (
+            self._capture_state == "waiting"
+            or None in codes
+            or not all(self._keys.down(code) for code in codes)
+            or any(self._keys.down(code) for code in others)
+        ):
+            return
+        LOG.info("The talk key was pressed while the event tap was off: heard now")
+        for code in codes:
+            if code in _MODIFIER_GENERIC_FLAGS:
+                self._down_modifiers.add(code)
+            self._queue(KEY_PRESS, code)
 
     def _shortcut_command(self, keycode: int, flags: int) -> str | None:
         if flags & _SHORTCUT_FLAGS != _CONTROL_FLAG | _COMMAND_FLAG:
             return None
         return self._shortcuts.get(keycode)
+
+    # ---- the tap itself ------------------------------------------------------------
 
     def _run_tap(self) -> None:
         try:
@@ -502,87 +701,206 @@ class MacHotkeyListener(HotkeyListener):
             self._tap_error = "PyObjC (Quartz) is not installed"
             self._tap_ready.set()
             return
-        tap_box: list[object] = []
+        self._keys = mac_keys.RealKeys(
+            Quartz, shared=_MODIFIER_GENERIC_FLAGS, sides=_MODIFIER_FLAG_BITS
+        )
+        self._watch = HoldWatch(self._is_down)
+        self._silence = mac_keys.SilentTap(self._keys.modifiers_moved)
+        self._tap_run_loop = Quartz.CFRunLoopGetCurrent()
+        served = False  # a tap was there before this one, and only a moment has gone unheard
+        while not self._stop.is_set():
+            self._remake = False
+            self._allowed = mac_keys.control_access()
+            self._tap = self._make_tap(Quartz)
+            self._tap_ready.set()
+            if self._tap is None:
+                # Its making is the test: macOS's own answer can stay "no" until a restart.
+                served = False
+                self._stop.wait(self.RETRY_SECONDS)
+                continue
+            source = Quartz.CFMachPortCreateRunLoopSource(None, self._tap, 0)
+            Quartz.CFRunLoopAddSource(self._tap_run_loop, source, Quartz.kCFRunLoopCommonModes)
+            Quartz.CGEventTapEnable(self._tap, True)
+            self._known_on = time.monotonic()
+            if served:
+                self._after_gap()
+            served = True
+            try:
+                self._look_after(Quartz)
+            finally:
+                Quartz.CFRunLoopRemoveSource(
+                    self._tap_run_loop, source, Quartz.kCFRunLoopCommonModes
+                )
+                Quartz.CFMachPortInvalidate(self._tap)
+                self._tap = None
+
+    def _look_after(self, quartz: Any) -> None:
+        """Serve the tap until it has to be made again, or the listener stops."""
+
+        asked = time.monotonic()
+        while not self._stop.is_set() and not self._remake:
+            quartz.CFRunLoopRunInMode(quartz.kCFRunLoopDefaultMode, self.LOOK_SECONDS, False)
+            if not quartz.CGEventTapIsEnabled(self._tap):
+                quartz.CGEventTapEnable(self._tap, True)
+                if not quartz.CGEventTapIsEnabled(self._tap):
+                    self._log_off("macOS turned the key event tap off: making it again")
+                    return
+                self._log_off("macOS had turned the key event tap off: on again")
+                self._after_gap()
+            self._known_on = time.monotonic()
+            self._let_go(self._watch.look(self._held()))
+            self._check_hearing(quartz)
+            now = time.monotonic()
+            if now - asked >= self.RETRY_SECONDS:
+                asked = now
+                if self._better_tap_allowed() and not self._held():
+                    LOG.info("What macOS allows Talkies changed: making the key event tap again")
+                    self._weakest = 0
+                    return
+
+    def _log_off(self, what: str) -> None:
+        """Keys pressed in that time weren't heard, unless _after_gap found them still down."""
+
+        now = time.monotonic()
+        LOG.warning("%s, after at most %.1f s", what, now - self._known_on)
+        self._known_on = now
+
+    def _better_tap_allowed(self) -> bool:
+        """What Talkies may control has changed since the tap was made (an active tap whose
+        leave is taken away can hold up every key), or an active one is allowed and macOS gave
+        only a listening one."""
+
+        control = mac_keys.control_access()
+        if control != self._allowed:
+            return True
+        return self._tap_listen_only and control == "granted" and not self._weakest
+
+    def _check_hearing(self, quartz: Any) -> None:
+        """Notice a tap that hears nothing (macOS 27.3's limited grant, or a tap gone stale):
+        make it again, each time a kind that asks less of macOS, and say so meanwhile."""
+
+        watching = mac_keys.in_front(quartz.CGSessionCopyCurrentDictionary())
+        if not self._silence.deaf(watching=watching):
+            return
+        if not self._tap_deaf:
+            LOG.warning("Keys are moving and the event tap hears none of them")
+        self._tap_deaf = True
+        self._tap_error = (
+            "macOS isn't sending Talkies any key presses. In System Settings → Privacy & "
+            "Security, let Talkies control every app, not only chosen ones"
+        )
+        self._silence = mac_keys.SilentTap(self._keys.modifiers_moved)
+        if self._weakest < len(_TAPS) - 1:
+            self._weakest += 1
+            self._remake = True
+        else:
+            self._tell(self._tap_error)
+
+    def _make_tap(self, quartz: Any) -> Any:
+        """The strongest key event tap macOS allows, or None with tap_error saying what to do."""
 
         def callback(_proxy, event_type, event, _refcon):
             if event_type in (_TAP_DISABLED_BY_TIMEOUT, _TAP_DISABLED_BY_USER_INPUT):
-                if tap_box:
-                    Quartz.CGEventTapEnable(tap_box[0], True)
+                if self._tap is not None:
+                    quartz.CGEventTapEnable(self._tap, True)
+                    late = event_type == _TAP_DISABLED_BY_TIMEOUT
+                    self._log_off(
+                        "macOS had turned the key event tap off"
+                        + (", as Talkies didn't answer in time" if late else "")
+                        + ": on again"
+                    )
+                    try:
+                        self._after_gap()
+                    except Exception:
+                        LOG.exception("Could not read which keys are held")
                 return event
             try:
+                self._hear()
+                self._reading(quartz.CGEventGetTimestamp(event))
                 # Our own Command+V paste must reach the app untouched.
                 if (
-                    Quartz.CGEventGetIntegerValueField(event, _TAP_FIELD_SOURCE_PID)
+                    quartz.CGEventGetIntegerValueField(event, _TAP_FIELD_SOURCE_PID)
                     == self._own_pid
                 ):
                     return event
-                keycode = Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventKeycode)
+                if event_type in (_BUTTON_DOWN, _BUTTON_UP):
+                    number = quartz.CGEventGetIntegerValueField(
+                        event, quartz.kCGMouseEventButtonNumber
+                    )
+                    return None if self._on_button(int(event_type), int(number)) else event
+                keycode = quartz.CGEventGetIntegerValueField(event, quartz.kCGKeyboardEventKeycode)
                 autorepeat = bool(
-                    Quartz.CGEventGetIntegerValueField(event, Quartz.kCGKeyboardEventAutorepeat)
+                    quartz.CGEventGetIntegerValueField(event, quartz.kCGKeyboardEventAutorepeat)
                 )
                 swallow = self._on_event(
-                    int(event_type), int(keycode), int(Quartz.CGEventGetFlags(event)), autorepeat
+                    int(event_type), int(keycode), int(quartz.CGEventGetFlags(event)), autorepeat
                 )
             except Exception:
                 LOG.exception("Could not read a key event")
                 return event
+            finally:
+                self._moved = None
             return None if swallow else event
 
         mask = (
-            Quartz.CGEventMaskBit(_KEY_DOWN)
-            | Quartz.CGEventMaskBit(_KEY_UP)
-            | Quartz.CGEventMaskBit(_FLAGS_CHANGED)
+            quartz.CGEventMaskBit(_KEY_DOWN)
+            | quartz.CGEventMaskBit(_KEY_UP)
+            | quartz.CGEventMaskBit(_FLAGS_CHANGED)
         )
-        # The HID-level tap sees the Fn/Globe key before macOS acts on it, so swallowing a lone
-        # Fn there keeps the "Press 🌐 key to" action (the emoji picker by default) from
-        # firing. A session tap is too late for that: the picker opens even when the event is
-        # dropped. The HID tap needs Accessibility; the session tap is the fallback.
-        tap = None
-        for location in (Quartz.kCGHIDEventTap, Quartz.kCGSessionEventTap):
-            tap = Quartz.CGEventTapCreate(
-                location,
-                Quartz.kCGHeadInsertEventTap,
-                Quartz.kCGEventTapOptionDefault,
+        if self.machine.talk_button is not None:
+            mask |= quartz.CGEventMaskBit(_BUTTON_DOWN) | quartz.CGEventMaskBit(_BUTTON_UP)
+        for level, option in _TAPS[self._weakest :]:
+            listen_only = option == "ListenOnly"
+            tap = quartz.CGEventTapCreate(
+                getattr(quartz, f"kCG{level}EventTap"),
+                quartz.kCGHeadInsertEventTap,
+                getattr(quartz, f"kCGEventTapOption{option}"),
                 mask,
                 callback,
                 None,
             )
-            if tap is not None:
-                LOG.info(
-                    "Key event tap active at the %s level",
-                    "HID" if location == Quartz.kCGHIDEventTap else "session",
+            if tap is None:
+                continue
+            if listen_only and not self._tap_listen_only:
+                LOG.warning(
+                    "macOS refused an active key event tap (Accessibility permission?); "
+                    "only listening, so Fn+Space and Fn+N also type a space or an n"
                 )
-                break
-        if tap is None:
-            LOG.warning(
-                "macOS refused an active key event tap (Accessibility permission?); "
-                "falling back to listen-only, so Fn+Space and Fn+N also type a space or an n"
-            )
-            self._tap_listen_only = True
-            tap = Quartz.CGEventTapCreate(
-                Quartz.kCGSessionEventTap,
-                Quartz.kCGHeadInsertEventTap,
-                Quartz.kCGEventTapOptionListenOnly,
-                mask,
-                callback,
-                None,
-            )
-        if tap is None:
-            self._tap_error = (
-                "macOS refused the key event tap. Allow Input Monitoring for "
-                f"{_permission_subject()} in System Settings → Privacy & Security, "
-                "then restart Talkies"
-            )
-            self._tap_ready.set()
-            return
-        tap_box.append(tap)
-        source = Quartz.CFMachPortCreateRunLoopSource(None, tap, 0)
-        self._tap_run_loop = Quartz.CFRunLoopGetCurrent()
-        Quartz.CFRunLoopAddSource(self._tap_run_loop, source, Quartz.kCFRunLoopCommonModes)
-        Quartz.CGEventTapEnable(tap, True)
-        self._tap_ready.set()
-        while not self._stop.is_set():
-            Quartz.CFRunLoopRunInMode(Quartz.kCFRunLoopDefaultMode, 0.5, False)
+            LOG.info("Key event tap at the %s level%s", level, ", listening" * listen_only)
+            self._tap_listen_only = listen_only
+            if not self._tap_deaf:
+                self._tap_error = None
+            return tap
+        self._tap_error = (
+            f"macOS refused the key event tap. Allow Input Monitoring for {_permission_subject()} "
+            "in System Settings → Privacy & Security"
+        )
+        return None
+
+    def _hear(self) -> None:
+        if self._silence is not None:
+            self._silence.heard()
+        if self._tap_deaf:
+            self._tap_deaf, self._tap_error = False, None
+            self._tell("")
+
+
+# The taps to try, best first. The HID-level tap sees the Fn/Globe key before macOS acts on it, so
+# swallowing a lone Fn there keeps the "Press 🌐 key to" action (the emoji picker by default) from
+# firing. A session tap is too late for that: the picker opens even when the event is dropped. An
+# active tap ("Default") needs Accessibility; one that only listens needs Input Monitoring.
+_TAPS = (("HID", "Default"), ("Session", "Default"), ("Session", "ListenOnly"))
+LATE_SECONDS = 0.5  # a talk key heard this long after it moved is worth a line in the log
+_RELEASE_UNKNOWN = "release_unknown"  # queued by the tap thread for the listener's
+_BUTTON_CODE = 1000  # mouse buttons among keycodes: this plus the button's number
+
+
+def _token_keycode(token: str) -> int | None:
+    """A binding part's keycode: "Fn" is 63, "keycode:50" 50."""
+
+    if token.startswith("keycode:"):
+        return int(token.removeprefix("keycode:"))
+    return _key_keycode(token)
 
 
 def _permission_subject() -> str:
@@ -631,7 +949,8 @@ def fn_key_system_action(run=subprocess.run) -> str | None:
 
 
 def permissions(prompt: bool = False) -> dict[str, bool]:
-    """Report (and optionally request) the privacy permissions Talkies needs."""
+    """Report (and optionally request) the privacy permissions Talkies needs. Input Monitoring is
+    what macOS said when this process began; mac_keys.permission_state knows better."""
 
     try:
         import ApplicationServices
@@ -640,13 +959,15 @@ def permissions(prompt: bool = False) -> dict[str, bool]:
         return {"accessibility": False, "input_monitoring": False}
     if prompt:
         options = {ApplicationServices.kAXTrustedCheckOptionPrompt: True}
-        accessibility = bool(ApplicationServices.AXIsProcessTrustedWithOptions(options))
+        ApplicationServices.AXIsProcessTrustedWithOptions(options)
         input_monitoring = bool(Quartz.CGPreflightListenEventAccess())
         if not input_monitoring:
             input_monitoring = bool(Quartz.CGRequestListenEventAccess())
     else:
-        accessibility = bool(ApplicationServices.AXIsProcessTrusted())
         input_monitoring = bool(Quartz.CGPreflightListenEventAccess())
+    # Leave to control only chosen apps (macOS 27.3) counts as none: the keys Talkies posts are
+    # dropped, and a paste taken for done would be words lost.
+    accessibility = mac_keys.control_access(ApplicationServices) == "granted"
     return {"accessibility": accessibility, "input_monitoring": input_monitoring}
 
 

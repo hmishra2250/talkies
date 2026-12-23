@@ -7,7 +7,8 @@ function updateShortcuts() {
   if (!keys) return;
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
   const first = binding.split("+")[0];
-  const rows = [["Hold to dictate", "Speak while held; let go to paste", caps(binding), ""]];
+  const button = { back: "back", forward: "forward" }[S.settings?.options?.talk_button];
+  const rows = [["Hold to dictate", `Speak while held; let go to paste${button ? `. The mouse’s ${button} button does the same` : ""}`, caps(binding), ""]];
   if (mac()) {
     rows.push(
       ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
@@ -26,6 +27,9 @@ function updateShortcuts() {
   }
   for (const t of S.settings?.named_transforms || []) {
     if (t.key) rows.push([t.name, "With text selected: rewrites it. Held: listens, then rewrites what you said", caps(t.key), ""]);
+  }
+  for (const mode of S.modes?.modes || []) {
+    if (mode.key) rows.push([mode.name, "A mode. Held: dictates in it. Tapped: picks it for the next dictation", caps(mode.key), ""]);
   }
   keys.innerHTML = `<div class="sh"><h2>Keys</h2></div>
     <div class="grp">${rows

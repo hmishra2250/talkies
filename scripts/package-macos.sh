@@ -144,7 +144,7 @@ assemble_bundled_app(
 mv "$BUILD/python" "$APP/$PYREL"
 PY="$APP/$PYBIN"
 
-step "Talkies Window.app, Talkies Notifications.app, talkies-systap, talkies-calendar and talkies-ocr, in Contents/Helpers"
+step "Talkies Window.app, Talkies Notifications.app, talkies-mic, talkies-systap, talkies-calendar and talkies-ocr, in Contents/Helpers"
 "$PY" -I -B -c '
 import sys
 from pathlib import Path
@@ -159,6 +159,16 @@ from pathlib import Path
 from talkies.macos_notify import build_into
 build_into(Path(sys.argv[1]))
 ' "$APP/Contents/Helpers/Talkies Notifications.app"
+# The microphone (mic.py). It is signed with the app's entitlements below, audio-input included.
+mkdir -p "$BUILD/mic"
+cp src/talkies/native/mic.swift "$BUILD/mic/mic.swift"
+"$PY" -I -B -c '
+import subprocess, sys
+from pathlib import Path
+from talkies.systap import compile_command
+subprocess.run(compile_command("swiftc", Path(sys.argv[1]), Path(sys.argv[2]),
+                               target=f"arm64-apple-macos{sys.argv[3]}"), check=True)
+' "$BUILD/mic/mic.swift" "$APP/Contents/Helpers/talkies-mic" "$MIN_MACOS"
 mkdir -p "$BUILD/systap"
 cp src/talkies/native/systap.swift "$BUILD/systap/systap.swift"
 "$PY" -I -B -c '
@@ -211,9 +221,9 @@ $foreign"
   cp "$FFMPEG" "$APP/Contents/Helpers/ffmpeg"
   chmod 755 "$APP/Contents/Helpers/ffmpeg"
 else
-  # None needed: without a binary, Talkies records in-process with PyAV's LGPL FFmpeg
-  # libraries (talkies/capture.py). One found on PATH at run time is still preferred.
-  printf 'No ffmpeg bundled: Talkies records with PyAV in-process (pass --ffmpeg to bundle one).\n'
+  # None needed: Talkies records with its own helper, talkies-mic (talkies/mic.py). One found on
+  # PATH at run time records only when it is chosen in Settings.
+  printf 'No ffmpeg bundled: Talkies records with talkies-mic (pass --ffmpeg to bundle one).\n'
 fi
 
 step "Bytecode, compiled once (the signed bundle is never written to)"

@@ -3,7 +3,9 @@
 import inspect
 import logging
 import threading
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_service import FakeTranscriber, service
@@ -47,7 +49,7 @@ def test_an_idle_model_is_let_go_and_the_next_recording_loads_it(instance) -> No
     old = instance.transcriber
     assert instance.release_idle_model() is False  # used a moment ago
     assert instance.release_idle_model(now=LATER) is True
-    assert old.closed.is_set() and instance.transcriber is not old
+    assert old.closed.wait(5) and instance.transcriber is not old
     assert not instance.transcriber.loaded
     assert instance.release_idle_model(now=LATER) is False  # nothing left to let go
     assert instance.handle({"command": "start", "mode": "dictation"})["ok"]
@@ -58,16 +60,38 @@ def test_an_idle_model_is_let_go_and_the_next_recording_loads_it(instance) -> No
 def test_a_press_while_the_model_is_being_let_go_records_at_once(instance) -> None:
     old = instance.transcriber
     old.closing.clear()
-    letting_go = threading.Thread(target=instance.release_idle_model, args=(LATER,))
-    letting_go.start()
-    while instance.transcriber is old:
-        pass
+    # The thread that answers commands calls this: a model slow to let go must not hold it up.
+    assert instance.release_idle_model(now=LATER) is True
+    assert not old.closed.is_set()
     started = instance.handle({"command": "start", "mode": "dictation"})
     assert started["state"] == "recording" and not old.closed.is_set()
     assert instance.transcriber.did_load.wait(5)  # the new one, without waiting for the old
     old.closing.set()
-    letting_go.join(5)
+    assert old.closed.wait(5)
     assert instance.handle({"command": "stop"})["text"] == "hello\nworld"
+
+
+def test_the_log_says_so_once_the_memory_is_back(instance, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="talkies.daemon")
+    ended = threading.Event()
+
+    class Ending(threading.Thread):
+        def __init__(self) -> None:
+            super().__init__(target=ended.wait, args=(5,), daemon=True)
+            self.start()
+
+    old = instance.transcriber
+    old.close = Ending  # a model in a process of its own: the thread that ends it
+    said = lambda: "Released the idle speech model's memory" in caplog.text  # noqa: E731
+    assert instance.release_idle_model(now=LATER) is True
+    time.sleep(0.1)
+    assert not said()
+    ended.set()
+    for _ in range(500):
+        if said():
+            break
+        time.sleep(0.01)
+    assert said()
 
 
 def test_a_press_just_before_keeps_the_model(instance, monkeypatch) -> None:
@@ -87,7 +111,7 @@ def test_a_press_just_before_keeps_the_model(instance, monkeypatch) -> None:
 def test_nothing_is_let_go_under_work(instance, busy: str) -> None:
     old = instance.transcriber
     if busy == "saving":
-        instance._finishing = object()
+        instance._finishing.append(SimpleNamespace(transcriber=None))
     elif busy == "write-up":
         instance._writing_up.add(7)
     elif busy == "voices":
@@ -105,7 +129,7 @@ def test_a_meeting_model_goes_with_it(instance) -> None:
     instance.transcriber.loaded = False
     instance._meeting = (("key",), daemon.MeetingEngine(engine, lambda: instance.transcriber))
     assert instance.release_idle_model(now=LATER) is True
-    assert engine.closed.is_set() and instance._meeting is None
+    assert engine.closed.wait(5) and instance._meeting is None
 
 
 def test_a_call_under_way_no_longer_keeps_the_model(instance) -> None:

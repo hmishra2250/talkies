@@ -44,7 +44,7 @@ macOS or later.
    - **Input Monitoring**: for hearing the hold key.
 
    The menu shows which permissions are missing and opens the right pane in System Settings.
-   After allowing Accessibility or Input Monitoring, quit Talkies and open it again.
+   Accessibility and Input Monitoring take effect a couple of seconds after they are allowed.
 5. **The speech model.** It is not in the app. The first time, Talkies' Home page shows
    **Download the speech model** with its size (Parakeet v3 on Apple Silicon, about 2.5 GB) and a
    Download button, and the menu bar has **Download Speech Model…**. The download shows its
@@ -67,18 +67,24 @@ macOS or later.
 ### ffmpeg
 
 Talkies records the microphone through AVFoundation and, for meetings, the speaker side from
-`talkies-systap`, in one of two ways, chosen when the service starts (`audio.recorder`, or
+`talkies-systap`, in one of three ways, chosen when the service starts (`audio.recorder`, or
 `TALKIES_RECORDER`; `"auto"` by default):
 
-- an `ffmpeg` process, when an `ffmpeg` executable is on `PATH`;
-- otherwise, in-process with PyAV (`capture.py`), whose wheel ships LGPL FFmpeg libraries with
-  the AVFoundation input. It writes the same WAV the ffmpeg command writes.
+- `talkies-mic`, the packaged microphone helper (`native/mic.swift`, `mic.py`). This is `"auto"`;
+- in-process with PyAV (`capture.py`), whose wheel ships LGPL FFmpeg libraries with the
+  AVFoundation input. It stands in where there is no helper;
+- an `ffmpeg` process, only when it is chosen. FFmpeg's AVFoundation input keeps one waiting
+  buffer and overwrites it, so on a Mac the program loses 11 to 13% of all sound, and PyAV some
+  when the process is busy.
 
-So a packaged app without an ffmpeg executable still records. Transcribing files does not use
+So a packaged app needs no ffmpeg executable to record. `talkies-mic` needs the
+`com.apple.security.device.audio-input` entitlement, which the script gives every executable.
+To check a packaged one without a microphone, `talkies-mic --test tone --seconds 2 | wc -c`
+prints 64000. Transcribing files does not use
 ffmpeg either; PyAV decodes those with its own LGPL libraries.
 
 The launcher puts `Contents/Helpers` first on `PATH`, so an ffmpeg packaged there is the one
-Talkies uses. Pass a self-contained build with `--ffmpeg /path/to/ffmpeg`. The script refuses:
+Talkies uses when it is chosen. Pass a self-contained build with `--ffmpeg /path/to/ffmpeg`. The script refuses:
 
 - a build that loads libraries from outside the system, as Homebrew's does;
 - a build made with `--enable-nonfree`, which cannot be redistributed.
@@ -92,8 +98,8 @@ Homebrew's ffmpeg is not suitable for any Mac but this one:
 - it loads 27 dylibs from `/opt/homebrew`;
 - it is built for the macOS it was installed on.
 
-Without a packaged ffmpeg, the app uses one on `PATH` (`brew install ffmpeg`) if there is one,
-and records with PyAV if there isn't.
+Without a packaged ffmpeg, choosing it uses the one on `PATH` (`brew install ffmpeg`); where there
+is none, Settings doesn't offer it.
 
 ### Developer ID and notarization
 

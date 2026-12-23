@@ -8,6 +8,7 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+from mac_keyboard import eventually
 
 from talkies.audio import AudioError
 from talkies.config import Config, config_dir, load_config
@@ -21,7 +22,7 @@ class FakeRecorder:
 
     def start(self, path: Path, *, include_system_audio: bool = False) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"RIFF" + b"0" * 100)
+        path.write_bytes(b"RIFF" + b"0" * 32 + b"data" + b"0" * 64)  # some sound, at once
         self.path = path
         self.system_audio = include_system_audio
 
@@ -111,6 +112,7 @@ class FakeInjector:
 
 class FakeHotkeys:
     running = True
+    talk_button_reaches_apps = False
 
     def __init__(self) -> None:
         self.hold_key = "Control_R"
@@ -452,7 +454,7 @@ def test_daemon_shutdown_finishes_an_active_recording(tmp_path, monkeypatch) -> 
             stopped.append(True)
             return tmp_path / "x.wav"
 
-    service = SimpleNamespace(active=object(), recorder=Recorder())
+    service = SimpleNamespace(active=object(), recorder=Recorder(), _capture_lock=threading.RLock())
     daemon = Daemon.__new__(Daemon)
     daemon.service = service
     daemon._finish_active_recording()
@@ -474,7 +476,7 @@ def test_daemon_survives_a_client_that_hangs_up_before_the_reply(monkeypatch) ->
 
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid())
     daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(handle=lambda request: {"ok": True, "state": "idle"})
+    daemon.service = SimpleNamespace(begin=lambda request: {"ok": True, "state": "idle"})
     assert daemon._serve_connection(_HungUpConnection()) == {"ok": True, "state": "idle"}
 
 
@@ -706,7 +708,7 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
     requests: list[dict[str, object]] = []
 
     class Listener:
-        def __init__(self, callback, *, hold_key: str) -> None:
+        def __init__(self, callback, *, hold_key: str, talk_button: str) -> None:
             self.callback = callback
             self.machine = SimpleNamespace(locked=True)
 
@@ -714,7 +716,7 @@ def test_hotkey_start_reports_whether_the_key_is_locked(monkeypatch) -> None:
     monkeypatch.setattr("talkies.daemon.XInputHotkeyListener", Listener)
     monkeypatch.setenv("DISPLAY", ":0")
     monkeypatch.setenv("XDG_SESSION_TYPE", "x11")
-    fake_service = SimpleNamespace(config=Config(), handle=requests.append)
+    fake_service = SimpleNamespace(config=Config(), begin=requests.append)
     listener = Daemon(service=fake_service)._create_hotkey_listener()
     listener.callback("start")
     listener.machine.locked = False
@@ -964,8 +966,8 @@ def test_auto_mode_records_the_call_and_saves_when_it_ends(tmp_path: Path, monke
     instance.check_meetings()  # gone: noticed
     event = instance.check_meetings()
     assert event is None or event.kind == "ended"
-    assert instance.active is None  # stopped and saved
-    assert instance.store.search(mode="meeting")
+    assert instance.active is None  # stopped, and then saved
+    assert eventually(lambda: instance.store.search(mode="meeting"))
 
 
 def test_detection_off_does_nothing(tmp_path: Path, monkeypatch) -> None:
@@ -1169,8 +1171,8 @@ def test_a_recording_the_user_started_stops_when_its_call_ends(tmp_path: Path, m
     sense.on = False
     instance.check_meetings()
     instance.check_meetings()
-    assert instance.active is None  # stopped and saved with the call
-    assert instance.store.search(mode="meeting")
+    assert instance.active is None  # stopped with the call, and then saved
+    assert eventually(lambda: instance.idle) and instance.store.search(mode="meeting")
     assert not any("Something went wrong" in str(note) for note in notes)
 
 
@@ -1211,15 +1213,14 @@ def test_auto_mode_records_once_talkies_is_free(tmp_path: Path, monkeypatch) -> 
     instance.handle({"command": "stop"})
     instance.check_meetings()
     assert instance.active and instance.active.mode == "meeting"
-    # Busy when the call ends: the stop waits for the next poll instead of being lost.
-    instance._operation_lock.acquire()
-    sense.on = False
-    instance.check_meetings()
-    instance.check_meetings()
-    assert instance.active is not None
-    instance._operation_lock.release()
-    instance.check_meetings()
-    assert instance.active is None
+    # Busy when the call ends: the recording ends with it, and is saved when it is its turn.
+    with instance._operation_lock:
+        sense.on = False
+        instance.check_meetings()
+        instance.check_meetings()
+        assert instance.active is None and not instance.idle
+    assert eventually(lambda: instance.idle)
+    assert instance.store.recent(1)[0]["mode"] == "meeting"
 
 
 def test_leaving_auto_drops_a_call_waiting_to_be_recorded(tmp_path: Path, monkeypatch) -> None:
@@ -1250,7 +1251,7 @@ def test_a_recording_detection_started_still_stops_when_the_setting_changes(
     instance.check_meetings()
     instance.check_meetings()
     assert instance.active is None  # started without the user, so stopped without them too
-    assert instance.store.search(mode="meeting")
+    assert eventually(lambda: instance.store.search(mode="meeting"))
 
 
 def test_a_private_meeting_is_never_handed_to_an_assistant(tmp_path: Path, monkeypatch) -> None:
@@ -1526,6 +1527,7 @@ def test_a_dictation_stops_at_its_limit_after_a_countdown(tmp_path: Path, monkey
     assert active.warning == "Stopping in 20 s"
     instance.check_recording(now=begun + 120)
     assert instance.active is None
+    assert eventually(lambda: instance.idle)
     assert instance.injector.value == "hello\nworld"  # transcribed and pasted, not lost
     # Notes have no limit, and 0 turns it off.
     instance.handle({"command": "start", "mode": "note"})
@@ -1665,7 +1667,7 @@ def test_compare_with_another_model_then_use_it(tmp_path: Path, monkeypatch) -> 
 def test_command_mode_rewrites_the_selection_with_a_local_model(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from talkies.writeup import LocalModel
+    from talkies.writeup import LocalModel, command_prompt
 
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "hey can u send the doc"
@@ -1687,7 +1689,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert done["ok"] and done["instruction"] == "Make this more formal."
     assert done["text"] == "Could you please send the document?"  # the fence is dropped
     assert instance.injector.value == "Could you please send the document?"  # pasted over it
-    assert asked[0][2] == "Instruction: Make this more formal.\n\nText:\nhey can u send the doc"
+    assert asked[0][2] == command_prompt("Make this more formal.", "hey can u send the doc")
     assert not recording.exists()  # the spoken instruction is not kept
     row = instance.store.get(done["transcript_id"])
     assert row["mode"] == "command" and row["status"] == "pasted"
@@ -1695,7 +1697,7 @@ def test_command_mode_rewrites_the_selection_with_a_local_model(
     assert metadata["instruction"] == "Make this more formal." and metadata["selection_chars"] == 22
 
 
-def _command_model(monkeypatch) -> list[str]:
+def _command_model(monkeypatch, answer: str) -> list[str]:
     from talkies.writeup import LocalModel
 
     asked: list[str] = []
@@ -1704,7 +1706,7 @@ def _command_model(monkeypatch) -> list[str]:
         lambda *_a: LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3"),
     )
     monkeypatch.setattr(
-        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or "UP"
+        "talkies.daemon.chat", lambda _local, _system, prompt, **_k: asked.append(prompt) or answer
     )
     return asked
 
@@ -1717,7 +1719,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance = service(tmp_path, monkeypatch)
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS + "the tail"
     instance.transcriber.transcribe = lambda _path: ("Make this uppercase.", {})
-    asked = _command_model(monkeypatch)
+    asked = _command_model(monkeypatch, "A" * COMMAND_SELECTION_CHARS)
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     # Cutting the selection would let the reply replace the tail the model never saw.
@@ -1729,7 +1731,7 @@ def test_command_mode_refuses_a_selection_longer_than_the_model_is_given(
     instance.injector.copy_selection = lambda: "a" * COMMAND_SELECTION_CHARS
     instance.handle({"command": "start", "mode": "command"})
     assert instance.handle({"command": "stop"})["ok"]
-    assert asked[0].endswith("a" * COMMAND_SELECTION_CHARS)
+    assert "a" * COMMAND_SELECTION_CHARS in asked[0]
 
 
 def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
@@ -1741,13 +1743,13 @@ def test_command_mode_does_not_paste_into_an_app_that_came_to_the_front(
     instance.injector = RefusingInjector(FocusChanged(FOCUS_CHANGED))
     instance.injector.copy_selection = lambda: "hey can u send the doc"
     instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
-    _command_model(monkeypatch)
+    _command_model(monkeypatch, "Could you send the document?")
     instance.handle({"command": "start", "mode": "command"})
     done = instance.handle({"command": "stop"})
     assert done["ok"] is False and "clipboard" in done["error"]
-    assert done["status"] == "saved" and done["text"] == "UP"
+    assert done["status"] == "saved" and done["text"] == "Could you send the document?"
     row = instance.store.get(done["transcript_id"])  # the result is kept in History
-    assert row["text"] == "UP" and row["status"] == "saved"
+    assert row["text"] == "Could you send the document?" and row["status"] == "saved"
 
     # The real paste asks the injector to keep to the app the command started in.
     instance = service(tmp_path, monkeypatch)
@@ -2846,7 +2848,9 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     made: dict[str, object] = {}
 
     class Listener:
-        def __init__(self, callback, *, hold_key: str, note_key: str | None) -> None:
+        def __init__(
+            self, callback, *, hold_key: str, note_key: str | None, talk_button: str
+        ) -> None:
             self.callback = callback
             made["note_key"] = note_key
             self.machine = SimpleNamespace(locked=True)
@@ -2855,7 +2859,7 @@ def test_the_mac_note_key_reaches_the_daemon_as_a_note(monkeypatch) -> None:
     monkeypatch.setattr(macos, "MacHotkeyListener", Listener)
     monkeypatch.setattr(macos, "permissions", lambda prompt=False: {"accessibility": True})
     config = Config()
-    fake_service = SimpleNamespace(config=config, handle=requests.append)
+    fake_service = SimpleNamespace(config=config, begin=requests.append)
     listener = Daemon(service=fake_service)._create_hotkey_listener()
     assert made["note_key"] == "n"
     listener.callback("record_note")
@@ -2936,7 +2940,7 @@ def test_the_socket_refuses_another_user(monkeypatch) -> None:
     sent: list[bytes] = []
     monkeypatch.setattr(daemon_module, "peer_uid", lambda connection: os.getuid() + 1)
     daemon = Daemon.__new__(Daemon)
-    daemon.service = SimpleNamespace(handle=handled.append)
+    daemon.service = SimpleNamespace(begin=handled.append)
     connection = SimpleNamespace(
         recv=lambda size: b'{"command": "paste_last"}\n', sendall=sent.append
     )
@@ -3586,6 +3590,29 @@ def test_a_failed_transcription_stores_the_recording_length(tmp_path: Path, monk
     assert 1.0 <= failed["duration_seconds"] < 1.2
 
 
+@pytest.mark.parametrize("mode", ["meeting", "note"])
+def test_a_no_to_the_microphone_question_is_said_while_it_records(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    notes: list[tuple[str, str]] = []
+    monkeypatch.setattr("talkies.daemon.publish", lambda _event: None)
+    monkeypatch.setattr(
+        "talkies.daemon.notify", lambda title, body="", **_k: notes.append((title, body))
+    )
+    instance.recorder.endings = []
+    instance.handle({"command": "start", "mode": mode})
+    begun = instance.active.started_at.timestamp()
+    instance.recorder.refusal = "Not allowed. Turn it on in Settings."
+    instance.recorder.endings.append({"input": "microphone", "at": None, "error": "refused"})
+    instance.check_recording(now=begun + 2.0)
+    instance.check_recording(now=begun + 3.0)
+    said = [body for title, body in notes if title == "Talkies can’t use the microphone"]
+    going_on = " The call is still being recorded." if mode == "meeting" else ""
+    assert said == ["Not allowed. Turn it on in Settings." + going_on]
+    assert not [title for title, _ in notes if title == "Your microphone stopped"]
+
+
 def test_a_meeting_says_when_the_microphone_stopped(tmp_path: Path, monkeypatch) -> None:
     from datetime import datetime
 
@@ -3709,7 +3736,7 @@ def test_failure_after_capture_registers_one_retryable_meeting(tmp_path, monkeyp
         )
     response = instance.handle({"command": "stop"})
     assert not response["ok"]
-    assert instance.active is None and instance._finishing is None
+    assert instance.active is None and instance._finishing == []
     (row,) = instance.store.search()
     assert row["status"] == "failed" and Path(row["audio_path"]) == path
     assert path.exists() and row["duration_seconds"] == 3
@@ -3888,7 +3915,7 @@ def test_zoom_meet_limits_automatic_recording_to_selected_apps(
         instance.check_meetings()
         instance.check_meetings()
         assert instance.active is None
-        assert instance.store.search(mode="meeting")
+        assert eventually(lambda: instance.store.search(mode="meeting"))
     else:
         assert instance.active is None
         assert states[-1]["action"] == "record_meeting"

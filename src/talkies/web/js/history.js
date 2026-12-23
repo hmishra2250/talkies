@@ -71,7 +71,7 @@ function histRow(item, { selectable = false, link = false } = {}) {
   // A word the dictionary corrected is underlined here as in the pane.
   const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
   const html = diff && diff.pairs.length ? diff.html : esc(text);
-  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}`;
+  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}${item.mode === "command" && item.metadata?.guard ? " · not pasted" : ""}`;
   const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
   const attrs = selectable
     ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
@@ -152,7 +152,7 @@ function detailCard(item) {
       <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
       ${recoveryDetails(item)}
       ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
-      ${inputsEnded(item)}${discarded}${player(item)}
+      ${inputsEnded(item)}${audioMissing(item)}${discarded}${player(item)}
       <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
   }
   // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
@@ -178,9 +178,10 @@ function detailCard(item) {
     ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
     : "";
   if (item.metadata?.transform) note += rewriteNote(item, busy);
+  note += modeNote(item);
   if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
   if (item.mode === "command" && item.metadata?.instruction) {
-    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.</p>`;
+    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.${item.metadata.guard ? ` It wasn’t pasted: ${heldReason(item.metadata.guard)}.` : ""}</p>`;
   }
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
@@ -194,7 +195,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -223,6 +224,13 @@ function inputsEnded(item) {
   }).join("");
 }
 
+// Sound that never reached the file (shortfall.py): the words are those of the rest.
+function audioMissing(item) {
+  const m = item.metadata?.audio_missing;
+  if (!m || !(m.missing_seconds > 0)) return "";
+  return `<p class="why">About ${esc(fmtSeconds(m.missing_seconds))} of this recording’s ${esc(fmtSeconds(m.recorded_seconds))} was never captured, so some words may be missing.</p>`;
+}
+
 // A dictation the local model rewrote for its app (not one pasted as spoken, or put back).
 function rewritten(item) {
   const t = item.metadata?.transform;
@@ -236,16 +244,35 @@ function rewriteNote(item, busy) {
   const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
   let what;
   let buttons = again;
+  if (t.fallback && t.guard) return heldCard(item, busy, again);
   if (t.fallback) {
     what = `Pasted as spoken: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
   } else if (t.undone) {
-    what = `${t.kind === "polish" ? "Polished" : t.kind === "transform" ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
+    what = `${t.kind === "polish" ? "Polished" : t.name ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
   } else {
-    const how = t.kind === "polish" ? "polished this" : t.kind === "transform" ? `applied ${esc(t.name)} to this` : `rewrote this for ${app}`;
+    const how = t.kind === "polish" ? "polished this" : t.name ? `applied ${esc(t.name)} to this` : `rewrote this for ${app}`;
     what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.`;
     buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
   }
   return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;
+}
+
+// Why the edit check held a version back, as part of a sentence.
+function heldReason(guard) {
+  const reason = String(guard?.reason || "the edit didn’t hold up");
+  return esc(reason.charAt(0).toLowerCase() + reason.slice(1));
+}
+
+// The model's version was held back (edit_guard.py) and the words as spoken were pasted: both are
+// here, the words it added underlined and those it lost struck through, to use anyway.
+function heldCard(item, busy, again) {
+  const t = item.metadata.transform;
+  const version = typeof t.proposed === "string" ? t.proposed : "";
+  if (!version) return `<p class="why">Kept your words: ${heldReason(t.guard)}.</p><div class="acts" style="margin:0 0 12px">${again}</div>`;
+  const diff = wordDiff(t.original || "", version, { removed: true });
+  return `<div class="side-note"><p class="note"><b>Kept your words</b>: ${heldReason(t.guard)}. ${esc(t.model || "The local model")} wrote:</p>
+    <div class="txt" style="margin:0">${diff ? diff.html : esc(version)}</div>
+    <div class="acts" style="margin:0"><button type="button" class="btn" data-action="xform-use"${busy ? " disabled" : ""}>Use this version</button>${again}</div></div>`;
 }
 
 // Edited by voice after it was pasted ("change Tuesday to Wednesday"): what was said, and the
@@ -286,7 +313,8 @@ function shadowCard(item) {
   if (s.same) return `<p class="why">${who}: same as pasted.</p>`;
   // Words only added or only left out count too, as when comparing speech models.
   const diff = wordDiff(item.text || "", s.text, { removed: true });
-  return `<div class="side-note"><p class="note">${who}</p><div class="txt" style="margin:0">${diff ? diff.html : esc(s.text)}</div><button type="button" class="btn" data-action="copy-shadow">${svg("copy")}Copy</button></div>`;
+  const held = s.guard ? `: Talkies would have kept your words, because ${heldReason(s.guard)}.` : "";
+  return `<div class="side-note"><p class="note">${who}${held}</p><div class="txt" style="margin:0">${diff ? diff.html : esc(s.text)}</div><button type="button" class="btn" data-action="copy-shadow">${svg("copy")}Copy</button></div>`;
 }
 
 /* Run the recording through another installed model, beside what was written */

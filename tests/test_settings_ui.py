@@ -92,12 +92,12 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         for key in fields & offered:
             assert section_of(key) == name, key  # saved where it is read from
     # The tables of entries, each with a page or group of its own: the Dictionary, Snippets,
-    # Style by app, Rewrite by app and Transforms (their shortcuts with them).
-    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms"}
+    # Style by app, Rewrite by app, Transforms (their shortcuts with them) and Modes.
+    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms", "modes"}
     tables |= {"transform_keys"}
     assert set(Config.__annotations__) - set(sections) == tables
     script = dashboard.web_script()
-    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms"):
+    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms", "modes"):
         assert f'"/api/{route}"' in script, route
 
 
@@ -129,6 +129,8 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         ("edit_provider_model", "haiku"),
         ("cloud_edit_timeout_seconds", 60),
         ("note_key", "m"),
+        ("talk_button", "back"),
+        ("talk_button", "off"),
         ("restore_clipboard", False),
         ("keep_note_audio", False),
         ("keep_meeting_audio", False),
@@ -244,6 +246,9 @@ def test_the_hold_key_and_note_key_change_the_running_listener(tmp_path: Path, m
     class Listener:
         note = "n"
 
+        def set_talk_button(self, button):
+            self.button = button
+
         def set_note_key(self, key):
             if key == "1":
                 raise ValueError("1 is not a key Talkies can use for voice notes")
@@ -252,6 +257,8 @@ def test_the_hold_key_and_note_key_change_the_running_listener(tmp_path: Path, m
     instance.hotkeys = Listener()
     assert _set(instance, "note_key", "M")["value"] == "m"
     assert instance.hotkeys.note == "m"
+    assert _set(instance, "talk_button", "forward")["value"] == "forward"
+    assert instance.hotkeys.button == "forward"
     assert _set(instance, "note_key", "")["ok"] is True and instance.hotkeys.note is None
     refused = _set(instance, "note_key", "1")
     assert "can use for voice notes" in refused["error"] and load_config().behavior.note_key == ""
@@ -278,7 +285,7 @@ let settings = { replacements: [], snippets: [], notes_provider: "local",
     dictation_audio_retention_days: 14, max_dictation_minutes: 10,
     clipboard_restore_delay_ms: 350, transform_timeout_seconds: 4,
     model_idle_timeout_seconds: 1800, notes_model_url: "", notes_model: "",
-    notes_provider_model: "", note_key: "n" } };
+    notes_provider_model: "", talk_button: "off", note_key: "n" } };
 H.routes["/api/settings"] = () => ({ ok: true, settings });
 H.routes["/api/options"] = ({ body }) => {
   const where = body.key in settings.switches ? "switches" : "options";
@@ -343,6 +350,37 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
         {"key": "dictation_audio_retention_days", "value": 90},
     ]
     assert result["detection"] == "auto" and result["retention"] == "90"
+
+
+@needs_node
+def test_a_mouse_button_that_talks_is_chosen_and_said(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await loadSettings();
+S.hotkey = { binding: "Control_R", available: true, talk_button_reaches_apps: false };
+go("settings");
+await H.advance(0);
+const before = { button: chosen("talk_button"), warned: page().includes("gets the click too") };
+change("talk_button", "back", false);
+await H.advance(0);
+const sent = H.sent("/api/options").map((r) => r.body);
+S.hotkey = { ...S.hotkey, talk_button_reaches_apps: true };  // Wayland
+updatePage();
+const warned = page().includes("gets the click too");
+go("shortcuts");
+await H.advance(0);
+const keys = nodes.page.querySelector('[data-region="keys"]').innerHTML;
+return { before, sent, warned, listed: keys.includes("The mouse’s back button does the same") };
+""",
+    )
+    assert result == {
+        "before": {"button": "off", "warned": False},
+        "sent": [{"key": "talk_button", "value": "back"}],
+        "warned": True,
+        "listed": True,
+    }
 
 
 @needs_node
@@ -715,6 +753,19 @@ change("sample_rate", "48000", true);
 await H.advance(0);
 return { before, sent: H.sent("/api/options").map((r) => r.body) };
 """
+
+
+@needs_node
+def test_settings_warns_of_the_ffmpeg_program_on_a_mac_only(tmp_path: Path) -> None:
+    look = """
+const row = (recorder) => optionRows({ recorder }, ["recorder"]).join("");
+return { ffmpeg: row("ffmpeg"), auto: row("auto") };
+"""
+    warning = "the ffmpeg program loses about a tenth of what you say"
+    mac = run_page(tmp_path, PAGE + look, search="?shell=native")
+    assert warning in mac["ffmpeg"] and warning not in mac["auto"]
+    linux = run_page(tmp_path, PAGE + look, search="?skin=gnome")
+    assert warning not in linux["ffmpeg"] and "keeps every sample" not in linux["auto"]
 
 
 @needs_node

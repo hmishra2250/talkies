@@ -19,6 +19,10 @@ standard input (never on its command line, which every user of the computer can 
 is part of it), loads it, then answers one request at a time until its input closes. A message is a
 line of JSON; one that carries audio is followed by its float32 samples at 16 kHz. Audio and words
 pass through these pipes only, and the child logs to the service's own log.
+
+A child that hangs (in a GPU's driver, say) would keep every later dictation waiting, so each
+request has a limit, set by the length of its audio and far above what a busy computer needs. A
+child that goes over it is ended, and the request goes to a new one, once.
 """
 
 from __future__ import annotations
@@ -27,16 +31,18 @@ import contextlib
 import json
 import logging
 import os
+import select
 import signal
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import asdict
 from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO
 
-from . import parakeet, transcriber
+from . import outbound, parakeet, speech_model, transcriber
 from .config import TranscriptionConfig
 from .platform import python_command
 from .transcriber import ModelUnavailableError, TranscriptionError
@@ -45,6 +51,11 @@ LOG = logging.getLogger(__name__)
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"  # the service's (cli.py)
 STOP_SECONDS = 5  # for a child told to end, before it is killed
+# Limits, for a computer at its worst. On 2026-12-23, with load averages of 40 to 60, a model took
+# up to 37 s to be ready and 5 s of speech up to 12 s to transcribe.
+LOAD_SECONDS = 180.0
+ANSWER_SECONDS = 60.0  # for any request, and for each second of its audio:
+ANSWER_PER_SECOND = 10.0
 
 
 def make_transcriber(
@@ -58,7 +69,8 @@ def make_transcriber(
 
 
 class ProcessEnded(TranscriptionError):
-    """The child ended before it answered (killed for its memory, a crash in the GPU's driver)."""
+    """The child ended before it answered (killed for its memory, a crash in the GPU's driver), or
+    was ended because it never did."""
 
 
 class EngineProcess:
@@ -79,7 +91,7 @@ class EngineProcess:
     @property
     def loaded(self) -> bool:
         process = self._process
-        return process is not None and process.poll() is None
+        return process is not None and not self._closed and process.poll() is None
 
     @property
     def config(self) -> TranscriptionConfig:
@@ -96,12 +108,27 @@ class EngineProcess:
         with self._lock:
             self._ensure()
 
-    def transcribe(self, audio_path: Path) -> tuple[str, dict[str, object]]:
-        text, metadata = self._ask({"op": "transcribe", "path": str(audio_path)})
+    def transcribe(
+        self, audio_path: Path, *, language: str | None = None
+    ) -> tuple[str, dict[str, object]]:
+        """``language``: this recording's (its mode's), in place of the one in Settings."""
+
+        request = {"op": "transcribe", "path": str(audio_path), "language": language}
+        text, metadata = self._ask(request, seconds=_seconds(audio_path))
         return text, metadata
 
-    def transcribe_samples(self, samples: Any) -> list[tuple[float, float, str]]:
-        return [tuple(segment) for segment in self._ask({"op": "samples"}, samples)]
+    def transcribe_samples(
+        self, samples: Any, *, language: str | None = None
+    ) -> list[tuple[float, float, str]]:
+        asked = {"op": "samples", "language": language}
+        return [tuple(segment) for segment in self._ask(asked, samples)]
+
+    def in_language(self, language: str) -> Any:
+        """See transcriber.in_language, which the child asks about its own engine: that may not
+        be the one planned here, and one that isn't told a language transcribes as it always
+        does."""
+
+        return transcriber.InLanguage(self, language)
 
     @property
     def transcribe_words(self) -> Any:
@@ -116,34 +143,53 @@ class EngineProcess:
             tuple(segment) for segment in self._ask({"op": "words", "careful": careful}, samples)
         ]
 
-    def close(self) -> None:
-        """End the child, after what it is transcribing: all of its memory is free again."""
+    def close(self) -> threading.Thread:
+        """Let the model go, for good. Returns at once: what the child is still transcribing is
+        waited for, and a child that doesn't end is killed, on the thread returned."""
 
+        self._closed = True
+        ending = threading.Thread(target=self._end, name="talkies-model-end", daemon=True)
+        ending.start()
+        return ending
+
+    def _end(self) -> None:
         with self._lock:
-            self._closed = True
             process, self._process = self._process, None
         if process is not None:
             _stop(process)
 
     # ---- the child --------------------------------------------------------------------------
 
-    def _ask(self, request: dict[str, Any], samples: Any = None) -> Any:
+    def _ask(self, request: dict[str, Any], samples: Any = None, *, seconds: float = 0.0) -> Any:
         import numpy as np
 
-        audio = b"" if samples is None else np.asarray(samples, dtype="<f4").tobytes()
+        audio = b""
+        if samples is not None:
+            audio = np.asarray(samples, dtype="<f4").tobytes()
+            seconds = len(audio) / 4 / 16000
+        message = json.dumps({**request, "bytes": len(audio)}).encode() + b"\n" + audio
+        limit = ANSWER_SECONDS + ANSWER_PER_SECOND * seconds
         with self._lock:
-            self._ensure()
+            process = self._ensure()
             try:
-                return self._exchange({**request, "bytes": len(audio)}, audio)
+                return self._exchange(process, message, limit)
             except ProcessEnded as exc:
                 # The recording is still here: once more, with a new child.
                 LOG.warning("%s; starting it again", exc)
-                self._ensure()
-                return self._exchange({**request, "bytes": len(audio)}, audio)
+                self._process = None
+            process = self._ensure()
+            try:
+                return self._exchange(process, message, limit)
+            except ProcessEnded:
+                self._process = None
+                raise
 
-    def _ensure(self) -> None:
-        if self.loaded:
-            return
+    def _ensure(self) -> subprocess.Popen[bytes]:
+        """The child, with its model loaded; started if there is none."""
+
+        process = self._process
+        if process is not None and process.poll() is None:
+            return process
         if self._closed:
             raise TranscriptionError("This speech model was let go")
         started = time.perf_counter()
@@ -152,32 +198,38 @@ class EngineProcess:
             python_command("talkies.engine_process"),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
+            bufsize=0,
         )
+        assert process.stdin is not None
+        os.set_blocking(process.stdin.fileno(), False)  # a child that reads nothing: see _talk
+        # A model still to be fetched (transcription.offline off) takes as long as it takes.
+        config = self._planned.config
+        here = config.offline or speech_model.on_disk(config.model)
         try:
-            self._exchange(self._asked, process=process)
+            message = json.dumps(self._asked).encode() + b"\n"
+            self._exchange(process, message, LOAD_SECONDS if here else None)
         except Exception:
             _stop(process)
             raise
         self._process = process
         LOG.info("The speech model's process was ready in %.1f s", time.perf_counter() - started)
+        return process
 
     def _exchange(
-        self,
-        message: dict[str, Any],
-        audio: bytes = b"",
-        *,
-        process: subprocess.Popen[bytes] | None = None,
+        self, process: subprocess.Popen[bytes], message: bytes, limit: float | None
     ) -> Any:
-        child = process or self._process
-        assert child is not None and child.stdin is not None and child.stdout is not None
-        line = b""
-        with contextlib.suppress(OSError):  # it ended: said below
-            child.stdin.write(json.dumps(message).encode() + b"\n" + audio)
-            child.stdin.flush()
-            line = child.stdout.readline()
-        if not line.endswith(b"\n"):
-            _stop(child)
-            raise ProcessEnded(f"The speech model’s process ended ({child.returncode})")
+        """Send ``message``; the child's answer, within ``limit`` seconds (None: however long)."""
+
+        try:
+            line = _talk(process, message, limit)
+        except TimeoutError:
+            _stop(process, now=True)
+            raise ProcessEnded(f"The speech model didn’t answer in {limit:.0f} s") from None
+        except OSError:  # it ended before it had read everything
+            line = b""
+        if not line:
+            _stop(process)
+            raise ProcessEnded(f"The speech model’s process ended ({process.returncode})")
         answer = json.loads(line)
         self._state = answer.get("state") or self._state
         if "error" in answer:
@@ -186,13 +238,57 @@ class EngineProcess:
         return answer["result"]
 
 
+def _talk(process: subprocess.Popen[bytes], message: bytes, limit: float | None) -> bytes:
+    """Write ``message``, then read one line; b"" if the child ended first. Never blocks past
+    ``limit``, not even on a child that can't be killed (stuck in a driver)."""
+
+    assert process.stdin is not None and process.stdout is not None
+    to, back = process.stdin.fileno(), process.stdout.fileno()
+    deadline = None if limit is None else time.monotonic() + limit
+
+    def ready(pipe: int, event: int) -> None:
+        poll = select.poll()
+        poll.register(pipe, event)
+        left = None if deadline is None else max(0.0, deadline - time.monotonic()) * 1000
+        if not poll.poll(left):
+            raise TimeoutError
+
+    rest = memoryview(message)
+    while rest:
+        ready(to, select.POLLOUT)
+        with contextlib.suppress(BlockingIOError):  # less room than it said: look again
+            rest = rest[os.write(to, rest[: 1 << 16]) :]
+    line = bytearray()
+    while not line.endswith(b"\n"):
+        ready(back, select.POLLIN)
+        read = os.read(back, 1 << 16)
+        if not read:
+            return b""
+        line += read
+    return bytes(line)
+
+
+def _seconds(audio_path: Path) -> float:
+    """At least how long a recording is, for the limit: from its size, 16 kHz mono in a WAV and
+    a very low bit rate in anything else."""
+
+    try:
+        size = audio_path.stat().st_size
+    except OSError:
+        return 0.0  # the child says what is wrong with it
+    return size / (32000 if audio_path.suffix.lower() == ".wav" else 2000)
+
+
 def _has(engine: Any, name: str) -> bool:
     return getattr(engine, name, None) is not None
 
 
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    """End a child by closing its input; kill one that doesn't."""
+def _stop(process: subprocess.Popen[bytes], *, now: bool = False) -> None:
+    """End a child by closing its input; kill one that doesn't, or at once with ``now``. One stuck
+    in a driver outlives even that until the driver lets go: it is left behind, not waited for."""
 
+    if now:
+        process.kill()
     for pipe in (process.stdin, process.stdout):
         if pipe is not None:
             with contextlib.suppress(OSError):
@@ -201,7 +297,10 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=STOP_SECONDS)
     except subprocess.TimeoutExpired:
         process.kill()
-        process.wait()
+        try:
+            process.wait(timeout=STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            LOG.error("The speech model's process (%d) can't be ended", process.pid)
 
 
 # ---- in the child -----------------------------------------------------------------------------
@@ -214,10 +313,17 @@ def serve(requests: BinaryIO, replies: BinaryIO) -> None:
     if not line:
         return
     asked = json.loads(line)
+    config = TranscriptionConfig(**asked["config"])
     engine = None
     try:
+        # What hears everything said has no network, but to fetch a model that isn't here yet
+        # when the user lets it (transcription.offline off). The one that loads, which may stand
+        # in for the one wanted.
+        loads = transcriber.resolve_model(config, strict=asked["strict"])
+        if config.offline or speech_model.on_disk(loads):
+            outbound.stay_here()
         engine = transcriber.make_transcriber(
-            TranscriptionConfig(**asked["config"]),
+            config,
             fallback=asked["fallback"],
             strict=asked["strict"],
         )
@@ -241,6 +347,7 @@ def serve(requests: BinaryIO, replies: BinaryIO) -> None:
 
 
 def _run(engine: Any, request: dict[str, Any], audio: bytes) -> Any:
+    engine = transcriber.in_language(engine, request.get("language") or "")
     if request["op"] == "transcribe":
         return engine.transcribe(Path(request["path"]))
     import numpy as np
@@ -271,6 +378,7 @@ def _answer(
 
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    outbound.guard()  # until serve knows whether the model is here
     # Ctrl-C in a terminal reaches the whole group; the service ends this by closing its input.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     # Answers go to the original output; anything a library prints goes to the log.

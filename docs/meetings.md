@@ -106,6 +106,13 @@ the recording stopped (0 bytes after 3 s from a PulseAudio source, and on macOS)
 nothing to read live and the live transcript filled in only at the end. Earlier measurements
 used a simulated writer and missed this.
 
+On a Mac each side comes from a helper of its own, `talkies-mic` and `talkies-systap`, and each
+says when its first sample was captured, on one clock. The side that began later gets silence
+until then (`capture.Mixer.place`), so the same moment is at the same place on both. Before, the
+two were joined first sample to first sample, and since the call's capture starts at once and a
+microphone takes a while to open, the call came late by that much. Neither helper waits for
+whoever reads it: `talkies-mic` holds over 20 seconds, `talkies-systap` ten minutes.
+
 Known limits: if the user talks over the other side, the label follows whoever is louder; a
 quiet mic plus loud speakers can mislabel. Echo cancellation (macOS voice processing) would
 help; so would de-duplicating text heard on both channels.

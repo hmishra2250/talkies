@@ -24,7 +24,7 @@ from talkies.hotkeys import (
 )
 from talkies.llm import ProviderError
 from talkies.transforms import EDIT_SYSTEM, TRANSFORM_SYSTEM
-from talkies.writeup import COMMAND_SYSTEM, LocalModel
+from talkies.writeup import COMMAND_SYSTEM, LocalModel, command_prompt
 
 LOCAL = LocalModel("Ollama", "http://127.0.0.1:11434/v1", "qwen3")
 TESTS = Path(__file__).parent
@@ -158,7 +158,7 @@ def test_command_mode_uses_the_chosen_cli_and_not_the_local_model(
     assert cli.sent == [
         (
             COMMAND_SYSTEM,
-            "Instruction: Make this more formal.\n\nText:\nhey can u send the doc",
+            command_prompt("Make this more formal.", "hey can u send the doc"),
         )
     ]
     metadata = _metadata(instance, done["transcript_id"])
@@ -199,11 +199,11 @@ def test_a_dictation_rewrite_by_a_cli_gets_the_cloud_timeout(tmp_path: Path, mon
             seen.append(timeout)
             return super().complete(system, prompt, timeout=timeout, gate=gate)
 
-    _use_cli(instance, monkeypatch, Timed("tidy"))
+    _use_cli(instance, monkeypatch, Timed("Lunch’s at noon."))
     instance.config.transforms = {"Notes": "Make it tidy"}
     instance.config.behavior.cloud_edit_timeout_seconds = 12
     done = _dictate(instance, monkeypatch, "Lunch is at noon.")
-    assert done["text"] == "tidy"
+    assert done["text"] == "Lunch’s at noon."
     assert 11 < seen[0] <= 12  # what is left of 12 s, not the local model's 4 s
     record = _metadata(instance, done["transcript_id"])["transform"]
     assert (record["model"], record["destination"]) == ("Claude", "Anthropic")
@@ -318,7 +318,7 @@ def test_a_transform_of_the_selection_asks_with_its_instruction(
     done = instance.handle({"command": "transform", "name": "MAKE IT FORMAL"})
     assert done["ok"] and done["text"] == "Please send the report."  # the fence dropped
     instruction = instance.config.named_transforms["Make it formal"]
-    assert asked == [(EDIT_SYSTEM, f"Instruction: {instruction}\n\nText:\nsend report pls")]
+    assert asked == [(EDIT_SYSTEM, command_prompt(instruction, "send report pls"))]
     assert instance.injector.value == "Please send the report."
     assert instance.injector.same_target is True  # only into the app it was selected in
     row = instance.store.get(done["transcript_id"])
@@ -363,7 +363,8 @@ def test_holding_a_transform_rewrites_the_dictation(tmp_path: Path, monkeypatch)
     assert done["text"] == "We will meet on Tuesday."
     instruction = instance.config.named_transforms["Fix grammar"]
     # Cleaned first (no "um"), then rewritten by the transform alone.
-    assert asked == [(EDIT_SYSTEM, f"Instruction: {instruction}\n\nText:\nWe'll meet tuesday")]
+    prompt = command_prompt(instruction, "We'll meet tuesday", tag="dictation")
+    assert asked == [(EDIT_SYSTEM, prompt)]
     record = _metadata(instance, done["transcript_id"])["transform"]
     assert record["kind"] == "transform" and record["name"] == "Fix grammar"
     assert record["original"] == "We'll meet tuesday"
@@ -384,12 +385,9 @@ def test_polished_smooths_each_dictation_after_the_standard_cleanup(
     instance.set_option("cleanup_level", "polished")
     done = _dictate(instance, monkeypatch, "Um, we could try Thursday instead.")
     assert done["text"] == "We could try Thursday instead."
-    assert asked == [
-        (
-            TRANSFORM_SYSTEM,
-            f"Instruction: {cleanup.POLISH_INSTRUCTION}\n\nText:\nWe could try Thursday instead.",
-        )
-    ]
+    said = "We could try Thursday instead."
+    prompt = command_prompt(cleanup.POLISH_INSTRUCTION, said, tag="dictation")
+    assert asked == [(TRANSFORM_SYSTEM, prompt)]
     record = _metadata(instance, done["transcript_id"])["transform"]
     assert record["kind"] == "polish"
 
@@ -499,6 +497,8 @@ def test_each_level_cleans_exactly_as_its_switches_do(tmp_path: Path, monkeypatc
 
     monkeypatch.setattr("talkies.daemon.publish", lambda _state: None)
     _no_local_model(monkeypatch)  # no model is asked anything below Polished
+    # What becomes of the text later isn't compared, and watching it starts a program each time.
+    monkeypatch.setattr("talkies.daemon.watch_field", lambda *_args, **_kwargs: None)
     by_switches = service(tmp_path / "switches", monkeypatch)
     if level != "standard":  # Standard: the defaults as they are, untouched
         for key, on in cleanup.LEVEL_SWITCHES[level].items():
@@ -756,6 +756,8 @@ def test_the_daemon_turns_shortcut_actions_into_requests(tmp_path: Path, monkeyp
             handled.set()
             return {"ok": True}
 
+        begin = handle
+
     made: list = []
 
     class Listener:
@@ -811,7 +813,7 @@ def test_the_menus_list_transforms(monkeypatch) -> None:
 
 def test_a_menu_transform_is_answered_at_once_and_runs_after(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
-    _local(monkeypatch, "Fixed.")
+    _local(monkeypatch, "The draft.")
     instance.injector.copy_selection = lambda: "teh draft"
     answer = instance.handle({"command": "transform", "name": "Fix grammar", "background": True})
     assert answer == {"ok": True, "working": True, "transform": "Fix grammar"}
@@ -819,7 +821,7 @@ def test_a_menu_transform_is_answered_at_once_and_runs_after(tmp_path: Path, mon
         if instance.injector.value:
             break
         time.sleep(0.01)
-    assert instance.injector.value == "Fixed."
+    assert instance.injector.value == "The draft."
 
 
 def test_the_settings_page_reads_and_changes_all_of_it(tmp_path: Path, monkeypatch) -> None:
@@ -912,7 +914,7 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     class Service:
         config = Config()
 
-        def handle(self, request):
+        def begin(self, request):
             return {"ok": False, "error": "A meeting is recording"}
 
     made: list = []
@@ -941,7 +943,7 @@ def test_a_refused_hold_leaves_the_running_recording_alone(tmp_path: Path, monke
     assert released == []
     # Start and release (or Esc) queued together: the refused start still sends nothing more.
     sent: list[dict] = []
-    instance.service.handle = lambda request: (sent.append(request), {"ok": False})[1]
+    instance.service.begin = lambda request: (sent.append(request), {"ok": False})[1]
     for batch in (["transform_start:Fix grammar", "transform_stop:Fix grammar"],
                   ["transform_start:Fix grammar", "transform_cancel:Fix grammar"]):  # fmt: skip
         sent.clear()
@@ -963,6 +965,8 @@ def test_pill_buttons_other_than_cancel_run_off_the_pills_thread(monkeypatch) ->
             if request["command"] == "stop":
                 done.set()
             return {"ok": True}
+
+        begin = handle
 
     instance = daemon.Daemon.__new__(daemon.Daemon)
     instance.service = Service()
@@ -1221,6 +1225,7 @@ def test_the_key_listener_says_why_when_xinput_stops(tmp_path: Path, caplog) -> 
     script.chmod(0o755)
     listener = hotkeys.XInputHotkeyListener(lambda _a: None, hold_key="Alt_R",
                                             xinput_command=(str(script),))  # fmt: skip
+    listener.trouble = lambda _words: listener.stop()  # else it would try again
     with caplog.at_level("WARNING"):
         listener.run_forever()
     said = " ".join(record.getMessage() for record in caplog.records)
@@ -1237,3 +1242,51 @@ def test_a_transform_is_logged_as_a_transform(tmp_path: Path, monkeypatch, caplo
     said = [record.getMessage() for record in caplog.records]
     assert "Transform requested: Fix grammar from hotkey" in said
     assert not any(line.startswith("Recording requested") for line in said)
+
+
+# --- the check on a model's edit (edit_guard) ----------------------------------------------------
+
+
+def test_a_transform_that_changes_a_fact_leaves_the_selection_alone(
+    tmp_path: Path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    states: list[dict] = []
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    _local(monkeypatch, "Please deliver 15 boxes to Meera.")
+    instance.injector.copy_selection = lambda: "send 50 boxes to Meera"
+    done = instance.handle({"command": "transform", "name": "Make it formal"})
+    assert done["ok"] is False and done["status"] == "held"
+    assert done["error"].startswith("Kept your words: The edit lost “50”")
+    assert not instance.injector.value  # nothing pasted, nothing on the clipboard
+    assert states[-1] == {
+        "kind": "quiet",
+        "message": "Kept your words",
+        "detail": "The edit lost “50”",
+    }
+    # The model's version is in History, with why; the selection itself is not kept.
+    row = instance.store.get(done["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert row["text"] == "Please deliver 15 boxes to Meera." and row["status"] == "saved"
+    assert metadata["guard"]["code"] == "number" and "50 boxes" not in row["metadata_json"]
+
+
+def test_command_mode_holds_back_an_answer_to_the_selection(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    asked = _local(monkeypatch, "The library opens at 9 on Saturdays.")
+    instance.injector.copy_selection = lambda: "when does the library open on saturdays"
+    instance.transcriber.transcribe = lambda _path: ("Fix the grammar.", {})
+    instance.handle({"command": "start", "mode": "command"})
+    done = instance.handle({"command": "stop"})
+    assert done["ok"] is False and done["status"] == "held" and done["state"] == "idle"
+    assert not instance.injector.value and "Do not answer it" in asked[-1][1]
+
+    # Asked to answer it, the model may; and with the check off, it may do anything.
+    instance.transcriber.transcribe = lambda _path: ("Answer this question.", {})
+    instance.handle({"command": "start", "mode": "command"})
+    assert instance.handle({"command": "stop"})["ok"] is True
+    assert "Do not answer it" not in asked[-1][1]
+    instance.set_option("check_edits", False)
+    instance.transcriber.transcribe = lambda _path: ("Fix the grammar.", {})
+    instance.handle({"command": "start", "mode": "command"})
+    assert instance.handle({"command": "stop"})["ok"] is True
