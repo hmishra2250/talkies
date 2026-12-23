@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from . import edits, modes, nano, questions
 from .audio import AudioError
 from .cleanup import CleanupProfile
+from .edit_guard import KEPT
 from .injector import AccessibilityRequired, InjectionError
 from .recording import (
     MIC_SILENT,
@@ -756,6 +757,8 @@ def _announce_dictation(
     if fallback:
         # The rewrite didn't happen: the pill says the text went in as spoken, and why.
         verb = "Pasted as spoken" if route.paste else "Copied as spoken"
+        if rewrite is not None and rewrite.held:
+            verb = KEPT  # the model answered, but its version is no edit (edit_guard)
         run.notify(verb, fallback, urgency="low")
         run.publish({"kind": "done", "message": verb, "detail": fallback, **undo})
         return

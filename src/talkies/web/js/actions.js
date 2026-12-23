@@ -175,7 +175,9 @@ async function transformItem(item, action) {
     const response = await sendJson(`/api/transcripts/${item.id}/transform`, "POST", { action });
     replaceItem(response.item);
     S.insights.clear();
-    showToast(action === "retry" ? "Rewritten again" : "Back as you said it");
+    const t = response.item?.metadata?.transform;
+    if (action === "retry" && t?.fallback && t.guard) showToast("Kept your words again");
+    else showToast({ retry: "Rewritten again", use: "Using the model’s version" }[action] || "Back as you said it");
   });
 }
 

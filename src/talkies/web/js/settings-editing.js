@@ -145,7 +145,7 @@ function shadowGroup(settings) {
   }
   const counts = settings.shadow;
   if (counts && (saved || counts.compared)) {
-    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different</span></span></div>`);
+    rows.push(`<div class="fr"><span><span class="s">This week: ${fmt(counts.compared || 0)} compared, ${fmt(counts.different || 0)} different${counts.held ? `, ${fmt(counts.held)} the check would hold back` : ""}</span></span></div>`);
   }
   const never = "Private dictations and meetings never have one.";
   const note = !saved
@@ -219,6 +219,7 @@ function editGroup(settings) {
   } else {
     const chosen = choices.find((choice) => choice.id === settings.edit_provider && choice.consent);
     if (chosen) rows.push(`<div class="fr"><span><span class="s">${esc(chosen.consent)}</span></span></div>`, ...optionRows(settings.options || {}, ["edit_provider_model"]));
+    rows.push(...switchRows(settings.switches || {}, "editing"));
   }
   const note =
     (settings.edit_provider || "local") === "local"

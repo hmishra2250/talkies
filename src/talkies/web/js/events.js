@@ -465,8 +465,9 @@ async function onClick(event) {
       if (item) await transformItem(item, "undo_edit");
       break;
     case "xform-undo":
+    case "xform-use":
     case "xform-retry":
-      if (item) await transformItem(item, action === "xform-undo" ? "undo" : "retry");
+      if (item) await transformItem(item, action.slice("xform-".length));
       break;
     case "capture":
       await startCapture(target);

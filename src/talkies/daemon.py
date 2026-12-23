@@ -102,6 +102,7 @@ from .config import (
     write_dashboard_token,
 )
 from .dashboard import DashboardHandle, start_dashboard
+from .edit_guard import KEPT, Verdict, contract_for, judge
 from .engine_process import make_transcriber
 from .finishing import app_label, words_label
 from .hotkeys import HotkeyListener, XInputHotkeyListener
@@ -3023,11 +3024,13 @@ class TalkiesService:
                 gate=edit.gate,
                 system=EDIT_SYSTEM if explicit else TRANSFORM_SYSTEM,
                 record=extra,
+                guard=behavior.check_edits,
             )
         if result.fallback:
-            LOG.info(
-                "Not rewritten for %s: %s", app, result.metadata.get("error") or result.fallback
-            )
+            why = result.metadata.get("error") or result.fallback
+            if result.held:
+                why = f"held back ({result.metadata['guard']['code']})"  # the reason quotes words
+            LOG.info("Not rewritten for %s: %s", app, why)
         return result
 
     # ---- editing text with a model ------------------------------------------------------------
@@ -3142,9 +3145,31 @@ class TalkiesService:
             raise ValueError("The model gave no answer")
         return reply, who
 
+    def _judge(self, instruction: str, selection: str, reply: str) -> tuple[str, Verdict]:
+        """Whether a model's edit may replace the selection (edit_guard); the check is a
+        setting."""
+
+        reply, verdict = judge(instruction, selection, reply)
+        return reply, verdict if self.config.behavior.check_edits else Verdict()
+
+    def _kept_selection(self, verdict: Verdict, reply: str, transcript_id: int) -> dict[str, Any]:
+        """The selection left as it is: the model's version is no edit of it. History has it."""
+
+        LOG.info("The edit was held back (%s)", verdict.code)
+        publish({"kind": "quiet", "message": KEPT, "detail": verdict.reason})
+        notify(KEPT, f"{verdict.reason}. The model’s version is in History", urgency="low")
+        return {
+            "ok": False,
+            "error": f"{KEPT}: {verdict.reason}. The model’s version is in History",
+            "text": reply,
+            "transcript_id": transcript_id,
+            "status": "held",
+        }
+
     def transform_transcript(self, transcript_id: int, action: str) -> dict[str, Any]:
-        """From History: put a rewritten dictation back as it was said ("undo"), or ask the
-        local model to rewrite it again ("retry"), with the app's instruction as it is now."""
+        """From History: put a rewritten dictation back as it was said ("undo"), ask the model
+        to rewrite it again ("retry"), with the app's instruction as it is now, or use the
+        version that was held back when it was said ("use")."""
 
         row = self.store.get(transcript_id)
         if row is None:
@@ -3165,6 +3190,13 @@ class TalkiesService:
         original = record["original"]
         if action == "undo":
             text, record = original, {**record, "undone": True}
+        elif action == "use":
+            # The version the check held back, which the user has read and wants.
+            if not record.get("guard") or not isinstance(record.get("proposed"), str):
+                raise ValueError("There is no other version of that dictation")
+            text = record["proposed"]
+            record = {key: value for key, value in record.items() if key != "fallback"}
+            record = {**record, "used": True, "undone": False}
         elif action == "retry":
             kind = record.get("kind")
             held = own = None
@@ -3197,6 +3229,10 @@ class TalkiesService:
                 profile=own,
             )
             assert result is not None
+            if result.held and (record.get("fallback") or record.get("undone")):
+                # Held back again: the text stays as spoken, beside the newest version.
+                self.store.update_metadata(transcript_id, {"transform": result.metadata})
+                return {"ok": True, "transcript_id": transcript_id, "text": original}
             if result.fallback:
                 # The row keeps what it had: a failed retry changes nothing.
                 return {"ok": False, "error": f"Not rewritten: {result.fallback}"}
@@ -3320,7 +3356,7 @@ class TalkiesService:
                 return
             try:
                 done = self.transform_selection(name, edit=edit)
-                if not done.get("ok") and done.get("status") != "cancelled":
+                if not done.get("ok") and done.get("status") not in {"cancelled", "held"}:
                     notify(f"{name} didn’t run", str(done.get("error") or ""), urgency="normal")
             except Exception:
                 LOG.exception("Transform %s failed", name)
@@ -3378,7 +3414,10 @@ class TalkiesService:
             return {"ok": False, "error": message}
         try:
             result, who = self._edit_text(
-                EDIT_SYSTEM, command_prompt(instruction, selection), label=name, edit=edit
+                EDIT_SYSTEM,
+                command_prompt(instruction, selection, answers=contract_for(instruction).free),
+                label=name,
+                edit=edit,
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
@@ -3388,6 +3427,7 @@ class TalkiesService:
             notify(f"{name} didn’t run", message, urgency="critical")
             publish({"kind": "error", "message": "Not changed", "detail": message[:60]})
             return {"ok": False, "error": message}
+        result, verdict = self._judge(instruction, selection, result)
         timing = {"total": round(time.perf_counter() - clock, 3)}
         metadata = {
             "transform_name": name,
@@ -3395,6 +3435,7 @@ class TalkiesService:
             "selection_chars": len(selection),
             **who,
             "timing": timing,
+            **({} if verdict.ok else {"guard": verdict.record()}),
         }
         transcript_id = self.store.save(
             mode="command",
@@ -3406,6 +3447,8 @@ class TalkiesService:
             duration_seconds=(datetime.now().astimezone() - started_at).total_seconds(),
             app_name=app,
         )
+        if not verdict.ok:
+            return self._kept_selection(verdict, result, transcript_id)
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
@@ -4429,7 +4472,9 @@ class TalkiesService:
         heard = time.perf_counter() - clock
         try:
             result, who = self._edit_text(
-                COMMAND_SYSTEM, command_prompt(instruction, selection), label="Working on it"
+                COMMAND_SYSTEM,
+                command_prompt(instruction, selection, answers=contract_for(instruction).free),
+                label="Working on it",
             )
         except EditCancelled:
             publish({"kind": "quiet", "message": "Cancelled", "detail": "Nothing changed"})
@@ -4447,12 +4492,14 @@ class TalkiesService:
                     {"kind": "error", "message": "The model didn’t answer", "detail": message[:60]}
                 )
             return {**empty, "ok": False, "error": message}
+        result, verdict = self._judge(instruction, selection, result)
         timing = {"instruction": round(heard, 3), "total": round(time.perf_counter() - clock, 3)}
         metadata = {
             "instruction": instruction,
             "selection_chars": len(selection),
             **who,
             "timing": timing,
+            **({} if verdict.ok else {"guard": verdict.record()}),
         }
         transcript_id = self.store.save(
             mode="command",
@@ -4464,6 +4511,8 @@ class TalkiesService:
             duration_seconds=(datetime.now().astimezone() - active.started_at).total_seconds(),
             app_name=active.app_name,
         )
+        if not verdict.ok:
+            return {**empty, **self._kept_selection(verdict, result, transcript_id)}
         error = None
         self._typed = None  # the app's text changed: no spoken edit of the dictation before
         paste = self.config.behavior.paste
