@@ -818,11 +818,14 @@ def _set_aside(run: Finish, words: Words, transcript_id: int, delivery: Delivery
 
 
 def _fitted(run: Finish, words: Words, route: Route) -> str:
-    """The text as it is pasted: to fit the words around the cursor, if Settings says so. What
-    History keeps is the dictation by itself."""
+    """The text as it is pasted: to fit the words around the cursor, if Settings says so, and
+    never in Exact mode. What History keeps is the dictation by itself."""
 
     behavior = run.service.config.behavior
     if not (behavior.fit_cursor and route.paste) or route.forward:
+        return words.text
+    chosen = run.active.chosen
+    if chosen is not None and chosen.mode.level == "exact":
         return words.text
     keep = [*run.service.config.replacements.values(), *run.service._context_terms(run.active)]
     injector = run.service.injector

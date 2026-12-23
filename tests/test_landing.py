@@ -395,6 +395,16 @@ def test_off_or_unread_the_words_go_in_as_they_are(tmp_path, monkeypatch, on, ar
     assert desk.text == {("42", "one", "body"): "The plan is ready."}
 
 
+def test_exact_mode_leaves_the_words_as_they_were_spoken(tmp_path, monkeypatch) -> None:
+    instance, desk, _pills = _desk(tmp_path, monkeypatch, "follow", "The plan is ready.")
+    instance.config.behavior.fit_cursor = True
+    desk.around = ("I think", "")
+    instance.handle({"command": "start", "mode": "dictation", "dictation_mode": "Exact"})
+    assert instance.active.chosen.mode.level == "exact"
+    assert instance.handle({"command": "stop"})["status"] == "pasted"
+    assert desk.text == {("42", "one", "body"): "The plan is ready."}
+
+
 # ---- many moves at random -----------------------------------------------------------------------
 
 

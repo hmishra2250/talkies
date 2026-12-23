@@ -96,13 +96,28 @@ place from the pill is never sent. On Wayland an app can't be brought to the fro
 **Paste here** is offered there. The plain pill used where GTK is missing has room for **Paste
 here** alone.
 
+If you begin another dictation in a second app while the first is still being transcribed, the
+first one's words never go into that second app, whichever of the three you chose. While you are
+there they are left on the clipboard and in History, and the pill says "Copied, not pasted". If
+you are anywhere else when they are ready, they go where you chose.
+
+When the words can't be pasted, Talkies says so instead of calling them pasted, and they are in
+History:
+
+- On a Mac without the Accessibility permission they are left on the clipboard as well.
+- While a Mac's screen is locked, nothing is pasted and the clipboard stays as it was.
+- On Linux with X11, when no app asks for the text after the paste key, the pill says "Couldn't
+  paste" and the words stay on the clipboard. Plain xterm does this: it has no Ctrl+Shift+V unless
+  you give it one. Talkies can only tell when it puts your clipboard back afterwards.
+
 These are off until you turn them on:
 
 - **Fits your words around the cursor** (`behavior.fit_cursor`): in the middle of a sentence, a
   dictation loses its capital and gains a space before it, and its full stop goes when the
   sentence carries on after it. Only common words lose the capital: names and identifiers keep
   theirs. The text either side of the cursor is read as it is pasted and isn't stored; where it
-  can't be read, and in terminals, nothing changes. History keeps the dictation as it was.
+  can't be read, in terminals and in Exact mode, nothing changes. History keeps the dictation as
+  it was.
 - **Keeps long dictations readable in coding agents** (`behavior.readable_terminals`): Claude Code
   and Codex show a long paste as "[Pasted text]", which you can't check before sending. In a
   terminal, a long dictation goes in as pieces of up to 700 characters, about a third of a second
