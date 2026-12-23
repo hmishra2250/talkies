@@ -112,6 +112,7 @@ CHANGES_OFF = (
 )
 NOTE_CHARS = 10_000  # the most one add_note may add
 MATCHING_LINES = 3  # lines of one meeting a search shows
+QUOTES = "\"'“”„‘’«»"  # around a search
 # What get_transcript's around gives: what was said this long before and after, in seconds. More
 # after, as an answer comes after what was asked.
 AROUND = (60.0, 240.0)
@@ -1151,7 +1152,9 @@ class Server:
         query = arguments.get("query")
         if not isinstance(query, str) or not query.strip():
             raise ToolError("query must be a non-empty string")
-        query = query.strip()
+        query = " ".join(query.split())
+        # An assistant puts a phrase in quotes, as for a search engine: nobody said those.
+        query = query.strip(QUOTES).strip() or query
         mode = arguments.get("mode")
         if mode is not None and mode not in MODE_NAMES:
             raise ToolError("mode must be one of dictation, note, meeting")

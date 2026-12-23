@@ -99,6 +99,16 @@ def test_side_by_side_comes_first_then_the_closest_then_the_newest(store) -> Non
     assert _ids(_search(store, "billing change", limit=2)) == [exact, newest]
 
 
+@pytest.mark.parametrize("query", ['"billing change"', "“billing change”", "billing  change"])
+def test_a_phrase_in_quotes_or_with_wide_spaces_is_still_one(store, query) -> None:
+    exact = _meeting(store, "The billing change is done.")
+    apart_ = _meeting(store, "A change in billing.")
+    result = _search(store, query)
+    assert _ids(result) == [exact, apart_]
+    assert "apart" not in result["structuredContent"]["items"][0]["match"]
+    assert "Nothing in Talkies history" not in text_of(result)
+
+
 def test_a_later_meeting_without_one_of_the_words_is_not_kept_from_view(store) -> None:
     old = _meeting(store, "We launch the loyalty programme on that date, the fourteenth.")
     new = _meeting(store, LAUNCH)
