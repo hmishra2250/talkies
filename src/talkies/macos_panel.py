@@ -180,6 +180,7 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
             self.panel = None
             self.web = None
             self.loaded = None  # the address shown, "placeholder", or None to load again
+            self.going = False
             return self
 
         @objc.python_method
@@ -210,9 +211,11 @@ def _define() -> Any:  # noqa: C901 - the AppKit glue in one place, as in macos_
 
         @objc.python_method
         def hide(self) -> None:
-            if not self.visible():
+            if self.going or not self.visible():
                 return
+            self.going = True  # going, it stops being the key window, which asks this again
             self.panel.orderOut_(None)
+            self.going = False
             self.ask("panelClosed()")  # what was typed and shown goes with it
 
         @objc.python_method

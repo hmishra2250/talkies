@@ -326,7 +326,7 @@ function panelFoot() {
     buttons.push(P.sheet ? ["back", "Back", "space"] : ["show", "Show", "space"]);
     if (!long) buttons.push(["open", "Open", "⌘O"]);
   } else if (row) buttons.push(["take", row.id === "ask" ? "Ask" : "Run", "↩", true]);
-  const html = P.said ? `<p>${esc(P.said)}</p>` : buttons.map((one) => panelButton(...one)).join("");
+  const html = P.said ? `<p role="status">${esc(P.said)}</p>` : buttons.map((one) => panelButton(...one)).join("");
   if (foot.shown !== html) foot.innerHTML = foot.shown = html;
 }
 

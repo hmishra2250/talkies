@@ -105,6 +105,7 @@ def shown(monkeypatch):
         did.append("shown")
 
     def out(_sender) -> None:
+        panel.windowDidResignKey_(None)  # as AppKit says it, on the way out
         window.up = False
         did.append("hidden")
 
