@@ -35,12 +35,33 @@ updateHistory();
 """
 
 
+def test_the_note_says_of_the_text_before_what_it_was_made_in(tmp_path: Path) -> None:
+    """Not of the text shown, which has a line of its own for that."""
+
+    said = run_page(
+        tmp_path,
+        HISTORY
+        + """
+const kinds = [{}, { corrected: true }, { mode: "Exact" }, { mode: "<Mine>", corrected: true }];
+const note = (before) => earlierNote({ id: 5, metadata: { before } }, false);
+return kinds.map((before) => note(before).split(" <button")[0]);
+""",
+    )
+    again = '<p class="why">The recording was transcribed again. The text before'
+    assert said == [
+        f"{again} is kept.",
+        f"{again} is kept with your corrections.",
+        f"{again}, made in Exact, is kept.",
+        f"{again}, made in &lt;Mine&gt;, is kept with your corrections.",
+    ]
+
+
 def test_the_text_before_is_put_back_and_the_new_one_offered(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,
         HISTORY
         + """
-const says = "The text before is kept, with your corrections. It was made in Exact.";
+const says = "The text before, made in Exact, is kept with your corrections.";
 const kept = page().includes(says);
 await click({ action: "put-back" });
 await H.advance(0);
