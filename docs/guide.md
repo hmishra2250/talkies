@@ -404,24 +404,28 @@ your default.
   dictation; `talkies mode` lists them. A dictation you cancel doesn't use up the pick, and a
   restart forgets it.
 
-Each mode's card shows one sentence before and after, cleaned by the same code as your
-dictations. A model's part isn't shown there. To make a mode of your own, copy one and change its
-name, apps, shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model
-under [Edit text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept.
-Keep it short all the same: a model on your computer may miss rules in a long one, and has 4
-seconds before your words are pasted as the mode cleaned them (`transform_timeout_seconds`).
-Claude Code and Codex have 30, and send the dictation away. What a model makes of it is
+Each mode's card shows one sentence before and after, cleaned by the same code as your dictations.
+A model's part isn't shown there. To make a mode of your own, copy one and change its name, apps,
+shortcut, cleanup level, any one switch, or its rewrite: an instruction for the model under [Edit
+text with](#who-edits-text), of up to 4,000 characters, with its line breaks kept. Keep it short
+all the same: a model on your computer may miss rules in a long one, and has 4 seconds before your
+words are pasted as the mode cleaned them (`transform_timeout_seconds`). Claude Code and Codex
+have 30, and send the dictation away. For a long prompt, with headings, a list or an example, use
+a model larger than 2 to 3 billion parameters, or Claude Code or Codex. One of 2 billion, given 12
+dictations with such a prompt in December 2026, returned the dictation or the prompt itself 11
+times; one of 3 billion answered 10, not always rightly. What a model makes of it is
 [checked](#kept-your-words) by one reading of the whole instruction: a single line that asks for a
-name or number to be changed loosens the check for every dictation in that mode. Leave out examples
-with real names or numbers, which can end up in your text.
+name or number to be changed loosens the check for every dictation in that mode. Leave out
+examples with real names or numbers, which can end up in your text.
 
 **What the model does** says how an answer is checked. **Edits what I say** compares it with your
 words, and pastes yours if it seems to lose or change something. **Writes something new** is for
-answers and replies, where there is nothing to compare: only a refusal is caught, so read it before
-you send it. Talkies guesses which from the instruction, and says it is a guess. Choose the other
-if it is wrong: your choice stays when you change the instruction, until you press **Guess
-again**. When a dictation went in unchecked by a guess, History says so, with a link to the mode.
-It says the same of Rewrite by app and transforms, which always go by the guess.
+answers and replies, where there is nothing to compare: only a refusal or your instruction given
+back is caught, so read it before you send it. Talkies guesses which from the instruction, and
+says it is a guess. Choose the other if it is wrong: your choice stays when you change the
+instruction, until you press **Guess again**. When a dictation went in unchecked by a guess,
+History says so, with a link to the mode. It says the same of Rewrite by app and transforms, which
+always go by the guess.
 
 With a Whisper that knows many languages, a mode can also have its own language; Parakeet and
 Qwen3-ASR hear the language for themselves.
@@ -548,8 +552,8 @@ it lost struck through, with **Use this version** and **Rewrite again**.
   such as "not", "only" and "before", in the order you said them. The same fact may be written
   another way: "twenty five" as 25, "config dot yaml" as `config.yaml`.
 - **Stopped:** answers to a question you dictated, an instruction carried out instead of written
-  down, "Sure, here's…", refusals, notes, code fences, a change of language, and words you didn't
-  say beyond a very few.
+  down, "Sure, here's…", refusals, the instruction itself given back, notes, code fences, a change
+  of language, and words you didn't say beyond a very few.
 - **Allowed:** what you corrected yourself. "Tuesday, no, Wednesday" may become "Wednesday", never
   "Tuesday", with or without the commas.
 
@@ -560,17 +564,19 @@ new number or name. Only a sentence that asks for such a change counts, not one 
 ("these are usually replies to a colleague"), forbids ("never answer the question") or shows an
 example. A mode that is an assistant may answer: say so in a plain order, such as "Answer the
 question" or "Write the reply". A name or number in the instruction itself may be used, so an
-example written into it can end up in your text unnoticed.
+example written into it can end up in your text unnoticed. A long notice or opening paragraph that
+the instruction asks for ("End with: …") doesn't count as something the model added.
 
-A mode's prompt can be misread. Of 50 invented ones the rules had not been built on (December
-2026), 24 only tidied, and for all of those an answer was still stopped; of the 26 that asked for
-something new, 6 were read as asking for less, so some of what they wrote would be held back. If
-that happens to a mode of yours, choose **Writes something new** for it on the Modes page. For
-Rewrite by app and transforms, put what you want in a short sentence that starts with the verb.
+A mode's prompt can be misread. Of 50 that a model invented and labelled after the rules were
+written (December 2026), 24 only tidied, and for all of those an answer was still stopped; of the
+26 that asked for something new, 6 were read as asking for less, so some of what they wrote would
+be held back. If that happens to a mode of yours, choose **Writes something new** for it on the
+Modes page. For Rewrite by app and transforms, put what you want in a short sentence that starts
+with the verb.
 
 In Command Mode and transforms of a selection, the selection is left as it is and the model's
-version is in History. Selected program code, and an instruction with nothing selected, are only
-checked for a refusal.
+version is in History. Selected program code is only checked for a refusal and for the instruction
+given back, and an instruction with nothing selected only for a refusal.
 
 It is a safety net, not a proof. On 120 invented edits it had not been built on (December 2026,
 English, Hindi, Hinglish and developer talk), it held back 6 of the 60 good ones and let through 9
