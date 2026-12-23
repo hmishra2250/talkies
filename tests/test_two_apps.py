@@ -287,11 +287,12 @@ def test_on_wayland_something_copied_during_the_wait_is_not_pasted_for_the_words
     assert fake.sets == ["hello"]
 
 
-def test_on_wayland_the_words_are_pasted_whoever_holds_them(monkeypatch) -> None:
+@pytest.mark.parametrize("owned", [True, False, None])  # None: it can't be told
+def test_on_wayland_the_words_are_pasted_whoever_holds_them(monkeypatch, owned) -> None:
     """A clipboard manager may take the clipboard over, with the same words in it."""
 
     fake = FakeWayland(["wayland:7:gnome-text-editor"]).install(monkeypatch)
-    monkeypatch.setattr(wayland, "last_owned", lambda: False)
+    monkeypatch.setattr(wayland, "last_owned", lambda: owned)
     injector.TextInjector().inject("hello", not_into=_during_the_wait(lambda: None))
     assert fake.pressed == ["ctrl+v"]
 

@@ -9,6 +9,7 @@ import random
 import time
 
 import pytest
+from test_ai_editing import _local
 from test_macos import ESCAPE, drain_all
 from test_overlapping import eventually
 from test_service import FakeInjector, service
@@ -620,6 +621,31 @@ def test_one_discarded_during_its_first_paste_stays_discarded(
     done = _dictate(instance)
     assert _status(instance, done["transcript_id"]) == "cancelled"
     assert (desk.text == {}) == (outcome != "pasted")
+
+
+@pytest.mark.parametrize("by_voice", [False, True], ids=["transform", "voice command"])
+def test_an_edit_discarded_while_it_is_being_pasted_stays_discarded(
+    tmp_path, monkeypatch, by_voice
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    page, inject = _DashboardContext(instance, instance.store), instance.injector.inject
+    _local(monkeypatch, "Please send the report.")
+    instance.injector.copy_selection = lambda: "send report pls"
+    instance.transcriber.transcribe = lambda _path: ("Make this more formal.", {})
+
+    def meanwhile(text, **how) -> bool:
+        for row in instance.store.search(limit=5):
+            page.set_status(row["id"], "cancelled")
+        return inject(text, **how)
+
+    monkeypatch.setattr(instance.injector, "inject", meanwhile)
+    if by_voice:
+        instance.handle({"command": "start", "mode": "command"})
+        done = instance.handle({"command": "stop"})
+    else:
+        done = instance.handle({"command": "transform", "name": "Make it formal"})
+    assert done["ok"] and instance.injector.value == "Please send the report."
+    assert _status(instance, done["transcript_id"]) == "cancelled"
 
 
 def test_one_discarded_before_a_paste_is_found_to_have_failed_stays_discarded(
