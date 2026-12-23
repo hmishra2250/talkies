@@ -262,6 +262,14 @@ async function onClick(event) {
       await loadTrips({ append: true });
       updatePage();
       break;
+    case "left-clear":
+    case "left-clear-cancel":
+      S.clearing = action === "left-clear";
+      updatePage();
+      break;
+    case "left-clear-confirm":
+      if (S.clearing) await clearLeft();
+      break;
     case "calendar-option":
       await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
       break;

@@ -250,6 +250,10 @@ class BehaviorConfig:
     # reading through MCP, no calendar address, no download, no link opened. Every process reads
     # it from config.toml as something is about to leave (outbound.never).
     never_send: bool = False
+    # How long a line stays in the record of what left this computer (ledger.py), in days from
+    # when it was last added to. 0: always. The record holds no words, and lines that went by
+    # themselves would weaken what it is for, so that is how Talkies comes.
+    left_retention_days: int = 0
 
 
 # behavior.shadow_provider's values (shadow.py): off, then who writes the shadow version.
@@ -317,6 +321,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "dictation_audio_retention_days": ("behavior", int, 0, 3650),
+    "left_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
     "typing_wpm": ("behavior", int, 10, 200),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
@@ -578,6 +583,8 @@ shadow_model = ""
 # or Codex, no send to Slack, Notion or a webhook, no assistant reading through MCP, no calendar
 # address, no download. What has left is listed in the window under "What left this computer".
 never_send = false
+# Days a line stays in that list; 0 keeps them all. The list says since when it counts.
+left_retention_days = 0
 # How much dictations are cleaned up: "none", "light", "standard", "polished" or "custom".
 # A level sets the six cleanup switches above (they apply only with "custom"); empty follows
 # the switches.

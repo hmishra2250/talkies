@@ -189,7 +189,10 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   further: once its model is on disk it may not connect at all (`outbound.stay_here`). A line names its recording by when it started, before there
   is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
   record is its own file, not a table in History, so that neither a lock on it nor damage to it
-  can hold up saving a dictation.
+  can hold up saving a dictation. Lines go only when the user says so (`ledger.clear`, from the
+  window's own page and nothing else; `ledger.prune`, after `left_retention_days`), and the date
+  the record counts from moves forward in the same transaction, so no sentence built on it covers
+  a time whose lines are gone.
 - A single operation lock prevents overlapping stop/transcribe requests.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
