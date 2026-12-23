@@ -422,14 +422,33 @@ def test_a_long_dictation_is_checked_in_milliseconds() -> None:
     assert time.process_time() - started < 1.0
 
 
-def test_a_selected_table_is_compared_in_a_moment() -> None:
+def _table(rows: int) -> tuple[str, str]:
+    lines = [f"Item{at} , {at * 7 % 90} , no , {at % 13}.50" for at in range(rows)]
+    return "\n".join(lines), "\n".join(lines).replace(" , ", ", ")
+
+
+def _least_time(edit: tuple[str, str], times: int) -> float:
+    took = []
+    for _ in range(times):
+        started = time.process_time()
+        check(*edit)
+        took.append(time.process_time() - started)
+    return min(took)
+
+
+@pytest.mark.parametrize(
+    "edit", [_table, lambda many: ("5 no " * (many * 5 // 2), "5 no " * (many * 5 // 2) + "x")]
+)
+def test_a_selected_table_is_compared_in_a_moment(edit) -> None:
     # A thousand numbers, and as many a "no" that could be a change of mind about one of them.
-    rows = [f"Item{at} , {at * 7 % 90} , no , {at % 13}.50" for at in range(500)]
-    table = "\n".join(rows)[:12000]
-    started = time.process_time()
-    assert check(table, table.replace(" , ", ", ")).ok
-    check("5 no " * 1200, "5 no " * 1200 + "x")
-    assert time.process_time() - started < 1.0
+    # Four times the text takes four or five times as long; each number looked for among all the
+    # others made that twelve to fifteen, and held up the talk key. How long it takes in seconds
+    # says little: ten times as much on a slow, busy computer as on a fast one.
+    assert _least_time(edit(480), 2) < 8.5 * _least_time(edit(120), 3)
+
+
+def test_a_table_with_only_its_commas_moved_is_left_alone() -> None:
+    assert check(*_table(480)).ok
 
 
 def test_many_identifiers_are_compared_in_a_moment() -> None:
