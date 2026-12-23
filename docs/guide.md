@@ -1282,8 +1282,11 @@ talkies export-benchmark / benchmark   # see Compare models and benchmark your v
 talkies setup           # Linux: speech models, service and shortcuts for this user (the .deb runs it)
 talkies install         # macOS: Talkies.app and its login item; Linux: the service and GNOME shortcut
 talkies build-app       # macOS: build Talkies.app only
-talkies status
+talkies status          # whether Talkies is running, and recording
 talkies history         # --search TEXT, --folder NAME|none, --mode dictation|note|meeting
 talkies doctor
 talkies restart
 ```
+
+Commands that only show something, such as `talkies status`, `talkies speakers` or
+`talkies calendar`, never start Talkies. If it isn't running, they say so and exit with status 1.

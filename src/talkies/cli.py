@@ -322,6 +322,18 @@ def _listening(path: Path) -> bool | None:
     return False
 
 
+def ask_running(request: dict[str, Any]) -> dict[str, Any]:
+    """``send_request`` for a command that only reports (``only_reads``): a Talkies that isn't
+    running is said to be, and never started. Starting it listens to the keyboard and loads a
+    speech model, which nobody asks for by asking how things are."""
+
+    response = send_request(request, autostart=False)
+    if response.get("unreachable"):
+        message = "Talkies isn't running. `talkies dashboard` opens it."
+        response = {**response, "error": message, "not_running": True}
+    return response
+
+
 def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if quiet:
         return 0 if response.get("ok") else 1
@@ -334,7 +346,8 @@ def print_response(response: dict[str, Any], *, quiet: bool = False) -> int:
     if response.get("note_path"):
         print(f"Saved: {response['note_path']}", file=sys.stderr)
     if not response.get("ok"):
-        print(f"talkies: {response.get('error', 'unknown error')}", file=sys.stderr)
+        prefix = "" if response.get("not_running") else "talkies: "
+        print(f"{prefix}{response.get('error', 'unknown error')}", file=sys.stderr)
         return 1
     return 0
 
@@ -733,6 +746,26 @@ NO_SETUP = {
 }
 MODELS_SIZE = "about 1.6 GB"  # Parakeet (int8), Whisper small.en, the voice models, Nemotron
 NEMOTRON_SIZE = "about 400 MB"
+
+
+def only_reads(args: argparse.Namespace) -> bool:
+    """Whether a command only reports. Such a command never starts Talkies (``ask_running``).
+    It skips ``_first_run`` too: setting Talkies up for this user starts it, and restarting it
+    after an upgrade would end a recording."""
+
+    command, action = args.command, getattr(args, "action", None)
+    return (
+        command in {"status", "history"}
+        or (command == "folders" and action in {None, "list"})
+        or (command == "templates" and action in {None, "list", "show"})
+        or (command == "transform" and not " ".join(args.name).strip())
+        or (command == "speakers" and not (args.name or args.again or args.forget is not None))
+        or (command == "chat" and args.show)
+        or (command == "context" and args.print)
+        or (command == "calendar" and not args.allow)
+        or (command == "import" and not (args.apply or args.undo))
+        or (command == "export-dictionary" and args.output is None)
+    )
 
 
 def _terminal(command: list[str]) -> list[str] | None:
@@ -1289,7 +1322,7 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    stop = _first_run(args.command)
+    stop = None if only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
     if args.command == "setup":
@@ -1449,6 +1482,12 @@ def main(argv: list[str] | None = None) -> int:
         return _shadow(args)
     if args.command == "templates":
         return _templates(args)
+    if args.command == "status":
+        response = ask_running({"command": "status"})
+        if response.get("not_running"):
+            print(response["error"])  # on stdout: it is the answer
+            return 1
+        return print_response(response)
     request: dict[str, Any]
     if args.command in {None, "toggle"}:
         request = {"command": "toggle", "mode": "dictation"}
@@ -1461,7 +1500,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "context":
         options = {"minutes": args.minutes, "preset": args.preset}
         if args.print:
-            response = send_request({"command": "meeting_context", **options})
+            response = ask_running({"command": "meeting_context", **options})
             if response.get("ok"):
                 print(response["text"], end="")
                 return 0
@@ -1549,7 +1588,10 @@ def _chat(args: argparse.Namespace) -> int:
         return 2
     which: dict[str, Any] = {"transcript_id": args.meeting} if args.meeting is not None else {}
     if args.show or args.clear:
-        response = send_request({"command": "chat_clear" if args.clear else "chat_thread", **which})
+        if args.clear:
+            response = send_request({"command": "chat_clear", **which})
+        else:
+            response = ask_running({"command": "chat_thread", **which})
         if not response.get("ok"):
             return print_response(response, quiet=False)
         if args.clear:
@@ -1613,7 +1655,7 @@ def _transform(name: str) -> int:
             "when the model answers. talkies cancel stops it."
         )
         return 0
-    response = send_request({"command": "status"})
+    response = ask_running({"command": "status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     transforms = response.get("transforms") or []
@@ -1646,7 +1688,7 @@ def _speakers(args: argparse.Namespace) -> int:
             print(f"Forgot {args.forget.strip()}'s voice; meetings keep the name.")
         return _people(response)
     if args.people:
-        return _people(send_request({"command": "people"}))
+        return _people(ask_running({"command": "people"}))
     meeting = {"transcript_id": args.transcript_id} if args.transcript_id else {}
     if args.again:
         response = send_request({"command": "separate_voices", **meeting})
@@ -1669,7 +1711,7 @@ def _speakers(args: argparse.Namespace) -> int:
         if not response.get("ok"):
             return print_response(response, quiet=False)
     if not args.name:
-        response = send_request({"command": "voices", **meeting})
+        response = ask_running({"command": "voices", **meeting})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     status = response.get("status")
@@ -1865,7 +1907,7 @@ def _calendar(args: argparse.Namespace) -> int:
             return 0
         return print_response(response, quiet=False)
     if args.next:
-        response = send_request({"command": "calendar_next"})
+        response = ask_running({"command": "calendar_next"})
         if not response.get("ok"):
             return print_response(response, quiet=False)
         upcoming = response.get("next")
@@ -1886,7 +1928,7 @@ def _calendar(args: argparse.Namespace) -> int:
             for meeting in brief.get("meetings") or []:
                 print(f"  Meeting {meeting['id']}: {meeting['title']} ({meeting['why']})")
         return 0
-    response = send_request({"command": "calendar_status"})
+    response = ask_running({"command": "calendar_status"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     source = (
