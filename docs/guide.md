@@ -347,7 +347,7 @@ it lost struck through, with **Use this version** and **Rewrite again**.
   down, "Sure, here's…", refusals, notes, code fences, a change of language, and words you didn't
   say beyond a very few.
 - **Allowed:** what you corrected yourself. "Tuesday, no, Wednesday" may become "Wednesday", never
-  "Tuesday".
+  "Tuesday", with or without the commas.
 
 Polished and "fix the grammar" may only tidy. For your own instructions the check reads what they
 ask for: "make it formal" may use other words, "summarise" may leave things out, "translate" may
