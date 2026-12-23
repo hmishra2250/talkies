@@ -18,7 +18,7 @@ function openShare(item) {
   sharing = { id: item.id, stale: Boolean(item.summary_stale), parts: item.metadata?.summary ? ["notes"] : [], out: new Set(), name: null, to: null, view: null, busy: "", error: "", asked: 0, line: "" };
   drawShare();
   shareSheet.showModal();
-  return loadShare().then(() => shareSheet.querySelector('[data-share="copy"]')?.focus());
+  return loadShare().then(() => (shareSheet.querySelector('[data-share="copy"]:not(:disabled)') || shareSheet.querySelector("[data-share-name]") || shareSheet.querySelector(".chip"))?.focus());
 }
 
 function closeShare() {
@@ -26,7 +26,9 @@ function closeShare() {
   shareSheet.close();
 }
 
-const shareAsks = () => ({ id: sharing.id, parts: sharing.parts, out: [...sharing.out], ...(sharing.name === null ? {} : { name: sharing.name }) });
+// The time of day is written as the user's own clock has it.
+const HALF_DAYS = Boolean(new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12);
+const shareAsks = () => ({ id: sharing.id, ...(HALF_DAYS ? { half_days: true } : {}), parts: sharing.parts, out: [...sharing.out], ...(sharing.name === null ? {} : { name: sharing.name }) });
 
 async function loadShare() {
   const mine = sharing;
@@ -58,7 +60,7 @@ async function loadShare() {
 
 function shareLine(part) {
   const marked = part.marks.length && !part.out ? " marked" : "";
-  return `<span class="sh-l${marked}${part.out ? " out" : ""}" role="button" tabindex="${part.id === sharing.line ? 0 : -1}" data-share="line" data-id="${esc(part.id)}" aria-pressed="${part.out}" title="${part.out ? "Put back" : "Leave out"}">${part.html}</span>`;
+  return `<span class="sh-l${marked}${part.out ? " gone" : ""}" role="button" tabindex="${part.id === sharing.line ? 0 : -1}" data-share="line" data-id="${esc(part.id)}" aria-pressed="${part.out}" title="${part.out ? "Put back" : "Leave out"}">${part.html}</span>`;
 }
 
 // Beside the paper: what the user should know of a line, and what to do about it.
@@ -78,7 +80,7 @@ function sharePaper(view) {
   all.forEach((block, at) => {
     number = block.kind === "step" ? (all[at - 1]?.kind === "step" ? number + 1 : 1) : 0;
     const join = block.kind === "row" ? '<span class="sh-gap">·</span>' : " ";
-    const words = block.parts.filter((part) => block.kind !== "row" || part.html).map(block.kind === "head" ? (part) => `<span class="${part.out ? "out" : ""}">${part.html}</span>` : shareLine).join(join);
+    const words = block.parts.filter((part) => block.kind !== "row" || part.html).map(block.kind === "head" ? (part) => `<span class="${part.out ? "gone" : ""}">${part.html}</span>` : shareLine).join(join);
     const sign = block.kind === "item" ? "•" : block.kind === "step" ? `${number}.` : "";
     const who = block.who ? `<b>${esc(block.who)}:</b> ` : "";
     const tag = block.kind === "head" ? "h4" : "p";
@@ -117,9 +119,11 @@ function shareHtml() {
       : '<button type="button" class="link" data-share="set-up">Set up Slack, Notion or a webhook</button>';
   const { mail } = view;
   const says = [
+    empty ? "" : "Press a line to leave it out.",
     stale ? "The write-up is from before the transcript was corrected." : "",
     nameless ? "Say what others call you, so that “You” isn’t read as them." : "",
-    view.private ? `Private: Copy stays on ${where()}. ${mail.no}.` : mail.no ? `${mail.no}.` : mail.fits ? "Email opens a new message in your mail program. Only you can send it." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",
+    view.name.matters && !nameless && !view.name.kept ? "Your name is kept for the next time." : "",
+    view.private ? `${mail.no}. Copy stays on ${where()}.` : mail.no ? `${mail.no}.` : mail.fits ? "Email opens a new message in your mail program, for you to send." : "Too long for a new message: Email copies it and opens an empty one, to paste it into.",
   ].filter(Boolean);
   const to = !mail.no && mail.to.length
     ? `<label class="sh-to"><input type="checkbox" data-share-to data-focus="share-to"${sharing.to ? " checked" : ""}><span>Address the email to ${esc(shareNames(mail.to))}, from your calendar</span></label>`
@@ -149,7 +153,7 @@ function drawShare() {
   } else if (focus) {
     const { share, id } = focus.dataset || {};
     const line = share === "line" && !focus.matches("button") ? shareSheet.querySelector(`.sh-l[data-id="${id}"]`) : null;
-    (line || sameControl(shareSheet, focus) || shareSheet.querySelector('[data-share="copy"]'))?.focus({ preventScroll: true });
+    (line || sameControl(shareSheet, focus) || shareSheet.querySelector('[data-share="close"]'))?.focus({ preventScroll: true });
   }
 }
 
@@ -215,6 +219,12 @@ function saveBytes(name, base64, type) {
 const nameTyped = debounce(() => sharing && loadShare(), 200);
 
 function shareKey(event) {
+  event.stopPropagation(); // the page's own keys are for the page under the sheet
+  if (event.key === "Escape" && !event.isComposing) {
+    event.preventDefault();
+    closeShare();
+    return;
+  }
   if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   const on = event.target;
   const field = on.matches?.("[data-share-name]");

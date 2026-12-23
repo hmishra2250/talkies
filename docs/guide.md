@@ -1817,8 +1817,17 @@ Connections and add it. For a database, say which column is its title (usually "
 database with several data sources needs the data source's id: choose **A data source of a
 database** and paste it.
 
-**Send.** In History, open a meeting or voice note and choose **More**, **Send to…**. Choose where, and
-**Notes**, **Transcript** or both; the pane shows exactly what will be sent (the method, address,
+**Share.** Press **Share** (S) on a meeting or voice note to give its write-up to somebody. It shows the
+notes as they will read them: your name where the write-up says "You" (asked once, kept as
+`your_name` in config.toml), no Markdown signs, and neither your own notes nor the transcript unless
+you add them. A line no source was found for is marked beside the paper, for you alone; press any
+line to leave it out. **Copy** (C) keeps headings and lists in Mail, Slack or Word, and is clean text
+in a plain field. **Email** (E) opens a new message in your mail program, which you send yourself;
+notes too long for that are copied, and an empty message opens to paste them into. **Save as PDF** (P)
+is there on a Mac. A private one can be copied, on this Mac alone, and saved, but isn't put in an
+email, as mail programs keep drafts on their server. "Never send anything" stops the email too.
+
+**Send.** In Share, choose **Send to…** and where. What goes is what Share showed; the pane shows exactly what will be sent (the method, address,
 headers and body of every request, with the secret parts masked) before you press **Send**.
 What goes is exactly what was shown: if the meeting or the destination changed since, nothing is
 sent and the pane shows what would go now. The pane then says when it was sent, or why it

@@ -2296,7 +2296,8 @@ body:has(.it-bar) .toast { bottom: 84px; }
 .sh-top { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 0 24px; }
 .sheet .sh-top h2 { margin: 0; }
 .sh-opts { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 24px 14px; }
-.sh-opts .acts { margin: 0; gap: 6px; }
+.sh-opts .acts { margin: 0; gap: 6px; align-items: center; }
+.sh-opts .note { margin: 0 4px 0 0; font-size: 13px; line-height: 28px; }
 .sh-opts .chip { height: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; }
 .sh-name { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink2); }
 .sh-name .field { width: 148px; height: 28px; margin: 0; font-size: 13px; }
@@ -2324,11 +2325,11 @@ body:has(.it-bar) .toast { bottom: 84px; }
 .sh-l:hover { background: var(--hover); }
 .sh-l:focus-visible { outline: 2px solid var(--accInk); outline-offset: 0; }
 .sh-l.marked { text-decoration: underline dotted var(--ink3); text-decoration-thickness: 1.5px; text-underline-offset: 4px; }
-.sh-paper .out { color: var(--ink3); text-decoration: line-through; }
+.sh-paper .gone { color: var(--ink3); text-decoration: line-through; }
 .sh-foot { flex: none; display: grid; gap: 10px; padding: 14px 24px 20px; border-top: 1px solid var(--hair); }
-.sh-foot .note { margin: 0; }
+.sh-foot .note { margin: 0; max-width: none; }
 .sh-foot .acts { margin: 0; flex-wrap: wrap; }
-.sh-foot kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
+.sh-foot kbd, .it-more .send-row kbd { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; color: var(--ink2); background: none; box-shadow: inset 0 0 0 1px var(--hair); }
 .sh-foot .pri kbd { color: var(--accOn); box-shadow: inset 0 0 0 1px rgba(14, 44, 46, 0.28); }
 html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
 .sh-to { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; }
@@ -2340,5 +2341,6 @@ html[data-skin="gnome"] .sh-foot kbd { height: 18px; font-size: 11px; }
   .sh-paper.marks::before { right: 0; }
   .marks .sh-b { display: block; padding-right: 32px; }
   .sh-m p { margin: -2px 0 8px; }
+  .sh-b:is(.item, .step) .sh-m { padding-left: 16px; }
   .sh-more { margin-left: 0; }
 }

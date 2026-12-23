@@ -38,7 +38,7 @@ function sendButton(item) {
   // Any attempt, not only the latest success: a failed retry may follow a copy that arrived.
   const sentBefore = Object.keys(item.metadata?.sends || {}).length > 0;
   const kept = item.metadata?.private ? `<p class="why">Private: Talkies doesn’t send it anywhere.${sentBefore ? " Anything sent before stays where it was sent: Talkies can’t take it back." : ""}</p>` : "";
-  const button = canShare(item) ? `<div class="acts send-row"><button type="button" class="btn" data-action="share-open">${svg("share")}Share…</button></div>` : "";
+  const button = canShare(item) ? `<div class="acts send-row"><button type="button" class="btn" data-action="share-open">${svg("share")}Share…<kbd aria-hidden="true">S</kbd></button></div>` : "";
   return button + kept;
 }
 
@@ -178,7 +178,7 @@ function destinationGroup() {
   } else {
     rows.push(`<div class="fr" data-row="destination-new"><span><b>${S.destinations.length ? "Another destination" : "No destinations yet"}</b><span class="s">A webhook for Zapier, Make or n8n, a Slack channel, or a Notion page</span></span><button type="button" class="btn" data-action="dest-new">Add destination</button></div>`);
   }
-  return ["Send to other tools", rows, `Nothing is sent until you press Send on a meeting or voice note, or choose here to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`, true];
+  return ["Send to other tools", rows, `Nothing is sent until you press Share on a meeting or voice note and choose one of these there, or choose here to send after each write-up. Private meetings are never sent. Addresses and keys are kept in <code>~/.config/talkies/destinations.json</code>, which only you can read.`, true];
 }
 
 function destDraft(dest) {

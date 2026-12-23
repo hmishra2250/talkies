@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import sys
 from urllib.parse import parse_qs, urlsplit
 
@@ -102,6 +103,13 @@ def test_the_write_up_alone_goes_in_without_markdowns_signs() -> None:
     ) in share.as_html(made)
 
 
+def test_the_time_is_written_as_the_users_clock_has_it() -> None:
+    assert "M · Sam" not in share.paper(meeting(), me="Sam").facts
+    assert re.search(
+        r" \d{1,2}:\d\d [AP]M · Sam", share.paper(meeting(), me="Sam", half_days=True).facts
+    )
+
+
 def test_my_notes_and_the_transcript_go_in_when_ticked() -> None:
     row = meeting()
     lines = json.loads(row["metadata_json"])["segments"]
@@ -127,6 +135,7 @@ def test_what_is_written_cannot_be_html() -> None:
     row = meeting(title="<b>A</b>", summary='- <img src=x> [here](https://a.example/?q="x)')
     assert "<img" not in share.as_html(share.paper(row))
     assert "<h2>&lt;b&gt;A&lt;/b&gt;</h2>" in share.as_html(share.paper(row))
+    assert share._inline("[here](https://a.example/)", shown=True) == "<u>here</u>"
 
 
 @pytest.fixture

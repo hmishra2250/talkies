@@ -381,8 +381,8 @@ Add a destination in Settings › Connections › Send to other tools:
 - **Slack**: an incoming-webhook address; Talkies posts one message to that channel.
 - **Notion**: an integration key and the page (or database) to add pages under.
 
-Then choose **More**, **Send to…** on a meeting or voice note in History, choose the notes, the
-transcript or both, and Talkies shows exactly what will be sent before you press Send. If it fails,
+Then press **Share** (S) on a meeting or voice note, choose what goes in and **Send to…**, and
+Talkies shows exactly what will be sent before you press Send. If it fails,
 the pane says why in plain words and offers **Retry**. Each destination can also send by itself after each
 write-up; that is off until you turn it on. Private items are never sent.
 
@@ -500,6 +500,7 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 | The record of what left this computer: where to, when and how many words, never the words | **Claude or Codex for the shadow cleanup** (Settings › Cleanup › Try another cleanup alongside, off by default): the text of every dictation that isn't private, after it is pasted, to Anthropic or OpenAI. Talkies asks you to confirm |
 | Your templates and folders | **Send to** a webhook, Slack or Notion: only what you choose, when you press Send, or after each write-up for a destination you set to do that (off by default) |
 | Your calendar's events, read through Calendar (macOS) or GNOME Calendar (Linux) when you turn it on | **Calendar address** (Settings › Connections › Calendar, off by default): Talkies fetches the iCal address you enter; nothing is sent |
+| | **Email** in Share opens a new message in your mail program with the notes in it. Talkies doesn't send it: you do. Never for a private one |
 | | **Join** on a meeting's reminder opens its call link in your browser or its app |
 | | **Updates** (Settings › General › Updates, or `talkies update`): asks GitHub which releases there are, when you press it, or once a day if you turn that on (off by default). Nothing about you is sent; GitHub sees your internet address, as any website does |
 

@@ -42,7 +42,7 @@ def test_the_write_up_alone_is_shown_with_what_is_known_beside_it(tmp_path: Path
 const pane = nodes.page.querySelector('[data-region="detail"]').innerHTML;
 await openShare(shownItem());
 return { offered: pane.includes('data-action="share-open"'), html: html(),
-  asked: H.sent("/api/share")[0].body };
+  asked: { ...H.sent("/api/share")[0].body, half_days: undefined } };
 """,
     )
     assert result["offered"]
@@ -63,8 +63,8 @@ await openShare(shownItem());
 await SHARE_DOES.line("w2");
 const left = html().includes("Put back");
 await SHARE_DOES.copy();
-return { left, body: H.sent("/api/share/copy")[0].body, open: shareSheet.open,
-  toast: nodes.toast.textContent };
+return { left, body: { ...H.sent("/api/share/copy")[0].body, half_days: undefined },
+  open: shareSheet.open, toast: nodes.toast.textContent };
 """,
     )
     assert result["left"] and not result["open"]

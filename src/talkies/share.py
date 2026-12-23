@@ -123,15 +123,17 @@ def paper(
     parts: Iterable[str] = ("notes",),
     me: str = "",
     lines: list[dict[str, Any]] | None = None,
+    half_days: bool = False,
 ) -> Paper:
-    """What is given of ``row`` of History. ``lines``: its timed lines as they are shown."""
+    """What is given of ``row`` of History. ``lines``: its timed lines as they are shown;
+    ``half_days``: "3:02 PM", as the user's own clock has it."""
 
     metadata = json.loads(str(row.get("metadata_json") or "{}"))
     title = meeting_title(row)
     when = datetime.fromisoformat(str(row["created_at"])).astimezone()
     day = f"{when.day} {when:%B}"
     chosen = [part for part in PARTS if part in set(parts)]
-    made = Paper(title, f"{title}, {day}", _facts(when, metadata, me))
+    made = Paper(title, f"{title}, {day}", _facts(when, metadata, me, half_days))
     if "notes" in chosen:
         made.blocks += _write_up(row, str(metadata.get("summary") or ""), me)
     mine = str(metadata.get("notes") or "").strip()
@@ -145,7 +147,7 @@ def paper(
     return made
 
 
-def _facts(when: datetime, metadata: dict[str, Any], me: str) -> str:
+def _facts(when: datetime, metadata: dict[str, Any], me: str, half_days: bool) -> str:
     """ "Wednesday 23 December 2026, 15:00 · Sam, Priya Raman and Leo Brandt": who spoke, not who
     was only invited."""
 
@@ -158,7 +160,8 @@ def _facts(when: datetime, metadata: dict[str, Any], me: str) -> str:
     spoke = any(line.get("speaker") == "you" for line in metadata.get("segments") or [])
     names = list(dict.fromkeys([me, *names] if me and names and spoke else names))
     who = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
-    stamp = f"{when:%A} {when.day} {when:%B %Y, %H:%M}"
+    clock = f"{when.hour % 12 or 12}:{when:%M %p}" if half_days else f"{when:%H:%M}"
+    stamp = f"{when:%A} {when.day} {when:%B %Y}, {clock}"
     return f"{stamp} · {who}" if who else stamp
 
 
@@ -436,13 +439,18 @@ def runs(text: str, look: Run = _AS_IT_IS) -> list[Run]:
     return out
 
 
-def _inline(text: str) -> str:
+def _inline(text: str, *, shown: bool = False) -> str:
+    """``shown``: in the window, where a link is only looked at."""
+
     out = ""
     for run in runs(text):
         words = html.escape(run.text, quote=False)
         for on, tag in ((run.code, "code"), (run.italic, "i"), (run.bold, "b")):
             words = f"<{tag}>{words}</{tag}>" if on else words
-        out += f'<a href="{html.escape(run.link)}">{words}</a>' if run.link else words
+        if run.link:
+            where = html.escape(run.link)
+            words = f"<u>{words}</u>" if shown else f'<a href="{where}">{words}</a>'
+        out += words
     return out
 
 
@@ -609,7 +617,8 @@ def _made(service: Any, request: dict[str, Any], row: dict[str, Any], me: str) -
     parts = request.get("parts")
     lines = service._shown_segments(row, metadata) if "transcript" in (parts or ()) else []
     chosen = [str(one) for one in parts] if isinstance(parts, list) else ["notes"]
-    return paper(row, parts=chosen, me=me, lines=lines)
+    half_days = request.get("half_days") is True
+    return paper(row, parts=chosen, me=me, lines=lines, half_days=half_days)
 
 
 def _to(row: dict[str, Any], me: str) -> list[dict[str, str]]:
@@ -677,7 +686,7 @@ def show(service: Any, request: dict[str, Any]) -> dict[str, Any]:
                 "parts": [
                     {
                         "id": part.id,
-                        "html": _inline(part.text),
+                        "html": _inline(part.text, shown=True),
                         "marks": list(part.marks),
                         "out": part.id not in left,
                     }
@@ -794,7 +803,7 @@ def pdf(service: Any, request: dict[str, Any]) -> dict[str, Any]:
 
 
 READS: dict[str, str] = {}
-_ASKED = ("id", "parts", "out", "name", "basis", "to")
+_ASKED = ("id", "parts", "out", "name", "half_days", "basis", "to")
 WRITES = {
     "/api/share": ("share_show", _ASKED),
     "/api/share/copy": ("share_copy", _ASKED),
