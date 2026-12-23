@@ -2,7 +2,8 @@
 
 They are here rather than in the daemon's long list of commands because they belong together and
 to one page. The daemon asks ``run`` for a command it finds in ``COMMANDS``, outside its lock on
-recordings: none of these starts one, and setup must answer while the first is being transcribed.
+recordings: setup must answer while the first is being transcribed. The one that starts a recording
+(Home's next meeting) does it as the pill's buttons do, through what takes that lock itself.
 """
 
 from __future__ import annotations
@@ -10,9 +11,10 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
-from . import brief, meeting_recall, retention
+from . import answerers, brief, calendars, meeting_recall, retention
 from .platform import IS_MACOS
 
 # What the page asks for: path -> daemon command.
@@ -21,6 +23,8 @@ READS = {
     "/api/home": "home_recall",
     # Every to-do of the same meetings, done ones too: the list Home's few open (todos.js).
     "/api/todos": "home_todos",
+    # What here could answer a question about meetings, for when nothing does (answerers.js).
+    "/api/answerers": "answerers",
 }
 # What it does: path -> (daemon command, the body's fields that are passed on).
 WRITES = {
@@ -35,6 +39,10 @@ WRITES = {
     "/api/retention": ("set_retention", ("preset", "setting", "days", "confirmed")),
     # An action item on Home, ticked or not: {"meeting_id", "text", "done"}.
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
+    # The next meeting on Home, recorded and, with "join", its call opened: {"uid", "start"}.
+    "/api/home/next": ("home_next", ("uid", "start", "join")),
+    # Start one of the programs /api/answerers lists: {"id"}.
+    "/api/answerers": ("answerer_open", ("id",)),
 }
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
 RECORDING = "Talkies is recording or transcribing: restart it when that’s done"
@@ -151,7 +159,65 @@ def _home_recall(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     # All of the period, however many meetings that is. With none in it, the last few before: Home
     # says something else to someone who never recorded one.
     rows = service.store.written_since(meeting_recall.period())
-    return {"ok": True, **meeting_recall.recall(rows or service.store.written_since(None, limit=5))}
+    recalled = meeting_recall.recall(rows or service.store.written_since(None, limit=5))
+    return {
+        "ok": True,
+        **recalled,
+        "next": _next_meeting(service),
+        "to_retry": service.store.to_retry(),
+    }
+
+
+def _next_meeting(service: Any) -> dict[str, Any] | None:
+    """The calendar's next meeting, within the hour, with the line of its brief worth reading
+    now. None without a calendar, while a meeting records, or when none is near."""
+
+    coming = service._upcoming if service.config.behavior.calendar_names else None
+    if not coming or (service.active is not None and service.active.mode == "meeting"):
+        return None
+    event = coming["event"]
+    try:
+        if datetime.fromisoformat(event["end"]) <= datetime.now().astimezone():
+            return None
+    except (KeyError, ValueError):
+        return None
+    line = None
+    if made := coming.get("brief"):
+        line = meeting_recall.worth_knowing(service._shown_brief(made), event)
+    return {
+        **{key: event.get(key) or "" for key in ("title", "start", "end", "uid")},
+        "people": [person["name"] for person in event.get("attendees") or []],
+        "call": bool(event.get("link")),
+        "line": line,
+    }
+
+
+def _start_next(service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    """Home's Record, or Join and record: what the pill offers as a meeting starts, whenever the
+    user asks for it here."""
+
+    from .daemon import CalendarOffer  # which imports this module
+
+    uid, start = str(request.get("uid") or ""), str(request.get("start") or "")
+    for event in service.calendar.cached_events() or []:
+        if event.uid == uid and event.start.isoformat(timespec="seconds") == start:
+            break
+    else:
+        raise ValueError("That meeting is no longer in your calendar")
+    # Answered here, so the pill doesn't offer it as well.
+    service._offered.update(service._offer_key(kind, event) for kind in ("join", "record"))
+    if request.get("join") is True:
+        service._offer = CalendarOffer(event, "join_meeting", "offer", time.monotonic())
+        return service.join_meeting()
+    return service.start("meeting", event=calendars.Match(event, "offer"))
+
+
+def _answerers(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "found": answerers.found(service.config.behavior)}
+
+
+def _open_answerer(_service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    return {"ok": True, "say": answerers.start(str(request.get("id") or ""))}
 
 
 def _home_todos(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
@@ -191,7 +257,10 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "set_retention": _set_retention,
     "home_recall": _home_recall,
     "home_todos": _home_todos,
+    "home_next": _start_next,
     "tick_action": _tick_action,
+    "answerers": _answerers,
+    "answerer_open": _open_answerer,
 }
 
 

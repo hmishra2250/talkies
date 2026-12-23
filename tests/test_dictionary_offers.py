@@ -4,6 +4,8 @@ import json
 import stat
 import threading
 import time
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -90,6 +92,26 @@ class TestTheList:
         assert offers.kept["refused"] == ["tomasch"]
         offers.rows.append(TOMASZ[3])
         assert offers.listed() == []
+
+    def test_a_name_put_right_says_how_it_did_on_the_days_since(self, tmp_path: Path) -> None:
+        offers = Offers(tmp_path)
+        offers.listed()
+        assert offers.status()["added"] == []
+        offers.accept("Tomash", "Tomasz", ["Tomaz", "Tomasch"])
+        (one,) = offers.status()["added"]
+        assert (one["name"], one["before"], one["wrong"], one["right"]) == ("Tomasz", 3, 0, 0)
+        # Two days pass, with the name said again: twice right, once still wrong.
+        file = offers.kept
+        file["added"][0]["at"] -= 2 * 86400
+        offers._path.write_text(json.dumps(file))
+        today = datetime.now().date().isoformat()
+        said_since = ("Ask Tomasz.", "Tomasz agrees.", "Tomaz wrote it.", "Tomazs isn’t him.")
+        offers.rows += [replace(TOMASZ[0], text=text, day=today) for text in said_since]
+        (one,) = offers.status()["added"]
+        assert (one["before"], one["wrong"], one["right"]) == (3, 1, 2)
+        file["added"].append({"name": 3})  # edited by hand
+        offers._path.write_text(json.dumps(file))
+        assert len(offers.status()["added"]) == 1
 
     def test_not_this_one_sticks(self, tmp_path: Path) -> None:
         offers = Offers(tmp_path)

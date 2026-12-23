@@ -99,6 +99,71 @@ def whose(text: str, names: set[str], others: set[str]) -> str:
     return YOU if re.match(rf"(?:{begins}) {_TO_DO_IT}", _name(text)) else NOBODY
 
 
+def without_you(text: str, names: set[str] = frozenset()) -> str:
+    """One of the user's own items as their own list says it: "You: send it" is "Send it"."""
+
+    label, colon, rest = text.partition(":")
+    if colon and rest.strip() and _name(re.sub(r"\([^)]*\)", "", label)) in _YOU | names:
+        text = rest.strip()
+        return text[:1].upper() + text[1:]
+    return text
+
+
+# What "You said you'd ..." can go on with. Anything else is quoted as it was written.
+_VERB = re.compile(
+    r"(?:add|ask|book|bring|build|buy|call|change|check|clean|close|collect|compare|"
+    r"confirm|create|decide|deploy|document|draft|email|explain|file|find|finish|"
+    r"fix|follow|forward|get|give|help|invite|join|let|look|make|measure|meet|"
+    r"merge|move|open|order|organise|organize|pay|pick|plan|prepare|publish|push|"
+    r"put|read|release|remove|renew|reply|report|review|run|schedule|send|set|"
+    r"share|ship|show|sign|speak|start|switch|take|talk|tell|test|try|turn|"
+    r"update|upload|warn|watch|write)\b",
+    re.IGNORECASE,
+)
+_OWED = re.compile(r"(?:send|give|get|bring|forward) (?P<who>[^\W\d_]\w*) (?P<what>(?!to\b).+)")
+
+
+def worth_knowing(brief_: dict[str, Any], event: dict[str, Any]) -> dict[str, Any] | None:
+    """The one line of a brief to read before going in, and the meeting it is from: what the user
+    owes somebody who will be there ("You owe Priya the runbook"), else what they said they would
+    do, else what one of the others did, else what was decided last. None: nothing to say."""
+
+    you = {name for name in [_name(event.get("you"))] if name}
+    there = {_name(person.get("name")) for person in event.get("attendees") or []} - {""}
+    firsts = {name.split()[0] for name in there}
+    yours: list[tuple[bool, str, dict[str, Any]]] = []
+    theirs: list[tuple[str, dict[str, Any]]] = []
+    for item in brief_.get("actions") or []:
+        text = str(item.get("text") or "")
+        owner = whose(text, you, there)
+        label, _colon, rest = text.partition(":")
+        rest = rest.strip()
+        if owner == YOU and rest:
+            words = {_name(word.strip(".,;:!?'’\"()")) for word in rest.split()}
+            yours.append((bool(words & firsts), rest[:1].lower() + rest[1:], item))
+        elif owner == OTHERS and rest and _name(label).split()[0] in firsts:
+            said = f"{label} was going to {rest[:1].lower()}{rest[1:]}"
+            theirs.append((said if _VERB.match(rest) else f"Still open: {text}", item))
+    yours.sort(key=lambda found: not found[0])  # stable: the latest meeting's first
+    if yours:
+        _named, rest, item = yours[0]
+        owed = _OWED.fullmatch(rest)
+        if owed and _name(owed["who"]) in firsts:
+            text = f"You owe {owed['who']} {owed['what']}"
+        elif _VERB.match(rest):
+            text = f"You said you’d {rest}"
+        else:
+            text = f"Still open for you: {rest}"
+    elif theirs:
+        text, item = theirs[0]
+    elif decisions := brief_.get("decisions") or []:
+        item = decisions[0]
+        text = f"Decided last time: {str(item['text'])}"
+    else:
+        return None
+    return {"text": text.rstrip("."), "meeting_id": int(item.get("meeting_id") or 0)}
+
+
 def _shareable(rows: Iterable[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """The meetings among history rows that may be shown here, each with its metadata."""
 
@@ -124,8 +189,9 @@ def todos(
     rows: Iterable[dict[str, Any]], *, since: datetime, until: datetime | None = None
 ) -> list[dict[str, Any]]:
     """Every action item of the meetings in ``rows`` (history rows, newest first) from ``since``
-    on, in that order: {"text", "done", "whose", "meeting_id", "title", "created_at"}. One that
-    several meetings have is the newest's: done there, it isn't still open from an older one."""
+    on, in that order: {"text", "say", "done", "whose", "meeting_id", "title", "created_at"}.
+    ``say`` is the text for a list that is the user's own: without the "You:". One that several
+    meetings have is the newest's: done there, it isn't still open from an older one."""
 
     meetings = _shareable(rows)
     names = your_names(metadata for _row, metadata in meetings)
@@ -142,7 +208,10 @@ def todos(
                 continue
             seen.add(text.casefold())
             owner = whose(text, names, others)
-            items.append({"text": text, "done": done, "whose": owner, **_source(row, metadata)})
+            say = without_you(text, names) if owner == YOU else text
+            items.append(
+                {"text": text, "say": say, "done": done, "whose": owner, **_source(row, metadata)}
+            )
     return items
 
 
@@ -181,6 +250,7 @@ def recall(rows: Iterable[dict[str, Any]], *, now: datetime | None = None) -> di
         "decisions": decisions,
         "actions": actions[:MAX_ACTIONS],
         "open_actions": len(actions),
+        "yours": sum(item["whose"] == YOU for item in actions),
         "meetings": len(meetings),
         "written": written,
         "latest": latest,

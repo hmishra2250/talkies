@@ -17,14 +17,16 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .config import Config, state_dir
-from .misspelled import DICTIONARY, Dictated, Offer, find, squashed
+from .misspelled import DICTIONARY, FORMS, Dictated, Offer, find, squashed
 from .text import vocabulary_terms
 
 LOG = logging.getLogger(__name__)
@@ -33,6 +35,9 @@ LOOK_AGAIN_SECONDS = 24 * 3600.0  # by itself, after a dictation
 TELL_AGAIN_SECONDS = 7 * 24 * 3600.0
 WORTH_TELLING = 5  # words that would have been right with what is on the list
 REFUSED_KEPT = 5000
+# How long Insights says how a name that was added has done since, and of how many.
+ADDED_DAYS = 30
+ADDED_KEPT = 20
 
 
 class DictionaryOffers:
@@ -59,6 +64,7 @@ class DictionaryOffers:
         self._looking = False
         self._answers = 0  # given so far: a look that one came in during is done again
         self.revision = 0  # changes when the list does
+        self._counted: tuple[object, list[dict[str, Any]]] | None = None  # _since(), and of what
 
     # ---- looking ---------------------------------------------------------------------------------
 
@@ -183,7 +189,48 @@ class DictionaryOffers:
                     }
                     for offer in self._offers
                 ],
+                "added": self._since(),
             }
+
+    def _remember(self, name: str, forms: list[str], wrong: int) -> None:
+        """A name was added, and how often it had been wrong: Insights says how it did since."""
+
+        with self._lock:
+            kept = self._read()
+            added = [each for each in kept.get("added") or () if _added(each)]
+            added = [each for each in added if each["name"] != name]
+            added.append({"name": name, "forms": forms[:FORMS], "wrong": wrong, "at": time.time()})
+            self._write({**kept, "added": added[-ADDED_KEPT:]})
+
+    def _since(self) -> list[dict[str, Any]]:
+        """The names added in the last ADDED_DAYS, newest first: how often each was wrong before,
+        and how often it was written wrong and right on the days since. Under the lock."""
+
+        begun = time.time() - ADDED_DAYS * 86400
+        added = [each for each in self._read().get("added") or () if _added(each)]
+        added = [each for each in added if each["at"] >= begun]
+        if not added:
+            return []
+        mark = (self._mark(), [each["at"] for each in added])
+        if self._counted and self._counted[0] == mark:
+            return self._counted[1]
+        rows = list(self._rows())
+        counted = []
+        for each in reversed(added):
+            day = datetime.fromtimestamp(each["at"]).date().isoformat()
+            text = "\n".join(row.text for row in rows if row.day > day)
+            wrong = sum(_times(form, text) for form in each["forms"])
+            counted.append(
+                {
+                    "name": each["name"],
+                    "before": each["wrong"],
+                    "day": day,
+                    "wrong": wrong,
+                    "right": _times(each["name"], text),
+                }
+            )
+        self._counted = (mark, counted)
+        return counted
 
     def accept(self, offered: str, name: str, forms: Iterable[str]) -> None:
         """Add ``name`` with the forms ticked. The others are not offered again."""
@@ -200,6 +247,9 @@ class DictionaryOffers:
         # On its own too: its capitals and spacing, and what sounds near it, are put right.
         entries[name] = name
         self._add(entries)
+        wrong = sum(form.count for form in offer.forms if form.written in ticked)
+        if wrong:
+            self._remember(name, sorted(ticked), wrong)
         self._refuse(form.written for form in offer.forms if form.written not in ticked)
         self._drop(offer)
 
@@ -265,7 +315,9 @@ class DictionaryOffers:
                 return {
                     key: value
                     for key, value in kept.items()
-                    if isinstance(value, list if key in ("refused", "told") else (int, float))
+                    if isinstance(
+                        value, list if key in ("refused", "told", "added") else (int, float)
+                    )
                 }
         return {}
 
@@ -283,6 +335,25 @@ def _digest(name: str) -> str:
     """Tells whether a name was among those told of, without the file saying which they were."""
 
     return hashlib.sha256(squashed(name).encode()).hexdigest()[:16]
+
+
+def _added(each: object) -> bool:
+    """Whether an entry of the kept list can be read: the file may have been edited by hand."""
+
+    return (
+        isinstance(each, dict)
+        and isinstance(each.get("name"), str)
+        and isinstance(each.get("forms"), list)
+        and all(isinstance(form, str) for form in each["forms"])
+        and isinstance(each.get("wrong"), int)
+        and isinstance(each.get("at"), (int, float))
+    )
+
+
+def _times(word: str, text: str) -> int:
+    """How often ``word`` stands in ``text`` as it is written: "ghostty" isn't "Ghostty"."""
+
+    return len(re.findall(rf"(?<!\w){re.escape(word)}(?!\w)", text))
 
 
 def _number(value: object) -> float:

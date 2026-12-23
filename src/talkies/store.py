@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import threading
 import wave
+from bisect import bisect_right
 from collections.abc import Callable, Collection, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -34,6 +35,7 @@ TYPING_WPM = 40
 INSIGHT_DAYS = 30
 INSIGHT_WEEKS = 12
 INSIGHT_APPS = 6
+RETRY_DAYS = 7  # how long a recording that wasn't written asks to be tried again
 VOICE_NOTES_APP = "Voice notes"
 # PRAGMA user_version once the folders below are in place. Each step only adds (a table, a
 # column, an index) in one transaction, so a database is never left half changed, and an older
@@ -684,6 +686,25 @@ class TranscriptStore:
                 )
             )
         return {"all": sum(counts.values()), **counts}
+
+    def to_retry(self, now: datetime | None = None) -> dict[str, object] | None:
+        """What wasn't written although its sound was kept, in the last RETRY_DAYS: how many, and
+        the newest. None when there is nothing. What Home and the sidebar's one number are about:
+        an older one is still in History, but no longer asks for anything."""
+
+        since = (now or datetime.now().astimezone()) - timedelta(days=RETRY_DAYS)
+        with self._connect() as connection:
+            connection.create_function("talkies_audio_exists", 1, has_recording)
+            rows = connection.execute(
+                f"""SELECT id, mode, created_at, app_name, duration_seconds FROM transcripts
+                    WHERE {self._RETRYABLE} AND julianday(created_at) >= julianday(?)
+                    ORDER BY julianday(created_at) DESC, id DESC""",
+                (since.isoformat(),),
+            ).fetchall()
+        if not rows:
+            return None
+        names = ("id", "mode", "created_at", "app_name", "seconds")
+        return {"count": len(rows), **dict(zip(names, rows[0], strict=True))}
 
     def search(
         self,
@@ -1802,6 +1823,9 @@ class TranscriptStore:
             "by_status": by_status,
             "by_mode": by_mode,
             "count": sum(by_status.values()),
+            "to_retry": (self.to_retry() or {"count": 0})["count"]
+            if by_status.get("failed")
+            else 0,
         }
 
     def insights(
@@ -1811,9 +1835,10 @@ class TranscriptStore:
 
         ``days`` picks the range the headline numbers cover (0 means all time). The daily series
         always covers the last 30 days and the weekly series the last 12 rolling weeks, so the
-        charts keep their shape whichever range is picked. Time saved: each dictation in the
-        range with a speaking time to measure, typed at ``typing_wpm`` against said in that time
-        (never below nothing); voice notes are thinking aloud, not text that would be typed.
+        charts keep their shape whichever range is picked; ``bars`` follows the range (_bars).
+        ``failed``: the dictations of the range that weren't written. Time saved: each dictation
+        in the range with a speaking time to measure, typed at ``typing_wpm`` against said in that
+        time (never below nothing); voice notes are thinking aloud, not text that would be typed.
         """
         # Bucket days and hours in the caller's timezone (the machine's own when none is given).
         now = now if now is not None and now.tzinfo else (now or datetime.now()).astimezone()
@@ -1827,6 +1852,10 @@ class TranscriptStore:
                    FROM transcripts WHERE status NOT IN ('failed', 'cancelled')
                    AND mode IN ('dictation', 'note')
                    AND {self._not_empty(connection)}"""
+            ).fetchall()
+            lost = connection.execute(
+                "SELECT created_at, app_name FROM transcripts "
+                "WHERE status = 'failed' AND mode = 'dictation'"
             ).fetchall()
         entries = []
         for created, words, duration, mode, _status, app_name, edited_at in rows:
@@ -1899,6 +1928,11 @@ class TranscriptStore:
             apps[entry["app"]] = apps.get(entry["app"], 0) + entry["words"]
             hours[entry["stamp"].weekday()][entry["stamp"].hour // 2] += entry["words"]
         top_apps = sorted(apps.items(), key=lambda item: (-item[1], item[0]))[:INSIGHT_APPS]
+        failed = [
+            name or "Other apps"
+            for created, name in lost
+            if (stamp := _local_stamp(created, now)) is not None and stamp.date() >= start
+        ]
         previous_wpm = _pace([entry for entry in previous if entry["mode"] == "dictation"])
         streak = _streaks({entry["day"] for entry in entries}, today.date())
         return {
@@ -1914,6 +1948,9 @@ class TranscriptStore:
             "previous_wpm": previous_wpm or None,
             "typing_wpm": typing_wpm,
             "saved_minutes": round(max(0.0, saved_minutes), 1),
+            "seconds": round(sum(float(entry["seconds"] or 0) for entry in dictations), 1),
+            "failed": len(failed),
+            "bars": _bars(current, start, today.date()),
             "daily": daily,
             "weekly": weekly,
             "apps": [{"name": name, "words": total} for name, total in top_apps if total],
@@ -2267,6 +2304,37 @@ def _local_stamp(value: object, now: datetime) -> datetime | None:
     if stamp.tzinfo is None:
         return stamp.replace(tzinfo=now.tzinfo)
     return stamp.astimezone(now.tzinfo)
+
+
+def _bars(entries: list[dict[str, Any]], start: date, today: date) -> list[dict[str, object]]:
+    """The range's chart: a bar a day for up to a month, a week (from Monday) for up to half a
+    year, then a month. Each with its first and last day, both in the range, so that it can be
+    looked up in History, and how many dictations and notes it holds."""
+
+    spans: list[tuple[date, date]] = []
+    length = (today - start).days + 1
+    first = start
+    while first <= today:
+        if length <= 31:
+            last = first
+        elif length <= 183:
+            last = first + timedelta(days=6 - first.weekday())
+        else:
+            last = date(first.year + first.month // 12, first.month % 12 + 1, 1) - timedelta(days=1)
+        spans.append((first, min(last, today)))
+        first = last + timedelta(days=1)
+    bars = [
+        {"from": one.isoformat(), "to": end.isoformat(), "words": 0, "dictations": 0, "notes": 0}
+        for one, end in spans
+    ]
+    begins = [one for one, _end in spans]
+    for entry in entries:
+        if entry["day"] > today:  # a clock put back since: not in any bar
+            continue
+        bar = bars[bisect_right(begins, entry["day"]) - 1]
+        bar["words"] += entry["words"]
+        bar["notes" if entry["mode"] == "note" else "dictations"] += 1
+    return bars
 
 
 def _pace(entries: list[dict[str, object]]) -> int:
