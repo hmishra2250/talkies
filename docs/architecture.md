@@ -202,7 +202,7 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
 - A single operation lock prevents overlapping stop/transcribe requests. Transcribing a saved
   recording again and transcribing a file are outside it, so that the talk key records at once
   while they run: both ask the speech model for one piece of at most 25 s at a time and for none
-  while a dictation is under way (`turns.py`). One recording is transcribed again at a time, and
+  while a dictation is under way (`model_turns.py`). One recording is transcribed again at a time, and
   its new text isn't saved if the item was corrected or discarded meanwhile.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.

@@ -49,6 +49,7 @@ from . import (
     macos_pasteboard,
     macos_window,
     mic,
+    model_turns,
     modes,
     name_cues,
     nano,
@@ -60,7 +61,6 @@ from . import (
     shortfall,
     speech_model,
     systap,
-    turns,
     update_flow,
     wayland,
 )
@@ -3841,7 +3841,7 @@ class TalkiesService:
 
         With ``model``, a comparison already made with it is used as it is (no second wait).
         Outside the operation lock, so the talk key records at once: it asks the model for one
-        piece at a time, and for none while a dictation is under way (turns.py). The window that
+        piece at a time, and for none while a dictation is under way (model_turns.py). The window that
         asked says how it went, not the pill, which may be showing a dictation.
         """
 
@@ -3884,7 +3884,7 @@ class TalkiesService:
         """Wait until a recording transcribed again may ask the model for its next piece."""
 
         self._last_model_activity = time.monotonic()
-        turns.wait(self, last, lambda: None)
+        model_turns.wait(self, last, lambda: None)
 
     def _retry_transcript(self, transcript_id: int, model: str | None) -> dict[str, Any]:
         item = self.store.get(transcript_id)
@@ -3910,7 +3910,7 @@ class TalkiesService:
                 notify("Transcribing with dictation’s model", notice, urgency="normal")
             try:
                 raw_text, metadata = _transcribe_again(
-                    turns.InTurns(engine, self._retry_turn),
+                    model_turns.InTurns(engine, self._retry_turn),
                     path,
                     item,
                     by_channel=self._channels_apart(),

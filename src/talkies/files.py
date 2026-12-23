@@ -10,7 +10,7 @@ A file goes through these states, one file at a time after the first:
     voices        it is in History; the people speaking are being told apart
     done          or ``failed``, with why
 
-The speech model is shared with dictation, and dictation comes first: turns.py.
+The speech model is shared with dictation, and dictation comes first: model_turns.py.
 
 Nothing is kept of a file that is cancelled or fails, nor of one under way when Talkies stops:
 the user has it, and can add it again.
@@ -32,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from . import decode, speech_model, turns
+from . import decode, model_turns, speech_model
 from .config import data_dir
 from .live import LiveTranscript, format_segments
 from .store import write_note
@@ -355,7 +355,7 @@ class FileJobs:
             if self._closed:
                 raise _Cancelled
 
-        return turns.wait(self.service, last, check)
+        return model_turns.wait(self.service, last, check)
 
     def measured(self, speed: float) -> None:
         self._speed = speed

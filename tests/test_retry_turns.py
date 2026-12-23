@@ -1,4 +1,4 @@
-"""A recording transcribed again takes turns with the talk key (turns.py), and what the user did
+"""A recording transcribed again takes turns with the talk key (model_turns.py), and what the user did
 to the item meanwhile stays."""
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from test_service import service
 
-from talkies import daemon, parakeet, turns
+from talkies import daemon, model_turns, parakeet
 from talkies.config import TranscriptionConfig
 
 RATE = 16000
@@ -98,7 +98,7 @@ def test_the_talk_key_pressed_during_a_retry_records_at_once(
         time.sleep(seconds)
 
     clock = SimpleNamespace(monotonic=time.monotonic, sleep=sleep)
-    monkeypatch.setattr(turns, "time", clock)
+    monkeypatch.setattr(model_turns, "time", clock)
     key = saved(talkies, tmp_path)
     retry = Running(talkies, key)
 
@@ -232,7 +232,7 @@ def test_pieces_asked_for_in_turn_give_what_the_model_gives_at_once(monkeypatch)
     monkeypatch.setattr(parakeet, "_release_memory", lambda: None)
     monkeypatch.setattr(model, "_recognise", recognise)
     looked: list[float] = []
-    in_turns = turns.InTurns(model, looked.append)
+    in_turns = model_turns.InTurns(model, looked.append)
 
     def words(found: list[tuple[Any, ...]]) -> list[str]:
         return " ".join(str(result[2]) for result in found).split()
