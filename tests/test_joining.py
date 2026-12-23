@@ -1,0 +1,274 @@
+"""A call that dropped and came back, as one meeting (joining.py). Invented text and tones."""
+
+from __future__ import annotations
+
+import json
+import wave
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from talkies import joining
+from talkies.joining import CannotJoin, PastCall, join, same_call
+from talkies.meetings import MeetingSignal
+from talkies.store import TranscriptStore
+
+ENDED = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
+
+
+def past(**changes) -> PastCall:
+    return PastCall(**{"transcript_id": 1, "app": "Zoom", "ended": ENDED, **changes})
+
+
+@pytest.mark.parametrize(
+    ("last", "app", "room", "event", "seconds", "same"),
+    [
+        (past(), "Slack", "", "", 5, False),  # another app
+        (past(), "Zoom", "", "", 301, False),  # too long ago
+        (past(event="a 10:00"), "Zoom", "", "a 10:00", 200, True),
+        # Back to back on the calendar: the next meeting, not this one.
+        (past(event="a 09:30"), "Zoom", "", "b 10:00", 5, False),
+        (
+            past(app="Google Meet", room="abc-defg-hij"),
+            "Google Meet",
+            "abc-defg-hij",
+            "",
+            120,
+            True,
+        ),
+        (past(app="Google Meet", room="abc-defg-hij"), "Google Meet", "xyz-abcd-efg", "", 5, False),
+        # Zoom looks alike from one call to the next: nobody but the user can say.
+        (past(evidence="window"), "Zoom", "", "", 20, None),
+        (past(evidence="sound", window_open=True), "Zoom", "", "", 20, True),
+        (past(evidence="sound", window_open=True), "Zoom", "", "", 90, None),
+    ],
+)
+def test_two_calls_are_one_only_when_something_says_so(
+    last, app, room, event, seconds, same
+) -> None:
+    assert same_call(last, app, room, event, seconds) is same
+
+
+@pytest.mark.parametrize(
+    ("title", "room"),
+    [
+        ("Meet - abc-defg-hij - Google Chrome", "abc-defg-hij"),
+        ("Meet – Weekly sync — Mozilla Firefox", "weekly sync"),
+        (None, ""),
+    ],
+)
+def test_a_meet_room_is_known_by_its_code_or_name(title, room) -> None:
+    assert joining.room_of(MeetingSignal("Google Meet", "chrome", 1, title)) == room
+
+
+def _wav(path: Path, seconds: float, value: int, rate: int = 16000, channels: int = 2) -> Path:
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(channels)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(value.to_bytes(2, "little") * int(seconds * rate) * channels)
+    return path
+
+
+def _frames(path: Path) -> list[int]:
+    """One sample every quarter of a second of the left channel."""
+
+    with wave.open(str(path)) as wav:
+        step, frames = wav.getframerate() // 4, wav.readframes(wav.getnframes())
+        size = 2 * wav.getnchannels()
+    return [
+        int.from_bytes(frames[at * size : at * size + 2], "little")
+        for at in range(0, len(frames) // size, step)
+    ]
+
+
+@pytest.fixture
+def store(tmp_path) -> TranscriptStore:
+    return TranscriptStore(tmp_path / "talkies.db")
+
+
+def _meeting(store, tmp_path, name, *, seconds, value, at, **metadata) -> int:
+    audio = metadata.pop("audio", True)
+    text = metadata.pop("text", f"Text of {name}")
+    return store.save(
+        mode="meeting",
+        text=text,
+        raw_text=text,
+        audio_path=_wav(tmp_path / f"{name}.wav", seconds, value) if audio else None,
+        note_path=None,
+        metadata=metadata,
+        duration_seconds=seconds,
+        created_at=at,
+    )
+
+
+def _two(store, tmp_path, first=None, second=None) -> tuple[int, int]:
+    one = _meeting(
+        store,
+        tmp_path,
+        "one",
+        seconds=2,
+        value=100,
+        at=ENDED,
+        **{
+            "segments": [{"start": 0.5, "end": 1.5, "text": "Hello there", "speaker": "you"}],
+            "title": "Garden plans",
+            **(first or {}),
+        },
+    )
+    two = _meeting(
+        store,
+        tmp_path,
+        "two",
+        seconds=1,
+        value=200,
+        at=ENDED + timedelta(seconds=41),
+        **{
+            "segments": [
+                {
+                    "start": 0.25,
+                    "end": 0.75,
+                    "text": "Back again",
+                    "speaker": "them",
+                    "words": [0.25, 0.5],
+                }
+            ],
+            "follows": {
+                "id": one,
+                "ended": ENDED.isoformat(),
+                "began": (ENDED + timedelta(seconds=40)).isoformat(),
+            },
+            **(second or {}),
+        },
+    )
+    return one, two
+
+
+def _metadata(row) -> dict:
+    return json.loads(row["metadata_json"])
+
+
+def test_the_second_part_goes_on_at_the_end_of_the_first(store, tmp_path) -> None:
+    one, two = _two(store, tmp_path)
+    row = join(store, one, two, automatic=True)
+    assert row["id"] == one and store.get(two) is None
+    assert row["text"] == "Text of one\nText of two" and row["duration_seconds"] == 4
+    # All of both, a second of silence between them, and nothing left beside them.
+    assert _frames(tmp_path / "one.wav") == [100] * 8 + [0] * 4 + [200] * 4
+    assert sorted(p.name for p in tmp_path.glob("one*")) == ["one.wav"]
+    metadata = _metadata(row)
+    assert metadata["title"] == "Garden plans" and "follows" not in metadata
+    assert metadata["segments"][1] == {
+        "start": 3.25,
+        "end": 3.75,
+        "text": "Back again",
+        "speaker": "them",
+        "words": [3.25, 3.5],
+    }
+    (gap,) = metadata["pauses"]
+    assert gap["at"] == 2 and gap["seconds"] == 40 and gap["why"] == "call"
+
+
+def test_pauses_of_both_parts_keep_their_places(store, tmp_path) -> None:
+    pause = {"at": 0.5, "seconds": 60, "from": "a", "to": "b"}
+    one, two = _two(store, tmp_path, {"pauses": [pause]}, {"pauses": [pause]})
+    pauses = _metadata(join(store, one, two))["pauses"]
+    assert [p["at"] for p in pauses] == [0.5, 2, 3.5]
+    assert [p.get("why") for p in pauses] == [None, "call", None]
+
+
+def test_a_voice_of_both_parts_is_one_and_a_new_one_gets_its_own_number(store, tmp_path) -> None:
+    """ "Speaker 1" of one part is not "Speaker 1" of the other."""
+
+    a, b = [1.0, 0.0], [0.0, 1.0]
+    one, two = _two(
+        store,
+        tmp_path,
+        {"voices": {"them-1": {"name": "Priya", "seconds": 10, "embedding": a}}},
+        {
+            "voices": {
+                "them-1": {"seconds": 5, "embedding": b},
+                "them-2": {"seconds": 7, "embedding": a},
+            },
+            "segments": [
+                {"start": 0, "end": 0.4, "text": "New", "speaker": "them", "voice": "them-1"},
+                {"start": 0.5, "end": 0.9, "text": "Old", "speaker": "them", "voice": "them-2"},
+            ],
+        },
+    )
+    metadata = _metadata(join(store, one, two))
+    assert [s.get("voice") for s in metadata["segments"]] == [None, "them-2", "them-1"]
+    assert metadata["voices"]["them-1"]["name"] == "Priya"
+    assert metadata["voices"]["them-1"]["seconds"] == 17
+    assert metadata["voices"]["them-2"]["seconds"] == 5
+
+
+def test_private_for_either_is_private_for_both(store, tmp_path) -> None:
+    one, two = _two(store, tmp_path, None, {"private": True})
+    assert _metadata(join(store, one, two))["private"] is True
+
+
+def test_meetings_whose_audio_was_not_kept_join_by_their_words(store, tmp_path) -> None:
+    one, two = _two(store, tmp_path, {"audio": False}, {"audio": False})
+    row = join(store, one, two)
+    assert row["duration_seconds"] == 4 and _metadata(row)["segments"][1]["start"] == 3.25
+
+
+@pytest.mark.parametrize("which", ["edited", "discarded", "chats", "rate"])
+def test_what_joining_would_lose_is_refused_and_both_stay(store, tmp_path, which) -> None:
+    chats = {"chat_thread": "a"} if which == "chats" else {}
+    one, two = _two(store, tmp_path, chats, chats)
+    if which == "edited":
+        store.update_text(two, "Corrected by hand")
+    elif which == "discarded":
+        store.set_status(two, "cancelled")
+    elif which == "rate":
+        _wav(tmp_path / "two.wav", 1, 200, rate=48000)
+    before = (tmp_path / "one.wav").read_bytes()
+    with pytest.raises(CannotJoin):
+        join(store, one, two)
+    assert store.get(one) and store.get(two)
+    assert (tmp_path / "one.wav").read_bytes() == before
+    assert sorted(p.name for p in tmp_path.glob("*.wav*")) == ["one.wav", "two.wav"]
+
+
+def test_a_change_meanwhile_leaves_both_as_they_were(store, tmp_path, monkeypatch) -> None:
+    one, two = _two(store, tmp_path)
+    before = (tmp_path / "one.wav").read_bytes()
+    saving = store.join
+
+    def renamed_first(*args, **kw):
+        store.update_metadata(one, {"title": "Renamed meanwhile"})
+        return saving(*args, **kw)
+
+    monkeypatch.setattr(store, "join", renamed_first)
+    with pytest.raises(CannotJoin):
+        join(store, one, two)
+    assert (tmp_path / "one.wav").read_bytes() == before
+    assert _metadata(store.get(one))["title"] == "Renamed meanwhile" and store.get(two)
+
+
+def test_a_quit_half_way_does_not_add_the_second_part_twice(store, tmp_path, monkeypatch) -> None:
+    one, two = _two(store, tmp_path)
+    saving = store.join
+
+    class Quit(BaseException):
+        pass
+
+    def quits(*_args, **_kw):
+        # As a power cut leaves it: the audio joined, the row not, the first part beside it.
+        kept = (tmp_path / "one.wav.before").read_bytes()
+        monkeypatch.setattr(Path, "replace", lambda *_a: None)
+        (tmp_path / "kept").write_bytes(kept)
+        raise Quit
+
+    monkeypatch.setattr(store, "join", quits)
+    with pytest.raises(Quit):
+        join(store, one, two)
+    monkeypatch.undo()
+    assert (tmp_path / "one.wav.before").exists()
+    monkeypatch.setattr(store, "join", saving)
+    join(store, one, two)
+    assert _frames(tmp_path / "one.wav") == [100] * 8 + [0] * 4 + [200] * 4
+    assert not (tmp_path / "one.wav.before").exists()
