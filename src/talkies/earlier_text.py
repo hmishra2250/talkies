@@ -37,7 +37,13 @@ class Text(NamedTuple):
 
 
 def metadata_of(row: Mapping[str, Any]) -> dict[str, Any]:
-    return json.loads(str(row.get("metadata_json") or "{}"))
+    """An item's metadata; none where it is damaged, so that History still lists the item."""
+
+    try:
+        found = json.loads(str(row.get("metadata_json") or "{}"))
+    except ValueError:
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def corrected(row: Mapping[str, Any]) -> bool:

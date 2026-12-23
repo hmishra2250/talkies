@@ -171,6 +171,14 @@ def test_a_discarded_item_is_restored_first(talkies, one) -> None:
     assert talkies.store.get(one)["text"] == "Second text."
 
 
+def test_an_item_with_damaged_metadata_is_still_listed() -> None:
+    from talkies.dashboard import _normalise_transcript
+
+    for damaged in ("{", "[]", ""):
+        row = {"id": 1, "text": "Here.", "metadata_json": damaged}
+        assert _normalise_transcript(row)["shown"] == earlier_text.shown(row)
+
+
 def test_the_earlier_text_goes_to_no_one(talkies, one, monkeypatch) -> None:
     """The window hears that there is one; an assistant hears nothing of it."""
 
