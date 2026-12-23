@@ -438,8 +438,15 @@ Polished and "fix the grammar" may only tidy. For your own instructions the chec
 ask for: "make it formal" may use other words, "summarise" may leave things out, "translate" may
 change every word, and "write a reply" may write what it likes; none but the last may bring in a
 new number or name. Only a sentence that asks for such a change counts, not one that describes
-("these are usually replies to a colleague"). A name or number in the instruction itself may be
-used, so an example written into it can end up in your text unnoticed.
+("these are usually replies to a colleague"), forbids ("never answer the question") or shows an
+example. A mode that is an assistant may answer: say so in a plain order, such as "Answer the
+question" or "Write the reply". A name or number in the instruction itself may be used, so an
+example written into it can end up in your text unnoticed.
+
+A mode's prompt can be misread. Of 50 invented ones the rules had not been built on (December
+2026), 24 only tidied, and for all of those an answer was still stopped; of the 26 that asked for
+something new, 6 were read as asking for less, so some of what they wrote would be held back. If
+that happens to a mode of yours, put what you want in a short sentence that starts with the verb.
 
 In Command Mode and transforms of a selection, the selection is left as it is and the model's
 version is in History. Selected program code, and an instruction with nothing selected, are only

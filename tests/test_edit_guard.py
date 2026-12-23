@@ -392,21 +392,40 @@ PROMPTS = [
 ]
 
 
-@pytest.mark.parametrize("prompt", PROMPTS, ids=lambda prompt: f"{prompt['set']}-{prompt['id']}")
-def test_a_modes_prompt_is_read_for_what_it_asks(prompt) -> None:
-    # Invented prompts as people write them: many lines, examples, lists of what not to do.
-    contract, label = contract_for(prompt["prompt"]), prompt["label"]
+def misread(prompt: dict[str, str]) -> str:
+    """How the check misreads a mode's prompt: it is "open" to an answer nobody asked for, or
+    it is "shut" to what the prompt asks for."""
+
+    contract = contract_for(prompt["prompt"])
     may = {
         "free": contract.free,
         "translate": contract.translate,
         "summary": contract.lose_facts,
         "facts": contract.change_facts,
     }
-    if label != "checked":
-        assert may[label], contract
-        return
-    assert not any(may.values()), contract
-    assert not judge(prompt["prompt"], "what is the capital of France", "Paris.")[1].ok
+    if prompt["label"] != "checked":
+        return "" if may[prompt["label"]] else "shut"
+    answered = judge(prompt["prompt"], "what is the capital of France", "Paris.")[1].ok
+    return "open" if answered or any(may.values()) else ""
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [prompt for prompt in PROMPTS if prompt["set"] != "three"],
+    ids=lambda prompt: f"{prompt['set']}-{prompt['id']}",
+)
+def test_a_modes_prompt_is_read_for_what_it_asks(prompt) -> None:
+    # Invented prompts as people write them: many lines, examples, lists of what not to do.
+    assert not misread(prompt), contract_for(prompt["prompt"])
+
+
+def test_how_often_an_unseen_prompt_is_misread() -> None:
+    # Set three was written after the rules, by someone who hadn't seen them, and no rule has
+    # been changed for it: the number to believe. 24 only format, 26 ask for something new.
+    found = [misread(prompt) for prompt in PROMPTS if prompt["set"] == "three"]
+    assert len(found) == 50
+    assert found.count("open") <= 1  # and that one still stops an answer
+    assert found.count("shut") <= 6
 
 
 @pytest.mark.parametrize(
