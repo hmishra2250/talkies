@@ -264,6 +264,26 @@ def test_an_answer_cites_lines_and_the_prompt_holds_only_the_chosen_excerpts(
     assert secret not in {s["id"] for s in answer["sources"]}
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"title": "Weekly \ud83d"},
+        {"segments": SAID, "voices": {"them-1": {"name": "Priya \ud83d"}}},
+        {"notes": "- the launch date \ud83d"},
+    ],
+    ids=["title", "name", "notes"],
+)
+def test_half_an_emoji_in_a_meeting_stops_no_question(tmp_path, monkeypatch, metadata) -> None:
+    provider = FakeProvider("On 3 March [L1].")
+    instance = _asking(tmp_path, monkeypatch, provider)
+    item = _meeting(instance, "The launch is on the third of March.", **metadata)
+    [(_, _, original)] = instance.store.askable_texts(originals=True)
+    assert original == "The launch is on the third of March."
+    for question in ("When is the launch?", "When is the launch \ud83d?"):
+        answer = instance.handle({"command": "ask_meetings", "question": question})
+        assert answer["ok"] and [source["id"] for source in answer["sources"]] == [item]
+
+
 def test_a_private_meeting_is_never_searched_whoever_answers(tmp_path: Path, monkeypatch) -> None:
     for cloud in (True, False):
         provider = FakeProvider(cloud=cloud)

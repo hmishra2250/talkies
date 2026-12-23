@@ -14,8 +14,9 @@ import re
 import unicodedata
 
 # The blocks of combining accents: Combining Diacritical Marks (and its Extended and
-# Supplement), for Symbols, and Half Marks.
-_ACCENTS = re.compile("[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯]")
+# Supplement), for Symbols, and Half Marks. Also half an emoji, left where a text was cut in
+# two: SQLite takes no text that holds one, nor a search for it.
+_ACCENTS = re.compile("[̀-ͯ᪰-᫿᷀-᷿⃐-⃿︠-︯\ud800-\udfff]")
 
 
 def fold(text: str) -> str:

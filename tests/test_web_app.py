@@ -2079,6 +2079,7 @@ return {
   note: html.includes("Invited: Ben Okafor."),
   sent: H.sent("/api/transcripts/7/voices").map((request) => request.body),
   pure: invitedNames({ attendees: [{ name: "Ana Lopez" }] }, {}),
+  cut: invitedNames({ attendees: [{ name: `${"a".repeat(59)}😀 Lopez` }] }, {}).invited,
 };
 """,
     )
@@ -2088,6 +2089,7 @@ return {
         "note": True,
         "sent": [{"voice": "them-2", "name": "Ben Okafor"}],
         "pure": {"invited": ["Ana Lopez"], "byVoice": {"them": "Ana Lopez"}},
+        "cut": ["a" * 59 + "😀"],  # an emoji whole, or not at all
     }
 
 

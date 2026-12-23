@@ -147,7 +147,7 @@ function invitedNames(calendar, voices) {
   const taken = new Set(Object.values(voices || {}).map((value) => String(value.name || "").toLowerCase()));
   const invited = [];
   for (const person of calendar?.attendees || []) {
-    const name = String(person.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 60);
+    const name = [...String(person.name || "").split(/\s+/).filter(Boolean).join(" ")].slice(0, 60).join("");
     if (name && !taken.has(name.toLowerCase()) && !invited.includes(name)) invited.push(name);
   }
   let open = Object.entries(voices || {})

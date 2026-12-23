@@ -8,10 +8,12 @@ import sqlite3
 from pathlib import Path
 
 import pytest
+from test_history_out_of_reach import _full
 
 from talkies import cli, daemon, mcp
 from talkies.config import Config
 from talkies.daemon import TalkiesService
+from talkies.dashboard import _DashboardContext
 from talkies.store import TranscriptStore
 
 VOICES = {"them-1": {"name": "Zoë Marsh"}, "them-2": {"name": None}}
@@ -122,6 +124,28 @@ def test_odd_metadata_is_no_reason_to_fail(store: TranscriptStore) -> None:
     assert _ids(store, "morning") == items[::-1]
 
 
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"title": "Harbour \ud83d"},
+        {"calendar": {"title": "\ud83dHarbour"}},
+        {"voices": {"them-1": {"name": "Ana Harbour \ud83d"}}},
+        {"summary": "- the harbour \ud83d"},
+        {"notes": "\ud83d harbour"},
+    ],
+    ids=lambda metadata: next(iter(metadata)),
+)
+def test_half_an_emoji_stops_no_search(store, monkeypatch, capsys, metadata) -> None:
+    # As where a name was cut in two: JSON holds it, though SQLite takes no such text.
+    item = _save(store, **metadata)
+    page = _DashboardContext.from_target(store)
+    for query in ("harbour", "morning"):
+        assert [row["id"] for row in page.history(limit=5, query=query)["items"]] == [item]
+    monkeypatch.setattr(cli, "TranscriptStore", lambda: store)
+    assert cli.main(["history", "--search", "harbour"]) == 0
+    assert "Good morning." in capsys.readouterr().out
+
+
 def test_a_history_from_before_is_looked_through_and_an_older_talkies_keeps_it_right(
     tmp_path: Path,
 ) -> None:
@@ -195,6 +219,19 @@ def test_where_none_can_be_kept_it_rests_a_minute(monkeypatch) -> None:
     service.ready_search_if_idle()
     service._search_thread.join()
     assert _kept(service.store) == ["harbour board"]
+
+
+def test_a_full_disk_leaves_them_for_later(store: TranscriptStore, monkeypatch) -> None:
+    items = [_save(store, title="Harbour", notes="pier " * long) for long in (1, 1, 3000, 1, 1)]
+    connect = TranscriptStore._connect
+    with monkeypatch.context() as patch:
+        patch.setattr(TranscriptStore, "_connect", lambda store: _full(connect(store)))
+        # The short ones fit and the long one doesn't: none is kept, nor tried again at once.
+        assert not store.fill_about() and store.about_left
+        assert _ids(store, "harbour") == [] and _ids(store, "morning") == items[::-1]
+    assert _kept(store) == []
+    assert not store.fill_about() and not store.about_left  # all five, with room again
+    assert _ids(store, "harbour") == items[::-1]
 
 
 def test_a_failure_while_idle_is_said_once_and_not_tried_over_and_over(monkeypatch, caplog) -> None:

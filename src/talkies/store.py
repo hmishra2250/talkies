@@ -372,13 +372,12 @@ class TranscriptStore:
         be kept, as on a full disk or while another program writes."""
 
         with self._connect() as connection:
-            before = connection.total_changes
-            self._fill_about(connection)
-            return self.about_left and connection.total_changes > before
+            return self._fill_about(connection) and self.about_left
 
-    def _fill_about(self, connection: sqlite3.Connection) -> None:
+    def _fill_about(self, connection: sqlite3.Connection) -> bool:
         waiting = f"SELECT id FROM transcripts WHERE {self._NOT_ABOUT} ORDER BY id DESC"
-        self._fill(
+        as_before, connection.text_factory = connection.text_factory, _readable
+        kept = self._fill(
             connection,
             # Which ones first: put in order with their parts, those of all would be read.
             f"SELECT id, {self._ABOUT_PARTS} FROM transcripts "
@@ -387,7 +386,9 @@ class TranscriptStore:
             lambda row: _about(*row[1:]),
             batches=1,
         )
+        connection.text_factory = as_before
         self.about_left = connection.execute(f"{waiting} LIMIT 1").fetchone() is not None
+        return kept
 
     def _fill(
         self,
@@ -397,22 +398,22 @@ class TranscriptStore:
         compute: Any,
         *,
         batches: int,
-    ) -> None:
+    ) -> bool:
         """Work out a derived column for the rows ``select`` finds, ``_FILL_BATCH`` at a time,
         each batch read and written in one transaction (a row changed meanwhile is not given a
         value worked out from its old text). Never on a read-only store; a busy database, or one
-        that can't be written to now, is left for next time."""
+        that can't be written to now, is left for next time, and the answer is False."""
 
         if self.read_only:
-            return
+            return False
         for _ in range(batches):
             if connection.execute(f"{select} LIMIT 1").fetchone() is None:
-                return
+                return True
             try:
                 connection.execute("BEGIN IMMEDIATE")
             except sqlite3.OperationalError as exc:
                 if _busy(exc) or _no_writing(exc):
-                    return  # another writer: worked out as read this time
+                    return False  # another writer: worked out as read this time
                 raise
             try:
                 rows = connection.execute(f"{select} LIMIT {self._FILL_BATCH}").fetchall()
@@ -421,11 +422,12 @@ class TranscriptStore:
             except sqlite3.OperationalError as exc:
                 connection.rollback()
                 if _busy(exc) or _no_writing(exc):
-                    return
+                    return False
                 raise
             except BaseException:
                 connection.rollback()
                 raise
+        return True
 
     def save(
         self,
@@ -677,6 +679,7 @@ class TranscriptStore:
         )
         with self._connect() as connection:
             self._fold_unfolded(connection)
+            connection.text_factory = _readable
             connection.create_function("talkies_fold", 2, _folded, deterministic=True)
             folded = (
                 "coalesce(search_text, talkies_fold(text, raw_text))"
@@ -1927,6 +1930,13 @@ def _trigger(connection: sqlite3.Connection, sql: str) -> None:
 
 def _word_count(text: object) -> int:
     return len(str(text or "").split())
+
+
+def _readable(data: bytes) -> str:
+    """Text from SQLite without what isn't UTF-8. The metadata's JSON may hold half an emoji (a
+    name cut in two), which json_extract hands on as it is and Python would refuse to read."""
+
+    return data.decode("utf-8", "ignore")
 
 
 def _folded(text: object, raw_text: object) -> str:
