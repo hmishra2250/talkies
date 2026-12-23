@@ -826,6 +826,7 @@ class TalkiesService:
                 row["id"], started_at=row["created_at"], get=self.store.get, followed=True
             )
         self._last_audio_prune = time.monotonic()
+        self._last_left_prune = float("-inf")
         self.active: ActiveRecording | None = None
         self._operation_lock = threading.Lock()
         self._last_toggle_request = float("-inf")
@@ -1391,6 +1392,19 @@ class TalkiesService:
         if current_time - self._last_audio_prune >= 3600:
             self.store.prune_audio(self.config.behavior.dictation_audio_retention_days)
             self._last_audio_prune = current_time
+
+    def prune_left_if_due(self, now: float | None = None) -> None:
+        """Old lines of the record of what left go, if the user chose to keep them for a time. On
+        a thread of its own: a lock on the record must not hold up a dictation."""
+
+        current_time = now if now is not None else time.monotonic()
+        if current_time - self._last_left_prune < 3600:
+            return
+        self._last_left_prune = current_time
+        if days := self.config.behavior.left_retention_days:
+            threading.Thread(
+                target=outbound.prune, args=(days,), name="talkies-left-prune", daemon=True
+            ).start()
 
     @property
     def idle(self) -> bool:
@@ -6603,6 +6617,8 @@ class TalkiesService:
             self.speakers.restore()  # what a dictation under way did; the next does as chosen
         if key == "dictation_audio_retention_days":
             self._last_audio_prune = float("-inf")  # the service's loop prunes in a moment
+        if key == "left_retention_days":
+            self._last_left_prune = time.monotonic()  # in an hour: a slip can be put right
         if key == "meeting_detection" and value != "auto":
             # A call waiting to be recorded: now it isn't, unless calendar meetings are
             # recorded and the calendar says this call is one.
@@ -7861,6 +7877,7 @@ class Daemon:
         try:
             while self.running:
                 self.service.prune_audio_if_due()
+                self.service.prune_left_if_due()
                 self.service.rank_microphones_if_due()
                 self.service.release_alternate_if_idle()
                 self.service.shadow.stop_if_idle()

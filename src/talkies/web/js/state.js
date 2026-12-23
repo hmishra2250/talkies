@@ -101,6 +101,7 @@ const S = {
   // What left this computer (ledger.js): the counts Home and Settings show, and the page's list.
   left: null,
   trips: { who: "", items: [], more: false, loaded: false },
+  clearing: false, // that page's Clear the record waits for its confirm
   deleting: null, // the discarded item whose Delete permanently waits for its confirm
   optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
 };
@@ -120,6 +121,7 @@ function route() {
   const from = S.page;
   S.page = NAV.some((n) => n[0] === key) || key === "live" || key === "left" ? key : "home";
   S.editing = false;
+  S.clearing = false;
   // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
   // window is narrow; Back returns to where it was opened.
   S.reading = Boolean(S.arriving) && S.page === "history" && narrow();

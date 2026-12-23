@@ -15,6 +15,7 @@ from talkies import (
     injector,
     install,
     keylayout,
+    macos,
     macos_notify,
     media,
     outbound,
@@ -125,6 +126,23 @@ def us_keyboard(monkeypatch):
 
     us = keylayout.KeyLayout(read=lambda: dict(keylayout.US_KEYS))
     monkeypatch.setattr(keylayout, "current", us)
+
+
+@pytest.fixture(autouse=True)
+def no_real_keys_or_app_switches(monkeypatch):
+    """Never press a key on the Mac running the tests, nor bring one of its apps forward: a key
+    no app wants makes it beep, and one that an app does want is worse."""
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("tests must not press real keys or switch apps")
+
+    for module, name in (
+        (macos, "_send_command_key"),
+        (injector, "_press_mac_key"),
+        (injector, "_press_mac_arrow"),
+        (injector, "_post_mac_copy"),
+    ):
+        monkeypatch.setattr(module, name, refuse)
 
 
 @pytest.fixture(autouse=True)

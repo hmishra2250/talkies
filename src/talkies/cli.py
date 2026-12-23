@@ -31,6 +31,7 @@ from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
+    busy,
     install,
     install_tray,
     launch_agent_path,
@@ -811,7 +812,17 @@ def _first_run(command: str | None) -> int | None:
     if needed is None:
         return None
     if needed == "upgraded":
-        # The service still runs the version before the upgrade until it restarts.
+        # The service still runs the version before the upgrade until it restarts. Not while that
+        # would cut a recording off, or lose what is being made of one: the Mac's installer asks
+        # the same (busy). It stays to be done, by the next command that finds Talkies idle, and
+        # the window says that it waits (update_flow.Updates.waiting).
+        if busy():
+            print(
+                "Talkies was updated. The new version starts once nothing is being recorded, "
+                "transcribed or written up.",
+                file=sys.stderr,
+            )
+            return None
         subprocess.run(
             ["systemctl", "--user", "try-restart", "talkies.service"],
             check=False,
@@ -1374,10 +1385,18 @@ def main(argv: list[str] | None = None) -> int:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
-        if not one_service.claim(lambda: _listening(socket_path())):
+        other = one_service.claim(
+            lambda: _listening(socket_path()),
+            lambda: bool(client.request({"command": "status"}, timeout=2).get("ok")),
+        )
+        if other is one_service.Other.RUNNING:
             # Not a failure: systemd and launchd would start it again, and again.
             print("Talkies is already running.", file=sys.stderr)
             return 0
+        if other is one_service.Other.SILENT:
+            # A failure, so that they do: the user would be left without a Talkies.
+            print("Another Talkies hasn’t shut down yet. Try again in a minute.", file=sys.stderr)
+            return 1
         Daemon().serve()
         return 0
     if args.command == "install":

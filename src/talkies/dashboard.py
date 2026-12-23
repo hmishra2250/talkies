@@ -590,6 +590,21 @@ class _DashboardContext:
             found = {"unreadable": str(exc), "never": outbound.never()}
         return {"ok": True, **found}
 
+    def change_left(self, payload: dict[str, object]) -> dict[str, object]:
+        """Empty the record of what left this computer; what it says then."""
+
+        action = str(payload.get("action") or "")
+        if action != "clear":
+            raise DashboardError(HTTPStatus.BAD_REQUEST, f"Unknown action: {action}")
+        try:
+            outbound.clear()
+        except (OSError, sqlite3.Error) as exc:
+            LOG.warning("The record of what left this computer can't be cleared: %s", exc)
+            raise DashboardError(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"The record couldn’t be cleared: {exc}"
+            ) from exc
+        return self.left()
+
     def folders(self) -> dict[str, object]:
         if not hasattr(self.store, "folders"):
             return {"ok": True, "folders": []}
@@ -1143,6 +1158,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path == "/api/templates":
                 self._send_json(self.server.context.change_template(self._read_json()))
+                return
+            if parsed.path == "/api/left":
+                # The page's Clear the record, the only way to (outbound.clear).
+                self._send_json(self.server.context.change_left(self._read_json()))
                 return
             if parsed.path == "/api/folders":
                 self._send_json(self.server.context.change_folder(self._read_json()))

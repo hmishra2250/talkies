@@ -474,7 +474,8 @@ Every command: [CLI reference](docs/guide.md#cli-reference).
 
 - **See what left.** Settings › Privacy lists every time your words were sent, handed to another
   app or read by an assistant: where, why, how many words and which meeting or dictation. Talkies
-  writes the line first, and if it can't, it doesn't send. It can't see what an assistant does
+  writes the line first, and if it can't, it doesn't send. The record is kept until you clear it,
+  or for a time you choose, and it says since when it counts. It can't see what an assistant does
   next. See the [guide](docs/guide.md#what-left-this-computer).
 - **Never send anything**, in the same place, is one switch that stops all of the right-hand
   column, downloads too. Dictation works as before.

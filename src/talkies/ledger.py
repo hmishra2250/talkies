@@ -8,6 +8,10 @@ It is a file of its own beside History, not a table in it. Several processes wri
 service, a terminal command, each assistant's MCP server), and a lock or damage here must never
 hold up or lose a dictation; the MCP server also keeps opening History read-only.
 
+Lines go only when the user says so: all of them (``clear``), or those older than they chose to
+keep (``prune``). The date the record counts from then moves forward with them, so that "nothing has
+left since" never covers a time whose lines are gone.
+
 Everything here raises on failure. outbound.py decides what that means: nothing leaves that could
 not be written down first.
 """
@@ -19,7 +23,8 @@ import logging
 import os
 import sqlite3
 from collections.abc import Iterable, Iterator
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from datetime import time as clock
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +39,11 @@ FAILED = "failed"  # it left, and then something went wrong
 UNSENT = "unsent"  # nothing left: it couldn't connect, or was stopped first
 BLOCKED = "blocked"  # nothing left: "Never send anything" is on
 UNKNOWN = "unknown"  # Talkies stopped while it was going: it may have left
+
+# Why the record counts from when it does, where that isn't when Talkies began to keep it.
+CLEARED = "cleared"  # the user emptied it
+KEPT = "kept"  # older lines went, after the time the user chose
+DAMAGED = "damaged"  # the one before it couldn't be read any more
 
 # A recording an item stands for: (History's number, when it was made). The number is None until
 # the recording has one, and the time is then when it started (see link).
@@ -122,12 +132,18 @@ def connect() -> Iterator[sqlite3.Connection]:
                 Path(f"{database}-journal").unlink(missing_ok=True)
                 connection = _open(database)
                 with connection:
-                    connection.execute("INSERT INTO meta VALUES ('set_aside', ?)", (aside.name,))
+                    _say(connection, because=DAMAGED)
     try:
         with connection:
             yield connection
     finally:
         connection.close()
+
+
+def _say(db: sqlite3.Connection, **meta: object) -> None:
+    db.executemany(
+        "INSERT OR REPLACE INTO meta VALUES (?, ?)", [(k, str(v)) for k, v in meta.items()]
+    )
 
 
 def add(
@@ -209,14 +225,14 @@ def link(started: str, item: int, made: str) -> None:
 def settle() -> None:
     """Trips a Talkies that is no longer running left "going": nobody knows how they ended."""
 
-    if not path().exists():
-        return
-    with connect() as db:
-        for row, pid in db.execute(
-            "SELECT id, pid FROM trips WHERE state = ?", (GOING,)
-        ).fetchall():
-            if pid == os.getpid() or _running(pid):
-                continue
+    if path().exists():
+        with connect() as db:
+            _settle(db)
+
+
+def _settle(db: sqlite3.Connection) -> None:
+    for row, pid in db.execute("SELECT id, pid FROM trips WHERE state = ?", (GOING,)).fetchall():
+        if pid != os.getpid() and not _running(pid):
             db.execute("UPDATE trips SET state = ? WHERE id = ?", (UNKNOWN, row))
 
 
@@ -230,9 +246,68 @@ def _running(pid: int) -> bool:
     return True
 
 
+def clear() -> None:
+    """The user empties the record: every line goes, but of what is under way, and so does any
+    damaged record set aside. It counts from now."""
+
+    with connect() as db:
+        _settle(db)
+        _forget(db, "state != ?", GOING)
+        # A download counted on one line all day: of what is left, only the one under way.
+        db.execute("UPDATE trips SET at = until, times = 1")
+        _say(db, since=now(), because=CLEARED)
+        for aside in _set_aside():
+            aside.unlink()
+
+
+def prune(days: int) -> None:
+    """Lines last added to more than ``days`` days ago go, as does a damaged record set aside
+    before then. 0 keeps everything, and so does anything that isn't a number of days."""
+
+    if type(days) is not int or days <= 0 or not path().exists():
+        return
+    first = first_day(days)
+    with connect() as db:
+        _settle(db)
+        # As times, not as text: a line written in another time zone has another offset.
+        gone = _forget(db, "state != ? AND datetime(until) < datetime(?)", GOING, first)
+        meta = dict(db.execute("SELECT key, value FROM meta"))
+        # From the first line that goes, the date follows: every day, not only when one goes.
+        moves = gone or meta.get("because") == KEPT
+        if moves and datetime.fromisoformat(meta["since"]) < datetime.fromisoformat(first):
+            _say(db, since=first, because=KEPT, days=days)
+        for aside in _set_aside():
+            if aside.stat().st_mtime < datetime.fromisoformat(first).timestamp():
+                aside.unlink()
+
+
+def first_day(days: int) -> str:
+    """The start of the day ``days`` ago. A whole day, since the page says a date: what it says
+    of that date is then true of all of it."""
+
+    return (
+        datetime.combine(date.today() - timedelta(days=days), clock.min)
+        .astimezone()
+        .isoformat(timespec="seconds")
+    )
+
+
+def _forget(db: sqlite3.Connection, which: str, *values: object) -> int:
+    db.execute("PRAGMA secure_delete = ON")  # written over in the file, not only let go of
+    gone = db.execute(f"DELETE FROM trips WHERE {which}", values).rowcount
+    db.execute("DELETE FROM items WHERE trip NOT IN (SELECT id FROM trips)")
+    return gone
+
+
+def _set_aside() -> list[Path]:
+    return list(path().parent.glob("left.damaged-*.sqlite3"))
+
+
 def about() -> dict[str, Any]:
     """Since when it has been kept, and how many trips went to each place: of your words
-    (sent, handed over, read), of nothing of yours (fetched, opened), and those stopped."""
+    (sent, handed over, read), of nothing of yours (fetched, opened), and those stopped.
+    ``because``: why since then (CLEARED, KEPT, DAMAGED), or "" from the beginning. ``days``:
+    how many days back that is, when it is the time the user chose to keep lines for."""
 
     with connect() as db:
         meta = dict(db.execute("SELECT key, value FROM meta"))
@@ -244,7 +319,14 @@ def about() -> dict[str, Any]:
                 (BLOCKED, UNSENT),
             )
         ]
-    return {"since": meta.get("since", ""), "set_aside": "set_aside" in meta, "places": places}
+    since, because = meta.get("since", ""), meta.get("because", "")
+    days = int(meta.get("days", 0)) if because == KEPT else 0
+    return {
+        "since": since,
+        "because": because,
+        "days": days if days and since == first_day(days) else 0,
+        "places": places,
+    }
 
 
 def trips(

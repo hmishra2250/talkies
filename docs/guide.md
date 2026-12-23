@@ -1106,7 +1106,21 @@ Talkies writes the line before it sends. **If it can't write it, it doesn't send
 (a full disk, usually); dictating goes on. The line stands whatever happens next: when a dictation
 was sent to be rewritten and then couldn't be saved, it is still listed, with "The dictation
 itself couldn't be saved" where the link to it would be. If the record itself is damaged, Talkies sets it aside
-beside the new one, and the page says that it starts from then.
+beside the new one, and the page says that a new record was begun then.
+
+**Keeping the record**, at the foot of the page, has two choices:
+
+- **Keeps each line for**: always (as Talkies comes; `behavior.left_retention_days`), a year, 90
+  days or 30 days, from when the line was last added to. Older lines are removed for good. A new
+  choice takes effect within the hour, so a slip can be put right.
+- **Clear the record…** removes every line, once you confirm, but for a send still under way. It
+  doesn't call back anything that was sent. Only the window can do it: no command, and no
+  assistant.
+
+Either way the page never says that nothing has left in a time whose lines are gone. After you
+clear it, it says "since you cleared the record on" and the date; once older lines have been
+removed, "in the last 90 days", or the date it counts from. A damaged record that was set aside
+goes too, when you clear, or when it is older than the time you keep lines for.
 
 What the record can't see:
 
@@ -1116,7 +1130,8 @@ What the record can't see:
   files Talkies saves (a notes folder that syncs).
 - Other programs on this computer that read Talkies' own files or run its terminal commands (a
   coding agent that runs `talkies history` in its shell, say, rather than asking through MCP).
-- Anything before the date it gives.
+- Anything before the date it gives. A recording from before then may have left, though no line
+  says so.
 
 The service, the command line, the MCP server and the speech models' own processes also refuse any
 connection past this computer that has no line in the record, including one a Python library
@@ -1411,6 +1426,7 @@ Useful defaults:
 | `behavior.check_edits` | `true` | Paste your own words when a model's edit answers you, does what you said, or loses or changes a fact. See [Kept your words](#kept-your-words) |
 | `behavior.cloud_edit_timeout_seconds` | `30.0` | How long Claude Code or Codex may take to rewrite a dictation before it is pasted as spoken |
 | `behavior.never_send` | `false` | Nothing leaves this computer, whatever else is chosen: see [What left this computer](#what-left-this-computer) |
+| `behavior.left_retention_days` | `0` | Days a line stays in the record of what left, from when it was last added to; `0` keeps them all |
 | `behavior.shadow_provider` | `""` | Shadow cleanup: off (`""`), `"editor"`, `"local"`, `"claude"` or `"codex"`. See [Shadow cleanup](#shadow-cleanup) |
 | `behavior.shadow_model` | `""` | The editor's `.gguf` file, or the local server's or CLI's model; empty uses the provider's default |
 | `behavior.shadow_llama_server` | `""` | Where `llama-server` is, when it isn't on PATH or in Homebrew's folder (config.toml only) |
@@ -1499,6 +1515,9 @@ When there is a newer Talkies, what comes next depends on how you installed it:
 | The disk image (Mac) | Downloads the new one when you click, checks its checksum and that the same developer signed it, then installs it when you click again: Talkies quits and opens on the new version |
 | The `.deb` (Ubuntu) | Downloads and checks it, then gives you the `sudo apt install` command to run |
 | Source or `uv tool` | Gives you the command to run |
+
+On Ubuntu, Talkies restarts on the new version when you next open it. It never does while something
+is being recorded, transcribed or written up: the window says that an update is waiting until then.
 
 A download that can't be checked is refused, and Talkies says why. A disk image that isn't signed by
 a registered developer can't update itself: download the new one from the release's page. In a

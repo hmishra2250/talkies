@@ -49,8 +49,9 @@ MAX_INSTRUCTION_CHARS = 500
 # than the timeout to rewrite it, and could not read it all.
 MAX_TEXT_CHARS = 6_000
 # How long the local model servers are given to say which models they have (a refused
-# connection, the usual answer when none runs, comes back at once).
-FIND_TIMEOUT = 0.6
+# connection, the usual answer when none runs, comes back at once). Asking the system whose
+# server it is (port_owner.py) counts too, and took up to half a second on a busy Mac.
+FIND_TIMEOUT = 1.5
 DEFAULT_TIMEOUT = 4.0
 
 TRANSFORM_SYSTEM = (

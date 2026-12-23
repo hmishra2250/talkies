@@ -20,7 +20,8 @@ const release = { name: "Talkies 0.2.0", tag: "v0.2.0", build: "0.2.0+412.g1b1b1
 H.routes["/api/settings"] = () => ({ ok: true, settings: { replacements: [], snippets: [],
   switches: { paste: true, check_for_updates: false }, options: {} } });
 H.routes["/api/health"] = () => ({ ok: true, service: { state: "idle",
-  update: { state: update.state, percent: update.percent, shown_at: update.shown_at } } });
+  update: { state: update.state, percent: update.percent, shown_at: update.shown_at,
+    waiting: update.waiting } } });
 H.routes["/api/update"] = () => ({ ok: true, update });
 for (const step of ["check", "download", "cancel", "install", "copy"])
   H.routes[`/api/update/${step}`] = () => ({ ok: true, started: true, update });
@@ -173,3 +174,36 @@ return nodes.page.innerHTML.includes("<h2>Updates</h2>");
 """,
     )
     assert result is False
+
+
+def test_an_upgrade_that_waits_for_a_recording_is_said_on_every_page(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        PAGE
+        + """
+await loadHealth();
+const before = nodes.banner.hidden;
+// Downloaded here, then installed with apt while something was being recorded.
+update = { ...update, state: "ready", release, waiting: "0.2.0+412.g<b>1" };
+await loadHealth();
+await H.advance(0);
+const waiting = { hidden: nodes.banner.hidden, banner: nodes.banner.innerHTML,
+  group: region("updates").innerHTML };
+update = { ...update, state: "idle", release: null, waiting: "", build: "0.2.0+412.g1" };
+await loadHealth();
+await H.advance(0);
+return { before, waiting, after: nodes.banner.hidden, group: region("updates").innerHTML };
+""",
+    )
+    starts = (
+        "It starts when you next open Talkies and nothing is being recorded, transcribed "
+        "or written up"
+    )
+    assert result["before"] is True and result["after"] is True
+    waiting = result["waiting"]
+    assert waiting["hidden"] is False
+    assert f"An update to Talkies is installed. {starts}." in waiting["banner"]
+    assert "Talkies 0.1.0+400.g0a0a0a0a0" in waiting["group"]
+    assert f"Talkies 0.2.0+412.g&lt;b&gt;1 is installed. {starts}" in waiting["group"]
+    assert "Download" not in waiting["group"] and "data-action" not in waiting["group"]
+    assert "Talkies 0.2.0+412.g1" in result["group"] and "Check for updates" in result["group"]
