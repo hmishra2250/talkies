@@ -7225,7 +7225,7 @@ class TalkiesService:
             try:
                 return self.modes.pick(
                     request.get("name"),
-                    publish=publish,
+                    publish=self._say,
                     again_clears=request.get("source") == "hotkey",
                 )
             except ValueError as exc:
