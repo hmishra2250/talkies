@@ -951,6 +951,7 @@ return { order, top: part("home-top"), acts: part("home-acts"), ask: part("home-
     assert result["order"] == [
         "home-top",
         "home-fix",
+        "home-year",
         "home-memory",
         "home-recent",
         "home-ask",

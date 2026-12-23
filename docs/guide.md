@@ -24,6 +24,7 @@ The full reference behind the [README](../README.md). Each section stands on its
 - [Folders](#folders)
 - [Send to other tools](#send-to-other-tools)
 - [What left this computer](#what-left-this-computer)
+- [Your things](#your-things)
 - [macOS](#macos)
 - [Linux](#linux)
 - [Configuration](#configuration)
@@ -1138,6 +1139,13 @@ meetings and files. Talkies also suggests words, from a fix you make and from na
 wrong, and adds none until you press **Add**. In code,
 [names from your projects](#names-from-your-projects) need no entries here.
 
+One field adds them. Type a word and press Return. Type `->` after it, or press ⌘Return (Ctrl+Return
+on Linux), and the field splits into what is heard and what is written. Paste a list, one on each
+line or with commas between, and it shows what would be added before you add it; what you already
+have is pointed out and stays as it is. Press a word to change it or the ways it is heard, and
+Backspace to delete it (⌘Z brings it back). Each word says how often it was written, and whether it
+came from another app or from a fix.
+
 ### Learns from your fixes
 
 Most fixes are made where the dictation landed, not in History. With **Learns from your fixes**
@@ -1779,6 +1787,37 @@ connection past this computer that has no line in the record, including one a Py
 makes (a library's compiled code is out of their sight). Models are asked for without your Hugging Face
 sign-in (set `HF_HUB_DISABLE_IMPLICIT_TOKEN=0` if a model of yours is private), and Claude Code's
 and Codex's own usage reports and update checks are off when Talkies runs them.
+
+## Your things
+
+**Settings › Privacy › Your things** says where your words, sound and models are, how much room each
+takes and since when, with **Show in Finder** (Files on Linux).
+
+**Take everything out…** writes a folder anybody can read without Talkies, called after the day
+("Talkies, 24 December 2026"):
+
+| In it | What it is |
+| --- | --- |
+| `2026/12 December/24 1918 Slack.md` | One page for each dictation, voice note and meeting: the write-up, your notes, the transcript with speakers and times, and the chat |
+| `2026/12 December/24 1918 Slack.wav` | Its sound, beside it, if you keep the sound |
+| `Dictionary.md`, `Snippets.md`, `Modes.md`, `Settings.md` | How Talkies was set up, to read |
+| `Words and settings.json` | The same, for another Talkies |
+| `Everything.json` | All of it in one file, for a program |
+| `Read me.txt` | What is in the folder and what isn't |
+
+You choose where, and are told the size before. Items you marked private stay out unless you tick
+them; discarded recordings always do. **The folder isn't protected**: whoever has it can read it and
+hear it. So the keys and addresses that let anybody in (your calendar's, Slack, Notion, webhooks) are
+never in it, nor are the voiceprints of people Talkies knows. It is written in the background under
+a name that ends in "(not finished)" and gets its own when it is whole. An earlier folder is never
+written over, and if you stop it or the disk fills up, what was written is removed.
+
+**Bring things in from another computer** takes `Words and settings.json` from such a folder. It
+shows what is new here, ticked, and what is different here, with both, not ticked: only what you tick
+comes in, and what came is listed. A setting comes only if it means the same on every computer. The
+microphone, models, the talk key, how long things are kept, and all that decides what may be sent,
+read from the screen or recorded by itself stay as they are here. A mode's app or shortcut that
+another mode has here stays with that one. Recordings don't come in.
 
 ## macOS
 

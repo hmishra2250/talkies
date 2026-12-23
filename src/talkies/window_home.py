@@ -14,7 +14,17 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from . import answerers, brief, calendars, day, meeting_recall, retention, year
+from . import (
+    answerers,
+    brief,
+    calendars,
+    day,
+    meeting_recall,
+    retention,
+    things,
+    words,
+    year,
+)
 from .looking import Looking
 from .platform import IS_MACOS
 
@@ -48,8 +58,8 @@ WRITES = {
     "/api/home/action": ("tick_action", ("meeting_id", "text", "done")),
     # The next meeting on Home, recorded and, with "join", its call opened: {"uid", "start"}.
     "/api/home/next": ("home_next", ("uid", "start", "join")),
-    # Start one of the programs /api/answerers lists: {"id"}.
-    "/api/answerers": ("answerer_open", ("id",)),
+    # Start one of the programs /api/answerers lists, or with "get" open its maker's page: {"id"}.
+    "/api/answerers": ("answerer_open", ("id", "get")),
 }
 PAGE = 500  # the most rows one search gives
 ENDS_WITHIN_SECONDS = 60.0  # longer than Talkies takes to let go of everything
@@ -104,6 +114,8 @@ def busy_with(service: Any) -> str:
         return "Talkies is still working on a meeting: restart it when that’s done"
     if service.files.busy:
         return "Talkies is still transcribing a file: restart it when that’s done"
+    if service.takeout.running:
+        return "Talkies is still taking everything out: restart it when that’s done"
     if service.questions.waiting:
         return "A coding agent is waiting for your answer: restart Talkies after it"
     return ""
@@ -225,6 +237,9 @@ def _answerers(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _open_answerer(_service: Any, request: dict[str, Any]) -> dict[str, Any]:
+    if request.get("get"):
+        answerers.get(str(request.get("id") or ""))
+        return {"ok": True, "say": "It opened in your browser"}
     return {"ok": True, "say": answerers.start(str(request.get("id") or ""))}
 
 
@@ -334,6 +349,11 @@ COMMANDS: dict[str, Callable[[Any, dict[str, Any]], dict[str, Any]]] = {
     "answerers": _answerers,
     "answerer_open": _open_answerer,
 }
+# The pages with a module of their own.
+for _page in (words, things):
+    READS |= _page.READS
+    WRITES |= _page.WRITES
+    COMMANDS |= _page.COMMANDS
 
 
 def run(service: Any, request: dict[str, Any]) -> dict[str, Any]:

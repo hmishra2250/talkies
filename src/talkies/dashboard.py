@@ -35,8 +35,10 @@ from . import (
     pauses,
     retention,
     shadow,
+    things,
     window_home,
     word_times,
+    words,
 )
 from .calendars import masked
 from .config import option_values, switch_values
@@ -599,6 +601,7 @@ class _DashboardContext:
             if hasattr(self.store, "term_counts")
             else {}
         )
+        came = words.origins(replacements) if replacements else {}
         return {
             "model": getattr(transcription, "model", None),
             "paste": getattr(behavior, "paste", None),
@@ -640,7 +643,13 @@ class _DashboardContext:
             },
             "switches": switch_values(config),
             "replacements": [
-                {"phrase": phrase, "replacement": replacement, "used": used.get(replacement, 0)}
+                {
+                    "phrase": phrase,
+                    "replacement": replacement,
+                    "used": used.get(replacement, 0),
+                    # Brought over from another app, or offered by Talkies (words.py).
+                    **({"from": came[phrase]} if phrase in came else {}),
+                }
                 for phrase, replacement in sorted(replacements.items())
             ],
             "snippets": [
@@ -1346,7 +1355,8 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if parsed.path in window_home.WRITES:
                 command, fields = window_home.WRITES[parsed.path]
-                payload = self._read_json() if self._has_body() else {}
+                most = things.LIMITS.get(parsed.path, MAX_BODY_BYTES)
+                payload = self._read_json(most) if self._has_body() else {}
                 request = {"command": command, **{k: payload[k] for k in fields if k in payload}}
                 self._send_json(self.server.context.command(request))
                 return

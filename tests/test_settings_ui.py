@@ -99,7 +99,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     tables |= {"project_folders", "project_words_off"}
     assert set(Config.__annotations__) - set(sections) == tables
     script = dashboard.web_script()
-    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms", "modes"):
+    for route in ("words", "snippets", "styles", "transforms", "named-transforms", "modes"):
         assert f'"/api/{route}"' in script, route
 
 

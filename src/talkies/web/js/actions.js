@@ -41,6 +41,10 @@ function goBack() {
     go(S.backTo || "settings");
     return true;
   }
+  if (S.page === "things") {
+    go("settings");
+    return true;
+  }
   if (["todos", "day", "year"].includes(S.page)) {
     go("home");
     return true;
@@ -233,17 +237,14 @@ async function transformItem(item, action) {
   });
 }
 
+// A word Talkies suggested after a fix, taken: the Dictionary page says where it came from.
 async function updateReplacement(phrase, replacement) {
-  const state = region("dict-state");
   try {
-    const response = await sendJson("/api/replacements", "POST", { phrase, replacement });
-    S.settings = response.settings || S.settings;
-    if (state) state.textContent = replacement ? `Added ${replacement}` : "Removed";
-    renderNav();
+    await changeWords({ set: { [phrase]: replacement }, source: "fix" });
     updateDictionary();
     return true;
   } catch (error) {
-    if (state) state.textContent = error.message;
+    showToast(error.message, "error");
     return false;
   }
 }

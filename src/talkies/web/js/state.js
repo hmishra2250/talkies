@@ -153,7 +153,7 @@ function route() {
   // from Settings and Home and goes back to whichever it was, nor "todos", "day" and "year", which Home opens.
   const from = S.page;
   const opened = key.match(/^meeting-(\d+)$/); // a past meeting's own page
-  S.page = opened ? "meeting" : NAV.some((n) => n[0] === key) || ["live", "left", "todos", "day", "year"].includes(key) ? key : "home";
+  S.page = opened ? "meeting" : NAV.some((n) => n[0] === key) || key === "live" || OTHER_PAGES.includes(key) ? key : "home";
   if (opened) meetingAt(Number(opened[1]));
   S.editing = false;
   S.clearing = false;
@@ -240,6 +240,8 @@ async function load(page, { fresh = false } = {}) {
       await loadMeeting();
     } else if (page === "left") {
       await Promise.all([loadTrips(), S.settings ? null : loadSettings()]);
+    } else if (page === "things") {
+      await Promise.all([loadThings(), S.settings ? null : loadSettings()]);
     } else if (page === "todos") {
       await loadTodos();
     } else if (page === "day") {

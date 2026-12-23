@@ -256,6 +256,20 @@ def assistant_target(assistant: str, text: str, *, macos: bool = IS_MACOS) -> tu
     return spec["web"], False
 
 
+def show_file(path: Path, *, macos: bool = IS_MACOS) -> None:
+    """Show a file or folder where it is: chosen in Finder, or its folder open in Files."""
+
+    if macos:
+        subprocess.Popen(
+            ["/usr/bin/open", "-R", str(path)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return
+    open_target(str(path if path.is_dir() else path.parent), macos=False)
+
+
 def open_target(target: str, *, macos: bool = IS_MACOS) -> None:
     """Open an app bundle, URL or custom-scheme link without waiting for it."""
 

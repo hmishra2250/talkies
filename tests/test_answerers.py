@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from talkies import answerers
+from talkies import answerers, outbound
 from talkies.writeup import ForeignServerError
 
 HERE = SimpleNamespace(notes_model="", notes_model_url="")
@@ -49,7 +49,6 @@ def test_with_nothing_installed_each_can_be_got_and_the_local_ones_come_first(ma
     rows = answerers.found(HERE, cli=lambda _name: None, never=False)
     assert [row["leaves"] for row in rows] == [False, False, True, True]
     assert {row["do"] for row in rows} == {"get"}
-    assert all(row["link"].startswith("https://") for row in rows)
     assert all(url.startswith("http://127.0.0.1:") for url in machine.asked)  # only this computer
 
 
@@ -101,3 +100,21 @@ def test_only_the_two_known_programs_can_be_started(machine, name) -> None:
     with pytest.raises(ValueError):
         answerers.start(name)
     assert machine.ran == []
+
+
+def test_what_get_opens_is_the_makers_own_page_and_goes_in_the_record(machine, monkeypatch) -> None:
+    opened = []
+    monkeypatch.setattr(outbound, "open_target", lambda page, trip: opened.append((page, trip)))
+    for one in ("ollama", "claude-cli"):
+        answerers.get(one)
+    machine.servers["http://127.0.0.1:1234/v1"] = None  # running, with no model yet
+    answerers.get("lm-studio")
+    assert [page for page, _trip in opened] == [
+        "https://ollama.com/download",
+        "https://claude.com/claude-code",
+        "https://lmstudio.ai/models",
+    ]
+    assert [trip.who for _page, trip in opened] == ["Ollama", "Anthropic", "LM Studio"]
+    assert {trip.kind for _page, trip in opened} == {outbound.OPENED}
+    with pytest.raises(ValueError):
+        answerers.get("https://example.com")

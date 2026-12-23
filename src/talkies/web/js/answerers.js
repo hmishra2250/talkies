@@ -70,7 +70,7 @@ function answererRow(one) {
   let act = "";
   if (one.do === "use") act = `<button type="button" class="btn${one.leaves ? "" : " pri"}" data-do="use" data-id="${esc(one.id)}" ${named("Use")}${busy}>Use</button>`;
   else if (one.do === "open") act = `<button type="button" class="btn" data-do="open" data-id="${esc(one.id)}" ${named("Open")}${busy}>Open</button>`;
-  else if (one.do === "get") act = `<a class="btn" href="${esc(one.link)}" target="_blank" rel="noreferrer" ${named(one.state === "no_model" ? "Get a model for" : "Get")}>${one.state === "no_model" ? "Get a model" : "Get"}</a>`;
+  else if (one.do === "get") act = `<button type="button" class="btn" data-do="get" data-id="${esc(one.id)}" ${named(one.state === "no_model" ? "Get a model for" : "Get")}${busy}>${one.state === "no_model" ? "Get a model" : "Get"}</button>`;
   return `<div class="fr"><span><b>${esc(one.name)}</b><span class="s">${esc(answererState(one))}</span></span>${act}</div>`;
 }
 
@@ -103,8 +103,8 @@ async function answererDo(what, id) {
   answering.say = what === "use" ? "Setting it up…" : "";
   drawAnswerers();
   try {
-    if (what === "open") {
-      answering.say = (await sendJson("/api/answerers", "POST", { id })).say || "";
+    if (what === "open" || what === "get") {
+      answering.say = (await sendJson("/api/answerers", "POST", { id, ...(what === "get" ? { get: true } : {}) })).say || "";
     } else {
       await useAnswerer(one);
       if (nobodyAnswers()) throw new Error(`${one.name} didn’t answer. Try again`);

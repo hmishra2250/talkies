@@ -25,6 +25,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from . import words
 from .config import Config, state_dir
 from .misspelled import DICTIONARY, FORMS, Dictated, Offer, find, squashed
 from .text import vocabulary_terms
@@ -250,6 +251,7 @@ class DictionaryOffers:
         wrong = sum(form.count for form in offer.forms if form.written in ticked)
         if wrong:
             self._remember(name, sorted(ticked), wrong)
+        words.remember(entries, words.FOUND, self._config().replacements)
         self._refuse(form.written for form in offer.forms if form.written not in ticked)
         self._drop(offer)
 
@@ -257,10 +259,10 @@ class DictionaryOffers:
         """ "Not this one", for good."""
 
         offer = self._offer(offered)
-        words = [form.written for form in offer.forms]
+        said = [form.written for form in offer.forms]
         if offer.source != DICTIONARY:  # a word of theirs can still get other forms
-            words.append(offer.name)
-        self._refuse(words)
+            said.append(offer.name)
+        self._refuse(said)
         self._drop(offer)
 
     def command(self, request: Mapping[str, Any]) -> dict[str, Any]:

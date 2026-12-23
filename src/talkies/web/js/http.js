@@ -28,6 +28,12 @@ async function getJson(path) {
   return readResponse(await fetch(path, { headers: keyHeaders({ Accept: "application/json" }) }));
 }
 
+// A picture the service has, or null: an <img> can't send the page's key.
+async function getBlob(path) {
+  const response = await fetch(path, { headers: keyHeaders() });
+  return response.ok && response.status !== 204 ? response.blob() : null;
+}
+
 async function sendJson(path, method, body) {
   return readResponse(
     await fetch(path, {

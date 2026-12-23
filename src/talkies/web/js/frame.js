@@ -34,7 +34,7 @@ function navCounts() {
 
 // The section lit in the sidebar: a meeting on its own page is one of Meetings.
 const litPage = () => (S.page === "meeting" ? "meetings" : S.page);
-const hasBack = () => Boolean(reading()) || ["left", "todos", "day", "year", "meeting"].includes(S.page);
+const hasBack = () => Boolean(reading()) || S.page === "meeting" || OTHER_PAGES.includes(S.page);
 
 function nativeSync() {
   nativePost({
@@ -93,7 +93,7 @@ function pageSubtitle() {
     return data ? `${dayMonth(data.since)} to ${dayMonth(data.until)}` : "";
   }
   if (S.page === "dictionary") {
-    const n = S.settings?.replacements?.length || 0;
+    const n = wordCount();
     return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
   }
   if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";

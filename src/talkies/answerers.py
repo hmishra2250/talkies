@@ -7,7 +7,8 @@ is about to their makers. Each with how it is now and the one thing to do next: 
 or get it.
 
 Only this computer is looked at, and only when the list is opened: nothing is fetched, installed or
-sent. What "Get" opens is a link the user presses.
+sent. "Get" opens the maker's own page in the browser, when it is pressed, and goes in the record of
+what left like every other link (outbound.py).
 """
 
 from __future__ import annotations
@@ -115,12 +116,12 @@ def _runner(runner: Runner, asked_for: str) -> dict[str, Any]:
                 break
         if model:
             return {**row, "state": READY, "do": USE, "model": model.model, "url": runner.url}
-        return {**row, "state": NO_MODEL, "do": GET, "link": runner.models}
+        return {**row, "state": NO_MODEL, "do": GET}
     if app or (command and runner.id == "lm-studio"):
         return {**row, "state": STOPPED, "do": OPEN}
     if command:  # a command alone is started by its owner, who knows how it is kept running
         return {**row, "state": STOPPED, "do": "", "run": f"{runner.command} serve"}
-    return {**row, "state": ABSENT, "do": GET, "link": runner.get}
+    return {**row, "state": ABSENT, "do": GET}
 
 
 def found(
@@ -136,10 +137,23 @@ def found(
         path = cli(command)
         row = {"id": provider_id, "name": cls.program, "leaves": True, "to": cls.company}
         if not path:
-            rows.append({**row, "state": ABSENT, "do": GET, "link": _GET_CLI[provider_id]})
+            rows.append({**row, "state": ABSENT, "do": GET})
         else:
             rows.append({**row, "state": READY, "do": "" if refused else USE, "refused": refused})
     return rows
+
+
+def get(answerer_id: str) -> None:
+    """Open the page where one that isn't here is got, or a model for one that has none."""
+
+    runner = next((each for each in RUNNERS if each.id == answerer_id), None)
+    if runner is not None:
+        who, page = runner.name, runner.models if _answers(runner.url) else runner.get
+    elif answerer_id in _GET_CLI:
+        who, page = CLI_PROVIDERS[answerer_id][0].company, _GET_CLI[answerer_id]
+    else:
+        raise ValueError("Talkies can’t open that")
+    outbound.open_target(page, outbound.Trip(outbound.OPENED, who, "get_answerer"))
 
 
 def start(runner_id: str) -> str:

@@ -19,30 +19,7 @@ function mountPage() {
       ? lists
       : `<div class="tools-row">${searchTool(toolSpec())}<span data-region="filter"></span></div><div class="cols">${lists}</div>`;
   } else if (S.page === "dictionary") {
-    nodes.page.innerHTML = `
-      ${mac() ? "" : `<div class="tools-row">${searchTool(toolSpec())}</div>`}
-      <div data-region="app-learned"></div>
-      <div data-region="misspelled"></div>
-      <div class="sh"><h2>Add a word</h2></div>
-      <form class="grp addform" data-form="dict">
-        <label>When it hears<input class="field" name="phrase" maxlength="100" placeholder="cube control (optional)" autocomplete="off" spellcheck="false"></label>
-        <label>Write<input class="field" name="replacement" maxlength="200" required placeholder="kubectl" autocomplete="off" spellcheck="false"></label>
-        <button type="submit" class="btn pri">Add word</button>
-      </form>
-      <p class="form-state" data-region="dict-state" role="status"></p>
-      <div class="sh"><h2>Your words</h2><span class="aside" data-region="dict-cap"></span></div>
-      <div data-region="dict"></div>
-      <p class="note">Talkies spells these your way. Fixing a dictation in History, or where you dictated it, suggests words to add here. Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button></p>
-      <div data-region="project-names"></div>
-      <div class="sh"><h2>Snippets</h2></div>
-      <form class="grp addform" data-form="snip">
-        <label>When you say<input class="field" name="trigger" maxlength="60" required placeholder="my calendar link" autocomplete="off" spellcheck="false"></label>
-        <label>Write<textarea class="field" name="expansion" maxlength="4000" required rows="1" placeholder="https://cal.com/you" spellcheck="false"></textarea></label>
-        <button type="submit" class="btn pri">Add snippet</button>
-      </form>
-      <p class="form-state" data-region="snip-state" role="status"></p>
-      <div data-region="snips"></div>
-      <p class="note">Say a phrase, and Talkies writes your saved text in its place: a link, an address, a sign-off. In dictations and notes, not meetings.</p>`;
+    mountDictionary();
   } else if (S.page === "shortcuts") {
     nodes.page.innerHTML = `<div class="form"><div data-region="keys"></div><div data-region="talk-key"></div><div data-region="spoken-edits"></div></div>`;
   } else if (S.page === "meetings") {
@@ -61,6 +38,8 @@ function mountPage() {
     mountDay();
   } else if (S.page === "year") {
     mountYear();
+  } else if (S.page === "things") {
+    mountThings();
   } else {
     nodes.page.innerHTML = "";
   }
@@ -79,10 +58,8 @@ function updatePage() {
   else if (page === "day") updateDay();
   else if (page === "year") updateYear();
   else if (page === "history" || page === "meeting") updateHistory();
-  else if (page === "dictionary") {
-    updateDictionary();
-    updateSnippets();
-  }
+  else if (page === "things") updateThings();
+  else if (page === "dictionary") updateDictionary();
   else if (page === "shortcuts") updateShortcuts();
   else if (page === "meetings") updateMeetings();
   else if (page === "live") updateLive();

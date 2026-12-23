@@ -2048,3 +2048,108 @@ button.app-r:hover { background: var(--hover); }
 .app-r .v { text-align: right; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .ins-speed { margin-top: 28px; }
 html[data-skin="gnome"] .ch-x, html[data-skin="gnome"] .ch-y b { font-size: 12px; }
+
+
+/* ---------- The Dictionary: one field, then the words in as many columns as fit (dictionary.js) ---------- */
+
+.wfield { display: flex; align-items: stretch; gap: 8px; }
+.wfield-f { flex: 1; display: flex; align-items: center; min-width: 0; border-radius: 10px; background: var(--solid); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 2px rgba(0, 0, 0, 0.06); }
+.wfield-f:focus-within { outline: 2px solid var(--accInk); outline-offset: 1px; }
+.wfield-f input, .wfield-f textarea { flex: 1 1 0; min-width: 0; height: 40px; padding: 0 14px; border: 0; outline: 0; background: none; color: var(--ink1); font-size: 15px; line-height: 20px; }
+.wfield-f textarea { flex-grow: 2; padding-block: 10px; max-height: 180px; resize: none; }
+.wfield-f :is(input, textarea)::placeholder { color: var(--ink3); opacity: 1; }
+.wfield-f .arrow { flex: none; width: 20px; text-align: center; align-self: flex-start; line-height: 40px; color: var(--ink3); }
+.wfield .btn { height: 40px; padding: 0 18px; border-radius: 10px; }
+.wsay { margin: 8px 0 0; min-height: 20px; line-height: 20px; font-size: 12.5px; color: var(--ink2); text-wrap: pretty; }
+.wsay b { color: var(--ink1); font-weight: var(--ui-strong); }
+:is(.wsay, .words, .wlist, .edit, .sh .aside) kbd { min-width: 20px; height: 18px; padding: 0 5px; margin: 0 1px; border-radius: 5px; font-size: 11px; vertical-align: 1px; }
+.btn.pri kbd { background: rgba(255, 255, 255, 0.55); color: var(--accOn); box-shadow: none; }
+.wlist { margin-top: 12px; }
+.wlist ul { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; max-height: 240px; overflow-y: auto; }
+.wlist li { padding: 3px 9px; border-radius: 7px; background: var(--sel); line-height: 18px; overflow-wrap: anywhere; }
+.wlist li b { font-weight: var(--ui-strong); }
+.wlist p { margin: 0 0 12px; }
+
+[data-region="dict"] > .sh { margin-top: 24px; }
+.word-keys { margin-right: 16px; }
+.words { padding: 8px; }
+.words ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); column-gap: 16px; align-items: start; }
+.words.snips ul { grid-template-columns: minmax(0, 1fr); }
+.words .by { display: grid; grid-template-columns: 28px minmax(0, 1fr); padding: 4px 0; }
+.words .by + .by { box-shadow: inset 0 1px 0 var(--hair); }
+.words h3 { margin: 0; font-size: 12px; line-height: 28px; font-weight: 600; text-align: center; color: var(--ink3); }
+.word { display: flex; align-items: baseline; gap: 8px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; line-height: 28px; text-align: left; white-space: nowrap; transition: background-color var(--t-sel) var(--ease); }
+button.word:hover { background: var(--hover); }
+.word:focus-visible { outline-offset: -2px; }
+.word.fresh { background: var(--sel); }
+.word b { flex: 0 1 auto; min-width: 38%; font-weight: var(--ui-strong); overflow: hidden; text-overflow: ellipsis; }
+.word-h { flex: 1 1 0; color: var(--ink2); overflow: hidden; text-overflow: ellipsis; }
+.word-u { flex: none; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.word-u i { margin-right: 8px; font-style: normal; color: var(--ink3); }
+.word .link { margin-left: auto; }
+.word.gone { color: var(--ink2); }
+/* A snippet's text starts where the field above it has it. */
+[data-region="snip-add"] .wfield-f input { flex: 0 0 240px; }
+[data-region="snip-add"] .wfield-f textarea { padding-left: 12px; }
+.words.snips .word > b { flex: 0 0 248px; }
+.word.gone b { min-width: 0; }
+.words > .empty { margin: 0; padding: 4px 8px; }
+.words .eg { grid-template-columns: minmax(0, 1fr); color: var(--ink2); }
+
+.word-edit { padding: 4px 0; }
+.words:not(.snips) .word-edit { grid-column: 1 / -1; }
+.edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 16px; padding: 12px; border-radius: 10px; background: var(--sel); }
+.edit label, .edit fieldset { display: grid; gap: 4px; align-content: start; margin: 0; padding: 0; border: 0; font-size: 11.5px; line-height: 16px; color: var(--ink2); }
+.edit legend { padding: 0 0 4px; }
+.edit legend .s { margin-left: 6px; color: var(--ink3); }
+.edit .field { font-size: 13px; }
+.edit .acts { grid-column: 1 / -1; }
+.edit .acts .s { color: var(--ink2); font-size: 12px; margin-left: 4px; }
+.edit .del { margin-left: auto; }
+html[data-skin="gnome"] .wfield-f { background: var(--grp); box-shadow: var(--cardsh); }
+html[data-skin="gnome"] .wsay, html[data-skin="gnome"] .word-u { font-size: 13px; }
+html[data-skin="gnome"] .word { height: 32px; line-height: 32px; }
+html[data-skin="gnome"] .words h3 { line-height: 32px; }
+html[data-skin="gnome"] .edit label, html[data-skin="gnome"] .edit fieldset { font-size: 13px; }
+html[data-skin="gnome"] .edit .field { font-size: 14.5px; }
+@media (max-width: 639px) {
+  .edit { grid-template-columns: minmax(0, 1fr); }
+  .wfield-f.two { flex-direction: column; align-items: stretch; }
+  .wfield-f.two .arrow { display: none; }
+  .wfield-f.two > * + * { box-shadow: inset 0 1px 0 var(--hair); }
+  .word-keys { display: none; }
+  .words.snips .word > b { flex: 0 0 40%; }
+}
+
+/* ---------- Your things: where they are, out as a folder, and another computer's in (things.js) ---------- */
+
+[data-region^="things-"] { display: grid; gap: 12px; }
+[data-region="things-where"] { gap: 20px; }
+[data-region^="things-"] > * { margin: 0; min-width: 0; }
+[data-region="things-out"], [data-region="things-in"] { margin-top: 36px; }
+.things .acts { gap: 16px; margin: 0; }
+.out { padding: 16px; display: grid; gap: 12px; }
+.out p { margin: 0; }
+.out .acts { margin: 4px 0 0; }
+.out .s, .acts > .s { font-size: 12px; line-height: 16px; color: var(--ink2); }
+.out .warn { color: var(--danger); }
+.out .where { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 12px; }
+.out .where > * { justify-self: start; max-width: 100%; }
+.out .where > .field { width: 360px; }
+.oline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; line-height: 20px; }
+.oline .check { margin-top: 3px; }
+.oline .s { display: block; }
+.out .size { padding-top: 12px; border-top: 1px solid var(--hair); font-variant-numeric: tabular-nums; }
+.out .open { line-height: 20px; color: var(--ink2); max-width: 72ch; }
+.out .open b { color: var(--ink1); font-weight: var(--ui-strong); }
+.came h3:first-child { margin-top: 0; }
+.out h3 { margin: 12px 0 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--ink2); }
+.out .sh { margin-top: 0; }
+.out section + section { padding-top: 16px; border-top: 1px solid var(--hair); }
+.bring { list-style: none; margin: 0; padding: 0; max-height: 280px; overflow-y: auto; }
+.bring li { padding: 4px 0; line-height: 20px; overflow-wrap: anywhere; }
+.bring b { font-weight: var(--ui-strong); }
+.bring .word-h { margin-left: 6px; }
+.bring .s { display: block; }
+.out kbd { min-width: 20px; height: 18px; padding: 0 5px; border-radius: 5px; font-size: 11px; }
+@media (max-width: 639px) { .out .where { grid-template-columns: minmax(0, 1fr); gap: 4px; } }

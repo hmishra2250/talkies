@@ -37,6 +37,9 @@ MAY_IMPORT = {
         "ssl": "the door itself",
         "urllib.request": "the door itself",
     },
+    "answerers.py": {
+        "urllib.request": "builds the request; writeup._fetch_json sends it to 127.0.0.1",
+    },
     "calendars.py": {
         "http.client": "an exception's name",
         "urllib.request": "builds the request; outbound.urlopen sends it",
@@ -100,6 +103,8 @@ MAY_CALL = {
     "deliver has the trip open around it",
     ("writeup.py", "_fetch_json"): "every address passes is_loopback first, and the port must be "
     "one this user listens on",
+    ("companion.py", "show_file"): "a folder of Talkies' own on this computer, or the one just "
+    "written: things.py knows which, and a page can only name them",
     ("gnome_window.py", "is_dashboard"): "127.0.0.1, no proxy, no redirects",
     ("macos_app.py", "_define_ui.open_url"): "System Settings, and links in the page, which has "
     "none that leave (test_the_window_reaches_only_this_computer)",
@@ -118,11 +123,13 @@ PROGRAMS = {
     "xdg-open",
 }  # fmt: skip
 MAY_START = {
+    ("answerers.py", "open"): "Ollama or LM Studio, on this Mac, when its button is pressed",
     ("cli.py", "open"): "Talkies.app",
     ("cli.py", "xdg-open"): "Talkies' own window page, on this computer",
     ("cli.py", "gio"): "Talkies' own window page, on this computer",
     ("cli.py", "osascript"): "talkies doctor looks whether it is there",
-    ("companion.py", "open"): "open_target, whose callers are checked above",
+    ("companion.py", "open"): "open_target, whose callers are checked above, and show_file: "
+    "Finder at a folder of this Mac",
     ("companion.py", "xdg-open"): "open_target, whose callers are checked above",
     ("companion.py", "gio"): "open_target, whose callers are checked above",
     ("hush.py", "osascript"): "the sound output's mute, and pausing the players on this Mac",
@@ -151,6 +158,10 @@ HOSTS = {
     "api.notion.com": "destinations.py, inside deliver's trip",
     "chatgpt.com": "ask_assistant opens it, inside its trip",
     "claude.ai": "ask_assistant opens it, inside its trip",
+    "claude.com": "answerers.get opens it, inside its trip",
+    "developers.openai.com": "answerers.get opens it, inside its trip",
+    "lmstudio.ai": "answerers.get opens it, inside its trip",
+    "ollama.com": "answerers.get opens it, inside its trip",
     "docs.astral.sh": "named in a message",
     "hooks.slack.com": "destinations.py checks an address against it",
     "127.0.0.1": "this computer",

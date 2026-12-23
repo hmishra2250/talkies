@@ -1655,6 +1655,22 @@ class TranscriptStore:
             connection.execute("DELETE FROM transcripts WHERE id = ?", (second_id,))
         return self.get(first_id)
 
+    def outlines(self) -> list[dict[str, Any]]:
+        """Every row History has something of, oldest first, without its words: what it is, how
+        long its text is, and whether it is private or discarded. For saying what there is, and
+        taking it out (takeout.py)."""
+
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = connection.execute(
+                f"""SELECT id, mode, status, created_at, audio_path,
+                       length(text) + length(coalesce(raw_text, '')) AS words,
+                       length(metadata_json) AS about,
+                       NOT {self._NOT_PRIVATE} AS private, NOT {self._NOT_DISCARDED} AS discarded
+                    FROM transcripts WHERE {self._NOT_EMPTY} ORDER BY created_at, id"""
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def files_in_use(self) -> set[str]:
         """Every recording and note a History row names (with its voices audio): a file one
         row shares with another is never removed with it."""

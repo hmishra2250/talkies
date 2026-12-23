@@ -85,6 +85,7 @@ function privacyRows(switches) {
   if (text) {
     rows.push(settingRow("what_left", `What left ${where()}`, text, `<button type="button" class="link" data-page-link="left">See the record</button>`));
   }
+  rows.push(settingRow("things", "Your things", "Where everything is, all of it saved as a folder, and words and settings from another computer", '<button type="button" class="link" data-page-link="things">Open</button>'));
   return [...rows, ...switchRows(switches, "network")];
 }
 
@@ -103,6 +104,7 @@ const WHY = {
   update: "To look for a new version",
   update_download: "To download a new version",
   update_page: "To read about a new version",
+  get_answerer: "To get a program that answers questions",
 };
 // What an assistant did, by the tool it used (mcp.py).
 const READS = {

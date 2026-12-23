@@ -36,8 +36,7 @@ async function loadIcon(app) {
   appIcons.set(app, null);
   let address = "";
   try {
-    const response = await fetch(`/api/app-icon?name=${encodeURIComponent(app)}`, { headers: keyHeaders() });
-    const picture = response.ok && response.status !== 204 ? await response.blob() : null;
+    const picture = await getBlob(`/api/app-icon?name=${encodeURIComponent(app)}`);
     if (picture?.size) address = await asAddress(picture);
   } catch {
     /* its letter */

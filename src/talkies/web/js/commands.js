@@ -208,6 +208,7 @@ const PAGE_ALSO = {
   dictionary: ["vocabulary", "words", "snippets", "replacements"], notes: ["memos"], meetings: ["calls", "ask"], modes: ["exact", "polished"],
   shortcuts: ["talk key", "hotkeys"], settings: ["preferences", "options"], todos: ["tasks", "action items"], left: ["sent", "cloud", "privacy", "network"],
   day: ["yesterday", "stand-up", "standup", "what did I do", "week"], year: ["2026", "wrapped", "review", "picture"],
+  things: ["export", "backup", "back up", "import", "disk space", "storage", "move to another computer"],
 };
 function pageCommands() {
   const beside = NAV.filter(([key]) => key !== "settings");
@@ -219,6 +220,7 @@ function pageCommands() {
     page("day", "clock", []),
     page("year", "chart", []),
     page("left", "out", []),
+    page("things", "folder", []),
   ];
 }
 

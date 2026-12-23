@@ -44,7 +44,7 @@ def test_the_sheet_says_what_stays_and_what_is_sent_and_to_whom(tmp_path: Path) 
     assert "Your words stay on this Mac" in stays and "Ollama" in stays
     assert "Installed, not running" in stays and 'data-do="open" data-id="ollama"' in stays
     assert "Sends them to Anthropic" in sends and 'data-do="use" data-id="claude-cli"' in sends
-    assert 'href="https://example.com/codex"' in sends
+    assert 'data-do="get" data-id="codex-cli"' in sends and "href" not in sends
 
 
 def test_choosing_one_comes_back_to_the_question_still_typed(tmp_path: Path) -> None:

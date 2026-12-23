@@ -85,6 +85,7 @@ const SETTING_WORDS = {
   "move-from": "import migrate superwhisper wispr macwhisper export switch",
   never_send: "offline cloud network internet private local telemetry",
   what_left: "log record audit network sent",
+  things: "export backup folder import bring move disk space size storage finder files",
   offline: "network internet download",
   keep: "retention delete after storage disk space history",
   keep_dictation_audio: "recordings save delete storage",
