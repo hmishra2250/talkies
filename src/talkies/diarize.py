@@ -1445,16 +1445,19 @@ def run_channels(
     channels: tuple[int, ...] = (1, 0),
     *,
     progress: Callable[[int, float], None] | None = None,
-    timeout: float = TIMEOUT_SECONDS,
+    timeout: float | None = None,
 ) -> dict[int, dict[str, Any] | Exception]:
     """``separate`` on each of ``channels`` in turn, in one process of its own.
 
     Each channel's result, or the exception that stopped it: one channel failing leaves the
-    others' results. ``progress(channel, share)`` hears how far each has got.
+    others' results. ``progress(channel, share)`` hears how far each has got. It is given
+    TIMEOUT_SECONDS, or as long as half of a recording's 16 kHz tracks play when that is more.
     """
 
     import threading
 
+    if timeout is None:
+        timeout = max(TIMEOUT_SECONDS, path.stat().st_size / 32000 / 2 if path.exists() else 0)
     command = python_command("talkies.diarize", str(path), "--lines")
     for channel in channels:
         command += ["--channel", str(channel)]

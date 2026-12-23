@@ -35,9 +35,10 @@ from . import (
     diarize,
     edits,
     field_watch,
+    files,
     finishing,
-    importers,
     hush,
+    importers,
     languages,
     live_speakers,
     macos_notify,
@@ -255,6 +256,7 @@ KEPT_ON_RETRY = (
     "summary_basis",
     "private",
     "chat_thread",  # the meeting's chat goes on with the new transcript
+    "file",  # the file it was made from (files.py)
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
     "voices",
@@ -870,6 +872,8 @@ class TalkiesService:
         self._ranking = threading.Lock()
         # The daemon's: turns the hold-key listener on or off (Settings, behavior.hold_hotkey).
         self.hold_hotkey_changed: Callable[[bool], None] | None = None
+        # Audio and video files added in the window.
+        self.files = files.FileJobs(self, data_dir() / "added-files")
         # Dictionary entries suggested by fixes made where a dictation was pasted (field_watch.py),
         # waiting for the user: {"heard", "written", "transcript_id", "app"}. Memory only.
         self._learned: list[dict[str, Any]] = []
@@ -1270,7 +1274,7 @@ class TalkiesService:
         # operation lock and _finishing say that a transcription is on its way.
         if not self._model_idle() or self._finishing is not None:
             return False
-        if self._writing_up or self._separating:
+        if self._writing_up or self._separating or self.files.busy:
             return False
         if self.questions.waiting:
             return False  # a coding agent's question: its answer is about to need the model
@@ -3624,7 +3628,9 @@ class TalkiesService:
         kept = {key: previous[key] for key in KEPT_ON_RETRY if key in previous}
         if metadata.get("segments"):
             segments = self._kept_segments(mode, raw_text, metadata["segments"])
-            metadata = {**metadata, "segments": _carry_voices(segments, previous.get("segments"))}
+            lines = files.with_side({**previous, "segments": segments})
+            lines = _carry_voices(lines, files.with_side(previous))
+            metadata = {**metadata, "segments": files.without_side(previous, lines)}
             if not segments:
                 del metadata["segments"]
         if kept.get("summary") and not kept.get("summary_basis"):
@@ -4159,7 +4165,7 @@ class TalkiesService:
         try:
             # People in the room share the microphone: told apart only once the user's own
             # voice is known (from dictations), so the user is never mistaken for one of them.
-            you = self._your_voice()
+            you = None if self._from_file(transcript_id) else self._your_voice()
             # One process, the call first: two at once each loaded the models and fought
             # over the cores (see diarize.run_channels).
             channels = (1, 0) if you is not None else (1,)
@@ -4203,6 +4209,12 @@ class TalkiesService:
             )
             return {"ok": False, "error": str(exc)}
 
+    def _from_file(self, transcript_id: int) -> bool:
+        """Whether a transcript is of a file the user added: one track, nobody's side of it."""
+
+        row = self.store.get(transcript_id) or {}
+        return bool(json.loads(str(row.get("metadata_json") or "{}")).get("file"))
+
     def _label_voices(
         self,
         transcript_id: int,
@@ -4230,7 +4242,7 @@ class TalkiesService:
             return {"ok": False, "error": "The meeting was deleted"}
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
         previous = metadata.get("voices") or {}
-        before = metadata.get("segments") or []
+        before = files.with_side(metadata)
         segments, voices = diarize.label(before, result)
         kept_room: dict[str, Any] = {}
         if room is not None:
@@ -4260,6 +4272,7 @@ class TalkiesService:
             voices = diarize.recognise(voices, known)
             recognised = {key for key, value in voices.items() if value.get("named_by") == "voice"}
             self._learn_voices(transcript_id, voices, named=recognised | carried)
+        segments = files.without_side(metadata, segments)
         hints = self._voice_hints({**metadata, "segments": segments, "voices": voices}, known=known)
         seconds = round(time.perf_counter() - clock, 2)
         self.store.update_metadata(
@@ -6939,7 +6952,13 @@ class TalkiesService:
                 # The installer is about to quit Talkies: agree only when nothing is under way,
                 # and from then on refuse new recordings, so none starts in the gap between
                 # this answer and the quit (one did, and was cut off).
-                if self.active or self._writing_up or self._separating or self.download.running:
+                if (
+                    self.active
+                    or self._writing_up
+                    or self._separating
+                    or self.files.busy
+                    or self.download.running
+                ):
                     return {"ok": True, "held": False}
                 self._held_until = time.monotonic() + UPDATE_HOLD_SECONDS
                 return {"ok": True, "held": True}
@@ -7277,6 +7296,7 @@ class Daemon:
         if self.dashboard:
             self.dashboard.shutdown()
             self.dashboard = None
+        self.service.files.close()
         self.service.shadow.close()  # llama-server, if the shadow cleanup started it
         stop_overlay()
 

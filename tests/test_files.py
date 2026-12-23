@@ -1,0 +1,340 @@
+"""Audio and video files added in the window (files.py): taken in, transcribed politely, kept."""
+
+from __future__ import annotations
+
+import io
+import json
+import threading
+import time
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+from test_service import service
+
+from talkies import decode, files
+
+RATE = 16000
+
+
+class Engine:
+    """A model that hears one sentence in every piece, and notes when it was asked."""
+
+    backend = "fake"
+    loaded = True
+    config = SimpleNamespace(model="parakeet-tdt-0.6b-v3", language="en")
+
+    def __init__(self) -> None:
+        self.asked: list[float] = []  # seconds of sound in each piece
+        self.before: Any = lambda: None
+
+    def load(self) -> None: ...
+
+    def close(self) -> None: ...
+
+    def transcribe_samples(self, samples: Any) -> list[tuple[Any, ...]]:
+        self.before()
+        self.asked.append(len(samples) / RATE)
+        text = f"This is piece {len(self.asked)}."
+        return [(0.0, len(samples) / RATE, text)]
+
+
+def write_wav(path: Path, seconds: float) -> None:
+    noise = np.random.default_rng(1).normal(0, 3000, int(seconds * RATE)).astype("<i2")
+    with wave.open(str(path), "wb") as out:
+        out.setparams((1, 2, RATE, 0, "NONE", ""))
+        out.writeframes(noise.tobytes())
+
+
+@pytest.fixture
+def talkies(tmp_path: Path, monkeypatch):
+    instance = service(tmp_path, monkeypatch)
+    instance.transcriber = Engine()
+    monkeypatch.setattr(instance, "model_ready", lambda: True)
+    instance.length = 50.0
+
+    def to_wav(source: Path, target: Path, *, max_seconds, progress, started) -> float:
+        assert source.read_bytes().startswith(b"sound")
+        started(lambda: None)
+        progress(1.0, 2.0)
+        write_wav(target, instance.length)
+        return instance.length
+
+    monkeypatch.setattr(files.decode, "to_wav", to_wav)
+    yield instance
+    instance.files.close()
+
+
+def add(instance: Any, name: str = "Interview.mp4", data: bytes = b"sound of voices") -> str:
+    key = instance.files.add(name, len(data))["file"]["id"]
+    instance.files.receive(key, io.BytesIO(data), len(data))
+    return key
+
+
+def job(instance: Any, key: str) -> dict[str, Any] | None:
+    listed = instance.files.listing()["files"]
+    return next((item for item in listed if item["id"] == key), None)
+
+
+def wait(found: Any, seconds: float = 10.0) -> Any:
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if value := found():
+            return value
+        time.sleep(0.01)
+    raise AssertionError("It never happened")
+
+
+def finished(instance: Any, key: str) -> dict[str, Any]:
+    return wait(
+        lambda: (item := job(instance, key)) and item["state"] in ("done", "failed") and item
+    )
+
+
+def test_a_file_joins_history_under_its_name(talkies) -> None:
+    key = add(talkies, "Interview with Asha.mp4")
+    done = finished(talkies, key)
+    assert (done["state"], done["error"]) == ("done", "")
+    row = talkies.store.get(done["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert row["mode"] == "meeting"
+    assert row["duration_seconds"] == 50.0
+    assert row["text"].startswith("This is piece 1. This is piece 2.")
+    assert metadata["title"] == "Interview with Asha"
+    assert metadata["file"] == {"name": "Interview with Asha.mp4", "bytes": 15}
+    # Nobody's side of a call.
+    assert {line["speaker"] for line in metadata["segments"]} == {None}
+    note = Path(row["note_path"]).read_text()
+    assert note.startswith("# Interview with Asha\n\n- Added: ")
+    assert "- File: Interview with Asha.mp4\n" in note
+    assert "[00:00] This is piece 1." in note
+    # Pieces of at most 25 s, together the whole file.
+    assert max(talkies.transcriber.asked) <= 25.0
+    assert sum(talkies.transcriber.asked) == pytest.approx(50.0, abs=0.1)
+    # Its sound is kept with it, as a meeting's; nothing is left of the copy sent.
+    assert Path(row["audio_path"]).exists()
+    assert list(talkies.files.folder.iterdir()) == []
+    assert not talkies.files.busy
+
+
+def test_the_sound_goes_when_meetings_keep_none(talkies) -> None:
+    talkies.config.behavior.keep_meeting_audio = False
+    row = talkies.store.get(finished(talkies, add(talkies))["transcript_id"])
+    assert row["audio_path"] is None
+    assert "Audio:" not in Path(row["note_path"]).read_text()
+    assert list((talkies.files.folder.parent / "recordings").glob("*.wav")) == []
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_the_people_speaking_are_told_apart(talkies, monkeypatch, keep) -> None:
+    talkies.config.behavior.keep_meeting_audio = keep
+    monkeypatch.setattr("talkies.daemon.diarize.available", lambda **_: True)
+    states = []
+
+    def run_channels(path: Path, channels: tuple[int, ...], *, progress) -> dict[int, Any]:
+        assert path.exists()
+        assert channels == (1,)  # one track, and nobody's microphone
+        states.append(next(iter(talkies.files.listing()["files"]))["state"])
+        turns = [[0.0, 22.0, 1], [22.0, 60.0, 2]]
+        voice = {"seconds": 24.0, "embedding": [1.0, 0.0]}
+        other = {"seconds": 26.0, "embedding": [0.0, 1.0]}
+        return {1: {"turns": turns, "voices": {"1": voice, "2": other}}}
+
+    monkeypatch.setattr("talkies.daemon.diarize.run_channels", run_channels)
+    done = finished(talkies, add(talkies))
+    assert states == ["voices"]
+    row = talkies.store.get(done["transcript_id"])
+    metadata = json.loads(row["metadata_json"])
+    assert metadata["voices_status"] == "done"
+    assert "voices_audio" not in metadata
+    lines = metadata["segments"]
+    assert {line["speaker"] for line in lines} == {None}
+    assert lines[0]["voice"] == "them-1" and lines[-1]["voice"] == "them-2"
+    note = Path(row["note_path"]).read_text()
+    assert "[00:00] Speaker 1: This is piece 1." in note
+    assert "Speaker 2: " in note and "Them" not in note
+    kept = list((talkies.files.folder.parent / "recordings").glob("*.wav"))
+    assert [str(path) for path in kept] == ([row["audio_path"]] if keep else [])
+
+    if keep:  # Transcribe again keeps who said what, the file and its title
+        talkies.retry_transcript(int(row["id"]))
+        again = json.loads(talkies.store.get(int(row["id"]))["metadata_json"])
+        assert again["file"] == metadata["file"] and again["title"] == metadata["title"]
+        assert {line["speaker"] for line in again["segments"]} == {None}
+        assert "voices" in again
+
+
+def test_a_dictation_comes_first(talkies) -> None:
+    """No piece is asked for from its start until its words are pasted."""
+
+    started = threading.Event()
+
+    def second_piece() -> None:
+        if len(talkies.transcriber.asked) == 1:
+            talkies.active = SimpleNamespace(mode="dictation")
+            started.set()
+
+    talkies.transcriber.before = second_piece
+    key = add(talkies)
+    assert started.wait(10)
+    wait(lambda: len(talkies.transcriber.asked) == 2)  # the piece in front of it
+    time.sleep(0.3)
+    assert len(talkies.transcriber.asked) == 2
+    talkies._operation_lock.acquire()  # the key is up: transcribing and pasting it
+    talkies.active = None
+    time.sleep(0.3)
+    assert len(talkies.transcriber.asked) == 2
+    assert job(talkies, key)["state"] == "transcribing"
+    talkies._operation_lock.release()
+    assert finished(talkies, key)["state"] == "done"
+
+
+def test_a_meeting_gets_half_of_the_time(talkies) -> None:
+    talkies.active = SimpleNamespace(mode="meeting")
+    try:
+        item = files.Job("a", "a.mp3", 1, Path("a"))
+        assert talkies.files.turn(item, 0.3) == pytest.approx(0.3, abs=0.15)
+    finally:
+        talkies.active = None
+
+
+def test_slow_models_get_shorter_pieces(talkies, monkeypatch) -> None:
+    monkeypatch.setattr(files, "SLOW_SECONDS", 0.0)
+    finished(talkies, add(talkies))
+    assert talkies.transcriber.asked[0] > 12.0
+    assert max(talkies.transcriber.asked[1:]) <= 12.0
+
+
+def test_cancelling_leaves_nothing(talkies) -> None:
+    going, on = threading.Event(), threading.Event()
+
+    def before() -> None:
+        going.set()
+        on.wait(10)
+
+    talkies.transcriber.before = before
+    key = add(talkies)
+    assert going.wait(10)
+    talkies.files.cancel(key)
+    assert job(talkies, key) is None
+    on.set()
+    wait(lambda: talkies.files._thread is None)
+    assert talkies.store.search(limit=5) == []
+    assert list(talkies.files.folder.iterdir()) == []
+
+
+def test_a_cancelled_file_makes_way_for_the_next(talkies) -> None:
+    on = threading.Event()
+    talkies.transcriber.before = lambda: on.wait(10)
+    first, second = add(talkies, "one.mp3"), add(talkies, "two.mp3")
+    assert job(talkies, second)["state"] == "waiting"
+    talkies.files.cancel(first)
+    on.set()
+    assert finished(talkies, second)["state"] == "done"
+    assert len(talkies.store.search(limit=5)) == 1
+
+
+def test_a_file_that_cannot_be_read_says_why(talkies, monkeypatch) -> None:
+    def to_wav(*_args: Any, **_options: Any) -> float:
+        raise decode.DecodeError(decode.SILENT)
+
+    monkeypatch.setattr(files.decode, "to_wav", to_wav)
+    key = add(talkies)
+    assert finished(talkies, key)["error"] == decode.SILENT
+    assert talkies.store.search(limit=5) == []
+    assert list(talkies.files.folder.iterdir()) == []
+    talkies.files.cancel(key)  # dismissed
+    assert talkies.files.listing()["files"] == []
+
+
+def test_a_model_that_fails_saves_no_half_transcript(talkies) -> None:
+    def broken() -> None:
+        if talkies.transcriber.asked:
+            raise RuntimeError("the model went away")
+
+    talkies.transcriber.before = broken
+    assert finished(talkies, add(talkies))["error"] == "the model went away"
+    assert talkies.store.search(limit=5) == []
+
+
+def test_silence_is_not_saved(talkies, monkeypatch) -> None:
+    monkeypatch.setattr(talkies.transcriber, "transcribe_samples", lambda _samples: [])
+    assert "No speech" in finished(talkies, add(talkies))["error"]
+    assert talkies.store.search(limit=5) == []
+
+
+@pytest.mark.parametrize("size", [0, -1, None, "12", True, files.MAX_BYTES + 1])
+def test_sizes_that_cannot_come(talkies, size) -> None:
+    with pytest.raises(files.FileError):
+        talkies.files.add("a.mp4", size)
+    assert talkies.files.listing()["files"] == []
+
+
+def test_a_full_disk_and_a_missing_model_are_said_first(talkies, monkeypatch) -> None:
+    usage = SimpleNamespace(free=files.SPARE_BYTES + 10)
+    monkeypatch.setattr(files.shutil, "disk_usage", lambda _path: usage)
+    with pytest.raises(files.FileError, match="free space"):
+        talkies.files.add("a.mp4", 1000)
+    talkies.files.add("a.mp4", 5)
+    monkeypatch.setattr(talkies, "model_ready", lambda: False)
+    with pytest.raises(files.FileError, match="speech model"):
+        talkies.files.add("a.mp4", 5)
+
+
+def test_a_file_that_stops_half_way(talkies) -> None:
+    key = talkies.files.add("a.mp4", 100)["file"]["id"]
+    with pytest.raises(files.FileError, match="didn’t arrive"):
+        talkies.files.receive(key, io.BytesIO(b"sound"), 100)
+    assert job(talkies, key)["state"] == "failed"
+    assert list(talkies.files.folder.iterdir()) == []
+    with pytest.raises(files.FileError):  # and it isn't taken twice
+        talkies.files.receive(key, io.BytesIO(b"x" * 100), 100)
+
+
+def test_only_the_file_announced_is_taken(talkies) -> None:
+    key = talkies.files.add("a.mp4", 100)["file"]["id"]
+    with pytest.raises(files.FileError, match="changed"):
+        talkies.files.receive(key, io.BytesIO(b"x" * 200), 200)
+    with pytest.raises(files.FileError):
+        talkies.files.receive("../../elsewhere", io.BytesIO(b"x" * 100), 100)
+
+
+def test_one_never_sent_is_forgotten(talkies, monkeypatch) -> None:
+    talkies.files.add("a.mp4", 100)
+    assert talkies.files.busy
+    monkeypatch.setattr(files, "STALL_SECONDS", -1.0)
+    assert not talkies.files.busy
+    assert talkies.files.listing()["files"] == []
+
+
+def test_the_name_never_becomes_a_path(talkies) -> None:
+    added = talkies.files.add("../../.ssh/con\nfig.mp4", 5)["file"]
+    assert "/" not in added["name"] and "\n" not in added["name"]
+    path = talkies.files._jobs[added["id"]].path
+    assert path.parent == talkies.files.folder
+    assert path.name == f"{added['id']}.mp4"
+
+
+def test_what_a_crash_left_is_deleted_at_the_next_start(talkies) -> None:
+    talkies.files.folder.mkdir(parents=True, exist_ok=True)
+    (talkies.files.folder / "left.mp4").write_bytes(b"sound")
+    files.FileJobs(talkies, talkies.files.folder)
+    assert not talkies.files.folder.exists()
+
+
+def test_talkies_does_not_restart_under_a_file(talkies) -> None:
+    talkies.files.add("a.mp4", 100)
+    talkies.transcriber.loaded = True
+    talkies._last_model_activity = float("-inf")
+    assert not talkies.should_recycle_model()
+    held = talkies.handle({"command": "hold_for_update"})
+    assert held["held"] is False
+
+
+def test_no_file_is_taken_just_before_an_update_quits_talkies(talkies) -> None:
+    assert talkies.handle({"command": "hold_for_update"})["held"] is True
+    with pytest.raises(files.FileError, match="updated"):
+        talkies.files.add("a.mp4", 100)
