@@ -1,0 +1,115 @@
+"""Whether a short recording holds any speech, judged by its sound alone.
+
+Letting the talk key go at once leaves half a second of the key's own clicks and the room.
+Transcribed, that became a word now and then, mostly "Yeah.", and was pasted. A real "no" can be
+as short, so length can't tell them apart. How long the sound lasts can: a click is over in a few
+hundredths of a second, and the shortest spoken word goes on for more than a tenth.
+
+The rule is careful in one direction. A recording is called empty only when nothing in it lasts;
+a rustle, a fan or anything loud and steady goes to the speech model as before. Recordings longer
+than SHORT are never judged here.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from .live import SILENCE_RMS, wav_data_offset
+
+SHORT = 1.5  # seconds. A dictation of three words or more is hardly ever shorter than 1.2
+LASTS = 0.1  # seconds of sound, without a break, that may be a word
+FRAME = 0.01
+BREAK = 0.03  # a dip shorter than this, as in the "t" of "later", doesn't end a sound
+# A sound stands out from the room: this many times the recording's own quiet moments ...
+ABOVE_ROOM = 2.0
+FAINT = 0.0015  # ... and never quieter than this, below which a microphone only hisses
+# ... but this level always counts, so that a recording with no quiet moment (a word from the
+# first sample to the last) isn't measured against itself.
+LOUD = 0.01
+QUIET_RATIO = 0.06  # for quiet_after: below this share of the loud parts of the speech
+
+
+def tail(path: Path, seconds: float) -> tuple[Any, int, float] | None:
+    """The last ``seconds`` of a 16-bit WAV file, its channels mixed, with the sample rate and
+    the length of the whole; None for a file that isn't one."""
+
+    import numpy as np
+
+    try:
+        with path.open("rb") as handle:
+            found = wav_data_offset(handle.read(4096))
+            if found is None:
+                return None
+            offset, channels, rate = found
+            width = 2 * channels
+            frames = max(0, path.stat().st_size - offset) // width
+            wanted = min(frames, round(seconds * rate))
+            handle.seek(offset + (frames - wanted) * width)
+            data = handle.read(wanted * width)
+    except OSError:
+        return None
+    samples = np.frombuffer(data[: len(data) // width * width], dtype="<i2")
+    mono = samples.reshape(-1, channels).astype(np.float32).mean(axis=1) / 32768.0
+    return mono, rate, frames / rate
+
+
+def levels(mono: Any, rate: int, frame: float = FRAME) -> Any:
+    """The loudness of each whole ``frame`` seconds, without the microphone's offset."""
+
+    import numpy as np
+
+    size = max(1, round(frame * rate))
+    count = len(mono) // size
+    if not count:
+        return np.zeros(0, dtype=np.float32)
+    frames = np.asarray(mono[: count * size], dtype=np.float32).reshape(count, size)
+    return frames.std(axis=1)
+
+
+def longest_sound(mono: Any, rate: int) -> float:
+    """Seconds the longest unbroken sound lasts."""
+
+    import numpy as np
+
+    found = levels(mono, rate)
+    if not len(found):
+        return 0.0
+    room = float(np.percentile(found, 20))
+    loud = found >= max(FAINT, min(LOUD, ABOVE_ROOM * room))
+    longest = run = gap = 0
+    for sounds in loud:
+        if sounds:
+            run += gap + 1
+            gap = 0
+            longest = max(longest, run)
+        elif run and gap < round(BREAK / FRAME):
+            gap += 1
+        else:
+            run = gap = 0
+    return longest * FRAME
+
+
+def nothing_said(path: Path) -> bool:
+    """Whether a recording is short and nothing in it lasts long enough to be a word. False
+    when in doubt, and for a file that can't be read here."""
+
+    found = tail(path, SHORT)
+    if found is None:
+        return False
+    mono, rate, seconds = found
+    return 0 < seconds <= SHORT and longest_sound(mono, rate) < LASTS
+
+
+def quiet_after(mono: Any, rate: int) -> float | None:
+    """Seconds from the last sound of speech to the end; None when there is none at all."""
+
+    import numpy as np
+
+    found = levels(mono, rate, 0.02)
+    if not len(found):
+        return None
+    loud = np.flatnonzero(found >= max(SILENCE_RMS, QUIET_RATIO * float(np.percentile(found, 95))))
+    if not len(loud):
+        return None
+    return max(0.0, len(mono) / rate - (int(loud[-1]) + 1) * 0.02)

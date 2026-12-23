@@ -527,7 +527,7 @@ def test_each_kind_of_audio_is_kept_by_its_own_setting(tmp_path, monkeypatch, mo
     for other in ("dictation", "note", "meeting"):
         setattr(instance.config.behavior, f"keep_{other}_audio", keep == (other == mode))
     path = _start(instance, mode)
-    _write_wav(path, 1)
+    _write_wav(path, 2)  # silent, and too long to be taken for a key touched (heard.py)
     finished = instance.handle({"command": "stop"})
     assert finished["ok"] and path.exists() is keep
     assert _row(instance, finished["transcript_id"])[0]["audio_path"] == (

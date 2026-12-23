@@ -1,0 +1,140 @@
+"""A talk key touched and let go: the sound of it is no word."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+from test_live import RATE, append, silence, tone, wav_header
+from test_service import FakeRecorder, FakeTranscriber, service
+
+from talkies import heard
+
+rng = np.random.default_rng(7)
+
+
+def room(seconds: float, level: float = 0.001) -> np.ndarray:
+    return rng.normal(0, level, int(seconds * RATE)).astype(np.float32)
+
+
+def click(audio: np.ndarray, at: float, level: float = 0.3, seconds: float = 0.02) -> np.ndarray:
+    count = int(seconds * RATE)
+    first = int(at * RATE)
+    fades = np.exp(-np.arange(count) / (count / 4)) * level
+    audio[first : first + count] += (rng.normal(0, 1, count) * fades).astype(np.float32)
+    return audio
+
+
+def recorded(path: Path, *parts: np.ndarray) -> Path:
+    path.write_bytes(wav_header(1))
+    append(path, np.concatenate(parts))
+    return path
+
+
+@pytest.mark.parametrize("level", [0.0, 0.001, 0.003])
+def test_the_key_and_the_room_are_nothing(tmp_path, level) -> None:
+    path = tmp_path / "tap.wav"
+    assert heard.nothing_said(recorded(path, room(0.6, level)))
+    assert heard.nothing_said(recorded(path, click(click(room(0.6, level), 0.05), 0.4)))
+
+
+@pytest.mark.parametrize("level", [0.3, 0.02, 0.005])
+def test_a_word_however_short_or_quiet_is_heard(tmp_path, level) -> None:
+    word = tone(0.15, level) + room(0.15)
+    path = recorded(tmp_path / "no.wav", click(room(0.2), 0.05), word, room(0.1))
+    assert not heard.nothing_said(path)
+    # A word from the first sample to the last leaves no quiet to compare it with.
+    assert not heard.nothing_said(recorded(path, tone(0.3, max(level, 0.02))))
+
+
+def test_a_short_dip_does_not_end_a_word(tmp_path) -> None:
+    halves = (tone(0.06), silence(0.02), tone(0.06))
+    assert not heard.nothing_said(recorded(tmp_path / "it.wav", silence(0.2), *halves))
+
+
+def test_longer_recordings_and_files_it_cannot_read_are_left_to_the_model(tmp_path) -> None:
+    path = tmp_path / "long.wav"
+    assert not heard.nothing_said(recorded(path, silence(heard.SHORT + 0.1)))
+    path.write_bytes(b"RIFF" + b"0" * 100)
+    assert not heard.nothing_said(path)
+    assert not heard.nothing_said(tmp_path / "gone.wav")
+    assert not heard.nothing_said(recorded(path, silence(0)))
+
+
+def test_the_end_of_a_file_is_read_with_its_channels_mixed(tmp_path) -> None:
+    path = tmp_path / "both.wav"
+    path.write_bytes(wav_header(2))
+    append(path, np.concatenate((silence(1), tone(0.5))), silence(1.5))
+    mono, rate, seconds = heard.tail(path, 0.5)
+    assert (len(mono), rate, seconds) == (RATE // 2, RATE, 1.5)
+    assert np.abs(mono).max() == pytest.approx(0.15, abs=0.01)
+
+
+def test_the_quiet_after_the_last_word_is_measured() -> None:
+    said = np.concatenate((tone(1), silence(0.42)))
+    assert heard.quiet_after(said, RATE) == pytest.approx(0.42, abs=0.02)
+    assert heard.quiet_after(tone(1), RATE) == pytest.approx(0, abs=0.02)
+    assert heard.quiet_after(silence(1), RATE) is None
+    assert heard.quiet_after(silence(0), RATE) is None
+
+
+# ---- through the service ---------------------------------------------------------------------
+
+
+class Records(FakeRecorder):
+    sound = room(0.5)
+
+    def start(self, path: Path, **_options) -> None:
+        super().start(path)
+        recorded(path, self.sound)
+
+
+class Invents(FakeTranscriber):
+    """Makes a word of anything it is given, as a speech model can."""
+
+    calls = 0
+
+    def transcribe(self, _path: Path):
+        self.calls += 1
+        return "Yeah.", {"model": "fake"}
+
+
+def _tapped(tmp_path, monkeypatch, sound, mode="dictation"):
+    states: list[dict] = []
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr("talkies.daemon.publish", states.append)
+    told: list[str] = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda title, *_a, **_k: told.append(title))
+    instance.recorder, instance.transcriber = Records(), Invents()
+    instance.recorder.sound = sound
+    instance.handle({"command": "start", "mode": mode})
+    told.clear()
+    return instance, instance.handle({"command": "stop"}), states, told
+
+
+def test_a_tapped_key_pastes_nothing_and_says_so_quietly(tmp_path, monkeypatch) -> None:
+    instance, finished, states, told = _tapped(tmp_path, monkeypatch, click(room(0.5), 0.1))
+    assert instance.transcriber.calls == 0 and instance.injector.value == ""
+    assert finished["status"] == "failed" and finished["text"] == ""
+    assert states[-1] == {
+        "kind": "quiet",
+        "message": "Didn’t hear anything",
+        "detail": "Audio saved",
+    }
+    assert told == []  # nothing went wrong: no notification
+    row = instance.store.get(finished["transcript_id"])  # kept, in case it was a word after all
+    assert Path(row["audio_path"]).exists()
+    assert json.loads(row["metadata_json"])["error"] == "Didn’t hear anything"
+
+
+def test_a_real_yes_is_transcribed_and_pasted(tmp_path, monkeypatch) -> None:
+    sound = np.concatenate((room(0.15), tone(0.25, 0.05), room(0.1)))
+    instance, finished, _states, _told = _tapped(tmp_path, monkeypatch, sound)
+    assert finished["ok"] and instance.injector.value == "Yeah."
+
+
+def test_a_note_is_not_judged(tmp_path, monkeypatch) -> None:
+    instance, finished, _states, _told = _tapped(tmp_path, monkeypatch, room(0.5), "note")
+    assert finished["ok"] and instance.transcriber.calls == 1

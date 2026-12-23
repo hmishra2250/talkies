@@ -2661,6 +2661,7 @@ class TalkiesService:
         *,
         raw_text: str = "",
         error_type: str | None = None,
+        quietly: str | None = None,
     ) -> dict[str, Any]:
         path = active.path
         health = inspect_audio(path)
@@ -2730,6 +2731,8 @@ class TalkiesService:
                 "Check the microphone before recording again.",
                 urgency="critical",
             )
+        elif quietly:
+            publish({"kind": "quiet", "message": quietly, "detail": "Audio saved"})
         else:
             publish({"kind": "error", "message": "Couldn’t transcribe", "detail": "Audio saved"})
             notify("Audio saved", "Retry transcription in History.", urgency="normal")

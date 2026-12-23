@@ -33,6 +33,10 @@ whispered speech (see `transcription.vad_filter`). With `behavior.live_words` (S
 words as you speak"; off by default) the pill shows the last few words heard, about once a
 second; what is pasted is still the final transcription.
 
+A recording of under 1.5 seconds in which no sound lasts as long as a word (the talk key touched
+and let go) is not transcribed: nothing is pasted, and the pill says **Didn’t hear anything**. It
+stays in History, where **Transcribe again** takes it to the speech model all the same.
+
 If the microphone delivers silence (muted, or the wrong input device) for 2.5 seconds, the pill
 says "Microphone is silent" and a notification says where to look; it clears as soon as sound
 arrives.

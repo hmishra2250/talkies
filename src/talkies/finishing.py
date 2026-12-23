@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, nano, questions
+from . import edits, heard, nano, questions
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .injector import AccessibilityRequired, InjectionError
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
 # The service's own log: a recording's lines read on from "Capture started" there.
 LOG = logging.getLogger("talkies.daemon")
+NOTHING_HEARD = "Didn’t hear anything"  # the talk key touched: clicks and the room, no speech
 
 Response = dict[str, Any]  # what stop() answers the CLI, the window and the pill with
 
@@ -159,11 +160,11 @@ def finish(
     capture = stop_capture(run)
     if isinstance(capture, dict):
         return capture  # no audio at all, which History says
-    heard = recognise(run, capture)
+    recognised = recognise(run, capture)
     profile = CleanupProfile.from_config(service.config, run.mode)
     if active.question is not None:
         profile = questions.answer_profile(profile)
-    words = normalise(run, heard, profile)
+    words = normalise(run, recognised, profile)
     edited = edit_by_voice(run, capture, words, profile)
     if isinstance(edited, dict):
         return edited  # it changed the dictation before, or was kept because it couldn't safely
@@ -175,6 +176,8 @@ def finish(
         if _withdrawn(run, words, profile):
             return take_back(run, capture, words)  # "... never mind"
         what = "Cleanup returned no text" if active.raw_words else "No speech recognized"
+        if words.metadata.get("nothing_heard"):
+            what = NOTHING_HEARD
         if active.warning == MIC_SILENT:
             what += ". Check the microphone input"
         return keep_for_retry(run, words, what)
@@ -289,6 +292,14 @@ def recognise(run: Finish, capture: Capture) -> Words:
 
     service, active = run.service, run.active
     engine = active.transcriber or service.transcriber
+    if active.mode in {"dictation", "command"} and heard.nothing_said(capture.path):
+        # Never shown to the model, which would make a word of it ("Yeah.") now and then.
+        service._stop_words(active, wait=True)
+        if active.live is not None:
+            active.live.cancel()
+        LOG.info("Nothing said id=%s: no sound in it lasts", active.capture_id)
+        run.timing["transcribe"] = time.perf_counter() - run.clock - run.timing["audio"]
+        return Words("", {"nothing_heard": True})
     run.notify("Transcribing locally…", service._name_of(engine), urgency="low")
     run.publish({"kind": "work", "message": "Transcribing"})
     # The words so far never share the model with the final transcription: one under
@@ -424,7 +435,13 @@ def keep_for_retry(run: Finish, words: Words, message: str) -> Response:
     in History, to transcribe again."""
 
     run.active.failure_stage = "no_output"
-    return run.service._save_failed_recording(run.active, message, raw_text=words.raw)
+    return run.service._save_failed_recording(
+        run.active,
+        message,
+        raw_text=words.raw,
+        # The key touched, not a recording that went wrong: the pill says so and no more.
+        quietly=NOTHING_HEARD if words.metadata.get("nothing_heard") else None,
+    )
 
 
 def press_return_only(run: Finish, capture: Capture, words: Words) -> Response:
