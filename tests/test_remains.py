@@ -218,6 +218,26 @@ def test_a_recording_that_begins_ends_it_at_once_until_another_day(old: Path, mo
     assert not _deleted(store) and _of(_marks(store), 90)
 
 
+def test_a_history_of_some_hundred_items_is_broken_off_too(old: Path) -> None:
+    """With the number of steps the app has. They are counted by the row, not by its length."""
+
+    with sqlite3.connect(old) as connection:
+        connection.executemany(
+            "INSERT INTO transcripts (created_at, mode, text, metadata_json) VALUES (?, ?, ?, ?)",
+            [("2026-12-01T10:00:00+00:00", "meeting", "word " * 2000, "{}")] * 300,
+        )
+    connection.close()
+    store, asked = TranscriptStore(old), []
+    before = _rows(old)
+
+    def begins() -> bool:
+        asked.append(True)
+        return len(asked) >= 3
+
+    assert store.clear_remains(begins) == "interrupted"
+    assert len(asked) == 3 and store.has_remains and _rows(old) == before
+
+
 def test_it_needs_room_for_the_file_twice_over(old: Path, monkeypatch) -> None:
     store = TranscriptStore(old)
     size, spare = old.stat().st_size, store_module.SPARE_BYTES
