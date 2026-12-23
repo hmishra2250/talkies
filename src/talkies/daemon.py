@@ -1785,7 +1785,8 @@ class TalkiesService:
         }
         # A meeting is read line by line; a dictation or note is one text.
         texts = [segment.text for segment in segments]
-        return joined(texts, live.seams if active.mode != "meeting" else ()), metadata
+        names = vocabulary_terms(self.config.transcription.initial_prompt, self.config.replacements)
+        return joined(texts, live.seams if active.mode != "meeting" else (), names), metadata
 
     def _live_speakers_on(self) -> bool:
         """Whether a meeting's call is told apart while it records: with voices told apart
