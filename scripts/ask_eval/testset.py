@@ -3,8 +3,9 @@
 A file has two parts. Meetings, each headed by "## key | when | app | title" ("-" for no title),
 then one line per thing said: "m:ss Speaker: words". Then "# questions", one per line:
 "kind | question | key@m:ss, key@m:ss": the lines that answer it ("-" for a question no meeting
-answers). Kinds: en, hi, hinglish, dev, para (no distinctive word in common with the answer) and
-none. Nobody in it is real, and nothing in it was said.
+answers). Kinds: en, hi, hinglish, dev, para (no distinctive word in common with the answer),
+cross (asked in another language or script than the meeting's) and none. Nobody in it is real,
+and nothing in it was said.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-KINDS = ("en", "hi", "hinglish", "dev", "para", "none")
+KINDS = ("en", "hi", "hinglish", "dev", "para", "cross", "none")
 LINE = re.compile(r"(\d+):([0-5]\d) ([^:]{1,40}): (\S.*)")
 
 

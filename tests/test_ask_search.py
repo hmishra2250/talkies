@@ -276,11 +276,12 @@ def test_the_test_set_is_well_formed_and_the_search_still_does_well_on_its_own_h
     import run
     import testset
 
-    halves = {name: testset.load(folder / f"{name}.txt") for name in ("dev", "heldout")}
-    assert sum(len(meetings) for meetings, _ in halves.values()) >= 25
-    assert sum(len(questions) for _, questions in halves.values()) >= 60
+    names = ("dev", "heldout", "blind")
+    sets = {name: testset.load(folder / f"{name}.txt") for name in names}
+    assert sum(len(meetings) for meetings, _ in sets.values()) >= 25
+    assert sum(len(questions) for _, questions in sets.values()) >= 60
     store = TranscriptStore(tmp_path / "history.sqlite3")
-    meetings, questions = halves["dev"]
+    meetings, questions = sets["dev"]
     ids = {meeting.key: run.save(store, meeting, edited=False) for meeting in meetings}
     said = {(m.key, second): text for m in meetings for second, _, text in m.lines}
     asked = [question for question in questions if question.answers]

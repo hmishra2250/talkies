@@ -16,7 +16,7 @@ function meaningRows(label, detail, on) {
     rows.push(speechDownloadRow(download, "meaning-download"));
   } else if (asking || (on && !state.ready)) {
     rows.push(
-      `<div class="fr"><span><b>${esc(state.label || "The model")} isn’t downloaded yet${size ? ` (${esc(size)})` : ""}</b><span class="s">Downloaded once from Hugging Face. It then reads your meetings on ${where()}, and nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
+      `<div class="fr"><span><b>${esc(state.label || "The model")} isn’t downloaded yet${size ? ` (${esc(size)})` : ""}</b><span class="s">Downloaded once from Hugging Face. It then reads your meetings on ${where()} in the background, about two minutes of processor time for an hour of talk. Nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
     );
   }
   return rows;

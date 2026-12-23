@@ -2,11 +2,10 @@
 release goes live on Monday", which shares no word with it.
 
 Off until the user asks for it in Settings, which downloads a small model once
-(Granite Embedding 97M multilingual R2, IBM, Apache 2.0, 123 MB). The model turns each line of
-a meeting, and then a question, into numbers that lie close together when the two are about the
-same thing. It runs on this computer, on the processor, in a process of its own
-(meaning_worker.py) that ends when it has nothing to do; the numbers are kept in the history's
-own database. Nothing is sent anywhere.
+(EmbeddingGemma 2, Google, Apache 2.0, 207 MB). The model turns each line of a meeting, and then
+a question, into numbers that lie close together when the two are about the same thing. It runs
+on this computer, on the processor, in a process of its own (meaning_worker.py) that ends when it
+has nothing to do; the numbers are kept in the history's own database. Nothing is sent anywhere.
 
 The index is built in the background, newest meeting first, and stands aside while anything is
 recorded or transcribed. It never holds a private or discarded meeting: the database itself
@@ -42,13 +41,13 @@ from .store import TranscriptStore
 
 LOG = logging.getLogger(__name__)
 
-LABEL = "Granite Embedding"
-REPO = "onnx-community/granite-embedding-97m-multilingual-r2-ONNX"
-REVISION = "536a9f241cb3f02a9c5995a1e708c784bd274859"
-FILES = ["onnx/model_int8.onnx", "tokenizer.json"]
-DOWNLOAD_BYTES = 123_159_770
+LABEL = "EmbeddingGemma 2"
+REPO = "onnx-community/embeddinggemma-2-ONNX"
+REVISION = "daa72c51243991dfcaf9f9137d2c573d8f7790c0"
+FILES = ["onnx/model_q4.onnx", "onnx/model_q4.onnx_data", "tokenizer.json"]
+DOWNLOAD_BYTES = 206_690_052
 # What the kept numbers were made with: others are not comparable, and are made again.
-MODEL = f"{REPO}@{REVISION[:10]} int8"
+MODEL = f"{REPO}@{REVISION[:10]} q4 256"
 
 # Lines read at once while the index is built: a question waits for no more than these.
 BATCH = 16
@@ -58,15 +57,18 @@ LOOK_SECONDS = 30.0  # between looks for meetings to read (and for a model just 
 REST_SECONDS = 600.0  # after a failure, before the index is tried again
 READY_SECONDS = 60.0
 REPLY_SECONDS = 60.0  # for a batch, on a busy computer
+# Rest after a batch, as a share of the time it took: a year of meetings is hours of work, which
+# must not keep a laptop hot.
+PAUSE = 1.0
 QUESTION_SECONDS = 12.0  # past this a question is answered by its words alone
 
 # How alike (the cosine) a line and a question must be for the line to count, and how far below
-# the best line of all it may be. With this model two lines about nothing in common are alike by
-# 0.75, and the line that answers a question by 0.76 to 0.95, no more than lines found for a
-# question nobody answered: so what is only close in meaning is never called an answer (ask.py's
-# ``loose``). Measured on the test set's development half (docs/meetings.md).
-LIKE = 0.78
-NEAR = 0.05
+# the best line of all it may be. The line that answers a question is alike by 0.73 to 0.95, and
+# the best line for a question nobody answered by 0.72 to 0.86: so what is only close in meaning
+# is never called an answer (ask.py's ``loose``). Measured on the test set's development half
+# (docs/meetings.md).
+LIKE = 0.6
+NEAR = 0.12
 MEETINGS_ADDED = 12  # meetings read for their meaning, beside those found by words
 
 
@@ -423,7 +425,9 @@ class Meaning:
             if self._stop.is_set() or not self.wanted():
                 return False
             batch = texts[at : at + BATCH]
+            began = time.monotonic()
             found.append(self.worker.ask({"lines": batch}, timeout=REPLY_SECONDS, count=len(batch)))
+            self._stop.wait(PAUSE * (time.monotonic() - began))
         self.store.keep_vectors(rows[0], MODEL, lines_key(lines), np.concatenate(found).tobytes())
         if not self.wanted():  # turned off, and the index deleted, while this was read
             self.store.forget_vectors()

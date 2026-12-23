@@ -7,8 +7,10 @@ says it is ready, then answers one JSON line with another until its input closes
 - ``{"lines": ["...", ...]}`` gets ``{"vectors": "<base64>"}``, one row of int8 for each line;
 - ``{"question": "..."}`` gets the same, for the question.
 
-The vectors of a line and of a question that it answers point the same way. Rounding their 384
-numbers to a byte each cost nothing on the test set (scripts/ask_eval).
+Vectors of a line and of a question that it answers point the same way. EmbeddingGemma 2 is told
+which of the two it is reading by what is written before the text, and its first 256 numbers can
+be used without the other 512 (its authors measured the loss: 60.4 for 61.4 on their
+multilingual benchmark).
 """
 
 from __future__ import annotations
@@ -21,7 +23,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-DIMENSIONS = 384
+DIMENSIONS = 256
+QUESTION = "task: search result | query: "
+LINE = "title: none | text: "
 # Tokens of one text the model reads: far more than a line has (passages.MAX_LINE_CHARS).
 TOKENS = 512
 # Below dictation, calls and their transcription.
@@ -49,9 +53,17 @@ class Model:
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")
         options.enable_cpu_mem_arena = False
         self.session = onnxruntime.InferenceSession(
-            str(folder / "onnx" / "model_int8.onnx"), options, providers=["CPUExecutionProvider"]
+            str(folder / "onnx" / "model_q4.onnx"), options, providers=["CPUExecutionProvider"]
         )
-        self.output = self.session.get_outputs()[0].name
+        # The model reads pictures and sound too: it is given none.
+        self.nothing = {
+            given.name: np.zeros(
+                [size if isinstance(size, int) else 0 for size in given.shape],
+                np.float16 if "float16" in given.type else np.float32,
+            )
+            for given in self.session.get_inputs()
+            if given.name.endswith("_features")
+        }
 
     def vectors(self, texts: list[str]) -> Any:
         """A row of int8 for each text, pointing where the text's vector does. One at a time:
@@ -61,16 +73,17 @@ class Model:
         rows = np.zeros((len(texts), DIMENSIONS), np.int8)
         for row, text in zip(rows, texts, strict=True):
             ids = np.array([self.tokenizer.encode(text).ids], np.int64)
-            given = {"input_ids": ids, "attention_mask": np.ones_like(ids)}
-            # The first token's: what this model says of the text as a whole.
-            vector = self.session.run([self.output], given)[0][0, 0]
+            given = {"input_ids": ids, "attention_mask": np.ones_like(ids), **self.nothing}
+            vector = self.session.run(["sentence_embedding"], given)[0][0][:DIMENSIONS]
             row[:] = np.rint(vector / max(float(np.abs(vector).max()), 1e-9) * 127)
         return rows
 
 
 def answer(model: Any, request: dict[str, Any]) -> dict[str, Any]:
-    texts = [request["question"]] if "question" in request else request["lines"]
-    texts = [str(text) for text in texts]
+    if "question" in request:
+        texts = [QUESTION + str(request["question"])]
+    else:
+        texts = [LINE + str(line) for line in request["lines"]]
     return {"vectors": base64.b64encode(model.vectors(texts).tobytes()).decode("ascii")}
 
 

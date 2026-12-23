@@ -426,6 +426,18 @@ def test_a_process_that_fails_or_hangs_is_an_error_in_time(
     assert not worker.running
 
 
+def test_the_index_rests_as_long_as_it_works(
+    store: TranscriptStore, index: meaning.Meaning, monkeypatch
+) -> None:
+    _save(store, *[f"Line {number} of the talk." for number in range(3 * meaning.BATCH)])
+    index.worker.on_lines = lambda: time.sleep(0.02)
+    rests: list[float] = []
+    monkeypatch.setattr(index._stop, "wait", rests.append)
+    _read_all(index)
+    assert len(rests) == len(index.worker.asked) >= 3
+    assert all(rest >= 0.02 * meaning.PAUSE for rest in rests)
+
+
 def test_a_process_that_fails_says_why(monkeypatch, tmp_path: Path) -> None:
     worker = _stand_in(monkeypatch, tmp_path, "raise SystemExit('No module named onnx')")
     with pytest.raises(meaning.WorkerError, match="No module named onnx"):
@@ -465,7 +477,7 @@ def test_the_worker_tells_a_question_from_a_line(monkeypatch, tmp_path: Path) ->
 
     answered = meaning_worker.answer(Model(tmp_path, 1), {"question": "hm"})
     asked = np.frombuffer(base64.b64decode(answered["vectors"]), np.int8)
-    assert asked[0] == 2
+    assert asked[0] == len(meaning_worker.QUESTION) + 2
     answered = meaning_worker.answer(Model(tmp_path, 1), {"lines": ["a", "bcd"]})
     rows = np.frombuffer(base64.b64decode(answered["vectors"]), np.int8).reshape(2, -1)
     assert rows[1][0] - rows[0][0] == 2
@@ -545,7 +557,7 @@ MEANING = (
     PAGE
     + """
 settings.switches.search_by_meaning = false;
-let state = { ready: false, label: "Granite Embedding", size: 123159770, waiting: 0,
+let state = { ready: false, label: "EmbeddingGemma 2", size: 206690052, waiting: 0,
   download: null };
 H.routes["/api/health"] = () => ({ ok: true, build: "b1",
   service: { state: "idle", model_ready: true, meaning: state } });
@@ -575,7 +587,7 @@ def test_settings_says_what_is_downloaded_before_it_is(tmp_path: Path) -> None:
         + """
 const off = [on(), page().includes("Download and use")];
 await click({ action: "meaning-ask" });
-const asked = [on(), page().includes("Granite Embedding isn’t downloaded yet (123 MB)")];
+const asked = [on(), page().includes("EmbeddingGemma 2 isn’t downloaded yet (207 MB)")];
 const quiet = [H.sent("/api/options").length, H.sent("/api/model/download").length];
 await click({ action: "meaning-cancel" });
 const cancelled = [on(), page().includes("isn’t downloaded yet")];
@@ -583,7 +595,7 @@ await click({ action: "meaning-ask" });
 await click({ action: "meaning-download" });
 await H.advance(0);
 return { off, asked, quiet, cancelled, sent: H.sent("/api/model/download").map((r) => r.body),
-  after: [on(), page().includes("Downloading Granite Embedding"),
+  after: [on(), page().includes("Downloading EmbeddingGemma 2"),
     page().includes("Download and use")] };
 """,
     )
