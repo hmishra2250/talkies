@@ -79,7 +79,8 @@ function updateHistory() {
   }
   detail.dataset.shown = String(item?.id ?? "");
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
-  if (item) loadPeaks(item);
+  if (item && !longOne(item)) loadPeaks(item);
+  paintListening();
   if (item && S.playerFor === item.id) paintProgress({ moved: true }); // where it was left
   if (item) showMoment(detail, reading);
 }
@@ -638,7 +639,7 @@ function deleteCard(item) {
 
 function player(item) {
   if (!item.audio_path) return "";
-  if (item.mode === "note" || item.mode === "meeting") return listenPlayer(item); // long ones: listen.js
+  if (longOne(item)) return listenPlayer(item);
   const peaks = S.peaks.get(item.id);
   const bars = (peaks || Array.from({ length: 56 }, () => 0.18))
     .map((v) => `<i style="height:${Math.max(8, Math.round(v * 100))}%"></i>`)

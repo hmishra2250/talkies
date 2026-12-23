@@ -259,7 +259,10 @@ function scrollTo(view, top) {
 
 function scrolledAway(event) {
   if (S.playing === null || !listenBar(S.playing)) return;
-  if (event.type === "scroll" && performance.now() < listening.moving) return;
+  if (event.type === "scroll" && performance.now() < listening.moving) {
+    listening.moving = Math.max(listening.moving, performance.now() + 150); // still on its way
+    return;
+  }
   Object.assign(listening, { follow: false, scrolled: performance.now(), moving: 0, word: -2 }); // -2: looked at again with the next frame
 }
 for (const type of ["scroll", "wheel", "touchmove"]) document.addEventListener(type, scrolledAway, { capture: true, passive: true });
@@ -344,6 +347,9 @@ function clock(seconds) {
   return s < 3600 ? fmtDur(s) : `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+// A meeting or a voice note has this player; a dictation of a few seconds keeps its small waveform.
+const longOne = (item) => item.mode === "note" || item.mode === "meeting";
+
 function listenPlayer(item) {
   if (!item.audio_path) return "";
   const length = item.duration_seconds || 0;
@@ -352,7 +358,7 @@ function listenPlayer(item) {
     <span class="listen-b">${step(-5, "back5", "Back 5 seconds", "←")}<button type="button" class="play" data-action="play"></button>${step(5, "on5", "Forward 5 seconds", "→")}</span>
     <span class="time" data-part="now">0:00</span>
     <span class="track" data-action="seek" role="slider" tabindex="0" aria-label="Place in the recording" aria-valuemin="0" aria-valuemax="${Math.round(length)}" aria-valuenow="0" aria-valuetext="${esc(placeInWords(0, length))}"><i></i></span>
-    <span class="time" data-part="length">${clock(length)}</span>
+    <span class="time" data-part="length">${clock(Math.round(length))}</span>
     <details class="more"><summary class="btn" title="Speed"><span data-part="speed"></span></summary><div class="menu-pop" role="menu" data-part="speeds"></div></details>
   </div>`;
 }
@@ -417,7 +423,8 @@ function paintPlace({ moved = false, playing = false } = {}) {
   const time = partOf(item.id, "now");
   if (time && time.textContent !== said) time.textContent = said;
   const end = partOf(item.id, "length");
-  if (end && end.textContent !== clock(length)) end.textContent = clock(length);
+  const whole = clock(Math.round(length));
+  if (end && end.textContent !== whole) end.textContent = whole;
   if (!listening.follow) offerWayBack(!nodes.page.querySelector('[data-action="listen-back"]')?.hidden);
   if (!track || (!moved && S.playing !== null && document.activeElement === track)) return;
   track.setAttribute("aria-valuemax", String(Math.round(length)));

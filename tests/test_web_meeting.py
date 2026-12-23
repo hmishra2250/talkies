@@ -73,7 +73,10 @@ return { ...page, back: S.page };
     assert "1 min 30 s" in result["facts"] and "Leo" in result["facts"]
     assert 'data-input="item-folder"' in result["facts"]
     # Nothing the meeting could do before is lost behind the one menu.
-    for action in ("voices-again", "edit", "compare-open", "save-as", "private", "discard"):
+    for action in (
+        *("mt-names", "voices-again", "edit", "mt-chat", "compare-open"),
+        *("save-as", "private", "discard"),
+    ):
         assert f'data-action="{action}"' in result["more"]
     assert result["back"] == "home"
 
@@ -204,6 +207,30 @@ return { card, long, named, all: html("mt-names") };
     assert (result["long"]["start"], result["long"]["end"]) == (20, 24)
     assert result["named"] == ""
     assert 'value="Ines"' in result["all"] and 'value="Leo"' in result["all"]
+
+
+def test_not_now_is_kept_for_that_meeting_and_the_menu_still_asks(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + TALK
+        + """
+const kept = {};
+window.localStorage = { getItem: (key) => kept[key] ?? null,
+  setItem: (key, value) => { kept[key] = value; } };
+await open(talk());
+const first = html("mt-names").includes("Who is this?");
+await press({ action: "mt-names-done" });
+const gone = html("mt-names");
+goBack();
+await H.advance(0);
+await open(talk());
+const again = html("mt-names");
+await press({ action: "mt-names" });
+return { first, gone, again, menu: html("mt-names").includes("Speakers") };
+""",
+    )
+    assert result == {"first": True, "gone": "", "again": "", "menu": True}
 
 
 def test_a_passage_begins_a_little_before_and_stops_at_its_end(tmp_path: Path) -> None:

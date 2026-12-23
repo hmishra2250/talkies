@@ -217,6 +217,17 @@ def test_a_meetings_notes_alone_are_copied(tmp_path: Path, monkeypatch) -> None:
     assert instance.injector.value == notes  # nothing else was copied
 
 
+def test_the_users_own_notes_of_a_meeting_can_be_copied(tmp_path: Path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    saved = {"text": "words", "audio_path": None, "note_path": None, "mode": "meeting"}
+    noted = instance.store.save(**saved, metadata={"notes": "- call Ana\n", "summary": "It went"})
+    request = {"command": "paste_transcript", "transcript_id": noted, "what": "mine"}
+    assert instance.handle(request)["ok"] is True and instance.injector.value == "- call Ana"
+    without = instance.store.save(**saved, metadata={"summary": "It went"})
+    refused = instance.handle({**request, "transcript_id": without})
+    assert refused["ok"] is False and "You took no notes" in refused["error"]
+
+
 def test_a_private_meetings_copy_stays_on_this_mac(tmp_path: Path, monkeypatch) -> None:
     # Universal Clipboard would hand the general pasteboard to the user's other devices: a
     # private meeting's notes or transcript go on it as this Mac's alone.

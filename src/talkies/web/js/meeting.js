@@ -191,6 +191,7 @@ function moreMenu(item) {
       wantsNames(item, { all: true }) ? entry("mt-names", "Name the speakers…") : "",
       timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
+      item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
       item.audio_path && item.status !== "failed" ? entry("compare-open", "Compare speech models…") : "",
     ],
     item.text ? formats.map(([format, label]) => entry("save-as", `Save as ${label}`, ` data-format="${format}"`)) : [],
@@ -508,8 +509,14 @@ async function meetingAction(action, target, event) {
     showTab("words");
     nodes.page.querySelector('[data-region="mt-names"] input')?.focus();
   } else if (action === "mt-names-done") {
+    if (S.meeting.naming !== "all") keepChoice("unnamed", [...new Set([...keptChoice("unnamed", []), S.meeting.id])].slice(-200));
     S.meeting.naming = "none";
     updateMeeting();
+  } else if (action === "mt-chat") {
+    region("mt-chat").dataset.asked = "1"; // says how to get an answer, where nobody can give one yet
+    showTab("notes");
+    region("mt-chat").scrollIntoView({ block: "center" });
+    region("mt-chat").querySelector("input, textarea, a, button")?.focus({ preventScroll: true });
   } else if (action === "voice-hear") await hearVoice(target.dataset.voice);
   else if (action === "mt-send") {
     if (S.send || S.meeting.asked) {

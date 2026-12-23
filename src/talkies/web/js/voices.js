@@ -156,7 +156,8 @@ function wantsNames(item, { all = false } = {}) {
 }
 
 function whoAreThese(item) {
-  const how = S.meeting.naming; // "all": asked for from the menu; "none": not now
+  // "all": asked for from the menu; "none": not now, and not at each opening after that either.
+  const how = S.meeting.naming || (keptChoice("unnamed", []).includes(item.id) ? "none" : "");
   const rows = how === "none" ? null : wantsNames(item, { all: how === "all" });
   if (!rows) return "";
   const { voices = {}, calendar, voice_hints: hints } = item.metadata;
