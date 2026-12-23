@@ -26,6 +26,7 @@ from . import (
     earlier_text,
     exports,
     files,
+    finding,
     found,
     gnome_window,
     notefile,
@@ -110,6 +111,15 @@ MEETING_COMMANDS = {
     # The Voice notes page's Record a voice note and Stop and save.
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
+}
+# What the window's commands (⌘K) do that no button of its pages does.
+WINDOW_COMMANDS: dict[str, dict[str, object]] = {
+    # From the window nobody holds a key: it listens until the talk key is pressed, or Stop.
+    "/api/dictation/start": {"command": "start", "mode": "dictation", "hands_free": True},
+    "/api/dictation/stop": {"command": "stop"},
+    "/api/dictation/cancel": {"command": "cancel"},
+    "/api/last/copy": {"command": "copy_last"},
+    "/api/live-panel": {"command": "live_panel"},
 }
 UPDATE_STEPS = ("check", "download", "cancel", "install", "copy", "page")  # update_flow.COMMANDS
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
@@ -891,6 +901,23 @@ class _DashboardContext:
             raise DashboardError(HTTPStatus.BAD_REQUEST, str(response.get("error") or "Failed"))
         return response
 
+    def window_command(self, path: str) -> dict[str, object]:
+        """One of WINDOW_COMMANDS. The dictation's Stop and Cancel end only a dictation: the
+        window may not have heard yet that a meeting is being recorded since."""
+
+        if path in {"/api/dictation/stop", "/api/dictation/cancel"}:
+            status = self.service_status()
+            if status.get("state") != "recording" or status.get("mode") != "dictation":
+                raise DashboardError(HTTPStatus.BAD_REQUEST, "No dictation is being recorded")
+        return self.command({**WINDOW_COMMANDS[path], "source": "dashboard"})
+
+    def find(self, typed: str, ids: list[int]) -> dict[str, object]:
+        """What the palette finds among the recordings (finding.py)."""
+
+        if not hasattr(self.store, "search"):
+            raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Store search is unavailable")
+        return finding.by_id(self.store, ids) if ids else finding.find(self.store, typed)
+
     def repaste(self, transcript_id: int, what: str = "text") -> dict[str, object]:
         if not hasattr(self.target, "handle"):
             raise DashboardError(HTTPStatus.NOT_IMPLEMENTED, "Paste requires the Talkies service")
@@ -1320,6 +1347,9 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 self.server.context.service_call({"command": "pick_mode", "name": name})
                 self._send_json(self.server.context.command({"command": "modes"}))
                 return
+            if parsed.path in WINDOW_COMMANDS:
+                self._send_json(self.server.context.window_command(parsed.path))
+                return
             if parsed.path in MEETING_COMMANDS:
                 payload = self._read_json(
                     MAX_NOTES_BODY_BYTES if parsed.path == "/api/meeting/notes" else MAX_BODY_BYTES
@@ -1671,6 +1701,10 @@ class _DashboardRequestHandler(BaseHTTPRequestHandler):
                 folder=_first(query, "folder") or "",
             )
             self._send_json({"ok": True, **body})
+            return
+        if path == "/api/find":
+            ids = [int(one) for one in (_first(query, "ids") or "").split(",") if one.isdecimal()]
+            self._send_json({"ok": True, **context.find(_first(query, "query") or "", ids[:20])})
             return
         if path == "/api/stats":
             self._send_json({"ok": True, "stats": context.stats()})

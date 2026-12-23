@@ -9,6 +9,7 @@ const DOWNLOAD_POLL_MS = 1000; // the speech model's download, while its progres
 const TYPING_WPM = 40;
 
 const nodes = {
+  app: document.querySelector("#app"),
   nav: document.querySelector("#nav"),
   sideFoot: document.querySelector("#sideFoot"),
   menuButton: document.querySelector("#menuButton"),

@@ -812,6 +812,22 @@ class TranscriptStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def titles(self, ids: Sequence[int]) -> dict[int, tuple[str, str]]:
+        """What each of these is called (the user's title, else its calendar event's) and when it
+        was, without reading its transcript. The date is in UTC, to sort by."""
+
+        if not ids:
+            return {}
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, coalesce(nullif(json_extract(metadata_json, '$.title'), ''), "
+                "json_extract(metadata_json, '$.calendar.title'), ''), "
+                "datetime(julianday(created_at)) FROM transcripts "
+                f"WHERE id IN ({', '.join('?' * len(ids))})",
+                list(ids),
+            ).fetchall()
+        return {int(row[0]): (str(row[1]), str(row[2] or "")) for row in rows}
+
     def _holds(self, words: str, parameters: list[object], *, about: bool) -> str:
         """The clause that a row holds ``words``, together and as written."""
 

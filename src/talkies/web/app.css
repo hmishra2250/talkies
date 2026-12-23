@@ -1395,3 +1395,86 @@ html[data-skin="gnome"] .move-left summary .s { font-size: 13px; }
 .trip .app-n.err { color: var(--danger); }
 .limits { padding-left: 18px; }
 .limits li + li { margin-top: 4px; }
+
+/* ---------- the palette (⌘K) and the sheet of keys (?) ---------- */
+
+/* The page steps back rather than going dark: in the native windows the sidebar and toolbar are
+   not the page's, and a shade over the page alone would show its edges. They fade theirs too. */
+html[data-aside] .app { opacity: 0.32; }
+html[data-aside] .toast { z-index: 60; }
+.pal { position: fixed; inset: 0; z-index: 50; }
+.pal-out { position: absolute; inset: 0; }
+.pal-box {
+  position: absolute;
+  top: 20%;
+  left: 50%;
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(80% - 24px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--solid);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.38);
+}
+@media (max-height: 640px) { .pal-box { top: 48px; max-height: calc(100% - 72px); } }
+.pal-field { flex: none; display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 16px; }
+.pal-field > svg { width: 18px; height: 18px; color: var(--ink3); }
+.pal-field input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; font-size: 16px; line-height: 22px; }
+.pal-field input:focus-visible { outline: none; } /* it is the only place to type, and its cursor shows */
+.pal-field input::placeholder { color: var(--ink3); opacity: 1; }
+.pal-step { flex: none; max-width: 45%; padding: 0 8px; border-radius: 6px; background: var(--sel); color: var(--accInk); font-weight: 500; line-height: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-list { display: flex; flex-direction: column; min-height: 0; }
+.pal-rows { padding: 6px; box-shadow: inset 0 1px 0 var(--hair); overflow-y: auto; min-height: 0; max-height: 326px; scroll-padding: 6px; }
+.pal-last { flex: none; padding: 6px; box-shadow: inset 0 1px 0 var(--hair); }
+.pal-h { padding: 8px 10px 4px; font-size: 12px; line-height: 16px; color: var(--ink3); }
+.pal-h:first-child { padding-top: 4px; }
+.pal-row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 0 10px; border-radius: 8px; font-size: 14px; line-height: 20px; }
+.pal-row > svg { width: 18px; height: 18px; color: var(--ink2); }
+.pal-row[aria-selected="true"] { background: var(--sel); }
+.pal-row[aria-selected="true"] > svg { color: var(--accInk); }
+.pal-t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.pal-n { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-d { flex: 1 1 0; min-width: 0; font-size: 12.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-a { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.pal-row[aria-selected="true"] :is(.pal-d, .pal-a) { color: var(--ink2); }
+.pal-row mark { background: none; color: var(--accInk); font-weight: var(--ui-strong); }
+.pal-row.del .pal-n, .pal-row.del > svg:first-child { color: var(--danger); }
+/* A cap on a panel of its own colour, in the dark too. */
+.pal-row kbd, .keysheet kbd { background: color-mix(in srgb, var(--solid) 94%, var(--ink1)); min-width: 22px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: 11.5px; }
+.pal-row .keys, .keysheet .keys { gap: 3px; }
+.pal-row > svg.pal-c { width: 14px; height: 14px; color: var(--ink3); }
+.pal-note { margin: 0; padding: 11px 20px; box-shadow: inset 0 1px 0 var(--hair); color: var(--ink2); }
+
+.keysheet {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(720px, calc(100vw - 32px));
+  max-height: calc(100% - 48px);
+  overflow-y: auto;
+  transform: translate(-50%, -50%);
+  padding: 20px 24px;
+  border-radius: 14px;
+  background: var(--solid);
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.2), 0 24px 60px -16px rgba(0, 0, 0, 0.38);
+}
+.keysheet:focus-visible { outline: none; }
+.ks-top { display: flex; align-items: center; justify-content: space-between; margin: -6px -8px 8px 0; }
+.ks-top h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: var(--ui-strong); }
+.ks-cols { columns: 2; column-gap: 40px; }
+.ks-cols section { break-inside: avoid; padding-bottom: 16px; }
+.ks-cols h3 { margin: 0 0 4px; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink3); }
+.ks-cols dl { margin: 0; }
+.ks-cols dl > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; }
+.ks-cols dt { min-width: 0; }
+.ks-cols dd { margin: 0; }
+.keysheet .note { margin: 0; }
+@media (max-width: 620px) { .ks-cols { columns: 1; } }
+
+/* A row of Settings the palette led to. */
+.fr.found { background: var(--sel); }
+.grp > .fr.found:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+.grp > .fr.found:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+@media (prefers-contrast: more) { .pal-row[aria-selected="true"] { outline: 2px solid var(--accInk); outline-offset: -2px; } }
