@@ -104,20 +104,45 @@ def test_a_mode_removed_since_can_still_be_picked_for_its_own(talkies, tmp_path)
     assert refused["ok"] is False and "no mode called Gone" in refused["error"]
 
 
-def test_project_names_come_back_with_the_mode_that_writes_them(
+def test_project_names_come_back_with_the_mode_that_writes_them(talkies, tmp_path) -> None:
+    fields = {"level": "exact", "project_names": False}
+    made = talkies.handle(
+        {"command": "set_mode", "name": "Plain", "fields": fields, "adding": True}
+    )
+    assert made["ok"], made
+    talkies.config.project_folders = {"~/Dev": "names"}  # nothing is read from it
+    hears(talkies, "The cart service.")
+    pairs = [["cart service", "CartService"]]
+    key = dictation(talkies, tmp_path, text="The CartService.", metadata={"project_words": pairs})
+    # Exact writes them too. Plain doesn't, and the item keeps them for a mode that does.
+    for mode, text in (
+        ("Exact", "The CartService."),
+        ("Plain", "The cart service."),
+        ("Everyday", "The CartService."),
+    ):
+        press(talkies, key, mode)
+        written, metadata = now(talkies, key)
+        assert (mode, written) == (mode, text) and metadata["project_words"] == pairs
+
+
+def test_the_text_that_had_the_project_names_says_how_they_are_written(
     talkies, tmp_path, monkeypatch
 ) -> None:
-    pairs = [["cart service", "CartService"]]
+    fields = {"level": "exact", "project_names": False}
+    assert talkies.handle(
+        {"command": "set_mode", "name": "Plain", "fields": fields, "adding": True}
+    )["ok"]
+    hears(talkies, "The cart service.")
     seen = []
     monkeypatch.setattr(
         talkies.project_words, "written_before", lambda noted, text: seen.append((noted, text))
     )
+    pairs = [["cart service", "CartService"]]
     key = dictation(talkies, tmp_path, text="The CartService.", metadata={"project_words": pairs})
-    press(talkies, key, "Exact")
-    assert now(talkies, key)[1]["project_words"] == pairs and seen == []  # kept, and not used
+    press(talkies, key, "Plain")
+    assert seen == [] and now(talkies, key)[0] == "The cart service."
     press(talkies, key, "Everyday")
-    assert seen == [(pairs, "The CartService.")]  # the text that has them, not Exact's
-    assert now(talkies, key)[1]["project_words"] == pairs
+    assert seen == [(pairs, "The CartService.")]  # the earlier text, not Plain's
 
 
 @pytest.mark.parametrize(
