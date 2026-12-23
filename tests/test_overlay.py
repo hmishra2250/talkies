@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from talkies import overlay
+from talkies import overlay, reader_card, second_pill
 
 
 class FakeProcess:
@@ -152,7 +152,13 @@ def test_every_state_carries_the_full_contract() -> None:
     }
     for kind in overlay.KINDS:
         state = overlay._normalise_state({"kind": kind})
-        assert set(state) == (keys | {"hint"} if kind == "question" else keys)
+        own = {
+            "question": {"hint"},
+            second_pill.FIXED: {"old"},
+            second_pill.CHOOSE: {"places"},
+            reader_card.KIND: {"follows", "paused", "place", "speed", "word"},
+        }.get(kind, set())
+        assert set(state) == keys | own, kind
         assert state["kind"] == kind
         assert state["message"]
 
@@ -484,7 +490,8 @@ def test_every_kind_maps_to_a_known_shape_and_control() -> None:
             assert content.shape in overlay.PILL_SHAPES
             assert content.control in overlay.PILL_CONTROLS
             assert bool(content.control) == bool(content.action)
-            assert content.spoken
+            # VoiceOver doesn't talk over what is being read aloud.
+            assert bool(content.spoken) == (kind != reader_card.KIND), kind
 
 
 def test_pill_row_matches_the_drawn_widths() -> None:

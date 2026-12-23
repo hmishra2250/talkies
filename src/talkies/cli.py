@@ -1059,6 +1059,10 @@ def build_parser() -> argparse.ArgumentParser:
         "captured",
     )
     subparsers.add_parser("resume", help="go on recording what was paused")
+    subparsers.add_parser(
+        "read",
+        help="read the selected text aloud, or the last dictation; again stops it",
+    )
     context = subparsers.add_parser(
         "context",
         help="the meeting so far, for an AI assistant: paste, copy or print it",
@@ -1684,6 +1688,8 @@ def main(argv: list[str] | None = None) -> int:
         request = {"command": "start", "mode": args.mode}
     elif args.command in {"pause", "resume"}:
         return _pause(args.command)
+    elif args.command == "read":
+        request = {"command": "read_toggle"}
     elif args.command == "undo":
         request = {"command": "undo", "transcript_id": args.transcript_id}
     elif args.command == "context":

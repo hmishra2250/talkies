@@ -245,6 +245,8 @@ def finish(run: Finish, capture: Capture) -> Response:
     cancelled, profile = run.cancelled, run.profile
     if run.queued:
         run.timing["queued"] = run.since_last()  # its turn has come
+    if run.active.correct:
+        return run.service.second.finish(run, capture)  # never new text (second_key.py)
     recognised = take_app_name(run, recognise(run, capture))
     recognised = recognised.noting(**modes.kept(run.active.chosen))
     words = normalise(run, recognised, profile)

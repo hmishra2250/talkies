@@ -198,6 +198,7 @@ function moreMenu(item) {
       timed && item.audio_path && about.voices_status !== "working" ? entry("voices-again", "Tell the voices apart again") : "",
       item.text && item.status !== "failed" ? entry("edit", "Fix a word") : "",
       item.text && !["failed", "cancelled"].includes(item.status) ? entry("mt-chat", "Chat about it") : "",
+      canRead(item) && about.summary ? entry("read-out", "Read the notes aloud") : "",
       item.audio_path && item.status !== "failed" ? entry("compare-open", "Compare speech models…") : "",
     ],
     item.text ? formats.map(([format, label]) => entry("save-as", `Save as ${label}`, ` data-format="${format}"`)) : [],

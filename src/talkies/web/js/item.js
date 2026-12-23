@@ -19,6 +19,7 @@ function itemCommands(item) {
     !failed && { action: "copy", name: "Copy", key: "Enter", main: true, icon: "copy", busy },
     failed && canPlay && { action: "retry", name: busy ? "Transcribing…" : "Retry transcription", key: "Enter", main: true, busy },
     !failed && Boolean(item.metadata?.summary) && { action: "copy-notes", name: "Copy notes", menu: true },
+    canRead(item) && { action: "read-out", name: "Read aloud", menu: true },
     !failed && { action: "edit", name: "Fix a word", key: "f" },
     canPlay && { action: "play", name: S.playing === item.id ? "Pause" : "Play", key: " " },
     item.status === "cancelled" ? { action: "restore", name: "Restore", key: "r" } : { action: "discard", name: "Discard", key: "Backspace", last: true },

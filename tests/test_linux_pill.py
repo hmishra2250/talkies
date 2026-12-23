@@ -181,11 +181,15 @@ def test_every_state_fits_and_keeps_its_parts_inside() -> None:
         if content is None:
             continue
         laid = layout(state)
-        widest = lp.HELD_MAX_WIDTH if state["kind"] == "held" else lp.MAX_WIDTH
+        widest = {
+            **dict.fromkeys(("held", "fixed", "choose", "reading"), lp.HELD_MAX_WIDTH),
+            "fixing": lp.WORDS_MAX_WIDTH,
+        }.get(state["kind"], lp.MAX_WIDTH)
         assert lp.MIN_WIDTH <= laid.width <= widest
         right = max(part.x + part.width for part in laid.parts) if laid.parts else 0
         assert all(part.x >= lp.PAD - 1 for part in laid.parts)
-        assert right <= laid.width - (5 if content.control == "stop" else lp.PAD - 1)
+        round_end = content.control == "stop" or content.second
+        assert right <= laid.width - (5 if round_end else lp.PAD - 1)
 
 
 def test_the_gtk_pill_draws_offscreen(tmp_path: Path) -> None:

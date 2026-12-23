@@ -264,6 +264,14 @@ class BehaviorConfig:
     # A mouse's side button that talks as the hold key does, beside it: "back", "forward" or
     # "off" (hotkeys.TALK_BUTTONS). The app in front doesn't get the click, except on Wayland.
     talk_button: str = "off"
+    # Held with the hold key, what you say corrects the last dictation instead of adding to it:
+    # "shift", "control", "alt" (Option), "super" (Command) or "off" (hotkeys.CORRECT_KEYS).
+    correct_key: str = "shift"
+    # Reads the selected text aloud, or the last dictation; again, or Esc, stops it (readback.py).
+    # Empty for no key. The voice is the system's own by its name there; empty for its default.
+    read_key: str = "Control+Super+r"
+    read_voice: str = ""
+    read_speed: float = 1.0
     # How long a rewrite by app (see Config.transforms) may take, finding the local model
     # included, before the dictation is pasted as spoken instead.
     transform_timeout_seconds: float = 4.0
@@ -398,6 +406,7 @@ CHOICES: dict[str, tuple[str | int, ...]] = {
     "device": ("auto", "cpu", "cuda"),
     "compute_type": ("auto", "int8", "int8_float16", "float16", "float32"),
     "talk_button": ("off", "back", "forward"),
+    "correct_key": ("shift", "control", "alt", "super", "off"),
 }
 # A number: (section, int or float, lowest, highest).
 NUMBERS: dict[str, tuple[str, type, float, float]] = {
@@ -407,6 +416,7 @@ NUMBERS: dict[str, tuple[str, type, float, float]] = {
     "left_retention_days": ("behavior", int, 0, 3650),
     "max_dictation_minutes": ("behavior", int, 0, 240),
     "typing_wpm": ("behavior", int, 10, 200),
+    "read_speed": ("behavior", float, 0.5, 3),
     "clipboard_restore_delay_ms": ("behavior", int, 0, 5000),
     "transform_timeout_seconds": ("behavior", float, 1, 60),
     "cloud_edit_timeout_seconds": ("behavior", float, 5, 300),
@@ -425,6 +435,8 @@ TEXTS: dict[str, int] = {
     "shadow_model": 500,
     "note_key": 1,
     "pause_key": 1,
+    "read_key": 60,
+    "read_voice": 200,
     "initial_prompt": 1000,
     "default_mode": 40,
 }
@@ -709,6 +721,14 @@ note_key = "n"
 pause_key = "p"
 # A mouse's side button that talks as the hold key does: "back", "forward" or "off".
 talk_button = "off"
+# With this key held too, the hold key corrects the last dictation: say the right word, and only
+# that is changed. "shift", "control", "alt" (Option), "super" (Command) or "off".
+correct_key = "shift"
+# This key reads the selected text aloud, or the last dictation; again, or Esc, stops it ("" for
+# none). read_voice is a voice of this computer ("" for its default); read_speed 1 is a normal pace.
+read_key = "Control+Super+r"
+read_voice = ""
+read_speed = 1.0
 # Seconds a rewrite by app (below) may take before the dictation is pasted as spoken.
 transform_timeout_seconds = 4
 # Who edits text (Command Mode, transforms, Rewrite by app, the Polished level): "local" (the

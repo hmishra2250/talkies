@@ -154,6 +154,7 @@ const COMMANDS = [
   // The dictation, note or meeting that is open.
   { id: "copy", group: THIS, name: "Copy", also: ["clipboard"], icon: "copy", when: () => Boolean(openThing()?.text), here: () => true, run: () => press("copy") },
   { id: "copy-notes", group: THIS, name: "Copy the notes", also: ["summary", "write-up"], icon: "copy", when: () => isLong(openThing()) && Boolean(openThing().metadata?.summary), here: () => true, run: () => press("copy-notes") },
+  { id: "read-out", group: THIS, name: () => (openThing()?.metadata?.summary ? "Read the notes aloud" : "Read it aloud"), also: ["speak", "listen", "voice", "say"], icon: "play", when: () => Boolean(openThing()) && canRead(openThing()), run: () => press("read-out") },
   { id: "retry", group: THIS, name: "Retry transcription", also: ["transcribe again", "recover"], icon: "again", when: () => openThing()?.status === "failed" && Boolean(openThing().audio_path), here: () => true, run: () => press("retry") },
   { id: "edit", group: THIS, name: "Fix a word", also: ["edit", "correct", "change the text"], icon: "pen", when: () => Boolean(openThing()?.text) && openThing().status !== "failed", here: () => true, run: () => press("edit") },
   { id: "again", group: THIS, name: "Transcribe again", also: ["redo", "retry", "rerun"], icon: "again", when: () => Boolean(openThing()) && canAgain(openThing()) && S.again?.id === S.sel && S.again.offered, here: () => true, run: () => press("again") },

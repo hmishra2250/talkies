@@ -55,7 +55,7 @@ from AppKit import (
 )
 from Foundation import NSAttributedString, NSMutableAttributedString, NSObject
 
-from . import macos_fonts
+from . import macos_fonts, reader_card, second_pill
 from .overlay import (
     _STOP,
     LIVE_KINDS,
@@ -166,6 +166,7 @@ ACTIONS = (
     "resume",
     "always_record",
     "bring_back",
+    *second_pill.ACTIONS,
 )
 
 
@@ -738,13 +739,14 @@ class OverlayController:
         self.second.layer().setBackgroundColor_(_cg(CONTROL_FILL))
         Quartz.CATransaction.commit()
         self._colour_bars()
-        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         self.label.setTextColor_(_colour(tokens["ink"]))
         self.chip_label.setTextColor_(_colour(tokens["ink"]))
         self.second_label.setTextColor_(_colour(tokens["ink"]))
         self.quiet.setTextColor_(_colour(tokens["ink"], QUIET_ALPHA))
+        self.mic.setImage_(_symbol(("mic",), 10.5, _colour(tokens["mic"])))
         if self.content is not None:
             self._apply_glyph(self.content)
+            self._write_label(self.content)
             self._write_chip(self.content)
 
     def _write_chip(self, content: PillContent) -> None:
@@ -772,6 +774,8 @@ class OverlayController:
 
     def _apply_glyph(self, content: PillContent) -> None:
         tokens = self.tokens
+        live = "pencil" if content.glyph == "pencil" else "mic"
+        self.mic.setImage_(_symbol((live,), 10.5, _colour(tokens["mic"])))
         image = None
         if content.shape in {"pasted", "check"}:
             image = _symbol(("checkmark",), 10.0, _colour(tokens["ok"]))
@@ -848,7 +852,7 @@ class OverlayController:
         self._apply_glyph(content)
         # The words so far are cut at the left, so the newest stay in view.
         self.label.setLineBreakMode_(3 if content.partial else 4)  # TruncatingHead / Tail
-        self.label.setStringValue_(content.text)
+        self._write_label(content)
         self.quiet.setStringValue_(self._quiet_text(content))
         self._write_chip(content)
         self._colour_bars()
@@ -872,6 +876,28 @@ class OverlayController:
             Quartz.CATransaction.commit()
         self.relayout()
         return self.width
+
+    def _write_label(self, content: PillContent) -> None:
+        """The label's words: quiet while a correction is said (they are what was dictated, not
+        what is being said), and the old word struck through once it has been made."""
+
+        ink = self.tokens["ink"]
+        self.label.setTextColor_(_colour(ink, QUIET_ALPHA if content.glyph else 1.0))
+        self.label.setFont_(self.quiet_font if content.glyph else self.font)
+        self.label.setStringValue_(content.text)
+        if not content.struck:
+            return
+        text = NSMutableAttributedString.alloc().initWithAttributedString_(
+            self.label.attributedStringValue()
+        )
+        # Counted as Cocoa counts, in UTF-16.
+        old = len(content.text[: content.struck].encode("utf-16-le")) // 2
+        arrow = old + len(second_pill.ARROW)
+        quiet = _colour(ink, QUIET_ALPHA)
+        text.addAttribute_value_range_("NSColor", quiet, (0, arrow))
+        text.addAttribute_value_range_("NSFont", self.quiet_font, (0, arrow))
+        text.addAttribute_value_range_("NSStrikethrough", 1, (0, old))
+        self.label.setAttributedStringValue_(text)
 
     def _quiet_text(self, content: PillContent) -> str:
         if content.clock:
@@ -1383,26 +1409,32 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     controller = OverlayController(action_queue)
-    # In the pill's place, each made for the first one: a coding agent's question, and an earlier
-    # dictation stepped back to.
+    # In the pill's place, each made for the first one: a coding agent's question, an earlier
+    # dictation stepped back to, and what is read aloud.
     cards: dict[str, Any] = {}
 
     def show(state: dict[str, Any]) -> None:
-        content = card_content(state) or recall_content(state)
-        wanted = state["kind"] if content is not None else ""
+        reads = state.get("kind") == reader_card.KIND and state.get("status") != "hidden"
+        content = None if reads else card_content(state) or recall_content(state)
+        wanted = state["kind"] if reads or content is not None else ""
         for kind, card in cards.items():
             if kind != wanted:
                 card.hide()
-        if content is None:
+        if not wanted:
             controller.show(state)
             return
         if wanted not in cards:
             if wanted == "question":
                 from .macos_question import QuestionCard as Card
+            elif reads:
+                from .macos_reader import ReaderCard as Card
             else:
                 from .macos_recall import RecallCard as Card
             cards[wanted] = Card(action_queue)
         controller.hide()
+        if content is None:  # what is read aloud: it says itself
+            cards[wanted].show(state)
+            return
         cards[wanted].show(content)
         controller._announce(content.spoken)
 
@@ -1424,6 +1456,11 @@ def run_overlay(state_queue: Any, action_queue: Any) -> None:
                 continue
             if pill_reset_update(item):  # Settings' Reset: the spots are already forgotten
                 controller.reset_position(forget=False)
+                continue
+            word = reader_card.word_update(item)
+            if word is not None:  # the word being read aloud
+                if player := cards.get(reader_card.KIND):
+                    player.follow(word)
                 continue
             words = partial_update(item)
             if words is not None:  # the words so far: the listening pill's label, nothing else

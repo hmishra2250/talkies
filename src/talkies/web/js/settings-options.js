@@ -112,6 +112,10 @@ const OPTIONS = {
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],
   talk_button: ["Talk with a mouse button", "Held as the talk key is; both work", [["off", "None"], ["back", "Back button"], ["forward", "Forward button"]]],
+  correct_key: ["Correct the last dictation", "Held with the talk key: say the right word, and only that is changed", [["shift", "Shift"], ["control", "Control"], ["alt", "Alt"], ["super", "Super"], ["off", "Off"]]],
+  read_key: ["Shortcut", "Reads the text you selected, or your last dictation. Press it again to stop", ""],
+  read_voice: ["Voice", "One of this computer’s own; nothing is sent anywhere", ""],
+  read_speed: ["Speed", "", [0.8, 1, 1.25, 1.5, 2].map((speed) => [speed, `${speed}×`])],
   dictation_audio_retention_days: ["Keeps dictation audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   note_audio_retention_days: ["Keeps voice note audio for", "Older audio is deleted; the text stays", RETENTION_DAYS],
   meeting_audio_retention_days: ["Keeps meeting audio for", "Older audio is deleted; the transcript, your notes and the write-up stay", RETENTION_DAYS],
@@ -140,6 +144,7 @@ const OPTIONS = {
   initial_prompt: ["Words Whisper should expect", "After “Glossary:”, they are also spelled your way", "Glossary: Talkies, Kubernetes.", "Parakeet takes no such hint, but the words after “Glossary:” are spelled your way with it too."],
 };
 // On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
+const MAC_CORRECT_KEYS = { control: "⌃ Control", alt: "⌥ Option", shift: "⇧ Shift", super: "⌘ Command" };
 const MAC_OPTION_DETAILS = {
   recorder: "Automatic is Talkies’ own recorder, which keeps every sample",
   cpu_threads: "For Whisper; Parakeet runs on the graphics chip. Automatic leaves two cores free",
@@ -164,6 +169,7 @@ function optionRows(options, keys, offered = {}) {
       if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
       if (key === "talk_button" && S.hotkey?.talk_button_reaches_apps) detail += ". The app in front gets the click too: a browser also goes back or forward";
       if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
+      if (mac() && key === "correct_key") choices = choices.map(([v, name]) => [v, MAC_CORRECT_KEYS[v] || name]);
       const value = options[key];
       const missing = key === "recorder" && value === "ffmpeg" && here(key) && !here(key).includes(value);
       const warning = missing ? noFfmpeg() : mac() ? MAC_OPTION_WARNINGS[key]?.[value] : "";

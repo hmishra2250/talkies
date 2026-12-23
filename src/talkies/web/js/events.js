@@ -27,6 +27,9 @@ async function onClick(event) {
   const item = shownItem(); // beside History's list, or the meeting on its own page
   if (listenAction(action, target) || (S.page === "meeting" && (await meetingAction(action, target, event)))) return;
   switch (action) {
+    case "read-out":
+      await readOut(item);
+      break;
     case "reconnect":
       await refreshAll();
       break;

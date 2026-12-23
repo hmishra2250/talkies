@@ -516,6 +516,7 @@ def _keys(instance) -> list[dict]:
 
 def test_modes_and_transforms_share_the_shortcuts(talkies) -> None:
     given = _keys(talkies)
+    talkies.config.behavior.read_key = ""  # Read aloud's is among them too (test_readback.py)
     talkies.config.named_transforms = {"Spanish": "Translate to Spanish"}
     talkies.config.transform_keys = {"Spanish": "Control+Alt+s"}
     assert _set(talkies, "Exact", key="ctrl+alt+E")["ok"]
@@ -537,6 +538,7 @@ def test_modes_and_transforms_share_the_shortcuts(talkies) -> None:
 
 def test_a_shortcut_taken_in_config_toml_is_left_out(talkies) -> None:
     given = _keys(talkies)
+    talkies.config.behavior.read_key = ""
     talkies.config.named_transforms = {"Spanish": "Translate to Spanish"}
     talkies.config.transform_keys = {"Spanish": "F8"}
     talkies.config.modes = {"Exact": {"key": "F8"}, "A": {"key": "g"}, "B": {"key": "F9"}}

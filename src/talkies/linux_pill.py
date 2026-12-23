@@ -27,7 +27,15 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from .overlay import ELLIPSIS, PillContent, clamp_origin, clock_text, fit_from_left, pill_row
+from .overlay import (
+    ELLIPSIS,
+    PILL_HELD_MAX_WIDTH,
+    PillContent,
+    clamp_origin,
+    clock_text,
+    fit_from_left,
+    pill_row,
+)
 
 # ---- geometry, in pixels -------------------------------------------------------------------------
 
@@ -177,6 +185,7 @@ def pill_layout(
 
     chip_text = content.control_text if content.control == "chip" else ""
     held = content.shape == "held" or bool(content.second)  # nothing of it is dropped to fit
+    wide = held or content.max_width == PILL_HELD_MAX_WIDTH  # or two buttons (second_pill.py)
 
     def parts(detail: bool, label_width: int | None = None) -> list[tuple[str, int]]:
         found: list[tuple[str, int]] = []
@@ -217,7 +226,7 @@ def pill_layout(
             overhang=STOP_OVERHANG,
         )
 
-    limit = HELD_MAX_WIDTH if held else WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
+    limit = HELD_MAX_WIDTH if wide else WORDS_MAX_WIDTH if content.partial else MAX_WIDTH
     shows_detail = True
     found = parts(detail=True)
     laid = row(found)

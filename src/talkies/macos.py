@@ -174,6 +174,9 @@ _COMMAND_FLAG = 0x00100000  # kCGEventFlagMaskCommand
 _SHORTCUT_FLAGS = _SHIFT_FLAG | _CONTROL_FLAG | _OPTION_FLAG | _COMMAND_FLAG
 _FORWARD_FLAGS = _SHIFT_FLAG | _CONTROL_FLAG | _COMMAND_FLAG
 
+# The 1 and 2 above the letters, and those of a number pad: which of two places a correction is for.
+_CHOICE_KEYCODES = {18: "choose_1", 83: "choose_1", 19: "choose_2", 84: "choose_2"}
+
 # Control+Command+key shortcuts (either side's Control and Command) that the tap swallows and
 # turns into daemon commands, by the letter the key types in the layout in use.
 MAC_COMMAND_SHORTCUTS: dict[str, str] = {
@@ -297,6 +300,7 @@ class MacHotkeyListener(HotkeyListener):
         pause_key: str | None = DEFAULT_MAC_PAUSE_KEY,
         shortcuts: dict[str, str] | None = None,
         talk_button: str | None = None,
+        correct_key: str | None = None,
     ) -> None:
         # A note key the tap cannot name would reach the app as well as start a note: none then.
         note_keycode = _key_keycode(note_key) if note_key else None
@@ -311,6 +315,7 @@ class MacHotkeyListener(HotkeyListener):
             cancel_key=cancel_key,
             note_key=note_key if note_keycode is not None else None,
             talk_button=talk_button,
+            correct_key=correct_key,
         )
         self._events: queue.Queue[KeyEvent | str | None] = queue.Queue()
         self._tap_thread: threading.Thread | None = None
@@ -511,6 +516,26 @@ class MacHotkeyListener(HotkeyListener):
                     self._events.put("leave_held")
                 if (
                     not autorepeat
+                    and keycode == self._cancel_keycode
+                    and not flags & _SHORTCUT_FLAGS
+                    and self.reading()
+                ):
+                    # Something is being read aloud: Esc stops it, and only it.
+                    self._swallowed[keycode] = False
+                    self._events.put("read_stop")
+                    return True
+                if (
+                    not autorepeat
+                    and keycode in _CHOICE_KEYCODES
+                    and not flags & _SHORTCUT_FLAGS
+                    and self.choice_up()
+                ):
+                    # "Which one?" on the pill: the digit answers it, and isn't typed.
+                    self._swallowed[keycode] = False
+                    self._events.put(_CHOICE_KEYCODES[keycode])
+                    return True
+                if (
+                    not autorepeat
                     and (flags & _SHORTCUT_FLAGS) in self._transform_keys.get(keycode, ())
                     and _FN_KEYCODE not in self._down_modifiers
                 ):
@@ -543,6 +568,7 @@ class MacHotkeyListener(HotkeyListener):
         elif event_type == _FLAGS_CHANGED:
             kind = flags_changed_kind(keycode, flags, keycode in self._down_modifiers)
             if kind == KEY_PRESS:
+                self._let_go_unheard(flags)
                 self._down_modifiers.add(keycode)
             else:
                 self._down_modifiers.discard(keycode)
@@ -590,6 +616,16 @@ class MacHotkeyListener(HotkeyListener):
             self._down_modifiers.discard(keycode)
             self._queue(KEY_RELEASE, keycode)
         return not stale
+
+    def _let_go_unheard(self, flags: int) -> None:
+        """Shift let go of while macOS told the tap nothing (a password field) is not held as the
+        talk key goes down: a dictation must not be taken for a correction."""
+
+        for keycode in [*self._down_modifiers]:
+            shared = _MODIFIER_GENERIC_FLAGS.get(keycode, 0)
+            if shared and not flags & shared and mac_key_name(keycode) in self.machine.correct_keys:
+                self._down_modifiers.discard(keycode)
+                self._queue(KEY_RELEASE, keycode)
 
     def _queue(self, kind: str, keycode: int) -> None:
         name = mac_key_name(keycode)

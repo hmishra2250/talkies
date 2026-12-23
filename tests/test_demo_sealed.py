@@ -1,4 +1,5 @@
-"""The invented Talkies (scripts/demo/serve.py) never opens this computer's microphone."""
+"""The invented Talkies (scripts/demo/serve.py) never opens this computer's microphone, nor speaks
+through its speakers."""
 
 from __future__ import annotations
 
@@ -43,11 +44,28 @@ for _ in range(40):
 meter.stop()
 assert level["state"] == "listening", level
 assert not opened, opened
+
+# Nor does it speak: what would read aloud is asked for by name, and is the silent one.
+from talkies import mac_voice, readback
+heard = []
+for voice in (
+    readback.make_voice(lambda *what: heard.append(what)),
+    mac_voice.MacVoice(lambda *what: heard.append(what)),
+    readback.SpeechDispatcher(lambda *what: heard.append(what)),
+):
+    assert type(voice) is serve.SilentVoice, voice
+assert mac_voice.run_voice(None, None) is None
+voice.say(1, "Hello Priya", "", 2.0)
+for _ in range(40):
+    if heard and heard[-1][0] == "done":
+        break
+    time.sleep(0.05)
+assert [what[0] for what in heard] == ["word", "word", "done"], heard
 print("sealed")
 """
 
 
-def test_the_demo_opens_no_microphone(tmp_path: Path) -> None:
+def test_the_demo_opens_no_microphone_and_says_nothing(tmp_path: Path) -> None:
     done = subprocess.run(
         [sys.executable, "-c", ASKS, str(tmp_path), str(ROOT / "scripts" / "demo")],
         capture_output=True,
