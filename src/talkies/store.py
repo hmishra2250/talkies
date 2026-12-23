@@ -581,17 +581,22 @@ class TranscriptStore:
     # Finding by meaning (meaning.py). Every read and write of the numbers asks again whether
     # Ask may read the meeting: one made private while its lines were read is never kept.
 
-    def without_vectors(self, model: str) -> list[int]:
-        """The meetings Ask may read whose lines ``model`` has not read yet, newest first."""
+    # Of the last so many days; a row whose time can't be read counts as older.
+    _SINCE = "coalesce(julianday(created_at), 0) >= julianday('now', ?)"
 
+    def without_vectors(self, model: str, *, days: int | None = None) -> list[int]:
+        """The meetings Ask may read whose lines ``model`` has not read yet, newest first; with
+        ``days``, only those of the last so many."""
+
+        recent, since = (f"AND {self._SINCE}", [f"-{days} days"]) if days else ("", [])
         with self._connect() as connection:
             waiting = [
                 row[0]
                 for row in connection.execute(
-                    """SELECT id FROM transcripts WHERE mode = 'meeting' AND id NOT IN
+                    f"""SELECT id FROM transcripts WHERE mode = 'meeting' {recent} AND id NOT IN
                          (SELECT transcript_id FROM line_vectors WHERE model = ?)
                        ORDER BY julianday(created_at) DESC, id DESC""",
-                    (model,),
+                    (*since, model),
                 )
             ]
             if not waiting:
@@ -605,6 +610,20 @@ class TranscriptStore:
                 )
             }
         return [meeting_id for meeting_id in waiting if meeting_id in allowed]
+
+    def older_without_vectors(self, model: str, days: int) -> tuple[int, float]:
+        """How many meetings from before the last ``days`` Ask may read and ``model`` has not
+        read, and the seconds of talk in them."""
+
+        with self._connect() as connection:
+            count, seconds = connection.execute(
+                f"""SELECT count(*), coalesce(sum(duration_seconds), 0) FROM transcripts
+                    WHERE mode = 'meeting' AND NOT {self._SINCE} AND id NOT IN
+                      (SELECT transcript_id FROM line_vectors WHERE model = ?)
+                      AND {self._ASKABLE}""",
+                (f"-{days} days", model),
+            ).fetchone()
+        return int(count), float(seconds)
 
     def keep_vectors(self, row: dict[str, object], model: str, key: str, vectors: bytes) -> bool:
         """Keep what ``model`` made of a meeting's lines, unless the meeting is not as ``row``

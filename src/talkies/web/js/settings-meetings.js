@@ -8,7 +8,7 @@ function meaningRows(label, detail, on) {
   const download = state.download || {};
   const fetching = ["downloading", "loading", "failed"].includes(download.state) && !state.ready;
   const asking = S.meaningAsked && !state.ready && !fetching;
-  const reading = on && state.ready && state.waiting ? `. ${fmt(state.waiting)} ${state.waiting === 1 ? "meeting" : "meetings"} still to read, in the background` : "";
+  const reading = on && state.ready && state.waiting ? `. ${fmt(state.waiting)} ${state.waiting === 1 ? "meeting" : "meetings"} still to read, ${state.on_battery ? `once ${where()} is on mains power` : "in the background"}` : "";
   const rows = [
     `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}${esc(reading)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on || asking}" data-action="${on || state.ready ? "option" : "meaning-ask"}" data-key="search_by_meaning" aria-label="${esc(label)}"><span></span></button></div>`,
   ];
@@ -16,10 +16,28 @@ function meaningRows(label, detail, on) {
     rows.push(speechDownloadRow(download, "meaning-download"));
   } else if (asking || (on && !state.ready)) {
     rows.push(
-      `<div class="fr wraps"><span><b>${esc(state.label || "The model")} isn’t downloaded yet${size ? ` (${esc(size)})` : ""}</b><span class="s">Downloaded once from Hugging Face. It then reads your meetings on ${where()}, at about two minutes of processor time for an hour of talk. Nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
+      `<div class="fr wraps"><span><b>${esc(state.label || "The model")} isn’t downloaded yet</b><span class="s">Downloaded once from Hugging Face. It then reads the last ${fmt(state.days || 90)} days of your meetings on ${where()}, in the background and only on mains power, at about two minutes of processor time for an hour of talk. Older meetings are found by their words alone unless you ask for them too. Nothing is sent anywhere</span></span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="meaning-download">Download and use${size ? ` (${esc(size)})` : ""}</button><button type="button" class="btn" data-action="meaning-cancel">Cancel</button></span></div>`,
     );
   }
   return rows;
+}
+
+// What reading so much talk takes, at two minutes of the processor for an hour of it.
+function readingTime(seconds) {
+  const minutes = seconds / 1800;
+  if (minutes < 90) return `${fmt(Math.max(1, Math.round(minutes)))} ${plural(Math.max(1, Math.round(minutes)), "minute")}`;
+  return `${fmt(Math.round(minutes / 60))} hours`;
+}
+
+/* "Reads older meetings too": shown once there is something to read them with, and with what it
+   would take, since a few years of meetings are hours of work. */
+function olderMeaningRow(label, detail, on, switches) {
+  const state = S.service?.meaning || {};
+  if (!switches.search_by_meaning || !state.ready) return [];
+  const left = !on && state.older ? `. ${fmt(state.older)} older ${plural(state.older, "meeting")}${state.older_seconds ? `: about ${readingTime(state.older_seconds)} of processor time, on mains power only` : ""}` : "";
+  return [
+    `<div class="fr"><span><b>${esc(label)}</b><span class="s">${esc(detail)}${esc(left)}</span></span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="search_by_meaning_older" aria-label="${esc(label)}"><span></span></button></div>`,
+  ];
 }
 
 /* "Write meeting notes with": a model on this computer, or a subscription CLI that is installed

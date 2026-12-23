@@ -834,8 +834,10 @@ every measurement are in [meetings.md](meetings.md).
     common other words for a thing are tried too.
   - **Finds answers by meaning** (Settings › Meetings, off by default) also finds lines that share
     no word with the question. It downloads a model once, when you press the button (207 MB, from
-    Hugging Face), then reads your meetings on this computer in the background: about two minutes
-    of processor time for an hour of talk. Turning it off deletes what it kept of them.
+    Hugging Face), then reads the last 90 days of your meetings on this computer, in the
+    background and only on mains power: about two minutes of processor time for an hour of talk.
+    Older meetings are found by their words alone, unless you turn on **Reads older meetings too**;
+    the page says which are not read yet. Turning it off deletes what it kept of them.
   - Private meetings are never searched, read or sent. With a local model nothing leaves the
     computer; with Claude Code or Codex the lines, with their meetings' titles and dates, go to
     Anthropic or OpenAI. As many of the best excerpts are sent as fit the model's window, 40,000
@@ -1303,6 +1305,7 @@ Useful defaults:
 | `behavior.speaker_separation` | `"auto"` | How: `"auto"` (Nemotron once downloaded, else classic), `"nemotron"`, or `"classic"` (pyannote segmentation and clustering) |
 | `behavior.remember_voices` | `true` | Recognises people on the call you named in earlier meetings |
 | `behavior.search_by_meaning` | `false` | Ask your meetings also finds lines by what they mean, once its model is downloaded in Settings (EmbeddingGemma 2, 207 MB; see [Meetings](#meetings)) |
+| `behavior.search_by_meaning_older` | `false` | Reads meetings from before the last 90 days for that too. Otherwise they are found by their words alone |
 | `behavior.separate_channels` | `false` | Transcribes your microphone and the call each by itself (see [Meetings](#meetings)) |
 | `behavior.calendar_names` | `false` | Names meetings after the calendar event under way, and offers its invitees as speaker names |
 | `behavior.calendar_source` | `"system"` | `"system"` (Calendar on macOS, GNOME Calendar on Linux) or `"ics"` |

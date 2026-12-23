@@ -36,6 +36,7 @@ from typing import IO, Any
 from . import outbound, speech_model
 from .passages import Line, Passage, meeting_lines
 from .platform import python_command
+from .power import on_mains
 from .retrieval import Query
 from .store import TranscriptStore
 
@@ -60,6 +61,10 @@ REPLY_SECONDS = 60.0  # for a batch, on a busy computer
 # Rest after a batch, as a share of the time it took: a year of meetings is hours of work, which
 # must not keep a laptop hot.
 PAUSE = 1.0
+# Only so many days back, unless the user asks for the older ones too: a long history is hours of
+# work, and most questions are about lately. The older are counted now and then, to say so.
+DAYS = 90
+COUNT_SECONDS = 600.0
 QUESTION_SECONDS = 12.0  # past this a question is answered by its words alone
 
 # How alike (the cosine) a line and a question must be for the line to count, and how far below
@@ -290,8 +295,9 @@ class Near:
 class Meaning:
     """The index and the model behind it, as the daemon keeps them.
 
-    ``wanted`` says whether the setting is on, ``busy`` whether something is being recorded or
-    transcribed: the index waits for that."""
+    ``wanted`` says whether the setting is on, ``older`` whether meetings from before the last
+    DAYS are to be read too, ``busy`` whether something is being recorded or transcribed. The
+    index waits for that, and for ``mains`` power; a question waits for neither."""
 
     def __init__(
         self,
@@ -299,12 +305,16 @@ class Meaning:
         *,
         wanted: Callable[[], bool],
         busy: Callable[[], bool],
+        older: Callable[[], bool] = lambda: False,
+        mains: Callable[[], bool] = on_mains,
         worker: Worker | None = None,
         here: Callable[[], bool] = downloaded,
     ) -> None:
         self.store = store
         self.wanted = wanted
         self.busy = busy
+        self.older = older
+        self.mains = mains
         self.worker = worker or Worker()
         self._here = here
         self._ready = False  # the model is on disk, as last checked
@@ -315,6 +325,9 @@ class Meaning:
         self._stop = threading.Event()
         self._last: tuple[str, Any] | None = None
         self.waiting = 0  # meetings still to read, as last counted
+        self.left_out = (0, 0.0)  # older ones not asked for, and the seconds of talk in them
+        self._counted = float("-inf")
+        self.on_battery = False  # and so waiting, as last looked
         self.download = speech_model.Download(
             size=lambda _name: DOWNLOAD_BYTES,
             plan=lambda _name: (DOWNLOAD_BYTES, None),
@@ -347,11 +360,24 @@ class Meaning:
         else:
             self.forget()
 
-    def snapshot(self) -> dict[str, Any]:
-        """For Settings: whether the model is here, what is still to read, the download."""
+    def older_switched(self, on: bool) -> None:
+        """The older meetings were asked for, or no longer: what was read of them stays."""
 
+        if not on:
+            self._stop.set()  # what is being read now may be one of them
+        self.look_now()
+
+    def snapshot(self) -> dict[str, Any]:
+        """For Settings and Ask: whether the model is here, what it has not read, the download."""
+
+        older, seconds = self.left_out
         return {
+            "on": self.wanted(),
             "ready": self.ready(),
+            "days": DAYS,
+            "older": older,
+            "older_seconds": seconds,
+            "on_battery": self.on_battery,
             "label": LABEL,
             "size": DOWNLOAD_BYTES,
             "waiting": self.waiting if self.wanted() else 0,
@@ -374,8 +400,16 @@ class Meaning:
         self._looked = now
         if not on or not ready or self.busy():
             return
-        self.waiting = len(waiting := self.store.without_vectors(MODEL))
-        if waiting:
+        older = self.older()
+        self.waiting = len(
+            waiting := self.store.without_vectors(MODEL, days=None if older else DAYS)
+        )
+        if older:
+            self.left_out = (0, 0.0)
+        elif now - self._counted >= COUNT_SECONDS:
+            self.left_out, self._counted = self.store.older_without_vectors(MODEL, DAYS), now
+        self.on_battery = bool(waiting) and not self.mains()
+        if waiting and not self.on_battery:
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._build, args=(waiting,), name="talkies-meaning", daemon=True
@@ -392,7 +426,7 @@ class Meaning:
     def look_now(self) -> None:
         """The next tick looks for work: the setting was turned on, a meeting saved."""
 
-        self._checked = self._looked = self._rest_until = float("-inf")
+        self._checked = self._looked = self._rest_until = self._counted = float("-inf")
 
     def _build(self, waiting: list[int]) -> None:
         began, read = time.monotonic(), 0
@@ -425,8 +459,8 @@ class Meaning:
             while self.busy():
                 if self._stop.wait(1.0):
                     return False
-            if self._stop.is_set() or not self.wanted():
-                return False
+            if self._stop.is_set() or not self.wanted() or not self.mains():
+                return False  # unplugged: this meeting is read again, from its start, on mains
             batch = texts[at : at + BATCH]
             began = time.monotonic()
             found.append(self.worker.ask({"lines": batch}, timeout=REPLY_SECONDS, count=len(batch)))
@@ -466,7 +500,7 @@ class Meaning:
 
         self._stop.set()
         self._last = None
-        self.waiting = 0
+        self.waiting, self.left_out, self.on_battery = 0, (0, 0.0), False
         self.store.forget_vectors()
         self.worker.close()
 

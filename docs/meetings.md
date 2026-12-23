@@ -565,14 +565,20 @@ minutes after its last use. It turns each line into 256 bytes, kept in the histo
 lines closest to a question are ranked, and that order is merged with the one by words
 (reciprocal rank fusion). A meeting not read yet is found by its words.
 
-- The index is built in the background, newest meeting first. It stops while anything is recorded
-  or transcribed, and rests as long as it works.
+- The index is built in the background, newest meeting first, on one processor core and only on
+  mains power (`power.py`: unplugged, it stops after the lines it is reading). It also stops while
+  anything is recorded or transcribed, and rests as long as it works. A question doesn't wait for
+  mains power: it is one line to read.
+- It reads the last 90 days. Older meetings are found by their words alone until **Reads older
+  meetings too** is turned on, which says how many there are and what they would take. The Meetings
+  page says so beside the answer, and how many are still to read. What was read stays when a
+  meeting grows older than that, and when the switch is turned off again.
 - It never holds a private or discarded meeting. The database deletes a meeting's part with the
   meeting, when it is made private or discarded, and when its words change. Turning the setting
   off deletes all of it (the downloaded model stays in the Hugging Face cache).
 - On an M-series Mac busy with other work, reading 608 lines, about an hour of talk, took 106 s of
   processor time and at most 420 MB of memory; a question took 0.25 s, or 3 s when the model had
-  to be loaded first.
+  to be loaded first. That was with two threads; it has one since, which was not measured yet.
 
 **Privacy.** Private and discarded meetings are left out in the database query itself, and looked
 for again just before anything is sent. A preview first says which meetings would be sent, and to

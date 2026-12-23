@@ -92,7 +92,7 @@ def answer(model: Any, request: dict[str, Any]) -> dict[str, Any]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m talkies.meaning_worker")
     parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--threads", type=int, default=2)
+    parser.add_argument("--threads", type=int, default=1)
     options = parser.parse_args(argv)
     if hasattr(os, "nice"):
         os.nice(NICENESS)

@@ -27,6 +27,7 @@ const SWITCHES = [
   ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most and about 0.7 GB of memory; told apart again after the meeting", "meetings"],
   ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
   ["search_by_meaning", "Finds answers by meaning", "Ask your meetings finds “The release goes live on Monday” when you ask when you’ll ship. Private meetings are never read", "meetings"],
+  ["search_by_meaning_older", "Reads older meetings too", "To find answers by meaning in them. When off, only the last 90 days are read, and older meetings are found by their words alone", "meetings"],
   ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
   ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat in a small window, kept above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time", "meetings"],
   ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
@@ -54,6 +55,7 @@ function switchRows(switches, group, { skip = null, only = null } = {}) {
     if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
     const on = Boolean(switches[key]);
     if (key === "search_by_meaning") return meaningRows(label, detail, on);
+    if (key === "search_by_meaning_older") return olderMeaningRow(label, detail, on, switches);
     const row = `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
     const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;
     if (!screen || screen === "unknown") return [row];

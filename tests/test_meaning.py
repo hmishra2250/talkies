@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,8 @@ class Setting:
     on = True
     busy = False
     here = True
+    older = False
+    mains = True
 
 
 @pytest.fixture
@@ -84,12 +87,14 @@ def index(store: TranscriptStore, setting: Setting) -> meaning.Meaning:
         store,
         wanted=lambda: setting.on,
         busy=lambda: setting.busy,
+        older=lambda: setting.older,
+        mains=lambda: setting.mains,
         worker=FakeWorker(),
         here=lambda: setting.here,
     )
 
 
-def _save(store: TranscriptStore, *said: str, **metadata: object) -> int:
+def _save(store: TranscriptStore, *said: str, days_ago: int = 0, **metadata: object) -> int:
     segments = [
         {"start": at * 10.0, "end": at * 10.0 + 4, "text": text, "speaker": "them"}
         for at, text in enumerate(said)
@@ -102,6 +107,8 @@ def _save(store: TranscriptStore, *said: str, **metadata: object) -> int:
         audio_path=None,
         note_path=None,
         metadata={"segments": segments, **metadata},
+        duration_seconds=3600.0,
+        created_at=datetime.now().astimezone() - timedelta(days=days_ago),
     )
 
 
@@ -337,6 +344,112 @@ def test_it_stands_aside_while_something_is_recorded(
     assert index.wait(5) and long not in _kept(store)
 
 
+def test_on_a_battery_it_waits_and_a_question_does_not(
+    store: TranscriptStore, index: meaning.Meaning, setting: Setting
+) -> None:
+    first = _save(store, "The release is on Monday.")
+    _read_all(index)
+    second = _save(store, "Two customers cancelled.")
+    setting.mains = False
+    _read_all(index)
+    assert _kept(store) == {first}
+    state = index.snapshot()
+    assert (state["waiting"], state["on_battery"]) == (1, True)
+    found = ask.search(store, "Are we shipping soon?", expand=False, meaning=index.near)
+    assert [passage.meeting_id for passage in found.ranked] == [first]
+    setting.mains = True
+    _read_all(index)
+    assert _kept(store) == {first, second}
+    state = index.snapshot()
+    assert (state["waiting"], state["on_battery"]) == (0, False)
+
+
+def test_unplugged_it_stops_after_the_lines_it_is_reading(
+    store: TranscriptStore, index: meaning.Meaning, setting: Setting
+) -> None:
+    said = [f"Line {number} of the talk." for number in range(2 * meaning.BATCH)]
+    meeting = _save(store, *said)
+
+    def unplug() -> None:
+        setting.mains = False
+
+    index.worker.on_lines = unplug
+    _read_all(index)
+    assert index.worker.read == said[: meaning.BATCH] and not _kept(store)
+    index.worker.on_lines = lambda: None
+    setting.mains = True
+    _read_all(index)
+    assert _kept(store) == {meeting}
+
+
+def test_only_the_last_ninety_days_are_read_unless_older_ones_are_asked_for(
+    store: TranscriptStore, index: meaning.Meaning, setting: Setting
+) -> None:
+    assert meaning.DAYS == 90
+    recent = _save(store, "The release is on Monday.", days_ago=89)
+    old = _save(store, "The first release went live.", days_ago=91)
+    _save(store, "An older release, and nobody else's business.", days_ago=200, private=True)
+    _read_all(index)
+    assert _kept(store) == {recent}
+    state = index.snapshot()
+    assert (state["waiting"], state["older"], state["older_seconds"]) == (0, 1, 3600.0)
+    # Found by its words meanwhile, and not by its meaning.
+    by_words = ask.search(store, "What went live?", expand=False, meaning=index.near)
+    assert old in {passage.meeting_id for passage in by_words.ranked}
+    question = "Are we shipping soon?"
+    found = ask.search(store, question, expand=False, meaning=index.near)
+    assert {passage.meeting_id for passage in found.ranked} == {recent}
+
+    setting.older = True
+    index.older_switched(True)
+    index.tick()
+    assert index.wait(10)
+    assert _kept(store) == {recent, old} and index.snapshot()["older"] == 0
+    found = ask.search(store, question, expand=False, meaning=index.near)
+    assert {passage.meeting_id for passage in found.ranked} == {recent, old}
+
+    # No longer asked for: no more are read, and what was read stays.
+    older = _save(store, "Another release.", days_ago=300)
+    setting.older = False
+    index.older_switched(False)
+    index.tick()
+    assert index.wait(10)
+    assert _kept(store) == {recent, old} and older not in _kept(store)
+    assert index.snapshot()["older"] == 1
+
+
+def test_older_meetings_no_longer_asked_for_are_not_read_to_the_end(
+    store: TranscriptStore, index: meaning.Meaning, setting: Setting
+) -> None:
+    said = [f"Line {number} of the talk." for number in range(2 * meaning.BATCH)]
+    _save(store, *said, days_ago=120)
+    setting.older = True
+
+    def switch_off() -> None:
+        setting.older = False
+        index.older_switched(False)
+
+    index.worker.on_lines = switch_off
+    _read_all(index)
+    assert index.worker.read == said[: meaning.BATCH] and not _kept(store)
+
+
+def test_older_meetings_are_not_counted_at_every_look(
+    store: TranscriptStore, index: meaning.Meaning, monkeypatch
+) -> None:
+    counted: list[int] = []
+    monkeypatch.setattr(
+        store, "older_without_vectors", lambda _model, days: counted.append(days) or (4, 60.0)
+    )
+    for _ in range(3):
+        index._looked = float("-inf")
+        index.tick()
+    assert counted == [90] and index.snapshot()["older"] == 4
+    index.look_now()
+    index.tick()
+    assert counted == [90, 90]
+
+
 def test_turning_it_off_deletes_the_index(
     store: TranscriptStore, index: meaning.Meaning, setting: Setting
 ) -> None:
@@ -468,7 +581,7 @@ def test_closing_frees_a_request_that_is_waiting(monkeypatch, tmp_path: Path) ->
 def test_the_worker_tells_a_question_from_a_line(monkeypatch, tmp_path: Path) -> None:
     class Model:
         def __init__(self, folder: Path, threads: int) -> None:
-            assert folder == tmp_path and threads > 0
+            assert folder == tmp_path and threads == 1  # one core, however many there are
 
         def vectors(self, texts: list[str]):  # noqa: ANN202
             if "boom" in texts[0]:
@@ -513,6 +626,20 @@ def test_the_setting_is_off_and_turning_it_on_downloads_nothing(tmp_path, monkey
     state = instance.status()["meaning"]
     assert state["ready"] is False and state["download"] is None
     assert state["size"] == meaning.DOWNLOAD_BYTES
+
+
+def test_older_meetings_are_read_only_when_asked_for(tmp_path, monkeypatch) -> None:
+    instance = service(tmp_path, monkeypatch)
+    assert instance.config.behavior.search_by_meaning_older is False
+    assert instance.meaning.older() is False
+    switched: list[bool] = []
+    monkeypatch.setattr(instance.meaning, "older_switched", switched.append)
+    for value in (True, False):
+        option = {"command": "set_option", "key": "search_by_meaning_older", "value": value}
+        assert instance.handle(option)["ok"]
+        assert load_config().behavior.search_by_meaning_older is value
+        assert instance.meaning.older() is value
+    assert switched == [True, False]
 
 
 def test_the_download_is_asked_for_and_turns_it_on(tmp_path, monkeypatch) -> None:
@@ -587,7 +714,9 @@ def test_settings_says_what_is_downloaded_before_it_is(tmp_path: Path) -> None:
         + """
 const off = [on(), page().includes("Download and use")];
 await click({ action: "meaning-ask" });
-const asked = [on(), page().includes("EmbeddingGemma 2 isn’t downloaded yet (207 MB)")];
+const asked = [on(), page().includes("EmbeddingGemma 2 isn’t downloaded yet"),
+  page().includes(">Download and use (207 MB)</button>"), page().includes("the last 90 days"),
+  page().includes("only on mains power")];
 const quiet = [H.sent("/api/options").length, H.sent("/api/model/download").length];
 await click({ action: "meaning-cancel" });
 const cancelled = [on(), page().includes("isn’t downloaded yet")];
@@ -601,7 +730,7 @@ return { off, asked, quiet, cancelled, sent: H.sent("/api/model/download").map((
     )
     assert result == {
         "off": ["false", False],
-        "asked": ["true", True],
+        "asked": ["true", True, True, True, True],
         "quiet": [0, 0],
         "cancelled": ["false", False],
         "sent": [{"for": "meaning"}],
@@ -631,3 +760,71 @@ return { ready, reading, done, sent: H.sent("/api/options").map((r) => r.body) }
     assert result["ready"] is False and result["reading"] == ["true", True]
     assert result["done"] is False
     assert result["sent"] == [{"key": "search_by_meaning", "value": True}]
+
+
+@needs_node
+def test_settings_offers_the_older_meetings_with_what_they_take(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEANING
+        + """
+settings.switches.search_by_meaning_older = false;
+const older = () => page().includes('data-key="search_by_meaning_older"');
+const off = older();
+settings.switches.search_by_meaning = true;
+await loadSettings();
+go("settings");
+await H.advance(0);
+const without = older(); // on, and its model not here yet
+state = { ...state, on: true, ready: true, waiting: 2, days: 90, older: 212,
+  older_seconds: 230 * 3600, on_battery: true };
+await loadHealth();
+updatePage();
+const shown = [older(), page().includes("212 older meetings: about 8 hours of processor time"),
+  page().includes("2 meetings still to read, once this Mac is on mains power")
+    || page().includes("2 meetings still to read, once this computer is on mains power")];
+await click({ action: "option", key: "search_by_meaning_older" });
+return { off, without, shown, times: [0, 1800, 3600 * 40, 3600 * 45].map(readingTime),
+  sent: H.sent("/api/options").map((r) => r.body.key) };
+""",
+    )
+    assert result == {
+        "off": False,
+        "without": False,
+        "shown": [True, True, True],
+        "times": ["1 minute", "1 minute", "80 minutes", "2 hours"],
+        "sent": ["search_by_meaning_older"],
+    }
+
+
+@needs_node
+def test_the_page_says_which_meetings_are_found_by_words_alone(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEANING
+        + """
+const said = [];
+for (const change of [
+  { on: false, ready: true, waiting: 3, older: 5 },
+  { on: true, ready: false, waiting: 3, older: 5 },
+  { on: true, ready: true, waiting: 0, older: 0 },
+  { on: true, ready: true, waiting: 1, older: 0 },
+  { on: true, ready: true, waiting: 3, older: 0, on_battery: true },
+  { on: true, ready: true, waiting: 0, older: 5 },
+]) {
+  state = { label: "EmbeddingGemma 2", days: 90, ...change };
+  await loadHealth();
+  said.push(askReach());
+}
+go("meetings");
+await H.advance(0);
+said.push(nodes.page.querySelector('[data-region="ask-reach"]').innerHTML);
+return said;
+""",
+    )
+    assert result[:3] == ["", "", ""]
+    assert "1 meeting is still to be read" in result[3] and "its words alone" in result[3]
+    assert "3 meetings are still to be read" in result[4] and "is on mains power" in result[4]
+    assert "before the last 90 days are found by their words alone" in result[5]
+    assert "Reads older meetings too" in result[5]
+    assert result[6] == f'<p class="note">{result[5]}</p>'

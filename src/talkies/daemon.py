@@ -885,6 +885,7 @@ class TalkiesService:
         self.meaning = meaning.Meaning(
             self.store,
             wanted=lambda: self.config.behavior.search_by_meaning,
+            older=lambda: self.config.behavior.search_by_meaning_older,
             busy=lambda: bool(self._finishing or self._separating) or not self._model_idle(),
         )
         self._model_ready: bool | None = None
@@ -6367,6 +6368,8 @@ class TalkiesService:
             self.injector.restore_clipboard = value
         if key == "search_by_meaning":
             self.meaning.switched(value)
+        if key == "search_by_meaning_older":
+            self.meaning.older_switched(value)
         if key == "learn_from_edits" and not value:
             self._watch_token += 1  # the watch running now reports nothing more
             self._edit_watch.set()

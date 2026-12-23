@@ -118,6 +118,8 @@ def by_meaning(store: TranscriptStore, folder: Path) -> meaning.Meaning:
         store,
         wanted=lambda: True,
         busy=lambda: False,
+        older=lambda: True,
+        mains=lambda: True,
         worker=meaning.Worker(folder=lambda: folder),
         here=lambda: True,
     )

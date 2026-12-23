@@ -9,7 +9,7 @@ function askMeetingsPanel() {
   // Hidden until there is a past meeting to ask about (updateMeetings).
   return `<div data-region="ask-panel" hidden><div class="sh"><h2>Ask about your meetings</h2></div><div class="grp pad">
     <form class="askq" data-form="ask-meetings"><input class="field" name="question" data-input="ask-meetings" maxlength="500" placeholder="What did we decide about the launch date?" aria-label="Ask about your meetings" autocomplete="off" spellcheck="true"><span data-region="ask-go"></span></form>
-    <div data-region="ask-answer" aria-live="polite"></div></div></div>`;
+    <div data-region="ask-answer" aria-live="polite"></div><div data-region="ask-reach"></div></div></div>`;
 }
 
 // Who answers, as the page knows before asking: the model on this computer, a subscription CLI
@@ -23,6 +23,21 @@ function askWho() {
     return `Answered by ${model.model}. Excerpts from the matching meetings, with their titles and dates, are sent to ${model.destination} (${model.model}) when you ask. Private meetings are never searched.`;
   }
   return `Answered by ${model.model} on ${where()}. Private meetings are never searched.`;
+}
+
+// Which meetings finding by meaning hasn't read, and so finds by their words alone (meaning.py).
+function askReach() {
+  const state = S.service?.meaning;
+  if (!state?.on || !state.ready) return "";
+  const said = [];
+  if (state.waiting) {
+    const one = state.waiting === 1;
+    said.push(`${fmt(state.waiting)} ${one ? "meeting is" : "meetings are"} still to be read for their meaning${state.on_battery ? `, once ${where()} is on mains power` : ""}. Until then ${one ? "it is found by its" : "they are found by their"} words alone.`);
+  }
+  if (state.older) {
+    said.push(`Meetings from before the last ${fmt(state.days)} days are found by their words alone, unless you turn on “Reads older meetings too” in ${pageLabel("settings")}.`);
+  }
+  return said.join(" ");
 }
 
 // Meetings shown under an answer or while one is written; the rest wait behind a button.
@@ -129,6 +144,8 @@ function updateAskMeetings() {
   const busy = phase === "searching" || phase === "asking";
   if (go) setHtml(go, `<button type="submit" class="btn pri"${busy ? " disabled" : ""}>${busy ? "Asking…" : "Ask"}</button>`);
   if (!out) return;
+  const reach = region("ask-reach"); // apart from the answer, which stays as it is while this counts
+  if (reach) setHtml(reach, askReach() ? `<p class="note">${esc(askReach())}</p>` : "");
   const name = result?.model?.model || S.notesModel?.model || "the model";
   if (phase === "searching") {
     setHtml(out, `<p class="note">Searching your meetings…</p>`);
