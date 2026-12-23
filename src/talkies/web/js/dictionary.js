@@ -101,7 +101,7 @@ function updateMisspelled() {
 
 function misspelledForm(offer) {
   const forms = offer.forms
-    .map((form) => `<label class="tick"><input type="checkbox" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? ", also ordinary words: ticked, they are changed everywhere" : ""}</span></span></label>`)
+    .map((form) => `<label class="form-tick"><input type="checkbox" name="form" value="${esc(form.written)}"${form.ordinary ? "" : " checked"}><span>“${esc(form.written)}” <span class="s">${fmt(form.count)}×${form.ordinary ? " · ordinary words, which a tick would change everywhere" : ""}</span></span></label>`)
     .join("");
   const label = offer.source === "guess" ? "Is it spelled so?" : "Write";
   return `<form class="addform missp" data-form="misspelled" data-offered="${esc(offer.name)}">
@@ -166,7 +166,7 @@ function updateProjects() {
   if (!box.innerHTML.trim()) {
     box.innerHTML = `<div class="sh"><h2>Names from your projects</h2></div>
       <div data-region="project-list"></div>
-      <form class="grp addform" data-form="project-folder">
+      <form class="grp addform one" data-form="project-folder">
         <label>Add a folder<input class="field" name="folder" maxlength="1000" required placeholder="~/Documents/work" autocomplete="off" spellcheck="false"></label>
         <button type="submit" class="btn">Use its names</button>
       </form>

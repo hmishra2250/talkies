@@ -55,7 +55,10 @@ return { first, second, last: box(), words, calls };
     first = result["first"]
     assert "Is it spelled so?" in first and 'value="Tomash"' in first
     assert 'value="Tomaz" checked' in first
-    assert 'value="to mash">' in first and "also ordinary words" in first
+    assert (
+        'value="to mash">' in first
+        and "ordinary words, which a tick would change everywhere" in first
+    )
     assert "&lt;b&gt;Vercel" in first and "<b>Vercel" not in first and "ver&quot;sel" in first
     assert "Tomash" not in result["second"] and "Vercel" in result["second"]
     assert "Tomasz" in result["words"]
