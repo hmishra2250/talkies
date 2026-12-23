@@ -465,7 +465,11 @@ function closeLook() {
 lookHost.addEventListener("keydown", onLookKey);
 lookHost.addEventListener("click", (event) => {
   const button = event.target.closest("[data-look-do]");
-  if (button && L.view) return void LOOK_DOES[button.dataset.lookDo](button);
+  if (button && L.view) {
+    LOOK_DOES[button.dataset.lookDo](button);
+    lookKeepsKeys();
+    return;
+  }
   const piece = event.target.closest("[data-s]");
   const row = event.target.closest("[data-index]");
   // Words chosen with the pointer, to copy them, are left chosen.
@@ -475,7 +479,14 @@ lookHost.addEventListener("click", (event) => {
     lookGo(to, piece && to === L.at ? L.rows[to].of.indexOf(Number(piece.dataset.s)) : null);
     lookPart("list").focus({ preventScroll: true });
   }
+  lookKeepsKeys();
 });
+
+// Safari and the Mac's own window give a button that is clicked no focus, and nothing keeps it on
+// a click beside one: the keys would go to the page behind, or nowhere.
+function lookKeepsKeys() {
+  if (L.view && lookOpen() && !lookHost.contains(document.activeElement) && !String(window.getSelection?.() || "")) lookPart("list")?.focus({ preventScroll: true });
+}
 
 // A block has been played to its end: its button says Play again.
 nodes.player.addEventListener("pause", () => L.view && paintLook({ follow: false }));
