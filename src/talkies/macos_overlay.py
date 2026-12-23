@@ -127,6 +127,8 @@ TEXT_PT = 11.5
 TEXT_WEIGHT = 600
 QUIET_WEIGHT = 500  # the clock, ⌘Z and details
 QUIET_ALPHA = 0.75
+NEXT_ALPHA = 0.65  # the cue after the present one (cues.py): seen, and not read by mistake
+CUE_S = 0.15  # one cue gives way to the next
 DOT_ALPHA = 0.6
 GLYPH = 12.0  # the microphone, check and clipboard box
 ERROR_DOT = 6.0
@@ -891,9 +893,12 @@ class OverlayController:
         if content is None:
             self.hide()
             return
+        before = self.content.text if self.visible and self.content and self.content.cued else ""
         self.restyle()
         self.render(content, state)
         self.place(self.width)
+        if content.cued and before and before != content.text and not self.reduce_motion:
+            self._fade_words()
         self._announce(content.spoken)
         self._watch_undo(content.control == "hint")
         if content.live:
@@ -904,6 +909,20 @@ class OverlayController:
             self.hide_timer = NSTimer.scheduledTimerWithTimeInterval_repeats_block_(
                 content.auto_hide_ms / 1000, False, lambda _timer: self.hide()
             )
+
+    def _fade_words(self) -> None:
+        """Another cue: its words come up where the last one's were."""
+
+        for view in (self.label, self.quiet):
+            view.setAlphaValue_(0.0)
+
+        def appear(context):
+            context.setDuration_(CUE_S)
+            context.setTimingFunction_(_ease_out())
+            for view in (self.label, self.quiet):
+                view.animator().setAlphaValue_(1.0)
+
+        NSAnimationContext.runAnimationGroup_completionHandler_(appear, None)
 
     def show_words(self, words: str) -> None:
         """The words so far, beside the bars of a listening pill; ignored once it isn't one."""
@@ -948,6 +967,8 @@ class OverlayController:
         self.label.setLineBreakMode_(3 if content.partial else 4)  # TruncatingHead / Tail
         self._write_label(content)
         self.quiet.setStringValue_(self._quiet_text(content))
+        dim = NEXT_ALPHA if content.cued else QUIET_ALPHA
+        self.quiet.setTextColor_(_colour(self.tokens["ink"], dim))
         self._write_target(content)
         self._write_chip(content)
         self._colour_bars()

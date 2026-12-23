@@ -29,7 +29,7 @@ from typing import Any
 from . import languages
 from .cleanup import EXACT as EXACT_FIELDS
 from .cleanup import LEVEL_SWITCHES, CleanupProfile
-from .config import MODE_CHOICES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
+from .config import MODE_CHOICES, MODE_CUES, MODE_LISTS, MODE_SWITCHES, MODE_TEXTS, TEXTS
 from .injector import TERMINAL_APPS, TERMINAL_WINDOW_CLASSES
 from .platform import settings_page
 from .text import APP_CATEGORIES
@@ -41,6 +41,16 @@ MAX_INSTRUCTION_CHARS = MODE_TEXTS["instruction"]
 TOO_LONG = "The mode’s rewrite is too long"  # the pill's, and History's
 MAX_MODES = 30
 MAX_APPS = 50
+
+# Cue words, shown one at a time on the pill while a hands-free dictation runs (cues.py).
+FEWEST_CUES, MOST_CUES = 2, 6
+MAX_CUE_CHARS = 24  # each: a heading, and the pill has one line for two of them
+# Lists to begin from. No mode has one until it is chosen.
+CUE_LISTS: dict[str, tuple[str, ...]] = {
+    "For an agent": ("Goal", "What I see", "Leave alone", "Done when"),
+    "A bug": ("What I did", "What happened", "What I expected"),
+    "An update": ("Done", "Next", "Stuck"),
+}
 
 # The order ``choose`` follows, as the window and the guide say it.
 ORDER = (
@@ -89,6 +99,7 @@ class Mode:
     apps: tuple[str, ...] = ()  # where it applies by itself, by name
     kinds: tuple[str, ...] = ()  # and by kind of app (KINDS)
     key: str = ""  # its shortcut: held, a dictation in it; tapped, it is picked for the next
+    cues: tuple[str, ...] = ()  # what to speak through, hands-free (cues.py)
 
     @property
     def built_in(self) -> bool:
@@ -139,6 +150,8 @@ class Mode:
             said.update({key: value for key in MODE_TEXTS if (value := getattr(self, key))})
             if self.writes and self.instruction:
                 said["writes"] = self.writes
+            if self.cues:
+                said[MODE_CUES] = list(self.cues)
         elif self.key:
             said["key"] = self.key
         if self.apps:
@@ -247,7 +260,8 @@ def kept(chosen: Chosen | None) -> dict[str, Any]:
     # What it was, so that it can be used again once the user has removed it. Not its
     # instruction, which may be long, nor what it writes: the rewrite's own record has those
     # (daemon._rewrite_for_app).
-    left_out = _WHERE | {"instruction", "writes"}
+    # Its cues are kept with where they were, once two of them have words (cues.py).
+    left_out = _WHERE | {"instruction", "writes", MODE_CUES}
     said = {} if mode.built_in else {k: v for k, v in mode.table().items() if k not in left_out}
     return {"dictation_mode": {"name": mode.name, "why": chosen.why, **said}}
 
@@ -308,6 +322,7 @@ def from_table(name: str, table: Mapping[str, Any]) -> Mode:
         instruction=_lines(table.get("instruction")),
         writes=writes if (writes := table.get("writes")) in MODE_CHOICES["writes"] else "",
         language=_language(table.get("language")) or "",
+        cues=_known_cues(table.get(MODE_CUES)),
         **where,
     )
 
@@ -331,6 +346,10 @@ def trouble(name: str, table: Mapping[str, Any]) -> str:
             f"Its rewrite is {size:,} characters and the most is {MAX_INSTRUCTION_CHARS:,}, so "
             "dictations aren’t rewritten until you shorten it."
         )
+    try:
+        cue_words(table.get(MODE_CUES))
+    except ValueError as exc:
+        said.append(f"Its cue words aren’t used. {exc}.")
     return " ".join(said)
 
 
@@ -384,7 +403,7 @@ def changed(
     before = from_table(name, tables.get(old_key, {}) if old_key else {})
     mode = replace(before, **_checked(fields, before))
     table = {**(tables.get(old_key, {}) if old_key else {})}
-    for key in (*MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS, *MODE_LISTS):
+    for key in (*MODE_SWITCHES, *MODE_CHOICES, *MODE_TEXTS, *MODE_LISTS, MODE_CUES):
         table.pop(key, None)  # what a newer Talkies added stays in the file
     table = {**table, **mode.table()}
     if old_key is not None:
@@ -426,6 +445,8 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
             out[key] = _listed(value)
             if key == "kinds" and not set(out[key]) <= set(KINDS):
                 raise ValueError("Kinds of app: " + ", ".join(KINDS))
+        elif key == MODE_CUES:
+            out[key] = cue_words(value)
         elif key in MODE_TEXTS:
             text = _lines(value) if key == "instruction" else _tidy(value)
             if len(text) > MODE_TEXTS[key]:
@@ -437,6 +458,36 @@ def _checked(fields: Mapping[str, Any], before: Mode) -> dict[str, Any]:
         else:
             raise ValueError(f"A mode has no setting called {key}")
     return {**out, "switches": switches}
+
+
+def cue_words(value: object) -> tuple[str, ...]:
+    """Cue words as typed, between commas or on lines of their own, or as a list; ValueError says
+    what can't be. () for none."""
+
+    if value is None or value == "":
+        return ()
+    listed = value if isinstance(value, list | tuple) else re.split(r"[,;\n]", str(value))
+    if not all(isinstance(word, str) for word in listed):
+        raise ValueError("Cue words are words")
+    words: dict[str, str] = {}
+    for word in listed:
+        # What a heading is written with is Talkies' to add.
+        word = _tidy(re.sub(r"[\x00-\x1f\x7f]", " ", word)).strip("#:").strip()
+        if word:
+            words.setdefault(word.casefold(), word)
+    if long := next((word for word in words.values() if len(word) > MAX_CUE_CHARS), ""):
+        raise ValueError(f"“{long[:40]}” is longer than {MAX_CUE_CHARS} characters")
+    if words and not FEWEST_CUES <= len(words) <= MOST_CUES:
+        most = f"{FEWEST_CUES} to {MOST_CUES} cue words, and this has {len(words)}"
+        raise ValueError(f"A list has {most}")
+    return tuple(words.values())
+
+
+def _known_cues(value: object) -> tuple[str, ...]:
+    try:
+        return cue_words(value)
+    except ValueError:
+        return ()  # ``trouble`` says so
 
 
 def _listed(value: object) -> tuple[str, ...]:

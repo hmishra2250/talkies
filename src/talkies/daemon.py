@@ -38,6 +38,7 @@ from . import (
     chunks,
     cleanup,
     context,
+    cues,
     destinations,
     diarize,
     earlier_text,
@@ -753,7 +754,9 @@ CAPTURE_COMMANDS = frozenset(
 # Anything else may (a chat's answer, a recording transcribed again), and is answered from a thread
 # of its own: `talkies toggle`, the menu's Stop and the look at how long a recording runs all wait
 # for this one.
-ANSWERED_IN_TURN = CAPTURE_COMMANDS | {"pause", "resume", "toggle_pause", "shutdown"}
+ANSWERED_IN_TURN = (
+    CAPTURE_COMMANDS | {"pause", "resume", "toggle_pause", "shutdown"} | cues.ACTIONS.keys()
+)
 # How long that thread waits for a client to send its request, or to take an answer from it: they
 # send it as they connect. One that is slower is read, and answered, on a thread.
 AT_ONCE_SECONDS = 0.25
@@ -2013,8 +2016,12 @@ class TalkiesService:
                 "its mode's language", lambda: in_language(engine, chosen.mode.language), engine
             )
             pinned, engine = told is not engine, told
+        _or_without("its cues", lambda: cues.begin(self, recording))
         recording.live = _or_without(
-            "transcribing as it records", lambda: self._transcribe_live(mode, destination, engine)
+            "transcribing as it records",
+            lambda: self._transcribe_live(
+                mode, destination, engine, timed=recording.cues is not None
+            ),
         )
         if mode == "meeting" and recording.live is not None:
             _or_without("telling voices apart live", lambda: self._tell_apart_live(recording))
@@ -2087,6 +2094,7 @@ class TalkiesService:
         _or_without(
             "what is copied meanwhile", lambda: while_talking.start(self, recording, publish)
         )
+        _or_without("hearing the next cue said", lambda: cues.listen(self, recording, publish))
         if mode == "command":
             # Copied while the app still has focus; the recording is already running.
             self.active.destination = self._edit_destination(target_window_id)
@@ -2149,8 +2157,11 @@ class TalkiesService:
         going = {"ok": True, "state": "recording", "mode": mode}
         return _or_without("how Talkies is", self.status, going)
 
-    def _transcribe_live(self, mode: str, path: Path, engine: Any) -> LiveTranscript | None:
-        """What transcribes a recording while it is made, started; None when nothing does."""
+    def _transcribe_live(
+        self, mode: str, path: Path, engine: Any, *, timed: bool = False
+    ) -> LiveTranscript | None:
+        """What transcribes a recording while it is made, started; None when nothing does.
+        ``timed``: a dictation with when each word was said (cues.py)."""
 
         transcribe_samples = getattr(engine, "transcribe_samples", None)
         # transcribe_samples takes 16 kHz audio; at other rates the file is transcribed at stop.
@@ -2166,7 +2177,7 @@ class TalkiesService:
         words = getattr(engine, "transcribe_words", None)
         meeting = mode == "meeting" and words is not None
         if mode == "dictation":
-            live = self._live_dictation(path, engine)
+            live = self._live_dictation(path, engine, timed=timed)
         else:
             live = LiveTranscript(
                 path,
@@ -2381,10 +2392,10 @@ class TalkiesService:
 
         return bool(self.config.behavior.separate_channels)
 
-    def _live_dictation(self, path: Path, engine: Any) -> LiveTranscript:
+    def _live_dictation(self, path: Path, engine: Any, *, timed: bool = False) -> LiveTranscript:
         """What transcribes a dictation as it is spoken, and how its text is made up at the end."""
 
-        hear, tries = self._pace.timed(engine), Tries(engine)
+        hear, tries = self._pace.timed(engine, words=timed), Tries(engine)
         if self.config.behavior.dictation_text == "pieces" or not whole.suits(engine):
             return LiveTranscript(path, hear, tries=tries)
         expected = functools.partial(self._pace.expected, engine)
@@ -3194,7 +3205,10 @@ class TalkiesService:
         started_at = active.started_at.timestamp() + active.pauses.away()
         side = "pause" if pauses.can_pause(active) else ""
         state = {"kind": kind, "message": message, "started_at": started_at, "side": side}
-        return {**state, **stopping.shown(active), **whereto.shown(active)}
+        return {
+            **{**state, **stopping.shown(active), **whereto.shown(active)},
+            **cues.shown(active),
+        }
 
     def _start_level_meter(self, active: ActiveRecording) -> None:
         """Send the pill the microphone's level about 12 times a second while ``active``
@@ -5149,13 +5163,25 @@ class TalkiesService:
                 if same_mode:
                     return self._unchanged(item, again.NO_MORE_WORDS)
                 raw_text, metadata = said, again.heard_before(previous, KEPT_ON_RETRY)
-        text = self._clean_retranscription(source, raw_text)
+        turned = model_turns.InTurns(engine, self.model_turns.turn)
+        cued = None
+        if model is None:  # another model's words, compared before they are chosen, have no times
+            cued = cues.again(
+                *(raw_text, previous, path, turned),
+                lambda said: self._clean_retranscription(source, said),
+                item.get("app_name"),
+            )
+        if cued is not None:
+            raw_text, text, metadata = cued[0], cued[1], {**metadata, "cues": cued[2]}
+        else:
+            if previous.get("cues"):  # for the next time, should this one be without
+                metadata = {**metadata, "cues": previous["cues"]}
+            text = self._clean_retranscription(source, raw_text)
         if not text.strip():
             had = str(item["text"] or "").strip()
             kept = "recording and its text are" if had else "recording is"
             raise NoTranscriptError(f"No words were heard in it. The {kept} as before.")
         copies = while_talking.restored(str(item["text"] or ""), previous.get("copied"))
-        turned = model_turns.InTurns(engine, self.model_turns.turn)
         text, copies = while_talking.again(text, copies, path, turned, raw_text, chosen)
         if profile is not None:
             self.model_turns.wait()  # a dictation under way may want its own rewrite
@@ -5166,16 +5192,20 @@ class TalkiesService:
                 raise RuntimeError(problem)
             if is_private(current):
                 raise ValueError(again.PRIVATE)
-            rewrite = self._rewrite_for_app(
+            ask = functools.partial(
+                self._rewrite_for_app,
                 item.get("app_name"),
-                text,
                 transform=transform,
                 profile=profile,
                 announce=False,  # the window that asked says how it went
                 item=_left_item(item),
                 told=sends_to,
-                keep=while_talking.markers(copies),
             )
+            if cued is not None:
+                asked = self._rewrite_asked(item.get("app_name"), profile, transform=transform)
+                rewrite = cues.rewrite_again(text, cued[2], asked, ask, copies)
+            else:
+                rewrite = ask(text, keep=while_talking.markers(copies))
             assert rewrite is not None
             if rewrite.fallback == CANCELLED:  # by the user: then nothing at all changes
                 return self._unchanged(item, again.CANCELLED)
@@ -9010,6 +9040,9 @@ class TalkiesService:
             copies = getattr(self.active, "copies", None)
             which = str(request.get("copy", ""))
             return {"ok": copies is not None and which.isdigit() and copies.drop(int(which))}
+        if command in cues.ACTIONS:
+            # As a pause: the moment counts, and nothing else is waited for.
+            return cues.go(self, command, publish)
         if command in {"pause", "resume", "toggle_pause"}:
             # Outside the operation lock too: a pause means now, whatever else is under way.
             try:
@@ -9831,6 +9864,7 @@ class Daemon:
             self.hotkeys.pausable = lambda: pauses.can_pause(self.service.active)
             self.hotkeys.resting = lambda: pauses.is_paused(self.service.active)
             self.hotkeys.returns = lambda: return_key.takes(self.service)
+            self.hotkeys.cued = lambda: cues.takes(self.service)
             self.hotkeys.choice_up = lambda: pill_kind() == "choose"
             self.hotkeys.reading = lambda: self.service.reader.going
             setter = getattr(self.hotkeys, "set_correct_key", None)
@@ -9907,6 +9941,9 @@ class Daemon:
                 return None
             if action in return_key.ACTIONS:
                 self.service.begin(return_key.request(action))
+                return None
+            if action in cues.ACTIONS:
+                self.service.handle({"command": action, "source": "hotkey"})
                 return None
             request: dict[str, Any] = {"command": action, "mode": "dictation", "source": "hotkey"}
             if action == "record_note":

@@ -23,7 +23,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Any
 
-from . import blocks, finishing, landing, place, second_thoughts, while_talking
+from . import blocks, cues, finishing, landing, place, second_thoughts, while_talking
 from .injector import (
     AccessibilityRequired,
     Destination,
@@ -66,7 +66,8 @@ class LookOver:
             return False
         if not active.hands_free or (active.recorded or 0.0) < LONG_SECONDS or not words.text:
             return False
-        return len(blocks.split(words.said, words.metadata.get("segments"))) > 1
+        found = cues.in_blocks(words.said, words.metadata, words.metadata.get("segments"))
+        return len(found) > 1
 
     def first(self, run: Finish, words: Words) -> bool:
         """Whether it waits to be looked over, with nothing pasted before."""
@@ -162,7 +163,7 @@ class LookOver:
 
         row, metadata = self._row(transcript_id)
         said, copied = _parts(row, metadata)
-        found = blocks.split(said, _timed(row, metadata))
+        found = cues.in_blocks(said, metadata, _timed(row, metadata))
         held = self._held(transcript_id)
         way, into = self._way(transcript_id, held)
         return {
@@ -179,7 +180,7 @@ class LookOver:
             "copies": len(metadata.get("copied") or []) if copied else 0,
             "blocks": [
                 {
-                    "title": one.title,
+                    "title": cues.title(one.title) if metadata.get("cues") else one.title,
                     "rest": one.rest,
                     "keys": list(one.keys),
                     "start": one.start,
@@ -372,7 +373,7 @@ def _arranged(row: dict[str, Any], metadata: dict[str, Any], order: Any) -> str:
     What was copied while talking follows, whatever was left out: the numbers point to it."""
 
     said, copied = _parts(row, metadata)
-    found = blocks.split(said, _timed(row, metadata))
+    found = cues.in_blocks(said, metadata, _timed(row, metadata))
     if not isinstance(order, list) or not order:
         raise ValueError("There is nothing left to paste")
     groups = [[int(number) for number in group] for group in order]

@@ -580,6 +580,19 @@ class MacHotkeyListener(HotkeyListener):
                     self._events.put("finish_paste" if flags & _SHIFT_FLAG else "finish_send")
                     return True
                 if (
+                    keycode == _TAB_KEYCODE
+                    and not autorepeat
+                    and not flags & _SHORTCUT_FLAGS & ~_SHIFT_FLAG
+                    and not self._tap_listen_only  # the app would get it too
+                    and self.cued()
+                    # In the middle of typing it is part of that, as Return is.
+                    and self._moment() - self._app_typed_at >= TYPING_SECONDS
+                ):
+                    # To the next of the mode's cue words, or back to the one before.
+                    self._swallowed[keycode] = False
+                    self._events.put("cue_back" if flags & _SHIFT_FLAG else "cue_next")
+                    return True
+                if (
                     not autorepeat
                     and keycode in _CHOICE_KEYCODES
                     and not flags & _SHORTCUT_FLAGS
