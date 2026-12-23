@@ -462,12 +462,13 @@ def recognise(run: Finish, capture: Capture) -> Words:
     service, active = run.service, run.active
     engine = active.transcriber
     run.publish({"kind": "work", "message": "Transcribing"})  # a model still loading is waited for
-    if active.mode == "dictation" and heard.nothing_said(capture.path, engine):
+    if active.unsaid or active.mode == "dictation" and heard.nothing_said(capture.path, engine):
         # Never shown to the model, which would make a word of it ("Yeah.") now and then.
         service._stop_words(active, wait=True)
         if active.live is not None:
             active.live.cancel()
-        LOG.info("Nothing said id=%s: no sound in it lasts", active.capture_id)
+        why = "no speech until it ended itself" if active.unsaid else "no sound in it lasts"
+        LOG.info("Nothing said id=%s: %s", active.capture_id, why)
         run.timing["transcribe"] = run.since_last()
         return Words("", {"nothing_heard": True})
     run.notify("Transcribing locally…", service._name_of(engine), urgency="low")

@@ -106,6 +106,31 @@ def test_hands_free_stop_has_a_28_point_hit_area(controller) -> None:
     assert controller.quiet.stringValue().count(":") == 1
 
 
+def test_a_dictation_that_ends_by_itself_has_a_ring_round_the_microphone(controller) -> None:
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 100.0, "ring": True}
+    width = _render(controller, state)
+    ring, stop, mic = (
+        v.frame() for v in (controller.ring_view, controller.stop_view, controller.mic)
+    )
+    assert not controller.ring_view.isHidden() and not controller.mic.isHidden()
+    assert ring.size.width == stop.size.width  # as large, and as far from its own end
+    assert ring.origin.x == pytest.approx(width - stop.origin.x - stop.size.width)
+    assert mic.origin.x + mic.size.width / 2 == pytest.approx(ring.origin.x + ring.size.width / 2)
+
+    controller.ring.motion.take((1.0, 2.0), time.monotonic())
+    controller.ring.tick()
+    assert controller.ring.left.strokeEnd() == pytest.approx(0.5, abs=0.05)
+    _render(controller, state)  # said again, for another reason: the ring goes on
+    controller.ring.tick()
+    assert controller.ring.left.strokeEnd() < 0.6
+    _render(controller, {**state, "started_at": 200.0})  # the next dictation begins with a full one
+    controller.ring.tick()
+    assert controller.ring.left.strokeEnd() == 1.0
+
+    _render(controller, {**state, "ring": False})
+    assert controller.ring_view.isHidden() and not controller.mic.isHidden()
+
+
 def test_a_held_dictation_has_two_buttons_side_by_side(controller) -> None:
     held = {
         "kind": "held",

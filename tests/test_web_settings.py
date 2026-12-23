@@ -99,6 +99,7 @@ option backtrack|option beam_size|option channels|option check_edits|option chec
 option clipboard_restore_delay_ms|option compute_type|option context_awareness
 option copy_while_talking|option cpu_threads
 option device|option dictation_audio_retention_days|option dictation_text|option file_mentions
+option finish_when_quiet
 option fit_cursor|option hold_hotkey|option keep_dictation_audio|option keep_meeting_audio
 option keep_note_audio|option learn_from_edits|option live_speakers|option live_transcription
 option live_words|option max_dictation_minutes|option mcp_allow_changes|option mcp_ask_by_voice

@@ -76,6 +76,7 @@ from . import (
     shortfall,
     speech_model,
     stepback,
+    stopping,
     systap,
     terminals,
     turns,
@@ -2122,6 +2123,7 @@ class TalkiesService:
             publish=lambda state: publish(state),
             notify=lambda *said, **how: notify(*said, **how),
         )
+        self._stop_when_quiet(self.active)
         self.active.hearing.begin()
         # It records, and the pill says so: an answer that can't be put together changes nothing.
         going = {"ok": True, "state": "recording", "mode": mode}
@@ -3171,7 +3173,8 @@ class TalkiesService:
         # The pill's clock counts from here: the time recorded, without the pauses.
         started_at = active.started_at.timestamp() + active.pauses.away()
         side = "pause" if pauses.can_pause(active) else ""
-        return {"kind": kind, "message": message, "started_at": started_at, "side": side}
+        state = {"kind": kind, "message": message, "started_at": started_at, "side": side}
+        return {**state, **stopping.shown(active)}
 
     def _start_level_meter(self, active: ActiveRecording) -> None:
         """Send the pill the microphone's level about 12 times a second while ``active``
@@ -3412,8 +3415,13 @@ class TalkiesService:
             return {"ok": False, "error": "Nothing is being recorded"}
         self.active.hands_free = True
         LOG.info("Capture locked id=%s hands_free=True", self.active.capture_id)
+        self._stop_when_quiet(self.active)
         publish(self._recording_state())
         return self.status()
+
+    def _stop_when_quiet(self, active: ActiveRecording) -> None:
+        begin = stopping.begin
+        _or_without("ending when quiet", lambda: begin(self, active, lambda state: publish(state)))
 
     def record_note(self, *, from_keys: bool = False) -> turns.Turn | dict[str, Any]:
         """Start a voice note: the Voice notes page, or the hold key + N (``from_keys``).
@@ -9140,7 +9148,7 @@ class TalkiesService:
                     self.active.capture_id,
                     command,
                     source
-                    if source in ("hotkey", "limit", "menu", "dashboard", "auto")
+                    if source in ("hotkey", "limit", "menu", "dashboard", "auto", "quiet")
                     else "client",
                 )
             # Only for a recording it ends: Stop clicked twice, the keys may hold the next one.

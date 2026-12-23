@@ -46,7 +46,7 @@ import math
 import threading
 import time
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import linux_pill as lp
@@ -55,6 +55,7 @@ from .overlay import (
     _PILL_FACES,
     LIVE_KINDS,
     PillContent,
+    Ring,
     _capsule_rects,
     _pill_font_path,
     _register_bundled_fonts,
@@ -66,6 +67,7 @@ from .overlay import (
     pill_reset_update,
     pill_spot,
     reset_pill_spots,
+    ring_update,
     save_pill_spot,
     spot_origin,
     take_pill_updates,
@@ -153,6 +155,8 @@ class View:
     bars: list[int] = field(default_factory=lambda: list(lp.BAR_STILL))
     hover: str = ""  # the action of the button under the pointer
     composited: bool = True
+    ring: float = 1.0  # how much is left of the ring round the microphone
+    icon: Any = None  # the target app's: paints itself at the origin, lp.TARGET square
 
     @property
     def margin(self) -> int:
@@ -287,6 +291,30 @@ def paint(cr: Any, view: View, type_: Type) -> None:
         cr.new_path()  # text leaves a current point that an arc would draw a line from
         if part.name == "mic":
             _glyph(cr, "mic", part.x)
+        elif part.name == "ring":
+            middle, radius = part.x + lp.STOP / 2, (lp.STOP - lp.RING_W) / 2
+            top = -math.pi / 2
+            cr.set_line_width(lp.RING_W)
+            cr.set_source_rgba(*lp.RING_TRACK)
+            cr.arc(middle, mid, radius, 0, 2 * math.pi)
+            cr.stroke()
+            if view.ring > 0:  # it opens clockwise from the top
+                cr.set_source_rgba(*lp.MIC)
+                cr.arc_negative(middle, mid, radius, top, top - 2 * math.pi * view.ring)
+                cr.stroke()
+            cr.save()  # the microphone, a little smaller
+            cr.translate(middle, mid)
+            cr.scale(0.85, 0.85)
+            cr.translate(-lp.GLYPH / 2, -mid)
+            _glyph(cr, "mic", 0)
+            cr.restore()
+        elif part.name == "target" and view.icon is not None:
+            cr.save()
+            cr.translate(part.x, (height - lp.TARGET) / 2)
+            view.icon(cr, lp.TARGET_FAINT if content.target_note else 1.0)
+            cr.restore()
+        elif part.name == "note":
+            type_.draw(cr, content.target_note, "quiet", part.x, lp.QUIET)
         elif part.name == "bars":
             resting = content.shape == "resting"
             cr.set_source_rgba(*(lp.REST if resting else lp.BARS_COLOUR))
@@ -414,6 +442,8 @@ class Pill:
         settings = Gtk.Settings.get_default()
         self.animated = bool(settings is None or settings.props.gtk_enable_animations)
         self.motion = lp.BarMotion()
+        self.ring = Ring()
+        self.icons: dict[str, Any] = {}  # by file, as View has them; None for one not readable
         self.view: View | None = None
         self.current: dict[str, Any] = {}
         self.clock_base = 0.0
@@ -462,6 +492,8 @@ class Pill:
         level = level_update(item)
         if level is not None:
             self.heard.update(level=level, at=time.time())
+        elif (left := ring_update(item)) is not None:
+            self.ring.take(left, time.monotonic())
         elif pill_reset_update(item):
             self.back_to_default()
         else:
@@ -500,6 +532,11 @@ class Pill:
         if content is None:
             self.hide()
             return
+        icon = self._icon(content.target)
+        if icon is None:
+            content = replace(content, target="")
+        if not content.live or state.get("started_at") != self.current.get("started_at"):
+            self.ring.full()
         was_live = self.current.get("kind") in LIVE_KINDS
         if state["kind"] in LIVE_KINDS:
             if state["started_at"] > 0:
@@ -514,7 +551,8 @@ class Pill:
             label = layout.part("label")
             self.words["floor"] = label.width if label else 0
         bars = self.motion.still() if content.live else list(lp.BAR_STILL)
-        self.view = View(content, layout, bars, "", self.composited)
+        share = self.ring.share(time.monotonic())
+        self.view = View(content, layout, bars, "", self.composited, share, icon)
         self.clock = layout.quiet if content.clock else ""
         x, y = self.place(layout.width)
         self._apply_geometry(layout.width, x, y)
@@ -524,6 +562,27 @@ class Pill:
             self.frame_id = self.GLib.timeout_add(lp.FRAME_MS, self._frame)
         if not self.hovering and content.auto_hide_ms > 0:
             self.hide_id = self.GLib.timeout_add(content.auto_hide_ms, self._hide_timer)
+
+    def _icon(self, path: str) -> Any:
+        """What paints the picture at ``path`` (a PNG or an SVG), or None."""
+
+        if not path:
+            return None
+        if path not in self.icons:
+            self.icons[path] = None
+            with suppress(Exception):  # no loader for its kind, or no such file any more
+                from gi.repository import GdkPixbuf
+
+                size = 2 * lp.TARGET
+                picture = GdkPixbuf.Pixbuf.new_from_file_at_size(path, size, size)
+
+                def draw(cr: Any, alpha: float) -> None:
+                    cr.scale(lp.TARGET / size, lp.TARGET / size)
+                    self.Gdk.cairo_set_source_pixbuf(cr, picture, 0, 0)
+                    cr.paint_with_alpha(alpha)
+
+                self.icons[path] = draw
+        return self.icons[path]
 
     def _apply_geometry(self, width: int, x: int, y: int) -> None:
         margin = lp.MARGIN if self.composited else 0
@@ -582,6 +641,7 @@ class Pill:
         if self.animated:
             level = self.heard["level"] if now - self.heard["at"] < 0.5 else None
             view.bars = self.motion.tick(level, time.monotonic())
+        view.ring = self.ring.share(time.monotonic())
         if view.content.clock:
             text = lp.clock_text(now - self.clock_base)
             if len(text) != len(self.clock):  # 9:59 to 10:00 widens the pill

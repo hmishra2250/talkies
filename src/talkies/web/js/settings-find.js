@@ -16,6 +16,7 @@ const SETTING_WORDS = {
   model: "whisper parakeet qwen engine speech recognition stt asr accuracy download",
   live_words: "preview captions overlay partial",
   copy_while_talking: "clipboard paste this that reference attach snippet code point",
+  finish_when_quiet: "silence pause auto stop automatic end hands-free endpoint",
   sound_cues: "beep chime noise sound feedback",
   other_sound: "music volume mute duck spotify pause",
   max_dictation_minutes: "limit length maximum timeout",

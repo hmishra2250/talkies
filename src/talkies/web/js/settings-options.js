@@ -110,6 +110,7 @@ const OPTIONS = {
   // Drawn by the Modes page, with the modes there are.
   default_mode: ["Default mode", "For every dictation nothing else chose a mode for", ""],
   max_dictation_minutes: ["Stops a dictation after", "So a stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
+  finish_when_quiet: ["Finishes when I stop talking", "Hands-free only. The ring round the microphone empties first, and speaking fills it", [["off", "No, I finish it myself"], ["short", "After 2.5 seconds, short"], ["normal", "After 3.5 seconds, normal"], ["long", "After 6 seconds, long"]], "It listens for a voice, so a fan or a keyboard doesn’t keep it on. Nothing is sent unless you say “press enter”. Voice notes, meetings and answers to an agent go on until you end them."],
   other_sound: ["Other sound while you dictate", "Put back afterwards. For voice notes too, never meetings", [["leave", "Leave it"], ["lower", "Turn it down"], ["mute", "Mute it"], ["pause", "Pause music, mute the rest"]]],
   note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
   pause_key: ["Pause key", "With Control and Command, pauses a hands-free dictation, a voice note or a meeting, and goes on with it", [["", "None"], ..."abdefghijknopqrstuwxyz".split("").map((k) => [k, `⌃⌘${k.toUpperCase()}`])]],

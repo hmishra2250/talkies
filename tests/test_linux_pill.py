@@ -71,6 +71,15 @@ def test_a_recording_that_can_be_paused_has_a_button_for_it_before_stop() -> Non
     assert (content.side, content.side_name, content.action) == ("resume", "Resume", "stop")
 
 
+def test_the_ring_round_the_microphone_is_as_large_as_stop_and_as_far_from_its_end() -> None:
+    state = {"kind": "handsfree", "message": "Hands-free", "started_at": 1.0, "ring": True}
+    laid = layout(state, elapsed=42)
+    assert names(laid) == ["ring", "bars", "quiet", "stop"]
+    ring, stop = laid.part("ring"), laid.part("stop")
+    assert ring.width == stop.width == lp.STOP
+    assert ring.x == laid.width - (stop.x + stop.width)
+
+
 @pytest.mark.parametrize(
     "state",
     [
