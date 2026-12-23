@@ -458,6 +458,32 @@ def test_it_is_for_when_nothing_at_all_is_under_way(tmp_path: Path, monkeypatch)
     assert not instance.remains.idle()
 
 
+def test_a_meeting_about_to_start_ends_it(tmp_path: Path, monkeypatch) -> None:
+    """It reads the voices remembered before it is under way, and would wait for the clearing."""
+
+    instance, idle = service(tmp_path, monkeypatch), []
+    monkeypatch.setattr(instance, "_start", lambda *_, **__: idle.append(instance.remains.idle()))
+    instance.start("meeting")
+    assert idle == [False] and instance.remains.idle()
+
+
+def test_the_log_says_once_why_it_is_not_done(old: Path, monkeypatch, caplog) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(remains.time, "monotonic", lambda: clock[0])
+    store = TranscriptStore(old)
+    given_up = ["interrupted", *["it was tried today"] * 5, "the disk lacks the room", ""]
+    monkeypatch.setattr(store, "clear_remains", lambda _stop: given_up.pop(0))
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
+    with caplog.at_level("INFO", logger=remains.LOG.name):
+        while given_up:
+            clock[0] += 600
+            job.tick()
+            assert job.wait(30)
+    said = [record.getMessage().split(": ")[-1] for record in caplog.records]
+    assert said[:3] == ["interrupted", "it was tried today", "the disk lacks the room"]
+    assert len(said) == 4 and said[3].startswith("Cleared")
+
+
 def _held_copying(monkeypatch, instance, until: threading.Event, after: Callable) -> Callable:
     """Clear the service's history, with the copying held until ``until``; call it to wait for the
     end. Never broken off: the recording begins as the copying does."""
