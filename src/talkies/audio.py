@@ -38,6 +38,11 @@ class AudioError(RuntimeError):
     pill = "Check microphone"  # beside "Can’t record", in the little room the pill has
 
 
+class NothingRecorded(AudioError):
+    """The recording ended before any sound came, and nothing is known to be wrong: a key tapped,
+    or let go while a headset was still being switched on. The pill says so, and nothing else."""
+
+
 class NoCallSound(AudioError):
     """There is nothing to record the other side of a call from."""
 
@@ -726,7 +731,7 @@ class AudioRecorder:
         if self._appended:
             wavparts.end_part(destination)
         if not destination.exists() or destination.stat().st_size <= 44:
-            raise AudioError(error or "The recording was empty")
+            raise AudioError(error) if error else NothingRecorded("The recording was empty")
         return destination
 
     def _end(self) -> str:

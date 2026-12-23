@@ -19,6 +19,13 @@ from test_service import _command_model, service
 from talkies import audio, capture
 from talkies.config import Config
 from talkies.daemon import TalkiesService
+from talkies.injector import (
+    FOCUS_CHANGED,
+    PASTE_UNCERTAIN,
+    AccessibilityRequired,
+    FocusChanged,
+    InjectionError,
+)
 
 LOW = "low"  # never shown on a Mac
 
@@ -50,12 +57,19 @@ class Voice:
     def close(self) -> None: ...
 
 
+class Opening(Voice):
+    """A headset that is still being switched on."""
+
+    def read(self) -> bytes:
+        return b""
+
+
 class Recorder(capture.PyAVRecorder):
     voice: dict = {}
 
     def _microphone(self, rate, channels):
         voice = dict(self.voice)
-        return lambda: Voice(**voice)
+        return lambda: voice.pop("kind", Voice)(**voice)
 
     def _speaker_side(self, include):
         return ("the call", None) if include else (None, None)
@@ -213,6 +227,90 @@ def test_the_end_of_a_long_recording_is_missed_too() -> None:
     ended = [{"input": "microphone"}]
     assert shortfall.missing(3600.0, 3590.0, endings=ended, stopped=True)
     assert shortfall.missing(3600.0, 3599.7, endings=ended, stopped=True) is None
+
+
+# ---- it never began ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["stop", "cancel"])
+@pytest.mark.parametrize("mode", ["dictation", "note", "command"])
+def test_a_key_tapped_before_the_microphone_opened_ends_quietly(talkies, mode, how) -> None:
+    Recorder.voice = {"kind": Opening}
+    assert talkies.handle({"command": "start", "mode": mode})["ok"]
+    path = talkies.active.path
+    assert not talkies.handle({"command": how})["ok"]
+    assert said(talkies) == ("The microphone hadn’t opened yet", "")
+    assert talkies.pills[-1]["kind"] == "quiet" and talkies.notices == []
+    assert not path.exists() and talkies.active is None
+
+
+def test_a_command_whose_microphone_fails_says_why(talkies) -> None:
+    class Broken(Opening):
+        def read(self):
+            raise audio.AudioError("the device went away")
+
+    Recorder.voice = {"kind": Broken}
+    talkies.handle({"command": "start", "mode": "command"})
+    assert eventually(lambda: talkies.recorder.endings)
+    talkies.handle({"command": "stop"})
+    assert said(talkies)[0] == "The microphone hadn’t opened yet"
+    assert talkies.notices[-1] == ("Something went wrong", "the device went away")
+
+
+# ---- a command's result that can't be pasted -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("refusal", "pill", "unsaved"),
+    [
+        (
+            FocusChanged(FOCUS_CHANGED),
+            ("Couldn’t paste", "It’s on the clipboard"),
+            "Not pasted: another app came to the front",
+        ),
+        (
+            InjectionError("The paste failed"),
+            ("Couldn’t paste", "Saved in history"),
+            "Not pasted: The paste failed",
+        ),
+        (
+            FocusChanged(PASTE_UNCERTAIN),
+            ("Check it was pasted", "You moved just then"),
+            "Check it was pasted: you moved just then",
+        ),
+        (
+            AccessibilityRequired("Pasting needs Accessibility permission"),
+            ("Allow Accessibility", "Text is on the clipboard"),
+            "Not pasted: that needs the Accessibility permission",
+        ),
+    ],
+)
+def test_a_command_whose_paste_is_refused_says_where_the_result_is(
+    talkies, full, monkeypatch, refusal, pill, unsaved
+) -> None:
+    _command_model(monkeypatch, "An answer.")
+    copied = []
+
+    def refuse(text, *, paste=True, **_where):
+        if paste:
+            raise refusal
+        copied.append(text)
+
+    monkeypatch.setattr(talkies.injector, "inject", refuse)
+    done = record(talkies, "command")
+    assert not done["ok"] and said(talkies) == pill
+    assert talkies.store.get(done["transcript_id"])["text"] == "An answer."
+    assert len(talkies.notices) == 1
+
+    done = record(talkies, "command", then=lambda: full("History"))
+    assert not done["ok"] and done["status"] == "failed"
+    title, text = talkies.notices[-1]
+    assert title == "Not in History" and len(talkies.notices) == 2
+    assert text == f"{unsaved}. The disk is full. The result is on the clipboard"
+    assert done["error"] == f"{title}. {text}" and "istory" not in said(talkies)[1]
+    assert talkies.pills[-1]["kind"] == "error"
+    there = isinstance(refusal, AccessibilityRequired) or "on the clipboard" in str(refusal)
+    assert copied == ([] if there else ["An answer."])
 
 
 # ---- the disk is full ----------------------------------------------------------------------------

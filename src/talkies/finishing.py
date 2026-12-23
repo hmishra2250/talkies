@@ -42,11 +42,13 @@ from . import (
     unheard,
     voice_route,
 )
-from .audio import AudioError
+from .audio import NothingRecorded
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
 from .injector import (
     COPIED_MEANWHILE,
+    FIELD_CHANGED,
+    FOCUS_CHANGED,
     PARTLY_COPIED,
     PARTLY_PASTED,
     PASTE_UNCERTAIN,
@@ -89,6 +91,8 @@ CANT_SAVE = (sqlite3.Error, OSError)  # locked, a full disk, a folder that can't
 
 # What became of a dictation that isn't in History, where the paste's own error says it is.
 UNSAVED = {
+    FOCUS_CHANGED: "Not pasted: another app came to the front",
+    FIELD_CHANGED: "Not pasted: the selection moved",
     PASTE_UNCERTAIN: "Check it was pasted: you moved just then",
     COPIED_MEANWHILE: "Not pasted: something else was copied just then",
     PARTLY_PASTED: "Only the first part was pasted: you moved just then",
@@ -328,7 +332,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         captured = _wav_seconds(path)
         size = path.stat().st_size
         if size <= EMPTY_WAV_BYTES or captured == 0:
-            raise AudioError("The recording was empty")
+            raise NothingRecorded("The recording was empty")
     except Exception as exc:
         if getattr(service.recorder, "process", None) is None:
             active.endings = service._input_endings()
@@ -403,13 +407,20 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     if disk_full(exc):
         run.publish({"kind": "error", "message": DISK_FULL, "detail": "Nothing recorded"})
         return
-    if refusal := getattr(run.service.recorder, "refusal", None):  # asked just now: no
-        run.publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
-        return
-    if active.hearing is not None and not active.hearing.opened:
-        run.publish({"kind": "quiet", "message": hearing.NOT_OPEN})
-        return
-    run.publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
+    say_nothing_came(run.service, active, run.publish)
+
+
+def say_nothing_came(
+    service: TalkiesService, active: ActiveRecording, publish: Callable[[dict[str, Any]], None]
+) -> None:
+    """The pill's word on a recording, or a command, that ended before any sound came."""
+
+    if refusal := getattr(service.recorder, "refusal", None):  # asked just now: no
+        publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
+    elif active.hearing is not None and not active.hearing.opened:
+        publish({"kind": "quiet", "message": hearing.NOT_OPEN})
+    else:
+        publish({"kind": "quiet", "message": "Didn’t catch that", "detail": "No audio captured"})
 
 
 # ---- the words ---------------------------------------------------------------------------------
@@ -1253,6 +1264,50 @@ def _announce_unsaved(run: Finish, delivery: Delivery, saved: Saved) -> None:
         if detail == "Not pasted" and saved.on_clipboard:
             detail = "Not pasted. It’s on the clipboard"
         run.publish({"kind": "error", "message": title, "detail": detail or why})
+
+
+def command_not_pasted(
+    service: TalkiesService,
+    exc: InjectionError,
+    result: str,
+    unsaved: str | None,
+    publish: Callable[[dict[str, Any]], None],
+    notify: Callable[..., None],
+) -> str:
+    """The end of a command whose result couldn't be pasted: where it is, said on the pill and in
+    a notification, and answered. ``unsaved``: why History doesn't have it, which leaves it on the
+    clipboard, unless what is there is the user's own copy."""
+
+    error, allow = str(exc), isinstance(exc, AccessibilityRequired)
+    copied = allow or "on the clipboard" in error
+    where = "It’s on the clipboard"
+    if unsaved is None:
+        title, text = "Couldn’t paste the result", error
+        pill = {"message": "Couldn’t paste", "detail": where if copied else "Saved in history"}
+        if error == PASTE_UNCERTAIN:
+            title = "Check it was pasted"
+            pill = {"message": title, "detail": "You moved just then"}
+    else:
+        if not copied and error not in {COPIED_MEANWHILE, PARTLY_COPIED}:
+            with contextlib.suppress(InjectionError):
+                service.injector.inject(result, paste=False)
+                copied = True
+        became = UNSAVED.get(error) or "Not pasted"
+        if allow:
+            became += ": that needs the Accessibility permission"
+        elif error not in UNSAVED and "History" not in error:
+            became += f": {error}"
+        kept = "The result is on the clipboard" if copied else "The result is lost: ask again"
+        title = "Not in History"
+        text = f"{became}. {unsaved[:1].upper()}{unsaved[1:]}. {kept}"
+        detail = became.partition(":")[0]
+        if copied and detail == "Not pasted":
+            detail = f"{detail}. {where}"
+        pill = {"message": title, "detail": detail}
+        error = f"{title}. {text}"
+    notify(title, text, urgency="critical")
+    publish(dict(ALLOW_ACCESSIBILITY) if allow else {"kind": "error", **pill})
+    return error
 
 
 def _announce_dictation(
