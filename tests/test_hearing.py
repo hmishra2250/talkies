@@ -113,9 +113,13 @@ def test_a_slow_microphone_is_named_and_the_built_in_one_offered(talkies, monkey
         "chip",
         "Built-in",
     )
-    path = talkies.active.path
+    path, restarted = talkies.active.path, []
+    monkeypatch.setattr(
+        talkies.active.clock, "restart", lambda: restarted.append(talkies.recorder.opened[-1])
+    )
     assert talkies.handle({"command": "use_builtin_mic"})["ok"]
     assert talkies.recorder.opened == ["headset", "inside"] and talkies.active.path == path
+    assert restarted == ["inside"]  # or History would say that sound is missing
     assert said(talkies)[-1] == "Opening MacBook Pro Microphone"
     assert not talkies.pills[-1]["action"]  # there is no third
     talkies.recorder.hear(sound(0.05))

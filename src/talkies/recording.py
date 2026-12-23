@@ -14,6 +14,7 @@ from . import live_speakers
 from .live import LiveTranscript, LiveWords
 from .modes import Chosen
 from .questions import Question
+from .shortfall import CaptureClock
 
 # A recording this long is worth a word when it heard nothing: a silent microphone's warning
 # while it records, and an entry in History when no audio was captured at all.
@@ -52,6 +53,8 @@ class ActiveRecording:
     # The recorder's inputs that ended before it was stopped (capture.Capture.endings).
     endings: list[dict[str, Any]] = field(default_factory=list)
     recorded: float | None = None  # seconds recorded, measured when the recording stopped
+    # How long it has been capturing, to compare with the audio's length (shortfall.py).
+    clock: CaptureClock | None = None
     selection: str | None = None  # Command Mode: the text selected when it started
     destination: Any = None  # Command Mode: the field it started in (injector.Destination)
     transform: tuple[str, str] | None = None  # a transform's (name, instruction), its key held

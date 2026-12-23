@@ -174,6 +174,8 @@ class Hearing:
             service._start_recorder(active.path, active.mode, self._microphone)
             raise
         finally:
+            if active.clock is not None:
+                active.clock.restart()
             self._ready = time.monotonic()
             self._opening = self._watch(self._began)
             self.begin()

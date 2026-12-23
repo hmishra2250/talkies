@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, hearing, modes, nano, outbound, questions
+from . import edits, hearing, modes, nano, outbound, questions, shortfall
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .edit_guard import KEPT
@@ -102,6 +102,7 @@ class Capture:
     path: Path
     recorded: float  # seconds of speaking time, without the transcription that follows
     endings: list[dict[str, Any]]  # inputs that ended before the stop
+    missing: dict[str, float] | None = None  # sound that never reached the file (shortfall.py)
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +219,8 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     recorded = (datetime.now().astimezone() - active.started_at).total_seconds()
     active.recorded = recorded
     active.wall_seconds = round(recorded, 3)
+    if active.clock is not None:
+        active.clock.stop()
     try:
         path = service.recorder.stop()
         captured = _wav_seconds(path)
@@ -242,7 +245,8 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
                     active.failure_stage = "empty_capture"
                     return service._save_failed_recording(
                         active,
-                        "No audio captured. Check the microphone before recording again.",
+                        getattr(service.recorder, "refusal", None)
+                        or "No audio captured. Check the microphone before recording again.",
                         error_type=type(exc).__name__,
                     )
                 _drop_empty_capture(run, recorded, size, exc)
@@ -265,6 +269,9 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
         len(endings),
         run.cancelled,
     )
+    missing = shortfall.check(
+        service, active, captured, endings, run.notify if not run.cancelled else None
+    )
     active.failure_stage = "transcription_error"
     if endings and captured:
         # Every input may have ended long before the stop: only what was captured counts.
@@ -273,7 +280,7 @@ def stop_capture(run: Finish, *, at_once: bool = False) -> Capture | Response:
     if active.speakers is not None:
         active.speakers.hear_the_rest()  # while the last words are transcribed
     run.timing["audio"] = run.since_last()
-    return Capture(path, recorded, endings)
+    return Capture(path, recorded, endings, missing)
 
 
 def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception) -> None:
@@ -290,6 +297,9 @@ def _drop_empty_capture(run: Finish, recorded: float, size: int, exc: Exception)
     )
     active.path.unlink(missing_ok=True)
     recording_sidecar(active.path).unlink(missing_ok=True)
+    if refusal := getattr(run.service.recorder, "refusal", None):  # asked just now: no
+        run.publish({"kind": "error", "message": "Couldn’t record", "detail": refusal})
+        return
     if active.hearing is not None and not active.hearing.opened:
         run.publish({"kind": "quiet", "message": hearing.NOT_OPEN})
         return
@@ -418,6 +428,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
         metadata = {**metadata, "voice_hints": hints}
     if capture.endings:
         metadata = {**metadata, "inputs_ended": capture.endings}
+    if capture.missing:
+        metadata = {**metadata, "audio_missing": capture.missing}
     LOG.info("Cleanup finished id=%s cleaned_words=%d", active.capture_id, len(words.text.split()))
     return replace(words, metadata=metadata)
 

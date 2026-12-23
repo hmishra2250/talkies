@@ -40,6 +40,9 @@ IDLE_SECONDS = 0.005
 JOIN_SECONDS = 3.0
 # How long start waits for the microphone to open, as it does for the ffmpeg program.
 OPEN_SECONDS = 0.15
+# The two sides of a call start within a moment of each other, or as long apart as the user takes
+# to answer a permission prompt. Beyond this their clocks can't be the same one.
+MOST_APART_SECONDS = 600
 UNKNOWN_SIZE = 0xFFFFFFFF  # what ffmpeg writes in the size fields until the file is closed
 
 
@@ -106,7 +109,40 @@ class Mixer:
         self.writer = writer
         self._parts = [bytearray() for _ in range(inputs)]
         self._ended = [False] * inputs
+        self._began: float | None = None  # when the file's first sample was captured
+        self._frames = 0  # written so far
         self._lock = threading.Lock()
+
+    def place(self, index: int, began: float | None) -> None:
+        """Say when this input's first sample was captured (time.monotonic()), before pushing
+        it: the inputs start at different moments, and the later one gets silence until then, so
+        that both sides of the file show the same moment at the same place. None: not known,
+        and it starts where it starts."""
+
+        if began is None or len(self._parts) == 1:
+            return
+        with self._lock:
+            if self._began is None:
+                self._began = began
+                return
+            late = round((began - self._began) * self.writer.sample_rate)
+            if abs(late) > MOST_APART_SECONDS * self.writer.sample_rate:
+                LOG.warning("The two sides of the call can't have begun %d samples apart", late)
+                return
+            if late > 0:
+                # Already written against the other side, if that one ended before this began.
+                self._parts[index][:0] = bytes(2 * max(0, late - self._frames))
+            elif late < 0 and not self._frames:
+                self._began = began
+                for other, part in enumerate(self._parts):
+                    if other != index:
+                        part[:0] = bytes(2 * -late)
+            LOG.info(
+                "The %s side began %.3f s %s the other",
+                INPUT_NAMES[index],
+                abs(late) / self.writer.sample_rate,
+                "after" if late > 0 else "before",
+            )
 
     def push(self, index: int, pcm: bytes) -> None:
         with self._lock:
@@ -148,9 +184,13 @@ class Mixer:
             del part[:have]
             sides.append(side)
         self.writer.write(np.stack(sides, axis=1).tobytes())
+        self._frames += size // 2
 
 
 class Source(Protocol):
+    """One input of a recording. ``began``, where a source has it, is the time.monotonic() its
+    first sample was captured at, known once read() has returned any."""
+
     def read(self) -> bytes | None:
         """New PCM (b"" when there is none yet), or None once the source has ended."""
 
@@ -189,6 +229,7 @@ class DeviceSource:
             raise AudioError(f"{device!r} has no audio input")
         self._stream = self._container.streams.audio[0]
         self._packets = None
+        self.began: float | None = None
         self._resampler = av.AudioResampler(
             format="s16", layout=_layout(channels), rate=sample_rate
         )
@@ -210,6 +251,8 @@ class DeviceSource:
             return None
         out = bytearray()
         for frame in packet.decode():
+            if self.began is None:  # it has just been captured
+                self.began = time.monotonic() - frame.samples / frame.sample_rate
             out += self._convert(self._resampler.resample(frame))
         return bytes(out)
 
@@ -304,7 +347,17 @@ class PipeSource:
 
     RATE = 16000
 
-    def __init__(self, stream: BinaryIO, *, sample_rate: int) -> None:
+    def __init__(
+        self,
+        stream: BinaryIO,
+        *,
+        sample_rate: int,
+        began: Callable[[], float | None] | None = None,
+    ) -> None:
+        """``began`` answers when the first sample was captured; asked once there is one."""
+
+        self._ask_began = began
+        self.began: float | None = None
         self._fd = stream.fileno()
         self._stream = stream
         self._odd = b""
@@ -334,6 +387,9 @@ class PipeSource:
             return None
         if not chunk:
             return None
+        if self._ask_began is not None:
+            ask, self._ask_began = self._ask_began, None
+            self.began = ask()
         data = self._odd + chunk
         usable = len(data) - len(data) % 2
         self._odd = data[usable:]
@@ -341,7 +397,14 @@ class PipeSource:
         return self._resample(pcm) if self._resampler and pcm else pcm
 
     def flush(self) -> bytes:
-        return self._resample(None) if self._resampler else b""
+        """The rest of the pipe, and of the resampler. The recording is being stopped, and so is
+        the helper that writes the pipe (Capture.stop's before_join): it writes what it had
+        captured until then, and the pipe ends."""
+
+        rest = bytearray()
+        while (pcm := self.read()) is not None:
+            rest += pcm
+        return bytes(rest) + (self._resample(None) if self._resampler else b"")
 
     def close(self) -> None:
         self._stream.close()
@@ -376,6 +439,15 @@ class Capture:
     def _run(self, index: int, source: Source) -> None:
         error = None
         by_itself = False  # ended before the recording was stopped
+        placed = False
+
+        def push(pcm: bytes) -> None:
+            nonlocal placed
+            if pcm and not placed:
+                placed = True
+                self.mixer.place(index, getattr(source, "began", None))
+            self.mixer.push(index, pcm)
+
         try:
             while not self._stop.is_set():
                 pcm = source.read()
@@ -385,8 +457,8 @@ class Capture:
                 if not pcm:
                     time.sleep(IDLE_SECONDS)
                     continue
-                self.mixer.push(index, pcm)
-            self.mixer.push(index, source.flush())
+                push(pcm)
+            push(source.flush())
         except Exception as exc:  # noqa: BLE001 - a device that fails ends its side only
             LOG.exception("Recording input %d failed", index)
             error = str(exc) or type(exc).__name__
@@ -442,11 +514,7 @@ class PyAVRecorder(AudioRecorder):
         channels = 2 if monitor else self.config.channels
         sources: list[Source] = []
         try:
-            microphone = LateSource(
-                functools.partial(
-                    self._microphone, self.config.microphone, rate, 1 if monitor else channels
-                )
-            )
+            microphone = LateSource(self._microphone(rate, 1 if monitor else channels))
             sources.append(microphone)
             # A device that isn't there says so at once. A meeting waits for its microphone, so
             # that both sides of the call begin together.
@@ -454,7 +522,8 @@ class PyAVRecorder(AudioRecorder):
             if monitor == SYSTEM_AUDIO_PIPE:
                 if tap is None or tap.stdout is None:
                     raise AudioError("The system audio helper has no output")
-                sources.append(PipeSource(tap.stdout, sample_rate=rate))
+                began = functools.partial(systap.began, tap)
+                sources.append(PipeSource(tap.stdout, sample_rate=rate, began=began))
             elif monitor:
                 sources.append(DeviceSource(monitor, sample_rate=rate, channels=1))
             writer = WavWriter(destination, sample_rate=rate, channels=channels)
@@ -471,11 +540,13 @@ class PyAVRecorder(AudioRecorder):
         self.system_tap = tap
         self.destination = destination
 
-    def _microphone(self, device: str, rate: int, channels: int) -> Source:
-        """The microphone, opened, as ``channels`` of 16-bit PCM at ``rate``. On a thread of its
-        own, by when self.config may be the next recording's: ``device`` is this one's."""
+    def _microphone(self, rate: int, channels: int) -> Callable[[], Source]:
+        """What opens the microphone, as ``channels`` of 16-bit PCM at ``rate``. It is called on a
+        thread of its own, by when this recorder may be on its next recording: what it needs of
+        this one, it is given here."""
 
-        return DeviceSource(device, sample_rate=rate, channels=channels)
+        device = self.config.microphone
+        return lambda: DeviceSource(device, sample_rate=rate, channels=channels)
 
     def _note_ending(self, name: str, error: str | None) -> None:
         """Nothing: Capture notes every input that ends, the tap helper's pipe included."""
