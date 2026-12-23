@@ -1158,6 +1158,8 @@ class TranscriptStore:
                 chat = str(kept.get("chat_thread") or "") if kept else ""
                 if chat and all(ch in "0123456789abcdef" for ch in chat):
                     metadata["chat_thread"] = chat  # its chat, to read on or clear
+                if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
+                    metadata["pauses"] = kept["pauses"]
             recovered.append(
                 self.save(
                     mode=mode,
@@ -1704,13 +1706,20 @@ def recording_sidecar(audio: Path) -> Path:
 
 
 def write_sidecar(
-    audio: Path, *, private: bool, notes: str, chat_thread: str | None = None
+    audio: Path,
+    *,
+    private: bool,
+    notes: str,
+    chat_thread: str | None = None,
+    pauses: list[dict[str, Any]] | None = None,
 ) -> None:
     path = recording_sidecar(audio)
     temporary = path.with_suffix(".json.tmp")
     kept: dict[str, Any] = {"private": private, "notes": notes}
     if chat_thread:
         kept["chat_thread"] = chat_thread
+    if pauses:
+        kept["pauses"] = pauses
     temporary.write_text(json.dumps(kept), encoding="utf-8")
     temporary.replace(path)  # whole or not at all: a half-written one would read as unknown
 

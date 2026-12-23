@@ -885,6 +885,16 @@ every measurement are in [meetings.md](meetings.md).
   and the missing side is silence: a notification says so ("Your microphone stopped at 12:04;
   the call kept recording", or Talkies isn't hearing the call), and History shows which side
   stopped and when.
+- **Pause.** Pause a meeting or voice note with the button beside Stop on the pill, in the
+  window or the live panel, with **Pause Recording** in the menu bar or tray, or with
+  `talkies pause`, and go on with the same button, **Resume Recording** or `talkies resume`.
+  Paused means nothing is captured: Talkies closes the microphone and the call's sound, and
+  opens them again when you resume. It pauses Talkies, not the call: the others still hear you
+  until you mute yourself there. The pill stays up and says Paused, and after five minutes a
+  notification reminds you, once per pause. The transcript and its Markdown note say where it
+  was paused and for how long, and the clock, the length in History and the times beside the
+  lines leave the pause out. If the microphone can't be opened again, the recording stays paused
+  and Talkies says so. Stopping while paused saves what was recorded before.
 - **The model for meetings.** Settings › Meetings › **Transcribe meetings with** chooses the
   speech model for meetings apart from dictation's (`transcription.meeting_model`; empty, the
   default, is **Same as dictation**). It transcribes the meeting while it records, when it is
@@ -1637,6 +1647,8 @@ talkies cancel          # stop without pasting; keep the transcript in history
 talkies undo            # paste the most recent cancelled dictation
 talkies note            # start/stop a voice note; save Markdown + audio (Ctrl+Super+N on GNOME)
 talkies meeting         # start/stop mic + default speaker capture
+talkies pause           # pause a meeting or voice note: nothing is captured
+talkies resume          # go on recording it
 talkies context         # paste the meeting so far into the focused app (--copy, --print)
 talkies ask claude      # open Claude (or chatgpt) with the meeting and a request (--preset)
 talkies chat "question" # ask the meeting's chat (--meeting ID, --preset, --show, --clear, --yes)

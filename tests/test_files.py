@@ -193,10 +193,15 @@ def test_a_dictation_comes_first(talkies) -> None:
 
 
 def test_a_meeting_gets_half_of_the_time(talkies) -> None:
-    talkies.active = SimpleNamespace(mode="meeting")
+    class Pauses:
+        since = None
+
+    talkies.active = SimpleNamespace(mode="meeting", pauses=Pauses())
     try:
         item = files.Job("a", "a.mp3", 1, Path("a"))
         assert talkies.files.turn(item, 0.3) == pytest.approx(0.3, abs=0.15)
+        Pauses.since = 1.0  # paused: nothing to transcribe meanwhile
+        assert talkies.files.turn(item, 5.0) < 0.2
     finally:
         talkies.active = None
 

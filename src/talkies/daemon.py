@@ -54,6 +54,7 @@ from . import (
     nano,
     notefile,
     outbound,
+    pauses,
     questions,
     shadow,
     shortfall,
@@ -156,6 +157,7 @@ from .misspelled import Dictated
 from .overlay import (
     LEVEL_KIND,
     PARTIAL_KIND,
+    clock_text,
     mic_level,
     overlay_running,
     partial_tail,
@@ -278,6 +280,7 @@ KEPT_ON_RETRY = (
     "private",
     "dictation_mode",  # what it is cleaned as, this time and the next (modes.of_row)
     "chat_thread",  # the meeting's chat goes on with the new transcript
+    "pauses",
     "file",  # the file it was made from (files.py)
     # A new transcription has no names for the voices: the ones given stay (and go back on
     # the lines, when the new transcript is labelled by speaker too).
@@ -555,7 +558,11 @@ def _transcribe_again(
                 found = wav_data_offset(handle.read(4096))
             if found is not None and found[2] == 16000:  # what transcribe_samples takes
                 live = LiveTranscript(
-                    path, words or samples, fill_holes=_careful(transcriber), by_channel=by_channel
+                    path,
+                    words or samples,
+                    fill_holes=_careful(transcriber),
+                    by_channel=by_channel,
+                    parts=[float(gap["at"]) for gap in previous.get("pauses") or []],
                 )
                 segments = live.finish()  # the whole file as one piece: no step() first
                 if segments:
@@ -1434,6 +1441,11 @@ class TalkiesService:
             "mode": active.mode if active else None,
             "hands_free": bool(active and active.hands_free),
             "started_at": active.started_at.isoformat() if active else None,
+            # A meeting or note can be paused. Its clock shows the time since it started less the
+            # seconds away, and stands at the seconds recorded while it is paused.
+            "paused": bool(active and active.pauses.since),
+            "away": round(active.pauses.away(), 1) if active else 0.0,
+            "recorded": round(active.pauses.recorded(active.started_at), 1) if active else None,
             "model": self._model_name,
             "model_loaded": self.transcriber.loaded,
             # The speech model: downloaded or not, what the download would fetch and weigh,
@@ -1837,7 +1849,7 @@ class TalkiesService:
         engine = active.transcriber or self.transcriber
         metadata = {
             "language": self.config.transcription.language,
-            "duration": (datetime.now().astimezone() - active.started_at).total_seconds(),
+            "duration": active.pauses.recorded(active.started_at),
             "model": self._name_of(engine),
             "backend": engine.backend,
             "live": True,
@@ -1955,6 +1967,7 @@ class TalkiesService:
                     known=known or {},
                 )
         segments = [{key: value for key, value in s.items() if key != "words"} for s in cleaned]
+        segments = pauses.marked(segments, active.pauses.gaps, whole=everything)
         shown_voices = {
             key: {k: v for k, v in value.items() if k != "embedding"}
             for key, value in (voices or {}).items()
@@ -1964,7 +1977,8 @@ class TalkiesService:
             "active": True,
             "mode": active.mode,
             "started_at": active.started_at.isoformat(),
-            "elapsed": (datetime.now().astimezone() - active.started_at).total_seconds(),
+            "elapsed": active.pauses.recorded(active.started_at),
+            **({"paused": active.pauses.since.isoformat()} if active.pauses.since else {}),
             "segments": segments,
             **(
                 {
@@ -2578,7 +2592,13 @@ class TalkiesService:
             )
             or ("Hands-free" if active.hands_free else "Listening")
         )
-        return {"kind": kind, "message": message, "started_at": active.started_at.timestamp()}
+        # The pill's clock counts from here: the time recorded, without the pauses.
+        started_at = active.started_at.timestamp() + active.pauses.away()
+        if active.pauses.since is not None:
+            clock = clock_text(active.pauses.recorded(active.started_at))
+            return {"kind": "paused", "message": "Paused", "detail": clock, "side": "resume"}
+        side = "pause" if active.mode in pauses.PAUSABLE else ""
+        return {"kind": kind, "message": message, "started_at": started_at, "side": side}
 
     def _start_level_meter(self, active: ActiveRecording) -> None:
         """Send the pill the microphone's level about 12 times a second while ``active``
@@ -2591,10 +2611,11 @@ class TalkiesService:
 
         def run() -> None:
             while self.active is active and self._finishing is None:
-                peak, _written = tail_level(
-                    active.path, LEVEL_WINDOW_SECONDS, sample_rate=rate, channels=channels
-                )
-                publish({"kind": LEVEL_KIND, "level": round(mic_level(peak), 3)})
+                if active.pauses.since is None:
+                    peak, _written = tail_level(
+                        active.path, LEVEL_WINDOW_SECONDS, sample_rate=rate, channels=channels
+                    )
+                    publish({"kind": LEVEL_KIND, "level": round(mic_level(peak), 3)})
                 time.sleep(LEVEL_INTERVAL_SECONDS)
 
         threading.Thread(target=run, name="talkies-level", daemon=True).start()
@@ -2656,7 +2677,11 @@ class TalkiesService:
         active = self.active
         if active is None:
             return
-        elapsed = (now if now is not None else time.time()) - active.started_at.timestamp()
+        current = now if now is not None else time.time()
+        if active.pauses.since is not None:  # nothing is captured, so there is nothing to check
+            pauses.remind(active, current, notify)
+            return
+        elapsed = current - active.started_at.timestamp() - active.pauses.away()
         limit = self.config.behavior.max_dictation_minutes * 60
         if active.mode == "dictation" and limit > 0 and elapsed >= limit:
             minutes = self.config.behavior.max_dictation_minutes
@@ -2926,6 +2951,7 @@ class TalkiesService:
             **({"calendar": active.calendar} if active.calendar else {}),
             **({"chat_thread": active.chat_thread} if active.chat_thread else {}),
             **({"inputs_ended": endings} if (endings := self._input_endings()) else {}),
+            **({"pauses": active.pauses.gaps} if active.pauses.gaps else {}),
         }
         # Preserve the WAV and its sidecar until the transaction has committed.
         key = self.store.save(
@@ -3934,7 +3960,8 @@ class TalkiesService:
     ) -> Path:
         """The Markdown file of a note or meeting: its lines by speaker where it has them."""
 
-        labelled = format_segments(metadata.get("segments") or [], voices)
+        lines = pauses.marked(metadata.get("segments") or [], metadata.get("pauses"))
+        labelled = format_segments(lines, voices)
         return write_note(
             mode,
             labelled or text,
@@ -3986,7 +4013,7 @@ class TalkiesService:
                 note_path = self._write_transcript_note(
                     mode,
                     text,
-                    metadata,
+                    {**metadata, "pauses": kept.get("pauses")},
                     path,
                     started_at,
                     voices=kept.get("voices"),
@@ -4057,6 +4084,7 @@ class TalkiesService:
                 private=recording.private,
                 notes=recording.notes,
                 chat_thread=recording.chat_thread,
+                pauses=recording.pauses.gaps,
             )
         except OSError as exc:  # recovered without one, it is kept private
             LOG.warning("Couldn't note what the recording was set to: %s", exc)
@@ -4319,8 +4347,8 @@ class TalkiesService:
             voices[voice]["name"] = name or None
         # The user's word settles it: no longer "recognised by voice" or a suggestion.
         for key in (same or voice,):
-            for field in ("named_by", "match", "suggestion"):
-                voices[key].pop(field, None)
+            for guess in ("named_by", "match", "suggestion"):
+                voices[key].pop(guess, None)
         # A name given changes what is left to suggest for the others.
         hints = self._voice_hints(
             {**metadata, "voices": voices, "segments": segments}, exclude=transcript_id
@@ -4975,14 +5003,16 @@ class TalkiesService:
     def _shown_segments(
         self, row: dict[str, Any], metadata: dict[str, Any]
     ) -> list[dict[str, Any]]:
-        """A saved transcript's timed lines as they are read or handed over. None once the user
-        has edited the text: then it is as they left it, not as first heard."""
+        """A saved transcript's timed lines as they are read or handed over, with where the
+        recording was paused. None once the user has edited the text: then it is as they left
+        it, not as first heard."""
 
         if row.get("edited_at"):
             return []
-        return self._kept_segments(
+        segments = self._kept_segments(
             str(row["mode"]), str(row.get("raw_text") or ""), metadata.get("segments") or []
         )
+        return pauses.marked(segments, metadata.get("pauses"))
 
     def _row_context(self, row: dict[str, Any], **options: Any) -> MeetingContext:
         metadata = json.loads(str(row.get("metadata_json") or "{}"))
@@ -5049,7 +5079,10 @@ class TalkiesService:
             if recording.private:
                 raise ValueError(PRIVATE_REFUSAL)
             context = build_context(
-                self._clean_segments(recording.live.segments()) if recording.live else [],
+                pauses.marked(
+                    self._clean_segments(recording.live.segments()) if recording.live else [],
+                    recording.pauses.gaps,
+                ),
                 started_at=recording.started_at,
                 mode=recording.mode,
                 live=recording is self.active,
@@ -5835,6 +5868,7 @@ class TalkiesService:
 
         if isinstance(target, ActiveRecording):
             segments = self._clean_segments(target.live.segments()) if target.live else []
+            segments = pauses.marked(segments, target.pauses.gaps)
             voices = None
             if target.speakers is not None:
                 known = target.known_voices if self.config.behavior.remember_voices else None
@@ -7161,6 +7195,14 @@ class TalkiesService:
             try:
                 return self.copy_live(request)
             except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
+        if command in {"pause", "resume"}:
+            # Outside the operation lock too: a pause means now, whatever else is under way.
+            try:
+                if command == "pause":
+                    return pauses.pause(self, publish)
+                return pauses.resume(self, publish, notify)
+            except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
         if command == "download_model":
             # Outside the operation lock: it only starts the download's thread.

@@ -74,6 +74,12 @@ async function onClick(event) {
     case "note-stop":
       await noteCommand("stop");
       break;
+    case "rec-pause":
+      await pauseCommand("pause");
+      break;
+    case "rec-resume":
+      await pauseCommand("resume");
+      break;
     case "mtg-stop":
       // Save the last keystrokes before the meeting stops, not 600 ms after.
       await saveMeetingNotes();

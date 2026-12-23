@@ -13,6 +13,7 @@ from typing import Any
 from . import live_speakers
 from .live import LiveTranscript, LiveWords
 from .modes import Chosen
+from .pauses import Pauses
 from .questions import Question
 from .shortfall import CaptureClock
 
@@ -71,6 +72,7 @@ class ActiveRecording:
     # Settings may choose another meanwhile, for the next one. None: the service's own.
     transcriber: Any = None
     model_notice: str | None = None  # why a meeting isn't transcribed with the model chosen
+    pauses: Pauses = field(default_factory=Pauses)  # a meeting's or note's (pauses.py)
     # A meeting's call: how it ended, and the one just before it may be the rest of (callwatch.py).
     call: dict[str, Any] = field(default_factory=dict)
 

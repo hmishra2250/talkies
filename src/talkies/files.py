@@ -367,7 +367,7 @@ class FileJobs:
                 raise _Cancelled
             active = service.active
             if active is not None and active.mode in ("meeting", "note"):
-                if time.monotonic() >= rest_until:
+                if active.pauses.since is not None or time.monotonic() >= rest_until:
                     break
             elif active is None and not service._operation_lock.locked():
                 break  # (held from a dictation's key going up until its words are pasted)

@@ -1,0 +1,303 @@
+"""Pausing a meeting or voice note, and going on with it.
+
+Paused, nothing is captured: the recorder lets go of the microphone and of the call's sound
+(audio.AudioRecorder.pause), and the file stops growing. The next part goes on at the end of the
+same file (wavparts.py), so a line's time is still its place in the recording. What the file
+can't say is how long the user was away; that is kept here, and shown between the two lines
+the pause falls between.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import threading
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import Any
+
+from .wavparts import JOIN_SECONDS
+
+LOG = logging.getLogger(__name__)
+
+# A dictation is over in seconds, and its key is held: only what is recorded hands-free for
+# minutes can be paused.
+PAUSABLE = ("meeting", "note")
+REMIND_SECONDS = 300.0  # paused this long, the user is told once that nothing is recorded
+
+
+@dataclass(slots=True)
+class Pauses:
+    """One recording's pauses: those over (``gaps``, as History keeps them) and the one under
+    way, if there is one."""
+
+    # {"at": seconds into the recording, "seconds": how long, "from": ISO time, "to": ISO time}.
+    # A call that dropped and came back leaves the same, with "why": "call" (History joins the
+    # two parts).
+    gaps: list[dict[str, Any]] = field(default_factory=list)
+    since: datetime | None = None  # when the pause under way began
+    at: float = 0.0  # and how much had been recorded by then
+    reminded: bool = False
+    over: bool = False  # the recording is being stopped: there is nothing left to pause
+    # Held while a pause or a resume is carried out: two clicks are one after the other.
+    changing: Any = field(default_factory=threading.Lock, repr=False, compare=False)
+
+    def begin(self, at: float, now: datetime | None = None) -> None:
+        self.since = now or datetime.now().astimezone()
+        self.at, self.reminded = round(at, 2), False
+
+    def end(self, now: datetime | None = None) -> None:
+        if self.since is None:
+            return
+        self.gaps.append(self._gap(now or datetime.now().astimezone()))
+        self.since = None
+
+    def _gap(self, now: datetime) -> dict[str, Any]:
+        assert self.since is not None
+        return {
+            "at": self.at,
+            "seconds": round(max(0.0, (now - self.since).total_seconds()), 1),
+            "from": self.since.isoformat(timespec="seconds"),
+            "to": now.isoformat(timespec="seconds"),
+        }
+
+    def away(self, now: datetime | None = None) -> float:
+        """Seconds not recorded so far, the pause under way included."""
+
+        now = now or datetime.now().astimezone()
+        current = max(0.0, (now - self.since).total_seconds()) if self.since else 0.0
+        return sum(float(gap["seconds"]) for gap in self.gaps) + current
+
+    def recorded(self, started_at: datetime, now: datetime | None = None) -> float:
+        """Seconds recorded since ``started_at``: the time passed, less the pauses."""
+
+        now = now or datetime.now().astimezone()
+        return max(0.0, (now - started_at).total_seconds() - self.away(now))
+
+    @property
+    def joins(self) -> float:
+        """Seconds of silence in the file that nobody recorded: where its parts meet."""
+
+        return JOIN_SECONDS * sum(1 for gap in self.gaps if gap["at"])
+
+    def finish(self, started_at: datetime) -> float:
+        """The recording is being stopped, which ends a pause it was in: the seconds recorded.
+        A resume under way is let through first, as the recorder couldn't be stopped before."""
+
+        with self.changing:
+            self.over = True
+            now = datetime.now().astimezone()
+            self.end(now)
+            return self.recorded(started_at, now)
+
+
+def spoken_length(seconds: float) -> str:
+    """ "40 seconds", "5 minutes", "1 hour 5 minutes"."""
+
+    if seconds < 59.5:
+        count = max(1, round(seconds))
+        return f"{count} second{'' if count == 1 else 's'}"
+    hours, minutes = divmod(round(seconds / 60), 60)
+    parts = [f"{hours} hour{'' if hours == 1 else 's'}"] if hours else []
+    if minutes:
+        parts.append(f"{minutes} minute{'' if minutes == 1 else 's'}")
+    return " ".join(parts)
+
+
+def gap_line(segment: dict[str, Any]) -> str:
+    """What stands above a line ``marked`` with a gap before it, or "" for any other."""
+
+    if not (away := segment.get("after_pause")):
+        return ""
+    what = "The call dropped" if segment.get("after_pause_why") == "call" else "Recording paused"
+    return f"[{what} for {spoken_length(float(away))}]"
+
+
+def marked(
+    segments: list[dict[str, Any]],
+    gaps: Any,
+    *,
+    whole: list[Any] | None = None,
+) -> list[dict[str, Any]]:
+    """``segments`` with ``after_pause`` (the seconds away) on the first line after each pause,
+    which is where a transcript shows it (live.format_segments, the window's lines), and
+    ``after_pause_why`` "call" when it was only the call that dropped.
+
+    ``whole`` is the transcript ``segments`` are a part of (the lines since an assistant last
+    looked): a pause is shown only with the line that really came first after it.
+    """
+
+    if not gaps or not isinstance(gaps, list):
+        return segments
+    lines = segments if whole is None else whole
+    starts = [float(_field(line, "start")) for line in lines]
+    away: dict[float, float] = {}  # a line's start -> the pauses just before it
+    paused: set[float] = set()  # those of them the user asked for
+    for gap in gaps:
+        if not isinstance(gap, dict) or not gap.get("at"):
+            continue  # paused before anything was recorded: no line comes before it
+        # Half way into the silence that joins the two parts: a recogniser's times can be a
+        # little early or late.
+        at = float(gap["at"]) + JOIN_SECONDS / 2
+        first = min((start for start in starts if start >= at), default=None)
+        if first is not None:
+            away[first] = away.get(first, 0.0) + float(gap.get("seconds") or 0.0)
+            if gap.get("why") != "call":
+                paused.add(first)
+    out = []
+    for segment in segments:
+        start = float(segment["start"])
+        seconds = away.pop(start, None)
+        if seconds is not None:
+            why = {} if start in paused else {"after_pause_why": "call"}
+            segment = {**segment, "after_pause": seconds, **why}
+        out.append(segment)
+    return out
+
+
+def _field(line: Any, name: str) -> Any:
+    return line[name] if isinstance(line, dict) else getattr(line, name)
+
+
+# ---- the service's part ----------------------------------------------------------------------
+#
+# Neither waits for the service's operation lock: a History entry being transcribed again holds
+# it for as long as that takes, and a pause asked for now means now. The recorder's own lock
+# keeps a pause and a stop at the same moment apart.
+
+
+def pause(service: Any, publish: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """Stop capturing, and keep the recording open."""
+
+    active = _pausable(service)
+    with _in_turn(active):
+        if active.pauses.since is None:
+            at = _stop_capturing(service, active)
+            active.pauses.begin(at)
+            LOG.info("Capture paused id=%s audio_s=%.1f", active.capture_id, at)
+            if active.live is not None:
+                active.live.end_part(at)  # the last words are written now, not at Resume
+            # Nothing listens, so nothing is silent or unheard.
+            active.warning, active.remote_silent = None, False
+            service._write_sidecar(active)
+            publish(service._recording_state())
+    return service.status()
+
+
+def resume(
+    service: Any,
+    publish: Callable[[dict[str, Any]], None],
+    notify: Callable[..., None],
+) -> dict[str, Any]:
+    """Go on recording. It stays paused when no microphone can be opened."""
+
+    active = _pausable(service)
+    with _in_turn(active):
+        if active.pauses.since is not None:
+            try:
+                _capture_again(service, active, notify)
+            except Exception as exc:
+                LOG.warning("Couldn't resume id=%s: %s", active.capture_id, exc)
+                # Said wherever it was asked from: the user believes it is recording again.
+                notify("Still paused", f"The recording couldn’t go on: {exc}", urgency="critical")
+                raise
+            if active.clock is not None:
+                active.clock.resume()
+            active.pauses.end()
+            away = active.pauses.gaps[-1]["seconds"]
+            LOG.info("Capture resumed id=%s away_s=%.1f", active.capture_id, away)
+            service._write_sidecar(active)
+            publish(service._recording_state())
+    return service.status()
+
+
+def _stop_capturing(service: Any, active: Any) -> float:
+    """Let go of the microphone and the call's sound: the seconds recorded so far."""
+
+    if active.clock is not None:
+        active.clock.pause()  # first, or it counts the moment the recorder takes to stop
+    try:
+        return service.recorder.pause()
+    except Exception as exc:
+        if not service.recorder.paused:
+            if active.clock is not None:
+                active.clock.resume()
+            raise
+        # Nothing is captured any more, whatever went wrong after (a full disk, as the file's
+        # part was finished). To go on saying that it records would be the worse mistake.
+        LOG.warning("Paused id=%s, but: %s", active.capture_id, exc)
+        from .store import _wav_seconds
+
+        return _wav_seconds(active.path) or 0.0
+
+
+def _pausable(service: Any) -> Any:
+    active = service.active
+    if active is None or service._finishing is not None:
+        raise ValueError("Nothing is being recorded")
+    if active.mode not in PAUSABLE:
+        raise ValueError("Only a meeting or a voice note can be paused")
+    return active
+
+
+@contextlib.contextmanager
+def _in_turn(active: Any) -> Iterator[None]:
+    """After the pause, resume or stop asked for before; nothing is done after a stop."""
+
+    with active.pauses.changing:
+        if active.pauses.over:
+            raise ValueError("Nothing is being recorded")
+        yield
+
+
+def _capture_again(service: Any, active: Any, notify: Callable[..., None]) -> None:
+    """Open the microphone a recording started now would open, at the rate the file has; the
+    system's own when that one was unplugged meanwhile, as at the start."""
+
+    from .audio import DEFAULT_MICROPHONE, AudioError  # not for whoever only reads transcripts
+
+    recorder = service.recorder
+    saved = getattr(recorder, "config", None)
+
+    def on(microphone: str) -> None:
+        if saved is not None:
+            recorder.config = replace(
+                service.config.audio,
+                microphone=microphone,
+                sample_rate=active.sample_rate,
+                channels=active.channels,
+            )
+        try:
+            recorder.resume()
+        finally:
+            if saved is not None:
+                recorder.config = saved
+
+    microphone = service._recording_microphone()
+    try:
+        on(microphone)
+    except AudioError:
+        if not service._microphone_gone(microphone):
+            raise
+        on(DEFAULT_MICROPHONE)
+        LOG.warning("%s isn't connected; recording with the system default", microphone)
+        notify("Using the system default microphone", f"{microphone} isn’t connected")
+
+
+def remind(active: Any, now: float, notify: Callable[..., None]) -> None:
+    """Say once that a recording is still paused: a call can go on unrecorded for an hour
+    because someone forgot. The service calls it about once a second while it is paused."""
+
+    pauses = active.pauses
+    if pauses.since is None or pauses.reminded:
+        return
+    away = now - pauses.since.timestamp()
+    if away < REMIND_SECONDS:
+        return
+    pauses.reminded = True
+    what = "voice note" if active.mode == "note" else "meeting"
+    notify(
+        f"Your {what} is still paused",
+        f"Nothing has been recorded for {spoken_length(away)}. Resume it, or stop to save it.",
+    )

@@ -21,7 +21,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from . import cleanup, exports, files, gnome_window, notefile, outbound, shadow
+from . import cleanup, exports, files, gnome_window, notefile, outbound, pauses, shadow
 from .calendars import masked
 from .config import option_values, switch_values
 from .llm import notes_providers
@@ -67,6 +67,9 @@ VALID_MODES = {"dictation", "note", "meeting"}
 MEETING_COMMANDS = {
     "/api/meeting/start": "record_meeting",
     "/api/meeting/stop": "stop",
+    # The meeting or voice note being recorded: capture nothing, and go on again.
+    "/api/meeting/pause": "pause",
+    "/api/meeting/resume": "resume",
     # A call that dropped and came back: join this meeting onto the one just before it.
     "/api/meeting/join": "join_parts",
     "/api/meeting/notes": "meeting_notes",
@@ -1713,17 +1716,19 @@ def _bounded_int(value: str, *, default: int, lower: int, upper: int) -> int:
 
 
 def _for_window(metadata: dict[str, object]) -> dict[str, object]:
-    """Metadata without what the window never shows: word times and voiceprints."""
+    """Metadata without what the window never shows (word times and voiceprints), its lines
+    marked where the recording was paused."""
 
     segments, voices = metadata.get("segments"), metadata.get("voices")
     if not isinstance(segments, list) and not isinstance(voices, dict):
         return metadata
     out = dict(metadata)
     if isinstance(segments, list):
-        out["segments"] = [
+        lines = [
             {k: v for k, v in s.items() if k != "words"} if isinstance(s, dict) else s
             for s in segments
         ]
+        out["segments"] = pauses.marked(lines, metadata.get("pauses"))
     if isinstance(voices, dict):
         out["voices"] = {
             key: {k: v for k, v in value.items() if k != "embedding"}

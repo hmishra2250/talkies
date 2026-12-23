@@ -805,10 +805,14 @@ html[data-skin="gnome"] .mtg > div > .sh:first-child, html[data-skin="gnome"] [d
   .ln.v4 .who { color: #8fb8f0; }
   .ln.v5 .who { color: #d8cc5c; }
 }
+/* Where the recording was paused, between the lines said before it and after. */
+.ln-gap { margin: 2px 0; display: flex; align-items: center; gap: 10px; font-size: 12px; line-height: 16px; color: var(--ink2); }
+.ln-gap::before, .ln-gap::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
 .det .lines { max-height: none; overflow: visible; margin: 12px 0 16px; }
 .det .ln { grid-template-columns: 84px minmax(0, 1fr); }
 .clock { display: inline-flex; align-items: center; color: var(--ink2); font-variant-numeric: tabular-nums; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--aqua); display: inline-block; margin-right: 8px; }
+.live-dot.off { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink2); }
 .speakers { margin: 0 0 16px; display: grid; gap: 6px; }
 .speakers .vrow { grid-template-columns: 84px minmax(70px, auto) minmax(120px, 200px); align-items: center; margin: 0; }
 .speakers .vrow .who { padding-top: 0; }
