@@ -480,7 +480,7 @@ def test_the_example_is_cleaned_as_a_dictation_of_it_is(talkies) -> None:
 
 
 def test_talkies_mode(talkies, monkeypatch, capsys) -> None:
-    monkeypatch.setattr(cli, "send_request", talkies.handle)
+    monkeypatch.setattr(cli, "send_request", lambda request, **_how: talkies.handle(request))
     _set(talkies, "Exact", kinds=["code"], apps=["Notion"])
     assert cli.main(["mode", "exact"]) == 0
     assert capsys.readouterr().out == "Exact for your next dictation.\n"

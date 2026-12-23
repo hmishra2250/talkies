@@ -19,6 +19,7 @@ from talkies.importers import move
 READS = {
     "status": "status",
     "transform": "status",
+    "mode": "modes",
     "speakers": "voices",
     "speakers 4": "voices",
     "speakers --people": "people",
@@ -42,6 +43,9 @@ ASKS = [line for line, asked in READS.items() if asked]
 # The same commands, told to do something: these may start it, as may the rest of ACTS.
 CHANGES = [
     "transform Formal",
+    "mode Exact",
+    "mode --clear",
+    "mode Exact --default",
     "speakers --name them-2=Priya",
     "speakers --again",
     "speakers --forget Priya",

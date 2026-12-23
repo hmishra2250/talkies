@@ -759,6 +759,7 @@ def only_reads(args: argparse.Namespace) -> bool:
         or (command == "folders" and action in {None, "list"})
         or (command == "templates" and action in {None, "list", "show"})
         or (command == "transform" and not " ".join(args.name).strip())
+        or (command == "mode" and not (" ".join(args.name).strip() or args.clear or args.default))
         or (command == "speakers" and not (args.name or args.again or args.forget is not None))
         or (command == "chat" and args.show)
         or (command == "context" and args.print)
@@ -1683,7 +1684,7 @@ def _mode(name: str, *, clear: bool = False, default: bool = False) -> int:
         else:
             print(f"{response.get('next') or name} for your next dictation.")
         return 0
-    response = send_request({"command": "modes"})
+    response = ask_running({"command": "modes"})
     if not response.get("ok"):
         return print_response(response, quiet=False)
     for entry in response.get("modes") or []:
