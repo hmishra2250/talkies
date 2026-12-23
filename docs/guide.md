@@ -219,6 +219,11 @@ History:
   show a stray character where the words should be. Talkies can only tell when it puts your
   clipboard back afterwards.
 
+One gap remains: Talkies looks which window is in front right before it presses the paste key, but
+on X11 the key arrives about 0.02 seconds later. If another window comes to the front in that
+moment, the words can land there. Talkies looks again afterwards, and then says "Check it was
+pasted" and leaves them on the clipboard as well.
+
 If a dictation can't be saved in History (the disk is full, say, or another program holds the
 database for more than a few seconds), it is pasted all the same, and saved after that if it can
 be by then. If not, Talkies says "Pasted, but not in History" and why, and keeps the sound,
