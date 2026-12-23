@@ -9,7 +9,15 @@ from pathlib import Path
 
 import pytest
 
-from talkies.edit_contract import CORRECT, FREE, REWORD, TIDY, Contract, contract_for
+from talkies.edit_contract import (
+    CORRECT,
+    FREE,
+    REWORD,
+    TIDY,
+    Contract,
+    contract_for,
+    edits_for,
+)
 from talkies.edit_guard import check, is_code, judge, unmarked
 
 PAIRS = [
@@ -447,6 +455,18 @@ def test_how_often_an_unseen_prompt_is_misread() -> None:
 )
 def test_where_it_is_about_tidying_only_an_order_frees_the_model(instruction, free) -> None:
     assert contract_for(instruction).free is free
+
+
+def test_an_instruction_the_user_says_only_edits_is_never_free() -> None:
+    # The guess names a poem as something to write; the user knows better, and what the
+    # instruction asks for besides still counts.
+    assert contract_for("Translate this poem to Hindi").translate
+    both = "Translate it to Hindi and answer the question in it"
+    assert contract_for(both) == FREE and edits_for(both).translate
+    assert check("the bus leaves at 7:40", "बस 7:40 पर निकलती है।", edits_for(both)).ok
+    assert edits_for("Write a reply saying yes") == REWORD
+    assert edits_for("Fix spelling and grammar.") == CORRECT
+    assert not any(edits_for(prompt["prompt"]).free for prompt in PROMPTS)
 
 
 def test_a_prompt_that_asks_for_something_new_gets_it() -> None:
