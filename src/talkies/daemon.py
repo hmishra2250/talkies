@@ -744,11 +744,11 @@ class MeetingEngine:
         words = getattr(current, "transcribe_words", None)
         return words(samples, careful=careful) if words else current.transcribe_samples(samples)
 
-    def close(self) -> None:
-        """Lets go of the model made for meetings, never dictation's."""
+    def close(self) -> threading.Thread | None:
+        """Lets go of the model made for meetings, never dictation's. As the engine's own close:
+        a thread to wait for, when it ends on one."""
 
-        if not self.failure:
-            self._engine.close()
+        return None if self.failure else self._engine.close()
 
 
 class TalkiesService:
@@ -1266,7 +1266,7 @@ class TalkiesService:
             return False
         # stop() clears self.active before transcribing: until its recording is saved, the
         # operation lock and _finishing say that a transcription is on its way.
-        if not self._model_idle() or self._finishing is not None:
+        if not self._model_idle() or self._finishing:
             return False
         if self._writing_up or self._separating:
             return False
@@ -1281,13 +1281,14 @@ class TalkiesService:
         """Free the memory of a speech model nothing has used for a while; whether it did.
 
         New, unloaded transcribers take the place of the loaded ones, under the operation lock,
-        so no recording can be holding one that is let go. The old ones are closed after it: a
-        key pressed meanwhile starts recording at once, and loads the new one as it speaks."""
+        so no recording can be holding one that is let go. The old ones are closed after it, on
+        a thread of their own: a key pressed meanwhile starts recording at once, and loads the new
+        one as it speaks, and the thread that calls this goes on answering commands."""
 
         if not self.should_release_model(now) or not self._operation_lock.acquire(blocking=False):
             return False
         try:
-            if self.active is not None or self._finishing is not None:  # one began since
+            if self.active is not None or self._finishing:  # one began since
                 return False
             old = [self._replace_transcriber()]
             with self._meeting_lock:
@@ -1296,16 +1297,23 @@ class TalkiesService:
                     self._meeting = None
         finally:
             self._operation_lock.release()
+        threading.Thread(
+            target=self._close_idle, args=(old,), name="talkies-release", daemon=True
+        ).start()
+        return True
+
+    @staticmethod
+    def _close_idle(engines: list[Any]) -> None:
         started = time.perf_counter()
-        for engine in old:
+        while engines:
             try:
-                engine.close()
+                ending = engines.pop().close()
+                if ending is not None:  # a model in a process of its own: until that has ended
+                    ending.join()
             except Exception:  # noqa: BLE001 - only letting go of it
                 LOG.debug("Closing an idle speech model", exc_info=True)
-        del old, engine
         gc.collect()
         LOG.info("Released the idle speech model's memory in %.1f s", time.perf_counter() - started)
-        return True
 
     def prune_audio_if_due(self, now: float | None = None) -> None:
         current_time = now if now is not None else time.monotonic()
