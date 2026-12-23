@@ -71,6 +71,12 @@ MAY_IMPORT = {
     "speech_model.py": {"huggingface_hub": "inside outbound.download, and the cache's folder"},
     "transcriber.py": {"huggingface_hub": "looks in the cache"},
     "transforms.py": {"http.client": "an exception's name"},
+    "uninstall.py": {"huggingface_hub": "the cache's folder"},
+    "updater.py": {
+        "http.client": "an exception's name",
+        "urllib.request": "builds the request, and refuses a redirect away from GitHub; "
+        "outbound.urlopen sends it",
+    },
     "writeup.py": {
         "http.client": "a model server on this computer (is_loopback)",
         "socket": "hangs up on that server at the deadline",
@@ -127,6 +133,7 @@ MAY_START = {
     ("media.py", "osascript"): "mutes the speakers",
     ("project_names.py", "git"): "lists a repository's files and branches with no protocol "
     "allowed (protocol.allow=never) and no hook run, so it can't fetch",
+    ("updater.py", "open"): "the new Talkies.app",
     ("qwen.py", "uv"): "found here; run inside outbound.download (_install)",
 }
 # Where a cloud program is run by a path that was looked up, not by its name.
@@ -138,6 +145,8 @@ MAY_RUN_CLOUD = {
 
 # Every host named in the source, and what it is there for.
 HOSTS = {
+    "api.github.com": "updater.py, inside its trip",
+    "github.com": "the releases' page: outbound.open_target opens it, and the updater's downloads",
     "api.notion.com": "destinations.py, inside deliver's trip",
     "chatgpt.com": "ask_assistant opens it, inside its trip",
     "claude.ai": "ask_assistant opens it, inside its trip",

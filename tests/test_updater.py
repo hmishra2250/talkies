@@ -18,7 +18,8 @@ from pathlib import Path
 
 import pytest
 
-from talkies import update_flow, updater
+from talkies import companion, ledger, outbound, update_flow, updater
+from talkies.config import save_setting
 
 TEAM = "ABCDE12345"
 OLD, NEW = "0.1.0+400.g0a0a0a0a0", "0.1.0+412.g1b1b1b1b1"
@@ -109,6 +110,7 @@ def github() -> Iterator[GitHub]:
 @pytest.fixture(autouse=True)
 def own_folders(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("TALKIES_UPDATE_API", raising=False)
 
 
@@ -600,6 +602,58 @@ def test_the_window_checks_downloads_and_gets_the_command(github, service) -> No
     # A package is the administrator's to install, never Talkies'.
     _do(updates, "update_install")
     assert updates.state == "ready" and "command" in updates.snapshot()["error"]
+
+
+def test_what_github_was_asked_is_in_the_record_of_what_left(github, service) -> None:
+    data = b"the package"
+    name = f"talkies_{NEW}_amd64.deb"
+    github.publish(github.release(files={name: data}))
+    updates = service()
+    _do(updates, "update_check")
+    _do(updates, "update_check")
+    _do(updates, "update_download")
+    assert updates.summary()["state"] == "ready", updates.summary()
+    made = [(t["kind"], t["why"], t["state"], t["times"]) for t in ledger.trips()]
+    # A look is one row a day, counted; a download is one row, its checksums included.
+    assert made == [("fetched", "update_download", "done", 1), ("fetched", "update", "done", 2)]
+
+
+def test_never_send_anything_stops_updates_and_says_so(github, service) -> None:
+    github.publish(github.release(files={f"talkies_{NEW}_amd64.deb": b"the package"}))
+    updates = service()
+    _do(updates, "update_check")
+    asked = len(github.requests)
+    save_setting("behavior", "never_send", True)
+    _do(updates, "update_download")
+    assert updates.summary()["state"] == "available"
+    assert "GitHub wasn’t asked: “Never send anything” is on" in updates.summary()["error"]
+    _do(updates, "update_check")
+    assert updates.summary()["state"] == "failed" and "is on" in updates.summary()["error"]
+    # The daily check doesn't try, so the record doesn't fill with what was stopped.
+    stopped = [trip["times"] for trip in ledger.trips()]
+    updates.on["value"] = True
+    updates.clock.now += 2 * update_flow.DAY
+    assert updates.check_if_due() is False
+    assert [trip["times"] for trip in ledger.trips()] == stopped
+    assert len(github.requests) == asked
+
+
+def test_the_release_page_is_opened_by_the_service_and_written_down(
+    github, service, monkeypatch
+) -> None:
+    opened: list[str] = []
+    monkeypatch.setattr(companion, "open_target", opened.append)
+    github.publish(github.release(files={f"talkies_{NEW}_amd64.deb": b"the package"}))
+    updates = service()
+    _do(updates, "update_check")
+    assert _do(updates, "update_page")["ok"] is True
+    assert opened == [updates.snapshot()["release"]["page"]]
+    assert opened[0].startswith(updater.RELEASES_PAGE)
+    trip = ledger.trips()[0]
+    assert (trip["kind"], trip["who"], trip["why"]) == (outbound.OPENED, "GitHub", "update_page")
+    save_setting("behavior", "never_send", True)
+    answer = _do(updates, "update_page")
+    assert answer["ok"] is False and "Not opened" in answer["error"] and len(opened) == 1
 
 
 def test_a_refused_download_says_why_and_can_be_tried_again(github, service) -> None:

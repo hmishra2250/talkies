@@ -80,9 +80,7 @@ def plan(home: Path | None = None) -> Plan:
         made.program = [install.login_agent_path(), install.launch_agent_path()]
         if _ours(built):
             made.program.append(built)
-        made.last_step = (
-            f"Drag {app} to the Bin" if app else "Run: uv tool uninstall talkies-local"
-        )
+        made.last_step = f"Drag {app} to the Bin" if app else "Run: uv tool uninstall talkies-local"
         logs = home / "Library/Logs/talkies"
     else:
         units = home / ".config/systemd/user"

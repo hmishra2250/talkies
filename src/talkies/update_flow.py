@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import updater
+from . import outbound, updater
 from .config import state_dir
 from .platform import python_command
 
@@ -34,6 +34,7 @@ COMMANDS = {
     "update_cancel",
     "update_install",
     "update_copy",
+    "update_page",
 }
 OFFERED = {"available", "ready"}  # found something: the menu shows it rather than asking again
 BUSY = {"checking", "downloading", "installing"}
@@ -147,7 +148,20 @@ class Updates:
                 self._stop.set()
             elif command == "update_copy" and (text := self.snapshot()["command"]):
                 self._copy(text)
+            elif command == "update_page":
+                try:
+                    self._open_page()
+                except (OSError, RuntimeError) as exc:
+                    return {"ok": False, "error": str(exc), "update": self.snapshot()}
         return {"ok": True, "started": started, "update": self.snapshot()}
+
+    def _open_page(self) -> None:
+        """The release's page, in the browser: Talkies opens it, not the window, so that it is in
+        the record of what left this computer."""
+
+        release = self._found.release if self._found else None
+        page = release.page if release else updater.RELEASES_PAGE
+        outbound.open_target(page, outbound.Trip(outbound.OPENED, "GitHub", "update_page"))
 
     def _start(self, state: str, work: Callable[[], None], only_from: str = "") -> bool:
         with self._lock:
@@ -235,6 +249,8 @@ class Updates:
         notification only when there is a newer Talkies, once for each."""
 
         if not self._automatic() or self.state in BUSY or self.state == "ready":
+            return False
+        if outbound.never():  # the user chose that: nothing to try, or to say it was stopped
             return False
         last = self._remembered().get("checked_at")
         now = self._now()

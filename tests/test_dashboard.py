@@ -1102,7 +1102,7 @@ def test_settings_updates_steps_reach_the_service_only_when_clicked(tmp_path: Pa
     handle = start_dashboard(service, port=0, token=TOKEN)
     try:
         _read_json(f"{handle.url}api/update")
-        for step in ("check", "download", "cancel", "install", "copy"):
+        for step in ("check", "download", "cancel", "install", "copy", "page"):
             assert _send_json(f"{handle.url}api/update/{step}", "POST", {})["ok"] is True
         # A page elsewhere can't start one: the key and this origin, as for every write.
         bare = Request(f"{handle.url}api/update/install", data=b"{}", method="POST")
@@ -1117,6 +1117,7 @@ def test_settings_updates_steps_reach_the_service_only_when_clicked(tmp_path: Pa
         "update_cancel",
         "update_install",
         "update_copy",
+        "update_page",
     ]
 
 

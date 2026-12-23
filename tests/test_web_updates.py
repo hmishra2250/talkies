@@ -126,7 +126,8 @@ return { byHand, source, other, failed };
 """,
     )
     for shown in (result["byHand"], result["other"]):
-        assert 'href="https://github.com/hmishra2250/talkies/releases/tag/v0.2.0"' in shown
+        # Asked of the service, which writes down that a page was opened: never a link.
+        assert 'data-step="page">Release page' in shown and "href=" not in shown
         assert 'data-step="download"' not in shown and 'data-step="copy"' not in shown
     assert "isn’t signed with a Developer ID" in result["byHand"]
     assert "uv tool upgrade talkies-local &amp;&amp; talkies install" in result["source"]

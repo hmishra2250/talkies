@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import build, macos_bundle, package
+from . import build, macos_bundle, outbound, package
 from .config import state_dir
 
 REPOSITORY = "hmishra2250/talkies"
@@ -80,6 +80,7 @@ class Source:
     api: str = f"https://api.github.com/repos/{REPOSITORY}/releases?per_page=30"
     hosts: tuple[str, ...] = ("api.github.com", "github.com", ".githubusercontent.com")
     scheme: str = "https"
+    name: str = "GitHub"  # in the record of what left this computer
 
     def allows(self, url: str) -> bool:
         try:
@@ -99,7 +100,7 @@ def source(environ: dict[str, str] | None = None) -> Source:
     address = (os.environ if environ is None else environ).get("TALKIES_UPDATE_API", "").strip()
     if not address:
         return Source()
-    local = Source(address, ("127.0.0.1", "localhost"), "http")
+    local = Source(address, ("127.0.0.1", "localhost"), "http", "a test server")
     if not local.allows(address):
         raise UpdateError("TALKIES_UPDATE_API is for a test server at http://127.0.0.1 only")
     return local
@@ -117,15 +118,30 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 
 
 @contextlib.contextmanager
+def _trip(where: Source, why: str) -> Iterator[None]:
+    """Around whatever GitHub is asked for one purpose: it is written in the record of what left
+    this computer, or, with "Never send anything" on, doesn't happen (outbound.py). ``why``:
+    "update" for a look (a row a day, counted), "update_download" for a download."""
+
+    trip = outbound.Trip(outbound.FETCHED, where.name, why, daily=why == "update")
+    try:
+        with outbound.leave(trip):
+            yield
+    except outbound.NotRecorded as exc:
+        raise UpdateError(str(exc)) from None
+    except outbound.Blocked:
+        raise UpdateError(f"GitHub wasn’t asked: {outbound.SWITCH}") from None
+
+
+@contextlib.contextmanager
 def _fetching(url: str, where: Source, accept: str = "application/octet-stream") -> Iterator[Any]:
     if not where.allows(url):
         raise Refused(f"{urlsplit(url).hostname or 'That address'} isn’t where Talkies’ files are")
-    opener = urllib.request.build_opener(_Redirects(where))
     # "Talkies" and nothing else: no version, system or identifier. GitHub refuses a request
     # with no User-Agent at all.
     request = urllib.request.Request(url, headers={"User-Agent": "Talkies", "Accept": accept})
     try:
-        with opener.open(request, timeout=TIMEOUT) as response:
+        with outbound.urlopen(request, timeout=TIMEOUT, handlers=(_Redirects(where),)) as response:
             yield response
     except urllib.error.HTTPError as exc:
         if exc.code in {403, 429}:
@@ -349,7 +365,8 @@ def check(
 ) -> Found:
     """Ask for the list of releases and compare. ``team``: the running app's Apple team."""
 
-    raw = _read(where.api, where, MAX_LIST_BYTES, "application/vnd.github+json")
+    with _trip(where, "update"):
+        raw = _read(where.api, where, MAX_LIST_BYTES, "application/vnd.github+json")
     try:
         listed = json.loads(raw)
     except ValueError:
@@ -432,8 +449,26 @@ def download(
     asset, offered = held
     if not 0 < asset.size <= MAX_DOWNLOAD_BYTES:
         raise Refused(f"GitHub gives no usable size for {asset.name}")
+
+    def verify(image: Path) -> None:
+        if install.kind == "app":
+            with mounted(image) as volume:
+                verify_app(volume / "Talkies.app", str(team), offered)
+
+    with _trip(where, "update_download"):
+        return _fetch(release, asset, where, folder or updates_dir(), verify, progress, stopped)
+
+
+def _fetch(
+    release: Release,
+    asset: Asset,
+    where: Source,
+    folder: Path,
+    verify: Callable[[Path], None],
+    progress: Callable[[int, int], None],
+    stopped: Callable[[], bool],
+) -> Path:
     wanted = expected_checksum(release, asset, where)
-    folder = folder or updates_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     final = folder / asset.name
     part = folder / f".{asset.name}.part"
@@ -462,9 +497,7 @@ def download(
             raise Refused(f"The download isn’t the size GitHub gives for {asset.name}")
         if digest.hexdigest() != wanted:
             raise Refused(f"The download doesn’t match its checksum in {CHECKSUMS}")
-        if install.kind == "app":
-            with mounted(part) as volume:
-                verify_app(volume / "Talkies.app", str(team), offered)
+        verify(part)
         part.replace(final)
     finally:
         part.unlink(missing_ok=True)

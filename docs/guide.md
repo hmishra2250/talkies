@@ -1387,7 +1387,8 @@ Talkies' folders are private to your account (0700, files 0600). The window's da
 `talkies update` in a terminal) asks GitHub which releases there are and shows what changed.
 Nothing asks by itself unless you turn on **Checks for updates once a day**, which is off. GitHub
 then sees this computer's network address, as any website does; nothing about you or your
-recordings is sent.
+recordings is sent. Each look and each download is listed under **What left this computer**, and
+**Never send anything** stops both.
 
 When there is a newer Talkies, what comes next depends on how you installed it:
 
@@ -1407,7 +1408,8 @@ preview releases too.
 `talkies uninstall` takes Talkies out of your account: the background service or login item, the
 keyboard shortcuts it added to GNOME, the app a source install built, and the helpers it made for
 itself. `talkies uninstall --dry-run` only lists what would go and stay. It refuses while something
-is being recorded or saved, and ends by naming the last step, which it can't do itself:
+is being recorded or saved, and ends by naming the last step, which it can't do itself.
+If you connected an AI assistant, disconnect it first (`talkies mcp install claude-code --remove`).
 
 | Installed from | Last step |
 | --- | --- |

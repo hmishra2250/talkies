@@ -90,7 +90,7 @@ MEETING_COMMANDS = {
     "/api/note/start": "record_note",
     "/api/note/stop": "stop_note",
 }
-UPDATE_STEPS = ("check", "download", "cancel", "install", "copy")  # update_flow.COMMANDS
+UPDATE_STEPS = ("check", "download", "cancel", "install", "copy", "page")  # update_flow.COMMANDS
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 # Every /api/ request carries the dashboard's key for this launch of the daemon in this header
 # (the health check's public answer aside). Loopback TCP has no per-user boundary: without it,

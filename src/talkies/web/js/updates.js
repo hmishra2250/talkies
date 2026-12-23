@@ -89,7 +89,7 @@ function updateRows() {
 function newerRows(update, row) {
   const { state, release, command, by_hand: byHand } = update;
   const size = sizeLabel(release.size);
-  const page = `<a class="btn" href="${esc(release.page)}" target="_blank" rel="noopener">Release page</a>`;
+  const page = updateButton("page", "Release page");
   const error = update.error ? `<span class="s err" role="alert">${esc(update.error)}.</span>` : "";
   const copyRow = (title, detail) =>
     row(title, detail, updateButton("copy", "Copy"), `<code class="cmd">${esc(command)}</code>${error}`);
