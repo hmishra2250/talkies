@@ -5,6 +5,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .spoken_marks import keep_mentions, release
+
 # The letters and vowel signs of Devanagari and the other Indic scripts, without the danda (।)
 # and double danda (॥), their full stops. Python's \w leaves out the vowel signs (मैंने is
 # "म", "न" to it), so a word boundary would fall inside a Hindi word.
@@ -18,33 +20,18 @@ SPOKEN_COMMANDS = (
     (re.compile(r"\b(?:new paragraph|skip a line)\b[,.]?", re.IGNORECASE), "\n\n"),
     (re.compile(r"\b(?:new line|next line|line break)\b[,.]?", re.IGNORECASE), "\n"),
 )
-# A layout word used as a noun is content, not a command: "put a new line in the sign-in
-# sheet", "start a new paragraph at clause four", "the line break inside the field". A command
-# is said bare, so a determiner just before it means the thing, not the key press.
-_LAYOUT_AS_WORD = re.compile(
-    r"\b(?:a|an|the|another|each|every|no|any|this|that|its|their|our|your|my|his|her"
-    r"|extra|blank|empty|single|double|per)\s+$",
-    re.IGNORECASE,
-)
-# "New Line Cinema", "New Line is the poetry night": a name, capitalised as one and running on
-# into the sentence. The command is followed by a pause or by the next line's words.
-_LAYOUT_NAME = re.compile(r"(?:New Line|Next Line|Line Break|New Paragraph)(?= [A-Za-z])")
 
 
 def spoken_layout(text: str) -> str:
-    """ "Dear Sam new line thanks" -> "Dear Sam\nthanks", unless the words are a noun or a
-    name in the sentence ("a new line", "New Line Cinema")."""
+    """ "Dear Sam new line thanks" -> "Dear Sam\nthanks", unless the words are a noun, a name or
+    a mention in the sentence ("a new line", "New Line Cinema"; see spoken_marks.py)."""
 
+    return release(_write_layout(keep_mentions(text)))
+
+
+def _write_layout(text: str) -> str:
     for pattern, replacement in SPOKEN_COMMANDS:
-
-        def apply(match: re.Match[str], replacement: str = replacement, text: str = text) -> str:
-            if _LAYOUT_AS_WORD.search(text[: match.start()]):
-                return match.group(0)
-            if _LAYOUT_NAME.match(text, match.start()):
-                return match.group(0)
-            return replacement
-
-        text = pattern.sub(apply, text)
+        text = pattern.sub(replacement, text)
     return text
 
 
@@ -78,21 +65,6 @@ _MARKS = {
     "close parenthesis": ")",
     "em dash": "\u2014",
 }
-# "the trial period", "a comma splice", "my colon": the word, not the mark.
-_AS_WORD = re.compile(
-    r"(?:\b(?:the|a|an|this|that|each|every|per|same|whole|entire|my|your|his|her|our|their"
-    r"|its|grace|trial|time|waiting|cooling|billing|notice|rest|free|probation|probationary"
-    r"|first|second|third|last|next|sigmoid|transverse|trailing|leading|extra|missing|stray"
-    r"|oxford|serial|final)\s+)$",
-    re.IGNORECASE,
-)
-# "ends in dot dot dot", "a list without commas": after these the word is a thing. Not "log in
-# period" (a verb's own "in"), and not question and exclamation marks, which may follow one:
-# "Where is it from question mark".
-_AFTER_PREPOSITION = re.compile(
-    r"\b(?:with|without|of|than|(?:ends?|ended|ending|starts?|started|starting)\s+in)\s+$",
-    re.IGNORECASE,
-)
 _SPOKEN_MARK = re.compile(
     r"[ \t]*[,.;:!?…]*[ \t]*\b("
     + "|".join(sorted(_MARKS, key=len, reverse=True))
@@ -102,23 +74,30 @@ _SPOKEN_MARK = re.compile(
 _OPENING = {"\u201c", "("}
 
 
-def spoken_punctuation(text: str) -> str:
-    """ "Hello comma how are you question mark" -> "Hello, how are you?" """
+# A space left before a mark, once the words between are gone. Not the space before ".env", ":wq"
+# or "..", nor around the dot of "git add . and commit".
+_LOOSE_MARK = re.compile(
+    r"[ \t]+(?=(?:[,;:!?…\u201d)]|\.\.\.|\.(?!\.))(?:$|[,.;:!?…\"'\u201d\u2019)\]]|\s))"
+    r"(?!\.[ \t]+[a-z])"
+)
 
+
+def spoken_punctuation(text: str) -> str:
+    """ "Hello comma how are you question mark" -> "Hello, how are you?", where the word is
+    said as a command and not talked about (spoken_marks.py)."""
+
+    return release(_write_marks(keep_mentions(text)))
+
+
+def _write_marks(text: str) -> str:
     out: list[str] = []
     position = 0
     capitalise = False
     for match in _SPOKEN_MARK.finditer(text):
-        word = match.group(1).lower()
         before = text[position : match.start()]
-        if _AS_WORD.search(text[: match.start(1)]) or (
-            not word.startswith(("question", "exclamation"))
-            and _AFTER_PREPOSITION.search(text[: match.start(1)])
-        ):
-            continue
         if capitalise:
             before = _capitalise_first(before)
-        mark = _MARKS[word]
+        mark = _MARKS[match.group(1).lower()]
         out.append(before)
         if mark in _OPENING:
             out.append(" " + mark)
@@ -134,10 +113,7 @@ def spoken_punctuation(text: str) -> str:
             out.append(" ")
     tail = text[position:]
     out.append(_capitalise_first(tail) if capitalise else tail)
-    value = "".join(out)
-    value = re.sub(r"^\s+", "", value)
-    value = re.sub(r"[ \t]+([,.;:!?…\u201d)])", r"\1", value)
-    return value
+    return _LOOSE_MARK.sub("", re.sub(r"^\s+", "", "".join(out)))
 
 
 def _capitalise_first(text: str) -> str:
@@ -171,7 +147,7 @@ def remove_fillers(text: str) -> str:
         _CAPITAL, ""
     )
     value = re.sub(r"[ \t]{2,}", " ", value)
-    value = re.sub(r"[ \t]+([,.!?;:])", r"\1", value)
+    value = _LOOSE_MARK.sub("", value)
     value = re.sub(r",([.!?])", r"\1", value)
     value = re.sub(r"(^|\n)[ \t]+", r"\1", value)
     # "Um." alone was only a hesitation: no stray full stop is left behind.
@@ -335,7 +311,7 @@ def remove_verbal_tics(text: str) -> str:
     value = re.sub(_CAPITAL + r"[\s,]*(\w)?", lambda m: (m.group(1) or "").upper(), value)
     value = value.replace(_CAPITAL, "")
     value = re.sub(r"[ \t]{2,}", " ", value)
-    value = re.sub(r"[ \t]+([,.!?;:])", r"\1", value)
+    value = _LOOSE_MARK.sub("", value)
     value = re.sub(r",([.!?])", r"\1", value)
     value = re.sub(r",{2,}", ",", value)
     value = re.sub(r"(^|\n)[ \t]+", r"\1", value)
@@ -555,6 +531,17 @@ _SUBMIT = re.compile(
 )
 
 
+# "Please do not press enter", "it closes when I press enter", "the words press enter": about
+# the key, said straight on. A send nobody asked for is worse than one said again.
+_ABOUT_RETURN = re.compile(
+    r"(?:\b(?:not|never|to|dont|didnt|doesnt|wont|cant|shouldnt|cannot|i|you|we|they|he|she|it"
+    r"|who|someone|somebody|users?|people|can|could|should|must|may|might|will|would|when|if|after"
+    r"|before|or|by|the|a|an|words?|say|says|said|saying|type|types|phrase|command|called|named"
+    r"|labelled|labeled|reads|literal|literally|always|only)|n['’]t|['’](?:ll|d|ve))$",
+    re.IGNORECASE,
+)
+
+
 def take_submit_command(text: str) -> tuple[str, bool]:
     """The text without a closing "press enter", and whether it was there."""
 
@@ -562,12 +549,8 @@ def take_submit_command(text: str) -> tuple[str, bool]:
     if not match:
         return text, False
     kept = text[: match.start()]
-    # "Please do not press enter", "remember to press enter": words about the key, said
-    # straight on, not the command.
     said_straight_on = not re.match(r"[\s,.;:!?…]*", match.group(0)).group(0).strip()
-    if said_straight_on and re.search(
-        r"(?:\b(?:not|never|to|dont|didnt|doesnt|wont|cant|shouldnt)|n['’]t)$", kept, re.I
-    ):
+    if said_straight_on and _ABOUT_RETURN.search(kept):
         return text, False
     # Keep the sentence's own full stop: "Thanks. Press enter." -> "Thanks."
     trailing = match.group(0)
@@ -1383,7 +1366,8 @@ def normalize_text(
     if tics:
         value = remove_verbal_tics(value)
     if spoken_commands:
-        value = spoken_layout(spoken_punctuation(value))
+        # Which marks are only talked about is settled first, on the sentence as it was said.
+        value = release(_write_layout(_write_marks(keep_mentions(value))))
     if lists:
         value = "\n".join(format_lists(line) for line in value.split("\n"))
     for source, target in (replacements or {}).items():

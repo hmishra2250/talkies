@@ -78,11 +78,14 @@ choose Automatic.
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
   "comma", "period" (or "full stop"), "question mark", "exclamation point", "colon", "semicolon",
-  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot". "The trial period",
-  "a comma splice", "the trailing comma", "ends in dot dot dot", "put a new line under each
-  name" and "New Line Cinema" stay words.
+  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot".
+- Talk about a mark and it stays a word: "explain the word comma", "split on comma", "replace
+  comma with semicolon", "comma separated", "the trailing comma", "the trial period", "put a new
+  line under each name". "After that comma we left" still gets its comma. When Talkies reads you
+  wrong, say "literal" first: "literal comma" is always the word.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
-  to send a chat message.
+  to send a chat message. "It closes when I press enter" and "the words press enter" are
+  sentences about the key: they are written, and nothing is sent.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
   yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
