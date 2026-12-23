@@ -6,7 +6,7 @@
    ?shell=native and draw the sidebar, the header and the gradient themselves. The page posts
    them everything they show:
      page, counts (formatted, "1,900"), status {state, title, detail}, title, subtitle,
-     back (a detail page: the shell shows Back, which calls goBack()),
+     back (a detail page, or What left this computer: the shell shows Back, which calls goBack()),
      tools (controls for the shell's toolbar, Mac only: GNOME keeps them in the page),
      gradient ("rich" | "subtle" | "off");
    and, on their own, {toast: {text, tone}} in place of the page's toast. */
@@ -42,7 +42,7 @@ function nativeSync() {
     status: S.status || {},
     title: headerTitle(),
     subtitle: pageSubtitle(),
-    back: Boolean(reading()),
+    back: Boolean(reading()) || S.page === "left",
     tools: (mac() && toolSpec()) || {},
     gradient: gradient(),
   });
@@ -178,7 +178,7 @@ function renderHeader() {
   nodes.pageSub.textContent = pageSubtitle();
   nodes.pageSub.hidden = !nodes.pageSub.textContent;
   const item = reading();
-  nodes.toolbarLeft.innerHTML = item
+  nodes.toolbarLeft.innerHTML = item || S.page === "left"
     ? `<button type="button" class="icon-btn" data-action="reading-back" aria-label="Back" title="Back">${svg("back")}</button>`
     : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`;
   renderTools();

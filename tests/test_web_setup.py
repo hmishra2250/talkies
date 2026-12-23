@@ -108,6 +108,37 @@ return { skipped, reopened, after: Boolean(region("setup")) };
     assert result["after"] is False
 
 
+def test_after_a_restart_the_window_loads_the_page_again(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        SETUP
+        + """
+setup.access[0].state = setup.access[1].state = "allowed";
+setup.talk_key.needs_restart = true;
+await open();
+const reloads = () => H.posted.filter((m) => m.reload).length;
+const restart = async () => {
+  click({ action: "setup-restart" });
+  await H.advance(0);
+  const waiting = part("step-main").includes("Restarting…");
+  await H.advance(1000);
+  return waiting;
+};
+const waiting = await restart();
+const before = reloads();
+// The new service's key is another one, which this page doesn't have.
+H.routes["/api/setup"] = () => ({ ok: false, error: "Open Talkies again", auth: "stale" });
+H.statuses["/api/setup"] = 403;
+await H.advance(1000);
+return { waiting, before, after: reloads(), sent: H.sent("/api/setup/restart").length,
+  restarting: S.restarting };
+""",
+        search="?shell=native",
+    )
+    assert result["waiting"] is True and result["before"] == 0
+    assert result["after"] == 1 and result["sent"] == 1 and result["restarting"] is False
+
+
 def test_any_step_can_be_done_first_and_continue_goes_to_one_still_to_do(tmp_path: Path) -> None:
     result = run_page(
         tmp_path,

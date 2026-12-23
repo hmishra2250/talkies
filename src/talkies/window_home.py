@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from . import brief, meeting_recall, retention
+from .platform import IS_MACOS
 
 # What the page asks for: path -> daemon command.
 READS = {
@@ -61,13 +62,35 @@ def _ask_to_paste(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
     return service.first_run.ask_to_paste()
 
 
-def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
-    if service.active or service._operation_lock.locked():
-        raise ValueError("Talkies is recording or transcribing: restart it when that’s done")
+def busy_with(service: Any) -> str:
+    """What a restart would cut short, as the page says it; "" when there is nothing."""
+
+    if not service.idle:
+        return "Talkies is recording or transcribing: restart it when that’s done"
     if service.download.running:
-        raise ValueError("The speech model is still downloading: restart Talkies when it’s here")
+        return "The speech model is still downloading: restart Talkies when it’s here"
     if service._writing_up or service._separating:
-        raise ValueError("Talkies is still working on a meeting: restart it when that’s done")
+        return "Talkies is still working on a meeting: restart it when that’s done"
+    if service.questions.waiting:
+        return "A coding agent is waiting for your answer: restart Talkies after it"
+    return ""
+
+
+def _app_running() -> bool:
+    """Whether the Mac's menu bar app is there: it starts the service again when it ends."""
+
+    if not IS_MACOS:
+        return False
+    from .macos_app import app_running
+
+    return app_running()
+
+
+def _restart(service: Any, _request: dict[str, Any]) -> dict[str, Any]:
+    if why := busy_with(service):
+        raise ValueError(why)
+    if not _app_running():  # nothing would start Talkies again
+        raise ValueError("Run “talkies restart” in a terminal")
     service.restart_requested = True
     return {"ok": True}
 

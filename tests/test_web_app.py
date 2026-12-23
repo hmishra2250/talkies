@@ -2035,3 +2035,166 @@ return { shown, saved: server.notes };
     )
     assert result["shown"] == "- agenda\n\n- Assistant: pricing agreed"
     assert result["saved"] == "- agenda\n\n- Assistant: pricing agreed\n- mine"
+
+
+LEFT = """
+const place = (who, kind, extra = {}) =>
+  ({ who, kind, stopped: false, count: 1, last: "2026-12-20T09:00:00+00:00", ...extra });
+const trip = (id, who, extra = {}) => ({
+  id, who, kind: "sent", via: "", why: "write_up", what: "", words: 12, times: 1, state: "done",
+  at: "2026-12-20T09:00:00+00:00", until: "2026-12-20T09:00:00+00:00", items: [], ...extra,
+});
+let left = {
+  since: "2026-12-01T10:00:00+00:00", set_aside: false, never: false, left: 0, places: [],
+};
+let trips = [];
+H.routes["/api/left"] = () => ({ ok: true, ...left, trips, more: false });
+const switches = () => ({ switches: { never_send: left.never } });
+H.routes["/api/settings"] = () => ({ ok: true, settings: switches() });
+H.routes["/api/options"] = ({ body }) => {
+  left = { ...left, never: body.value };
+  return { ok: true, settings: switches() };
+};
+const text = () => nodes.page.innerHTML.replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ");
+"""
+
+
+def test_what_left_says_nothing_since_when_and_what_it_cant_see(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+await refreshAll();
+go("settings");
+await H.advance(0);
+const settings = text();
+go("left");
+await H.advance(0);
+return { settings, page: text(), title: headerTitle(), line: leftLine() };
+""",
+    )
+    assert "Nothing of yours has left this Mac since" in result["settings"]
+    assert "Nothing Nothing you said, wrote or recorded has left this Mac since" in (result["page"])
+    assert "2026" in result["page"] and "What left </h2>" not in result["page"]
+    assert "What an assistant does next" in result["page"]
+    assert "What you dictate into an app" in result["page"]
+    assert result["title"] == "What left this Mac"
+    assert 'data-page-link="left"' in result["line"]  # Home's
+
+
+def test_what_left_lists_each_trip_with_its_item_and_how_it_ended(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+left = {
+  ...left, left: 2,
+  places: [place("Slack", "sent", { count: 2 }), place("Hugging Face", "fetched")],
+};
+const made = "2026-12-20T08:00:00+00:00";
+trips = [
+  trip(3, "Slack", { why: "send_to", what: "notes", via: "Team", state: "blocked" }),
+  trip(2, "Slack", { state: "failed", items: [{ id: 5, made, title: "<b>Weekly</b>" }] }),
+  trip(1, "Claude Code", {
+    kind: "read", via: "MCP", what: "get_transcript", items: [{ id: 6, made, gone: true }],
+  }),
+];
+go("left");
+await H.advance(0);
+const page = text();
+const html = nodes.page.innerHTML;
+trips = [trip(9, "Hugging Face", { kind: "fetched", what: "the speech model", words: 0 })];
+await click({ action: "left-who", who: "Hugging Face" });
+await H.advance(0);
+const asked = H.requests.filter((r) => r.path === "/api/left").at(-1).query;
+return { page, html, filtered: text(), asked };
+""",
+    )
+    page = result["page"]
+    assert "2 times" in page and "sent twice" in page
+    assert "Stopped by Never send anything" in page
+    assert "It went, but the answer was an error or never came" in page
+    assert "Read a transcript" in page and "An item deleted since" in page
+    assert 'data-action="open-item" data-id="5"' in result["html"]
+    assert "<b>Weekly</b>" not in result["html"] and "&lt;b&gt;Weekly" in result["html"]
+    assert "Nothing of yours was sent for these" in page
+    assert "What Talkies asked for" in result["filtered"]
+    assert "The speech model" in result["filtered"]
+    assert result["asked"] == "who=Hugging+Face"
+
+
+def test_what_left_says_so_when_what_it_was_about_couldnt_be_saved(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LEFT
+        + """
+left = { ...left, left: 1, places: [place("Anthropic", "sent")] };
+const made = "2026-12-20T08:00:00+00:00";
+const lost = { id: 0, made, lost: true };
+const unsaved = { id: null, made, unsaved: true };
+const said = {};
+for (const [name, extra] of Object.entries({
+  rewrite: { why: "rewrite", items: [lost] },
+  chat: { why: "chat", items: [lost] },
+  recording: { why: "chat", items: [unsaved] },
+  edit: { why: "edit", state: "failed", items: [unsaved] },
+  editing: { why: "edit", state: "going", items: [unsaved] },
+})) {
+  trips = [trip(1, "Anthropic", extra)];
+  go("left");
+  await loadTrips();
+  updatePage();
+  await H.advance(0);
+  said[name] = text();
+}
+return said;
+""",
+    )
+    assert "To rewrite a dictation · 12 words" in result["rewrite"]
+    assert "The dictation itself couldn’t be saved" in result["rewrite"]
+    assert "The recording itself couldn’t be saved" in result["chat"]
+    assert "A recording that wasn’t saved, or is still going" in result["recording"]
+    assert "The edit isn’t in History" in result["edit"]
+    assert "isn’t in History" not in result["editing"] and "Under way" in result["editing"]
+
+
+def test_never_send_anything_is_one_press_and_the_page_says_so(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        MEETING
+        + LEFT
+        + """
+await refreshAll();
+go("left");
+await H.advance(0);
+const button = { dataset: { action: "option", key: "never_send" }, on: "false",
+  getAttribute() { return this.on; }, setAttribute(_name, value) { this.on = value; } };
+await onClick({ target: { closest: (sel) => (sel === "[data-action]" ? button : null) } });
+await H.advance(0);
+const sent = H.requests.filter((r) => r.path === "/api/options").map((r) => r.body);
+const on = /aria-checked="true"[^>]*data-key="never_send"/.test(nodes.page.innerHTML);
+goBack();
+await H.advance(0);
+return { sent, on, back: S.page, note: privacyNote(S.settings) };
+""",
+    )
+    assert result["sent"] == [{"key": "never_send", "value": True}] and result["on"]
+    assert result["back"] == "home"  # where it was opened from
+    assert result["note"].startswith("Never send anything is on: nothing leaves")
+
+
+def test_a_record_that_cant_be_opened_is_said(tmp_path: Path) -> None:
+    result = run_page(
+        tmp_path,
+        LEFT
+        + """
+left = { unreadable: "disk I/O error", never: false };
+trips = undefined;
+go("left");
+await H.advance(0);
+return text();
+""",
+    )
+    assert "The record can’t be opened" in result and "disk I/O error" in result

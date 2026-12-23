@@ -252,7 +252,7 @@ class FirstRun:
         if words:
             active = service.active
             reply["recording"] = active.mode if active else ""
-            reply["busy"] = service._operation_lock.locked()
+            reply["busy"] = not active and not service.idle
             if not active and not reply["busy"]:
                 newest = service.store.search(limit=1, mode="dictation")
                 reply["latest"] = int(newest[0]["id"]) if newest else 0
@@ -285,6 +285,8 @@ class FirstRun:
             return False
         if time.monotonic() > self._trying_until:
             return False
+        if self._service.questions.waiting:
+            return False  # a coding agent's question says to hold the key: the press answers it
         listener = self._service.hotkeys
         if listener is not None:
             listener.reset_recording()

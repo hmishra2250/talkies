@@ -118,7 +118,7 @@ def test_first_run_skips_the_service_setup_and_mcp(monkeypatch) -> None:
 
 def test_after_an_upgrade_the_service_restarts_on_the_new_version(monkeypatch) -> None:
     cli, calls = _first_run_fakes(monkeypatch, "upgraded")
-    assert cli._first_run("status") is None
+    assert cli._first_run("dashboard") is None
     # The top-bar icon too: set up for those who set up a package from before it, and restarted.
     assert calls == [
         ["systemctl", "--user", "try-restart", "talkies.service"],

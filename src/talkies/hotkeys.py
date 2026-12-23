@@ -679,6 +679,8 @@ class HotkeyListener:
         self._pending_capture_binding: str | None = None
         self._pending_capture_deadline = 0.0
         self._observed_recommendation: str | None = None
+        # Whether a coding agent's question is up, which Esc declines on the Mac (questions.py).
+        self.question_up: Callable[[], bool] = lambda: False
 
     @property
     def running(self) -> bool:

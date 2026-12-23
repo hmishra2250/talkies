@@ -301,13 +301,19 @@ async function restartTalkies() {
   updateSetup();
   try {
     await sendJson("/api/setup/restart", "POST", {});
-    // The service goes away and comes back with the same key: its next answer ends the wait.
-    for (let i = 0; i < 40; i += 1) {
+    // The service ends and the app starts another, which refuses this page's key: the window then
+    // loads the page again by itself (keyRefused). A browser tab has to be opened again.
+    let back = false;
+    for (let i = 0; i < 60 && !back; i += 1) {
       await sleep(500);
-      await loadHealth();
-      if (i > 2 && !S.offline) break;
+      try {
+        await getJson("/api/setup");
+      } catch (error) {
+        back = Boolean(error.body?.auth);
+      }
     }
-    await loadSetup();
+    if (!back) showToast("Talkies hasn’t started again. Quit it from the menu bar and open it", "error");
+    else if (!nativeHandler()) showToast("Talkies has started again. Open this page from its menu");
   } catch (error) {
     showToast(error.message, "error");
   }
@@ -370,7 +376,8 @@ function viewKey() {
   let state = "";
   if (S.keySeen) state = `<p class="state ok">${svg("check")}Talkies hears ${esc(talkKey())}.</p>`;
   else if (talk.on === false) state = `<p class="state">The talk key is turned off. Turn it on under Keys in <button type="button" class="link" data-page-link="settings">${pageLabel("settings")}</button>.</p>`;
-  else if (talk.needs_restart) state = `<div class="aside-row"><p>macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
+  else if (talk.needs_restart && mac()) state = `<div class="aside-row"><p>macOS won’t let Talkies hear keys until it starts again.</p>${restartButton(true)}</div>`;
+  else if (talk.needs_restart) state = '<p class="state">Talkies can read your keyboards but hears no key from them. Run <code>talkies restart</code> in a terminal.</p>';
   else if (deaf && setupSteps().some(([key]) => key === "access") && !stepDone("access")) state = `<p class="state">Talkies can’t hear keys yet. <button type="button" class="link" data-action="setup-step" data-step="access">${mac() ? "Open Permissions" : "See what’s needed"}</button></p>`;
   else state = `<p class="state">Press ${esc(talkKey())} now.</p>`;
   paint("step-state", state);

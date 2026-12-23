@@ -305,6 +305,7 @@ def test_wayland_says_which_of_its_two_things_is_missing(tmp_path, monkeypatch) 
 
 def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(window_home, "_app_running", lambda: True)
     restart = {"command": "restart_service"}
     assert instance.handle({"command": "start", "mode": "note"})["ok"]
     assert "recording" in instance.handle(restart)["error"]
@@ -313,7 +314,30 @@ def test_a_restart_waits_for_what_is_under_way(tmp_path, monkeypatch) -> None:
     assert "meeting" in instance.handle(restart)["error"]
     assert instance.restart_requested is False
     instance._separating.clear()
+    monkeypatch.setattr(instance.questions, "_current", object())
+    assert "coding agent" in instance.handle(restart)["error"]
+    monkeypatch.setattr(instance.questions, "_current", None)
     assert instance.handle(restart)["ok"] and instance.restart_requested
+
+
+def test_a_restart_is_refused_where_nothing_would_start_talkies_again(
+    tmp_path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    monkeypatch.setattr(window_home, "_app_running", lambda: False)
+    refused = instance.handle({"command": "restart_service"})
+    assert "talkies restart" in refused["error"] and instance.restart_requested is False
+
+
+def test_a_press_answers_a_waiting_question_even_on_the_talk_key_step(
+    tmp_path, monkeypatch
+) -> None:
+    instance = service(tmp_path, monkeypatch)
+    instance.first_run._trying_until = time.monotonic() + 60
+    press = {"command": "start", "mode": "dictation", "source": "hotkey"}
+    assert instance.first_run.trying_key(press) is True
+    monkeypatch.setattr(instance.questions, "_current", object())
+    assert instance.first_run.trying_key(press) is False
 
 
 def test_every_command_of_the_page_has_a_function() -> None:

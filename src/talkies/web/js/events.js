@@ -11,6 +11,10 @@ async function onClick(event) {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
+  if (action.startsWith("move-")) {
+    await moveAction(action, target);
+    return;
+  }
   const item = S.hist.items.find((candidate) => candidate.id === S.sel);
   switch (action) {
     case "reconnect":
@@ -250,6 +254,13 @@ async function onClick(event) {
     case "option":
       await setOption(target);
       break;
+    case "left-who":
+      await showTrips(target.dataset.who);
+      break;
+    case "left-more":
+      await loadTrips({ append: true });
+      updatePage();
+      break;
     case "calendar-option":
       await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
       break;
@@ -305,6 +316,37 @@ async function onClick(event) {
       break;
     case "tx-capture":
       await captureTransformKey(target);
+      break;
+    case "mode-open":
+      openMode(target.dataset.name);
+      break;
+    case "mode-next":
+      await nextMode(target.dataset.name);
+      break;
+    case "mode-copy":
+      await copyMode(target.dataset.name);
+      break;
+    case "mode-remove":
+      await removeMode(target.dataset.name);
+      break;
+    case "mode-app-remove":
+      await moveModeApp(target.dataset.field, target.dataset.value, false);
+      break;
+    case "mode-switches":
+      S.modeSwitches = !S.modeSwitches; // the summary opens itself; a redraw keeps it open
+      break;
+    case "mode-switch": {
+      const { name, key } = target.dataset;
+      const value = target.getAttribute("aria-checked") !== "true";
+      // Back to what its level has: nothing to say of it.
+      await changeMode({ name, fields: { [key]: value === findMode(name)?.base[key] ? null : value } });
+      break;
+    }
+    case "mode-capture":
+      await captureModeKey(target);
+      break;
+    case "mode-terminals":
+      await useExactInTerminals();
       break;
     case "forget-person":
       await forgetPerson(target.dataset.name);
@@ -429,8 +471,9 @@ async function onClick(event) {
       if (item) await transformItem(item, "undo_edit");
       break;
     case "xform-undo":
+    case "xform-use":
     case "xform-retry":
-      if (item) await transformItem(item, action === "xform-undo" ? "undo" : "retry");
+      if (item) await transformItem(item, action.slice("xform-".length));
       break;
     case "capture":
       await startCapture(target);
@@ -483,6 +526,8 @@ function onInput(event) {
     if (S.titleEdit) S.titleEdit.text = event.target.value;
   } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
     S.tpl[kind.slice(4)] = event.target.value;
+  } else if (kind === "mode-text") {
+    S.modeDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "option-text") {
     S.optDraft[event.target.dataset.key] = event.target.value;
   } else if (kind === "dict-query") {
@@ -508,6 +553,10 @@ function onChange(event) {
     setHistFilter(event.target.value);
     return;
   }
+  if (event.target.dataset.input === "left-who") {
+    showTrips(event.target.value);
+    return;
+  }
   if (event.target.dataset.input === "background") {
     setBackground(event.target);
     return;
@@ -522,6 +571,23 @@ function onChange(event) {
   }
   if (event.target.dataset.input === "shadow-provider") {
     chooseShadowProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "mode-default") {
+    setDefaultMode(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "mode-app") {
+    const [field, ...name] = event.target.value.split(":");
+    moveModeApp(field, name.join(":"), true);
+    return;
+  }
+  if (event.target.dataset.input === "mode-field" && S.modeOpen) {
+    changeMode({ name: S.modeOpen, fields: { [event.target.dataset.key]: event.target.value } });
+    return;
+  }
+  if (event.target.dataset.input === "mode-text") {
+    setModeText(event.target.dataset.key, event.target.value.trim());
     return;
   }
   if (event.target.dataset.input === "cleanup-level") {

@@ -92,12 +92,12 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
         for key in fields & offered:
             assert section_of(key) == name, key  # saved where it is read from
     # The tables of entries, each with a page or group of its own: the Dictionary, Snippets,
-    # Style by app, Rewrite by app and Transforms (their shortcuts with them).
-    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms"}
+    # Style by app, Rewrite by app, Transforms (their shortcuts with them) and Modes.
+    tables = {"replacements", "snippets", "styles", "transforms", "named_transforms", "modes"}
     tables |= {"transform_keys"}
     assert set(Config.__annotations__) - set(sections) == tables
     script = dashboard.web_script()
-    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms"):
+    for route in ("replacements", "snippets", "styles", "transforms", "named-transforms", "modes"):
         assert f'"/api/{route}"' in script, route
 
 
@@ -327,6 +327,7 @@ return { before, sent: H.sent("/api/options").map((r) => r.body),
             "Pill",
             "Window",
             "Advanced",
+            "Move from another app",
             "History",
         ],
         "detection": "notify",

@@ -31,9 +31,7 @@ function mountPage() {
       <p class="form-state" data-region="dict-state" role="status"></p>
       <div class="sh"><h2>Your words</h2><span class="aside" data-region="dict-cap"></span></div>
       <div data-region="dict"></div>
-      <p class="note">Talkies spells these your way. Fixing a dictation in History, or where you dictated it, suggests words to add here.${
-        mac() ? " Coming from Wispr Flow? Run <code>talkies import-wispr</code> in Terminal to bring your dictionary over." : ""
-      }</p>
+      <p class="note">Talkies spells these your way. Fixing a dictation in History, or where you dictated it, suggests words to add here. Coming from another dictation app? <button type="button" class="link" data-action="move-open">Bring its words over</button></p>
       <div class="sh"><h2>Snippets</h2></div>
       <form class="grp addform" data-form="snip">
         <label>When you say<input class="field" name="trigger" maxlength="60" required placeholder="my calendar link" autocomplete="off" spellcheck="false"></label>
@@ -65,6 +63,8 @@ function updatePage() {
   else if (page === "insights") nodes.page.innerHTML = insightsPage();
   else if (page === "notes") nodes.page.innerHTML = notesPage();
   else if (page === "settings") nodes.page.innerHTML = settingsPage();
+  else if (page === "modes") nodes.page.innerHTML = modesPage();
+  else if (page === "left") nodes.page.innerHTML = leftPage();
   else if (page === "history") updateHistory();
   else if (page === "dictionary") {
     updateDictionary();
