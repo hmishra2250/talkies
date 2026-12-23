@@ -20,10 +20,8 @@ plays or records, never what. Titles are compared and dropped, never logged or k
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,18 +34,14 @@ from .platform import IS_MACOS
 LOG = logging.getLogger(__name__)
 
 CLOSED, LEFT, WINDOW, SOUND, MICROPHONE = "closed", "left", "window", "sound", "microphone"
-# Seconds each must have held before the call counts as over, surest first. The microphone's
-# is the watcher's own (MeetingWatcher.end_after).
-WAITS = {CLOSED: 0.0, LEFT: 0.0, WINDOW: 2.0, SOUND: 2.0}
 
-# Call apps whose meeting has a window of its own, by a title that is always the same.
-CALL_WINDOWS: dict[str, re.Pattern[str]] = {
-    "Zoom": re.compile(r"^(?:Zoom\s+)?(?:Meeting|Webinar)\b", re.I),
-}
-# Its sound alone keeps a call going, but not for ever: an app can hold on to the speakers after
-# the call. Over once the call's side has been digitally silent this long, or, for a browser
-# (any tab can play), this long after its window last showed the call.
-QUIET_SECONDS = 120.0
+# Its sound alone keeps a muted call going, but not for ever: Firefox plays on in silence after
+# a call, and any app might. Seconds of digital silence on the call's side of the recording
+# before it stops counting, and with nothing recorded, seconds it counts at all.
+QUIET_SECONDS = {"browser": 60.0, "app": 120.0}
+UNHEARD_SECONDS = {"browser": 120.0, "app": 1800.0}
+# Chromium's streams have no names, so one that played during the call can be another tab's:
+# it counts this long after a window last showed the call.
 UNSEEN_SECONDS = 600.0
 
 
@@ -71,7 +65,7 @@ class CallSigns:
         *,
         users: Callable[[], list[MicUser]] | None = None,
         view: Callable[[MeetingSignal], View] | None = None,
-        quiet: Callable[[], bool] | None = None,
+        quiet: Callable[[], bool | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._list = users
@@ -84,7 +78,7 @@ class CallSigns:
         self._window_seen = False
         self._title_seen = 0.0  # when a browser's window last showed the call
         self._quiet_since: float | None = None
-        self._streams: set[int] = set()  # Linux: the call's own playback streams
+        self._streams: set[int] = set()  # Linux: what played during the call, by index
 
     # ---- the watcher's questions ---------------------------------------------------------
 
@@ -135,7 +129,11 @@ class CallSigns:
     def strangers(self) -> list[MicUser]:
         """Who else recorded from the microphone at the last look: no call, as far as seen."""
 
-        return [user for user in self.users if meetings.classify(user) is None]
+        return [
+            user
+            for user in self.users
+            if meetings.classify(user) is None and meetings._maybe(user) is None
+        ]
 
     # ---- the evidence --------------------------------------------------------------------
 
@@ -152,18 +150,20 @@ class CallSigns:
         if view.page == "active":
             return True
         if not view.playing or (view.window is False and self._window_seen):
-            self._quiet_since = None
             return False
-        if call.app_id in meetings.BROWSERS:
+        kind = "browser" if call.app_id in meetings.BROWSERS else "app"
+        if kind == "browser" and (IS_MACOS or now - self._title_seen > UNSEEN_SECONDS):
             # On a Mac every tab plays through one process: a video after the call would keep
-            # it going. On Linux the streams are the call's own.
-            return not IS_MACOS and now - self._title_seen < UNSEEN_SECONDS
-        if self.quiet is None or not self.quiet():
+            # it going. There the page itself says whether the call is on.
+            return False
+        quiet = self.quiet() if self.quiet is not None else None
+        if quiet is False:
             self._quiet_since = None
             return True
         if self._quiet_since is None:
             self._quiet_since = now
-        return now - self._quiet_since < QUIET_SECONDS
+        limits = UNHEARD_SECONDS if quiet is None else QUIET_SECONDS
+        return now - self._quiet_since < limits[kind]
 
     def _look(self, call: MeetingSignal) -> View:
         try:
@@ -182,7 +182,7 @@ class CallSigns:
             if meetings.classify(MicUser(call.pid, call.app_id, titles, "active")) is not None:
                 self._title_seen = self.clock()
             return None
-        known = CALL_WINDOWS.get(call.app)
+        known = meetings.CALL_WINDOWS.get(call.app)
         if known is None or not titles:
             return None
         return any(known.search(title) for title in titles)
@@ -192,7 +192,7 @@ class CallSigns:
         if not _alive(owner):
             return View(alive=False)
         page = None
-        if call.app_id in meetings.BROWSERS or call.app in CALL_WINDOWS:
+        if call.app_id in meetings.BROWSERS or call.app in meetings.CALL_WINDOWS:
             titles = meetings._ax_window_titles(owner)
             window = self._titled(call, titles)
             if call.app_id in meetings.BROWSERS and any(
@@ -208,16 +208,26 @@ class CallSigns:
         if not _alive(owner):
             return View(alive=False)
         window = None
-        if call.app_id in meetings.BROWSERS or call.app in CALL_WINDOWS:
+        if call.app_id in meetings.BROWSERS or call.app in meetings.CALL_WINDOWS:
             window = self._titled(call, meetings._linux_window_titles({owner, call.pid}))
-        streams = _linux_playing(owner)
+        streams = meetings._linux_playing(owner)
         if streams is None:
             return View(True, None, window, None)
         if any(user.pid == call.pid and not user.muted for user in self.users):
-            self._streams |= streams  # playing while it records: the call's
+            self._streams |= streams.keys()  # playing while it records: the call's
             return View(True, None, window, bool(streams))
-        # Muted from the start, there was nothing to learn them from.
-        return View(True, None, window, bool(streams & self._streams if self._streams else streams))
+        # Firefox names each stream after its tab, and makes new ones when a tab is muted.
+        called = [self._is_call(call, name) for name in streams.values()]
+        if call.title and self._is_call(call, call.title) and any(streams.values()):
+            named = not all(name in ("Playback", "AudioStream", "") for name in streams.values())
+            if named:
+                return View(True, None, window, any(called))
+        own = streams.keys() & self._streams if self._streams else streams.keys()
+        return View(True, None, window, bool(own))
+
+    @staticmethod
+    def _is_call(call: MeetingSignal, title: str) -> bool:
+        return meetings.classify(MicUser(call.pid, call.app_id, (title,))) is not None
 
 
 def _alive(pid: int) -> bool:
@@ -232,28 +242,3 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True  # another user's (avconferenced, say), and there
     return True
-
-
-def _linux_playing(owner: int) -> set[int] | None:
-    """The playback streams of a process and those it started, by PulseAudio's index; None
-    when they can't be listed."""
-
-    listing = meetings._pactl("sink-inputs")
-    if listing is None:
-        return None
-    try:
-        streams = json.loads(listing or "[]")
-    except ValueError:
-        return None
-    playing = set()
-    for stream in streams if isinstance(streams, list) else []:
-        if stream.get("corked"):
-            continue
-        properties = stream.get("properties") or {}
-        try:
-            pid = int(properties.get("application.process.id") or 0)
-        except ValueError:
-            continue
-        if pid > 0 and (pid == owner or owner in meetings._process_ancestors(pid)):
-            playing.add(int(stream.get("index") or 0))
-    return playing
