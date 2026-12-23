@@ -143,6 +143,7 @@ function backToQuestion() {
   if (S.chatTarget) updateChat();
   const field = nodes.page.querySelector('[data-input="ask-meetings"]') || nodes.page.querySelector('[data-input="chat-q"]');
   if (!field) return;
+  if (!field.value) field.value = (field.dataset.input === "chat-q" ? S.chat.draft : S.askMtg.question) || "";
   field.focus();
   field.setSelectionRange(field.value.length, field.value.length);
 }

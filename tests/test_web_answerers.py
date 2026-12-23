@@ -52,16 +52,23 @@ def test_choosing_one_comes_back_to_the_question_still_typed(tmp_path: Path) -> 
         tmp_path,
         SHEET
         + """
+go("meetings");
+await H.advance(0);
+const field = new H.El("input");
+field.dataset.input = "ask-meetings";
+const found = nodes.page.querySelector.bind(nodes.page);
+nodes.page.querySelector = (sel) => (sel.includes("ask-meetings") ? field : found(sel));
 S.askMtg.question = "When do we ship?";
 const before = nobodyAnswers();
 await answererAction("answerers-open");
 await answererDo("use", "claude-cli");
-return { before, after: nobodyAnswers(), open: answererSheet.open, question: S.askMtg.question,
+return { typed: field.value, focused: document.activeElement === field, before,
+  after: nobodyAnswers(), open: answererSheet.open, question: S.askMtg.question,
   set: H.sent("/api/options").map((r) => [r.body.key, r.body.value]) };
 """,
     )
     assert result["before"] and not result["after"] and not result["open"]
-    assert result["question"] == "When do we ship?"
+    assert result["question"] == result["typed"] == "When do we ship?" and result["focused"]
     assert result["set"] == [["notes_provider", "claude-cli"]]
 
 
