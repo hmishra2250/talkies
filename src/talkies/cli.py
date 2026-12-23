@@ -1322,7 +1322,8 @@ def _show_app_window() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    stop = None if only_reads(args) else _first_run(args.command)
+    ending = args.command in {"stop", "cancel"}  # with nothing running, there is nothing to end
+    stop = None if ending or only_reads(args) else _first_run(args.command)
     if stop is not None:
         return stop
     if args.command == "setup":
@@ -1487,6 +1488,11 @@ def main(argv: list[str] | None = None) -> int:
         if response.get("not_running"):
             print(response["error"])  # on stdout: it is the answer
             return 1
+        return print_response(response)
+    if ending:
+        response = ask_running({"command": args.command})
+        if response.get("not_running"):
+            response["error"] = f"Talkies isn't running, so there is nothing to {args.command}."
         return print_response(response)
     request: dict[str, Any]
     if args.command in {None, "toggle"}:

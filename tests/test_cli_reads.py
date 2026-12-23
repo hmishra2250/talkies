@@ -144,6 +144,33 @@ def test_a_package_is_neither_set_up_nor_restarted_by_it(
     assert started[0] == {"first": "setup", "upgraded": "program"}[needed]
 
 
+@pytest.mark.parametrize("command", ["stop", "cancel"])
+def test_ending_a_recording_starts_nothing_to_end(
+    command: str,
+    folder: Path,
+    started: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli, "IS_MACOS", False)
+    # Restarting it after an upgrade would end the recording before it could be stopped.
+    monkeypatch.setattr(cli, "user_setup_needed", lambda: "upgraded")
+    nothing = f"Talkies isn't running, so there is nothing to {command}.\n"
+    assert cli.main([command]) == 1
+    assert capsys.readouterr().err == nothing
+    path = abandon(folder)
+    assert cli.main([command]) == 1
+    assert capsys.readouterr().err == nothing and path.exists()
+    assert started == []
+
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        cli, "send_request", lambda request, **_how: sent.append(request) or {"ok": True}
+    )
+    assert cli.main([command]) == 0
+    assert sent == [{"command": command}] and started == []
+
+
 @pytest.mark.parametrize("line", ASKS)
 def test_a_talkies_that_runs_is_asked(
     line: str, started: list[str], monkeypatch: pytest.MonkeyPatch

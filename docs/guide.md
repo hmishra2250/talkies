@@ -1290,3 +1290,4 @@ talkies restart
 
 Commands that only show something, such as `talkies status`, `talkies speakers` or
 `talkies calendar`, never start Talkies. If it isn't running, they say so and exit with status 1.
+So do `talkies stop` and `talkies cancel`, as there is nothing to end.
