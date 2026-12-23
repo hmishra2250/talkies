@@ -7,6 +7,10 @@ written: if anything but Talkies' own entry would differ, or the file can't be r
 left alone and the user is given the lines to add themselves. The file as it was is kept beside
 it first.
 
+Nothing is changed before the user has seen the change and said yes: which file, and the lines
+that come and go, or the command that would be run. An assistant running this for them has no
+terminal to answer in, so it is shown the change and told to ask; ``--yes`` is for after that.
+
 Claude Code is asked to do it itself (``claude mcp add``) when its command is here, as it writes
 its file while it runs.
 """
@@ -16,9 +20,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
+import textwrap
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -397,10 +404,10 @@ def _claude_cli() -> str | None:
     return shutil.which("claude")
 
 
-def _run_claude(cli: str, arguments: list[str]) -> None:
+def _run_claude(asks: tuple[str, ...]) -> None:
     try:
         done = subprocess.run(
-            [cli, "mcp", *arguments],
+            asks,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -439,8 +446,58 @@ def _present(client: Client, path: Path) -> bool:
     return path.exists() or path.parent.is_dir()
 
 
-def install(client: Client, command: list[str], path: Path | None = None) -> str:
-    """Connect ``client`` to Talkies; what was done, for the user."""
+@dataclass(frozen=True, slots=True)
+class Change:
+    """One change to an assistant's file, worked out but not made."""
+
+    path: Path
+    shown: str  # the change itself, for the user to say yes or no to
+    done: str  # what to say once it is made
+    before: str = ""
+    after: str = ""
+    asks: tuple[str, ...] = ()  # the assistant's own command, which writes the file instead
+
+    def make(self) -> str:
+        """Make it; what was done, for the user."""
+
+        if self.asks:
+            path = self.path.resolve()
+            backup = _back_up(path) if path.exists() else None
+            _run_claude(self.asks)
+        else:
+            backup = _write(self.path, self.before, self.after)
+        first, *rest = self.done.splitlines()
+        return "\n".join([first, *([f"The file as it was: {backup}"] if backup else []), *rest])
+
+
+def _asking(path: Path, asks: tuple[str, ...], done: str) -> Change:
+    shown = f"This would run:\n\n    {shlex.join(asks)}\n\nwhich changes {path}."
+    return Change(path, shown, done, asks=asks)
+
+
+def _runs(mine: Any) -> str:
+    """The command an entry starts, in one line."""
+
+    if not isinstance(mine, dict):
+        return "nothing"
+    args = mine.get("args")
+    words = [mine.get("command", ""), *(args if isinstance(args, list) else [])]
+    return shlex.join(str(word) for word in words)
+
+
+def _added(before: str, after: str) -> str:
+    """What ``after`` has that ``before`` doesn't, and nothing around it: an assistant reads this
+    too, and the line next to it may hold the key of another server."""
+
+    start = len(os.path.commonprefix((before, after)))
+    rest = before[start:]
+    end = len(os.path.commonprefix((rest[::-1], after[start:][::-1])))
+    lines = after[start : len(after) - end].lstrip(",").strip("\n").splitlines()
+    return textwrap.indent(textwrap.dedent("\n".join(lines)).strip(), "    ")
+
+
+def plan(client: Client, command: list[str], path: Path | None = None) -> Change | str:
+    """How to connect ``client`` to Talkies, or why there is nothing to do."""
 
     path = path or config_path(client)
     cli = _claude_cli() if client.key == "claude-code" else None
@@ -455,56 +512,74 @@ def install(client: Client, command: list[str], path: Path | None = None) -> str
         return f"{client.name} is already connected to Talkies ({path}). Nothing was changed."
     if client.key == "claude-code" and mine is None and _claude_plugin(path):
         return "Claude Code already has the Talkies plugin, which connects it. Nothing was changed."
+    done = "\n".join(
+        (
+            f"{client.name} can now read Talkies ({path}).",
+            client.restart,
+            "What it reads from your meetings becomes part of your chat with it, so it goes to "
+            "the company that runs its model. Meetings marked private are never read.",
+        )
+    )
     if cli and mine is None:
-        backup = _back_up(path.resolve()) if path.exists() else None
-        _run_claude(cli, ["add", "--scope", "user", NAME, "--", *command])
+        return _asking(path, (cli, "mcp", "add", "--scope", "user", NAME, "--", *command), done)
+    try:
+        updated = _changed(client, text, command)
+    except InstallError as exc:
+        raise InstallError(
+            f"{path} is laid out in a way this can't change safely, so it was left as it "
+            "is. Add this yourself:"
+        ) from exc
+    if mine is None:
+        shown = f"This would be added to {path}:\n\n{_added(text, updated)}"
     else:
-        try:
-            updated = _changed(client, text, command)
-        except InstallError as exc:
-            raise InstallError(
-                f"{path} is laid out in a way this can't change safely, so it was left as it "
-                "is. Add this yourself:"
-            ) from exc
-        backup = _write(path, text, updated)
-    lines = [f"{client.name} can now read Talkies ({path})."]
-    if backup:
-        lines.append(f"The file as it was: {backup}")
-    lines += [
-        client.restart,
-        "What it reads from your meetings becomes part of your chat with it, so it goes to the "
-        "company that runs its model. Meetings marked private are never read.",
-    ]
-    return "\n".join(lines)
+        shown = (
+            f"{path} already has a {NAME} server. What it starts would change:\n\n"
+            f"    from  {_runs(mine)}\n    to    {_runs(entry(command))}"
+        )
+    return Change(path, shown, done, text, updated)
 
 
-def remove(client: Client, path: Path | None = None) -> str:
-    """Disconnect ``client`` from Talkies; what was done, for the user."""
+def plan_removal(client: Client, path: Path | None = None) -> Change | str:
+    """How to disconnect ``client`` from Talkies, or why there is nothing to do."""
 
     path = path or config_path(client)
     text, data = _read(client, path)
-    if NAME not in data.get(_FORMATS[client.kind].servers, {}):
+    servers = data.get(_FORMATS[client.kind].servers, {})
+    if NAME not in servers:
         return f"{client.name} isn't connected to Talkies in {path}. Nothing was changed."
+    done = f"{client.name} no longer reads Talkies ({path})."
     cli = _claude_cli() if client.key == "claude-code" else None
     if cli:
-        backup: Path | None = _back_up(path.resolve())
-        _run_claude(cli, ["remove", "--scope", "user", NAME])
-    else:
-        try:
-            updated = _changed(client, text, None)
-        except InstallError as exc:
-            raise InstallError(
-                f"{path} is laid out in a way this can't change safely, so it was left as it "
-                f"is. Take the {NAME} server out yourself. It was added as:"
-            ) from exc
-        backup = _write(path, text, updated)
-    return f"{client.name} no longer reads Talkies ({path}).\nThe file as it was: {backup}"
+        return _asking(path, (cli, "mcp", "remove", "--scope", "user", NAME), done)
+    try:
+        updated = _changed(client, text, None)
+    except InstallError as exc:
+        raise InstallError(
+            f"{path} is laid out in a way this can't change safely, so it was left as it "
+            f"is. Take the {NAME} server out yourself. It was added as:"
+        ) from exc
+    shown = (
+        f"The {NAME} server would be taken out of {path}, with everything set for it. It "
+        f"starts:\n\n    {_runs(servers[NAME])}"
+    )
+    return Change(path, shown, done, text, updated)
 
 
-def run(key: str, *, printing: bool = False, removing: bool = False) -> int:
-    """The command itself. The status is 1 when nothing could be done."""
+def _at_a_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
-    import sys
+
+def _agreed() -> bool:
+    try:
+        return input("Go ahead? [y/N] ").strip().lower() in {"y", "yes"}
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+
+
+def run(key: str, *, printing: bool = False, removing: bool = False, yes: bool = False) -> int:
+    """The command itself. The status is 1 when nothing could be done, or nothing was as nobody
+    has said yes yet."""
 
     client = CLIENTS[key]
     command = server_command()
@@ -513,7 +588,22 @@ def run(key: str, *, printing: bool = False, removing: bool = False) -> int:
         print(snippet(client, command), end="")
         return 0
     try:
-        print(remove(client) if removing else install(client, command))
+        change = plan_removal(client) if removing else plan(client, command)
+        if isinstance(change, str):
+            print(change)
+            return 0
+        print(change.shown, end="\n\n", flush=True)
+        if not yes:
+            if not _at_a_terminal():
+                print(
+                    "Nothing was changed. If the user agrees to this, run it again with --yes.",
+                    file=sys.stderr,
+                )
+                return 1
+            if not _agreed():
+                print("Nothing was changed.")
+                return 1
+        print(change.make())
     except InstallError as exc:
         print(f"talkies: {exc}", file=sys.stderr)
         if str(exc).endswith(":"):

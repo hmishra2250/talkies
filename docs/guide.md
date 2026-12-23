@@ -124,13 +124,16 @@ choose Automatic.
 
 - Say "new line" or "new paragraph" to control layout, and punctuation by name where you want it:
   "comma", "period" (or "full stop"), "question mark", "exclamation point", "colon", "semicolon",
-  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot". "The trial period",
-  "a comma splice", "the trailing comma", "ends in dot dot dot", "put a new line under each
-  name" and "New Line Cinema" stay words.
+  "open quote" / "close quote", "open paren" / "close paren", "dot dot dot".
+- Talk about a mark and it stays a word: "explain the word comma", "split on comma", "replace
+  comma with semicolon", "comma separated", "the trailing comma", "the trial period", "put a new
+  line under each name". "After that comma we left" still gets its comma. When Talkies reads you
+  wrong, say "literal" first: "literal comma" is always the word.
 - End a dictation with "press enter" (or "hit return") to paste it and press Return, for example
-  to send a chat message. Where Talkies can read the field, Return waits until your words
-  are in it (up to a second and a half) and isn't pressed if they don't appear; elsewhere it
-  follows after a short pause.
+  to send a chat message. "It closes when I press enter" and "the words press enter" are
+  sentences about the key: they are written, and nothing is sent. Where Talkies can read the
+  field, Return waits until your words are in it (up to a second and a half) and isn't pressed if
+  they don't appear; elsewhere it follows after a short pause.
 - Say "scratch that" (or "never mind") to take back the sentence you just said, or correct
   yourself as you go: "meet Tuesday, no, Wednesday" is written "meet Wednesday", and "at 2,
   actually 3" keeps only the correction. Not in meetings, where someone else may say it.
@@ -439,7 +442,7 @@ each, and lists what stays behind. Nothing changes until you press **Import**.
 talkies import                        # the apps found here
 talkies import superwhisper           # what it has, and what would stay behind
 talkies import superwhisper --apply   # bring it over (--only words,meetings; --also audio)
-talkies import superwhisper --undo    # take out everything that import added
+talkies import superwhisper --undo    # take it out again, except what you've worked on since
 ```
 
 | App | What comes over | Written against |
@@ -457,8 +460,10 @@ as nothing, or the import says what it couldn't read; look at the examples befor
 
 - **Your own entries win.** A phrase, snippet or style you already have stays as it is. Importing
   again adds only what is new, and what you've removed since stays removed.
-- **Remove** (`--undo`) takes out exactly what was imported, with anything added to those
-  transcripts since. A dictionary entry you've changed since stays.
+- **Remove** (`--undo`) takes out what was imported and is still as it came. A dictionary entry
+  you've changed since stays, and so does a transcript you've worked on: corrected, titled, put in
+  a folder, given notes, written up, made private, or changed in any other way. Talkies says how
+  many stay, and deleting those is a separate choice (`--undo --worked-on`) that can't be undone.
 - **Prompts are off by default** and come over only as [transforms](#transforms) you run by name.
   Scripts, API keys and switching by website never come over.
 - **Recordings are off by default**: they can take many gigabytes. They follow Settings,
@@ -839,12 +844,16 @@ every measurement are in [meetings.md](meetings.md).
   clients read the live meeting (and only what is new since they last looked) and your history,
   with speaker names, your notes and write-ups, and offers prompts such as "Catch me up" and "This
   week's calls". `talkies mcp install claude-code` (or `claude-desktop`, `codex`, `cursor`)
-  connects one. It can list the decisions and action items of many meetings, each with its time
+  connects one, after showing the exact change and asking. It can list the decisions and action items of many meetings, each with its time
   and quote, and a Claude Code plugin turns a call into a brief to build from. Meeting
   text reaches the assistant marked as data, not instructions. With Settings › Advanced › "Lets
   AI assistants rename speakers and add notes" on (off by default), an assistant can also
-  rename a speaker or add to a meeting's notes, never in a private or discarded one. See
-  [mcp.md](mcp.md).
+  rename a speaker or add to a meeting's notes, never in a private or discarded one. With "Lets
+  AI assistants ask you a question by voice" on (off by default), a coding agent can show you a
+  question in the pill: hold the talk key to answer, or press Esc (macOS) or **Decline**. Your
+  words go back to the agent that asked and are not pasted. Talkies never starts listening by
+  itself, and an answer never approves a permission prompt. See [mcp.md](mcp.md) and
+  [agent-loop.md](agent-loop.md).
 
 FaceTime calls aren't detected yet; record them from the menu bar.
 
@@ -1121,10 +1130,9 @@ speech model and microphone, the talk key and voice note key, **Recordings** (wh
 kept, and dictation audio for how long), **Meetings** (the speech model for meetings, what
 happens when a call starts, and how voices are told apart), **Meeting notes** (the local
 model's server and name, or the subscription's model) and **Advanced**: clipboard restore and
-its delay, whether AI assistants may rename speakers and add notes (MCP), when the speech
-model's memory is released, how Talkies records and how the speech model runs. Everything is
-saved to
-`~/.config/talkies/config.toml`, so there is nothing to edit by hand.
+its delay, whether AI assistants may rename speakers and add notes (MCP) or ask you a question
+by voice, when the speech model's memory is released, how Talkies records and how the speech
+model runs. Everything is saved to `~/.config/talkies/config.toml`, so there is nothing to edit by hand.
 
 **Advanced** applies its recording and speech model settings between recordings, never during
 one:
@@ -1218,7 +1226,7 @@ Useful defaults:
 | `transcription.beam_size` | `1` | Whisper's decoding beam size (1 to 10); Parakeet doesn't use it |
 | `transcription.vad_filter` | `true` | Whisper skips stretches without speech. Its voice detector misses some quiet and whispered speech; a fix waits on a guard against Whisper making up words in loud noise |
 | `transcription.initial_prompt` | `""` | Words Whisper should expect; a "Glossary: ..." list is also spelled your way ([How dictionary spelling works](#how-dictionary-spelling-works)) |
-| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory); `0` keeps it always |
+| `transcription.model_idle_timeout_seconds` | `1800` | Keeps the model loaded this long after the last dictation (about 1 GB of memory), then gives its memory back while Talkies goes on listening for the talk key; the next dictation records at once and waits for the model to load. `0` keeps it always. `60`, the default of earlier versions, is read as `1800` |
 | `transcription.cpu_threads` | `0` | CPU threads for transcription; `0` picks 4–8 by core count |
 | `audio.recorder` | `"auto"` | `"auto"` (the ffmpeg program where there is one, else, on a Mac, PyAV in-process), `"ffmpeg"` or `"pyav"` |
 | `audio.sample_rate`, `audio.channels` | `16000`, `1` | What dictations and notes record at; meetings are always stereo (you and the call) |
@@ -1238,8 +1246,11 @@ Parakeet takes no vocabulary prompt, so Talkies spells your words afterwards: th
 dictionary (a word on its own, or what a phrase is written as) and a "Glossary: ..." prompt such
 as `talkies import-wispr` writes. Spacing and case are fixed wherever they occur ("PostgresQL",
 "use effect" and "type script" become PostgreSQL, useEffect and TypeScript), except a word heard
-all in lowercase, which may be a command. A name close to one of yours ("Jithub", "Kriya") is
-fixed only when it is written as a name mid-sentence. On a benchmark of 48 synthesized clips this
+all in lowercase, which may be a command. Lowercase words that only add up to one of your names
+stay English ("our sales force", "the co-pilot"), while "Sales Force" becomes Salesforce. A name
+close to one of yours ("Jithub", "Kriya") is fixed only when it is written as a name
+mid-sentence, is not a word itself ("the Motion app" is not Notion) and is not part of a longer
+name ("Natalie Portman" is not Postman). On a benchmark of 48 synthesized clips this
 took Parakeet v2's word errors from 6.8% to 5.8%; over 2,453 real dictations it changed 11
 transcripts, all for the better. If Parakeet is not installed or not downloaded, Talkies uses
 Whisper `small.en`. Set `transcription.model = "whisper:small.en"` to use Whisper anyway.
@@ -1313,7 +1324,8 @@ talkies import          # another dictation app's words and transcripts (--apply
 talkies export-dictionary   # your dictionary and snippets as CSV or JSON
 talkies import-wispr    # Wispr Flow's dictionary, and --history
 talkies mcp             # MCP server for Claude Code, Codex, Claude Desktop (see docs/mcp.md)
-talkies mcp install claude-code   # connect it (or claude-desktop, codex, cursor; --print, --remove)
+talkies mcp install claude-code   # connect it, after a yes (or claude-desktop, codex, cursor;
+                        # --print, --remove, --yes)
 talkies agent-waiting   # for a coding agent's hook: notify that it needs you (see docs/agent-loop.md)
 talkies dashboard       # open the window (--no-open prints the URL)
 talkies download-model  # download a speech model: auto, voices, or a model name

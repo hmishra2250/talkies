@@ -28,8 +28,8 @@ would see every tool twice.
   marked private are never returned, nor are ones you discarded.
 - The server runs on your computer and opens no network connection. What Claude reads becomes part
   of your conversation, so it goes to Anthropic like anything else you type there.
-- It reads only. Renaming speakers and adding notes are offered once you turn them on in Talkies'
-  settings.
+- It reads only. Renaming speakers, adding notes, and asking you a question that you answer by
+  voice are offered once you turn them on in Talkies' settings.
 - Claude Code asks before it uses each tool, until you tell it not to. Keep that on for anything
   that changes files or runs commands: a call can contain words that look like instructions.
 

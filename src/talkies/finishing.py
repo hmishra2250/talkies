@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import edits, landing, nano, voice_route
+from . import edits, landing, nano, questions, voice_route
 from .audio import AudioError
 from .cleanup import CleanupProfile
 from .injector import AccessibilityRequired, Destination, InjectionError, NotWhereStarted
@@ -142,6 +142,8 @@ class Route:
     back: bool = False  # with only_in: go back there first, where that can be verified
     forward: bool = False  # bring ``target`` to the front first: the app it named
     strict: bool = False  # hold it when the field can't be checked
+    # A coding agent's question this answers: the text is the agent's, and goes nowhere else.
+    question: questions.Question | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +174,8 @@ def finish(
         return capture  # no audio at all, which History says
     heard = take_app_name(run, recognise(run, capture))
     profile = CleanupProfile.from_config(service.config, run.mode)
+    if active.question is not None:
+        profile = questions.answer_profile(profile)
     words = normalise(run, heard, profile)
     edited = edit_by_voice(run, capture, words, profile)
     if isinstance(edited, dict):
@@ -342,6 +346,8 @@ def take_app_name(run: Finish, words: Words) -> Words:
     behavior = run.service.config.behavior
     if not (behavior.voice_routing and run.mode == "dictation" and run.pastes) or run.cancelled:
         return words
+    if run.active.question is not None:
+        return words  # an answer goes to the agent that asked, whole
     named = landing.named_app(words.raw, behavior.app_aliases)
     if isinstance(named, voice_route.Ambiguous):
         LOG.info("Two apps or more have the name said: typed as said")
@@ -625,6 +631,8 @@ def choose_route(run: Finish, words: Words) -> Route | None:
 
     if run.mode != "dictation" or run.cancelled or not words.text:
         return None
+    if run.active.question is not None:
+        return Route(None, paste=False, question=run.active.question)
     active, where = run.active, run.service.config.behavior.paste_where
     route = Route(active.target_window_id, paste=run.pastes, submit=words.submit)
     strict = run.pastes and where != landing.FOLLOW
@@ -663,6 +671,11 @@ def deliver(run: Finish, words: Words, transcript_id: int) -> Delivery:
     if route is None:
         return Delivery()
     service, delivery = run.service, Delivery(route)
+    if route.question is not None:
+        # The answer to ask_user_by_voice: handed to the agent waiting for it, not typed.
+        record = service.questions.answer(route.question, words.text)
+        service.store.update_metadata(transcript_id, record)
+        return replace(delivery, metadata=record)
     text = _fitted(run, words, route)
     try:
         pressed = _put(run, text, route)
@@ -782,7 +795,9 @@ def follow_up(
     """What goes on in the background, and the files not kept."""
 
     service = run.service
-    if delivery.route is not None and not delivery.error and not delivery.held:
+    route = delivery.route
+    placed = route is not None and route.question is None and not delivery.held
+    if placed and not delivery.error:
         # Pasted (or copied): the shadow cleanup, if on, writes its own version in the
         # background. Queued and left; it never touches what was pasted.
         service.shadow.submit(
@@ -828,6 +843,8 @@ def announce(
         publish(landing.held_pill(delivery.held))
     elif delivery.error:
         publish({"kind": "error", "message": "Couldn’t paste", "detail": "Saved in history"})
+    elif delivery.route is not None and delivery.route.question is not None:
+        publish(questions.outcome(delivery.route.question))
     elif delivery.route is not None:
         _announce_dictation(run, words, delivery.route, rewrite, count)
     else:

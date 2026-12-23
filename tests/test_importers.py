@@ -10,6 +10,7 @@ import stat
 import time
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import import_profiles as profiles
 import pytest
@@ -77,7 +78,9 @@ def test_apps_are_found_by_folder_name_and_nothing_is_opened(home: Path, monkeyp
     is_dir = Path.is_dir
     monkeypatch.setattr(Path, "is_dir", lambda self: asked.append(self) or is_dir(self))
 
-    found = {app["key"] for app in importers.found() if app["found"]}
+    # Talkies' own History is asked what came from each; nothing of another app's is opened.
+    own = SimpleNamespace(imported_rows=lambda: [])
+    found = {app["key"] for app in importers.found(own) if app["found"]}
 
     assert found == {"superwhisper", "macwhisper"}
     # Looking in Documents makes macOS ask for permission.
@@ -85,8 +88,8 @@ def test_apps_are_found_by_folder_name_and_nothing_is_opened(home: Path, monkeyp
 
 
 def test_nothing_is_found_on_a_computer_with_none_of_them(home: Path) -> None:
-    assert [app["key"] for app in importers.found()] == list(move.APPS)
-    assert not any(app["found"] for app in importers.found())
+    assert [app["key"] for app in importers.found(TranscriptStore())] == list(move.APPS)
+    assert not any(app["found"] for app in importers.found(TranscriptStore()))
     with pytest.raises(ImportProblem, match="isn’t on this computer"):
         importers.preview("superwhisper", Config(), TranscriptStore())
 
@@ -542,6 +545,97 @@ def test_an_import_that_fails_can_be_run_again_or_undone(
     assert done["added"]["words"] == 0 and len(store.recent(9)) == 3
     assert importers.undo("superwhisper", config, store)["removed"] == {"history": 3, "settings": 2}
     assert load_config().replacements == {}
+
+
+def _file(store: TranscriptStore, row: int) -> None:
+    store.move_to_folder([row], int(store.create_folder("Crates")["id"]))
+
+
+WORK = {
+    "corrected": lambda store, row: store.update_text(row, "Tell Ilse the crates are late."),
+    "titled": lambda store, row: store.update_metadata(row, {"title": "Crates"}),
+    "untitled": lambda store, row: store.update_metadata(row, {}, drop=("title",)),
+    "filed in a folder": _file,
+    "given notes": lambda store, row: store.update_metadata(row, {"notes": "Ring back."}),
+    "written up": lambda store, row: store.update_metadata(row, {"summary": "Crates are late."}),
+    "made private": lambda store, row: store.update_metadata(row, {"private": True}),
+    "talked about": lambda store, row: store.update_metadata(row, {"chat_thread": "a1"}),
+    "sent on": lambda store, row: store.update_metadata_entry(row, "sends", "x", {"at": "now"}),
+    "speakers named": lambda store, row: store.update_metadata(row, {"speakers": {"1": "Ilse"}}),
+    "changed in a way of a later Talkies": lambda store, row: store.update_metadata(row, {"z": 1}),
+    "worked on, then discarded": lambda store, row: (
+        store.update_text(row, "Mine."),
+        store.set_status(row, "cancelled"),
+    ),
+}
+
+
+@pytest.mark.parametrize("change", WORK)
+def test_remove_keeps_a_transcript_the_user_has_worked_on(
+    tmp_path: Path, store: TranscriptStore, change: str
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    kinds = ["words", "dictations", "meetings", "audio"]
+    importers.carry("superwhisper", kinds, config, store, root)
+    (meeting,) = [row for row in store.recent(9) if row["mode"] == "meeting"]
+    assert Path(meeting["audio_path"]).is_file()
+    WORK[change](store, meeting["id"])
+    before = store.get(meeting["id"])
+    listed = {app["key"]: app for app in importers.found(store)}
+    assert listed["superwhisper"]["worked_on"] == {"meetings": 1}
+    assert listed["handy"]["worked_on"] == {}
+
+    out = importers.undo("superwhisper", config, store)
+    assert out["removed"] == {"history": 2, "settings": 2}
+    assert out["worked_on"] == {"meetings": 1} and out["older"] == 0
+    # As it was, with its recording, and it isn't imported a second time.
+    assert store.get(meeting["id"]) == before and Path(meeting["audio_path"]).is_file()
+    assert shown(importers.preview("superwhisper", config, store, root), "meetings")["new"] == 0
+
+    # Asked for again, Remove still leaves it; deleting it is a choice of its own.
+    assert importers.undo("superwhisper", config, store)["removed"]["history"] == 0
+    out = importers.undo("superwhisper", config, store, worked_on=True)
+    assert out["removed"]["history"] == 1 and out["worked_on"] == {}
+    assert store.get(meeting["id"]) is None and not Path(meeting["audio_path"]).exists()
+    with pytest.raises(ImportProblem, match="Nothing from"):
+        importers.undo("superwhisper", config, store, worked_on=True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda store, row: None,
+        lambda store, row: store.set_status(row, "cancelled"),  # discarded, and nothing else
+        lambda store, row: (
+            store.update_metadata(row, {"private": True}),
+            store.update_metadata(row, {"private": False}),
+        ),
+        lambda store, row: store.prune_audio(1),  # Talkies' own doing
+    ],
+    ids=["untouched", "discarded", "private and back", "audio pruned"],
+)
+def test_remove_takes_out_a_transcript_that_is_as_it_was_imported(
+    tmp_path: Path, store: TranscriptStore, change
+) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    config = load_config()
+    importers.carry("superwhisper", ["dictations", "audio"], config, store, root)
+    for row in store.recent(9):
+        change(store, row["id"])
+    out = importers.undo("superwhisper", config, store)
+    assert out["removed"]["history"] == 2 and out["worked_on"] == {}
+    assert store.imported_rows() == []
+
+
+def test_a_change_made_as_remove_runs_is_kept(tmp_path: Path, store: TranscriptStore) -> None:
+    root, _ = folder_of(tmp_path, "superwhisper")
+    importers.carry("superwhisper", ["dictations"], load_config(), store, root)
+    ids = {row.id for row in store.imported_rows("superwhisper") if not row.worked_on}
+    late, other = sorted(ids)
+    store.update_text(late, "Corrected just now.")
+    assert [row["id"] for row in store.delete_imported("superwhisper", ids)] == [other]
+    assert store.get(late)["text"] == "Corrected just now."
 
 
 def test_undo_leaves_another_apps_import_and_an_earlier_import_wispr(

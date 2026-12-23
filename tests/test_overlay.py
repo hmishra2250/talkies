@@ -151,7 +151,7 @@ def test_every_state_carries_the_full_contract() -> None:
     }
     for kind in overlay.KINDS:
         state = overlay._normalise_state({"kind": kind})
-        assert set(state) == keys
+        assert set(state) == (keys | {"hint"} if kind == "question" else keys)
         assert state["kind"] == kind
         assert state["message"]
 

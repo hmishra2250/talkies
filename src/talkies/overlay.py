@@ -69,6 +69,18 @@ def overlay_running() -> bool:
     return bool(handle and handle.running)
 
 
+def pill_kind() -> str:
+    """The kind of state on the pill now; "" when it has hidden, or there is no pill. Takes no
+    lock: the Mac's event tap may ask (questions.Questions.up)."""
+
+    handle = _current_overlay
+    state = handle.shown if handle else None
+    if state is None or state["status"] == "hidden":
+        return ""
+    hides = state["auto_hide_ms"] / 1000
+    return "" if hides and time.monotonic() - handle.shown_at >= hides else state["kind"]
+
+
 LEVEL_KIND = "level"
 # The microphone's peak in dBFS mapped to 0..1 for the pill: a quiet room (about -50 dBFS)
 # reads as still and speech near the microphone (about -12 dBFS) fills the bars.
@@ -189,6 +201,8 @@ class OverlayHandle:
     reader_thread: threading.Thread | None
     callback: ActionCallback
     _closed: bool = False
+    shown: dict[str, Any] | None = None  # the last state sent to the pill, and when
+    shown_at: float = 0.0
 
     @property
     def running(self) -> bool:
@@ -207,6 +221,8 @@ class OverlayHandle:
             )
             item = state if passes else _normalise_state(state)
             self.state_queue.put(item, block=False)
+            if not passes:
+                self.shown, self.shown_at = item, time.monotonic()
         except Exception:
             LOG.debug("Could not publish overlay state", exc_info=True)
 
@@ -483,6 +499,7 @@ def _read_actions(handle: OverlayHandle) -> None:
 #
 #   kind          live | handsfree | work | done | quiet | error | info: what the pill looks like;
 #                 held: a dictation not pasted, waiting for the user to say where
+#                 question: a coding agent's, drawn as a card in its place (question_card.py)
 #   status        the older coarse state (recording | transcribing | ready | cancelled | hidden);
 #                 "hidden" hides the overlay whatever the kind
 #   message       the bold label ("Listening", "42 words", "Didn't catch that")
@@ -492,7 +509,8 @@ def _read_actions(handle: OverlayHandle) -> None:
 #   show_cancel   True iff action is cancel or stop (kept for older renderers)
 #   auto_hide_ms  hide after this long; 0 keeps the overlay up until the next state
 #   started_at    epoch seconds when the recording began (live kinds), else 0.0
-KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info", "held")
+#   hint          how to answer (question only); its message is the question, its detail who asks
+KINDS = ("live", "handsfree", "work", "done", "quiet", "error", "info", "held", "question")
 ACTIONS = (
     "",
     "cancel",
@@ -503,6 +521,7 @@ ACTIONS = (
     "join_meeting",
     "paste_here",
     "paste_back",
+    "decline_question",
 )
 LIVE_KINDS = frozenset({"live", "handsfree"})
 
@@ -523,6 +542,7 @@ _KIND_STATUSES = {
     "error": "ready",
     "info": "ready",
     "held": "ready",
+    "question": "ready",
 }
 _KIND_MESSAGES = {
     "live": "Listening",
@@ -533,8 +553,14 @@ _KIND_MESSAGES = {
     "error": "Something went wrong",
     "info": "Ready",
     "held": "Not pasted",
+    "question": "An assistant asks",
 }
-_KIND_ACTIONS = {"live": "cancel", "handsfree": "stop", "held": "paste_here"}
+_KIND_ACTIONS = {
+    "live": "cancel",
+    "handsfree": "stop",
+    "held": "paste_here",
+    "question": "decline_question",
+}
 _KIND_AUTO_HIDE_MS = {
     "done": 1500,
     "quiet": _DEFAULT_READY_MS,
@@ -594,6 +620,7 @@ def _normalise_state(state: OverlayState) -> dict[str, Any]:
         "show_cancel": action in {"cancel", "stop"},
         "auto_hide_ms": max(0, int(auto_hide)),
         "started_at": started_at if kind in LIVE_KINDS else 0.0,
+        **({"hint": str(state.get("hint") or "")} if kind == "question" else {}),
     }
 
 
@@ -633,6 +660,7 @@ _PILL_CONTROL_TEXT = {
     "cancel": "Cancel",
     "paste_here": "Paste here",
     "paste_back": "Go back and paste",
+    "decline_question": "Decline",
 }
 _PILL_CONTROL_NAMES = {
     "stop": "Stop",
@@ -643,6 +671,7 @@ _PILL_CONTROL_NAMES = {
     "join_meeting": "Join and record this meeting",
     "paste_here": "Paste here",
     "paste_back": "Go back and paste",
+    "decline_question": "Decline to answer",
 }
 
 
@@ -1441,6 +1470,7 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         from tkinter import font
     except Exception:
         return
+    from .question_card import card_content, tk_card
 
     registered = _register_bundled_fonts()  # before Tk lists the font families
     try:
@@ -1768,8 +1798,28 @@ def _run_overlay(state_queue: Any, action_queue: Any) -> None:
         if delay_ms > 0:
             hide_after_id = root.after(delay_ms, hide)
 
+    # A coding agent's question is a card of its own, made for the first one.
+    card: list[Any] = []
+
+    def place_card(width: int, height: int) -> tuple[int, int]:
+        name, monitor, area = screen_under(window.winfo_pointerxy())
+        spot = load_pill_spots().get(name) if name else None
+        if spot is not None:
+            return spot_origin(area, spot, (width, height))
+        return clamp_origin(area, osd_origin(width, monitor, area), (width, height))
+
     def show(state: dict[str, Any]) -> None:
         nonlocal clock_base
+        question = card_content(state)
+        if question is not None:
+            cancel_hide()
+            hide()
+            if not card:
+                card.extend(tk_card(root, fonts, place_card, action_queue.put))
+            card[0](question)
+            return
+        if card:
+            card[1]()
         cancel_hide()
         stop_animation()
         if state["status"] == "hidden":
