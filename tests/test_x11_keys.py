@@ -230,6 +230,31 @@ def test_keys_the_server_says_are_up_are_let_go() -> None:
     assert said == ["start", "stop"]
 
 
+def test_a_release_hidden_after_a_shortcut_does_not_cost_the_next_dictation() -> None:
+    """Ctrl+Alt+Left: the window manager grabs the keyboard, and Ctrl is let go unheard."""
+
+    from talkies.held_keys import HoldWatch
+
+    said: list[str] = []
+    listener = XInputHotkeyListener(said.append, hold_key="Control_R")
+    listener._server = server = Server()
+    watch = HoldWatch(server.down)
+    now = time.monotonic()
+    server.held = {105, 64}
+    for key, code in (("Control_R", 105), ("Alt_L", 64)):
+        listener._handle_event(KeyEvent(KEY_PRESS, key, now - 60, code))
+        listener._release_unheard(watch)
+    server.held = set()
+    for _ in range(3):
+        listener._release_unheard(watch)
+        listener._tick()
+    assert said == [] and not listener.machine.holds_modifier  # nor does a paste wait for it
+    server.held = {105}
+    listener._handle_event(KeyEvent(KEY_PRESS, "Control_R", now - 1, 105))
+    listener._tick()
+    assert said == ["start"]
+
+
 def test_the_taken_button_is_the_talk_key() -> None:
     said: list[str] = []
     listener = XInputHotkeyListener(said.append, talk_button="forward")

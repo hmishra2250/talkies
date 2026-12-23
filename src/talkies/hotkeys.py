@@ -510,6 +510,11 @@ class HoldKeyStateMachine:
         self._hold_down = False
 
     @property
+    def holding(self) -> bool:
+        """Whether the hold key, or a part of it, is down as far as the keys have said."""
+        return bool(self._binding_down_parts)
+
+    @property
     def holds_modifier(self) -> bool:
         """Whether a modifier of the hold key is down (or a key known only by its number, which
         may be one): what is pressed for the user now would be pressed together with it."""
@@ -1278,7 +1283,11 @@ class XInputHotkeyListener(HotkeyListener):
         grabs the keyboard hides their release)."""
 
         with self._lock:
-            heeded = self.machine.recording or self.machine.waiting or self.shortcuts.active
+            # The hold key also with nothing recording: its next press would count for nothing.
+            machine = self.machine
+            heeded = (
+                machine.recording or machine.waiting or machine.holding or self.shortcuts.active
+            )
             held = {
                 event.keycode: event
                 for event in self._pressed.values()
