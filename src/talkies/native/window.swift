@@ -871,6 +871,71 @@ struct SidebarRow: View {
     }
 }
 
+// Above the pages, as in the page's own sidebar: one field for everything (⌘K, palette.js).
+struct FindRow: View {
+    let action: () -> Void
+    @Environment(\.textSize) private var size
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5 * size, weight: .regular))
+                    .frame(width: 16 * size, height: 16 * size)
+                Text("Find or do").font(Typeface.font(13 * size))
+                Spacer(minLength: 4)
+                Text("⌘K").font(Typeface.font(11.5 * size))
+            }
+            .foregroundStyle(Ink.secondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32 * size)
+            .contentShape(Rectangle())
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Ink.primary.opacity(0.16), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Find or do")
+        .accessibilityHint("Pages, settings, commands and what you said. Command K")
+    }
+}
+
+struct Sidebar: View {
+    @EnvironmentObject var bridge: Bridge
+
+    func row(_ section: Section) -> some View {
+        SidebarRow(
+            section: section, selected: bridge.page == section.id,
+            count: bridge.counts[section.id]
+        ) { bridge.go(section.id) }
+    }
+
+    var groups: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(mainSections) { row($0).padding(.top, $0.id == secondGroup ? 16 : 0) }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            FindRow { bridge.command("palette") }.padding(.bottom, 10)
+            // Bigger rows may be more than a low window holds: then they scroll.
+            ViewThatFits(in: .vertical) {
+                groups
+                ScrollView { groups }
+            }
+            Spacer(minLength: 12)
+            // Said only when it isn't ready, above Settings, which so stays where it is.
+            if bridge.status.state != "ready" { StatusFooter(status: bridge.status) }
+            row(settingsSection)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, SidebarMetrics.top)
+        .padding(.bottom, SidebarMetrics.bottom)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
 // The toolbar's title: 15 pt semibold, its subtitle 11 pt in ink-2, on K1.
 struct ToolbarTitle: View {
     let title: String
@@ -994,40 +1059,13 @@ struct RootView: View {
         }
     }
 
-    func row(_ section: Section) -> some View {
-        SidebarRow(
-            section: section, selected: bridge.page == section.id,
-            count: bridge.counts[section.id]
-        ) { bridge.go(section.id) }
-    }
-
-    var groups: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(mainSections) { row($0).padding(.top, $0.id == secondGroup ? 16 : 0) }
-        }
-    }
-
     var body: some View {
         let side = TextSize.sidebar(bridge.textSize)
         NavigationSplitView(columnVisibility: $columns) {
-            VStack(alignment: .leading, spacing: 2) {
-                // Bigger rows may be more than a low window holds: then they scroll.
-                ViewThatFits(in: .vertical) {
-                    groups
-                    ScrollView { groups }
-                }
-                Spacer(minLength: 12)
-                // Said only when it isn't ready, above Settings, which so stays where it is.
-                if bridge.status.state != "ready" { StatusFooter(status: bridge.status) }
-                row(settingsSection)
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, SidebarMetrics.top)
-            .padding(.bottom, SidebarMetrics.bottom)
-            .frame(maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(.container, edges: .vertical)
-            .opacity(bridge.aside ? asideOpacity : 1)
-            .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
+            Sidebar()
+                .ignoresSafeArea(.container, edges: .vertical)
+                .opacity(bridge.aside ? asideOpacity : 1)
+                .navigationSplitViewColumnWidth(min: side, ideal: side, max: max(280, side))
         } detail: {
             PageView(web: bridge.web)
                 .overlay(alignment: .bottom) {
