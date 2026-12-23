@@ -170,7 +170,7 @@ from .llm import (
 )
 from .llm.cli import find_cli
 from .media import Speakers
-from .meetings import ASK_FIRST, MeetingEvent, MeetingSignal, MeetingWatcher
+from .meetings import ASK_FIRST, NAMED, MeetingEvent, MeetingSignal, MeetingWatcher
 from .misspelled import Dictated
 from .overlay import (
     LEVEL_KIND,
@@ -2516,6 +2516,8 @@ class TalkiesService:
         if mode not in DETECTING and event.kind == "started":
             return None  # off: only the end of the call detection recorded matters
         if event.kind == "started":
+            if event.evidence == NAMED and self.calls.got_a_name(app):
+                return event
             self.calls.started()
             # The calendar event this call is, when the calendar confirms it: the recording
             # (offered, or started below) is named after it.

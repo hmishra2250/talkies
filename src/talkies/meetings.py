@@ -324,6 +324,7 @@ CALL_POLL_SECONDS = 1.0
 # microphone let go, alone, waits for MeetingWatcher.end_after.
 ENDED_AFTER = {"closed": 0.0, "left": 0.0, "window": 2.0, "sound": 2.0}
 MICROPHONE_GONE = "microphone"
+NAMED = "named"  # why a call counts again: the browser that may have been in one is in this one
 # The app of a call that just ended records again this soon: counted almost at once.
 BACK_WITHIN = 10.0
 BACK_AFTER = 1.0
@@ -446,7 +447,7 @@ class MeetingWatcher:
                     and signal.pid == self.current.pid
                 ):
                     self.current = signal  # its tab came to the front: now it has a name
-                    return MeetingEvent("started", signal)
+                    return MeetingEvent("started", signal, NAMED)
                 return None
             # Gone, or another call app took over: that one is a new meeting, not this one.
             if signal is None:

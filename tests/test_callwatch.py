@@ -575,3 +575,21 @@ def test_a_call_that_starts_during_a_note_is_recorded_when_it_ends(
     desk.settle()
     desk.run(6)
     assert desk.service.active is not None and desk.service.active.mode == "meeting"
+
+
+def test_a_call_whose_recording_the_user_stopped_is_not_recorded_once_it_has_a_name(
+    tmp_path, monkeypatch
+) -> None:
+    """A browser that may be in a call was offered and recorded, and stopped by the user. With
+    the call's tab in front again Talkies recorded it by itself."""
+
+    desk = Desk(tmp_path, monkeypatch, mode="zoom_meet")
+    desk.call(MicUser(2, "chrome", ("Inbox",), plays=True), 60)
+    assert len(desk.offers()) == 1 and desk.ask("record_meeting")["ok"]
+    desk.run(10)
+    desk.ask("stop")
+    desk.settle()
+    desk.call(MEET, 30)  # the call's tab comes to the front
+    assert desk.service.active is None
+    desk.hang_up()
+    assert len(desk.meetings()) == 1 and desk.recent()[0].startswith("you recorded it")

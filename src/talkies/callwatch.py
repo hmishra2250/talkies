@@ -175,6 +175,14 @@ class CallWatch:
         self._offered, self._owed, self._reminded, self._handled = None, None, False, False
         self.starts.afresh()
 
+    def got_a_name(self, app: str) -> bool:
+        """The browser that may have been in a call is in one of ``app``. Whether the user has
+        recorded it already: then it goes on, or stays stopped, as they left it."""
+
+        if self._handled:
+            self.log.decided(app, "recording", "you")
+        return self._handled
+
     def failed(self, command: str, exc: BaseException) -> bool:
         """Detection's own start or stop of a recording went wrong; whether to tell the user."""
 
