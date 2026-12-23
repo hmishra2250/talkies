@@ -1455,11 +1455,17 @@ html[data-skin="gnome"] .set-t { line-height: 34px; }
 /* A form's fields start on one line, and the row under it is a row like the others. */
 .set-body .grp > .xform:not(.txform) { align-items: start; }
 .set-body .xform:not(.txform) > .acts { padding-top: 20px; }
+html[data-skin="mac"] .set-body form.addform .pop, html[data-skin="mac"] .set-body form.xform .pop { height: 28px; }
 .set-body .addform + .fr { box-shadow: inset 0 1px 0 var(--hair); }
+
+/* Shortcuts: ⌃ in the middle of its cap, and the spoken edits last. */
+kbd .ctl { position: relative; top: 2px; }
+[data-region="spoken-edits"] > .sh:first-child { margin-top: 28px; }
+html[data-skin="gnome"] [data-region="spoken-edits"] > .sh:first-child { margin-top: 24px; }
 
 /* Where there is no room for both, the list is a menu over the pane. */
 @container settings (max-width: 660px) {
-  .set { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
+  html[data-skin] .set { grid-template-columns: minmax(0, 1fr); row-gap: 16px; }
   .set-side { position: static; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
   .set-nav { display: none; }
   html[data-skin] .set-pick { display: block; order: -1; width: 100%; height: 28px; font-weight: var(--ui-strong); }

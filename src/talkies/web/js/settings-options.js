@@ -18,7 +18,7 @@ const SWITCHES = [
   ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting", "say"],
   ["spoken_edits", "Edits your last dictation when you say so", "“Change Tuesday to Wednesday”, “delete that”, “make that a list”", "say", "Say one on its own, within 2 minutes and in the same app. The Shortcuts page lists them all."],
   ["spoken_numbers", "Writes developers’ numbers as digits", "“Port eighty eighty” is port 8080. “Twenty people” stays", "written", "“Python three point twelve” is Python 3.12."],
-  ["spoken_code", "Writes code you say as code", "“Snake case user id” is user_id, “dash dash force” is --force", "written", "“src slash index dot ts” is src/index.ts."],
+  ["spoken_code", "Writes code you say as code", "“Snake case user id” is user_id, “dash dash force” is -\u2060-\u2060force", "written", "“src slash index dot ts” is src/index.ts."],
   ["file_mentions", "Writes files as @ mentions", "“At file auth provider” is @src/AuthProvider.tsx, which coding agents open", "written", "For files in the folders allowed in Dictionary."],
   ["learn_from_edits", "Learns from your fixes", "Fix a word where you dictated it, and Talkies offers to add it to your dictionary", "names", "Only the dictation is compared."],
   ["screen_ocr", "Reads the screen when an app shows no text", "For names, in apps Talkies can’t read otherwise. Needs Screen Recording", "names", "The picture is read on this Mac and never kept."],

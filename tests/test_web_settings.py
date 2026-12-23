@@ -322,7 +322,8 @@ await H.advance(0);
 settings.switches.spoken_edits = false;
 await loadSettings();
 updatePage();
-const link = region("keys").innerHTML.match(/data-page-link="settings" data-setting="([^"]*)"/)[1];
+const link = region("spoken-edits").innerHTML
+  .match(/data-page-link="settings" data-setting="([^"]*)"/)[1];
 S.set.query = "left over";
 const dataset = { pageLink: "settings", setting: link };
 await onClick({ target: { closest: (sel) => (sel === "[data-page-link]" ? { dataset } : null) } });

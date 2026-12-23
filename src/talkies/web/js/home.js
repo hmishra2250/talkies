@@ -44,7 +44,7 @@ function mountPage() {
       <div data-region="snips"></div>
       <p class="note">Say a phrase, and Talkies writes your saved text in its place: a link, an address, a sign-off. In dictations and notes, not meetings.</p>`;
   } else if (S.page === "shortcuts") {
-    nodes.page.innerHTML = `<div class="form"><div data-region="keys"></div><div data-region="talk-key"></div></div>`;
+    nodes.page.innerHTML = `<div class="form"><div data-region="keys"></div><div data-region="talk-key"></div><div data-region="spoken-edits"></div></div>`;
   } else if (S.page === "meetings") {
     mountMeetings();
     return;

@@ -21,11 +21,11 @@ await H.advance(0);
 const settings = nodes.page.innerHTML;
 go("shortcuts");
 await H.advance(0);
-const off = region("keys").innerHTML;
+const off = region("spoken-edits").innerHTML;
 on = true;
 await loadSettings();
 updatePage();
-const shown = region("keys").innerHTML;
+const shown = region("spoken-edits").innerHTML;
 return {
   switch: settings.includes('data-key="spoken_edits"')
     && settings.includes("“Change Tuesday to Wednesday”"),

@@ -44,7 +44,8 @@ function appLabel(name) {
 
 function caps(binding, literal = false) {
   const parts = Array.isArray(binding) ? binding : String(binding || "").split("+").filter(Boolean);
-  return parts.map((part) => `<kbd>${esc(literal ? part : keyLabel(part))}</kbd>`).join("");
+  // ⌃ is drawn at the top of its line: in a key cap it is set in the middle.
+  return parts.map((part) => `<kbd>${esc(literal ? part : keyLabel(part)).replace("⌃", '<span class="ctl">⌃</span>')}</kbd>`).join("");
 }
 
 /* Word-level diff of what was heard against what was written; highlights the changed words.
