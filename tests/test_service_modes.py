@@ -4,6 +4,7 @@ it, picking one for the next, their shortcuts, and the window's page and the ter
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future
 from pathlib import Path
 from urllib.error import HTTPError
 
@@ -16,6 +17,8 @@ from test_web_app import NODE, run_page
 from talkies import cli, modes, speech_model
 from talkies.config import config_dir, load_config
 from talkies.dashboard import start_dashboard
+from talkies.project_folder import FrontProject
+from talkies.project_terms import Name, Project
 from talkies.service_modes import ServiceModes
 from talkies.writeup import command_prompt
 
@@ -257,6 +260,39 @@ def test_exact_still_presses_return_when_asked_at_the_end(talkies) -> None:
     talkies.config.behavior.press_enter_command = False
     done = _dictate(talkies, dictation_mode="Exact")
     assert done["text"] == "like git status press enter" and talkies.injector.submitted == 1
+
+
+def test_a_mode_sets_how_code_numbers_and_a_projects_names_are_written(
+    talkies, monkeypatch, tmp_path
+) -> None:
+    names = Project.of(tmp_path, [Name("AuthProvider.tsx", "file", "src/AuthProvider.tsx")])
+    found: Future = Future()
+    found.set_result(FrontProject(names, tmp_path))
+    monkeypatch.setattr(talkies.project_words, "capture", lambda *_: found)
+
+    def said(words: str, mode: str) -> str:
+        talkies.transcriber.transcribe = lambda _path: (words, {"model": "fake"})
+        return _dictate(talkies, "Ghostty", dictation_mode=mode)["text"]
+
+    code, port = "Set snake case user id.", "Use port eighty eighty."
+    name, file = "Open auth provider.tsx.", "Look at file auth provider."
+    # As Settings has them to begin with: code and @ mentions off, numbers and names on.
+    assert said(code, "Everyday") == code and said(port, "Everyday") == "Use port 8080."
+    assert said(name, "Everyday") == "Open AuthProvider.tsx."
+    assert "@" not in said(file, "Everyday")
+
+    assert said(code, "Exact") == "Set user_id." and said(port, "Exact") == "Use port 8080."
+    assert said(name, "Exact") == "Open AuthProvider.tsx." and "@" not in said(file, "Exact")
+    talkies.config.behavior.spoken_numbers = False  # a choice made in Settings holds in Exact
+    assert said(port, "Exact") == port
+
+    _set(talkies, "Agent", spoken_code=True, spoken_numbers=True, file_mentions=True)
+    assert said(code, "Agent") == "Set user_id." and said(port, "Agent") == "Use port 8080."
+    assert said(file, "Agent") == "Look at @src/AuthProvider.tsx."
+    _set(talkies, "Plain", level="exact", spoken_code=False, project_names=False)
+    assert said(code, "Plain") == code and said(name, "Plain") == name
+    saved = load_config().modes
+    assert saved["Agent"]["file_mentions"] is True and saved["Plain"]["project_names"] is False
 
 
 def test_exact_asks_no_model(talkies, monkeypatch) -> None:
@@ -580,6 +616,27 @@ return { first, open: nodes.page.innerHTML };
     # Pasted text is never cut by the browser: the service refuses it, and says how long it is.
     row = result["open"].split('data-key="instruction"')[1].split("</textarea>")[0]
     assert "maxlength" not in row
+
+
+@pytest.mark.skipif(NODE is None, reason="node runs the window's script")
+def test_a_modes_switches_have_names_and_all_do_something(tmp_path, talkies) -> None:
+    _set(talkies, "Agent", level="exact", file_mentions=True)
+    _set(talkies, "Plain", level="exact", file_mentions=True, project_names=False)
+    result = run_page(
+        tmp_path,
+        PAGE.replace("VIEW", json.dumps(talkies.handle({"command": "modes"})))
+        + """
+const rows = (name) => modeOwnRows(findMode(name), S.modes);
+return { agent: rows("Agent").join(""), plain: rows("Plain").join("") };
+""",
+    )
+    for key in ("spoken_code", "spoken_numbers", "project_names"):
+        for shown in result.values():
+            assert f'data-key="{key}"' in shown
+            assert f'aria-label="{key}"' not in shown  # in words, not as config.toml has it
+    # Files are mentioned by the project's names, so without those there is nothing to switch.
+    assert 'data-key="file_mentions"' in result["agent"]
+    assert 'data-key="file_mentions"' not in result["plain"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node runs the window's script")

@@ -168,6 +168,8 @@ function modeOwnRows(mode, view) {
     // Reading the window is off in Settings: a mode can't turn it on.
     .filter((key) => key !== "context_awareness" || settings.context_awareness !== false)
     .filter((key) => key !== "hesitations" || mode.level === "exact")
+    // A file is mentioned by the project's names: without them the switch would do nothing.
+    .filter((key) => key !== "file_mentions" || mode.switches.project_names)
     .map((key) => {
       const label = (mode.level === "exact" && EXACT_SWITCH_LABELS[key]) || MODE_SWITCH_LABELS[key] || SWITCHES.find((spec) => spec[0] === key)?.[1] || key;
       const changed = mode.switches[key] !== mode.base[key];
