@@ -195,7 +195,7 @@ function stepOn() {
   // being downloaded needs nothing more from anyone.
   const done = (S.step === "pace" ? S.pace.spoken > 0 : stepDone(S.step)) || (S.step === "model" && ["downloading", "loading"].includes(modelState(S.service || {}).state));
   const [action, label] = ["try", "pace"].includes(S.step) ? ["setup-done", "Go to Home"] : ["setup-next", done ? "Continue" : "Do this later"];
-  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && WITHOUT[S.step] ? `<span class="dim">${WITHOUT[S.step]}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
+  return `<button type="button" class="btn${done ? " pri" : ""}" data-action="${action}" data-focus="on">${label}</button>${!done && WITHOUT[S.step] && !(S.step === "key" && keyIsDeaf()) ? `<span class="dim">${WITHOUT[S.step]}</span>` : ""}${S.step === "try" && done && !stepDone("pace") ? '<button type="button" class="btn" data-action="setup-step" data-step="pace">Compare your typing and talking</button>' : ""}`;
 }
 
 function say(text) {
@@ -304,7 +304,9 @@ function viewAccess() {
     } else if (listening?.state === "needed") {
       restart = `<div class="aside-row"><p>Turned Input Monitoring on and it still isn’t ticked? macOS sometimes only tells an app when it starts.</p>${restartButton(false)}</div>`;
     }
-    paint("step-main", `<p class="p">macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.</p><div class="plain">${rows.join("")}</div>${restart}`);
+    const all = access.length && access.every((item) => item.state === "allowed");
+    const lead = all ? "macOS lets Talkies do all it needs. You can take that back in System Settings at any time." : "macOS keeps these for you to turn on. Each button opens the right list: switch on Talkies there, and it’s ticked here a moment later.";
+    paint("step-main", `<p class="p">${lead}</p><div class="plain">${rows.join("")}</div>${restart}`);
   } else {
     const rows = access.map((item) => {
       if (item.key === "keyboards") {
