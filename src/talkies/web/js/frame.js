@@ -271,6 +271,7 @@ function renderStatus() {
     title = "Downloading the speech model";
     detail = service.model_download.state === "loading" ? "Getting it ready" : `${service.model_download.percent || 0}%`;
   } else if (service.model_ready === false) {
+    state = "busy"; // not green yet: nothing is transcribed without it
     title = "Almost ready";
     detail = "Download the speech model";
   }

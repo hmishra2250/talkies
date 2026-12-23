@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import os
 import plistlib
 import shlex
@@ -151,7 +152,8 @@ def told_it_waits(directory: Path | None = None) -> bool:
         return False
     if told.strip() == version:
         return True
-    mark.write_text(f"{done}\n{version}\n", encoding="utf-8")
+    with contextlib.suppress(OSError):  # a full disk: they are told again
+        mark.write_text(f"{done}\n{version}\n", encoding="utf-8")
     return False
 
 
@@ -353,6 +355,10 @@ def _service_ended() -> bool:
     return bool(answer.get("ok")) and _wait_for_socket(present=False, seconds=ENDING_SECONDS)
 
 
+class NotNow(RuntimeError):
+    """Talkies is recording or saving something: nothing was stopped."""
+
+
 def install_app(
     app_path: Path | None = None,
     *,
@@ -363,7 +369,8 @@ def install_app(
     quit_window=None,
 ) -> Path:
     """Build Talkies.app, open it at login instead of the bare daemon, and start it (in place
-    of an older copy still running)."""
+    of an older copy still running). NotNow when the bare daemon is busy: it goes on as it was,
+    and nothing is opened beside it."""
 
     from .daemon import socket_path
     from .macos_bundle import build_app, default_app_path
@@ -372,6 +379,8 @@ def install_app(
     app = build_app(app_path or default_app_path())
     login_plist = agents_dir / f"{LOGIN_AGENT_LABEL}.plist" if agents_dir else None
     daemon_plist = agents_dir / f"{LAUNCH_AGENT_LABEL}.plist" if agents_dir else None
+    if (daemon_plist or launch_agent_path()).exists() and (why := busy_with()):
+        raise NotNow(f"{why}. Run `talkies install` again when it is done, to use this version.")
     write_login_agent(app, login_plist)
     if retire_daemon_launch_agent(run, daemon_plist):
         # Let the old daemon release its socket, so the app starts its own instead of adopting it.

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from talkies import install
+from talkies import cli, install
 from talkies.install import service_text
 
 
@@ -84,6 +84,34 @@ def test_install_app_replaces_the_daemon_agent(tmp_path, monkeypatch) -> None:
     assert commands[0][:2] == ["launchctl", "bootout"]
     assert commands[0][2].endswith(f"/{install.LAUNCH_AGENT_LABEL}")
     assert commands[-1] == ["/usr/bin/open", "-a", str(app), "--args", "--show-window"]
+
+
+@pytest.mark.macos
+def test_install_leaves_the_daemon_agent_alone_while_it_records(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    old_agent = tmp_path / f"{install.LAUNCH_AGENT_LABEL}.plist"
+    old_agent.write_bytes(plistlib.dumps({"Label": install.LAUNCH_AGENT_LABEL}))
+    commands: list[list[str]] = []
+    monkeypatch.setattr("talkies.macos_bundle.build_app", lambda destination: destination)
+    monkeypatch.setattr(install, "busy_with", lambda: "Talkies is recording")
+
+    def install_app(*_a, **_k):
+        return install.install_app(
+            tmp_path / "Talkies.app",
+            run=lambda command, check=True: commands.append(command),
+            agents_dir=tmp_path,
+            quit_old=lambda: commands.append(["quit"]) or "busy",
+            quit_window=lambda: "none",
+        )
+
+    monkeypatch.setattr(cli, "install", install_app)
+    monkeypatch.setattr(cli, "running_bundle", lambda: None)
+    assert cli.main(["install"]) == 1
+    # Nothing ended, nothing opened beside it, and it still starts at login as before.
+    assert commands == [] and list(tmp_path.glob("*.plist")) == [old_agent]
+    said = capsys.readouterr()
+    assert "Talkies is recording. Run `talkies install` again" in said.err and said.out == ""
 
 
 @pytest.mark.macos

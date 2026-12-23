@@ -170,12 +170,18 @@ def named_app(heard: str, names: str) -> Named | voice_route.Ambiguous | None:
 class Held:
     """A dictation saved but not pasted, waiting for the user to say where."""
 
-    transcript_id: int
+    transcript_id: int | None  # None: History couldn't be written, and it is on the clipboard
     text: str
     start: Destination | None  # where it belongs: the field it began in, or the app it named
     verdict: str  # place.MOVED or UNKNOWN
     app: str | None = None
     named: bool = False  # ``start`` is only the app it was said for ("Type in Slack, ...")
+
+    @property
+    def is_kept(self) -> str:
+        """Where the words are when they aren't pasted, for the pill."""
+
+        return "Saved in history" if self.transcript_id is not None else "It’s on the clipboard"
 
     @property
     def can_return(self) -> bool:

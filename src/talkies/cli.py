@@ -31,6 +31,7 @@ from .install import (
     HOTKEY,
     LAUNCH_AGENT_LABEL,
     NOTE_BINDING,
+    NotNow,
     busy,
     busy_with,
     install,
@@ -825,6 +826,18 @@ def _update_waits() -> None:
         )
 
 
+def _upgraded() -> None:
+    """After the service has restarted on the version just installed: the top-bar icon too, and a
+    note that it is done. A failure is said, and never keeps the command from what it is for."""
+
+    try:
+        # The icon came after the first packages: set it up for users who set up an earlier one.
+        install_tray()
+        mark_user_setup()
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"talkies: couldn't finish the update: {exc}", file=sys.stderr)
+
+
 def _first_run(command: str | None) -> int | None:
     """This user's setup, when a packaged install needs it before ``command``.
 
@@ -852,10 +865,7 @@ def _first_run(command: str | None) -> int | None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        # The top-bar icon came after the first packages: set it up for users who set up an
-        # earlier one, and restart it on this version.
-        install_tray()
-        mark_user_setup()
+        _upgraded()
         return None
     if sys.stdin.isatty() and sys.stdout.isatty():
         status = setup()
@@ -1364,8 +1374,7 @@ def _restart_linux(*, force: bool = False) -> int:
     command = ["systemctl", "--user", "restart", "talkies.service"]
     status = subprocess.run(command, check=False).returncode
     if status == 0 and user_setup_needed() == "upgraded":  # done with this: see _first_run
-        install_tray()
-        mark_user_setup()
+        _upgraded()
     return status
 
 
@@ -1481,7 +1490,11 @@ def main(argv: list[str] | None = None) -> int:
             # Building a second Talkies.app around this one's Python would leave two of them.
             print(f"talkies: {bundle} is the whole of Talkies; open it to use it", file=sys.stderr)
             return 2
-        service_path, command = install(args.hotkey)
+        try:
+            service_path, command = install(args.hotkey)
+        except NotNow as exc:
+            print(f"talkies: {exc}", file=sys.stderr)
+            return 1
         if IS_MACOS:
             print(f"Installed Talkies.app: {service_path}")
             print("Talkies is in the menu bar and opens when you log in.")

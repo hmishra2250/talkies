@@ -25,14 +25,11 @@ from typing import Any
 
 from . import install, macos_bundle, macos_window, package
 from .config import config_dir, data_dir, runtime_dir, state_dir
+from .install import NotNow
 from .platform import IS_MACOS
 
 PHRASE = "delete my recordings"
 MEDIA_KEYS = "org.gnome.settings-daemon.plugins.media-keys"
-
-
-class NotNow(RuntimeError):
-    """Talkies is recording or saving something: uninstalling would lose it."""
 
 
 @dataclass(slots=True)

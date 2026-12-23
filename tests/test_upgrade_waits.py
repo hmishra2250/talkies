@@ -69,6 +69,37 @@ def test_a_recording_is_finished_by_the_command_that_would_have_ended_it(
     assert calls == RESTARTED
 
 
+@pytest.mark.parametrize("command", ["toggle", "note"])
+def test_a_note_that_cannot_be_written_never_keeps_a_recording_going(
+    talkies, calls, monkeypatch, tmp_path, command: str
+) -> None:
+    told: list[str] = []
+    monkeypatch.setattr("talkies.daemon.notify", lambda summary, *_a, **_k: told.append(summary))
+    monkeypatch.setattr(install.package, "info", lambda: {"version": "0.2.0"})
+    monkeypatch.setattr(install, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(cli.sys.stderr, "isatty", lambda: False, raising=False)
+    mark = install.setup_mark()
+    mark.write_text("0.1.0\n", encoding="utf-8")
+    mark.chmod(0o400)  # as on a full disk: it can be read, not written
+    talkies.handle({"command": "start", "mode": "dictation" if command == "toggle" else "note"})
+    assert talkies.active
+    assert cli.main([command]) == 0
+    assert talkies.active is None and calls == []
+    assert "Talkies was updated" in told
+
+
+def test_an_update_that_cannot_be_finished_does_not_stop_the_command(
+    calls, monkeypatch, capsys
+) -> None:
+    def full() -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(cli, "mark_user_setup", full)
+    assert cli._first_run("toggle") is None  # go on with it
+    assert calls == RESTARTED[:2]
+    assert "couldn't finish the update" in capsys.readouterr().err
+
+
 def test_a_transcription_is_waited_for(talkies, calls) -> None:
     begun, go = threading.Event(), threading.Event()
 

@@ -73,7 +73,7 @@ function keepRow() {
     choices.push(now.preset === "custom" ? ["custom", "Your own choice"] : [current, `All text, audio for ${keepSpan(now.days)}`]);
   }
   const rows = [
-    `<div class="fr"><span><b>What to keep</b><span class="s">Sets the switches below, and “Remembers the voices you name”</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices
+    `<div class="fr wraps"><span><b>What to keep</b><span class="s">Sets the switches below, and “Remembers the voices you name”</span></span><select class="pop" data-input="keep-preset" data-focus="keep-preset" aria-label="What to keep">${choices
       .map(([key, name]) => `<option value="${key}"${key === current ? " selected" : ""}>${esc(name)}</option>`)
       .join("")}</select></div>`,
   ];
