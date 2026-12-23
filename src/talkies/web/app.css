@@ -602,7 +602,7 @@ html[data-skin="gnome"] .btn:has(> kbd:last-child) { padding-right: 10px; }
   background: var(--solid);
   box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 1px 0 rgba(0, 0, 0, 0.14);
 }
-.ks-cols .keys kbd { min-width: 24px; background: color-mix(in srgb, var(--solid) 94%, var(--ink1)); } /* on a panel of its own colour, in the dark too */
+.ks-cols .keys kbd { min-width: 24px; background: color-mix(in srgb, var(--solid) 88%, var(--ink1)); } /* on a panel of its own colour, in the dark too */
 .keys { display: inline-flex; gap: 4px; flex: none; align-items: center; }
 .keys kbd + kbd { margin-left: 0; }
 .keys .how { font-size: 12px; color: var(--ink2); margin-left: 4px; }
@@ -2024,9 +2024,9 @@ html[data-skin="gnome"] .nav-find { height: 36px; padding: 0 9px 0 12px; gap: 12
 /* At rest its number; the word, and that it is a button, come with the pointer or the keyboard. */
 @media (hover: hover) {
   .copy-b { transition: background-color var(--t-press) var(--ease), box-shadow var(--t-press) var(--ease); }
-  .copy-b > span { transition: opacity var(--t-press) var(--ease); }
+  .copy-b > span { transition: opacity var(--t-press) var(--ease), visibility var(--t-press); }
   .said .mem:not(:hover, :focus-within) .copy-b:not(.done) { background: none; box-shadow: none; }
-  .said .mem:not(:hover, :focus-within) .copy-b:not(.done) > span { opacity: 0; }
+  .said .mem:not(:hover, :focus-within) .copy-b:not(.done) > span { opacity: 0; visibility: hidden; }
 }
 [data-region="home-ask"]:not(:empty) { margin-top: 28px; }
 [data-region="home-ask"] .askq { position: relative; }

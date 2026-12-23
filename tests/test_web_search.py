@@ -63,7 +63,7 @@ return { nothing, plain, query: S.hist.query };
     assert 'data-action="hist-look" data-query="priya"' in result["nothing"]
     assert "4 results" in result["nothing"]
     assert "<span>&lt;b&gt; x</span>" in result["nothing"].replace("<b>", "").replace("</b>", "")
-    assert "Nothing matches." in result["plain"]
+    assert "Nothing has “gone”." in result["plain"]
     assert result["query"] == "priya"
 
 
