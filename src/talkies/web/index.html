@@ -34,6 +34,38 @@
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
     <audio id="player" preload="none"></audio>
-    <script src="app.js"></script>
+    <!-- Plain scripts sharing one scope, in this order: helpers that tables use as they load come first, boot.js last. -->
+    <script src="js/core.js"></script>
+    <script src="js/format.js"></script>
+    <script src="js/state.js"></script>
+    <script src="js/data.js"></script>
+    <script src="js/frame.js"></script>
+    <script src="js/home.js"></script>
+    <script src="js/insights.js"></script>
+    <script src="js/history.js"></script>
+    <script src="js/send.js"></script>
+    <script src="js/folders.js"></script>
+    <script src="js/writeups.js"></script>
+    <script src="js/notes.js"></script>
+    <script src="js/meetings.js"></script>
+    <script src="js/ask.js"></script>
+    <script src="js/chat.js"></script>
+    <script src="js/voices.js"></script>
+    <script src="js/meeting-page.js"></script>
+    <script src="js/live.js"></script>
+    <script src="js/calendar-card.js"></script>
+    <script src="js/dictionary.js"></script>
+    <script src="js/shortcuts.js"></script>
+    <script src="js/settings.js"></script>
+    <script src="js/settings-speech.js"></script>
+    <script src="js/settings-meetings.js"></script>
+    <script src="js/settings-editing.js"></script>
+    <script src="js/settings-options.js"></script>
+    <script src="js/events.js"></script>
+    <script src="js/actions.js"></script>
+    <script src="js/audio.js"></script>
+    <script src="js/blocks.js"></script>
+    <script src="js/http.js"></script>
+    <script src="js/boot.js"></script>
   </body>
 </html>

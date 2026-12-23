@@ -44,8 +44,8 @@ def _everything_offered(monkeypatch) -> None:
 
 
 def test_every_setting_with_a_value_is_offered_by_the_window() -> None:
-    # config.py's own lists against what Settings draws (app.js OPTIONS and SWITCHES).
-    script = (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    # config.py's own lists against what Settings draws (web/js OPTIONS and SWITCHES).
+    script = dashboard.web_script()
     for key in (*CHOICES, *NUMBERS, *TEXTS):
         assert f"\n  {key}: [" in script, key
     for key in SWITCHES:
@@ -63,12 +63,12 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     offered = {*SWITCHES, *CHOICES, *NUMBERS, *TEXTS}
     # Changed from their own pickers or groups: talk key (Shortcuts), notes provider, the
     # language, speech model and microphone (Settings, Transcription), the model for meetings
-    # (Settings, Meetings), and Settings' Calendar group (calendarGroup in app.js).
+    # (Settings, Meetings), and Settings' Calendar group (calendarGroup in web/js).
     elsewhere = {"hold_key", "notes_provider", "model", "language", "microphone"}
     elsewhere |= {"meeting_model"}
     elsewhere |= {"calendar_names", "calendar_source", "calendar_ics", "meeting_brief"}
     elsewhere |= {"meeting_reminder"}
-    # Settings' Cleanup level picker and AI editing's "Edit text with" (app.js), the window's
+    # Settings' Cleanup level picker and AI editing's "Edit text with" (web/js), the window's
     # background (Settings, Window).
     elsewhere |= {"cleanup_level", "edit_provider", "background"}
     # Settings' Shadow cleanup picker; and where llama-server is, which only config.toml sets:
@@ -78,7 +78,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     research_flag = "experimental_v3_log_offset"
     assert getattr(Config().transcription, research_flag) is False
     assert research_flag not in offered
-    assert research_flag not in (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    assert research_flag not in dashboard.web_script()
     elsewhere.add(research_flag)
     sections = {
         "audio": config_module.AudioConfig,
@@ -96,7 +96,7 @@ def test_every_setting_in_every_section_is_in_the_window() -> None:
     tables = {"replacements", "snippets", "styles", "transforms", "named_transforms"}
     tables |= {"transform_keys"}
     assert set(Config.__annotations__) - set(sections) == tables
-    script = (Path(dashboard.WEB_ROOT) / "app.js").read_text()
+    script = dashboard.web_script()
     for route in ("replacements", "snippets", "styles", "transforms", "named-transforms"):
         assert f'"/api/{route}"' in script, route
 

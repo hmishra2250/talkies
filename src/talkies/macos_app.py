@@ -149,7 +149,7 @@ WINDOW_METRICS = {
     "sidebar_width": 212,  # the page's Mac sidebar column (app.css .app), where the glass is
 }
 GLASS_OVERLAP = 32  # points of sidebar glass hidden under the page (more than its corner)
-# The live panel: the Meeting page's compact view (app.js, page "live") floating over the call.
+# The live panel: the Meeting page's compact view (web/js, page "live") floating over the call.
 LIVE_PANEL_METRICS = {
     "default_size": (360, 520),
     "min_size": (280, 320),
@@ -282,7 +282,7 @@ def window_url(
     layout, such as the traffic-light insets; ``view`` is a page route such as ``shortcuts``;
     ``vibrancy`` says the window draws the sidebar material behind the page, which then leaves
     its sidebar see-through. ``token``, the dashboard's key, goes in the fragment with the page
-    (``#t=…&page=…``), which app.js reads and takes out of the address. ``compact`` is the live
+    (``#t=…&page=…``), which the page reads and takes out of the address. ``compact`` is the live
     panel's: the page alone, transparent over the panel's glass, without sidebar or toolbar.
     """
 
@@ -364,7 +364,7 @@ def live_panel_frame_path() -> Path:
 
 
 def live_panel_url(base: str, token: str | None) -> str:
-    """The live panel's page: the Meeting page's compact view (app.js, page "live")."""
+    """The live panel's page: the Meeting page's compact view (web/js, page "live")."""
 
     return window_url(base, view="live", token=token, compact=True)
 

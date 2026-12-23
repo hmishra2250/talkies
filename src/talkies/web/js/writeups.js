@@ -1,0 +1,97 @@
+"use strict";
+
+/* Write-ups: notes for a meeting from a local model, or handed to Claude or ChatGPT */
+
+function writeUpRow(id, { live = false, privateOnly = false } = {}) {
+  const templates = S.templates.length ? S.templates : [{ id: "general", label: "General" }];
+  const option = (t) => `<option value="${esc(t.id)}"${t.id === S.template ? " selected" : ""}>${esc(t.label)}</option>`;
+  const own = templates.filter((t) => t.builtin === false);
+  const select = `<select class="field sel" data-input="wu-template" aria-label="Kind of meeting">${templates
+    .filter((t) => t.builtin !== false)
+    .map(option)
+    .join("")}${own.length ? `<optgroup label="Your templates">${own.map(option).join("")}</optgroup>` : ""}</select>`;
+  const writing = id != null && S.writing.includes(id);
+  const at = id != null ? ` data-id="${id}"` : "";
+  // The model that writes them here: on this computer, or a subscription CLI (never for a
+  // private meeting, which the service refuses to send anyway).
+  const cloud = Boolean(S.notesModel?.cloud);
+  const named = cloud ? S.notesModel.server : mac() ? "This Mac" : "This computer";
+  const title = cloud ? `${S.notesModel.model} via ${S.notesModel.server}: sends the transcript to ${S.notesModel.destination}` : `${S.notesModel?.model} via ${S.notesModel?.server}`;
+  const local = S.notesModel && !live && !(cloud && privateOnly)
+    ? `<button type="button" class="btn pri" data-action="write-up" data-with="local"${at}${writing ? " disabled" : ""} title="${esc(title)}">${writing ? "Writing up…" : esc(named)}</button>`
+    : "";
+  const handoff = privateOnly ? "" : [["claude", "Claude"], ["chatgpt", "ChatGPT"]]
+    .map(([key, label]) => `<button type="button" class="btn" data-action="write-up" data-with="${key}"${at}>${label}</button>`)
+    .join("");
+  const hint = S.notesModel || privateOnly
+    ? ""
+    : live ? "" : `<p class="note" style="margin:8px 0 0">To write notes without leaving ${where()}, run Ollama or LM Studio.</p>`;
+  return `<div class="writeup"><span class="note">Write up</span>${select}<span class="note">notes with</span>${local}${handoff}</div>${hint}`;
+}
+
+/* Notes can be written up without the meeting leaving this computer. */
+function localNotes() {
+  return Boolean(S.notesModel && !S.notesModel.cloud);
+}
+
+/* A little Markdown, for write-ups: headings, bold, bullets and checklists. Escaped first. */
+function markdown(text) {
+  const inline = (line) => esc(line).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const out = [];
+  let list = false;
+  for (const raw of String(text || "").split("\n")) {
+    const line = raw.trimEnd().replace(/^_(.+)_$/, "$1");
+    const item = line.match(/^\s*[-*] (?:\[( |x|X)\] )?(.*)$/);
+    if (item) {
+      if (!list) out.push("<ul>");
+      list = true;
+      const box = item[1] === undefined ? "" : `<span class="box${item[1] === " " ? "" : " on"}"></span>`;
+      out.push(`<li${box ? ' class="todo"' : ""}>${box}${inline(item[2])}</li>`);
+      continue;
+    }
+    if (list) out.push("</ul>");
+    list = false;
+    const heading = line.match(/^#{1,6} (.*)$/);
+    if (heading) out.push(`<h4>${inline(heading[1])}</h4>`);
+    else if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+
+async function setPrivate(target) {
+  const body = { private: !target.dataset.on };
+  if (target.dataset.id) body.transcript_id = Number(target.dataset.id);
+  // The meeting being recorded, as this page knows it: the service refuses if another has
+  // started since. Notes still being typed are saved first, as the page redraws below.
+  else if (S.live?.started_at) body.started_at = S.live.started_at;
+  await saveMeetingNotes();
+  try {
+    await sendJson("/api/meeting/private", "POST", body);
+    showToast(body.private ? "Private: kept away from AI assistants" : "Can be shared with assistants again");
+  } catch (error) {
+    showToast(error.message, "error");
+    return;
+  }
+  if (body.transcript_id) await refreshWritten([body.transcript_id]);
+  if (S.page === "meetings") {
+    await Promise.all([loadLive(), loadMeetings()]);
+    mountMeetings();
+  }
+}
+
+async function writeUp(target) {
+  const body = { template: S.template };
+  if (target.dataset.id) body.transcript_id = Number(target.dataset.id);
+  if (target.dataset.with !== "local") body.assistant = target.dataset.with;
+  try {
+    const response = await sendJson("/api/meeting/write-up", "POST", body);
+    if (response.writing) {
+      S.writing = [...new Set([...S.writing, response.transcript_id])];
+      showToast(`Writing up notes with ${response.model.model}. They appear here when ready.`);
+      updatePage();
+    }
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+}

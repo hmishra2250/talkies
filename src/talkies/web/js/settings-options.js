@@ -1,0 +1,159 @@
+"use strict";
+
+// Each switch says what happens when it is on, in the group Settings shows it in.
+const SWITCHES = [
+  ["paste", "Pastes into the app you’re using", "When off, copies to the clipboard instead", "dictate"],
+  ["remove_fillers", "Leaves out “um” and “uh”", "", "dictate"],
+  ["remove_verbal_tics", "Leaves out verbal tics", "“You know”, “I mean”, filler “like” and words said twice", "dictate"],
+  ["backtrack", "Keeps the words you correct to", "“Tuesday, no, Wednesday” keeps Wednesday; “scratch that” takes back the last words", "dictate"],
+  ["press_enter_command", "Presses Return when you say “press enter”", "At the end of a dictation, after pasting", "dictate"],
+  ["spoken_edits", "Edits your last dictation when you say so", "Say only “change … to …”, “replace … with …”, “delete that”, “undo that”, “delete the last word” or “sentence”, “capitalize that” or “make that a list”, within 2 minutes, in the same app", "dictate"],
+  ["spoken_lists", "Writes spoken lists as lists", "“First… second…” and “bullet point”", "dictate"],
+  ["spoken_commands", "Writes spoken punctuation as marks", "“Comma”, “full stop”, “question mark” and “new line”", "dictate"],
+  ["spell_vocabulary", "Spells your dictionary words your way", "Even when they’re misheard a little", "dictate"],
+  ["context_awareness", "Spells names as they appear on screen", "Reads the window you’re dictating into; nothing is stored", "dictate"],
+  ["screen_ocr", "Reads the screen when an app shows no text", "For names in apps Accessibility can’t read. Needs Screen Recording; the picture is read on this Mac and never kept", "dictate"],
+  ["learn_from_edits", "Learns from your fixes", "Fix a dictation where you dictated it, and Talkies offers to add the word to your dictionary; only the dictation is compared", "dictate"],
+  ["mute_while_dictating", "Mutes the speakers while you dictate", "And while you record a voice note", "dictate"],
+  ["sound_cues", "Plays a tone when recording starts and stops", "", "dictate"],
+  ["live_words", "Shows words as you speak", "In the pill while you hold the key; what’s pasted is the final transcription", "dictate"],
+  ["hold_hotkey", "Listens for the talk key", "When off, only the shortcuts start a dictation", "keys"],
+  ["keep_dictation_audio", "Keeps dictation audio", "So you can listen, and transcribe again, from History", "recordings"],
+  ["keep_note_audio", "Keeps voice note audio", "Beside the note’s text, to listen to again", "recordings"],
+  ["keep_meeting_audio", "Keeps meeting audio", "To listen to again, and to tell voices apart once more", "recordings"],
+  ["live_transcription", "Transcribes meetings and notes as they record", "So they’re ready moments after you stop", "recordings"],
+  ["separate_speakers", "Tells the people on a call apart", "After a meeting, each voice gets its own label", "meetings"],
+  ["live_speakers", "Labels the speakers during the call", "Speaker 1, 2… in the live transcript, on one core at most and about 0.7 GB of memory; told apart again after the meeting", "meetings"],
+  ["remember_voices", "Remembers the voices you name", "Names them in later meetings; voiceprints stay on this device", "meetings"],
+  ["stop_with_call", "Stops recording when the call ends", "When Talkies sees a Zoom, Teams or Meet call end, the meeting recording stops and is saved", "meetings"],
+  ["open_live_panel", "Opens the live panel when a meeting starts", "The live transcript and the meeting’s chat in a small window, kept above the others where the desktop allows it. Show Live Panel in the top bar’s menu opens it any time", "meetings"],
+  ["separate_channels", "Transcribes your mic and the call separately", "In meetings: keeps more of two people talking at once, and takes about 1.6× the processing time", "meetings"],
+  ["restore_clipboard", "Puts back what was on the clipboard", "After pasting a dictation", "advanced"],
+  ["mcp_allow_changes", "Lets AI assistants rename speakers and add notes", "Through Talkies’ MCP server (talkies mcp), in Claude Code, Codex and others. Never in private or discarded meetings. When off, assistants can only read", "advanced"],
+  ["vad_filter", "Skips silence before Whisper transcribes", "Whisper makes up fewer words in long pauses. Parakeet finds the speech itself", "speech"],
+  ["offline", "Never goes online to transcribe", "When off, a speech model that isn’t downloaded may be fetched as it loads. Download works either way", "speech"],
+];
+
+// Mac only: Linux reads windows through AT-SPI and has no OCR (linux_context.py).
+const MAC_SWITCHES = new Set(["screen_ocr"]);
+// On the Mac one listener hears the talk key and the Control+Command shortcuts alike.
+const MAC_DETAILS = {
+  hold_hotkey: "When off, the Control+Command shortcuts are off too: start from the menu bar or the pill",
+  open_live_panel: "The live transcript and the meeting’s chat in a small window over the call. Show Live Panel in the menu bar, or ⌃⌘L, opens it any time",
+};
+
+// A group's switches; ``skip`` leaves some out (the cleanup switches, under Cleanup), and
+// ``only`` draws just those, whatever their group (Cleanup's Custom).
+function switchRows(switches, group, { skip = null, only = null } = {}) {
+  const wanted = ([key, , , where]) => (only ? only.has(key) : where === group && !skip?.has(key));
+  return SWITCHES.filter((spec) => wanted(spec) && spec[0] in switches && (mac() || !MAC_SWITCHES.has(spec[0]))).flatMap(([key, label, detail]) => {
+    if (mac() && MAC_DETAILS[key]) detail = MAC_DETAILS[key];
+    const on = Boolean(switches[key]);
+    const row = `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span><button type="button" class="sw" role="switch" aria-checked="${on}" data-action="option" data-key="${key}" aria-label="${esc(label)}"><span></span></button></div>`;
+    const screen = key === "screen_ocr" && on ? S.service?.screen_recording : null;
+    if (!screen || screen === "unknown") return [row];
+    // Without Screen Recording there is simply no screen reading: say so, and where to allow it.
+    return [
+      row,
+      screen === "authorized"
+        ? `<div class="fr"><span><b>Screen Recording</b><span class="s">Talkies may read the window you dictate into</span></span><span class="v ok">Allowed</span></div>`
+        : `<div class="fr"><span><b>Screen Recording</b><span class="s warn">Needed to read the screen. Allow Talkies in System Settings, then quit and reopen it.</span></span><a class="btn" href="x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture">Open Settings</a></div>`,
+    ];
+  });
+}
+
+const minutes = (n) => (n >= 60 && n % 60 === 0 ? `${n / 60} ${plural(n / 60, "hour")}` : `${n} ${plural(n, "minute")}`);
+// Settings with a value (config.CHOICES, NUMBERS, TEXTS): [label, detail, choices or a text
+// field's placeholder]. A number's choices are [value, name]; one set by hand is added to them.
+const OPTIONS = {
+  typing_wpm: ["Your typing speed", "Time saved compares each dictation with typing it at this speed", [[20, "20 wpm"], [30, "30 wpm"], [40, "40 wpm, about average"], [50, "50 wpm"], [60, "60 wpm"], [80, "80 wpm"], [100, "100 wpm"]]],
+  max_dictation_minutes: ["Stops a dictation after", "A stuck key can’t record for ever", [[5, "5 minutes"], [10, "10 minutes"], [20, "20 minutes"], [30, "30 minutes"], [60, "1 hour"], [0, "No limit"]]],
+  note_key: ["Voice note key", "Held with the talk key, records a voice note", [["", "None"], ..."abcdefghijklmnopqrstuvwxyz".split("").map((k) => [k, k.toUpperCase()])]],
+  dictation_audio_retention_days: ["Keeps it for", "Older dictation audio is deleted; the text stays", [[1, "1 day"], [7, "1 week"], [14, "2 weeks"], [30, "1 month"], [90, "3 months"], [365, "1 year"], [0, "Always"]]],
+  meeting_detection: ["When a call starts", "Zoom, Teams, FaceTime, Meet and other calls using the microphone", [["notify", "Offer to record it"], ["calendar", "Record it if it’s in my calendar"], ["zoom_meet", "Record Zoom and Google Meet, ask for others"], ["auto", "Record all detected calls"], ["off", "Do nothing"]]],
+  speaker_separation: ["How voices are told apart", "Automatic uses Nemotron once it’s downloaded", [["auto", "Automatic"], ["nemotron", "Nemotron"], ["classic", "Classic (pyannote)"]]],
+  transform_timeout_seconds: ["Waits for the rewrite", "Then pastes what you said as it is", [[2, "2 seconds"], [4, "4 seconds"], [6, "6 seconds"], [10, "10 seconds"], [20, "20 seconds"]]],
+  cloud_edit_timeout_seconds: ["Waits for the rewrite", "Claude Code or Codex; then pastes what you said as it is", [[10, "10 seconds"], [20, "20 seconds"], [30, "30 seconds"], [60, "1 minute"], [120, "2 minutes"]]],
+  edit_provider_model: ["Model", "Empty uses the CLI’s default", "sonnet"],
+  // Drawn by shadowGroup, with SHADOW_MODEL's words for the provider chosen.
+  shadow_model: ["Model", "The shadow cleanup’s model, or the editor’s .gguf file", ""],
+  notes_model_url: ["Model server", "Empty finds Ollama, LM Studio or llama-server by itself", "http://127.0.0.1:11434/v1"],
+  notes_model: ["Model", "Empty uses the server’s first model", "llama3.2"],
+  notes_provider_model: ["Model", "Empty uses the subscription’s default", "sonnet"],
+  clipboard_restore_delay_ms: ["Restores the clipboard after", "Longer if a slow app pastes what was there before", [[150, "0.15 seconds"], [350, "0.35 seconds"], [750, "0.75 seconds"], [1500, "1.5 seconds"]]],
+  model_idle_timeout_seconds: ["Releases the speech model after", "Its memory is freed when idle; the next dictation waits for it to load", [[300, minutes(5)], [1800, minutes(30)], [7200, minutes(120)], [0, "Never"]]],
+  recorder: ["Records with", "Automatic uses the ffmpeg program where there is one, else the recorder built into Talkies. Applies at the next recording", [["auto", "Automatic"], ["ffmpeg", "ffmpeg program"], ["pyav", "Built-in recorder (PyAV)"]]],
+  sample_rate: ["Sample rate", "The speech models hear 16 kHz; other rates turn off live transcription. Applies at the next recording", [[16000, "16 kHz"], [22050, "22.05 kHz"], [32000, "32 kHz"], [44100, "44.1 kHz"], [48000, "48 kHz"]]],
+  channels: ["Microphone channels", "Meetings always record two, you and the call. Applies at the next recording", [[1, "Mono"], [2, "Stereo"]]],
+  device: ["Runs Whisper on", "Automatic uses the NVIDIA GPU. Reloads the speech model between recordings", [["auto", "Automatic"], ["cpu", "CPU"], ["cuda", "NVIDIA GPU (CUDA)"]]],
+  compute_type: ["Whisper precision", "Lower is faster and uses less memory. Reloads the speech model between recordings", [["auto", "Automatic"], ["int8", "8-bit (int8)"], ["int8_float16", "8-bit, 16-bit maths (int8_float16)"], ["float16", "16-bit (float16)"], ["float32", "32-bit (float32)"]]],
+  cpu_threads: ["CPU threads", "For Parakeet and Whisper. Automatic leaves two cores free. Reloads the speech model between recordings", [[0, "Automatic"], [2, "2"], [4, "4"], [6, "6"], [8, "8"], [12, "12"], [16, "16"]]],
+  beam_size: ["Whisper search width", "Wider is a little more careful and slower. Parakeet doesn’t use it. Reloads the speech model between recordings", [[1, "1 (fastest)"], [2, "2"], [3, "3"], [5, "5 (most careful)"]]],
+  initial_prompt: ["Whisper prompt", "Words Whisper should expect. Parakeet takes no prompt; words after “Glossary:” are also spelled your way. Reloads the speech model between recordings", "Glossary: Talkies, Kubernetes."],
+};
+// On a Mac, Parakeet runs on the GPU with MLX: the CPU threads are Whisper's alone.
+const MAC_OPTION_DETAILS = { cpu_threads: "For Whisper; Parakeet runs on the GPU. Automatic leaves two cores free. Reloads the speech model between recordings" };
+
+// ``offered``: the values this computer has for some (settings.choices). A setting with only
+// one is left out, unless what is chosen isn't one of them (a config from another computer):
+// then it shows, so another can be picked.
+function optionRows(options, keys, offered = {}) {
+  const here = (key) => offered?.[key] || null;
+  return keys
+    .filter((key) => key in options && OPTIONS[key] && !(here(key) && here(key).length < 2 && here(key).includes(options[key])))
+    .map((key) => {
+      let [label, detail, choices] = OPTIONS[key];
+      if (mac() && MAC_OPTION_DETAILS[key]) detail = MAC_OPTION_DETAILS[key];
+      if (here(key) && Array.isArray(choices)) choices = choices.filter(([v]) => here(key).includes(v));
+      const value = options[key];
+      let control;
+      if (Array.isArray(choices)) {
+        const named = OPTIONS[key][2].find?.(([v]) => String(v) === String(value))?.[1];
+        const extra = here(key) && named ? `${named} (not on this computer)` : typeof value === "number" ? `${fmt(value)} (set by hand)` : String(value);
+        const list = choices.some(([v]) => String(v) === String(value)) ? choices : [...choices, [value, extra]];
+        control = `<select class="pop" data-input="option" data-key="${key}" data-number="${typeof value === "number"}" aria-label="${esc(label)}">${list
+          .map(([v, name]) => `<option value="${esc(String(v))}"${String(v) === String(value) ? " selected" : ""}>${esc(name)}</option>`)
+          .join("")}</select>`;
+      } else {
+        const typed = key in S.optDraft ? S.optDraft[key] : value || "";
+        control = `<input class="field" data-input="option-text" data-key="${key}" value="${esc(typed)}" placeholder="${esc(choices)}" aria-label="${esc(label)}" spellcheck="false" autocomplete="off">`;
+      }
+      return `<div class="fr"><span><b>${esc(label)}</b>${detail ? `<span class="s">${esc(detail)}</span>` : ""}</span>${control}</div>`;
+    });
+}
+
+async function setValue(key, value) {
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+    delete S.optDraft[key];
+    if (key === "notes_model_url" || key === "notes_model" || key === "notes_provider_model") await loadNotesModel({ fresh: true });
+    if (key === "typing_wpm") {
+      S.insights.clear(); // time saved is counted again at the new speed
+      await load(S.page);
+    }
+    showToast(response.settings?.pending ? "Saved. It applies once this recording ends" : "Saved");
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updatePage();
+}
+
+async function setOption(button) {
+  const key = button.dataset.key;
+  const value = button.getAttribute("aria-checked") !== "true";
+  button.setAttribute("aria-checked", String(value));
+  try {
+    const response = await sendJson("/api/options", "POST", { key, value });
+    S.settings = response.settings || S.settings;
+    // These show or hide a setting of their own.
+    if (key === "keep_dictation_audio" || key === "separate_speakers") updatePage();
+    if (key === "screen_ocr" && value) setTimeout(loadHealth, 1500); // macOS has asked by then
+    if (response.settings?.pending) showToast("Saved. It applies once this recording ends");
+  } catch (error) {
+    button.setAttribute("aria-checked", String(!value));
+    showToast(error.message, "error");
+  }
+}
+
+const STATUS_LABELS = { pasted: "Pasted", saved: "Saved", cancelled: "Cancelled", failed: "Transcription failed" };

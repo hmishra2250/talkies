@@ -1,0 +1,421 @@
+"use strict";
+
+/* History: fix and reuse */
+
+function updateHistory() {
+  const list = region("list");
+  const detail = region("detail");
+  if (!list) return;
+  const filterSlot = region("filter");
+  if (filterSlot) filterSlot.innerHTML = filterTool(toolSpec()?.filter || { action: "hist-filter", options: histFilters(), value: S.hist.filter });
+  renderTools();
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  const page = narrow() && S.reading && item;
+  list.hidden = Boolean(page);
+  detail.hidden = narrow() && !page;
+  if (!S.hist.loaded) {
+    list.innerHTML = '<p class="empty">Loading…</p>';
+    detail.innerHTML = "";
+    return;
+  }
+  if (S.hist.error) {
+    list.innerHTML = `<p class="empty">Couldn’t load history: ${esc(S.hist.error)}</p>`;
+    detail.innerHTML = "";
+    return;
+  }
+  if (!S.hist.items.length) {
+    list.innerHTML = `<p class="lead">${
+      S.hist.query || S.hist.filter !== "all"
+        ? "Nothing matches."
+        : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
+    }</p>`;
+    detail.innerHTML = "";
+    return;
+  }
+  const groups = [];
+  for (const entry of S.hist.items) {
+    const label = dayLabel(entry.created_at);
+    if (!groups.length || groups[groups.length - 1][0] !== label) groups.push([label, []]);
+    groups[groups.length - 1][1].push(entry);
+  }
+  list.innerHTML =
+    groups
+      .map(
+        ([label, items]) =>
+          `<div class="day">${esc(label)}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
+            .map((entry) => histRow(entry, { selectable: true }))
+            .join("")}</div>`,
+      )
+      .join("") +
+    (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
+  const shownId = detail.dataset.shown;
+  if (S.multi.size > 1) {
+    detail.innerHTML = bulkCard();
+    detail.dataset.shown = "";
+    return;
+  }
+  const chatting = chatFocus();
+  S.chatTarget = null;
+  detail.innerHTML = item ? detailCard(item) : "";
+  updateChat(chatting);
+  // The pane fades in when it shows another item, not on every redraw of the same one.
+  if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
+  detail.dataset.shown = String(item?.id ?? "");
+  if (item?.metadata?.voices_status === "working") watchVoices(item.id);
+  if (item) loadPeaks(item);
+}
+
+function histRow(item, { selectable = false, link = false } = {}) {
+  const failed = item.status === "failed";
+  const text = failed ? recoveryTitle(item) : compact(item.text) || "No speech";
+  // A word the dictionary corrected is underlined here as in the pane.
+  const diff = !failed && item.raw_text && !item.metadata?.source && !rewritten(item) ? wordDiff(compact(item.raw_text), compact(item.text)) : null;
+  const html = diff && diff.pairs.length ? diff.html : esc(text);
+  const app = `${appName(item)}${failed && item.audio_path ? " · recording saved" : ""}${failed && item.metadata?.recovery?.reason === "no_output" ? ` · ${recoverySignal(item)}` : ""}${item.status === "cancelled" ? ", discarded" : ""}${shadowDiffers(item) ? " · shadow differs" : ""}`;
+  const when = !selectable && dayLabel(item.created_at) !== "Today" ? shortWhen(item.created_at) : timeLabel(item.created_at);
+  const attrs = selectable
+    ? `data-action="select" data-id="${item.id}" role="option" aria-selected="${S.multi.size ? S.multi.has(item.id) : item.id === S.sel}"`
+    : `data-action="open-item" data-id="${item.id}"`;
+  return `<button type="button" class="row${failed || item.status === "cancelled" ? " dim" : ""}" ${attrs}><span><span class="say">${html}</span><span class="app-n">${esc(app)}</span></span><span class="tm">${esc(when)}</span></button>`;
+}
+
+function recoveryTitle(item) {
+  return ({
+    empty_capture: "No audio captured",
+    no_output: "No text returned",
+    capture_error: "Recording interrupted",
+    transcription_error: "Transcription failed",
+    processing_error: "Processing failed",
+    interrupted: "Transcription interrupted",
+  })[item.metadata?.recovery?.reason] || "Transcription failed";
+}
+
+function recoverySignal(item) {
+  return ({ empty: "no audio frames", silent: "silent recording", quiet: "very quiet recording", present: "sound detected" })[item.metadata?.recovery?.signal] || "audio level unknown";
+}
+
+function recoveryGuidance(item) {
+  const recovery = item.metadata?.recovery;
+  if (!recovery) return "";
+  let message = "";
+  if (recovery.reason === "no_output" && recovery.raw_words > 0) {
+    message = "Recognition returned words, but cleanup left no text. The original recording is available for review.";
+  } else if (recovery.reason === "no_output") {
+    message = ({
+      present: "Sound was detected, but the model returned no text. Listen to check what was recorded before retrying.",
+      quiet: "The recording is very quiet. Listen before retrying, and check the selected microphone for future recordings.",
+      silent: "The recording is silent. Listen to confirm, and check the selected microphone for future recordings.",
+      unknown: "The model returned no text. Listen to check what was recorded before retrying.",
+    })[recovery.signal] || "The model returned no text. Listen to check what was recorded before retrying.";
+  } else if (recovery.reason === "capture_error") {
+    message = "The recording stopped unexpectedly. Any saved audio may end before you finished speaking.";
+  }
+  return message ? `<p class="why">${esc(message)}</p>` : "";
+}
+
+function recoveryDetails(item) {
+  const recovery = item.metadata?.recovery;
+  const rows = [];
+  if (item.metadata?.error) rows.push(`<p>${esc(item.metadata.error)}</p>`);
+  if (recovery) {
+    const seconds = [
+      ["Saved audio", recovery.audio_seconds], ["Recording session", recovery.wall_seconds],
+    ];
+    for (const [label, value] of seconds) {
+      if (Number.isFinite(value) && value >= 0) rows.push(`<p>${label} · ${esc(fmtSeconds(value))}</p>`);
+    }
+    for (const [label, value] of [["Peak", recovery.peak_dbfs], ["Average", recovery.rms_dbfs]]) {
+      if (Number.isFinite(value)) rows.push(`<p>${label} · ${value.toFixed(1)} dBFS</p>`);
+    }
+    rows.push(`<p>Audio level · ${esc(recoverySignal(item))}. Sound level does not establish whether speech is present.</p>`);
+  }
+  return rows.length ? `<details class="why"><summary>${item.metadata?.error ? "Error details" : "Recording details"}</summary>${rows.join("")}</details>` : "";
+}
+
+function detailCard(item) {
+  const failed = item.status === "failed";
+  const titled = item.mode === "meeting" || item.mode === "note";
+  const renaming = titled && S.titleEdit?.id === item.id;
+  const head = renaming
+    ? `<form class="askq title-form" data-form="title"><input class="field" name="title" data-input="title-text" maxlength="120" value="${esc(S.titleEdit.text)}" aria-label="Title" placeholder="${esc(appName({ ...item, metadata: {} }))}" autocomplete="off" spellcheck="true"><button type="submit" class="btn pri">Save</button><button type="button" class="btn" data-action="title-cancel">Cancel</button></form>`
+    : `<div class="dh"><b>${esc(appName(item))}${titled ? ` <button type="button" class="link" data-action="title-edit">Rename</button>` : ""}</b><span>${esc(whenLong(item.created_at))}</span></div>`;
+  const discarded = item.status === "cancelled" ? `<p class="why">Discarded: it no longer counts in your stats, and Ask and AI assistants leave it out. Restore brings it back.</p>${deleteCard(item)}` : "";
+  const busy = S.busy.has(item.id);
+  if (S.editing) {
+    return `<div class="det">${head}
+      <textarea class="field" data-input="draft" aria-label="Transcript text">${esc(S.draft?.id === item.id ? S.draft.text : item.text)}</textarea>
+      <div class="acts"><button type="button" class="btn pri" data-action="edit-save"${busy ? " disabled" : ""}>Save</button><button type="button" class="btn" data-action="edit-cancel">Cancel</button><span class="note" style="margin:0">${mac() ? "⌘↩ saves, esc cancels" : "Ctrl+Enter saves, Esc cancels"}</span></div></div>`;
+  }
+  if (failed) {
+    return `<div class="det">${head}<div class="txt">${esc(recoveryTitle(item))}.</div>
+      ${recoveryGuidance(item)}
+      <p class="why">${item.audio_path ? "The recording is saved. You can listen now or retry transcription later." : "No recording is available to retry."}</p>
+      ${recoveryDetails(item)}
+      ${item.text ? `<div class="sect">Partial transcript</div><div class="txt">${esc(item.text)}</div><p class="why">This transcript may be incomplete.</p>` : ""}
+      ${inputsEnded(item)}${discarded}${player(item)}
+      <div class="acts" style="margin-top:16px">${item.audio_path ? `<button type="button" class="btn pri" data-action="retry"${busy ? " disabled" : ""}>${busy ? "Transcribing…" : "Retry transcription"}</button>` : ""}${statusButton(item)}</div>${folderRow([item.id], item.folder_id)}</div>`;
+  }
+  // Imported dictations: the other app's own formatting, not Talkies' dictionary, made the changes.
+  // A rewrite by app changes far more than the dictionary does: no word-by-word comparison.
+  const diff = item.raw_text && !item.metadata?.source && !rewritten(item) && !item.metadata?.spoken_edit ? wordDiff(item.raw_text, item.text) : null;
+  const body = diff && diff.pairs.length ? diff.html : esc(item.text);
+  let note = "";
+  if (diff && diff.pairs.length) {
+    const [wrote, heard] = diff.pairs[0];
+    const more = diff.pairs.length > 1 ? `, and ${diff.pairs.length - 1} more` : "";
+    note = `<p class="why">${item.edited ? "You changed it to" : "Talkies wrote"} <b>${esc(wrote)}</b> where it heard “${esc(heard)}”${more}${item.edited ? "." : ", from your dictionary."}</p>`;
+  }
+  const seconds = item.duration_seconds;
+  const pace = seconds && item.words ? Math.round((item.words / seconds) * 60) : null;
+  const model = item.metadata?.model || S.service?.model || S.settings?.model || "–";
+  const long = item.mode === "meeting" || item.mode === "note";
+  // Written up from a transcript corrected since: said here as in the Markdown note.
+  const rewrite = S.notesModel && !(S.notesModel.cloud && item.metadata?.private)
+    ? ` · <button type="button" class="link" data-action="write-up" data-with="local" data-id="${item.id}"${S.writing.includes(item.id) ? " disabled" : ""}>Rewrite</button>`
+    : "";
+  const stale = item.summary_stale ? `<p class="why stale">Summary written before the transcript was corrected${rewrite}</p>` : "";
+  const summary = long && item.metadata?.summary
+    ? `<div class="sect">Notes</div>${stale}<div class="summary">${markdown(item.metadata.summary)}</div><p class="why">Written up by ${esc(item.metadata.summary_model || "a local model")}${templateLabel(item.metadata.summary_template) ? ` with the ${esc(templateLabel(item.metadata.summary_template))} template` : ""}. <button type="button" class="link" data-action="copy-notes">Copy notes</button></p>`
+    : "";
+  if (item.metadata?.transform) note += rewriteNote(item, busy);
+  if (item.metadata?.spoken_edit) note += spokenEditNote(item, busy);
+  if (item.mode === "command" && item.metadata?.instruction) {
+    note = `<p class="why">You said <b>“${esc(item.metadata.instruction)}”</b>${item.metadata.selection_chars ? ` to ${fmt(item.metadata.selection_chars)} selected characters` : ""}, and ${esc(item.metadata.model || "the local model")} wrote this.</p>`;
+  }
+  // A meeting as said, line by line and by speaker, until the user edits its text.
+  const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
+  const text = segments.length
+    ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices)}</div>`
+    : `<div class="txt">${body || '<span class="dim">No speech</span>'}</div>`;
+  if (segments.length) note = voicesNote(item) + speakersCard(item);
+  const menu = [
+    item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
+    item.status === "cancelled"
+      ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
+      : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
+  ].join("");
+  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
+    ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
+    ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
+    ${long ? sendRow(item) : ""}
+    ${long && !["failed", "cancelled"].includes(item.status) && item.text ? chatPanel({ transcript_id: item.id }) : ""}
+    ${long ? '<div style="height:16px"></div>' : ""}${player(item)}${compareCard(item)}
+    ${folderRow([item.id], item.folder_id)}
+    ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
+    <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
+    <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
+      <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+}
+
+// An input that ended while it recorded (a microphone unplugged mid-call), and what went on.
+function inputsEnded(item) {
+  const ended = item.metadata?.inputs_ended;
+  if (!Array.isArray(ended) || !ended.length) return "";
+  const meeting = item.mode === "meeting";
+  const gone = new Set(ended.map((e) => e?.input));
+  return ended.map((e) => {
+    const at = timeLabel(e?.at);
+    const when = at ? ` at ${at}` : "";
+    if (e?.input === "call") {
+      return `<p class="why">The other side of the call stopped recording${esc(when)}${gone.has("microphone") ? "." : "; your microphone kept recording."}</p>`;
+    }
+    return `<p class="why">Your microphone stopped${esc(when)}${meeting && !gone.has("call") ? "; the call kept recording." : "."}</p>`;
+  }).join("");
+}
+
+// A dictation the local model rewrote for its app (not one pasted as spoken, or put back).
+function rewritten(item) {
+  const t = item.metadata?.transform;
+  return Boolean(t && !t.fallback && !t.undone);
+}
+
+function rewriteNote(item, busy) {
+  const t = item.metadata.transform;
+  const app = esc(t.app || appName(item));
+  const cloud = editor(S.settings || {});
+  const again = `<button type="button" class="btn" data-action="xform-retry"${busy ? " disabled" : ""}${cloud ? ` title="Sends what you said to ${esc(cloud.company || cloud.name)}"` : ""}>Rewrite again${cloud ? ` with ${esc(cloud.name)}` : ""}</button>`;
+  let what;
+  let buttons = again;
+  if (t.fallback) {
+    what = `Pasted as spoken: ${esc(t.fallback.charAt(0).toLowerCase() + t.fallback.slice(1))}.`;
+  } else if (t.undone) {
+    what = `${t.kind === "polish" ? "Polished" : t.kind === "transform" ? `Rewritten by ${esc(t.name)}` : `Rewritten for ${app}`}, then put back as you said it.`;
+  } else {
+    const how = t.kind === "polish" ? "polished this" : t.kind === "transform" ? `applied ${esc(t.name)} to this` : `rewrote this for ${app}`;
+    what = `${esc(t.model || "The local model")} ${how}. You said “${esc(t.original)}”.`;
+    buttons = `<button type="button" class="btn" data-action="xform-undo"${busy ? " disabled" : ""}>Use what you said</button>${again}`;
+  }
+  return `<p class="why">${what}</p><div class="acts" style="margin:0 0 12px">${buttons}</div>`;
+}
+
+// Edited by voice after it was pasted ("change Tuesday to Wednesday"): what was said, and the
+// text as first pasted, to put back here.
+function spokenEditNote(item, busy) {
+  const e = item.metadata.spoken_edit;
+  const said = (e.edits || []).map((command) => `“${esc(command)}”`).join(", then ");
+  if (e.undone) return `<p class="why">Edited by voice (${said}), then put back as you said it here.</p>`;
+  const what = e.deleted
+    ? `Deleted by voice (${said}).${item.status === "cancelled" ? " <code>talkies undo</code> pastes it again." : ""}`
+    : `Edited by voice: ${said}. You said “${esc(e.original)}”.`;
+  const undo = !e.deleted && e.original !== item.text ? `<div class="acts" style="margin:0 0 12px"><button type="button" class="btn" data-action="edit-undo"${busy ? " disabled" : ""}>Use what you said</button></div>` : "";
+  return `<p class="why">${what}</p>${undo}`;
+}
+
+/* Shadow cleanup (shadow.py): a second editor's version of a pasted dictation, written in the
+   background to compare with what was pasted. Nothing here changes the dictation. */
+function shadowOf(item) {
+  const s = item.metadata?.shadow;
+  return item.mode === "dictation" && s && typeof s === "object" ? s : null;
+}
+
+// A version that isn't what was pasted (not one that failed, or was cut short).
+function shadowDiffers(item) {
+  const s = shadowOf(item);
+  return Boolean(s && !s.error && typeof s.text === "string" && s.same === false);
+}
+
+function shadowCard(item) {
+  const s = shadowOf(item);
+  if (!s) return "";
+  const who = `<b>Shadow${s.model ? ` (${esc(s.model)})` : ""}</b>`;
+  if (s.error || typeof s.text !== "string") {
+    const error = String(s.error || "no answer");
+    const why = error === "truncated" ? "its answer ran too long, so it wasn’t kept" : esc(error.charAt(0).toLowerCase() + error.slice(1));
+    return `<p class="why">${who}: no version, ${why}.</p>`;
+  }
+  if (s.same) return `<p class="why">${who}: same as pasted.</p>`;
+  // Words only added or only left out count too, as when comparing speech models.
+  const diff = wordDiff(item.text || "", s.text, { removed: true });
+  return `<div class="side-note"><p class="note">${who}</p><div class="txt" style="margin:0">${diff ? diff.html : esc(s.text)}</div><button type="button" class="btn" data-action="copy-shadow">${svg("copy")}Copy</button></div>`;
+}
+
+/* Run the recording through another installed model, beside what was written */
+function compareCard(item) {
+  const c = S.compare;
+  if (!c || c.id !== item.id) return "";
+  // Any installed model but the one that transcribed it ("whisper:small.en" is "small.en").
+  const bare = (m) => String(m || "").replace(/^whisper:/, "");
+  const current = bare(item.metadata?.model || S.models?.current);
+  const options = (S.models?.installed || []).filter((m) => bare(m) !== current);
+  if (!S.models) return `<div class="side-note"><p class="note">Finding your models…</p></div>`;
+  if (!options.length) {
+    return `<div class="side-note"><p class="note">No other speech model is installed. Add one with <code>talkies download-model small.en</code>.</p><button type="button" class="btn" data-action="compare-close">Close</button></div>`;
+  }
+  const select = `<select class="field sel" data-input="compare-model" aria-label="Model to compare with">${options
+    .map((m) => `<option value="${esc(m)}"${m === c.model ? " selected" : ""}>${esc(m)}</option>`)
+    .join("")}</select>`;
+  let result = "";
+  if (c.error) result = `<p class="note">${esc(c.error)}</p>`;
+  else if (c.text !== undefined && c.text !== null) {
+    // Words only added or only left out count too: "Do not approve" against "Approve".
+    const diff = c.text ? wordDiff(item.text || "", c.text, { removed: true }) : null;
+    const same = diff && !diff.changed;
+    result = `<p class="note">${esc(c.model)} took ${c.seconds.toFixed(1)} s${c.loaded ? ", with loading" : ""}${same ? ", and heard the same words" : ""}.</p>
+      <div class="txt" style="margin:0">${c.text ? (diff ? diff.html : esc(c.text)) : '<span class="dim">No speech</span>'}</div>
+      ${c.text && !same ? '<button type="button" class="btn pri" data-action="compare-use">Use this version</button>' : ""}`;
+  }
+  return `<div class="side-note"><p class="note">Transcribe this recording with another model, to compare. Nothing changes unless you choose it.</p>
+    <div class="acts">${select}<button type="button" class="btn pri" data-action="compare-run"${c.busy ? " disabled" : ""}>${c.busy ? "Transcribing…" : "Transcribe"}</button><button type="button" class="btn" data-action="compare-close">Close</button></div>${result}</div>`;
+}
+
+async function runCompare(item) {
+  const select = nodes.page.querySelector('[data-input="compare-model"]');
+  const model = select ? select.value : S.compare.model;
+  S.compare = { id: item.id, model, busy: true };
+  updateHistory();
+  try {
+    const response = await sendJson(`/api/transcripts/${item.id}/compare`, "POST", { model });
+    S.compare = { id: item.id, model, busy: false, text: response.text, seconds: response.seconds, loaded: response.loaded };
+  } catch (error) {
+    S.compare = { id: item.id, model, busy: false, error: error.message };
+  }
+  updateHistory();
+}
+
+// A fix made where a dictation was pasted suggests the same entries (field_watch.py).
+// Loaded again whenever the service's revision changes; a failed load keeps the last list and
+// is tried again with the next status.
+async function loadAppLearned(revision) {
+  S.appLearnedLoading = true;
+  try {
+    const response = await getJson("/api/learned");
+    S.appLearned = response.suggestions || [];
+    S.appLearnedRevision = revision;
+  } catch {
+    /* busy: the next status tries again */
+  } finally {
+    S.appLearnedLoading = false;
+  }
+  if (S.page === "dictionary") updateDictionary();
+  if (S.page === "history") updateHistory();
+}
+
+function suggestionText(pair) {
+  return pair.heard === pair.written
+    ? `Always spell it <b>${esc(pair.written)}</b>`
+    : `When it hears “${esc(pair.heard)}”, write <b>${esc(pair.written)}</b>`;
+}
+
+// The suggestions from fixes made in apps (all of them, or one dictation's), with Add and Not now.
+function appLearnedCard(transcriptId = null) {
+  const shown = S.appLearned.map((pair, i) => [pair, i]).filter(([pair]) => transcriptId === null || pair.transcript_id === transcriptId);
+  if (!shown.length) return "";
+  const rows = shown
+    .map(([pair, i]) => `<div class="learn-row"><span>${suggestionText(pair)}${pair.app ? `<span class="s">You fixed it in ${esc(pair.app)}</span>` : ""}</span><span class="acts" style="margin:0"><button type="button" class="btn pri" data-action="app-learn-add" data-index="${i}">Add</button><button type="button" class="btn" data-action="app-learn-dismiss" data-index="${i}">Not now</button></span></div>`)
+    .join("");
+  return `<div class="side-note"><p class="note">You fixed ${shown.length === 1 ? "a word" : "words"} where you dictated. Add to your dictionary, so it’s right next time?</p>${rows}</div>`;
+}
+
+async function answerAppLearned(index, add) {
+  const pair = S.appLearned[index];
+  if (!pair) return;
+  if (add && !(await updateReplacement(pair.heard, pair.written))) return;
+  try {
+    const response = await sendJson("/api/learned/dismiss", "POST", { heard: pair.heard, written: pair.written });
+    S.appLearned = response.suggestions || [];
+  } catch {
+    S.appLearned = S.appLearned.filter((p) => p !== pair);
+  }
+  if (add) showToast(`Added ${pair.written} to your dictionary`);
+  if (S.page === "dictionary") updateDictionary();
+  if (S.page === "history") updateHistory();
+}
+
+function learnedCard(item) {
+  const fromApps = appLearnedCard(item.id);
+  if (!S.learned || S.learned.id !== item.id || !S.learned.pairs.length) return fromApps;
+  const rows = S.learned.pairs
+    .map((p, i) => {
+      const what = p.heard === p.written
+        ? `Always spell it <b>${esc(p.written)}</b>`
+        : `When it hears “${esc(p.heard)}”, write <b>${esc(p.written)}</b>`;
+      return `<div class="learn-row"><span>${what}</span><button type="button" class="btn pri" data-action="learn-add" data-index="${i}">Add</button></div>`;
+    })
+    .join("");
+  return `<div class="side-note"><p class="note">Add to your dictionary, so it’s right next time?</p>${rows}<button type="button" class="btn" data-action="learn-dismiss">Not now</button></div>${fromApps}`;
+}
+
+function statusButton(item) {
+  return item.status === "cancelled"
+    ? '<button type="button" class="btn" data-action="restore">Restore</button><button type="button" class="btn del" data-action="delete-ask">Delete permanently…</button>'
+    : '<button type="button" class="btn del" data-action="discard">Discard</button>';
+}
+
+// Delete permanently, asked once more: Discard can be undone, this can't.
+function deleteCard(item) {
+  if (S.deleting !== item.id) return "";
+  const what = [item.audio_path ? "its recording" : "", item.note_path ? "its Markdown note" : "", "anything else Talkies keeps with it"].filter(Boolean);
+  const files = `${what.slice(0, -1).join(", ")}${what.length > 1 ? " and " : ""}${what[what.length - 1]}`;
+  return `<div class="side-note" role="alertdialog" aria-label="Delete permanently"><p class="note"><b>Delete permanently?</b> This deletes it from History, with ${files}. It can’t be undone or restored.</p><div class="acts" style="margin:0"><button type="button" class="btn del" data-action="delete-confirm"${S.busy.has(item.id) ? " disabled" : ""}>Delete permanently</button><button type="button" class="btn" data-action="delete-cancel">Cancel</button></div></div>`;
+}
+
+function player(item) {
+  if (!item.audio_path) return "";
+  const peaks = S.peaks.get(item.id);
+  const bars = (peaks || Array.from({ length: 56 }, () => 0.18))
+    .map((v) => `<i style="height:${Math.max(8, Math.round(v * 100))}%"></i>`)
+    .join("");
+  const playing = S.playing === item.id;
+  const length = item.duration_seconds ? fmtDur(item.duration_seconds) : "";
+  return `<div class="player wave" data-wave="${item.id}"><button type="button" class="play" data-action="play" aria-label="${playing ? "Pause" : "Play"}">${svg(playing ? "pause" : "play")}</button><span class="w" data-action="seek">${bars}</span><span class="time" data-time>${length ? `0:00 of ${length}` : ""}</span></div>`;
+}

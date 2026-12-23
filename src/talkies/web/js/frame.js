@@ -1,0 +1,310 @@
+"use strict";
+
+/* ---------- frame: sidebar, status, banner ---------- */
+
+/* The native shells (window.swift on the Mac, gnome_window.py on Linux) host these pages with
+   ?shell=native and draw the sidebar, the header and the gradient themselves. The page posts
+   them everything they show:
+     page, counts (formatted, "1,900"), status {state, title, detail}, title, subtitle,
+     back (a detail page: the shell shows Back, which calls goBack()),
+     tools (controls for the shell's toolbar, Mac only: GNOME keeps them in the page),
+     gradient ("rich" | "subtle" | "off");
+   and, on their own, {toast: {text, tone}} in place of the page's toast. */
+function nativeHandler() {
+  return nativeShell ? window.webkit?.messageHandlers?.talkies || null : null;
+}
+
+function nativePost(message) {
+  const handler = nativeHandler();
+  if (!handler) return false;
+  try {
+    handler.postMessage(message);
+    return true;
+  } catch {
+    return false; // the window is closing
+  }
+}
+
+function navCounts() {
+  const counts = {};
+  const byMode = S.stats?.by_mode || {};
+  if (S.count) counts.history = fmt(S.count);
+  if (S.settings?.replacements?.length) counts.dictionary = fmt(S.settings.replacements.length);
+  if (byMode.note) counts.notes = fmt(byMode.note);
+  if (byMode.meeting) counts.meetings = fmt(byMode.meeting);
+  return counts;
+}
+
+function nativeSync() {
+  nativePost({
+    page: S.page,
+    counts: navCounts(),
+    status: S.status || {},
+    title: headerTitle(),
+    subtitle: pageSubtitle(),
+    back: Boolean(reading()),
+    tools: (mac() && toolSpec()) || {},
+    gradient: gradient(),
+  });
+}
+
+function gradient() {
+  const value = S.settings?.background;
+  return ["rich", "subtle", "off"].includes(value) ? value : "rich";
+}
+
+function renderNav() {
+  const counts = navCounts();
+  nativeSync();
+  nodes.nav.innerHTML = NAV.map(
+    ([key, , icon]) =>
+      `<button type="button" class="nav-item${key === "settings" ? " end" : ""}" data-page="${key}"${
+        key === S.page ? ' aria-current="page"' : ""
+      }>${svg(icon)}<span>${esc(pageLabel(key))}</span>${
+        counts[key] ? `<span class="count">${counts[key]}</span>` : ""
+      }</button>`,
+  ).join("");
+}
+
+/* The toolbar (the header bar on GNOME): title, subtitle and the page's own controls. In the
+   SwiftUI window these are native; the page describes them (toolSpec) and the window calls
+   talkiesTool() when one is used. */
+
+function reading() {
+  return S.page === "history" && narrow() && S.reading ? S.hist.items.find((item) => item.id === S.sel) : null;
+}
+
+function headerTitle() {
+  const item = reading();
+  return item ? appName(item) : pageLabel(S.page);
+}
+
+function pageSubtitle() {
+  const item = reading();
+  if (item) return whenLong(item.created_at);
+  if (S.page === "home") return new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+  if (S.page === "history") return S.count ? `${fmt(S.count)} ${plural(S.count, "transcript")}` : "";
+  if (S.page === "insights") {
+    const data = S.insights.get(S.insightDays);
+    return data ? `${longDate(data.since)} to ${longDate(data.until)}` : "";
+  }
+  if (S.page === "dictionary") {
+    const n = S.settings?.replacements?.length || 0;
+    return S.settings ? `${fmt(n)} ${plural(n, "word")}` : "";
+  }
+  if (S.page === "notes") return S.notes?.length ? `${fmt(S.notes.length)} ${plural(S.notes.length, "note")}` : "";
+  if (S.page === "meetings") {
+    if (S.live?.active) return "Recording";
+    return S.meetings?.length ? `${fmt(S.meetings.length)} ${plural(S.meetings.length, "meeting")}` : "";
+  }
+  return "";
+}
+
+const HOME_RANGES = [[7, "Week"], [30, "Month"]];
+const INSIGHT_RANGES = [[7, "Week"], [30, "Month"], [0, "All time"]];
+
+function histFilters() {
+  const counts = S.hist.recoveryCounts;
+  const countLabel = (label, key) => Number.isInteger(counts?.[key]) ? `${label} (${fmt(counts[key])})` : label;
+  return [
+    ["all", "All"],
+    ["dictation", "Dictations"],
+    ["note", "Voice notes"],
+    ["meeting", "Meetings"],
+    ["failed", countLabel("Needs retry", "all")],
+    ["recovery:signal", countLabel("Sound recorded, no text", "signal")],
+    ["recovery:quiet", countLabel("Quiet or silent, no text", "quiet")],
+    ["recovery:error", countLabel("Recording or processing error", "error")],
+    ["recovery:empty", "No audio captured"],
+    ["status:failed", "All failures"],
+    // Then each folder, and what is in none: the toolbar's one pull-down, Mac and GNOME alike.
+    ...S.folders.map((f) => [`folder:${f.id}`, `${f.name} (${fmt(f.count)})`]),
+    ...(S.folders.length ? [["folder:none", "Not in a folder"]] : []),
+  ];
+}
+
+function toolSpec() {
+  if (reading()) return null;
+  if (S.page === "home") return { kind: "range", action: "home-range", options: HOME_RANGES, value: S.homeDays };
+  if (S.page === "insights") return { kind: "range", action: "insight-range", options: INSIGHT_RANGES, value: S.insightDays };
+  if (S.page === "history") {
+    return {
+      kind: "search",
+      action: "hist-query",
+      placeholder: "Search what you said",
+      value: S.hist.query,
+      filter: { action: "hist-filter", options: histFilters(), value: S.hist.filter },
+    };
+  }
+  if (S.page === "dictionary") return { kind: "search", action: "dict-query", placeholder: "Search dictionary", value: S.dictQuery };
+  return null;
+}
+
+function searchTool(spec) {
+  const input = `<span class="sr-only">Search</span><input type="search" data-input="${spec.action}" placeholder="${esc(spec.placeholder)}" autocomplete="off" spellcheck="false" value="${esc(spec.value)}">`;
+  return mac() ? `<label class="gcap srch">${svg("search")}${input}</label>` : `<label class="search">${svg("search")}${input}</label>`;
+}
+
+function filterTool(filter) {
+  const label = filter.options.find(([key]) => key === filter.value)?.[1] || filter.options[0][1];
+  const select = `<select data-input="${filter.action}" aria-label="Show">${filter.options
+    .map(([key, text]) => `<option value="${esc(key)}"${key === filter.value ? " selected" : ""}>${esc(text)}</option>`)
+    .join("")}</select>`;
+  return `<span class="${mac() ? "gcap" : "dd"}">${svg("filter")}<span>${esc(label)}</span>${svg("down", "", "chev")}${select}</span>`;
+}
+
+function rangeTool(spec) {
+  return seg(spec.action, spec.options, spec.value);
+}
+
+// The Mac toolbar's controls, when the page draws the toolbar (in a browser). The search field
+// is kept while its page is shown, so typing never loses focus.
+function renderTools() {
+  if (!mac() || nativeShell) return;
+  const spec = toolSpec();
+  const sig = JSON.stringify([S.page, spec?.kind, spec?.action, spec?.filter, spec?.kind === "range" ? spec.value : null]);
+  if (sig === S.toolsSig) return;
+  S.toolsSig = sig;
+  if (!spec) nodes.tools.innerHTML = "";
+  else if (spec.kind === "range") nodes.tools.innerHTML = rangeTool(spec);
+  else {
+    const field = nodes.tools.querySelector(`[data-input="${spec.action}"]`);
+    if (!field) nodes.tools.innerHTML = `${searchTool(spec)}<span data-region="filter"></span>`;
+    const slot = nodes.tools.querySelector('[data-region="filter"]');
+    if (slot) slot.innerHTML = spec.filter ? filterTool(spec.filter) : "";
+  }
+}
+
+function renderHeader() {
+  nodes.pageTitle.textContent = headerTitle();
+  nodes.pageSub.textContent = pageSubtitle();
+  nodes.pageSub.hidden = !nodes.pageSub.textContent;
+  const item = reading();
+  nodes.toolbarLeft.innerHTML = item
+    ? `<button type="button" class="icon-btn" data-action="reading-back" aria-label="Back" title="Back">${svg("back")}</button>`
+    : `<button type="button" class="icon-btn tb-btn" data-action="side" aria-label="Show Sidebar" title="Show Sidebar">${svg("side")}</button>`;
+  renderTools();
+  nativeSync();
+}
+
+// Called by the SwiftUI window when one of its toolbar controls is used.
+function talkiesTool(action, value) {
+  if (action === "hist-query") {
+    S.hist.query = String(value || "").trim();
+    searchHistory();
+  } else if (action === "dict-query") {
+    S.dictQuery = String(value || "");
+    updateDictionary();
+  } else if (action === "hist-filter") {
+    setHistFilter(String(value));
+  } else if (action === "home-range" || action === "insight-range") {
+    setRange(action, Number(value));
+  }
+}
+
+async function setRange(action, days) {
+  if (action === "home-range") {
+    S.homeDays = days;
+    renderHeader();
+    await load("home");
+  } else {
+    S.insightDays = days;
+    renderHeader();
+    updatePage();
+    await load("insights");
+  }
+}
+
+async function setHistFilter(filter) {
+  S.hist.filter = filter;
+  S.hist.loaded = false;
+  S.reading = false;
+  renderHeader();
+  updateHistory();
+  await loadHistory({ reset: true });
+  updateHistory();
+}
+
+/* The background (Settings, Window): the gradient, a quieter one, or a flat colour. */
+function applyBackground() {
+  root.dataset.grad = gradient();
+  nativeSync();
+}
+
+async function setBackground(select) {
+  const before = S.settings?.background || "rich";
+  if (S.settings) S.settings.background = select.value;
+  applyBackground();
+  try {
+    const response = await sendJson("/api/appearance", "POST", { background: select.value });
+    S.settings = response.settings || S.settings;
+  } catch (error) {
+    if (S.settings) S.settings.background = before;
+    select.value = before;
+    showToast(error.message, "error");
+  }
+  applyBackground();
+}
+
+function talkKey() {
+  const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
+  return describeBinding(binding);
+}
+
+function renderStatus() {
+  const service = S.service || {};
+  let state = "ready";
+  let title = "Ready";
+  let detail = `Hold ${talkKey()} to dictate`;
+  if (S.offline || service.ok === false) {
+    state = "offline";
+    title = "Not running";
+    detail = service.error || "Talkies isn’t responding";
+  } else if (service.state === "recording") {
+    state = "recording";
+    const long = service.mode === "note" || service.mode === "meeting";
+    title = service.mode === "note" ? "Recording a voice note" : service.mode === "meeting" ? "Recording a meeting" : "Listening";
+    detail = long ? "Stop to save it" : "Let go to paste";
+  } else if (service.busy) {
+    state = "busy";
+    title = "Transcribing";
+    detail = service.model || "";
+  } else if (service.model_download?.state === "downloading" || service.model_download?.state === "loading") {
+    state = "busy";
+    title = "Downloading the speech model";
+    detail = service.model_download.state === "loading" ? "Getting it ready" : `${service.model_download.percent || 0}%`;
+  } else if (service.model_ready === false) {
+    title = "Almost ready";
+    detail = "Download the speech model";
+  }
+  S.status = { state, title, detail };
+  nativeSync();
+  nodes.sideFoot.dataset.state = state;
+  nodes.sideFoot.innerHTML = `<b><i></i>${esc(title)}</b>${detail ? `<span>${esc(detail)}</span>` : ""}`;
+  renderBanner();
+}
+
+function renderBanner() {
+  const service = S.service || {};
+  const missing = Object.entries(service.permissions || {}).filter(([, granted]) => !granted);
+  let html = "";
+  let tone = "info";
+  if (S.offline) {
+    tone = "error";
+    html = `<span>Talkies isn’t responding. ${
+      mac() ? "Open Talkies from Applications, or run" : "Run"
+    } <code>talkies restart</code>.</span><button type="button" class="btn pri" data-action="reconnect">Try again</button>`;
+  } else if (missing.length) {
+    const names = missing.map(([key]) => PERMISSION_LABELS[key]?.[0] || key).join(" and ");
+    html = `<span>Talkies needs ${esc(names)} to hear the talk key and paste.</span><a class="btn pri" href="x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility">Open Settings</a>`;
+  }
+  nodes.banner.hidden = !html;
+  nodes.banner.dataset.tone = tone;
+  if (html) nodes.banner.innerHTML = html;
+}
+
+const PERMISSION_LABELS = {
+  accessibility: ["Accessibility", "Lets Talkies paste at your cursor"],
+  input_monitoring: ["Input Monitoring", "Lets Talkies hear the talk key"],
+  microphone: ["Microphone", "Lets Talkies hear you"],
+};

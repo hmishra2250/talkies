@@ -202,7 +202,7 @@ def open_dashboard(url: str, page: str | None = None) -> bool:
     """
 
     # The Talkies window reads the dashboard's key itself; a browser is given it in the
-    # address's fragment, which it never sends to a server (app.js keeps it for the tab and
+    # address's fragment, which it never sends to a server (web/js keeps it for the tab and
     # takes it out of the address). On macOS webbrowser hands the address to osascript on its
     # standard input, and the browser receives it in an Apple event: on no command line.
     if IS_MACOS:

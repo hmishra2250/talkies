@@ -41,7 +41,7 @@ dev = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/talkies"]
-include = ["src/talkies/web/*", "src/talkies/web/fonts/*"]
+include = ["src/talkies/web/*", "src/talkies/web/js/*", "src/talkies/web/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

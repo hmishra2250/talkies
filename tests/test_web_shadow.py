@@ -1,4 +1,4 @@
-"""Shadow cleanup in the window (web/app.js): History shows the shadow's version under a
+"""Shadow cleanup in the window (web/js): History shows the shadow's version under a
 dictation, with its differing words marked, and Settings chooses who writes it."""
 
 from __future__ import annotations

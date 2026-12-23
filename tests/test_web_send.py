@@ -1,4 +1,4 @@
-"""Send to other tools in the window (web/app.js): Settings adds destinations and sets what each
+"""Send to other tools in the window (web/js): Settings adds destinations and sets what each
 gets after a write-up; a meeting's pane shows exactly what will go, sends it, and says plainly
 when that failed, with Retry."""
 

@@ -1,4 +1,4 @@
-"""Spoken edits in the window (web/app.js): the Settings switch, the commands on the Shortcuts
+"""Spoken edits in the window (web/js): the Settings switch, the commands on the Shortcuts
 page, and History's note on a dictation edited by voice, which puts back what was said."""
 
 from __future__ import annotations

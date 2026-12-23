@@ -20,7 +20,7 @@ the window already open (GApplication's single instance) and exits.
 
 With ``--live-panel`` it is instead the live panel, the twin of the Mac's (macos_live_panel.py):
 a small window of its own (another GApplication, so it never takes over the Talkies window)
-with the Meeting page's compact view (app.js, page "live" with ?compact=1): the live transcript
+with the Meeting page's compact view (web/js, page "live" with ?compact=1): the live transcript
 and the meeting's chat. It stays above other windows and on every workspace where the desktop
 lets an app ask: on X11, and in GNOME's Wayland session as an Xwayland window (as the pill,
 gtk_pill.py), through the window manager's _NET_WM_STATE. A Wayland-only session (no Xwayland)
@@ -191,7 +191,7 @@ def is_dashboard(base: str, token: str | None = None, timeout: float = 3.0) -> b
 
 def page_url(base: str, page: str, token: str | None = None) -> str:
     """The address the window loads: the page without its own sidebar, in the GNOME skin,
-    with the dashboard key in the fragment (``#t=…&page=…``), which app.js keeps and takes
+    with the dashboard key in the fragment (``#t=…&page=…``), which the page keeps and takes
     out of the address."""
 
     parts = urlsplit(base)

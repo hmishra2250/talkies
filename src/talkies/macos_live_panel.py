@@ -6,7 +6,7 @@ a non-activating NSPanel at the floating level that joins every Space, a call's 
 included: it stays in front of Zoom without taking focus from it, until a click in it (to type a
 question) makes it the key window. It can be moved and resized, and opens where it was left.
 
-The page is the dashboard's own (app.js, page "live" with ?compact=1): the end of the live
+The page is the dashboard's own (web/js, page "live" with ?compact=1): the end of the live
 transcript with the speakers' names, following the newest line, and the meeting's chat under it,
 the same thread and the same rules as on the Meeting page. Under the page, glass as the pill has
 it: Liquid Glass on macOS 26, else the popover material; the page lays a light wash over it so

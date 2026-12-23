@@ -20,7 +20,7 @@ def _word_diff(raw: str, text: str, options: dict | None = None) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is not installed")
-    source = (dashboard.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+    source = dashboard.web_script()
     script = (
         _function(source, "esc")
         + _function(source, "wordDiff")
@@ -43,6 +43,6 @@ def test_compare_sees_words_only_added_or_only_left_out() -> None:
 
 
 def test_compare_card_decides_sameness_on_any_change() -> None:
-    source = (dashboard.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+    source = dashboard.web_script()
     card = _function(source, "compareCard")
     assert re.search(r"const same = diff && !diff\.changed;", card)

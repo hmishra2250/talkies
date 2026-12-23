@@ -391,12 +391,13 @@ def test_dashboard_script_targets_exist_in_markup(tmp_path: Path) -> None:
     handle = start_dashboard(store, port=0, token=TOKEN)
     try:
         html = _read_text(handle.url)
-        script = _read_text(f"{handle.url}app.js")
+        sources = re.findall(r'<script src="([^"]+)"', html)
+        script = "\n".join(_read_text(f"{handle.url}{source}") for source in sources)
         css = _read_text(f"{handle.url}app.css")
     finally:
         handle.shutdown()
     ids = set(re.findall(r'querySelector\("#([A-Za-z][\w-]*)"\)', script))
-    assert ids, "expected app.js to bind elements by id"
+    assert ids, "expected the scripts to bind elements by id"
     missing = sorted(name for name in ids if f'id="{name}"' not in html)
     assert missing == []
     icons = set(re.findall(r'"(i-[\w-]+)"', script))
@@ -628,7 +629,7 @@ def test_health_carries_the_window_build_so_an_open_window_reloads_after_an_upda
         assert len(health["build"]) == 12
     finally:
         handle.shutdown()
-    app = (dashboard.WEB_ROOT / "app.js").read_text()
+    app = dashboard.web_script()
     assert "response.build !== S.build" in app and "window.location.reload()" in app
     assert "S.hist.stale = true" in app  # new dictations reach History when it next opens
 
@@ -882,7 +883,7 @@ def test_every_answer_refuses_framing_sniffing_and_other_origins(tmp_path: Path)
 def test_the_page_keeps_the_key_from_the_fragment_and_sends_it() -> None:
     from talkies import dashboard
 
-    app = (dashboard.WEB_ROOT / "app.js").read_text()
+    app = dashboard.web_script()
     assert 'hash.startsWith("t=")' in app and "window.history.replaceState" in app
     assert "sessionStorage.setItem(KEY_ITEM" in app
     assert '"X-Talkies-Token": key' in app
@@ -934,7 +935,9 @@ def test_settings_offer_words_as_you_speak_off_until_switched_on(tmp_path: Path)
         assert changed["settings"]["switches"]["live_words"] is True
     finally:
         handle.shutdown()
-    app = (Path(__file__).parents[1] / "src" / "talkies" / "web" / "app.js").read_text()
+    from talkies import dashboard
+
+    app = dashboard.web_script()
     assert '["live_words", "Shows words as you speak"' in app  # in "While you dictate"
 
 

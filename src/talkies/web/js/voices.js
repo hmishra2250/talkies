@@ -1,0 +1,262 @@
+"use strict";
+
+function voiceTint(key) {
+  // Six tints; people in the room start half way round, apart from those on the call.
+  const number = Number(key.split("-").pop()) - 1 + (key.startsWith("room-") ? 3 : 0);
+  return `v${number % 6}`;
+}
+
+function speakerLabel(seg, voices) {
+  const voice = seg.voice;
+  if (voice && voices) {
+    const name = (voices[voice]?.name || "").trim();
+    if (name) return name;
+    if (voice.startsWith("room-")) {
+      const room = Object.keys(voices).filter((key) => key.startsWith("room-")).length;
+      return room > 1 ? `Room ${voice.split("-").pop()}` : "In the room";
+    }
+    const side = `${seg.speaker}-`;
+    if (Object.keys(voices).filter((key) => key.startsWith(side)).length > 1) return `Speaker ${voice.split("-").pop()}`;
+  }
+  if (seg.speaker === "mic") return "Mic";
+  return seg.speaker === "you" ? "You" : seg.speaker === "them" ? "Them" : "";
+}
+
+// ``copy``: the live panel's lines, each with a Copy button that shows on hover or a click.
+function transcriptLines(segments, voices, { copy = false } = {}) {
+  const turns = [];
+  for (const seg of segments || []) {
+    const who = speakerLabel(seg, voices);
+    const last = turns[turns.length - 1];
+    if (last && last.who === who && seg.start - last.end <= 20 && last.text.length < 600) {
+      last.text += ` ${seg.text}`;
+      last.end = seg.end;
+    } else {
+      turns.push({ ...seg, who });
+    }
+  }
+  return turns
+    .map((turn) => {
+      const tint = turn.voice ? ` ${voiceTint(turn.voice)}` : "";
+      const button = copy
+        ? `<button type="button" class="ln-copy" data-action="lp-copy-line" data-start="${turn.start}" data-end="${turn.end}" title="Copy this line" aria-label="Copy this line">${svg("copy")}</button>`
+        : "";
+      return `<div class="ln${turn.speaker ? ` ${turn.speaker}` : ""}${tint}"${copy ? ' tabindex="-1"' : ""}><span class="who">${esc(turn.who)}<small>${fmtDur(turn.start)}</small>${button}</span><p>${esc(turn.text)}</p></div>`;
+    })
+    .join("");
+}
+
+// Drafts are display-only. They never join the finalized segments used by Copy, chat or
+// saved history, and their source side is shown without assigning a speaker's identity.
+function partialLines(live) {
+  return (live.partial_segments || [])
+    .filter((seg) => seg.text?.trim() && !(live.segments || []).some((final) =>
+      final.speaker === seg.speaker && Number(final.end) >= Number(seg.end)))
+    .map((seg) => {
+      const side = ["you", "them", "mic"].includes(seg.speaker) ? seg.speaker : "";
+      const who = speakerLabel({ speaker: side }, {});
+      return `<div class="ln provisional${side ? ` ${side}` : ""}"><span class="who">${esc(who)}<small>Draft</small></span><p>${esc(seg.text)}</p></div>`;
+    })
+    .join("");
+}
+
+function updateLiveLines(lines, live, { copy = false } = {}) {
+  const warning = region("live-audio-warning");
+  if (warning) {
+    const message = live.call_lost
+      ? "Call audio disconnected. Check your output device."
+      : live.remote_silent ? "Only mic audio. If others are speaking, check your call output." : "";
+    if (warning.textContent !== message) warning.textContent = message;
+    warning.hidden = !message;
+  }
+  const finalHtml = transcriptLines(live.segments, live.voices, { copy });
+  const draftHtml = partialLines(live);
+  const waiting = !finalHtml && !draftHtml ? `<p class="dim">Listening. Words appear while you speak.</p>` : "";
+  // Keep finalized lines and selections intact while draft words change in the same place.
+  if (lines.dataset.finalHtml !== finalHtml || lines.dataset.waiting !== waiting) {
+    lines.innerHTML = finalHtml + waiting + '<div class="live-partials" data-region="live-partials" aria-label="Provisional captions"></div>';
+    lines.dataset.finalHtml = finalHtml;
+    lines.dataset.waiting = waiting;
+    lines.dataset.draftHtml = "";
+  }
+  if (lines.dataset.draftHtml !== draftHtml) {
+    lines.querySelector('[data-region="live-partials"]').innerHTML = draftHtml;
+    lines.dataset.draftHtml = draftHtml;
+  }
+}
+
+// Name the voices in a meeting: everywhere it is shown, and two named alike become one.
+function speakersCard(item) {
+  if (item.mode !== "meeting" || item.edited) return "";
+  const meta = item.metadata || {};
+  const voices = meta.voices || {};
+  const segments = meta.segments || [];
+  const lines = {};
+  for (const seg of segments) {
+    const key = seg.voice || seg.speaker;
+    if (key) lines[key] = (lines[key] || 0) + 1;
+  }
+  const rows = Object.entries(voices).map(([key, value]) => ({ key, ...value }));
+  if (!rows.length && lines.them) rows.push({ key: "them", name: null, seconds: null });
+  if (!rows.length) return "";
+  const invitation = invitedNames(meta.calendar, voices);
+  const hints = meta.voice_hints; // name_cues.suggest, kept with the meeting
+  const known = new Set((S.people || []).map((person) => person.name));
+  for (const other of S.hist.items) {
+    for (const value of Object.values(other.metadata?.voices || {})) if (value.name) known.add(value.name);
+  }
+  for (const name of invitation.invited) known.delete(name); // listed first, below
+  const names = [...invitation.invited, ...[...known].sort()];
+  const busy = meta.voices_status === "working";
+  const again = item.audio_path && !busy
+    ? `<button type="button" class="btn" data-action="voices-again">Tell apart again</button>`
+    : "";
+  return `<div class="speakers"><div class="sect">Speakers</div>
+    ${rows
+      .map((row) => {
+        const label = row.key === "them" ? "Them" : speakerLabel({ speaker: row.key.split("-")[0], voice: row.key }, voices);
+        const tint = row.key === "them" ? "" : ` ${voiceTint(row.key)}`;
+        const talk = [row.seconds ? fmtDur(row.seconds) : "", lines[row.key] ? `${lines[row.key]} ${plural(lines[row.key], "line")}` : ""].filter(Boolean).join(", ");
+        const offer = voiceOffer(row.key, row, hints, invitation);
+        const hint = row.named_by === "voice"
+          ? `<span class="hint">Recognised by voice</span>`
+          : offer ? offerButton("voice-accept", row.key, offer) : "";
+        const list = voiceNames("voice-names", row.key, hints, names);
+        return `<form class="vrow ln${tint}" data-form="voice" data-voice="${esc(row.key)}"><span class="who">${esc(label)}</span><span class="note" style="margin:0">${esc(talk)}</span><input class="field" name="name" data-input="voice-name" data-voice="${esc(row.key)}" value="${esc(row.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</form>`;
+      })
+      .join("")}
+    <datalist id="voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <p class="note" style="margin:0">Type a name; the same name twice makes them one person.${invitation.invited.length ? ` Invited: ${esc(invitation.invited.join(", "))}.` : ""}</p>
+    ${again ? `<div class="acts">${again}</div>` : ""}</div>`;
+}
+
+// Names from the meeting's calendar invitation to offer (calendars.attendee_suggestions):
+// those no voice has yet, and, with one unnamed voice and one person left, that voice's.
+function invitedNames(calendar, voices) {
+  const taken = new Set(Object.values(voices || {}).map((value) => String(value.name || "").toLowerCase()));
+  const invited = [];
+  for (const person of calendar?.attendees || []) {
+    const name = String(person.name || "").split(/\s+/).filter(Boolean).join(" ").slice(0, 60);
+    if (name && !taken.has(name.toLowerCase()) && !invited.includes(name)) invited.push(name);
+  }
+  let open = Object.entries(voices || {})
+    .filter(([key, value]) => !value.name && !value.suggestion && !key.startsWith("room-"))
+    .map(([key]) => key);
+  if (!Object.keys(voices || {}).length) open = ["them"];
+  const byVoice = open.length === 1 && invited.length === 1 ? { [open[0]]: invited[0] } : {};
+  return { invited, byVoice };
+}
+
+// The name to offer a voice with one click, and why (name_cues.suggest: said in the meeting,
+// a remembered voice, or the one person invited left). Meetings saved without those: a
+// remembered voice's suggestion, or the one person invited left.
+function voiceOffer(key, value, hints, invitation) {
+  if (value.name || value.named_by === "voice") return null;
+  if (hints) return hints[key]?.offer || null;
+  if (value.suggestion) return { name: value.suggestion.name, why: "sounds like them from earlier meetings" };
+  if (invitation.byVoice[key]) return { name: invitation.byVoice[key], why: "the one person invited who isn’t named yet" };
+  return null;
+}
+
+// "It’s Meera", and why next to it ("introduced themselves").
+function offerButton(action, key, offer, startedAt = null) {
+  const why = offer.why.charAt(0).toUpperCase() + offer.why.slice(1);
+  const meeting = startedAt ? ` data-started-at="${esc(startedAt)}"` : "";
+  return `<span class="offer"><button type="button" class="btn hint" data-action="${action}" data-voice="${esc(key)}" data-name="${esc(offer.name)}"${meeting} title="${esc(why)}">It’s ${esc(offer.name)}</button><small>${esc(offer.why)}</small></span>`;
+}
+
+// The names a voice's field offers: the likeliest for that voice first (name_cues.suggest),
+// then everyone else; the shared list when there is nothing to put first.
+function voiceNames(shared, key, hints, names) {
+  const first = hints?.[key]?.names || [];
+  if (!first.length) return { id: shared, html: "" };
+  const id = `${shared}-${key}`;
+  const all = [...first, ...names.filter((name) => !first.includes(name))];
+  return { id, html: `<datalist id="${esc(id)}">${all.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>` };
+}
+
+async function nameVoice(item, voice, name) {
+  const current = voice === "them" ? "" : item.metadata?.voices?.[voice]?.name || "";
+  if (name.trim() === current.trim()) return;
+  try {
+    const response = await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { voice, name });
+    if (response.item) replaceItem(response.item);
+    if (response.note_error) showToast(response.note_error, "error");
+    else if (response.merged_into) showToast(`${name}: one person now`);
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  updateHistory();
+}
+
+function voicesNote(item) {
+  const status = item.metadata?.voices_status;
+  if (status === "working") return `<p class="why">${esc(tellingApart(item.metadata))}</p>`;
+  if (status === "failed") return `<p class="why">Couldn’t tell the voices apart: ${esc(item.metadata.voices_error || "unknown error")}</p>`;
+  const voices = item.metadata?.voices || {};
+  const keys = Object.keys(voices);
+  if (keys.length < 2) return "";
+  return `<p class="why">${keys.length} voices on the call, told apart on this device.</p>`;
+}
+
+// "Telling 5 voices apart… 40%": how many the call had live, and how far the separation after
+// the meeting has got (diarize.run_channels), while it replaces the live labels.
+function tellingApart(meta) {
+  const live = Object.entries(meta?.voices || {}).filter(([key, value]) => key.startsWith("them-") && value.live).length;
+  const done = Number(meta?.voices_progress);
+  const share = done > 0 ? ` ${Math.round(done * 100)}%` : "";
+  return `${live > 1 ? `Telling ${live} voices apart` : "Telling the voices on the call apart"}…${share}`;
+}
+
+// The call's voices while it records (live_speakers.py): a name can carry into the saved
+// meeting on a clear voice match. Available as soon as one remote voice has an actual id.
+function liveSpeakersCard(live, { compact = false } = {}) {
+  const voices = Object.entries(live.voices || {}).filter(([key]) => key.startsWith("them-"));
+  if (!voices.length) return "";
+  const invitation = invitedNames(live.calendar, live.voices);
+  const hints = live.voice_hints; // name_cues.suggest, from what has been said so far
+  const names = [...invitation.invited, ...(S.people || []).map((person) => person.name).filter((name) => !invitation.invited.includes(name))];
+  const rows = voices
+    .map(([key, value]) => {
+      const label = speakerLabel({ speaker: "them", voice: key }, live.voices);
+      const talk = value.seconds ? fmtDur(value.seconds) : "";
+      const offer = voiceOffer(key, value, hints, invitation);
+      const hint = value.named_by === "voice"
+        ? `<span class="hint">Recognised by voice</span>`
+        : offer ? offerButton("live-voice-accept", key, offer, live.started_at) : "";
+      const list = voiceNames("live-voice-names", key, hints, names);
+      return `<form class="vrow ln ${voiceTint(key)}" data-form="live-voice" data-voice="${esc(key)}"><span class="who">${esc(label)}</span>${compact ? "" : `<span class="note" style="margin:0">${esc(talk)}</span>`}<input class="field" name="name" data-input="live-voice-name" data-voice="${esc(key)}" data-started-at="${esc(live.started_at)}" value="${esc(value.name || "")}" placeholder="Name" list="${list.id}" maxlength="60" aria-label="Name for ${esc(label)}" autocomplete="off">${hint}${list.html}</form>`;
+    })
+    .join("");
+  return `${compact ? "" : '<div class="sh"><h2>Speakers</h2></div>'}<div class="${compact ? "" : "grp pad "}speakers">${rows}
+    <datalist id="live-voice-names">${names.map((name) => `<option value="${esc(name)}">`).join("")}</datalist>
+    <p class="note" style="margin:0">Speakers are checked again when the meeting ends. A name carries into the saved meeting only when the voice match is clear.</p></div>`;
+}
+
+function updateLiveSpeakers(id, live, options = {}) {
+  const speakers = region(id);
+  if (!speakers) return;
+  // Keep a typed name and its cursor through fast caption refreshes.
+  if (document.activeElement?.dataset?.input === "live-voice-name") return;
+  const html = liveSpeakersCard(live, options);
+  if (speakers.dataset.html !== html) {
+    speakers.innerHTML = html;
+    speakers.dataset.html = html;
+  }
+}
+
+async function nameLiveVoice(voice, name, startedAt = S.live?.started_at) {
+  // Inputs and suggestions name their original meeting, including a late blur after the
+  // panel has already switched to another meeting with the same voice id.
+  if (!S.live?.active || S.live.started_at !== startedAt || !S.live.voices?.[voice]) return;
+  const current = S.live?.voices?.[voice]?.name || "";
+  if (name.trim() === current.trim()) return;
+  try {
+    await sendJson("/api/meeting/voices", "POST", { voice, name, started_at: startedAt });
+    // Only on the meeting it was typed for: another may have started while this was sent.
+    if (S.live?.started_at === startedAt && S.live?.voices?.[voice]) S.live.voices[voice] = { ...S.live.voices[voice], name: name.trim() || null, suggestion: undefined, named_by: undefined };
+  } catch (error) {
+    showToast(error.message, "error");
+  }
+  if (S.page === "meetings" || S.page === "live") updatePage();
+}

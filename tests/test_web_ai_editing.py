@@ -1,4 +1,4 @@
-"""AI editing in the window (web/app.js): the cleanup level, who edits text (and what a cloud
+"""AI editing in the window (web/js): the cleanup level, who edits text (and what a cloud
 choice sends, before anything changes), and transforms with their shortcuts."""
 
 from __future__ import annotations

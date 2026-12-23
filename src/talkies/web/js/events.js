@@ -1,0 +1,721 @@
+"use strict";
+
+/* ---------- events ---------- */
+
+async function onClick(event) {
+  const link = event.target.closest("[data-page-link]");
+  if (link) {
+    go(link.dataset.pageLink);
+    return;
+  }
+  const target = event.target.closest("[data-action]");
+  if (!target) return;
+  const action = target.dataset.action;
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  switch (action) {
+    case "reconnect":
+      await refreshAll();
+      break;
+    case "model-download":
+      await downloadModel();
+      break;
+    case "meeting-model-download":
+      await downloadModel({ for: "meetings" });
+      await loadSpeech();
+      break;
+    case "pill-reset":
+      try {
+        await sendJson("/api/pill/reset", "POST", {});
+        showToast("The pill is back in its place");
+      } catch (error) {
+        showToast(error.message, "error");
+      }
+      break;
+    case "side":
+      if (root.dataset.side) delete root.dataset.side;
+      else root.dataset.side = "open";
+      break;
+    case "reading-back":
+      goBack();
+      break;
+    case "home-range":
+    case "insight-range":
+      await setRange(action, Number(target.dataset.value));
+      break;
+    case "write-up":
+      await writeUp(target);
+      break;
+    case "private":
+      await setPrivate(target);
+      if (S.chat.key) await loadChat(); // who may answer its chat changed
+      break;
+    case "mtg-start":
+      await meetingCommand("start", {});
+      break;
+    case "lp-copy":
+      await copyLive(target.dataset.minutes ? { minutes: Number(target.dataset.minutes) } : {});
+      break;
+    case "lp-copy-line":
+      await copyLive({ start: Number(target.dataset.start), end: Number(target.dataset.end) });
+      break;
+    case "note-start":
+      await noteCommand("start");
+      break;
+    case "note-stop":
+      await noteCommand("stop");
+      break;
+    case "mtg-stop":
+      // Save the last keystrokes before the meeting stops, not 600 ms after.
+      await saveMeetingNotes();
+      await meetingCommand("stop", {}, "Meeting saved");
+      break;
+    case "mtg-ask":
+      await meetingCommand("ask", { assistant: S.askWith, preset: target.dataset.preset, ...meetingId(target) });
+      break;
+    case "chat-ask":
+      await askChat({ preset: target.dataset.preset });
+      break;
+    case "chat-cancel":
+      await chatCommand("cancel");
+      break;
+    case "chat-consent": {
+      const asked = S.chat.pendingConsent;
+      if (asked) await askChat({ ...asked, consent: S.chat.consentFor });
+      break;
+    }
+    case "chat-consent-cancel":
+      S.chat.pendingConsent = null;
+      updateChat();
+      break;
+    case "chat-clear":
+      S.chat.confirmClear = true;
+      updateChat();
+      break;
+    case "chat-clear-no":
+      S.chat.confirmClear = false;
+      updateChat();
+      break;
+    case "chat-clear-yes":
+      await clearChat();
+      break;
+    case "chat-copy":
+      await copyChat(Number(target.dataset.index));
+      break;
+    case "mtg-copy":
+      await meetingCommand("copy", meetingId(target), "Transcript copied");
+      break;
+    case "ask-with":
+      S.askWith = target.dataset.with;
+      nodes.page.querySelectorAll('[data-action="ask-with"]').forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.with === S.askWith)));
+      break;
+    case "open-item":
+      await openItem(Number(target.dataset.id));
+      break;
+    case "select":
+      if ((event.metaKey || event.ctrlKey || event.shiftKey) && !narrow()) {
+        selectMany(Number(target.dataset.id), event.shiftKey);
+        break;
+      }
+      S.multi.clear();
+      S.newFolder = null;
+      S.titleEdit = null;
+      S.send = null;
+      S.sel = Number(target.dataset.id);
+      S.anchor = S.sel;
+      S.editing = false;
+      S.reading = narrow();
+      S.backTo = "";
+      stopAudio();
+      updateHistory();
+      if (S.reading) {
+        nodes.scroller.scrollTop = 0;
+        renderHeader();
+      }
+      break;
+    case "hist-more":
+      await loadHistory({ append: true });
+      updateHistory();
+      break;
+    case "copy":
+      if (item) await copyItem(item);
+      break;
+    case "copy-notes":
+      if (item) await copyItem(item, "notes");
+      break;
+    case "copy-shadow":
+      if (item) await copyItem(item, "shadow");
+      break;
+    case "edit":
+      S.editing = true;
+      S.draft = null;
+      updateHistory();
+      region("detail")?.querySelector("textarea")?.focus();
+      break;
+    case "edit-cancel":
+      S.editing = false;
+      updateHistory();
+      break;
+    case "edit-save":
+      if (item) await saveEdit(item);
+      break;
+    case "learn-add": {
+      const pair = S.learned?.pairs[Number(target.dataset.index)];
+      if (pair && (await updateReplacement(pair.heard, pair.written))) {
+        S.learned.pairs = S.learned.pairs.filter((p) => p !== pair);
+        showToast(`Added ${pair.written} to your dictionary`);
+      }
+      updateHistory();
+      break;
+    }
+    case "compare-open":
+      if (!item) break;
+      S.compare = { id: item.id, model: null, busy: false };
+      updateHistory();
+      if (!S.models) {
+        try {
+          S.models = await getJson("/api/models");
+        } catch (error) {
+          S.compare.error = error.message;
+          S.models = { current: "", installed: [] };
+        }
+        updateHistory();
+      }
+      break;
+    case "voices-again":
+      if (item) {
+        try {
+          await sendJson(`/api/transcripts/${item.id}/voices`, "POST", { again: true });
+          item.metadata = { ...(item.metadata || {}), voices_status: "working" };
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+        updateHistory();
+      }
+      break;
+    case "compare-run":
+      if (item && S.compare && !S.compare.busy) await runCompare(item);
+      break;
+    case "compare-close":
+      S.compare = null;
+      updateHistory();
+      break;
+    case "compare-use":
+      if (item && S.compare?.model) {
+        const model = S.compare.model;
+        await withBusy(item, async () => {
+          const response = await sendJson(`/api/transcripts/${item.id}/retry`, "POST", { model });
+          replaceItem(response.item);
+          S.compare = null;
+          S.insights.clear();
+          showToast(`Now using what ${model} heard`);
+        });
+      }
+      break;
+    case "app-learn-add":
+    case "app-learn-dismiss":
+      await answerAppLearned(Number(target.dataset.index), action === "app-learn-add");
+      break;
+    case "learn-dismiss":
+      S.learned = null;
+      updateHistory();
+      break;
+    case "discard":
+    case "restore":
+      S.deleting = null;
+      if (item) await setStatus(item, action === "discard" ? "cancelled" : "saved");
+      break;
+    case "delete-ask":
+      if (item) S.deleting = item.id;
+      target.closest("details")?.removeAttribute("open");
+      updateHistory();
+      break;
+    case "delete-cancel":
+      S.deleting = null;
+      updateHistory();
+      break;
+    case "delete-confirm":
+      if (item && S.deleting === item.id) await deleteItem(item);
+      break;
+    case "retry":
+      if (item) await retry(item);
+      break;
+    case "play":
+      if (item) togglePlay(item);
+      break;
+    case "seek":
+      if (item) seek(item, event, target);
+      break;
+    case "dict-remove":
+      await updateReplacement(target.dataset.phrase, null);
+      break;
+    case "option":
+      await setOption(target);
+      break;
+    case "calendar-option":
+      await setCalendar(target.dataset.key, target.getAttribute("aria-checked") !== "true");
+      break;
+    case "calendar-allow":
+      await allowCalendar();
+      break;
+    case "calendar-remove":
+      await setCalendar("calendar_ics", ""); // the service deletes its copy too
+      break;
+    case "speech-confirm":
+      if (S.speechPending) await saveSpeech(S.speechPending.key, S.speechPending.value, { download: true });
+      break;
+    case "speech-cancel":
+      S.speechPending = null;
+      updatePage();
+      break;
+    case "notes-provider-confirm":
+      if (S.notesPending) await saveNotesProvider(S.notesPending);
+      break;
+    case "notes-provider-cancel":
+      S.notesPending = null;
+      updatePage();
+      break;
+    case "edit-provider-confirm":
+      if (S.editPending) await saveEditProvider(S.editPending);
+      break;
+    case "edit-provider-cancel":
+      S.editPending = null;
+      updatePage();
+      break;
+    case "shadow-provider-confirm":
+      if (S.shadowPending) await saveShadowProvider(S.shadowPending);
+      break;
+    case "shadow-provider-cancel":
+      S.shadowPending = null;
+      updatePage();
+      break;
+    case "tx-edit": {
+      const saved = savedTransform(target.dataset.name);
+      if (saved) S.tx = { name: saved.name, text: saved.instruction, key: saved.key || "", editing: saved.name };
+      S.txState = "";
+      updatePage();
+      break;
+    }
+    case "tx-cancel":
+      S.tx = { name: "", text: "", key: "", editing: "" };
+      S.txState = "";
+      updatePage();
+      break;
+    case "tx-remove":
+      S.tx = { name: "", text: "", key: "", editing: "" };
+      await saveTransform(target.dataset.name, null, "");
+      break;
+    case "tx-capture":
+      await captureTransformKey(target);
+      break;
+    case "forget-person":
+      await forgetPerson(target.dataset.name);
+      break;
+    case "voice-accept":
+      if (item) await nameVoice(item, target.dataset.voice, target.dataset.name);
+      break;
+    case "live-voice-accept":
+      await nameLiveVoice(target.dataset.voice, target.dataset.name, target.dataset.startedAt);
+      break;
+    case "snip-remove":
+      await updateSnippet(target.dataset.trigger, null);
+      break;
+    case "send-open":
+      if (item) openSend(item);
+      break;
+    case "send-close":
+      S.send = null;
+      updateHistory();
+      break;
+    case "send-part":
+      if (S.send) {
+        const part = target.dataset.part;
+        S.send.parts = S.send.parts.includes(part) ? S.send.parts.filter((p) => p !== part) : SEND_PARTS.map(([key]) => key).filter((key) => key === part || S.send.parts.includes(key));
+        await sendPreview();
+      }
+      break;
+    case "send-go":
+      if (item && S.send?.preview) await sendNow(item.id);
+      break;
+    case "send-retry":
+      // Opens Send with what failed, showing what will go again before it goes.
+      if (item) openSend(item, target.dataset.dest, String(target.dataset.parts || "").split(",").filter(Boolean));
+      break;
+    case "dest-new":
+      S.dest = destDraft(null);
+      updatePage();
+      break;
+    case "dest-edit":
+      S.dest = destDraft(S.destinations.find((d) => d.id === target.dataset.id));
+      updatePage();
+      break;
+    case "dest-cancel":
+      S.dest = { ...destDraft(null), open: false };
+      updatePage();
+      break;
+    case "dest-delete": {
+      const name = S.destinations.find((d) => d.id === target.dataset.id)?.name || "it";
+      await changeDestination({ action: "delete", id: target.dataset.id }, () => `Removed ${name}`);
+      break;
+    }
+    case "multi-clear":
+      S.multi.clear();
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "new-folder-cancel":
+      S.newFolder = null;
+      updateHistory();
+      break;
+    case "title-edit":
+      if (item) S.titleEdit = { id: item.id, text: String(item.metadata?.title || "") };
+      updateHistory();
+      break;
+    case "title-cancel":
+      S.titleEdit = null;
+      updateHistory();
+      break;
+    case "fold-new":
+      S.fold = { open: true, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-edit": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (folder) S.fold = { open: false, editing: folder.id, name: folder.name, rule: folder.rule || "", error: "" };
+      updatePage();
+      break;
+    }
+    case "fold-cancel":
+      S.fold = { open: false, editing: null, name: "", rule: "", error: "" };
+      updatePage();
+      break;
+    case "fold-delete": {
+      const folder = S.folders.find((f) => f.id === Number(target.dataset.id));
+      if (S.hist.filter === `folder:${target.dataset.id}`) S.hist.filter = "all";
+      await changeFolder({ action: "delete", id: Number(target.dataset.id) }, (r) => `Deleted ${folder?.name || "the folder"}${r.moved ? `; its ${fmt(r.moved)} ${plural(r.moved, "item")} stay in History` : ""}`);
+      break;
+    }
+    case "tpl-new":
+      S.tpl = templateDraft(null);
+      updatePage();
+      break;
+    case "tpl-edit":
+      S.tpl = templateDraft(S.templates.find((t) => t.id === target.dataset.id));
+      updatePage();
+      break;
+    case "tpl-cancel":
+      S.tpl = { ...templateDraft(null), open: false };
+      updatePage();
+      break;
+    case "tpl-duplicate":
+      await changeTemplate({ action: "duplicate", id: target.dataset.id }, (made) => `Made ${made?.label || "a copy"}: change it below`);
+      break;
+    case "tpl-delete": {
+      const label = templateLabel(target.dataset.id);
+      await changeTemplate({ action: "delete", id: target.dataset.id }, () => `Deleted ${label}`);
+      if (S.template === target.dataset.id) S.template = "general";
+      break;
+    }
+    case "xform-edit":
+      S.xform = { app: target.dataset.app, text: savedInstruction(target.dataset.app), editing: target.dataset.app };
+      updatePage();
+      break;
+    case "xform-cancel":
+      S.xform = { app: "", text: "", editing: "" };
+      updatePage();
+      break;
+    case "xform-remove":
+      await saveRewrite(target.dataset.app, null);
+      break;
+    case "edit-undo":
+      if (item) await transformItem(item, "undo_edit");
+      break;
+    case "xform-undo":
+    case "xform-retry":
+      if (item) await transformItem(item, action === "xform-undo" ? "undo" : "retry");
+      break;
+    case "capture":
+      await startCapture(target);
+      break;
+    case "save-key":
+      await saveKey(target);
+      break;
+    default:
+      break;
+  }
+}
+
+const searchHistory = debounce(async () => {
+  await loadHistory({ reset: true });
+  updateHistory();
+}, 220);
+
+function onInput(event) {
+  const kind = event.target.dataset.input;
+  if (kind === "hist-query") {
+    S.reading = false;
+    S.hist.query = event.target.value.trim();
+    searchHistory();
+  } else if (kind === "mtg-notes") {
+    typeMeetingNotes(event.target.value);
+  } else if (kind === "ask-meetings") {
+    S.askMtg.question = event.target.value;
+  } else if (kind === "chat-q") {
+    S.chat.draft = event.target.value;
+  } else if (kind === "xform-text") {
+    S.xform.text = event.target.value;
+  } else if (kind === "tx-name") {
+    S.tx.name = event.target.value;
+  } else if (kind === "tx-text") {
+    S.tx.text = event.target.value;
+  } else if (kind === "tx-key") {
+    S.tx.key = event.target.value;
+  } else if (kind?.startsWith("dest-") && kind !== "dest-auto" && kind !== "dest-kind" && kind !== "dest-parent-kind") {
+    const key = { "dest-name": "name", "dest-url": "url", "dest-token": "token", "dest-parent-id": "parent_id", "dest-title-property": "title_property" }[kind];
+    if (key) S.dest[key] = event.target.value;
+  } else if (kind === "fold-name" || kind === "fold-rule") {
+    S.fold[kind.slice(5)] = event.target.value;
+  } else if (kind === "new-folder-name") {
+    if (S.newFolder) S.newFolder.name = event.target.value;
+  } else if (kind === "title-text") {
+    if (S.titleEdit) S.titleEdit.text = event.target.value;
+  } else if (kind === "tpl-name" || kind === "tpl-instructions" || kind === "tpl-sections") {
+    S.tpl[kind.slice(4)] = event.target.value;
+  } else if (kind === "option-text") {
+    S.optDraft[event.target.dataset.key] = event.target.value;
+  } else if (kind === "dict-query") {
+    S.dictQuery = event.target.value;
+    updateDictionary();
+  } else if (kind === "draft") {
+    // Redraws (crossing the phone width, a failed save) rebuild the textarea from this.
+    S.draft = { id: S.sel, text: event.target.value };
+  }
+}
+
+function onChange(event) {
+  if (event.target.dataset.input === "hist-filter") {
+    setHistFilter(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "background") {
+    setBackground(event.target);
+    return;
+  }
+  if (event.target.dataset.input === "notes-provider") {
+    chooseNotesProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "edit-provider") {
+    chooseEditProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "shadow-provider") {
+    chooseShadowProvider(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "cleanup-level") {
+    setCleanupLevel(event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "calendar-source") {
+    setCalendar("calendar_source", event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "option") {
+    const { key, number } = event.target.dataset;
+    setValue(key, number === "true" ? Number(event.target.value) : event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "option-text") {
+    setValue(event.target.dataset.key, event.target.value.trim());
+    return;
+  }
+  const speechKey = { "speech-language": "language", "speech-model": "model", "speech-microphone": "microphone", "meeting-model": "meeting_model" }[event.target.dataset.input];
+  if (speechKey) {
+    chooseSpeech(speechKey, event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "voice-name") {
+    const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+    if (item) nameVoice(item, event.target.dataset.voice, event.target.value);
+    return;
+  }
+  if (event.target.dataset.input === "live-voice-name") {
+    nameLiveVoice(event.target.dataset.voice, event.target.value, event.target.dataset.startedAt);
+    return;
+  }
+  if (event.target.dataset.input === "style") {
+    setStyle(event.target);
+    return;
+  }
+  if (event.target.dataset.input === "send-dest" && S.send) {
+    S.send.destination = event.target.value;
+    sendPreview();
+    return;
+  }
+  if (event.target.dataset.input === "dest-kind" || event.target.dataset.input === "dest-parent-kind") {
+    S.dest[event.target.dataset.input === "dest-kind" ? "kind" : "parent_kind"] = event.target.value;
+    S.dest.fields = {};
+    updatePage();
+    return;
+  }
+  if (event.target.dataset.input === "dest-auto") {
+    const value = event.target.value;
+    const name = S.destinations.find((d) => d.id === event.target.dataset.id)?.name || "It";
+    changeDestination({ action: "auto", id: event.target.dataset.id, on: Boolean(value), parts: value ? value.split(",") : undefined }, () =>
+      value ? `${name} gets ${value === "notes" ? "the notes" : "the notes and transcript"} after each write-up` : `${name} gets meetings only when you press Send`,
+    );
+    return;
+  }
+  if (event.target.dataset.input === "item-folder" && S.sel != null) {
+    chooseFolder(event.target, [S.sel]);
+    return;
+  }
+  if (event.target.dataset.input === "bulk-folder") {
+    chooseFolder(event.target, [...S.multi]);
+    return;
+  }
+  if (event.target.dataset.input === "xform-app") {
+    S.xform.app = event.target.value;
+    return;
+  }
+  if (event.target.dataset.input === "wu-template") {
+    S.template = event.target.value;
+    nodes.page.querySelectorAll('[data-input="wu-template"]').forEach((select) => {
+      select.value = S.template;
+    });
+    return;
+  }
+  if (event.target.dataset.input === "preset" && event.target.value) {
+    const input = nodes.page.querySelector('[data-input="binding"]');
+    if (input) input.value = event.target.value;
+  }
+}
+
+async function onSubmit(event) {
+  if (event.target.closest('[data-form="ask-meetings"]')) {
+    event.preventDefault();
+    await askMeetings();
+    return;
+  }
+  if (event.target.closest('[data-form="chat"]')) {
+    event.preventDefault();
+    await askChat({ question: S.chat.draft });
+    return;
+  }
+  const voiceForm = event.target.closest('[data-form="voice"], [data-form="live-voice"]');
+  if (voiceForm) {
+    event.preventDefault();
+    voiceForm.querySelector("input")?.blur(); // the change event saves it
+    return;
+  }
+  const destForm = event.target.closest('[data-form="dest"]');
+  if (destForm) {
+    event.preventDefault();
+    const data = new FormData(destForm);
+    const body = { action: "save", kind: S.dest.kind, name: String(data.get("name") || "") };
+    for (const key of ["url", "token", "parent_id", "title_property", "parent_kind"]) {
+      const value = data.get(key);
+      if (value !== null && value !== undefined) body[key] = String(value);
+    }
+    if (S.dest.editing) body.id = S.dest.editing;
+    // Editing, a field left blank keeps what is saved (the page never has the secret).
+    if (S.dest.editing && !body.parent_id) delete body.parent_id;
+    await changeDestination(body, (made) => (S.dest.editing ? `Saved ${made.name}` : `Added ${made.name}: send a meeting there from its pane in History`));
+    return;
+  }
+  const folderForm = event.target.closest('[data-form="folder"]');
+  if (folderForm) {
+    event.preventDefault();
+    const data = new FormData(folderForm);
+    const body = { name: String(data.get("name") || ""), rule: String(data.get("rule") || "") };
+    if (S.fold.editing != null) {
+      await changeFolder({ action: "update", id: S.fold.editing, ...body }, (r) => `Saved ${r.folder.name}`);
+    } else {
+      await changeFolder({ action: "create", ...body }, (r) => `Made ${r.folder.name}`);
+    }
+    return;
+  }
+  const newFolder = event.target.closest('[data-form="new-folder"]');
+  if (newFolder) {
+    event.preventDefault();
+    const name = String(new FormData(newFolder).get("name") || "").trim();
+    if (name) await makeFolder(name);
+    return;
+  }
+  const titleForm = event.target.closest('[data-form="title"]');
+  if (titleForm) {
+    event.preventDefault();
+    if (S.titleEdit) await saveTitle(S.titleEdit.id, String(new FormData(titleForm).get("title") || ""));
+    return;
+  }
+  const tplForm = event.target.closest('[data-form="tpl"]');
+  if (tplForm) {
+    event.preventDefault();
+    const data = new FormData(tplForm);
+    const body = {
+      action: "save",
+      name: String(data.get("name") || ""),
+      instructions: String(data.get("instructions") || ""),
+      sections: String(data.get("sections") || "").split("\n"),
+    };
+    if (S.tpl.editing) body.id = S.tpl.editing;
+    await changeTemplate(body, (made) => (S.tpl.editing ? `Saved ${made.label}` : `Added ${made.label}: choose it when you write up a meeting`));
+    return;
+  }
+  const rewrite = event.target.closest('[data-form="xform"]');
+  if (rewrite) {
+    event.preventDefault();
+    const data = new FormData(rewrite);
+    const app = String(data.get("app") || "").trim();
+    const instruction = String(data.get("instruction") || "").trim();
+    if (app && instruction) await saveRewrite(app, instruction);
+    return;
+  }
+  const tx = event.target.closest('[data-form="tx"]');
+  if (tx) {
+    event.preventDefault();
+    const data = new FormData(tx);
+    const name = String(data.get("name") || "").trim();
+    const instruction = String(data.get("instruction") || "").trim();
+    if (name && instruction) await saveTransform(name, instruction, String(data.get("key") || "").trim());
+    return;
+  }
+  const calendarForm = event.target.closest('[data-form="calendar-ics"]');
+  if (calendarForm) {
+    event.preventDefault();
+    const address = String(new FormData(calendarForm).get("address") || "").trim();
+    if (address && (await setCalendar("calendar_ics", address))) calendarForm.reset();
+    return;
+  }
+  const snip = event.target.closest('[data-form="snip"]');
+  if (snip) {
+    event.preventDefault();
+    const data = new FormData(snip);
+    const trigger = String(data.get("trigger") || "").trim();
+    const expansion = String(data.get("expansion") || "").replace(/^\n+|\s+$/g, "");
+    if (trigger && expansion && (await updateSnippet(trigger, expansion))) snip.reset();
+    return;
+  }
+  const form = event.target.closest('[data-form="dict"]');
+  if (!form) return;
+  event.preventDefault();
+  const data = new FormData(form);
+  const replacement = String(data.get("replacement") || "").trim();
+  // A word on its own is vocabulary: spelled this way when the transcript nearly has it.
+  const phrase = String(data.get("phrase") || "").trim() || replacement;
+  if (!replacement) return;
+  if (await updateReplacement(phrase, replacement)) form.reset();
+}
+
+function onKey(event) {
+  if (event.target.dataset.input !== "draft") return;
+  const item = S.hist.items.find((candidate) => candidate.id === S.sel);
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    if (item) saveEdit(item);
+  } else if (event.key === "Escape") {
+    event.preventDefault();
+    S.editing = false;
+    updateHistory();
+  }
+}

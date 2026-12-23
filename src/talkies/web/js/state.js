@@ -1,0 +1,181 @@
+"use strict";
+
+/* ---------- state ---------- */
+
+const S = {
+  page: "home",
+  service: null,
+  offline: false,
+  stats: null,
+  count: null,
+  settings: null,
+  people: null,
+  build: "", // the window files' fingerprint this page was loaded with
+  hotkey: null,
+  insights: new Map(),
+  homeDays: 7,
+  insightDays: 30,
+  recent: [],
+  hist: { items: [], filter: "all", query: "", recoveryCounts: null, hasMore: false, next: null, loaded: false, stale: false, error: "" },
+  sel: null,
+  multi: new Set(), // History items chosen with ⌘/Ctrl-click or Shift-click, to file together
+  anchor: null, // the item last clicked or ⌘-clicked: where a Shift-click range starts, as in Finder
+  folders: [], // { id, name, rule, count } (/api/folders)
+  // Settings' folder form: open for a new one, or editing one (its id), with what is typed.
+  fold: { open: false, editing: null, name: "", rule: "", error: "" },
+  newFolder: null, // { ids, name }: "New folder…" chosen for these items, its name being typed
+  destinations: [], // send-to destinations, without their secrets (/api/destinations)
+  // Settings' destination form: open for a new one, or editing one (its id), with what is typed.
+  dest: { open: false, editing: "", kind: "webhook", name: "", url: "", token: "", parent_kind: "page", parent_id: "", title_property: "Name", error: "", fields: {} },
+  // The Send to panel of the item shown: where, which parts, what would go, and how it went.
+  send: null, // { id, destination, parts: [], preview, loading, busy, error }
+  titleEdit: null, // { id, text }: a meeting or note being renamed
+  editing: false,
+  draft: null, // { id, text }: the correction being typed, kept across redraws of its textarea
+  learned: null, // dictionary suggestions from the last edit: { id, pairs }
+  // Suggestions from fixes made where dictations were pasted (/api/learned), and how many the
+  // service said it had when they were fetched.
+  appLearned: [],
+  appLearnedRevision: null, // the service's learned_revision the list was loaded at
+  appLearnedLoading: false,
+  models: null, // { current, installed } speech models, loaded when first comparing
+  compare: null, // { id, model, busy, text, seconds, error }
+  busy: new Set(),
+  notes: null,
+  dictQuery: "",
+  peaks: new Map(),
+  playing: null,
+  capture: null,
+  serviceSig: "",
+  live: null,
+  meetings: null,
+  // Ask about your meetings: the question typed, and where asking it has got to ("" until asked,
+  // "searching", "asking", "done", "error"), with the service's answer or refusal.
+  askMtg: { question: "", phase: "", result: null, error: "" },
+  askWith: "claude",
+  // A meeting's chat: the one on screen (chatPanel), its thread, and what is being asked.
+  chat: { key: "", target: null, loaded: false, thread: null, busy: false, model: null, consent: "", history_note: "", unavailable: "", private: false, draft: "", since: 0, pendingConsent: null, confirmClear: false, error: "" },
+  chatTarget: null, // { transcript_id } or { started_at }: the meeting whose chat the page shows
+  notesModel: undefined, // the model that writes up meetings: null when none is running
+  notesPending: null, // a cloud provider chosen in Settings, waiting for the user to confirm
+  templates: [], // write-up templates: built in, then the user's own (/api/templates)
+  template: "general",
+  // Settings' template form: open for a new one, or editing one of the user's (its id), with
+  // what is typed kept across redraws, and the service's complaints by field.
+  tpl: { open: false, editing: "", name: "", instructions: "", sections: "", error: "", fields: {} },
+  writing: [],
+  mtgShape: "",
+  reading: false, // at phone width: History shows the selected item's page instead of the list
+  arriving: "", // the page an item was opened from, on the way to History
+  backTo: "", // where Back goes from an item opened that way
+  toolsSig: "",
+  modelAsked: false, // the Download button was pressed and the service hasn't answered yet
+  speech: null, // Settings' language, speech model and microphone choices (/api/speech)
+  speechPending: null, // { key, value }: a choice that needs a download, waiting for a click
+  // Rewrite by app: the app chosen and the instruction typed, kept across redraws of Settings;
+  // editing names the app whose saved instruction is being changed.
+  xform: { app: "", text: "", editing: "" },
+  editPending: null, // a CLI chosen to edit text, waiting for the user to confirm what it sends
+  shadowPending: null, // a CLI chosen for the shadow cleanup, waiting for the same
+  // Transforms: the form's name, instruction and shortcut, kept across redraws; editing names
+  // the transform being changed; txState says how detecting its shortcut went.
+  tx: { name: "", text: "", key: "", editing: "" },
+  txState: "",
+  deleting: null, // the discarded item whose Delete permanently waits for its confirm
+  optDraft: {}, // Settings' text fields (the notes model's address, ...) as typed, before saving
+};
+
+function go(page) {
+  if (window.location.hash !== `#${page}`) {
+    window.location.hash = page;
+  } else {
+    route();
+  }
+}
+
+function route() {
+  const key = window.location.hash.slice(1);
+  // "live", the live panel's page, has no place in the sidebar.
+  S.page = NAV.some((n) => n[0] === key) || key === "live" ? key : "home";
+  S.editing = false;
+  // An item opened from another page (Home's Recent, a meeting) opens as its own page when the
+  // window is narrow; Back returns to where it was opened.
+  S.reading = Boolean(S.arriving) && S.page === "history" && narrow();
+  S.backTo = S.reading ? S.arriving : "";
+  S.arriving = "";
+  delete root.dataset.side;
+  renderNav();
+  document.title = S.page === "home" ? "Talkies" : `${pageLabel(S.page)}, Talkies`;
+  nodes.scroller.scrollTop = 0;
+  mountPage();
+  renderHeader();
+  load(S.page);
+}
+
+async function refreshAll() {
+  await loadHealth();
+  await Promise.all([loadStats(), loadSettings(), loadHotkey()]);
+  load(S.page);
+}
+
+// What the pages keep once fetched, forgotten so each loads afresh when next shown.
+function forgetLoaded() {
+  S.insights.clear();
+  S.notes = null;
+  S.hist.stale = true;
+  S.meetings = null;
+  S.notesModel = undefined;
+}
+
+async function poll() {
+  const wasOffline = S.offline;
+  await loadHealth();
+  if (S.offline) return;
+  if (wasOffline) {
+    await refreshAll();
+    return;
+  }
+  const before = S.count;
+  await loadStats();
+  if (before !== null && S.count !== before) {
+    S.insights.clear();
+    S.notes = null;
+    // Every list is out of date, not just this page's: History and Meetings load afresh
+    // when next opened (History kept showing the morning's dictations under Home's new ones).
+    S.hist.stale = true;
+    S.meetings = null;
+    await load(S.page, { fresh: true });
+  }
+}
+
+async function load(page, { fresh = false } = {}) {
+  try {
+    if (page === "home") {
+      await Promise.all([loadInsights(S.homeDays), loadRecent()]);
+    } else if (page === "insights") {
+      await loadInsights(S.insightDays);
+    } else if (page === "history") {
+      const stale = !S.hist.loaded || fresh || S.hist.stale;
+      S.hist.stale = false;
+      await Promise.all([loadNotesModel(), loadFolders(), loadDestinations(), stale ? loadHistory({ reset: true }) : null]);
+    } else if (page === "notes") {
+      if (!S.notes || fresh) await loadNotes();
+    } else if (page === "meetings") {
+      await Promise.all([loadLive(), loadNotesModel(), !S.meetings || fresh ? loadMeetings() : null]);
+    } else if (page === "live") {
+      await Promise.all([loadLive(), !S.meetings || fresh ? loadMeetings() : null]);
+    } else if (page === "dictionary") {
+      if (fresh) await loadSettings();
+    } else if (page === "settings") {
+      // Listed afresh each time Settings opens: a microphone plugged in since shows up, and a
+      // setting changed elsewhere (the menu bar, another window, the CLI) shows as it is now.
+      await Promise.all([loadSettings(), loadSpeech(), loadTemplates(), loadFolders(), loadDestinations(), S.settings?.calendar?.names ? loadCalendar() : null]);
+    }
+  } catch (error) {
+    if (!S.offline) showToast(error.message, "error");
+  }
+  if (S.page === page) {
+    updatePage();
+    renderHeader();
+  }
+}

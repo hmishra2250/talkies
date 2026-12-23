@@ -1,4 +1,4 @@
-"""Folders in the window (web/app.js): History filters by folder, an item is filed from its
+"""Folders in the window (web/js): History filters by folder, an item is filed from its
 pane, several chosen with ⌘/Ctrl- and Shift-click are filed together, Settings makes and edits
 folders, and a meeting is renamed."""
 

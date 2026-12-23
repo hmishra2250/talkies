@@ -1,4 +1,4 @@
-"""A meeting's chat in the window (web/app.js, run in node by tests/web_harness.js)."""
+"""A meeting's chat in the window (web/js, run in node by tests/web_harness.js)."""
 
 from __future__ import annotations
 

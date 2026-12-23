@@ -1,4 +1,4 @@
-"""Rewrite by app in the window (web/app.js): Settings adds, edits and removes an app's
+"""Rewrite by app in the window (web/js): Settings adds, edits and removes an app's
 instruction, and History says what the model did and puts it back."""
 
 from __future__ import annotations

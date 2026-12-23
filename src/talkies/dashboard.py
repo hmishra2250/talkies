@@ -5,6 +5,7 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import secrets
 import sys
 import threading
@@ -35,11 +36,20 @@ def _web_build() -> str:
     import hashlib
 
     digest = hashlib.sha256()
-    for item in sorted(WEB_ROOT.iterdir(), key=lambda entry: entry.name):
-        if item.is_file():
-            digest.update(item.name.encode())
-            digest.update(item.read_bytes())
+    for folder in (WEB_ROOT, WEB_ROOT / "js"):
+        for item in sorted(folder.iterdir(), key=lambda entry: entry.name):
+            if item.is_file():
+                digest.update(item.name.encode())
+                digest.update(item.read_bytes())
     return digest.hexdigest()[:12]
+
+
+def web_script() -> str:
+    """The window's whole script: every file index.html loads, in its order."""
+
+    page = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+    names = re.findall(r'<script src="(js/[\w-]+\.js)"></script>', page)
+    return "\n".join((WEB_ROOT / name).read_text(encoding="utf-8") for name in names)
 
 
 WEB_BUILD = _web_build()
@@ -239,7 +249,7 @@ def start_dashboard(
     if open_browser:
         url = f"http://{server.server_address[0]}:{server.server_address[1]}/"
         # On Linux the Talkies window when it can be shown (gnome_window.py), else a browser,
-        # given the key in the fragment (app.js keeps it and takes it out of the address)
+        # given the key in the fragment (web/js keeps it and takes it out of the address)
         # through an owner-only page, never on its command line (write_launch_page).
         if not gnome_window.show(url):
             webbrowser.open(write_launch_page(url, server.token).as_uri())

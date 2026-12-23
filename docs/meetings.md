@@ -18,7 +18,7 @@ CLI. Private meetings are never sent.
 | Fast stop: only the untranscribed tail is processed when a meeting ends | `daemon.py` |
 | Who said what: the people on the call told apart by voice after the meeting, on this machine | `diarize.py` |
 | Meeting note in Markdown: write-up, the user's notes, labelled transcript | `store.write_note`, `notefile.py`, `writeup.py` |
-| Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/app.js` |
+| Meetings page in the window: live transcript, Ask, My notes, write-ups, private switch | `web/js/` |
 | Ask about this meeting: ⌃⌘M (Ctrl+Super+M on GNOME) paste, menu bar, `talkies context` / `ask` | `companion.py` |
 | Write-ups: summary, decisions, action items; a local model, Claude Code or Codex, or handed to Claude/ChatGPT | `writeup.py`, `llm/`, `talkies write-up` |
 | Ask about your meetings: a question answered from past meetings, with citations | `ask.py` |

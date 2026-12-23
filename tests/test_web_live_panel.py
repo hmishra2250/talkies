@@ -1,4 +1,4 @@
-"""The live panel's page (web/app.js, page "live" with ?compact=1), run in node by
+"""The live panel's page (web/js, page "live" with ?compact=1), run in node by
 tests/web_harness.js: the Mac's floating panel (macos_live_panel.py) shows it."""
 
 from __future__ import annotations

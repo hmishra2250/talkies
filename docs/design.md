@@ -278,6 +278,6 @@ To re-render the PNG after editing the SVG, open it in headless Chrome with
 ## 9. Data the UI would use if the API offered it
 
 - `app_name` on history items (the store already records it, but `_normalise_transcript` drops it).
-  `app.js` already shows "in Slack" in the entry footer when `item.app_name` is present.
+  `web/js` already shows "in Slack" in the entry footer when `item.app_name` is present.
 - `busy` is already used ("Transcribing…" in the sidebar).
 - A `level` field for the pill (see section 7).

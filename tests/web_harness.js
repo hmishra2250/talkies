@@ -1,9 +1,9 @@
 "use strict";
 
-/* Runs the window's app.js in node with a tiny stand-in for the browser, for tests/test_web_app.py.
+/* Runs the window's scripts (web/js) in node with a tiny stand-in for the browser, for tests/test_web_app.py.
 
-   Usage: node web_harness.js app.js scenario.js. The scenario is the body of an async function
-   that gets H (this harness) and sees app.js's top-level names (S, go, load, ...); whatever it
+   Usage: node web_harness.js index.html scenario.js. The scenario is the body of an async function
+   that gets H (this harness) and sees the scripts' top-level names (S, go, load, ...); whatever it
    returns is printed as JSON. Only what app.js touches is modelled: elements keep their HTML as
    a string, and querySelector finds [data-region]/[data-input] elements by looking for them in
    it. Timers are fake: H.advance(ms) moves the clock. fetch answers from H.routes.
@@ -18,9 +18,10 @@
    window being resized does, telling the page's listeners. */
 
 const fs = require("fs");
+const path = require("path");
 const vm = require("vm");
 
-const [appPath, scenarioPath] = process.argv.slice(2);
+const [pagePath, scenarioPath] = process.argv.slice(2);
 
 class El {
   constructor(tag = "div") {
@@ -240,7 +241,11 @@ const sandbox = {
 sandbox.setTimeout = sandbox.window.setTimeout;
 sandbox.clearTimeout = sandbox.window.clearTimeout;
 const context = vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(appPath, "utf8"), context, { filename: "app.js" });
+// The page's scripts, in index.html's order; they share one top-level scope, as in a browser.
+for (const [, name] of fs.readFileSync(pagePath, "utf8").matchAll(/<script src="([^"]+)"/g)) {
+  const file = path.join(path.dirname(pagePath), name);
+  vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: name });
+}
 const scenario = vm.runInContext(
   `(async (H) => {\n${fs.readFileSync(scenarioPath, "utf8")}\n})`,
   context,

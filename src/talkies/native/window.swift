@@ -110,7 +110,7 @@ struct Status: Equatable {
     var detail = ""
 }
 
-// The page's own toolbar controls, as it describes them (toolSpec in app.js): a search field
+// The page's own toolbar controls, as it describes them (toolSpec in web/js): a search field
 // with an optional filter pull-down, or a segmented range.
 struct Tools: Equatable {
     var kind = ""
@@ -228,7 +228,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                 return
             }
             // The dashboard's key goes in the fragment, which is never sent to a server; the
-            // page keeps it for its requests and takes it out of the address (app.js).
+            // page keeps it for its requests and takes it out of the address (web/js).
             var parts = URLComponents(url: self.base, resolvingAgainstBaseURL: false)!
             parts.queryItems = [URLQueryItem(name: "shell", value: "native")]
             if let token = Self.token() {

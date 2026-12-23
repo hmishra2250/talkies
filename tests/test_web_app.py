@@ -1,6 +1,6 @@
-"""The window's page (web/app.js) run in node with a small stand-in for the browser.
+"""The window's page (web/js) run in node with a small stand-in for the browser.
 
-tests/web_harness.js loads app.js and runs a scenario against it; see there for what is modelled.
+tests/web_harness.js loads the page's scripts and runs a scenario against it; see there for what is modelled.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def run_page(tmp_path: Path, scenario: str, search: str = "", hash: str = "") ->
     script = tmp_path / "scenario.js"
     script.write_text(scenario)
     done = subprocess.run(
-        [str(NODE), str(HARNESS), str(dashboard.WEB_ROOT / "app.js"), str(script)],
+        [str(NODE), str(HARNESS), str(dashboard.WEB_ROOT / "index.html"), str(script)],
         capture_output=True,
         text=True,
         timeout=60,

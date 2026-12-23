@@ -1,0 +1,76 @@
+"use strict";
+
+/* ---------- boot (last, so every table above is initialised) ---------- */
+
+function boot() {
+  nodes.menuButton.innerHTML = svg("menu");
+  nodes.menuButton.addEventListener("click", () => go("settings"));
+  nodes.nav.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-page]");
+    if (button) go(button.dataset.page);
+  });
+  for (const bar of [nodes.tools, nodes.toolbarLeft]) {
+    bar.addEventListener("click", onClick);
+    bar.addEventListener("input", onInput);
+    bar.addEventListener("change", onChange);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && root.dataset.side) delete root.dataset.side;
+  });
+  // Crossing the phone width changes History between the split and the list with its pages.
+  phone?.addEventListener?.("change", () => {
+    if (S.page !== "history") return;
+    if (!narrow()) S.reading = false;
+    updateHistory();
+    renderHeader();
+  });
+  nodes.page.addEventListener("click", onClick);
+  nodes.page.addEventListener("input", onInput);
+  nodes.page.addEventListener("submit", onSubmit);
+  nodes.page.addEventListener("keydown", onKey);
+  nodes.page.addEventListener("change", onChange);
+  nodes.banner.addEventListener("click", onClick);
+  window.addEventListener("hashchange", () => {
+    if (takeKey()) {
+      // A new key: everything the old one was refused is asked for again. A refusal still
+      // marks History loaded (showing it) and the notes model as none, so those are forgotten.
+      forgetLoaded();
+      route();
+      refreshAll();
+      return;
+    }
+    route();
+  });
+  nodes.player.addEventListener("timeupdate", paintProgress);
+  nodes.player.addEventListener("ended", () => {
+    S.playing = null;
+    paintPlayer();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) poll();
+  });
+
+  renderNav();
+  route();
+  refreshAll();
+  window.setInterval(() => {
+    if (!document.hidden) poll();
+  }, POLL_MS);
+  window.setInterval(() => {
+    if (!document.hidden && S.page === "notes") paintNoteClock();
+  }, 1000);
+  // The speech model's progress bar moves every second, not every four.
+  window.setInterval(() => {
+    const state = S.service?.model_download?.state;
+    if (!document.hidden && (state === "downloading" || state === "loading")) loadHealth();
+  }, DOWNLOAD_POLL_MS);
+  // The Meeting page (and the live panel) follows the live transcript more closely than the
+  // rest of the window.
+  window.setInterval(async () => {
+    if (document.hidden || (S.page !== "meetings" && S.page !== "live") || S.offline) return;
+    await loadLive();
+    if (S.page === "meetings" || S.page === "live") updatePage();
+  }, LIVE_POLL_MS);
+}
+
+boot();

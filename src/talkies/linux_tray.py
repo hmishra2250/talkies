@@ -96,7 +96,7 @@ TRAY_ICONS = {
 }
 DEFAULT_ICON = "talkies-tray"
 
-# Key names as the dashboard writes them on Linux (app.js LINUX_KEYS): the Mac's menu says
+# Key names as the dashboard writes them on Linux (web/js LINUX_KEYS): the Mac's menu says
 # "Right Command" where a PC keyboard says "Right Super".
 LINUX_KEY_NAMES = {
     "Control_L": "Ctrl",
@@ -114,7 +114,7 @@ LINUX_KEY_NAMES = {
 }
 LINUX_DEFAULT_HOLD_KEY = "Control_R"  # config.DEFAULT_HOLD_KEY off a Mac
 # The Copilot key on Linux laptops arrives as Super + Shift + a spare keysym; it is one key, so
-# it is named as one (app.js describeBinding).
+# it is named as one (web/js describeBinding).
 COPILOT_PARTS = {"XF86TouchpadOff", "F23", "XF86Copilot", "XF86Assistant"}
 
 # Menu actions (the Mac controller's selectors) that are one daemon request each.
