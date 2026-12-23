@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # Before anything imports huggingface_hub, which reads this once. Otherwise it fetches a list from
 # its site once a day, for its own statistics, even when only looking for a model already on disk.

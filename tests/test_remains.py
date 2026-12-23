@@ -238,18 +238,41 @@ def test_a_history_of_some_hundred_items_is_broken_off_too(old: Path) -> None:
     assert len(asked) == 3 and store.has_remains and _rows(old) == before
 
 
-def test_it_needs_room_for_the_file_twice_over(old: Path, monkeypatch) -> None:
+def test_it_needs_room_for_the_file_once_more(old: Path, monkeypatch) -> None:
     store = TranscriptStore(old)
     size, spare = old.stat().st_size, store_module.SPARE_BYTES
     usage = shutil.disk_usage(old.parent)
-    monkeypatch.setattr(store_module, "_sqlite_temporary_folder", lambda: old.parent)
-    free = [2 * (size + spare) - 1]
+    free = [size + spare - 1]
     monkeypatch.setattr(
         store_module.shutil, "disk_usage", lambda _folder: usage._replace(free=free[0])
     )
     assert "room" in store.clear_remains(lambda: pytest.fail("begun")) and _deleted(store)
     free[0] += 100_000
     assert store._room_to_clear()
+
+
+def test_it_needs_the_memory_for_the_new_file(old: Path, monkeypatch) -> None:
+    assert store_module._memory_to_use() > 50_000_000  # of the computer these tests run on
+    store = TranscriptStore(old)
+    monkeypatch.setattr(store_module, "_memory_to_use", lambda: 2 * old.stat().st_size - 1)
+    assert "memory" in store.clear_remains(lambda: pytest.fail("begun")) and _deleted(store)
+
+
+def test_without_the_memory_after_all_the_log_does_not_say_it_is_done(
+    old: Path, monkeypatch, caplog
+) -> None:
+    monkeypatch.setattr(remains, "QUIET_SECONDS", 0.0)
+    store = TranscriptStore(old)
+
+    def lacking(_stop: object) -> str:
+        raise MemoryError
+
+    monkeypatch.setattr(store, "clear_remains", lacking)
+    job = Remains(store, idle=lambda: True, mains=lambda: True)
+    with caplog.at_level("INFO", logger=remains.LOG.name):
+        job.tick()
+        assert job.wait(30)
+    assert [record.getMessage().split(": ")[-1] for record in caplog.records] == ["MemoryError"]
 
 
 def test_a_history_another_program_is_reading_is_left_for_later(old: Path, monkeypatch) -> None:

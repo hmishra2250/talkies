@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "talkies-local"
-version = "0.1.0"
+version = "0.2.0"
 description = "Dictation for Linux and macOS: hold a key, speak, and the text is pasted at your cursor. Speech is transcribed on your own machine."
 readme = "README.md"
 requires-python = ">=3.11"
