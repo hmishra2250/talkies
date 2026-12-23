@@ -147,7 +147,9 @@ struct Tools: Equatable {
 }
 
 @MainActor
-final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate {
+final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate,
+    WKUIDelegate
+{
     @Published var page = "home"
     @Published var counts: [String: String] = [:]
     @Published var status = Status()
@@ -167,6 +169,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
         config.userContentController.add(self, name: "talkies")
+        config.userContentController.add(self, name: "talkiesSave")
         // The page's uncaught errors reach the window's log (Console.app, "TalkiesWindow"): a
         // page that fails in WebKit alone otherwise shows nothing anywhere.
         config.userContentController.addUserScript(
@@ -179,6 +182,7 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
                     """,
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.setValue(false, forKey: "drawsBackground")  // no white flash before the page paints
     }
 
@@ -321,6 +325,10 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         _ controller: WKUserContentController, didReceive message: WKScriptMessage
     ) {
         guard let body = message.body as? [String: Any] else { return }
+        if message.name == "talkiesSave" {
+            save(body["name"] as? String ?? "", body["text"] as? String ?? "")
+            return
+        }
         if let line = body["log"] as? String {
             NSLog("Talkies window page: %@", String(line.prefix(2000)))
             return
@@ -371,6 +379,41 @@ final class Bridge: NSObject, ObservableObject, WKScriptMessageHandler, WKNaviga
         }
         let back = body["back"] as? Bool ?? false
         if back != self.back { self.back = back }
+    }
+
+    // A transcript saved as a file (History, Save as): where is the user's to say, each time.
+    private func save(_ name: String, _ text: String) {
+        guard !name.isEmpty, let window = web.window else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.canCreateDirectories = true
+        panel.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .OK, let url = panel.url else { return }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                self?.show(Toast(text: "Saved \(url.lastPathComponent)"))
+            } catch {
+                self?.show(Toast(text: error.localizedDescription, error: true))
+            }
+        }
+    }
+
+    // The page's file field (Transcribe a file): WebKit on the Mac leaves the dialog to the app.
+    func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping @MainActor ([URL]?) -> Void
+    ) {
+        guard let window = webView.window else {
+            completionHandler(nil)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = false
+        panel.beginSheetModal(for: window) { answer in
+            completionHandler(answer == .OK ? panel.urls : nil)
+        }
     }
 
     // Back from an item opened as its own page in a narrow window.

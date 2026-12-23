@@ -430,6 +430,8 @@ def add_details(run: Finish, capture: Capture, words: Words) -> Words:
         metadata = {**metadata, "inputs_ended": capture.endings}
     if capture.missing:
         metadata = {**metadata, "audio_missing": capture.missing}
+    if active.call:  # a meeting's: how the call ended, and the one it may be the rest of
+        metadata = {**metadata, **service.calls.facts(active, metadata)}
     LOG.info("Cleanup finished id=%s cleaned_words=%d", active.capture_id, len(words.text.split()))
     return replace(words, metadata=metadata)
 
@@ -602,6 +604,8 @@ def save(run: Finish, capture: Capture, words: Words) -> Saved:
     )
     if active.mode == "meeting":
         service._file_meeting(transcript_id)
+        ok = bool(words.text) and not run.cancelled
+        service.calls.saved(active, transcript_id, metadata, ok)
     return Saved(transcript_id, audio, note, separating)
 
 

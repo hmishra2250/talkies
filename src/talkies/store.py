@@ -6,6 +6,7 @@ import math
 import re
 import sqlite3
 import wave
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -493,6 +494,55 @@ class TranscriptStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    # What Ask may read: meetings that hold text, never a private or discarded one.
+    _ASKABLE = f"mode = 'meeting' AND {_NOT_DISCARDED} AND {_NOT_PRIVATE} AND trim(text) != ''"
+
+    def askable_texts(self, *, originals: bool = False) -> Iterator[tuple[int, str, str]]:
+        """Every meeting Ask may read, newest first: its id, its text as search compares it
+        (fold.py) with its title and the names of its voices, and with ``originals`` its text
+        as written ("" without: twice as much to read). One pass over them all, so a question
+        of eight words doesn't read the history eight times, and a word of two letters can be
+        looked for as a word."""
+
+        title, names = (
+            "CASE WHEN json_valid(metadata_json) THEN coalesce("
+            "json_extract(metadata_json, '$.title'), "
+            "json_extract(metadata_json, '$.calendar.title')) END",
+            "CASE WHEN json_valid(metadata_json) THEN ("
+            "SELECT group_concat(json_extract(value, '$.name'), ' ') "
+            "FROM json_each(metadata_json, '$.voices')) END",
+        )
+        with self._connect() as connection:
+            self._fold_unfolded(connection)
+            connection.create_function("talkies_fold", 2, _folded, deterministic=True)
+            folded = (
+                "coalesce(search_text, talkies_fold(text, raw_text))"
+                if self._has_column(connection, "search_text")
+                else "talkies_fold(text, raw_text)"
+            )
+            for meeting_id, said, title_, names_, text in connection.execute(
+                f"""SELECT id, {folded}, {title}, {names}, {"text" if originals else "''"}
+                    FROM transcripts WHERE {self._ASKABLE}
+                    ORDER BY julianday(created_at) DESC, id DESC"""
+            ):
+                about = fold(f"{title_ or ''} {names_ or ''}").strip()
+                yield meeting_id, f"{about}\n{said}" if about else said, text
+
+    def askable(self, meeting_ids: list[int]) -> list[dict[str, object]]:
+        """These meetings, in this order, leaving out any that Ask may no longer read."""
+
+        marks = ", ".join("?" for _ in meeting_ids)
+        with self._connect() as connection:
+            connection.row_factory = sqlite3.Row
+            rows = {
+                row["id"]: dict(row)
+                for row in connection.execute(
+                    f"{self._select(connection)} WHERE id IN ({marks}) AND {self._ASKABLE}",
+                    meeting_ids,
+                )
+            }
+        return [rows[meeting_id] for meeting_id in meeting_ids if meeting_id in rows]
+
     def last_dictation(self) -> dict[str, object] | None:
         """The newest non-empty dictation made in Talkies, cancelled or not.
 
@@ -949,6 +999,45 @@ class TranscriptStore:
             )
             connection.execute("DELETE FROM transcripts WHERE id = ?", (transcript_id,))
         return dict(row)
+
+    def join(
+        self,
+        first_id: int,
+        second_id: int,
+        *,
+        text: str,
+        raw_text: str,
+        metadata: dict[str, object],
+        duration_seconds: float,
+        unchanged: tuple[str, str],
+    ) -> dict[str, object] | None:
+        """Put the joined meeting (joining.py) in the first's row and delete the second's, in one
+        transaction. None, and nothing changed, when either row's metadata isn't what it was
+        when they were read (``unchanged``), or one is gone."""
+
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            for row_id, before in zip((first_id, second_id), unchanged, strict=True):
+                now = connection.execute(
+                    "SELECT metadata_json FROM transcripts WHERE id = ? AND status = 'saved'",
+                    (row_id,),
+                ).fetchone()
+                if now is None or now[0] != before:
+                    return None
+            connection.execute(
+                """UPDATE transcripts SET text = ?, raw_text = ?, metadata_json = ?,
+                          duration_seconds = ? WHERE id = ?""",
+                (
+                    text,
+                    raw_text,
+                    json.dumps(metadata, sort_keys=True),
+                    duration_seconds,
+                    first_id,
+                ),
+            )
+            connection.execute("DELETE FROM voice_samples WHERE transcript_id = ?", (second_id,))
+            connection.execute("DELETE FROM transcripts WHERE id = ?", (second_id,))
+        return self.get(first_id)
 
     def files_in_use(self) -> set[str]:
         """Every recording and note a History row names (with its voices audio): a file one
@@ -1487,10 +1576,14 @@ def write_note(
     notes: str = "",
     calendar: dict[str, Any] | None = None,
     model: str | None = None,
+    title: str = "",
+    file: str = "",
 ) -> Path:
+    """``title`` and ``file``: those of a file added in the window, which wasn't recorded now."""
+
     directory = data_dir() / ("meetings" if mode == "meeting" else "notes")
     stamp = started_at.astimezone().strftime("%Y-%m-%d_%H-%M-%S")
-    title = "Meeting transcript" if mode == "meeting" else "Voice note"
+    title = title or ("Meeting transcript" if mode == "meeting" else "Voice note")
     event_title = " ".join(str((calendar or {}).get("title") or "").split())
     if mode == "meeting" and event_title:
         title = event_title  # named after the calendar event it was
@@ -1509,9 +1602,10 @@ def write_note(
         directory,
         f"{stamp}-{mode}",
         f"# {title}\n\n"
-        f"- Recorded: {started_at.astimezone().isoformat(timespec='seconds')}\n"
-        f"{invited_line}"
-        f"{audio_line}"
+        f"- {'Added' if file else 'Recorded'}: "
+        f"{started_at.astimezone().isoformat(timespec='seconds')}\n"
+        + (f"- File: {file}\n" if file else "")
+        + f"{invited_line}{audio_line}"
         f"{model_line}\n"
         # Typed notes are escaped like the transcript: a "## " line in them is not a section.
         + (f"## My notes\n\n{notefile.transcript_body(notes.strip())}\n\n" if notes.strip() else "")

@@ -101,7 +101,8 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   exponential backoff (reset after 30 s of healthy uptime), and stops it on Quit. A daemon that
   already answers on the socket (the pre-app LaunchAgent, or `talkies daemon` in a terminal) is
   adopted, never duplicated; one left by a crashed app instance (recorded in `app-daemon.pid`) is
-  stopped first.
+  stopped first. A daemon that finds another one running exits; the app tries again after a
+  growing pause (up to 60 s), so it takes over once the other has ended.
 - **Status.** A background thread polls `status` every 0.5 s with a 1.5 s timeout; a timeout means
   "busy" (the single-threaded socket loop is at work on another request), a refused connection means "gone". Menu
   actions (start/stop/cancel) are sent on worker threads, so a seconds-long transcription never
@@ -214,7 +215,15 @@ login item dev.talkies.login (/usr/bin/open -g -a Talkies.app)
   further: once its model is on disk it may not connect at all (`outbound.stay_here`). A line names its recording by when it started, before there
   is a row in History, so it stands when the save fails (`outbound.saved`, `outbound.lost`). The
   record is its own file, not a table in History, so that neither a lock on it nor damage to it
-  can hold up saving a dictation.
+  can hold up saving a dictation. Lines go only when the user says so (`ledger.clear`, from the
+  window's own page and nothing else; `ledger.prune`, after `left_retention_days`), and the date
+  the record counts from moves forward in the same transaction, so no sentence built on it covers
+  a time whose lines are gone.
+- One service at a time (`one_service.py`): `talkies daemon` takes a lock in the state folder before
+  it opens anything, and holds it until its process has ended. A second one waits. If the first still
+  answers requests after 10 s, it says that Talkies is already running and exits with 0, so that
+  systemd and launchd don't start it again. If the first doesn't answer (it is shutting down, with a
+  recording to finish), it waits up to 60 s and then exits with 1, so that they do.
 - The dashboard binds only to localhost and rejects non-local hosts; write requests require
   same-origin localhost access.
 

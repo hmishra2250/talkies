@@ -63,6 +63,8 @@ def helper(tmp_path: Path, monkeypatch):
         monkeypatch.setattr(mic, "ready", lambda: path)
         # A start waits a moment for the helper's first word. This one is Python, and slower.
         monkeypatch.setattr(capture, "OPEN_SECONDS", 30.0)
+        # Python and numpy can take longer than the helper's 2 s to start on a busy machine.
+        monkeypatch.setattr(mic, "FOUND_SECONDS", 30.0)
         return mic.NativeRecorder(AudioConfig(**config))
 
     return use
@@ -236,6 +238,19 @@ if not os.path.exists({str(asked)!r}):
     _held(tmp_path / "two.wav", 0.2)
     assert first not in recorder.heard and recorder.lost_seconds == 0
     assert len(_samples(recorder.stop())) >= 3200
+
+
+def test_a_no_that_comes_late_still_ends_the_microphone_with_the_reason(
+    helper, tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(capture, "DeviceSource", lambda *_a, **_k: pytest.fail("opened"))
+    recorder = helper('time.sleep(0.5); say("refused reason=denied"); sys.exit(3)')
+    monkeypatch.setattr(mic, "FOUND_SECONDS", 0.05)
+    recorder.start(tmp_path / "voice.wav")  # a Mac too busy for the helper to answer in time
+    _until(lambda: recorder.endings)
+    assert "Turn it on in System Settings" in recorder.refusal
+    with pytest.raises(AudioError, match="allowed to use the microphone"):
+        recorder.stop()
 
 
 def test_a_yes_that_takes_its_time_starts_the_recording(helper, tmp_path: Path) -> None:

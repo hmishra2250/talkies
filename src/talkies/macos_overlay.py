@@ -158,6 +158,7 @@ ACTIONS = (
     "record_meeting",
     "join_meeting",
     "use_builtin_mic",
+    "always_record",
 )
 
 

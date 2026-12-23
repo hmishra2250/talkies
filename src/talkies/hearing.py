@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from . import edges
+from . import edges, hush
 from .audio import DEFAULT_MICROPHONE, AudioError, builtin_microphone, input_devices
 
 if TYPE_CHECKING:
@@ -121,8 +121,8 @@ class Hearing:
             # In order on one thread: the cue is heard before the speakers go quiet.
             if behavior.sound_cues:
                 service.speakers.play("start")
-            if behavior.mute_while_dictating:
-                service.speakers.mute()
+            if behavior.other_sound != hush.LEAVE:
+                service.speakers.hush(behavior.other_sound)
         self._publish(service._recording_state())
         self._notify(*self._said, urgency="low")
 

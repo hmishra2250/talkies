@@ -1,5 +1,78 @@
 # Distributing Talkies
 
+Talkies is released as two files: a disk image for Macs with Apple silicon and a package for
+Ubuntu 24.04. `.github/workflows/release.yml` builds both from a tag and leaves them in a draft
+release. The rest of this page is how each is built, checked, installed and removed.
+
+## Releasing: what only the owner can do
+
+Once, in this order:
+
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/) (paid, yearly). Note
+   the ten-character Team ID under Membership details.
+2. Make the certificate: Xcode → Settings → Accounts → Manage Certificates → + → **Developer ID
+   Application**. Check that it is there with `security find-identity -v -p codesigning`.
+3. Make an app-specific password for the notary at [account.apple.com](https://account.apple.com)
+   (Sign-In and Security), and store it on this Mac as the profile `talkies-notary`:
+
+   ```sh
+   xcrun notarytool store-credentials talkies-notary --apple-id you@example.com --team-id TEAMID
+   ```
+
+4. Build, sign and notarize once here, and try the result before anyone else gets it (see
+   [Library validation](#library-validation)):
+
+   ```sh
+   scripts/package-macos.sh --sign "Developer ID Application: Your Name (TEAMID)" --notarize talkies-notary
+   scripts/check-dmg.sh dist/Talkies-*-arm64.dmg
+   ```
+
+5. In Keychain Access, export the certificate with its private key as a `.p12` file, with a
+   password. On GitHub, under Settings → Environments, make an environment called `release`, let
+   only tags matching `v*` use it, and give it these five secrets. Then delete the `.p12` file.
+
+   | Secret | What it is |
+   | --- | --- |
+   | `MACOS_CERTIFICATE_P12` | the file, as text: `base64 -i certificate.p12 \| pbcopy` |
+   | `MACOS_CERTIFICATE_PASSWORD` | the password you gave the file |
+   | `APPLE_ID` | the Apple Account's email address |
+   | `APPLE_TEAM_ID` | the Team ID |
+   | `APPLE_APP_PASSWORD` | the app-specific password from step 3 |
+
+   With none of them the workflow signs the Mac app ad hoc and says so in its name and in the
+   notes. With only some it stops and names the missing ones.
+
+For each release:
+
+1. Set the version in `pyproject.toml` and `src/talkies/__init__.py`, run `uv lock`, commit, and
+   push `main`. A second preview of the same version (`-preview.4` after `-preview.3`) needs no
+   change: builds are told apart by their commit.
+2. Tag that commit and push the tag. A tag that doesn't name the version in the code is refused.
+
+   ```sh
+   git tag -a v0.2.0 -m "Talkies 0.2.0" && git push origin v0.2.0      # or v0.2.0-preview.1
+   ```
+
+3. Wait for the Release workflow. It runs the tests, builds both files, installs and removes the
+   Ubuntu package in a clean container, checks the Mac app inside the disk image and opens it on
+   another machine, and makes a **draft** release with checksums, the licences in each file and a
+   parts list (SBOM). It never publishes, and never changes a release that is published. The
+   draft doesn't wait for "Open the Mac app": if that job is red, find out why before publishing.
+4. Open the draft on GitHub, rewrite the notes (they start as the list of commit subjects), and
+   download and try both files.
+5. Click **Publish release**. From then on Talkies offers it to people who check for updates.
+   Previews are offered while there is no full release yet, and after that only to
+   `talkies update --previews`.
+
+The first signed release can't be offered to earlier copies of the Mac app: those are signed ad
+hoc, so they have no team to compare it with, and Talkies tells their users to download it from
+GitHub. With the second, check that **Settings → Updates** in the first installs it: that step has
+only been tested with pretend signatures.
+
+To rehearse without a tag, run the workflow by hand (Actions → Release → Run workflow). It does
+everything except the draft, and the files are at the foot of the run's page. If the `release`
+environment only admits tags, the Mac job will be refused there.
+
 ## macOS: one Talkies.app in a disk image
 
 `scripts/package-macos.sh` builds `dist/Talkies-<build>-arm64.dmg`, where `<build>` is the
@@ -9,13 +82,21 @@ version and the commit it was built from (`scripts/build-id.sh`: `0.1.0+412.g1a2
 runs:
 
 - its own Python 3.12, in `Contents/Resources/python`;
-- the Talkies window and the meeting audio helper, in `Contents/Helpers`.
+- Talkies' own programs, in `Contents/Helpers`: one for each Swift file in `src/talkies/native`.
+  That folder is the only list of them, and a build with one missing, unsigned or unable to start
+  fails (`scripts/build-mac-helpers.py --check`).
 
-The disk image is about 97 MB and the app about 450 MB once copied, half of it MLX's GPU
+The disk image is about 81 MB and the app about 377 MB once copied, half of it MLX's GPU
 kernels for Parakeet. The script leaves out what Talkies never runs (the dependencies' test
 suites, headers and command-line tools, and a second copy of ONNX Runtime), strips local
 symbols from the binaries before signing them, and imports every module Talkies runs from the
 result before it signs (`scripts/trim-site-packages.sh` is shared with the Linux package).
+
+`Contents/Resources/THIRD-PARTY-LICENCES.txt` lists every Python package and library in the app
+with its licence (`scripts/licences.py`); the Ubuntu package has the same in
+`/usr/share/doc/talkies`. PyAV's wheels also carry x264 and x265, which are GPL and which Talkies
+never uses. Both packages have small libraries in their place that answer "no encoder", so
+FFmpeg loads and every file still opens.
 
 A Mac needs nothing else installed except the speech model, which is not bundled (see below).
 An ffmpeg executable is optional: without one, Talkies records in-process with PyAV's own LGPL
@@ -30,7 +111,7 @@ macOS or later.
 
 ### Sending it to a teammate
 
-1. Run `scripts/package-macos.sh` and send them `dist/Talkies-<version>-arm64.dmg`, with its
+1. Run `scripts/package-macos.sh` and send them `dist/Talkies-<build>-arm64-adhoc.dmg`, with its
    checksum from `shasum -a 256 dist/Talkies-*.dmg` sent another way (a chat message, say).
    They can compare it with `shasum -a 256 ~/Downloads/Talkies-*.dmg` before opening it. Check
    the macOS the app needs first: `--min-macos` sets it, and a teammate on an older macOS can't
@@ -103,26 +184,11 @@ is none, Settings doesn't offer it.
 
 ### Developer ID and notarization
 
-An ad hoc app shows Gatekeeper's warning on every Mac that downloads it. To avoid that you need:
-
-- a paid [Apple Developer Program](https://developer.apple.com/programs/) membership;
-- a "Developer ID Application" certificate in your login keychain, created in Xcode → Settings
-  → Accounts → Manage Certificates, or on developer.apple.com.
-
-Then store notarization credentials once. This step prompts for an app-specific password, which
-you create at account.apple.com; the script never sees it:
-
-```sh
-xcrun notarytool store-credentials talkies-notary --apple-id you@example.com --team-id TEAMID
-```
-
-and package:
-
-```sh
-scripts/package-macos.sh --sign "Developer ID Application: Your Name (TEAMID)" --notarize talkies-notary
-```
-
-The script does the following:
+An ad hoc app shows Gatekeeper's warning on every Mac that downloads it, and can't update itself.
+Signing with a Developer ID avoids both: the certificate and the notary's password are steps 1 to
+3 [above](#releasing-what-only-the-owner-can-do), and step 4 is the command. `--keychain` names
+the keychain that holds them when it isn't the login one, as in the release workflow
+(`scripts/release-keychain.sh`). The script does the following:
 
 1. It signs every library and executable from the inside out, with the hardened runtime and a
    secure timestamp. The entitlements are:
@@ -134,7 +200,9 @@ The script does the following:
    `xcrun stapler staple`.
 3. It builds the disk image, signs it, and notarizes and staples that too.
 
-Check the result with `spctl -a -vv dist/…/Talkies.app`; it should say "Notarized Developer ID".
+Check the result with `scripts/check-dmg.sh dist/Talkies-<build>-arm64.dmg`. It asks Gatekeeper,
+looks for the stapled tickets, and runs the app's Python from the disk image, with a home folder of
+its own.
 
 #### Library validation
 
@@ -161,6 +229,20 @@ the entitlement back.
 The bundle's Python starts isolated (`-I`), so the working directory and `PYTHON*` variables
 can't put other code ahead of Talkies' own, and it reads its notification helper only from the
 signed copy in `Contents/Helpers`.
+
+### Uninstalling the Mac app
+
+Quit Talkies and drag it from Applications to the Bin. If **Open at Login** was on, that leaves its
+login item behind. To take that and the helpers Talkies made for itself out as well, run this
+first:
+
+```sh
+/Applications/Talkies.app/Contents/Resources/python/bin/python3.12 -I -m talkies uninstall
+```
+
+It says what stays and what `--delete-data` does, as [on Linux](#uninstalling). The permissions
+stay listed in System Settings → Privacy & Security until they are removed there, or with
+`tccutil reset All dev.talkies.app`.
 
 ### The Mac App Store
 
@@ -197,6 +279,26 @@ App Sandbox, and App Review would block what makes Talkies useful.
 A store edition would be a reduced Talkies: dictate to the clipboard, no auto-paste, no
 context. Developer ID with notarization is the route for the real app.
 
+## Updates
+
+**Settings → Updates**, **Check for Updates…** in the menu, and `talkies update` ask GitHub's API
+which releases there are (`src/talkies/updater.py`). Nothing asks by itself unless the user turns
+on **Checks for updates once a day**, which is off by default. The request carries no identifier
+and no version, only `Talkies` as the client's name.
+
+Talkies downloads the file for this kind of install and refuses it, saying why, unless its SHA-256
+matches both `SHA256SUMS.txt` and the digest GitHub gives, where there is one. Then:
+
+- **Mac, from the disk image:** the new app must be whole and signed by the same Apple team as the
+  running one. Then the user can install it: Talkies quits, the new app takes the old one's place,
+  and it opens again. An ad hoc copy has no team, so its user is told to download it by hand.
+- **Ubuntu package:** installing needs a password, so the user is given the `apt` command to run.
+- **From source, or `uv tool`:** nothing is downloaded; the user is given the command to run.
+
+So a release's files must keep the names the scripts give them, and its `SHA256SUMS.txt`.
+To try an update out, `TALKIES_UPDATE_API` names a test server in GitHub's place; only
+`http://127.0.0.1` is accepted (`tests/test_updater.py` has one).
+
 ## Linux
 
 Talkies for Linux ships as one Debian package, `talkies_<build>_amd64.deb`, for Ubuntu 24.04
@@ -205,13 +307,14 @@ desktop pieces, and Talkies brings its own Python.
 
 ### Building the package
 
-On an x86_64 Linux machine with [uv](https://docs.astral.sh/uv/) and `dpkg-deb`:
+On an x86_64 Linux machine with [uv](https://docs.astral.sh/uv/), `dpkg-deb` and a C compiler
+(`build-essential`):
 
 ```bash
 scripts/package-linux.sh
 ```
 
-It writes `dist/talkies_<build>_amd64.deb` (about 90 MB; about 400 MB installed). `<build>` is
+It writes `dist/talkies_<build>_amd64.deb` (about 80 MB; about 380 MB installed). `<build>` is
 the version and the commit built (`scripts/build-id.sh`, as for the Mac), and is the package's
 version, so apt installs each new build over the last, and `talkies-package.json` records it,
 so the first command after an upgrade sets the user up again even when the version number has
@@ -237,6 +340,11 @@ The package installs:
 | `/usr/share/applications/dev.talkies.Window.desktop`, hicolor icon | Talkies in the app grid |
 
 The speech models aren't in the package. Each user downloads them on first run.
+
+`scripts/check-deb.sh` checks a package in a clean container, never on a machine that has Talkies:
+it installs it with its dependencies, runs it as a user, upgrades an older package if given one,
+and removes and purges it, and fails if anything but the user's own files is left. The command is at
+the top of the script.
 
 ### Installing it (for a teammate)
 
@@ -273,7 +381,9 @@ itself up for you:
 
 If a download fails, for example when you're offline, press Retry in the window, or run
 `talkies setup` to try again. Run `talkies doctor` to check the setup. After an upgrade, the
-next `talkies` command restarts the service and the top-bar icon on the new version.
+next `talkies` command (opening Talkies is one) restarts the service and the top-bar icon on the new
+version. While anything is being recorded, transcribed or written up it leaves them alone, the window
+says that an update is waiting, and the next command that finds Talkies idle restarts them.
 
 On Xorg, dictation pastes with xdotool and xclip. On Wayland ("Ubuntu", the default), GNOME asks
 once to allow remote interaction (choose Share), and the hold key needs the user in the `input`
@@ -283,27 +393,25 @@ cuBLAS library is installed, and falls back to the CPU without it or when the GP
 
 ### Uninstalling
 
-First, each user who ran Talkies stops its services, while the units are still installed:
+First, each user who ran Talkies runs this, while the package is still installed:
 
 ```bash
-systemctl --user disable --now talkies.service talkies-tray.service
+talkies uninstall            # --dry-run lists what would go and stay, and changes nothing
 ```
 
-Then remove the package:
+It stops the background service and the top-bar icon, takes Talkies' shortcuts out of GNOME's,
+and deletes the helpers and runtimes Talkies made for itself. It refuses while something is being
+recorded or saved. Then remove the package:
 
 ```bash
-sudo apt remove talkies   # the program; also unloads the window's AppArmor profile
-sudo apt purge talkies    # also deletes /etc/apparmor.d/talkies-window
+sudo apt purge talkies    # apt remove does the same, but keeps /etc/apparmor.d/talkies-window
 ```
 
-`apt remove` keeps the AppArmor profile file, as Debian keeps every file in /etc until a purge.
-It grants nothing then: it applies only to `/opt/talkies/bin/talkies-window`, which is gone.
+A package removed without the first step leaves the user's service enabled with nothing to start,
+and the shortcuts in Settings > Keyboard > Custom Shortcuts.
 
-Each user's own files stay until that user deletes them. Transcripts and recordings are in
-`~/.local/share/talkies`, settings are in `~/.config/talkies`, and state is in
-`~/.local/state/talkies`. The models are in `~/.cache/huggingface/hub`:
-`models--istupakov--parakeet-tdt-0.6b-v3-onnx` (and `-v2-onnx` from before),
-`models--Systran--faster-whisper-small.en`,
-`models--csukuangfj--sherpa-onnx-pyannote-segmentation-3-0` and
-`models--csukuangfj--speaker-embedding-models`. The shortcuts are in Settings > Keyboard >
-Custom Shortcuts.
+Each user's own files stay, and `talkies uninstall` lists them with their sizes: recordings,
+meetings and notes in `~/.local/share/talkies`, history in `~/.local/state/talkies`, settings in
+`~/.config/talkies`, and the speech models in `~/.cache/huggingface/hub`, by name, because other
+programs may use the same ones. `talkies uninstall --delete-data` deletes those too, once "delete
+my recordings" is typed at a terminal. No flag skips that question, and it can't be undone.

@@ -13,6 +13,7 @@ function updateHistory() {
   const page = narrow() && S.reading && item;
   list.hidden = Boolean(page);
   detail.hidden = narrow() && !page;
+  const filesSlot = '<div data-region="files"></div>';
   if (!S.hist.loaded) {
     list.innerHTML = '<p class="empty">Loading…</p>';
     detail.innerHTML = "";
@@ -24,11 +25,12 @@ function updateHistory() {
     return;
   }
   if (!S.hist.items.length) {
-    list.innerHTML = `<p class="lead">${
+    list.innerHTML = `${filesSlot}<p class="lead">${
       S.hist.query || S.hist.filter !== "all"
         ? "Nothing matches."
         : `Nothing yet. Hold ${esc(talkKey())} and speak, and your words land here.`
-    }</p>`;
+    }</p><p class="lead">${chooseFileButton()}</p>`;
+    paintFiles();
     detail.innerHTML = "";
     return;
   }
@@ -39,15 +41,17 @@ function updateHistory() {
     groups[groups.length - 1][1].push(entry);
   }
   list.innerHTML =
+    filesSlot +
     groups
       .map(
-        ([label, items]) =>
-          `<div class="day">${esc(label)}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
+        ([label, items], i) =>
+          `<div class="day">${esc(label)}${i ? "" : chooseFileButton()}</div><div class="grp" role="listbox" aria-label="${esc(label)}">${items
             .map((entry) => histRow(entry, { selectable: true }))
             .join("")}</div>`,
       )
       .join("") +
     (S.hist.hasMore ? '<button type="button" class="btn older" data-action="hist-more">Show older</button>' : "");
+  paintFiles();
   const shownId = detail.dataset.shown;
   if (S.multi.size > 1) {
     detail.innerHTML = bulkCard();
@@ -56,13 +60,46 @@ function updateHistory() {
   }
   const chatting = chatFocus();
   S.chatTarget = null;
+  const same = String(item?.id) === shownId;
+  const top = same ? detail.querySelector(".det")?.scrollTop : 0;
+  const reading = same && document.activeElement?.matches?.(".at");
   detail.innerHTML = item ? detailCard(item) : "";
   updateChat(chatting);
-  // The pane fades in when it shows another item, not on every redraw of the same one.
-  if (String(item?.id) === shownId) detail.querySelector?.(".det")?.style.setProperty("animation", "none");
+  // The pane fades in when it shows another item; a redraw of the same one leaves it as it was,
+  // scrolled to where it was being read.
+  const pane = same ? detail.querySelector(".det") : null;
+  if (pane) {
+    pane.style.setProperty("animation", "none");
+    if (top) pane.scrollTop = top;
+  }
   detail.dataset.shown = String(item?.id ?? "");
   if (item?.metadata?.voices_status === "working") watchVoices(item.id);
   if (item) loadPeaks(item);
+  if (item) showMoment(detail, reading);
+}
+
+// A transcript with no times, with the words a citation quotes marked where they are.
+function markQuote(text, quote) {
+  const found = quote && text.match(new RegExp(quote.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")));
+  if (!found) return esc(text);
+  const end = found.index + found[0].length;
+  return `${esc(text.slice(0, found.index))}<mark class="at">${esc(found[0])}</mark>${esc(text.slice(end))}`;
+}
+
+// The line a citation opened the item at, brought into view once: later redraws leave the
+// reader where they have scrolled to. ``reading``: it had the focus when the pane was redrawn.
+function showMoment(detail, reading = false) {
+  if (!S.at || S.at.id !== S.sel) return;
+  let spot = detail.querySelector("mark.at");
+  if (!spot && S.at.kind === "notes") {
+    spot = [...detail.querySelectorAll(".summary li, .summary p, .summary h4")].find((line) => compact(line.textContent).includes(compact(S.at.quote))) || null;
+    spot?.classList.add("at");
+  }
+  if (!spot || !(S.at.fresh || reading)) return;
+  spot.tabIndex = -1; // focusable, so a screen reader reads on from it; not a stop for Tab
+  spot.focus({ preventScroll: true });
+  if (S.at.fresh) spot.scrollIntoView({ block: "center" });
+  S.at.fresh = false;
 }
 
 function histRow(item, { selectable = false, link = false } = {}) {
@@ -185,9 +222,10 @@ function detailCard(item) {
   }
   // A meeting as said, line by line and by speaker, until the user edits its text.
   const segments = item.mode === "meeting" && !item.edited ? item.metadata?.segments || [] : [];
+  const at = S.at?.id === item.id ? S.at : null;
   const text = segments.length
-    ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices)}</div>`
-    : `<div class="txt">${body || '<span class="dim">No speech</span>'}</div>`;
+    ? `<div class="lines">${transcriptLines(segments, item.metadata?.voices, { at: at?.kind === "said" ? at : null, play: Boolean(item.audio_path) })}</div>`
+    : `<div class="txt">${(at?.kind === "text" ? markQuote(item.text, at.quote) : body) || '<span class="dim">No speech</span>'}</div>`;
   if (segments.length) note = voicesNote(item) + speakersCard(item);
   const menu = [
     item.audio_path ? '<button type="button" role="menuitem" data-action="compare-open">Compare models…</button>' : "",
@@ -195,7 +233,7 @@ function detailCard(item) {
       ? '<button type="button" role="menuitem" data-action="restore">Restore</button><button type="button" role="menuitem" class="del" data-action="delete-ask">Delete permanently…</button>'
       : '<button type="button" role="menuitem" class="del" data-action="discard">Discard</button>',
   ].join("");
-  return `<div class="det">${head}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${note}${shadowCard(item)}${learnedCard(item)}
+  return `<div class="det">${head}${fileNote(item)}${summary}${long && summary ? '<div class="sect">Transcript</div>' : ""}${text}${inputsEnded(item)}${audioMissing(item)}${discarded}${callParts(item)}${note}${shadowCard(item)}${learnedCard(item)}
     ${long ? `<div class="acts" style="margin:0 0 4px">${privateSwitch(Boolean(item.metadata?.private), item.id)}<span class="note" style="margin:0">${item.metadata?.private ? "Kept away from AI assistants" : "Can be shared with AI assistants"}</span></div>` : ""}
     ${long && (!item.metadata?.private || localNotes()) ? writeUpRow(item.id, { privateOnly: Boolean(item.metadata?.private) }) : ""}
     ${long ? sendRow(item) : ""}
@@ -205,7 +243,18 @@ function detailCard(item) {
     ${item.metadata?.model_notice ? `<p class="why">${esc(item.metadata.model_notice)}.</p>` : ""}
     <dl class="facts"><div><dt>Words</dt><dd>${fmt(item.words)}</dd></div><div><dt>Pace</dt><dd>${pace && pace < 400 ? `${pace} wpm` : "–"}</dd></div><div><dt>Length</dt><dd>${seconds ? fmtSeconds(seconds) : "–"}</dd></div><div><dt>Model</dt><dd class="model" title="${esc(model)}">${esc(modelName(model)).replace(/\S+/g, (word) => `<span>${word}</span>`)}</dd></div></dl>
     <div class="acts"><button type="button" class="btn pri" data-action="copy"${busy ? " disabled" : ""}>${svg("copy")}Copy</button><button type="button" class="btn" data-action="edit">Fix a word</button>
-      <details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></div></div>`;
+      <span class="acts end">${saveAsMenu(item)}<details class="more"><summary class="btn icon" aria-label="More" title="More">${svg("more")}</summary><div class="menu-pop" role="menu">${menu}</div></details></span></div></div>`;
+}
+
+// A call that began just after another in the same app: Talkies joins the two by itself when
+// something says they are one call (the same Meet room, the same event). Else only the user knows.
+function callParts(item) {
+  const follows = item.metadata?.follows;
+  if (!follows?.id || item.status !== "saved") return "";
+  const away = Math.max(1, Math.round((Date.parse(follows.began) - Date.parse(follows.ended)) / 1000));
+  const gap = away < 90 ? `${away} ${plural(away, "second")}` : `${Math.round(away / 60)} minutes`;
+  if (follows.same) return `<p class="why">The same call as the meeting before, ${gap} later. Talkies joins the two in a moment.</p>`;
+  return `<div class="why call-parts">This call began ${gap} after the one before it ended. If it was the same call, make them one meeting. <button type="button" class="link" data-action="join-parts" data-id="${item.id}" data-first="${follows.id}"${S.busy.has(item.id) ? " disabled" : ""}>Join them</button></div>`;
 }
 
 // An input that ended while it recorded (a microphone unplugged mid-call), and what went on.

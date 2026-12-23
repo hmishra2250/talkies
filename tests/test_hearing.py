@@ -74,10 +74,10 @@ def talkies(tmp_path, monkeypatch):
     monkeypatch.setattr("talkies.daemon.publish", instance.pills.append)
     monkeypatch.setattr("talkies.daemon.notify", lambda *said, **_: instance.notices.append(said))
     monkeypatch.setattr(instance.speakers, "play", instance.cues.append)
-    monkeypatch.setattr(instance.speakers, "mute", lambda: instance.cues.append("mute"))
+    monkeypatch.setattr(instance.speakers, "hush", instance.cues.append)
     monkeypatch.setattr(instance.speakers, "restore", lambda: instance.cues.append("restore"))
     monkeypatch.setattr("talkies.hearing.input_devices", lambda: [HEADSET, BUILT_IN])
-    instance.config.behavior.sound_cues = instance.config.behavior.mute_while_dictating = True
+    instance.config.behavior.sound_cues, instance.config.behavior.other_sound = True, "mute"
     yield instance
     if instance.active:
         instance.handle({"command": "cancel"})
