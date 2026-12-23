@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from talkies.project_terms import Name, Project, apply_project_terms
+from talkies.project_terms import Name, Project, apply_project_terms, everyday_word
 from talkies.text import normalize_text
 
 FILES = (
@@ -372,3 +372,11 @@ class TestChanged:
         assert apply_project_terms("open user profile.tsx", shop, leave=["user profile"]) == (
             "open UserProfile.tsx"
         )
+
+
+def test_everyday_words_that_older_word_lists_lack(monkeypatch) -> None:
+    from talkies import text
+
+    monkeypatch.setattr(text, "_COMMON", {"the"})
+    monkeypatch.setattr(text, "_LISTED_NAMES", set())
+    assert [word for word in ("toolkit", "email", "backend") if not everyday_word(word)] == []

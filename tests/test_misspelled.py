@@ -6,6 +6,7 @@ from talkies import misspelled
 from talkies import text as text_module
 from talkies.misspelled import DICTIONARY, FIXED, GUESS, TOOL, Dictated, find
 from talkies.tool_names import TOOL_NAMES
+from talkies.trade_words import TRADE_WORDS
 
 ENGLISH = """
 the a an and about after again ask asked at be board build cache came can change cloud code deploy
@@ -13,7 +14,8 @@ down every fails fine front end he here in is it later look lunch mash met move 
 parser please post put read ready really release restart right said same send service she slow
 some start still tests that then this to today tonight we week when with word wrote yesterday you
 works working write written written up us use uses was went were what will would your my our man
-hub lab graph draw great meet meeting monday morning note notes page plan point question run saw
+claw click hands hub lab graph draw great meet meeting monday morning note notes page plan point
+question run saw
 """
 
 
@@ -30,7 +32,7 @@ def word_list(monkeypatch) -> None:
 
 
 def _forget() -> None:
-    for cached in (misspelled._everyday, misspelled._odd):
+    for cached in (misspelled._everyday, misspelled._odd, misspelled._like_a_trade_word):
         cached.cache_clear()
 
 
@@ -114,6 +116,25 @@ class TestFinding:
         assert len(find([*few, *TOMASZ], limit=1)) == 1
 
 
+class TestTheGuess:
+    """Every use of the right spelling would be made wrong by a wrong guess."""
+
+    def often(self, *spelled: tuple[str, int]) -> list[Dictated]:
+        return said(*(f"Ask {name} again." for name, count in spelled for _ in range(count)))
+
+    @pytest.mark.parametrize("rare", ["ZerbinA", "ZerBina", "ZERBINA"])
+    def test_a_rare_capital_inside_does_not_beat_the_spelling_used_most(self, rare: str) -> None:
+        (offer,) = find(self.often(("Zorbina", 5), (rare, 3)))
+        assert (offer.source, offer.name, offer.right) == (GUESS, "Zorbina", 5)
+        assert forms(offer) == {rare: 3}
+
+    def test_it_decides_between_two_used_equally(self) -> None:
+        (offer,) = find(self.often(("Zorbina", 3), ("ZerBina", 3)))
+        assert offer.name == "ZerBina"
+        (offer,) = find(self.often(("Zorbina", 3), ("ZERBINA", 3)))  # shouted, not spelled
+        assert offer.name == "Zorbina"
+
+
 class TestOrdinaryWords:
     READ_IS = ("The read is cache is slow.", "Put it in the read is cache.", "Restart read is now.")
 
@@ -121,6 +142,34 @@ class TestOrdinaryWords:
         (offer,) = find(said(*self.READ_IS, "Redis is slow.", "Look at Redis again."))
         assert offer.name == "Redis" and offer.repairs == 0
         assert [(form.written, form.ordinary) for form in offer.forms] == [("read is", True)]
+
+    def test_a_form_that_takes_the_small_word_beside_a_name(self) -> None:
+        """Ticked, it would write "Roland" for "Rolla and"."""
+
+        lines = ("Ask Rowland again.", "Then Rowland said so.")
+        beside = ("Ask Rolla and them again.", "Then Rolla and Marta said so.")
+        (offer,) = find(said(*lines, *beside), {"Roland": "Roland"}, ["Roland"])
+        assert [(form.written, form.count, form.ordinary) for form in offer.forms] == [
+            ("Rowland", 2, False),
+            ("Rolla and", 2, True),
+        ]
+
+    @pytest.mark.parametrize(
+        ("name", "phrase"),
+        [("OpenCode", "open code"), ("OpenHands", "open hands"), ("ClickUp", "click up")],
+    )
+    def test_a_tool_whose_name_is_two_words_with_a_meaning(self, name: str, phrase: str) -> None:
+        lines = (f"Then {phrase} here.", f"Look, {phrase} again.", f"When we {phrase} today.")
+        assert find(said(*lines)) == []
+        (offer,) = find(said(*lines, f"Then ask {name} again.", f"Look at {name} today."))
+        assert offer.name == name
+        assert [(form.written, form.ordinary) for form in offer.forms] == [(phrase, True)]
+
+    def test_but_not_one_that_can_only_be_the_name(self) -> None:
+        (offer,) = find(
+            said("Then use graph ql again.", "Look at graph ql here.", "Start graph ql today.")
+        )
+        assert (offer.name, offer.repairs) == ("GraphQL", 3)
 
     def test_and_says_nothing_about_a_name_nobody_uses(self) -> None:
         assert find(said(*self.READ_IS)) == []
@@ -140,12 +189,36 @@ class TestNotOffered:
             ("Ask Marta now.", "Ask Martha now.", "Marta said so.", "Martha said so."),
             # Lowercase words that sound alike are words of the trade, not names.
             ("The blorp is slow.", "A blurp here.", "Look at the blorp.", "Look at the blurp."),
+            # Words of the trade are no misheard tools: OAuth is not Auth0.
+            ("Use oauth here.", "The OAuth page.", "Then OAuth again.", "Look at oauth now."),
+            # Nor is a misheard one: this is "webhook", and no Webpack.
+            ("The webook fails.", "Look at the webook.", "Restart the webook.", "A webook again."),
             # A path, an address or an identifier is written as it should be.
             ("Open src/Tomash now.", "See Tomaz.py again.", "See @Tomasch now.", "Use Tomaz_x."),
         ],
     )
     def test_what_is_no_misspelling(self, lines: tuple[str, ...]) -> None:
         assert find(said(*lines)) == []
+
+    @pytest.mark.parametrize(
+        ("name", "lines"),
+        [
+            ("Claude", ("Then run gcloud here.", "The gcloud page.", "Look at gcloud again.")),
+            ("Reddit", ("Look at the readout.", "The readout page.", "Then a readout again.")),
+            # An address said aloud holds nobody's name.
+            (
+                "Tomasz",
+                (
+                    "Write to tomash at example.com.",
+                    "Then write tomaz at example dot com.",
+                    "Then tomasch at example.org.",
+                    "Then tomash at example dot org again.",
+                ),
+            ),
+        ],
+    )
+    def test_nor_for_a_name_in_the_dictionary(self, name: str, lines: tuple[str, ...]) -> None:
+        assert find(said(*lines), {name: name}, [name]) == []
 
     def test_too_little_to_go_by(self) -> None:
         assert find(TOMASZ[:2]) == []
@@ -172,6 +245,13 @@ class TestNotOffered:
         monkeypatch.setattr(text_module, "_LISTED_NAMES", set())
         _forget()
         assert find(TOMASZ) == []
+
+
+def test_words_of_the_trade_are_no_tools() -> None:
+    """A tool in both lists could never be found: what sounds like it would be the word."""
+
+    assert TRADE_WORDS.isdisjoint(misspelled.squashed(name) for name in TOOL_NAMES)
+    assert all(word == word.lower() for word in TRADE_WORDS)
 
 
 def test_the_tools_are_no_ordinary_words() -> None:

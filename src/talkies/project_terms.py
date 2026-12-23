@@ -226,7 +226,7 @@ _JARGON = one_of(
 # Everyday words that older word lists lack: not jargon.
 _MODERN = one_of(
     "endpoint endpoints clipboard formatter macos ios github android hotkey hotkeys toolkit"
-    "email online offline website internet app apps blog login logout signup username"
+    " email online offline website internet app apps blog login logout signup username"
     " password laptop smartphone video videos audio podcast download downloads upload"
     " uploads database databases screenshot desktop homepage inbox checkout chat bot bots"
     " ai ok okay api apis ui ux id ids url urls pdf csv usb wifi tv pc os workflow"

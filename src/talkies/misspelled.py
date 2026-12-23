@@ -34,6 +34,7 @@ from .text import (
     learn_corrections,
 )
 from .tool_names import TOOL_NAMES
+from .trade_words import TRADE_WORDS
 
 LISTED = 10  # the most offered at once: a list to answer, not to work through
 FORMS = 8  # the most forms shown for one name
@@ -115,8 +116,12 @@ def squashed(word: str) -> str:
 
 # ---- what was dictated ---------------------------------------------------------------------------
 
-# A word of letters, not part of a path, an address, an identifier or a number.
-_WORD = re.compile(r"(?<![\w./@\\#$])[^\W\d_]+(?:['’][^\W\d_]+)*(?![\w/@\\]|\.\w|['’]\w)")
+# A word of letters, not part of a path, an address (also said aloud: "kraman at example dot com"),
+# an identifier or a number.
+_WORD = re.compile(
+    r"(?<![\w./@\\#$])[^\W\d_]+(?:['’][^\W\d_]+)*(?![\w/@\\]|\.\w|['’]\w"
+    r"|\s+at\s+[\w-]+(?:\.|\s+dot\s+)(?:com|org|net|edu|gov|io|ai|dev|app|co|[a-z]{2})\b)"
+)
 _LATIN = re.compile(r"[a-zß-öø-ÿāăąćčďđēęěğīıłńňōőœřśşšťūůűźżž]+")
 
 
@@ -181,32 +186,16 @@ def _everyday(word: str) -> bool:
     return everyday_word(word)
 
 
-# Words of the trade that no word list has: right as they are, however often.
-_TRADE = one_of(
-    "demo demos repo repos diff diffs favicon refactor refactors refactored refactoring linter"
-    " linters linting lint webhook webhooks subagent subagents codebase codebases monorepo"
-    " changelog stdio paid readme config configs auth async sync params param enum enums"
-    " struct structs mutex regex"
-    " tokenizer tokenize embeddings hardcoded hardcode rebase rebased rebasing unstaged uncommitted"
-    " prod dev devs docs app apps admin admins frontend backend fullstack middleware runtime"
-    " tooltip tooltips dropdown dropdowns navbar sidebar popup modal modals checkbox checkboxes"
-    " boolean booleans callback callbacks parser parsers changelogs env envs stdout stderr stdin"
-    " utils util onboarding offboarding scalable scalability realtime deployable cron crons"
-    " emoji emojis meme memes blog blogs vlog wifi pdf pdfs url urls api apis json yaml html css"
-    " gonna wanna gotta kinda sorta dunno lemme gimme okay yeah yep nope hmm haha"
-)
-
-
 @lru_cache(maxsize=50_000)
 def _odd(key: str) -> bool:
-    if len(key) < 4 or not _LATIN.fullmatch(key) or key in _TRADE or not known_word("the"):
+    if len(key) < 4 or not _LATIN.fullmatch(key) or key in TRADE_WORDS or not known_word("the"):
         return False
     if everyday_word(key) or key.endswith(("ly", "ness", "able", "ment", "ments")):
         return False
     # "Unmerged", "reindex", "nonblocking": a word with something put before it.
     for start in ("un", "re", "pre", "non", "sub", "multi", "auto", "anti", "over", "mis", "de"):
         rest = key.removeprefix(start)
-        if rest != key and len(rest) > 3 and (everyday_word(rest) or rest in _TRADE):
+        if rest != key and len(rest) > 3 and (everyday_word(rest) or rest in TRADE_WORDS):
             return False
     return True
 
@@ -349,6 +338,7 @@ def _single_words(
 ) -> None:
     """The single words that are likely one of the names: the nearest name, if one is."""
 
+    source = dict(names)
     by_sound: dict[str, list[tuple[str, str]]] = defaultdict(list)
     by_length: dict[int, list[tuple[str, str, int]]] = defaultdict(list)
     for name, _ in names:
@@ -383,7 +373,18 @@ def _single_words(
         ]
         if near:
             best = max(near, key=lambda pair: _alike(letters, pair[0]))
-            forms[best[1]][heard] = use
+            # "Webook" is a webhook sooner than Webpack.
+            tool = source[best[1]] == TOOL
+            if not tool or _alike(letters, best[0]) > _like_a_trade_word(letters):
+                forms[best[1]][heard] = use
+
+
+@lru_cache(maxsize=20_000)
+def _like_a_trade_word(letters: str) -> float:
+    """How near a word comes to the word of the trade that it is most like."""
+
+    near = (word for word in TRADE_WORDS if abs(len(word) - len(letters)) < 3 and len(word) > 3)
+    return max((_alike(letters, word) for word in near), default=0.0)
 
 
 def _nearly(
@@ -471,7 +472,19 @@ def _keys(forms: dict[str, dict[str, _Use]]) -> set[str]:
 
 
 def _is_ordinary(form: str) -> bool:
-    return not any(_odd(word) for word in form.casefold().replace("-", " ").split())
+    """Whether a form is made of ordinary words, or takes one of the small words beside a name with
+    it: "Kriya and"."""
+
+    parts = form.casefold().replace("-", " ").split()
+    beside = len(parts) > 1 and not _SMALL.isdisjoint((parts[0], parts[-1]))
+    return beside or not any(map(_odd, parts))
+
+
+def _says_what_it_says(form: str) -> bool:
+    """ "Open code", "click up": a tool's name in two words that mean something of their own."""
+
+    parts = form.casefold().replace("-", " ").split()
+    return len(parts) > 1 and all(word in _SMALL or known_word(word) for word in parts)
 
 
 def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | None:
@@ -486,8 +499,10 @@ def _offer(name: str, source: str, uses: list[_Use], words: _Words) -> Offer | N
             if spelling != name and not spelling.islower():
                 forms.append(Form(spelling, count))
     for use in uses:
-        spaced = squashed(use.written) == squashed(name)
-        ordinary = not spaced and _is_ordinary(use.written)
+        if squashed(use.written) == squashed(name):  # "graph ql" can be nothing but the name
+            ordinary = source == TOOL and _says_what_it_says(use.written)
+        else:
+            ordinary = _is_ordinary(use.written)
         if use.count >= WRONG or not ordinary:
             forms.append(Form(use.written, use.count, ordinary))
     sure = [form for form in forms if not form.ordinary]
@@ -557,11 +572,13 @@ def _guesses(words: _Words, taken: set[str], pause: Callable[[], object]) -> lis
 
 
 def _likeliest(uses: list[_Use]) -> str:
-    """The best guess at the spelling: one with a capital inside (nobody mishears that into being),
-    else the one written most, a name before a word."""
+    """The best guess at the spelling: the one written most, as every use of it would be made wrong
+    if it was right after all. Capitals only decide between two written equally often."""
 
-    def rank(use: _Use) -> tuple[bool, bool, int]:
+    def rank(use: _Use) -> tuple[int, bool, bool]:
         written = use.written
-        return any(char.isupper() for char in written[1:]), written[:1].isupper(), use.count
+        shouted = written.isupper()
+        inside = any(char.isupper() for char in written[1:])
+        return use.count, inside and not shouted, written[:1].isupper() and not shouted
 
     return max(uses, key=rank).written
