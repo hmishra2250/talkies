@@ -151,9 +151,7 @@ for name in ("ctranslate2", "faster_whisper", "onnx_asr", "sherpa_onnx", "onnxru
     importlib.import_module(name)
 for module in pkgutil.iter_modules(talkies.__path__):
     # The Mac's need PyObjC.
-    if module.name not in (
-        "__main__", "macos_copies", "macos_overlay", "macos_question", "macos_reader", "macos_recall",
-    ):
+    if module.name not in ("__main__", "macos_copies", "macos_overlay", "macos_question", "macos_reader", "macos_recall"):
         importlib.import_module(f"talkies.{module.name}")
 EOF
 

@@ -12,6 +12,7 @@ async function onClick(event) {
   const target = event.target.closest("[data-action]");
   if (!target) return;
   const action = target.dataset.action;
+  if (action === "keys") return void talkiesCommand("keys");
   if (action.startsWith("move-")) {
     await moveAction(action, target);
     return;

@@ -690,7 +690,8 @@ def test_cancel_is_quiet(tmp_path: Path, monkeypatch) -> None:
     states = overlay_states(monkeypatch)
     instance.handle({"command": "start", "mode": "dictation"})
     instance.handle({"command": "cancel"})
-    assert states[-1] == {"kind": "quiet", "message": "Cancelled", "detail": "Saved in history"}
+    undo = {"action": "bring_back", "auto_hide_ms": 4000}  # the way back for a slip of the finger
+    assert states[-1] == {"kind": "quiet", "message": "Cancelled", **undo}
 
 
 def test_voice_note_records_hands_free_and_ends_saved(tmp_path: Path, monkeypatch) -> None:

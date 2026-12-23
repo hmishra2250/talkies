@@ -626,7 +626,7 @@ def test_a_beginning_without_words_is_kept_and_the_disk_named(talkies, full, fau
 def test_a_dictation_cancelled_on_a_full_disk_is_only_kept(talkies, full) -> None:
     done = record(talkies, seconds=1.0, then=fills(full, "sound"), how="cancel")
     assert done["status"] == "cancelled" and talkies.injector.value == ""
-    assert said(talkies) == ("Cancelled", "Saved in history")
+    assert said(talkies) == ("Cancelled", "")  # with Undo: what was kept can be brought back
 
 
 @pytest.mark.parametrize("mode", ["note", "meeting"])

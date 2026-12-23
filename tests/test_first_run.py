@@ -481,7 +481,9 @@ def test_a_press_answers_a_waiting_question_even_on_the_talk_key_step(
 
 def test_every_command_of_the_page_has_a_function() -> None:
     asked = {*window_home.READS.values(), *(command for command, _ in window_home.WRITES.values())}
-    assert asked == set(window_home.COMMANDS)
+    # The panel's go to the service itself; "proofs" takes a list, which its route reads.
+    panel = {"panel", "panel_view", "panel_find", "panel_paste", "panel_join"}
+    assert asked - panel == set(window_home.COMMANDS) - panel - {"proofs"}
 
 
 def test_the_page_reaches_them_with_its_key_and_only_the_fields_they_take(

@@ -531,7 +531,7 @@ H.routes["/api/learned/dismiss"] = ({ body }) => {
   suggestions = suggestions.filter((s) => s.heard !== body.heard);
   return { ok: true, suggestions };
 };
-H.routes["/api/replacements"] = ({ body }) =>
+H.routes["/api/words"] = ({ body }) =>
   ({ ok: true, settings: { replacements: [{ phrase: body.phrase, replacement: body.replacement }],
     snippets: [] } });
 const click = (dataset) =>
@@ -546,14 +546,14 @@ await click({ action: "app-learn-add", index: "0" });
 await H.advance(0);
 await click({ action: "app-learn-dismiss", index: "0" });
 await H.advance(0);
-return { offered, added: H.sent("/api/replacements").map((r) => r.body),
+return { offered, added: H.sent("/api/words").map((r) => r.body),
   dismissed: H.sent("/api/learned/dismiss").map((r) => r.body.heard),
   left: page().includes("You fixed") };
 """,
     )
     assert result == {
         "offered": True,
-        "added": [{"phrase": "kriya", "replacement": "Priya"}],
+        "added": [{"set": {"kriya": "Priya"}, "source": "fix"}],
         "dismissed": ["kriya", "zephyr in"],
         "left": False,
     }

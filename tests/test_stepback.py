@@ -121,11 +121,11 @@ def test_a_key_held_since_before_the_shortcut_pastes_nothing() -> None:
 
 
 def test_the_users_own_shortcut_is_the_one_that_steps() -> None:
-    keys = Keys(shortcuts={"j": "paste_last"})
+    keys = Keys(shortcuts={"g": "paste_last"})
     keys.modifiers(BOTH)
     assert not keys.tap(V)
-    keys.tap(38)
-    keys.tap(38)
+    keys.tap(5)
+    keys.tap(5)
     keys.modifiers(0)
     assert keys.sent == ["recall_back", "recall_paste"]
 

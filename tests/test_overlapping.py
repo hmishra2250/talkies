@@ -407,6 +407,11 @@ def test_no_words_already_spoken_go_to_a_model_chosen_after_them(talkies, monkey
     assert not talkies._operation_lock.locked()
     for asked in (CLOUD, {"command": "undo_paste"}, {"command": "paste_last"}):
         assert talkies.handle(asked) == {"ok": False, "error": "Talkies is busy"}
+    # What a page only reads as it opens is there all the same; a change to it still waits.
+    for read in ("learned", "project_names", "misspelled"):
+        assert talkies.handle({"command": read})["ok"], read
+    leave = {"command": "project_names", "do": "leave", "heard": "a", "written": "b"}
+    assert talkies.handle(leave) == {"ok": False, "error": "Talkies is busy"}
     turn.set()
     talkies.transcriber.go.set()
     assert eventually(lambda: talkies.idle)

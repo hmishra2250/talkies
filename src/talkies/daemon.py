@@ -9061,6 +9061,13 @@ class TalkiesService:
                 return self._handle_unlocked(command, request)
             except (ValueError, RuntimeError, OSError) as exc:
                 return {"ok": False, "error": str(exc)}
+        # What a page shows as it opens, each list under a lock of its own: a page asks for
+        # several at once, and may be opened while a dictation is being written.
+        if command == "learned":
+            return self.learned()
+        if command in {"project_names", "misspelled"} and request.get("do") is None:
+            lists = self.project_words if command == "project_names" else self.dictionary_offers
+            return lists.command(request)
         if command == "retry_transcript":
             # Outside the operation lock: it can take minutes, and dictation goes on meanwhile.
             # The window that asked shows any failure; the recording and its text are unchanged.
@@ -9345,8 +9352,6 @@ class TalkiesService:
                 return self.project_words.command(request)
             if command == "misspelled":
                 return self.dictionary_offers.command(request)
-            if command == "learned":
-                return self.learned()
             if command == "dismiss_learned":
                 return self.dismiss_learned(
                     str(request.get("heard", "")), str(request.get("written", ""))

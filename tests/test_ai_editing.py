@@ -565,6 +565,7 @@ def test_a_new_config_has_three_transforms_and_an_empty_table_none(tmp_path: Pat
 
 def test_transforms_are_added_renamed_given_keys_and_removed(tmp_path: Path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.read_key = ""  # Read aloud has a shortcut of its own here
     given: list[dict] = []
     instance.hotkeys = type("Keys", (), {"set_shortcuts": lambda _self, keys: given.append(keys)})()
     instance.handle(
@@ -1043,6 +1044,7 @@ def test_detecting_a_number_key_does_not_stop_the_listener() -> None:
 
 def test_shortcuts_from_config_toml_are_checked_like_settings(tmp_path, monkeypatch) -> None:
     instance = service(tmp_path, monkeypatch)
+    instance.config.behavior.read_key = ""  # Read aloud has a shortcut of its own here
     instance.config.behavior.hold_key = "Control_R"
     instance.config.transform_keys = {
         "Fix grammar": "g",  # a letter alone: every g typed

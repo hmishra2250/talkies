@@ -2,56 +2,73 @@
 
 /* Shortcuts */
 
+/* The keys that work in every app, by what they are for: [group, [name, what it does, keys, how]]. */
+function appKeys(binding) {
+  const first = binding.split("+")[0];
+  const options = S.settings?.options || {};
+  const command = (key) => caps(["⌃", "⌘", key.toUpperCase()], true);
+  const button = { back: "back", forward: "forward" }[options.talk_button];
+  const talk = [["Hold to dictate", `Speak while held; let go to paste${button ? `. The mouse’s ${button} button does the same` : ""}`, caps(binding)]];
+  const after = [];
+  const calls = [];
+  const yours = [];
+  const second = { shift: "Shift", control: "Control", alt: "Alt", super: "Super" }[options.correct_key];
+  if (second) after.push(["Correct the last dictation", "Say the right word, and only that is changed. Or say what to do: “make that a list”", caps([second, ...binding.split("+")])]);
+  if (mac()) {
+    talk.push(
+      ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"])],
+      ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys())]] : []),
+      ...(S.hotkey?.pause_key ? [["Pause", "Hands-free, in a voice note or a meeting: the microphone is off until you press it again", command(S.hotkey.pause_key)]] : []),
+      ["Cancel", "Stops without pasting; the recording stays in History", caps(["Escape"])],
+    );
+    after.push(
+      ["Paste the last one again", "Keep ⌃ and ⌘ down and tap V again for earlier ones, ⇧V to come back, Esc to leave", command("V")],
+      ["Copy the last one", "To the clipboard", command("C")],
+      ...(S.service?.panel_key ? [["Find what you said", "A small panel over any app: your last dictations, search, and what is next. ↩ pastes", panelCaps()]] : []),
+    );
+    calls.push(
+      ["Live panel", "Shows or hides the live transcript and the meeting’s chat over the call", command("L")],
+      ["Paste the meeting so far", "What was said until now, into whatever app you’re in", command("M")],
+      ...(S.hotkey?.agent_key ? [["Go to the agent that waits", "The coding agent’s terminal that has waited longest, then the next, then back. Answer with “press enter” and you’re taken back", command(S.hotkey.agent_key)]] : []),
+    );
+  } else {
+    talk.push(
+      ["Hands-free", "Keeps listening until you press it again", caps(binding), "twice"],
+      ["Voice note", "Kept in Voice notes, never pasted; press it again to save it", caps(noteKeys(), true)],
+      ["Cancel", "Run talkies cancel in a terminal, or give that command a shortcut in GNOME’s keyboard settings; the recording stays in History", ""],
+    );
+  }
+  if (options.read_key) after.push(["Read aloud", "The text you selected, or your last dictation; press it again to stop", caps(options.read_key)]);
+  for (const t of S.settings?.named_transforms || []) {
+    if (t.key) yours.push([t.name, "With text selected: rewrites it. Held: listens, then rewrites what you said", caps(t.key)]);
+  }
+  for (const mode of S.modes?.modes || []) {
+    if (mode.key) yours.push([mode.name, "A mode. Held: dictates in it. Tapped: picks it for the next dictation", caps(mode.key)]);
+  }
+  return [
+    ["Talk", talk],
+    ["After you’ve talked", after],
+    [S.hotkey?.agent_key ? "Meetings and coding agents" : "Meetings", calls],
+    ["Your own", yours],
+  ].filter(([, rows]) => rows.length);
+}
+
+function keyRow([title, text, keyHtml, how]) {
+  const keys = keyHtml ? `<span class="keys">${keyHtml}${how ? `<span class="how">${how}</span>` : ""}</span>` : "<span></span>";
+  return `<div class="fr"><span><b>${esc(title)}</b><span class="s">${esc(text)}</span></span>${keys}</div>`;
+}
+
 function updateShortcuts() {
   const keys = region("keys");
   if (!keys) return;
   const binding = S.hotkey?.binding || S.service?.hold_key || (mac() ? "Fn" : "Control_R");
-  const first = binding.split("+")[0];
-  const button = { back: "back", forward: "forward" }[S.settings?.options?.talk_button];
-  const rows = [["Hold to dictate", `Speak while held; let go to paste${button ? `. The mouse’s ${button} button does the same` : ""}`, caps(binding), ""]];
-  const second = { shift: "Shift", control: "Control", alt: "Alt", super: "Super" }[S.settings?.options?.correct_key];
-  if (second) rows.push(["Correct the last dictation", "Say the right word, and only that is changed. Or say what to do: “make that a list”", caps([second, ...binding.split("+")]), ""]);
-  const reads = S.settings?.options?.read_key;
-  if (reads) rows.push(["Read aloud", "The text you selected, or your last dictation; press it again to stop", caps(reads), ""]);
-  if (mac()) {
-    rows.push(
-      ["Hands-free", `Keeps listening until you press ${describeBinding(binding)} again`, caps([first, "space"]), ""],
-      ["Cancel", "Stops without pasting; the recording stays in History", caps(["Escape"]), ""],
-      ...(noteKeys() ? [["Voice note", `Kept in Voice notes, never pasted; ${describeBinding(binding)} saves it`, caps(noteKeys()), ""]] : []),
-      ...(S.service?.panel_key ? [["Find what you said", "A small panel over any app: your last dictations, search, and what is next. ↩ pastes", panelCaps(), ""]] : []),
-      ...(S.hotkey?.pause_key ? [["Pause", "A hands-free dictation, a voice note or a meeting: the microphone is off until you press it again", caps(["⌃", "⌘", S.hotkey.pause_key.toUpperCase()], true), ""]] : []),
-      ...(S.hotkey?.agent_key ? [["Go to the agent that waits", "The coding agent’s terminal that has waited longest; again for the next, and after the last one back. Send your answer with “press enter” and you’re taken back", caps(["⌃", "⌘", S.hotkey.agent_key.toUpperCase()], true), ""]] : []),
-      ["Paste last transcript", "Into whatever app you’re in. Keep ⌃ and ⌘ down and tap V again for earlier ones, ⇧V to come back, Esc to leave", caps(["⌃", "⌘", "V"], true), ""],
-      ["Copy last transcript", "To the clipboard", caps(["⌃", "⌘", "C"], true), ""],
-      ["Live panel", "Shows or hides the live transcript and the meeting’s chat over the call", caps(["⌃", "⌘", "L"], true), ""],
-    );
-  } else {
-    rows.push(
-      ["Hands-free", "Keeps listening until you press it again", caps(binding), "twice"],
-      ["Cancel", "Run talkies cancel in a terminal, or give that command a shortcut in GNOME’s keyboard settings; the recording stays in History", "", ""],
-      ["Voice note", "Kept in Voice notes, never pasted; press it again to save it", caps(noteKeys(), true), ""],
-    );
-  }
-  for (const t of S.settings?.named_transforms || []) {
-    if (t.key) rows.push([t.name, "With text selected: rewrites it. Held: listens, then rewrites what you said", caps(t.key), ""]);
-  }
-  for (const mode of S.modes?.modes || []) {
-    if (mode.key) rows.push([mode.name, "A mode. Held: dictates in it. Tapped: picks it for the next dictation", caps(mode.key), ""]);
-  }
-  keys.innerHTML = `<div class="sh"><h2>Keys</h2></div>
-    <div class="grp">${rows
-      .map(
-        ([title, text, keyHtml, how]) =>
-          `<div class="fr"><span><b>${esc(title)}</b><span class="s">${esc(text)}</span></span>${
-            keyHtml ? `<span class="keys">${keyHtml}${how ? `<span class="how">${how}</span>` : ""}</span>` : "<span></span>"
-          }</div>`,
-      )
-      .join("")}</div>
-    <p class="note">${
-      mac()
-        ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
-        : "On Wayland, hold keys need you in the <code>input</code> group (<code>sudo usermod -aG input $USER</code>, then log in again). Until then, the shortcut that runs <code>talkies toggle</code> starts and stops instead."
-    }</p>`;
+  const groups = appKeys(binding).map(([title, rows]) => `<div class="sh"><h2>${esc(title)}</h2></div><div class="grp">${rows.map(keyRow).join("")}</div>`);
+  const note = mac()
+    ? "The same keys as Wispr Flow. While Talkies holds fn, the emoji picker stays shut."
+    : "On Wayland, hold keys need you in the <code>input</code> group (<code>sudo usermod -aG input $USER</code>, then log in again). Until then, the shortcut that runs <code>talkies toggle</code> starts and stops instead.";
+  const inside = `<div class="sh"><h2>In this window</h2></div><div class="grp"><div class="fr"><span><b>Every key in here</b><span class="s">Each page has its own. This list opens from any of them</span></span><span class="keys"><button type="button" class="btn" data-action="keys">Show them</button>${caps(["?"], true)}</span></div></div>`;
+  groups.splice(1, 0, `<p class="note">${note}</p>`); // about the first group: the keys that record
+  keys.innerHTML = groups.join("") + inside;
   draw(region("spoken-edits"), spokenEdits());
   const talk = region("talk-key");
   const sig = JSON.stringify([binding, S.hotkey?.presets?.length, S.hotkey?.available]);
