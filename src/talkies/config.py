@@ -213,10 +213,10 @@ class BehaviorConfig:
     # send the text being edited to Anthropic or OpenAI, so they are only ever chosen by the
     # user in Settings. The model is the CLI's name for one; empty for its default.
     edit_provider: str = "local"
+    edit_provider_model: str = ""
     # An edit that answers, does what was said, or loses or changes a fact is not pasted: the
     # words as spoken are, and History keeps the model's version (edit_guard.py).
     check_edits: bool = True
-    edit_provider_model: str = ""
     # How long a subscription CLI may take over a dictation's rewrite or polish before it is
     # pasted as spoken (they take 2 to 10 seconds; the local model has the timeout above).
     cloud_edit_timeout_seconds: float = 30.0

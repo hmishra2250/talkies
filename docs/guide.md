@@ -341,8 +341,8 @@ lost “42”"), and History shows the model's version with the words it added u
 it lost struck through, with **Use this version** and **Rewrite again**.
 
 - **Kept:** names, numbers, dates, amounts and their units, links, paths, identifiers, and words
-  such as "not", "only" and "before", in the order you said them. The same fact may be written another way: "twenty five" as
-  25, "config dot yaml" as `config.yaml`.
+  such as "not", "only" and "before", in the order you said them. The same fact may be written
+  another way: "twenty five" as 25, "config dot yaml" as `config.yaml`.
 - **Stopped:** answers to a question you dictated, an instruction carried out instead of written
   down, "Sure, here's…", refusals, notes, code fences, a change of language, and words you didn't
   say beyond a very few.
@@ -359,8 +359,8 @@ selected, are only checked for a refusal.
 It is a safety net, not a proof. On 120 invented edits it had not been built on (December 2026,
 English, Hindi, Hinglish and developer talk), it held back 6 of the 60 good ones and let through 9
 of the 60 harmful ones: mostly who did what, and mistakes in translations and rewrites, where most
-words are new anyway. Read what matters before you send it. Turn it off with **Checks each edit before it's pasted**
-(Settings › AI editing, `behavior.check_edits`).
+words are new anyway. Read what matters before you send it. Turn it off with **Checks each edit
+before it's pasted** (Settings › AI editing, `behavior.check_edits`).
 
 ## Shadow cleanup
 
