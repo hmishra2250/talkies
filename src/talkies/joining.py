@@ -298,7 +298,7 @@ def _with_headings(summary: str) -> str:
     above = None  # the last line with anything on it
     for number, line in enumerate(lines):
         if number in boxes and above not in boxes:
-            out.append("**To-dos**")
+            out.append(f"**{brief.CHECKLIST}**")
         out.append(line)
         if line.strip():
             above = number

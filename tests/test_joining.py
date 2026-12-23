@@ -293,6 +293,7 @@ def test_to_dos_without_a_heading_are_still_read_beside_ones_with(store, tmp_pat
     """Boxes count anywhere, but only in a write-up with no heading for action items."""
 
     bare = "**Ana**\n- [ ] Dig\n\n- [x] Rake\n\n**Cy**\nSoon:\n- [ ] Water\n"
+    bare += "\n**Dee**\n- Next: rest\n\nIt rained.\n"  # not to-dos, though after some
     texts = [bare, FIRST] if swapped else [FIRST, bare]
     parts = [_written(text, name) for text, name in zip(texts, ("one", "two"), strict=True)]
     summary = _metadata(join(store, *_two(store, tmp_path, *parts)))["summary"]
