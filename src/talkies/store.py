@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -15,6 +16,8 @@ from . import notefile
 from .config import data_dir, state_dir
 from .fold import fold
 from .recording_health import inspect_audio
+
+LOG = logging.getLogger(__name__)
 
 MIN_WPM_SAMPLE_SECONDS = 1.0
 MAX_PLAUSIBLE_WPM = 350
@@ -1321,6 +1324,8 @@ class TranscriptStore:
         which hides it from the dashboard. Recovered rows are marked failed so they
         can be retried. What the user set while recording (Private, typed notes) comes from
         the recording's sidecar; a meeting or note without a readable one is kept private.
+        One that can't be saved, on a full disk say, stays as it is for the next start, and
+        its sidecar with it.
         """
         if not recordings.is_dir():
             return []
@@ -1335,45 +1340,67 @@ class TranscriptStore:
                 )
             }
         recovered: list[int] = []
+        waiting: dict[Path, Exception] = {}  # sidecars of those that couldn't be saved now
         for path in sorted(recordings.glob("*.wav")):
-            if str(path) in known or path.stat().st_size <= EMPTY_WAV_BYTES:
+            if str(path) in known:
                 continue
-            created_at, mode = _recording_identity(path)
-            health = inspect_audio(path)
-            if health["signal"] == "empty":
+            try:
+                # Once one has waited for another program in vain, the rest don't.
+                added = self._recover(path, wait=0.0 if waiting else None)
+            except Exception as exc:  # noqa: BLE001 - one is no reason to lose the others
+                waiting[recording_sidecar(path)] = exc
                 continue
-            metadata: dict[str, object] = {
-                "error": "Transcription was interrupted. Audio recovered.",
-                "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
-            }
-            if mode in {"note", "meeting"}:
-                kept = read_sidecar(path)
-                notes = str(kept.get("notes") or "").strip() if kept else ""
-                if notes:
-                    metadata["notes"] = notes
-                # Fail closed: unknown means private, until the user says otherwise.
-                metadata["private"] = kept.get("private") is not False if kept else True
-                chat = str(kept.get("chat_thread") or "") if kept else ""
-                if chat and all(ch in "0123456789abcdef" for ch in chat):
-                    metadata["chat_thread"] = chat  # its chat, to read on or clear
-                if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
-                    metadata["pauses"] = kept["pauses"]
-            recovered.append(
-                self.save(
-                    mode=mode,
-                    text="",
-                    audio_path=path,
-                    note_path=None,
-                    metadata=metadata,
-                    status="failed",
-                    duration_seconds=health["audio_seconds"] or _wav_seconds(path),
-                    created_at=created_at,
-                )
+            if added is not None:
+                recovered.append(added)
+        if waiting:
+            LOG.warning(
+                "%d recording(s) couldn't be put in History, and are tried again at the next "
+                "start: %s",
+                len(waiting),
+                next(iter(waiting.values())),
             )
         for sidecar in recordings.glob("*.json"):
-            # Its recording is in history now (or gone): nothing left to recover it for.
-            sidecar.unlink(missing_ok=True)
+            if sidecar not in waiting:
+                # Its recording is in history now (or gone): nothing left to recover it for.
+                sidecar.unlink(missing_ok=True)
         return recovered
+
+    def _recover(self, path: Path, *, wait: float | None) -> int | None:
+        """The recording's row, unless there is nothing in it."""
+
+        if path.stat().st_size <= EMPTY_WAV_BYTES:
+            return None
+        created_at, mode = _recording_identity(path)
+        health = inspect_audio(path)
+        if health["signal"] == "empty":
+            return None
+        metadata: dict[str, object] = {
+            "error": "Transcription was interrupted. Audio recovered.",
+            "recovery": {**health, "reason": "interrupted", "wall_seconds": None},
+        }
+        if mode in {"note", "meeting"}:
+            kept = read_sidecar(path)
+            notes = str(kept.get("notes") or "").strip() if kept else ""
+            if notes:
+                metadata["notes"] = notes
+            # Fail closed: unknown means private, until the user says otherwise.
+            metadata["private"] = kept.get("private") is not False if kept else True
+            chat = str(kept.get("chat_thread") or "") if kept else ""
+            if chat and all(ch in "0123456789abcdef" for ch in chat):
+                metadata["chat_thread"] = chat  # its chat, to read on or clear
+            if kept and isinstance(kept.get("pauses"), list) and kept["pauses"]:
+                metadata["pauses"] = kept["pauses"]
+        return self.save(
+            mode=mode,
+            text="",
+            audio_path=path,
+            note_path=None,
+            metadata=metadata,
+            status="failed",
+            duration_seconds=health["audio_seconds"] or _wav_seconds(path),
+            created_at=created_at,
+            wait=wait,
+        )
 
     def stats(self) -> dict[str, object]:
         """What the window polls every few seconds: counts, and the dictations' words and pace.
@@ -1831,8 +1858,8 @@ def _wav_seconds(path: Path) -> float | None:
             frame_bytes = audio.getnchannels() * audio.getsampwidth()
             held = max(0, path.stat().st_size - WAV_HEADER_BYTES) // frame_bytes
             return min(audio.getnframes(), held) / audio.getframerate()
-    except (wave.Error, EOFError, OSError, ZeroDivisionError):
-        return None
+    except (wave.Error, EOFError, OSError, ZeroDivisionError, RuntimeError):
+        return None  # RuntimeError: a length in the header leads out of the file
 
 
 def _local_stamp(value: object, now: datetime) -> datetime | None:

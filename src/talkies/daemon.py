@@ -945,14 +945,8 @@ class TalkiesService:
         self.store = TranscriptStore()
         self._separating: set[int] = set()  # meetings whose voices are being told apart now
         self._retrying: set[int] = set()  # recordings being transcribed again
-        self._prune_audio()
-        recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
-        if recovered:
-            LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
-        for row in filter(None, map(self.store.get, recovered)):
-            outbound.saved(
-                row["id"], started_at=row["created_at"], get=self.store.get, followed=True
-            )
+        self._at_start("Deleting old audio", self._prune_audio)
+        self._at_start("Recovering recordings", self._recover_audio)
         self._last_audio_prune = time.monotonic()
         self._last_left_prune = float("-inf")
         self.active: ActiveRecording | None = None
@@ -999,7 +993,7 @@ class TalkiesService:
             publish=self._say,
             notify=lambda *words, **how: notify(*words, **how),
         )
-        self.calls.recover()
+        self._at_start("Finding the calls to join", self.calls.recover)
         # The user's calendar (off until Settings turns it on): meeting names and briefs.
         self.calendar = calendars.CalendarReader(lambda: self.config.behavior)
         # The calendar event the last offer named, for the meeting recorded from it.
@@ -1591,6 +1585,25 @@ class TalkiesService:
             # changed while it runs aren't forgotten.
             self._last_audio_prune = current_time
             self._prune_audio()
+
+    @staticmethod
+    def _at_start(what: str, step: Callable[[], None]) -> None:
+        """Something left from before, seen to as Talkies starts: which it does all the same when
+        that can't be done now, as on a full disk."""
+
+        try:
+            step()
+        except Exception:
+            LOG.exception("%s failed as Talkies started", what)
+
+    def _recover_audio(self) -> None:
+        recovered = self.store.recover_orphaned_audio(data_dir() / "recordings")
+        if recovered:
+            LOG.warning("Recovered %d untranscribed recording(s) into history", len(recovered))
+        for row in filter(None, map(self.store.get, recovered)):
+            outbound.saved(
+                row["id"], started_at=row["created_at"], get=self.store.get, followed=True
+            )
 
     def _prune_audio(self) -> None:
         """Delete the audio kept longer than Settings says, for each kind of recording."""

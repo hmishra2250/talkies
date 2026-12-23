@@ -14,8 +14,11 @@ from pathlib import Path
 import pytest
 from test_edits import _edit_service, _say
 from test_landing import SAID, _desk, _status
+from test_service import _write_wav, service
 
 from talkies import finishing
+from talkies.config import Config
+from talkies.daemon import TalkiesService
 from talkies.dashboard import _DashboardContext
 from talkies.injector import (
     COPIED_MEANWHILE,
@@ -28,6 +31,7 @@ from talkies.injector import (
     NewerBeganThere,
     PartlyPasted,
 )
+from talkies.store import TranscriptStore, is_private, recording_sidecar, write_sidecar
 
 FULL = sqlite3.OperationalError("database or disk is full")
 MOVED = ("77", "one", "body")
@@ -503,3 +507,93 @@ def test_a_cancelled_one_and_a_note_are_as_before(out, monkeypatch) -> None:
         assert not instance.handle({"command": command})["ok"]
         assert path.is_file() and desk.text == {}
     assert _unsaved(notices) == []
+
+
+# ---- the next start ------------------------------------------------------------------------------
+
+
+def _left_over(tmp_path) -> dict[str, Path]:
+    """Recordings no row names, as a quit or a full disk leaves them."""
+
+    folder = tmp_path / "data" / "talkies" / "recordings"
+    folder.mkdir(parents=True, exist_ok=True)
+    left = {}
+    for hour, mode in enumerate(("dictation", "meeting", "note"), start=10):
+        left[mode] = folder / f"2026-12-01_{hour}-00-00-000000-{mode}.wav"
+        _write_wav(left[mode], seconds=2)
+    write_sidecar(left["meeting"], private=True, notes="- the offer")
+    write_sidecar(left["note"], private=False, notes="")
+    return left
+
+
+def test_talkies_starts_when_a_recording_cant_be_recovered(tmp_path, monkeypatch, caplog) -> None:
+    service(tmp_path, monkeypatch)
+    left, tries, save = _left_over(tmp_path), [], TranscriptStore.save
+
+    def full_for_the_meeting(store, **row):
+        tries.append((row["mode"], row.get("wait")))
+        if row["mode"] == "meeting":
+            raise FULL
+        return save(store, **row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(TranscriptStore, "save", full_for_the_meeting)
+        started = TalkiesService(Config())
+    assert {row["mode"] for row in started.store.search(limit=9)} == {"dictation", "note"}
+    assert left["meeting"].is_file() and recording_sidecar(left["meeting"]).is_file()
+    assert not recording_sidecar(left["note"]).exists()
+    # Another program's lock is waited for once, not by each.
+    assert tries == [("dictation", None), ("meeting", None), ("note", 0.0)]
+    said = [record.getMessage() for record in caplog.records if "disk is full" in record.message]
+    assert len(said) == 1 and str(left["meeting"]) not in said[0]
+
+    again = TalkiesService(Config())
+    (row,) = again.store.search(limit=9, mode="meeting")
+    metadata = json.loads(row["metadata_json"])
+    assert row["audio_path"] == str(left["meeting"]) and is_private(row)
+    assert metadata["notes"] == "- the offer"
+    assert not recording_sidecar(left["meeting"]).exists()
+    assert len(again.store.search(limit=9)) == 3
+
+
+@pytest.mark.parametrize("what", ["prune_audio", "recover_orphaned_audio"])
+def test_talkies_starts_when_history_refuses_what_a_start_does(tmp_path, monkeypatch, what) -> None:
+    service(tmp_path, monkeypatch)
+    left = _left_over(tmp_path)
+
+    def refuse(*_args, **_how):
+        raise FULL
+
+    with monkeypatch.context() as patch:
+        patch.setattr(TranscriptStore, what, refuse)
+        assert TalkiesService(Config()).handle({"command": "status"})["ok"]
+    assert all(path.is_file() for path in left.values())
+    TalkiesService(Config())
+    assert len(TranscriptStore().search(limit=9)) == 3
+
+
+def test_a_sound_with_a_damaged_header_is_recovered_as_it_is(tmp_path, monkeypatch) -> None:
+    """A part that says it is longer than the whole: Python's reader fell over that."""
+
+    service(tmp_path, monkeypatch)
+    left = _left_over(tmp_path)
+    whole = left["dictation"].read_bytes()
+    damaged = whole[:4] + (36).to_bytes(4, "little") + whole[8:36] + b"LIST" + whole[40:]
+    left["dictation"].write_bytes(damaged)
+    rows = {row["mode"]: row for row in TalkiesService(Config()).store.search(limit=9)}
+    assert set(rows) == {"dictation", "meeting", "note"}
+    assert rows["dictation"]["duration_seconds"] is None
+    assert json.loads(rows["dictation"]["metadata_json"])["recovery"]["signal"] == "unknown"
+
+
+def test_the_sound_of_one_not_saved_comes_back_whatever_is_kept(out, monkeypatch) -> None:
+    """As every recording without a text: it is all there is."""
+
+    instance, _desk_, _pills, _notices = out
+    instance.config.behavior.keep_dictation_audio = False
+    with monkeypatch.context() as patch:
+        _failing(patch, instance, FULL)
+        _done, path = _dictate(instance)
+    _write_wav(path, seconds=2)
+    (row,) = TalkiesService(instance.config).store.search(limit=9)
+    assert (row["status"], row["audio_path"]) == ("failed", str(path)) and path.is_file()
