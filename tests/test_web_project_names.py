@@ -40,7 +40,7 @@ await H.advance(0);
 click({ action: "project-folder", folder: "~/Dev" });
 await H.advance(0);
 return {
-  asked: asked.includes("Use names from ~/Dev?") && asked.includes("Nothing has been read yet"),
+  asked: asked.includes("Use names from ~/Dev?") && asked.includes("No names have been read yet"),
   choices: ["Use them", "Only shop", "Don’t use them"].every((label) => asked.includes(label)),
   before,
   gone: region("app-learned").innerHTML.includes("Use names from"),

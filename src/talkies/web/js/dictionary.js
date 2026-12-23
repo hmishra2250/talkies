@@ -92,7 +92,7 @@ function projectOffer() {
   const button = (folder, rule, label, look = "") =>
     `<button type="button" class="btn${look}" data-action="project-folder" data-folder="${esc(folder)}" data-rule="${rule}">${label}</button>`;
   const only = offer.project !== offer.folder ? button(offer.project, "names", `Only ${esc(offer.name)}`) : "";
-  return `<div class="side-note"><p class="note"><b>Use names from ${esc(offer.folder)}?</b> When you dictate into a terminal or editor working there, Talkies spells names as your project does: “auth provider dot tsx” is AuthProvider.tsx. It reads ${PROJECT_NAMES_READ}. Nothing has been read yet.</p><div class="acts" style="margin:0">${button(offer.folder, "names", "Use them", " pri")}${only}${button(offer.folder, "never", "Don’t use them")}</div></div>`;
+  return `<div class="side-note"><p class="note"><b>Use names from ${esc(offer.folder)}?</b> When you dictate into a terminal or editor working there, Talkies spells names as your project does: “auth provider dot tsx” is AuthProvider.tsx. It reads ${PROJECT_NAMES_READ}. No names have been read yet.</p><div class="acts" style="margin:0">${button(offer.folder, "names", "Use them", " pri")}${only}${button(offer.folder, "never", "Don’t use them")}</div></div>`;
 }
 
 function updateProjects() {

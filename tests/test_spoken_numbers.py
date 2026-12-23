@@ -98,6 +98,66 @@ One hundred and one hundred.
 Forty hundred twenty.
 """
 
+# Beside a label, and still words.
+DEVELOPER = """
+Go through the issues one by one.
+Use the Postgres one, not the MySQL one.
+The Python one is slower.
+I prefer the Windows one.
+Try the GPT one first.
+The other port, the one in the config, is taken.
+Fix the lines one at a time.
+Open the ports one after another.
+Move the build one folder up.
+Give the release two weeks.
+Fix the errors two at a time.
+Is there an issue one could raise here?
+The React one and the Vue one should match.
+Check the versions one by one and tell me.
+We have issues ten times a day.
+In Rust ten lines do the same.
+On the pixel ten of them failed.
+Add to the build ten more checks.
+Of the two versions one is broken.
+The exit code one gets depends on the shell.
+I want the limit to one side.
+Take the first ten and the last twenty.
+Split it into twenty five smaller files.
+Run it twenty or thirty times.
+Between ten and twenty users see it.
+Ask the model ten questions.
+We are at version two of the plan, more or less.
+In the last version ten people helped.
+Each line one word.
+Restart Redis one more time.
+Restart node two times.
+That gives Claude ten minutes to answer.
+Send Claude two files.
+Give Gemini twenty examples.
+With Claude one of the tests is flaky.
+Is it Claude one uses for this?
+Tell Claude ten things to check.
+Show Whisper thirty seconds of silence.
+The version twenty people asked for.
+On Android twenty percent of users see it.
+The status one sees is wrong.
+Set the size to one that fits.
+Change the limit to one per user.
+Set the delay to two or three.
+Raise the count to one hundred percent.
+I need the maximum of two values.
+Take the minimum of ten and twenty.
+Keep the size of one row.
+It is the length of two words.
+At line one I expected a comment.
+The macOS one crashes, the Linux one does not.
+He opened issue after issue, twenty in all.
+It uses two threads and one lock.
+We went from one to ten thousand users.
+There are two hundred and fifty tests.
+Sixty four is a power of two.
+"""
+
 
 @pytest.mark.parametrize("line", WRITTEN.strip().splitlines())
 def test_a_developers_number_is_written_as_digits(line: str) -> None:
@@ -105,7 +165,7 @@ def test_a_developers_number_is_written_as_digits(line: str) -> None:
     assert write_numbers(said) == written
 
 
-@pytest.mark.parametrize("said", LEFT.strip().splitlines())
+@pytest.mark.parametrize("said", (LEFT.strip() + DEVELOPER.rstrip()).splitlines())
 def test_other_numbers_stay_as_they_were_said(said: str) -> None:
     assert write_numbers(said) == said
 

@@ -275,8 +275,12 @@ def _is_meant(words: list[_Word], group: list[_Number]) -> bool:
         return False  # "two and a half"
     kinds = {number.kind for number in group}
     read_out = kinds & {"pairs", "version"}
-    if after in _UNITS:  # "two threads", "a four byte header": small ones stay words
-        return bool(read_out) or any(int(number.digits) >= 10 for number in group)
+    # "The Postgres one", "the issues one by one", "two threads": a count under ten is seldom
+    # a label, and reads as well in words where it is.
+    if not read_out and all(int(number.digits) < 10 for number in group):
+        return False
+    if after in _UNITS:
+        return True
     before = [word.key for word in words[max(0, first - 4) : first]]
     if not words[first].joined:
         before = []
@@ -355,13 +359,9 @@ def _label(before: list[str], kinds: set[str]) -> str:
 
 
 def _set_to(before: list[str]) -> bool:
-    """ "... the batch size to", "timeout of", "max retries is"."""
+    """ "... the batch size to", "max retries is"."""
 
-    return (
-        len(before) > 1
-        and before[-1] in ("to", "of", "is", "at", "from")
-        and (before[-2] in _SETTINGS)
-    )
+    return len(before) > 1 and before[-1] in ("to", "is", "at") and (before[-2] in _SETTINGS)
 
 
 def _counts(after: str) -> bool:

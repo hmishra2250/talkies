@@ -122,7 +122,8 @@ there.
 
 It asks first. The first time you dictate in a project, the Dictionary page asks once whether to
 use names from the folder it is in ("Use names from ~/Dev?"); you can allow the folder, that
-project only, or neither. Until then nothing in it is read. What an allowed folder gives is the
+project only, or neither. Until then Talkies only looks whether there is a repository, and reads
+no names. What an allowed folder gives is the
 names git tracks: files, folders, branches, and the packages listed in `package.json`,
 `pyproject.toml`, `Cargo.toml` or `requirements.txt`. **Those, and names inside the code**, chosen
 for a folder on the same page, is a second step: Talkies then opens the source files too, for the

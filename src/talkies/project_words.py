@@ -8,7 +8,8 @@ is a line of ``[project_folders]`` in config.toml, where the deepest folder that
 - ``"code"``: also the names written inside its source files, a second thing to allow;
 - ``"never"``: nothing, and it isn't asked about again.
 
-To ask, only the folder's own path is used, which the system gives for any of the user's programs.
+To ask, Talkies looks only at where the terminal works, which the system gives for any of the
+user's programs, and whether there is a ``.git`` there (and for a worktree, whose).
 A name the user said not to write is a line of ``[project_words_off]`` (what was said -> what was
 written for it): those words are left as they were said from then on.
 """
