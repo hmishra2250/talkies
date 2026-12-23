@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -79,6 +80,14 @@ class TranscriptStore:
     def __init__(self, database: Path | None = None) -> None:
         self.database = database or state_dir() / "history.sqlite3"
         self.database.parent.mkdir(parents=True, exist_ok=True)
+        # Talkies keeps no write-ahead log. A tool that opened the history may have turned one on:
+        # that lasts, and holds what is deleted until SQLite next empties it. Turned off again; if
+        # another program has the history open now, that is left for the next start, unwaited for.
+        with (
+            contextlib.suppress(sqlite3.OperationalError),
+            contextlib.closing(sqlite3.connect(self.database, timeout=0)) as connection,
+        ):
+            connection.execute("PRAGMA journal_mode = DELETE")
         with self._connect() as connection:
             # All of it or none of it: a crash part way leaves the database as it was.
             connection.execute("BEGIN IMMEDIATE")
@@ -225,7 +234,13 @@ class TranscriptStore:
             self._words(connection, batches=1_000_000)
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database)
+        connection = sqlite3.connect(self.database)
+        # What is deleted, or replaced by a correction, is written over in the file. SQLite would
+        # only let go of it: words, names and notes could be read there until something else
+        # needed the room. It holds for one connection, so each has to ask. (The journal holds
+        # them during a change and is deleted as it ends.)
+        connection.execute("PRAGMA secure_delete = ON")
+        return connection
 
     # A row as the window and assistants read it: with the name of its folder. A database not
     # brought up to date yet (opened read-only by the MCP server) has no folders to name.
