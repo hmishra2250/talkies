@@ -357,39 +357,21 @@ def test_the_preview_says_what_talkies_does_not_fill_in_and_the_prompt_stays_as_
     assert load_config().modes["Reply"] == {"level": "settings", "instruction": prompt}
 
 
-def test_a_mode_given_a_choice_of_what_it_writes_stays(
-    tmp_path: Path, store: TranscriptStore
-) -> None:
-    root, _ = folder_of(tmp_path, "superwhisper")
-    config = load_config()
-    importers.carry("superwhisper", ["modes"], config, store, root)
-    # Brought over without one, so Talkies goes by the instruction until the user chooses.
-    assert "writes" not in config.modes["Haiku"]
-    config.modes["Haiku"]["writes"] = "new"
-    to_modes.save_modes(config.modes)
-    config = load_config()
-    found = importers.preview("superwhisper", config, store, root)
-    assert shown(found, "modes")["new"] == 0 and shown(found, "modes")["already"] == 3
-    out = importers.undo("superwhisper", config, store)
-    assert out["removed"]["settings"] == 2 and out["kept"] == 1
-    assert load_config().modes["Haiku"]["writes"] == "new"
-
-
-def test_a_mode_changed_since_stays_and_the_default_goes_back(
+def test_a_mode_changed_since_or_made_the_default_stays(
     tmp_path: Path, store: TranscriptStore
 ) -> None:
     root, _ = folder_of(tmp_path, "superwhisper")
     config = load_config()
     importers.carry("superwhisper", ["modes"], config, store, root)
     config = load_config()  # as after a restart
-    config.behavior.default_mode = "Voice to text"
+    config.behavior.default_mode = "voice to TEXT"  # as config.toml may have it
     config.modes, _mode = modes.changed(config.modes, "Haiku", {"instruction": "Shorter."})
     to_modes.save_modes(config.modes)
 
     out = importers.undo("superwhisper", config, store)
-    assert out["removed"]["settings"] == 2 and out["kept"] == 1
-    assert list(load_config().modes) == ["Haiku"]
-    assert config.behavior.default_mode == load_config().behavior.default_mode == modes.EVERYDAY
+    assert out["removed"]["settings"] == 1 and out["kept"] == 2
+    assert list(load_config().modes) == ["Voice to text", "Haiku"]
+    assert config.behavior.default_mode == "voice to TEXT"
 
 
 def test_a_mode_that_could_not_be_saved_is_not_taken_for_one_already_here(

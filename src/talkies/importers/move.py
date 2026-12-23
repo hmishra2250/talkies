@@ -620,9 +620,12 @@ def _remove_settings(
         values = without(config.named_transforms, transforms, config.transform_keys)
         save_named_transforms(values, config.transform_keys)
         config.named_transforms = values
+    default = config.behavior.default_mode.casefold()
     for mode in _added_modes(entry).values():
-        # Its whole line is compared, so one given a shortcut or an app since stays as well.
-        if (now := config.modes.get(mode["name"])) == mode.get("table"):
+        # Its whole line is compared, so one given a shortcut or an app since stays as well. So
+        # does the default: taking it away would change how every dictation comes out.
+        now = config.modes.get(mode["name"])
+        if now == mode.get("table") and mode["name"].casefold() != default:
             update_mode(mode["name"], None)
             removed += 1
         elif now is not None:

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .. import modes
-from ..config import save_modes, save_setting
+from ..config import save_modes
 from .base import Left, short
 
 # What the preview says beside them. A prompt is the one thing an import brings that can later
@@ -134,14 +134,11 @@ def _free_name(name: str, saved: Collection[str], app: str) -> str:
 
 def updater(config: Any) -> Callable[..., Any]:
     """ServiceModes.update, for when no service is running: there are then no shortcuts to
-    listen for and nothing is picked, which leaves the file and the default."""
+    listen for and nothing is picked, and an import never takes out the default."""
 
     def update(name: str, fields: dict[str, Any] | None, *, adding: bool = False) -> None:
         tables, _mode = modes.changed(config.modes, name, fields, adding=adding)
         save_modes(tables)
         config.modes = tables
-        if fields is None and config.behavior.default_mode.casefold() == name.casefold():
-            save_setting("behavior", "default_mode", modes.EVERYDAY)
-            config.behavior.default_mode = modes.EVERYDAY
 
     return update
